@@ -191,7 +191,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: anon
 - Route: `/o/:org`
   - Screen: home, an overview without a single task, step or deploy request (§4.0, ADR-796, ADR-3861), in this order:
-    the head with "New task with agent", the tile of the deploys that wait for approval, the first-task composer (§4), the organization card with its five task states as tiles,
+    the head with "New task with agent", the tile of the deploys that wait for approval, the first-task composer (§4), the organization card with its task states,
     the tiles "Tasks assigned to you", "Waiting for you" and "My open tasks", "Model availability" and the link "Situations";
     the period filter stands in the header (§4.0, ADR-4707)
   - Screen while the feature `start_net_free` is on: the start page of net free, the same page without the composer (§4.0 "Start page of net free", ADR-1189)
@@ -315,6 +315,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     The client computes and compares no figure (E-58).
     Nothing is shown for a session the hub never decided for.
     Below the head stands the card "Sessions" (`session.graph`, `SessionGraph.tsx`): the path from the task's main session down to this one, at most ten sessions, each session above a plain link named as the task tab "Sessions" names them, with the handle where the task has a number (`sessionName` of `SessionsTab.tsx`), then this session with its state.
+    Every place that shows the state of a session takes the word from the `meaning` of its row (`shownState`, `core/sessions/shown.ts`, ADR-4759) and derives nothing itself: a wait reads "Goes on by itself", an unknown one "Not known", an ended turn "Resting"; a row without a meaning shows its state.
     "Show all {n}" with the hub's number leads to the list page of the task's sessions with this session marked (`/o/:org/t/:task/sessions?session=<id>`, §5.3); its head holds "Back to the task".
   - Right: task:read
 - Route: `/o/:org/whiteboard` and `/o/:org/w/:wg/whiteboard`
@@ -1134,7 +1135,8 @@ It shows, in this order, and nothing else:
 1. the head `home.head`: the heading "Home", "Capture task" (`home.capture`, the capture form of "Tasks", `/o/:org/tasks?capture=1`, while the user may write a workgroup) and "New task with agent" (`home.new.toggle`);
 2. the first tile (`home.deploys`, `DeployTile`): how many production deploys wait for the reader's approval, the link to `/o/:org/deploys`;
 3. the composer of §4.1 (`home.new`, `home.new.panel`) with its context line, the suggestions and "Optimize processes", open while the organization has no task yet or the address names `?new=1`, closed with `?new=0`;
-4. the organization card (`home.org-card`, `OrgCard.tsx`): the name of the organization, the hub's number of its open tasks (`home.org-card.open`), "Members" and the five task states as tiles (`home.org-card.tiles`): "Waiting for merge", "Waiting", "Running", "No agent" and "Finished today";
+4. the organization card (`home.org-card`, `OrgCard.tsx`): the name of the organization, the hub's number of its open tasks (`home.org-card.open`), "Members", five task states as tiles (`home.org-card.tiles`): "Waiting for merge", "Waiting", "Running", "No agent" and "Finished today",
+   and below them one line of links with the numbers of "Goes on by itself" and "Not known" (`home.org-card.waits`, ADR-4759; the summary keeps its six figures, C14);
 5. the reader's own numbers (`home.work`, `HomeCards.tsx`) as three tiles: "Tasks assigned to you" (`home.steps`), "Waiting for you" (`home.card.waiting`) and "My open tasks" (`home.card.mine`);
 6. the card "Model availability" (`home.availability`, `ModelAvailability.tsx`): the figure of net free of "DFX Workspace", the usable subscriptions, the next release, and the two charts of "My subscriptions" one below the other in the full width (`home.availability.charts`, ADR-1189 §11): "Net free over time" and "Token use per hour";
 7. one quiet line (`home.links`): the link "Situations" (`home.situations`) to the sub-page `/o/:org/situation`, and the line of the milestones (`home.milestones`) while one is open.
@@ -1144,6 +1146,7 @@ It has the ranges 1 h, 5 h, 24 h, 7 d, 30 d and 90 d, its accessible name is "Ti
 Where the header leaves 24rem it is the segmented control (`home.period.<range>`), its ranges in one row with 8 px at their sides and from 27rem with 12 px.
 A window of 1280 px has that room beside a short organization name while the bar shows no credit; with the credit it depends on the width of its words, and a large balance in English and already a small one in German leave less (ADR-4707 decision 4).
 With less room, also because of a long organization name, it is one button with the chosen range (`home.period.open`) that opens the same ranges one below the other (`home.period.menu`).
+That button is visibly 44 px high below `md` and 36 px from there, and its hit area is at least 44 px high and 44 px wide at every width (§12.1, ADR-4707 decision 3).
 There the arrow keys choose as in the segmented control; Enter, Space or a click on a range and Escape close the menu with the focus back on the button.
 A second click on the button closes it too, and so does a press or a focus outside of it; the menu of the organization switcher closes in the same way, so one of the two is open at a time.
 The end of the loading of the page leaves an open menu and the focus in it alone.
@@ -1168,7 +1171,7 @@ A failed read, also the first one, says so at both places with "Reload" (`home.s
 While work management is off the hub cannot filter the open tasks: the tile is then "My tasks", every own task, and leads to `/o/:org/tasks?org=<org>&mine=1`.
 Both count this organization alone; without `org` the Tasks page lists and counts every organization of the user, so the links name it.
 A failed read of their counters says so once below the tiles (`home.work.failed`).
-When the organization changes, the tiles that count one organization (the deploy requests, the five task states, "Waiting for you" and "My open tasks" or "My tasks") show a dash until the hub answered for the new one, never the number of the one before.
+When the organization changes, the tiles that count one organization (the deploy requests, the seven task states, "Waiting for you" and "My open tasks" or "My tasks") show a dash until the hub answered for the new one, never the number of the one before.
 "Tasks assigned to you" counts every organization and keeps its number then, unless the page first has to load the new organization.
 
 The page's opening summary is the first tile and the five tiles of the organization card, six figures (C14).
@@ -1254,7 +1257,15 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   - Tile: `working`
     - English: Running
     - Deutsch: Läuft
-    - Counter: records: `open_working`: `working`
+    - Counter: records: `open_working`: `working`: a session is in a turn or a machine carries out an operation (ADR-4759)
+  - Tile: `pending`
+    - English: Goes on by itself
+    - Deutsch: Läuft von selbst weiter
+    - Counter: records: `open_pending`: `pending`: nothing of the task works now, and it waits for something other than a person
+  - Tile: `unknown`
+    - English: Not known
+    - Deutsch: Nicht bekannt
+    - Counter: records: `open_unknown`: `unknown`: its computer does not answer, so the hub cannot see whether it works
 
   Every task that is not closed counts in exactly one of them; their sum, the hub's `open_total`, is shown as "n
   open" (the same numbers as
@@ -1763,7 +1774,16 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   - State: `working`
     - English: Agent is working
     - Deutsch: Agent arbeitet
-    - When (the hub's record): `working/working`, `working/operation`, `working/subagents`, `working/github_wait`
+    - When (the hub's record): `working/working`, `working/operation`, `working/subagents`
+  - State: `waits`
+    - English: Waits and goes on by itself
+    - Deutsch: Wartet und läuft von selbst weiter
+    - When (the hub's record): every `pending` record except those of `starting` and `paused` below (ADR-4759); the reason beside the word names the cause
+  - State: `unknown`
+    - English: Unknown
+    - Deutsch: Unbekannt
+    - When (the hub's record): `unknown/device_silent`, `unknown/test_unreported`, and `blocked/pulls_unheard`: the computer of the agent takes no notice of the hub, so nobody knows whether the agent still works (ADR-1517 section 10)
+    - When (the hub's record): also `blocked/end_unchecked`, `blocked/result_unread`, `blocked/pull_missing`, `blocked/terminal_open`, `blocked/files_unsaved` and `blocked/files_unknown`: the hub cannot prove that the work is finished or that closing the task loses nothing; the reason beside the word names the cause (ADR-4681 section 8)
   - State: `result`
     - English: Result ready – waiting for you
     - Deutsch: Ergebnis liegt vor – wartet auf dich
@@ -1787,22 +1807,18 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   - State: `starting`
     - English: Starting
     - Deutsch: Startet
-    - When (the hub's record): `working/queued`, `working/starting`
+    - When (the hub's record): `pending/queued`, `pending/starting`
   - State: `failed`
     - English: Failed
     - Deutsch: Fehlgeschlagen
     - When (the hub's record): every `blocked` record except `quota_wait`, `urgency_hold`, `wake_pending`, `wake_unknown` and those of `unknown`
-  - State: `unknown`
-    - English: Unknown
-    - Deutsch: Unbekannt
-    - When (the hub's record): `blocked/pulls_unheard`: the computer of the agent takes no notice of the hub, so nobody knows whether the agent still works (ADR-1517 section 10)
-    - When (the hub's record): also `blocked/end_unchecked`, `blocked/result_unread`, `blocked/pull_missing`, `blocked/terminal_open`, `blocked/files_unsaved` and `blocked/files_unknown`: the hub cannot prove that the work is finished or that closing the task loses nothing; the reason beside the word names the cause (ADR-4681 section 8)
   - State: `paused`
     - English: Paused
     - Deutsch: Pausiert
     - When (the hub's record): `blocked/quota_wait` (waiting for model quota, continues by itself; a stored `working/quota_wait` of before 2026-12-01 as well)
     - When (the hub's record): also `blocked/urgency_hold`, held by the urgency rule, which continues by itself (ADR-1148).
     - When (the hub's record): also `blocked/wake_pending` and `blocked/wake_unknown`, whose agent the hub is waking for the end of a step (ADR-4685).
+    - When (the hub's record): also `pending/quota_wait` and `pending/urgency_hold`, the same waits of a part of the task other than its main session (ADR-4759).
     - When (the hub's record): also `blocked/model_retry`, a turn a model refusal ended that the platform continues by itself at its time; nothing runs until then (P1 of 2026-12-22, ADR-4686).
   - State: `closed`
     - English: Closed
@@ -1823,9 +1839,10 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   `assigned`), "Failed for …" (`failed`), "Unknown for …" (`unknown`), "Paused for …", "Waiting for …" (`pull`), "Finished 14:05" (`result`, `closed`), "Captured 14:05"
   (`none`); the subagents only while the agent works.
   Each tile of the sub-page of the situations holds the tasks of one situation
-  (HOT-53, the table above), and its words are those of its cards: "Stuck" holds the cards "Failed" and "Unknown", "Paused" the cards
+  (HOT-53, the table above), and its words are those of its cards: "Stuck" holds the cards "Failed" and the "Unknown" ones of `blocked` (`pulls_unheard` and an end the hub cannot prove), "Paused" the cards
   "Paused", "No agent started" the cards "No agent started", "Waiting for the merge" the cards "Waiting for the merge",
-  "Result ready" the cards "Result ready – waiting for you"; "Running" holds "Agent is working" and "Starting",
+  "Result ready" the cards "Result ready – waiting for you"; "Running" holds "Agent is working", "Goes on by itself" the cards "Waits and goes on by itself", "Starting" and
+  the "Paused" ones of `pending`, "Not known" the cards "Unknown" of the category `unknown`,
   "Waiting for an answer" and "Needs a decision" the cards "Question for you" (with the reason beside it), "With a
   person" the cards "Waiting for …".
   A card belongs to a tile's list by the `situation` the hub names on its record, to
@@ -1852,16 +1869,18 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   "Continue with DFX access" (`POST /v1/tasks/{task}/model-consent`) and, to the task's owner only, "Always" (the
   setting `fallback.own_to_dfx` of §8.2), with the note that DFX access is charged and that the task otherwise
   continues by itself; `quota_wait` (category `blocked`: counted under "No agent", never "Running") names the time ("Waiting for model
-  quota – continues at 14:05") and needs nobody (ADR-081 §5); `github_wait` (category `working`, HOT-52: an operation
+  quota – continues at 14:05") and needs nobody (ADR-081 §5); `github_wait` (category `pending`, HOT-52: an operation
   waits for the GitHub account's quota) names the time of its next check ("Waiting for GitHub quota – checks again at
   00:34"; ADR-1051 addendum of 2026-12-21: the operation may be held again then) and needs nobody; `model_retry` (category `blocked` since ADR-4686, FIX-02 amendment 2026-12-11: the platform continues by itself
   a turn a model rate limit, an overload or a server error ended) names its time the same way ("Model provider busy –
   continues by itself at 00:34") and needs nobody; the title of every entry is the link to its task (`attention.open`; there is no control "Open task").
   `model_refused` (category `needs_decision` since ADR-4686, ADR-4581) says that the model provider refused the request that ended the agent's last turn and that no continuation is known; its "since" is the time of the stop, and it offers nothing but the link to its task.
+  `confirmation` (category `needs_decision`, ADR-4759) says that a mail or a Telegram message of the task waits until the person whose account sends it confirms it; its "since" is the beginning of that wait, and it offers nothing but the link to its task.
   `ended_early` (category `blocked`, ADR-4681 section 7) says that the agent's last turn or an earlier one ended with a question in plain text, an announced step or open work, that nothing settled it since and that the task rested for 15 minutes; its "since" is the end of the last turn, and it offers nothing but the link to its task.
   `end_unchecked` (category `blocked`, the same section) says that nobody knows whether the work is finished, because the end of the agent's last turn was not checked.
   `result_unread`, `pull_missing`, `terminal_open`, `files_unsaved` and `files_unknown` (category `blocked`, sections 2 and 8) say why the hub leaves a task open whose close may lose something, and what ends that.
   `pulls_unheard` (category `blocked`, ADR-1517 section 10) says that the computer of the agent takes no notice of the hub, so nobody knows whether the agent still works; the page shows it as "Unknown" with the beginning of the silence, never as failed, and it offers nothing but the link to its task.
+  A failed task whose record carries `pulls_unfinished` (ADR-1517 section 10) shows after its reason, as a second one, that the platform's reminders for its open pull request are used up.
   `wake_undelivered` (category `blocked`, ADR-4685) says that a step the task waited for ended and that the platform could not wake its agent for it; it too offers nothing but the link to its task.
   `wake_pending` and `wake_unknown` (category `blocked`, ADR-4685) say that such a step ended and the platform is still waking the agent; `wake_unknown` that the agent's computer is not reachable, so whether the agent works is unknown.
   Both have the state word "Paused", count as `open_paused`, continue by themselves and send no notification.
@@ -1887,7 +1906,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   The page shows, in this order, and nothing else:
   1. the head `home.head`: the heading "Home", "Capture task" (`home.capture`) and "New task with agent" (`home.new.toggle`), a link to `/o/:org?new=1`, both while the user may write a workgroup;
   2. the first tile, the deploys that wait for the reader's approval (`home.deploys`), as on Home;
-  3. the organization card (`home.org-card`) with the five task states as tiles, as on Home;
+  3. the organization card (`home.org-card`) with the task states, as on Home;
   4. the reader's own numbers (`home.work`): "Tasks assigned to you", "Waiting for you" and "My open tasks", as on Home;
   5. the card "Model availability" (`home.availability`), as on Home:
      - the figure of net free of "DFX Workspace" in the percentage of the locale, the usable subscriptions and the next release;
@@ -2412,7 +2431,7 @@ On the landing page and in the filter bar of the full list, "Situation" offers f
 ("Waiting for me", "Stuck", "Running", "Finished today"); it is kept in the address
 (`?situation=mine|blocked|working|done`; an unknown value is ignored).
 The start page has no counters for them and lists no task (§4.0, ADR-3861).
-The tiles of its organization card count the five task states and lead to the full list: `/o/:org/tasks/all?org=<org>&work_state=<state>`, for "Finished today" `/o/:org/tasks/all?org=<org>&done_today=1`.
+The tiles of its organization card count the seven task states and lead to the full list: `/o/:org/tasks/all?org=<org>&work_state=<state>`, for "Finished today" `/o/:org/tasks/all?org=<org>&done_today=1`.
 The lists of the situations are the sub-pages `/o/:org/situation?show=<tile>`, which the start page opens with its one link "Situations".
 Chosen, the list shows exactly the tasks of that situation: the
 hub's attention list of its category (`GET /v1/orgs/{org}/attention`, "Waiting for me" with `mine=1`, "Finished
@@ -2480,7 +2499,7 @@ The note is one element (`CountingNote` of `ui/screens/tasks/TaskCounters.tsx`, 
 It stands under the counters of the task overview (`dashboard.counts.counting`), under the summary of the task list of a workgroup (`tasks.summary.counting`), once under Home's tiles "Waiting for you" and "My open tasks" (`home.work.counting`) and under the tiles of an organization's card (`home.org-card.counting`).
 The badge of the entry Home, which shows nothing at zero, shows a grey dash instead of the red count, with the note as its title and as the text of a screen reader (`shell.badge.attention.counting`).
 The counters per person of the task overview (`tasks.group.person.counting`) and the member list (`PeopleStatus`) say the same of their figures.
-The hub counts the five task states of the design DFX Work in the same answers: `by_work_state` (Waiting for merge `merge`, Waiting `waiting`, Running `working`, No agent `noagent`, Finished `done`) and `done_today`, the tasks closed since the start of the reader's day ("Finished today"; contracts/changes/DFX-WORK-STATES.md).
+The hub counts the seven task states of the design DFX Work in the same answers: `by_work_state` (Waiting for merge `merge`, Waiting `waiting`, Running `working`, Goes on by itself `pending`, Not known `unknown`, No agent `noagent`, Finished `done`) and `done_today`, the tasks closed since the start of the reader's day ("Finished today"; contracts/changes/DFX-WORK-STATES.md).
 Every row's attention record names its state as `work_state`; the client shows these values and derives and adds up none of them (E-58).
 A row in the state `noagent` whose record is `done/pull_*` shows the words of that reason instead of "No agent" (`workStateKey`), for example "Review missing" / "Review fehlt": what the task's pull request lacks.
 A filter by one of the five states (the Home tiles, the status select of the filter bar) is the hub's query parameter `work_state` of the list and of the counters (filter key `work_state`); the hub decides which rows such a list holds, so a changed row does not move into it from a frame and the list loads again instead.
@@ -2732,7 +2751,7 @@ A view's grouping is saved again as it is stored, also while it does not
 apply (a field grouping before the topic's field definitions are read).
 
 The board uses the same loaded, filtered rows as the list except for the situation filter.
-Its five columns are the five task states of the DFX Work design in their order (`BOARD_COLUMNS` = `WORK_STATES`: "Waiting for merge", "Waiting", "Running", "No agent", "Finished"), each the hub's `work_state` of a row's attention record.
+Its seven columns are the seven task states of the DFX Work design in their order (`BOARD_COLUMNS` = `WORK_STATES`: "Waiting for merge", "Waiting", "Running", "Goes on by itself", "Not known", "No agent", "Finished"), each the hub's `work_state` of a row's attention record.
 A row without a `work_state`, or without an attention record, stands in no column: the browser derives no state.
 A column names the hub's number of its tasks (`by_work_state` of the counters the page already reads for the same list key) only while those counters count exactly the board's list: the same organizations, no filter of the browser, no chosen task state and no "Finished today".
 Otherwise the columns name no number, never the number of the loaded rows (rule E-58).
@@ -3326,6 +3345,8 @@ The task list links here
 - Phone: one column, long values wrap; the tab never scrolls sideways at 375 px.
 - From 1100 px of content the tab has the two columns of the DFX Work design (§12.3a), one column below, the cards right after the head and the tabs: on the left the card "About this task" (the fields panel) and the card "Activity" (the facts of the task); on the right the card "Agent", the card "Labels" and the milestones.
 - The card "Agent" holds the task's main agent with "Rename" (§4.0a, without its handle: the number is the head's), the hub's state line of §4.0 (`task.state`), where its main session runs and the agent combination (ADR-1027) with the card of a session that waits for or failed with `combination_unavailable`;
+  below the state line, for an open task no agent works on, the record's `since` (`task.details.agent.since`: the beginning of the reason it names), since when nothing of it has run where that is earlier (`task.details.agent.stands`, the record's `stands_since`) and what the hub does next (`task.details.agent.next`, `hub_next`, ADR-4783);
+  while `hub_next` is `unknown` (a silent device) that second line says since when no work is known and that it is unknown whether anything runs, never "Nothing has run" and never "Running for";
   the model, the handling, the main session as a link with its short ID, its state and the subagents at work, the monitor, the GitHub account (ADR-078), the rights profile (ADR-094) and the working modes (ADR-098, quiet rows, no chips), each a part of the one card with its title and its own actions.
   What the GitHub account means (a company account, a private organization) stands behind the (i) of its title, never in a sentence below it; why an analysis task keeps its profile is a state and stands below it.
 - The card "Labels" shows the first ten of the task's labels with their count ("No labels yet." without one); with more, "Show all", without a number since the labels are sealed, leads to the list page `/o/:org/t/:task/labels` (`LabelsScreen.tsx`, the windowed list `task.labels`) with a search over the names;
@@ -3830,17 +3851,18 @@ Any other failure keeps the last tree with the note of the failure.
 The rows are a windowed list
 `starts.tree` (100 rows at first, 50 per move, at most 200), indented by depth up to four levels (deeper rows name their
 level).
-Below a creator at the top (a person, an agent, an orchestrator or asking session, or "Creator not recorded") its tasks stand in up to four groups, in this order: "Waiting", "Running", "No agent", "Finished".
+Below a creator at the top (a person, an agent, an orchestrator or asking session, or "Creator not recorded") its tasks stand in up to six groups, in this order: "Waiting", "Running", "Goes on by itself", "Not known", "No agent", "Finished".
 A group without a task is not shown, and within a group the read's order stays (pinned first, the newest pin first and a repeated pin keeping its time, then the newest activity), so a pinned task stands first in its group (in the card's one list while the card is ungrouped).
 The card at the top that holds it comes first - its creator's card, or, for a creator inside another task's tree, that tree.
-The hub names each task's group in the read (`group` of `start_task`, 03-api.md §4.6) from the `work_state` of its attention record: waiting for merge and waiting are "Waiting", working is "Running", no agent is "No agent" (also a paused or stuck task and one with a result: the words of the row's ring), finished is "Finished".
+The hub names each task's group in the read (`state_group` of `start_task`, 03-api.md §4.6) from the `work_state` of its attention record: waiting for merge and waiting are "Waiting", working is "Running", no agent is "No agent" (also a paused or stuck task and one with a result: the words of the row's ring), finished is "Finished".
+A task in `pending` is "Goes on by itself" and one in `unknown` "Not known" (ADR-4759); a hub before that decision sends only `group` with four groups, and the page shows those.
 The ring and word of a task's row come from the same read (the `attention` of its `task_row`), never from a record another page left in the browser's store, and the read's records are not put into that store.
 While a task of a creator has no group (no record, or a state the hub does not group, also from an older hub that sends none), that creator's tasks stand ungrouped as one list: no task is shown in a group it may not belong to.
 Every main session stays a row: a task with several main sessions has each of them in its group.
 The subagents below a task, and the tasks an orchestrator inside the tree created, stay in their tree as before.
 A group is a row of the same windowed list with the shared toggle of a list row (`DisclosureTrigger` of `ui/calm/Disclosure.tsx`): its label at the card's content edge, its count in the quiet mono style and the chevron after it, one button of at least 44 px with `aria-expanded`, a thin divider between two groups.
 It has no `aria-controls`: the windowed list has no container per group, and a closed group renders no row it could name.
-Open at first: the person's own card (without one the first card), in a card "Waiting" and "Running" (with neither, its first group); "No agent", "Finished" and what a session started are closed.
+Open at first: the person's own card (without one the first card), in a card "Waiting" and "Running" (with neither, its first group); every other group and what a session started are closed.
 What the person opens or closes holds by the row's key over every new read of the tree.
 The figures of a card are the hub's (`creators` of the read): the distinct tasks of the creator, never its main sessions, and its tasks per group; the browser counts none of them.
 While a card is open its head reads "started 15 tasks" and each group row carries its count; while it is closed its head reads "started 15 tasks · 5 waiting · 2 running", a part with zero left out; a line breaks only after a separator, never before one.
@@ -4031,6 +4053,7 @@ It also reads it every 20 s while it is visible, since the hub sends no frame fo
 The page itself reads that first page alone; its list page also reads an older page again that shows a run under way.
 A run shows its repository, its state, who or what started it, the counts of its VMs and values as the hub has them, why it failed and the link to its pull request.
 A run that stands still also says since when nothing moved it, when the hub noticed, and why, in the tone of a warning (`stands`, ADR-2852 point 20).
+While the hub cannot record that, the run says so with since when, in the same tone, and shows the code of the error on demand (`stands_failed`).
 The hub reads the reason that one time, so its sentence is in the past tense and stands behind that time.
 A reason without a sentence of its own says so and shows its code on demand.
 The line of the setting shows the task, the share of memory that stays free and how many VMs with how many cores run at the same time, on one device and in all; an admin changes them in its dialog, which offers the defaults first and refuses a number outside its range.
@@ -4118,7 +4141,8 @@ A run of the hub between the nights says that it renews values soon too old, and
   It is a value the hub stored and sent, no derivation of the client: the frame carries no stored state, and only an end the row was loaded with is no newer than the stored state beside it.
   Every list and figure of a workgroup's links on the screen is read again at the live frame `pr_links` (contracts/changes/PULLS-LINKS-FRAME.md), which the hub sends once it stored what they answer now, and after every new connection of the live channel (`core/pulls/queries.ts` `watchQuery`).
   The first read begins with the frame, one list after the other and as many pages as each holds; what arrives while it runs is one more read after it, and no timer has a part in it.
-  A row of a list always stands as the hub answered it, also over a frame `pr_watch` that arrived before or during its read: that frame leaves before the hub stored what it says and may arrive late, so it decides no order.
+  A row of a list always stands as the hub answered it, also over a frame `pr_watch` that arrived before or during its read: that frame leaves before the hub stored what it says and may arrive late, so it decides no order against a row.
+  Among themselves the frames `pr_watch` of a link are ordered by the kept state they describe: one whose `checked_at` is before that of the kept state the link holds is dropped whole, so a late close never shows a pull request that was opened again as closed; a frame without a kept state names no time and is taken (`core/store/slices/pulls.ts` `applyWatch`).
   What the hub stores after that answer, another kept state or another reason of an untold conflict included, is followed by a frame `pr_links` after its commit, and the read it begins shows it.
   A read of a pull request that says something else than the stored state of its link has the lists of the workgroup read again once, and the label stays the stored one until they answer (`core/pulls/status.ts`).
   A link of an unknown state offers no "Check again": the hub has no row to answer with, and its stored state stays.
@@ -4476,7 +4500,9 @@ A run of the hub between the nights says that it renews values soon too old, and
   So the page reads the session's events to their start, whatever the store holds, and opens the summary only when they hold exactly one candidate; more than one, or a walk that hit its bound or failed, leaves it unopened ("cannot be opened here").
   A field `operation_id` of the review record in the contract of the records would let the page take exactly that verdict.
   The page does not move while it is read: while visible it reads the head's records again every 30 seconds, and a new record, a new head or a new stored decision (its verdict, blockers or `assessed_at`) is offered as one line with "Show" (`records.fresh`).
-  That interval in the place of a live frame is a defect against [E-105](../KONZEPT.md#e-105), and so is the one of the notes below.
+  Outside the core repositories it also reads right after a live frame `pulls` of its organization and after a reconnect, and a new or ended hold of the same head stands there at once, without a click.
+  A read of such a change that fails is tried again after 300 ms, 1 s and 3 s (`RETRY_MS`); after that the next 30 seconds find it.
+  For a core pull request that interval in the place of a live frame is a defect against [E-105](../KONZEPT.md#e-105), and so is the one of the notes below.
   The volume gate keeps measuring both routes with the switches off; with them on, the routes of the records are measured with their rows of the hub call inventory before the switches are turned on.
 - "Merge after Review 1" (ADR-1153, amendment of 2026-12-30, `ui/merges/MergeAfter.tsx`): one card per organization of the user that keeps the pull request, read from `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release`.
   It says by whose word Review 2 follows the merge now - the pull request's release, its task's or the organization's setting - or that the hub waits for both reviews, and for a release who gave it and when.
@@ -4661,6 +4687,7 @@ A run of the hub between the nights says that it renews values soon too old, and
 - Bell with unread badge: the hub's count (rule E-58) – `unread_notifications` of `GET /v1/me`, then the `unread` of
   each SSE `notification` frame and of the answer of `POST /v1/notifications/read`, the latest of them; the client
   counts nothing itself.
+  A frame whose notification has `read_at` marks the known row read and closes its toast.
 - Center (`/notifications`): newest first, content-free texts built client-side from kind, the hub's `detail` (the
   hub splits the reference once, 03-api.md §4.9; the client reads no `ref`) and decrypted target names
   ("New whiteboard entry in workgroup X", "Task Y is waiting for you", "Task Y failed", "Z accepted the invitation",
@@ -5032,6 +5059,7 @@ The page
 Create (code generated client-side, `POST /v1/platform/invites` with `invite_id` and the validity in hours; the hub sets the expiry by its own clock), show link/code once,
 list open/used/revoked/expired, newest first: the page shows the ten newest with the hub's total, "Show all {n}" leads to `/platform/invites/all`, which reads further pages while scrolling (§7.1); revoke.
 The list page has the orders newest and oldest first and a search by the ID, both the hub's (§12.3c C4).
+Its window holds at most 100 rows (§12.4), since an invitation row is heavy (`INVITES_MAX_ROWS`, ADR-086 §1 "Weight, not only rows"): 200 rows measured 6 001 elements, over the page budget of 6 000 (KOR-35).
 
 ### 7.5 Org switcher
 
@@ -5331,7 +5359,8 @@ The hub sends no alert, and the page says so behind its "(i)".
 - The order is the hub's: firing critical, firing warning, pending, no data, in order; the reader can also order by the newest change or by name, search, and filter by state (`?state=`).
 - The tones: firing critical is bad, firing warning and pending are a warning, "In order" is good, "No data" is neutral.
 - The time of the evaluation stands once above the list: that of the oldest row, because one pass evaluates all rules and the rule about the connections is also judged between two of them.
-- From the evaluation's `stale_at` on every state is shown as not known, in the neutral tone, with the last one it had; the page needs no answer of the hub for that.
+- From the `stale_at` of its row on a state is shown as not known, in the neutral tone, with the last one it had; the page needs no answer of the hub for that.
+  The evaluation as a whole counts as out of date with the oldest row, so the fresh state of a device stays readable beside rules that were not evaluated yet.
 - The frame `platform_alerts` reports every evaluation: the page reads the list again when it names a change, and otherwise only moves the time of the evaluation.
   It asks for nothing by an interval ([E-105](../KONZEPT.md#e-105)).
 - When the list cannot be read, the page shows no row and says why.
@@ -5345,6 +5374,9 @@ It reads `GET /v1/platform/ops-sources` when it opens, on each frame `platform_o
 The hub sends that frame for every result it stores, also an unchanged one, so the new `measured_at` and `stale_at` arrive by the event.
 From the moment `stale_at` passes a result is grey and "Out of date", whatever colour the hub stored; a timer in the browser redraws it then and makes no request.
 The value of a backup is the age of the last good one, with the exact time on demand (§12.3c C7), counted in the browser from the stored time.
+The single tests a run of the live tests named are rows of the same list, directly below their result: the failed ones always, the passed ones once the button of the result asks for them.
+Such a row has the group and the name of the test, its state and how long it took; once the result is out of date the row is grey like it.
+An environment without a log store has no row for the log access.
 A retired source is not on the page; `agent-platform platform source list` names it.
 Without a source the page says so.
 It has no form: a visible sentence says that sources are registered and retired with a command of the agent tool and links the guide (§12.3c C11, [hub-operation.md](../runbooks/hub-operation.md#27-the-operations-sources-adr-4755) section 2.7).
@@ -5357,6 +5389,8 @@ The page shows at a glance what works and what does not: one row per item the hu
   They show a dash while the hub holds no current count, and the page never counts itself.
 - **The ten worst items** follow, red first, and "Show all {n}" leads to the full list `/platform/operations/all` (`FullListPage`, list `platform-operations`).
   The full list stands by kind, or with the worst first (`?sort=`); both orders are the hub's.
+  It has a search, which the hub makes among all its items (`POST /v1/platform/operations/search`): by name, and by the kinds, states and alert rules whose words on the page hold the text.
+  An older hub does not know it; the page then shows the whole list and offers no search.
   The hub answers at most 500 items; beyond them the page says that it shows the first 500 of all items, with the hub's number of them while that is current.
 - **A row** names the item, its kind, its state in words, its colour as a badge with a word, and the age of the value.
   A colour never stands alone.
@@ -8310,9 +8344,13 @@ of at most `maxRows` rows is rendered (chat 150, tables 200, heavy rows fewer), 
 anchored after a move away from it.
 A row a person works in stays in the document when the window leaves it or never held it (`kept`), at the window's edge and with its own position, so no read takes it away: the full lists of "Manage subscriptions" keep the rows with an open form.
 The window keeps its bound meanwhile: the rows in the document are at most the window and the kept ones.
+A focused row the window left stays beside it in the same way until the focus leaves it.
+The window grows past `maxRows` only where a move would drop a row in the visible part or within one height of it, and only while the end it moves to, or the focus that came there, is as near.
+So a page that arrives after the reader went back drops no such row: where the move would, nothing moves, and its rows come when they return.
 On a list page the window moves by itself while scrolling: near either end of the window the next rows are shown and the
 rows at the other end are dropped, so the number of rows in the document stays bounded.
 In a capped table the rows at the edges of its frame stand for the ends, also after the table was ordered anew or a row that was kept for its focus is gone.
+While a table stands in an order of its own (the heads of the task list), a full window does not grow: each time the reader comes to an end it moves on by one page, and the rows that come and go stand anywhere in that order, also in view.
 When the window reaches the loaded end and the hub has more, the list reads the hub's next page by its cursor, one page
 at a time and only while the person scrolls on, never all pages in a loop.
 The hub does the filter, the order or the grouping wherever it can.

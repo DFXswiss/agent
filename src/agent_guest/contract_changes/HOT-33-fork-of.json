@@ -1,0 +1,6 @@
+{
+  "summary": "github.push names in fork_of the repository a branch pushed to a fork belongs to (HOT-33 addendum of 2026-12-31, point 12).",
+  "parts": [
+    "contracts/ops/objects.json#/$defs/result_github_push"
+  ]
+}

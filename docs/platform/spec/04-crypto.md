@@ -744,7 +744,7 @@ Requests from a user to one device (GitHub connect, Claude login, credential and
 `{"header":{"v":1,"id","user","device","kind","follows","ts","enc_alg":"HPKE-X25519-A256GCM"},"ct":b64u(enc‖ct),"sig"}`
 with HPKE to the device X25519 key, `info = P‖"request-wrap\0"‖canonical(header)`, signature by the user
 identity over `P‖"request-sig\0"‖canonical(header)‖ct_raw`.
-A person's own act on GitHub, `github.person_act` of ADR-3726 and ADR-3819, is such a request as well: it goes to a central executor only, and the person's own identity signs it, never an agent.
+A person's own act on GitHub, `github.person_act` of ADR-3726 and ADR-3819, is such a request as well: it goes to a central executor only, and today only the person's own identity signs it, which is a defect to be opened for the person's agent with full access ([ADR-4749](../adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4, C1).
 When an agent asks for the act, the person's browser seals and signs it for the act its confirmation shows, and the hub keeps the envelope with that confirmation until the agent repeats its request.
 Responses use the same format, encrypted to the user
 identity X25519 key and signed by the device, with the exact header key set
@@ -2485,6 +2485,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: verifying GitHub's deliveries, replay guard, keeping every delivery GitHub sent (E-94), the feed of the platform devices, monitoring
 - Data: Operations sources (ADR-4755): per registered hub environment its name and public origin, per source of the live tests its name; the SHA-256 of the report token, never the token;
   who registered it and when, when it ended; per source and kind the newest state, colour and measured values with their times.
+  Whether an environment has a log store, how often live tests run, and the name, group, result and duration of the single tests a run named.
   Only people with a platform role read them
   - Purpose: the operations page of the platform
 - Data: Context checkpoints (ADR-072): object, task, session, author device and workgroup IDs, epoch, chunk count, sizes, digest and chunk hashes, the manifest (salt, times), upload and commit times; pull-request links: opaque tag, epoch, task and session or the user who linked it (KOR-48), when, and the sealed body of fixed length (§4.11a);

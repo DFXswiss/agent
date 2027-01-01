@@ -90,9 +90,9 @@ class Passes:
         if told.TOLD.lost():  # as after a start: a sweep now, which names nothing, nor does what was found before
             self.swept_at = None
             self.finds.clear()
-        before, swept = self.swept_at, False
+        before, swept, now = self.swept_at, False, context.clock()
         try:
-            found = self._pass(context, changed)
+            found = self._pass(context, now, changed)
             swept = self.swept_at != before
             return found
         except Exception:
@@ -102,11 +102,11 @@ class Passes:
             if changed:
                 frames.send(sorted(changed, key=str))
             if changed or swept:
-                notices.deliver(context.pool, context.clock())
+                notices.deliver(context.pool, context.clock(), since=now)
 
-    def _pass(self, context: Any, changed: set[UUID]) -> int:
-        """`run`, which adds the organizations whose page shows something differently to `changed` as it commits."""
-        now = context.clock()
+    def _pass(self, context: Any, now: datetime, changed: set[UUID]) -> int:
+        """`run` from `now`, which adds the organizations whose page shows something differently to `changed` as it
+        commits."""
         announced = told.TOLD.take()
         self._report(announced, now)
         announced |= self.owed | set(self.busy)

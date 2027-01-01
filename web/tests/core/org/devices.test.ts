@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { openEvent } from '../../../src/core/crypto/event';
 import { CERTIFIED, type PlatformState, VerifiedPlatformLog } from '../../../src/core/log/platform';
 import { ORG, WG } from '../../../src/core/log/state';
+import { HubError } from '../../../src/core/net/signedFetch';
 import { actionErrorCode, keyRing, submitBatch } from '../../../src/core/org/batch';
 import {
   assignableWorkgroups,
@@ -689,6 +690,20 @@ describe('assign, unassign, unpair', () => {
     expect(w.world.state.assigned(a.dev2!.id, one)).toBe(true);
     expect(holds(w, a.dev2!, WG, one)).toBe(true);
     expect(await refusal(assignDevice(w.context, w.org, one, { kind: 'org', device: 'unknown' }))).toBe('not_found');
+  });
+
+  it('names to the person that the assigned device did not get their key', async () => {
+    // red on the old state: the assignment said nothing of it
+    const { w, a, one } = await setup();
+    w.world.add(a.dev2!);
+    w.client.on('GET /v1/wraps', () => {
+      throw new HubError('unavailable', 503);
+    });
+    const done = await assignDevice(w.context, w.org, one, { kind: 'org', device: a.dev2!.id });
+    expect(done.built).not.toBeNull();
+    expect(w.store.getState().followups.failed).toMatchObject([
+      { id: `device-key ${a.dev2!.id}`, kind: 'device-key', code: 'unavailable' },
+    ]);
   });
 
   it('refuses platform devices without platform access or a valid certification', async () => {

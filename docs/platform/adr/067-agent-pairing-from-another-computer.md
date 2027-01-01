@@ -9,6 +9,8 @@ person with a passkey can do – mandatory").
 Amended by ADR-563 §10.4 (rule E-55, 2026-12-04; built by AUTH-07): the
 pairing is confirmed by the fresh proof of any sign-in method of the account (a passkey gesture, a password login or
 an access-key signature), not only by a passkey gesture.
+Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): an agent of the user with full access confirms a pairing as well, with its own signature (section 4, entry A1).
+Until the pull request that opens this step lands, the code still refuses it; that is a known defect and no permission.
 
 - [KONZEPT](../KONZEPT.md): [§5](../KONZEPT.md#k-5), [§8](../KONZEPT.md#k-8), [E-03](../KONZEPT.md#e-03), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no

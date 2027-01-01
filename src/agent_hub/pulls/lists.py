@@ -3,10 +3,11 @@
 A core repository keeps one row per test run and one per endpoint in two CSV files (the rule:
 `images/harness/topics/tests.md`; the column `ignored_until` is ADR-2777). The pull reader (`agent_hub.pulls.reader`)
 asks for the blob IDs of both files on the branches `BRANCHES` in its reconciliation query and reads a file only when
-its ID is another one than the hub holds. A file may have a folder of entries beside it (`agent_hub.pulls.list_entries`,
-ADR-3245): the hub asks for the folder's tree ID as well, one ID stands for both (`identity`), and the list is the file
-with its entries. So it does for the values of production beside a list of response times (`Spec.production`): a row
-that came back without a run holds its own, and the hub keeps nothing else of that file.
+its ID is another one than the hub holds, or when a hub of other rules read it (`mark`). A file may have a folder of
+entries beside it (`agent_hub.pulls.list_entries`, ADR-3245): the hub asks for the folder's tree ID as well, one ID
+stands for both (`identity`), and the list is the file with its entries. So it does for the values of production beside
+a list of response times (`Spec.production`): a row that came back without a run holds its own, and the hub keeps
+nothing else of that file.
 
 - `specs`: the files of a repository, by its listed branches; `PATHS` where they lie elsewhere than `DEFAULT`.
 - `see`: keeps the IDs GitHub names now (`hub.core_list.seen_sha`, None for a file the branch does not have), marks
@@ -15,7 +16,8 @@ that came back without a run holds its own, and the hub keeps nothing else of th
 - `texts`: the text of a file with its entries.
 - `parse`: the rows of a file. A row that has another form, or stands twice, is kept as `unreadable`, never left out; a
   file with another header, or a row without a name the hub can keep, is refused as a whole (`ListUnreadable`).
-- `row_of`, `fields`, `written`: a single line of a file, by the same reader.
+- `read`: the rows of a list from GitHub's answer, by the two before; one GitHub cut, or that is no text, is refused.
+- `row_of`, `fields`, `header`, `written`: a single line of a file, by the same reader.
 - `write`: the rows of a file into `hub.core_list_row`; a row the file no longer has gets `gone_at` and stays (E-66).
 - `refuse`: a file that was not taken over; the rows of the last one that was stay.
 
@@ -65,6 +67,10 @@ HEADERS: Mapping[str, tuple[str, ...]] = MappingProxyType(
 )
 """The columns of each list; a file or a row from before its maxima (`Form.fixed`), or from before `ignored_until`, is
 read as well (ADR-2777 point 1; `_columns`)."""
+READER = "7bec0f8a0251"
+"""The rules by which this hub reads a file, as a part of every `mark`: the digest of the code that turns GitHub's
+answer into rows or refuses it (`read`). `test_the_mark_of_the_reader_is_the_one_of_its_rules` computes it and fails
+with the new value once that code changes; with it every hub reads each list once more."""
 MAX_ROWS = 5000
 """The rows of a file the hub takes; a longer file is refused as `too_large`."""
 MAX_FILES = 3000
@@ -178,11 +184,11 @@ def identity(blob: str | None, tree: str | None, production: str | None = None) 
     return hashlib.sha1(named.encode(), usedforsecurity=False).hexdigest()
 
 
-def refusal(name: str, sha: str) -> str:
-    """What `hub.core_list.refused_sha` keeps of a refused file of the list `name` with the ID `sha`: that ID together
-    with the columns this hub reads. A hub that reads other columns, a later one or the one before after a rollback,
-    knows the mark as none of its own and reads the file once more."""
-    return hashlib.sha1(f"{sha} {','.join(HEADERS[name])}".encode(), usedforsecurity=False).hexdigest()
+def mark(sha: str) -> str:
+    """What `hub.core_list` keeps of a file with the ID `sha` this hub has read, in `blob_sha` when it took the rows
+    over and in `refused_sha` when it refused the file: that ID together with `READER`. A hub that reads by other rules,
+    a later one or the one before after a rollback, knows the mark as none of its own and reads the file once more."""
+    return hashlib.sha1(f"{sha} {READER}".encode(), usedforsecurity=False).hexdigest()
 
 
 def texts(name: str, text: str, entries: Mapping[str, str], production: str = "") -> str:
@@ -271,7 +277,8 @@ def one_line(text: str) -> bool:
 
 def fields(line: str) -> tuple[str, ...] | None:
     """The fields of a single line of a list as `parse` reads them, None for a text that is not exactly one line with
-    one readable record. Whoever judges a line reads it by this alone, so nobody sees another row in it than `parse`."""
+    one readable record. Whoever judges a line reads it by this alone, so nobody sees another row in it than `parse`.
+    The line comes without its end: who splits a file takes the LF or CRLF off first."""
     if not one_line(line):
         return None
     try:
@@ -279,6 +286,12 @@ def fields(line: str) -> tuple[str, ...] | None:
     except csv.Error:
         return None
     return tuple(found[0]) if len(found) == 1 and found[0] else None
+
+
+def header(name: str, line: str) -> tuple[str, ...] | None:
+    """The columns of a file of the list `name` by its first line, None for one that is no header `parse` takes."""
+    found = fields(line)
+    return found if found in _columns(name) else None
 
 
 def written(line: str) -> tuple[str, ...] | None:
@@ -321,13 +334,21 @@ def parse(name: str, text: str) -> tuple[Row, ...]:
     return tuple(found.values())
 
 
+def read(name: str, text: str | None, entries: Mapping[str, str], production: str, *, cut: bool) -> tuple[Row, ...]:
+    """The rows of the list `name` from GitHub's answer (`agent_hub.pulls.graphql.ListText`). One that is no text, or
+    whose end GitHub left out, is refused: a list must never lose rows because an answer did."""
+    if text is None or cut:
+        raise ListUnreadable("too_large" if cut else "unreadable")
+    return parse(name, texts(name, text, entries, production))
+
+
 def see(
     connection: Any, repo: Any, files: Sequence[Spec], found: Mapping[Spec, str | None], now: datetime
 ) -> tuple[bool, tuple[Wanted, ...]]:
     """Keep the blob IDs GitHub names now for the `files` of `repo` (module docstring): whether one changed, and the
-    files whose content the hub neither holds nor refused. An unchanged ID writes nothing. A file that is not in `found`
-    is one GitHub failed on: it stays as it is, with the time of the first failure (`failed_at`) until GitHub answers it
-    again."""
+    files whose content the hub neither holds nor refused by its own rules (`mark`). An unchanged ID writes nothing. A
+    file that is not in `found` is one GitHub failed on: it stays as it is, with the time of the first failure
+    (`failed_at`) until GitHub answers it again."""
     rows = connection.execute(
         "SELECT branch, list, path, seen_sha, seen_at, failed_at, blob_sha, refused_sha FROM hub.core_list"
         " WHERE repo_id = %s",
@@ -358,7 +379,7 @@ def see(
                 (repo.org_id, repo.id, spec.branch, spec.list, spec.path, sha, seen_at if same else now),
             )
             changed = True
-        if sha is not None and sha != blob and refusal(spec.list, sha) != refused:
+        if sha is not None and mark(sha) not in (blob, refused):
             wanted.append(Wanted(spec, sha))
     return changed, tuple(wanted)
 
@@ -447,14 +468,14 @@ def write(connection: Any, repo: Any, wanted: Wanted, rows: Sequence[Row], now: 
     connection.execute(
         "UPDATE hub.core_list SET blob_sha = %s, written_at = %s, refused_sha = NULL, refused = NULL"
         " WHERE repo_id = %s AND branch = %s AND list = %s",
-        (wanted.sha, now, *key),
+        (mark(wanted.sha), now, *key),
     )
 
 
 def refuse(connection: Any, repo: Any, wanted: Wanted, code: str) -> None:
-    """Keep that the file `wanted` was not taken over, and why (`REFUSALS`); a hub that reads the same columns does not
-    read its ID again (`refusal`)."""
+    """Keep that the file `wanted` was not taken over, and why (`REFUSALS`); a hub that reads by the same rules does
+    not read its ID again (`mark`)."""
     connection.execute(
         "UPDATE hub.core_list SET refused_sha = %s, refused = %s WHERE repo_id = %s AND branch = %s AND list = %s",
-        (refusal(wanted.spec.list, wanted.sha), code, repo.id, wanted.spec.branch, wanted.spec.list),
+        (mark(wanted.sha), code, repo.id, wanted.spec.branch, wanted.spec.list),
     )

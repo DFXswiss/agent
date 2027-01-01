@@ -6,12 +6,13 @@ import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../../src/core/encoding/bytes';
 import { CryptoError } from '../../../src/core/crypto/errors';
 import { openEvent } from '../../../src/core/crypto/event';
-import { unwrapKey } from '../../../src/core/crypto/wrap';
+import { Secret } from '../../../src/core/crypto/secret';
+import { signWrap, unwrapKey, wrapKey } from '../../../src/core/crypto/wrap';
 import { verifyPlatformLog } from '../../../src/core/log/platform';
 import { epochKey, WG } from '../../../src/core/log/state';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { putEvents } from '../../../src/core/store/slices/events';
-import { blockOrg, orgEntry, setPlatform } from '../../../src/core/store/slices/orgs';
+import { blockOrg, orgEntry, setLog, setPlatform } from '../../../src/core/store/slices/orgs';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
 import {
   assignFirstCandidate,
@@ -36,6 +37,8 @@ import {
   writableWorkgroups,
 } from '../../../src/core/tasks/send';
 import { record as attentionRecord } from '../attention/rows';
+import { type Actor, actors } from '../log/world';
+import { agentAdd } from '../org/trust-world';
 import { candidate, sessionRow, taskRow, type TaskWorld, taskWorld } from './world';
 
 const WG_PATH = (t: TaskWorld) => `GET /v1/workgroups/${t.wg}`;
@@ -449,39 +452,108 @@ async function headOf(t: TaskWorld, body: unknown): Promise<{ seq: number; hash:
 }
 
 describe('wrapCredentialKey', () => {
-  const device = (t: TaskWorld) => ({ id: t.devices[0]!.id, kem: t.devices[0]!.identity.public().kem });
+  const failed = (t: TaskWorld) => t.store.getState().followups.failed;
+  const hand = (t: TaskWorld, index = 0) =>
+    wrapCredentialKey(t.context, { userId: t.me.id, identity: t.me.identity }, t.devices[index]!.id);
+  /** The epoch and the recipient of every wrap the browser sent. */
+  const posted = (t: TaskWorld) =>
+    t.client
+      .of('POST /v1/wraps')
+      .flatMap((call) => (call.body as { wraps: { epoch: number; recipient_id: string }[] }).wraps)
+      .map((wrap) => [wrap.epoch, wrap.recipient_id]);
+
+  /** The world with the first device assigned, so the verified log entitles it to the person's key. */
+  async function assigned(): Promise<TaskWorld> {
+    const t = await taskWorld();
+    const device = t.devices[0]!.id;
+    const seq = t.platform.seqs.get(device)!;
+    await t.world.batch(t.me, [{ type: 'device_assign', device, wg: t.wg, platform_seq: seq }]);
+    setLog(t.store, t.org, t.world.log!);
+    t.client.on('GET /v1/wraps', () => ({ wraps: [t.credWrap] })).on('POST /v1/wraps', () => ({}));
+    return t;
+  }
+
+  /** The self-wrap of the person's key of `epoch` as an agent's rotation stores it. */
+  async function agentWrap(t: TaskWorld, agent: Actor, epoch: number) {
+    const slot = { scope: 'cred', scope_id: t.me.id, epoch, recipient: t.me.id };
+    const wrap = await wrapKey(b64uDecode(t.me.identity.public().kem), slot, Secret.of(new Uint8Array(32).fill(epoch)));
+    const sig = await signWrap(agent.identity.sig.privateKey, slot, wrap);
+    return { ...t.credWrap, epoch, wrap, sig, wrapped_by: agent.id };
+  }
 
   it('wraps the newest own CK that opens, skipping foreign and broken wraps', async () => {
-    const t = await taskWorld();
+    const t = await assigned();
     const foreign = { ...t.credWrap, epoch: 3, wrapped_by: t.devices[1]!.id };
     const broken = { ...t.credWrap, epoch: 2 };
     const malformed = { ...t.credWrap, epoch: 'x' };
-    t.client
-      .on('GET /v1/wraps', () => ({
-        wraps: [t.credWrap, foreign, broken, malformed, 'x', { ...t.credWrap, scope: 'wg' }],
-      }))
-      .on('POST /v1/wraps', () => ({}));
-    expect(await wrapCredentialKey(t.context, { userId: t.me.id, identity: t.me.identity }, device(t))).toBe(true);
-    const posted = t.client.of('POST /v1/wraps')[0]!.body as { wraps: { epoch: number }[] };
-    expect(posted.wraps[0]!.epoch).toBe(1);
+    t.client.on('GET /v1/wraps', () => ({
+      wraps: [t.credWrap, foreign, broken, malformed, 'x', { ...t.credWrap, scope: 'wg' }],
+    }));
+    expect(await hand(t)).toBe(true);
+    expect(posted(t)).toEqual([[1, t.devices[0]!.id]]);
     expect(t.client.of('GET /v1/wraps')[0]!.target).toBe(`/v1/wraps?scope=cred&scope_id=${t.me.id}`);
+    expect(failed(t)).toEqual([]);
   });
 
-  it('is best effort: no wraps, a refused upload or a failed read give false', async () => {
-    const t = await taskWorld();
-    const who = { userId: t.me.id, identity: t.me.identity };
+  it("hands on the key the person's active agent rotated, never one of a revoked agent", async () => {
+    // red on the old state: only a wrap the person signed counted, so the device got the older key without a word
+    const t = await assigned();
+    const [bot] = await actors('handing bot');
+    t.world.add(bot!);
+    await t.world.batch(t.me, [await agentAdd(t.me, bot!, 1)]);
+    setLog(t.store, t.org, t.world.log!);
+    const rotated = await agentWrap(t, bot!, 2);
+    t.client.on('GET /v1/wraps', () => ({ wraps: [t.credWrap, rotated] }));
+    expect(await hand(t)).toBe(true);
+    expect(posted(t)).toEqual([[2, t.devices[0]!.id]]);
+    await t.world.batch(t.me, [{ type: 'remove', subject: bot!.id }]);
+    setLog(t.store, t.org, t.world.log!);
+    expect(await hand(t)).toBe(true);
+    expect(posted(t).slice(1)).toEqual([[1, t.devices[0]!.id]]);
+  });
+
+  it('misses nothing where the person has no key yet, and sends none to a device the log does not entitle', async () => {
+    const t = await assigned();
+    expect(await hand(t, 1)).toBe(true);
     t.client.on('GET /v1/wraps', () => null);
-    expect(await wrapCredentialKey(t.context, who, device(t))).toBe(false);
+    expect(await hand(t)).toBe(true);
+    expect(posted(t)).toEqual([]);
+    expect(failed(t)).toEqual([]);
+  });
+
+  it('names a failure with its reason, and the next attempt repairs it', async () => {
+    // red on the old state: `false` went to callers that ignored it
+    const t = await assigned();
+    const id = `device-key ${t.devices[0]!.id}`;
+    t.client.on('GET /v1/wraps', () => {
+      throw new HubError('unavailable', 503);
+    });
+    expect(await hand(t)).toBe(false);
+    expect(failed(t)).toMatchObject([{ id, kind: 'device-key', code: 'unavailable' }]);
+    // a key that is there and does not open is a failure too
+    t.client.on('GET /v1/wraps', () => ({ wraps: [{ ...t.credWrap, epoch: 2 }] }));
+    await failed(t)[0]!.again();
+    expect(failed(t)).toMatchObject([{ id, code: 'decrypt_failed' }]);
     t.client
       .on('GET /v1/wraps', () => ({ wraps: [t.credWrap] }))
       .on('POST /v1/wraps', () => {
         throw new HubError('wrap_unauthorized', 400);
       });
-    expect(await wrapCredentialKey(t.context, who, device(t))).toBe(false);
-    t.client.on('GET /v1/wraps', () => {
+    await failed(t)[0]!.again();
+    expect(failed(t)).toMatchObject([{ id, code: 'wrap_unauthorized' }]);
+    t.client.on('POST /v1/wraps', () => ({}));
+    await failed(t)[0]!.again();
+    expect(failed(t)).toEqual([]);
+  });
+
+  it('leaves the automatic assignment standing and names what the device misses', async () => {
+    const t = await taskWorld();
+    assignable(t);
+    t.client.on('POST /v1/wraps', () => {
       throw new HubError('unavailable', 503);
     });
-    expect(await wrapCredentialKey(t.context, who, device(t))).toBe(false);
+    expect(await ensureDevice(t.context, t.org, t.wg)).toBe(0);
+    expect(failed(t)).toMatchObject([{ id: `device-key ${t.devices[0]!.id}`, code: 'unavailable' }]);
   });
 });
 

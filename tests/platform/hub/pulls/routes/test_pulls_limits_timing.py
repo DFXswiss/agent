@@ -31,7 +31,7 @@ from agent_hub.pulls import read
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
-from tests.platform.hub.pulls.decisions import JUDGE, judge
+from tests.platform.hub.pulls.decisions import JUDGE, judge, settle
 from tests.platform.hub.pulls.routes.test_pulls_read_timing import PULLS, REPOS, SEED, SEEDED, V7
 from tests.platform.hub.quiet import quiet
 
@@ -200,6 +200,7 @@ def test_every_short_page_answers_within_the_maximum(
             owner.execute(statement, params if "%(" in statement else None)
     owner.execute(FEW, params)
     owner.execute(JUDGE, judge(desk.hub.clock()))  # the hub's merge decision holds none of them
+    settle(owner, desk.hub.clock())
     # the seed's checkpoint and autovacuum before the first timed call
     quiet(migrated_db, *SEEDED, "hub.core_pull_decision")
     figures = HubFigures()
@@ -218,6 +219,8 @@ def test_every_short_page_answers_within_the_maximum(
     owner.execute(MERGED, params)
     owner.execute(HISTORY, params)
     owner.execute(JUDGE, judge(desk.hub.clock()))
+    # a merged pull request keeps the hold its insert gave it; the pages of merged ones are asked for ready ones too
+    owner.execute("UPDATE hub.core_pull SET decision_hold = NULL WHERE state = 'merged' AND decision_hold IS NOT NULL")
     quiet(migrated_db, *SEEDED, "hub.core_pull_decision")
     for _ in range(ROUNDS):
         _first_pages(call, "merged", "merged", names[0], (10,))

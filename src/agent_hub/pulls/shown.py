@@ -11,7 +11,7 @@ it settles each organization (`settle`) under the same lock. The reads of `agent
 
 - `hub.core_pull_shown`, one row per open pull request: `state`, the first of `STATES` that holds; `blockers`, every
   fact of `BLOCKERS` that keeps it from its merge; `merge_hold`, the condition of the hub's merge that holds a `waiting`
-  one whose reviews, checks and merge state are clean (`review_source.held_by`); `next`, who acts next (`NEXT`,
+  one whose reviews, checks and merge state are clean (`agent_hub.evaluation.hold`); `next`, who acts next (`NEXT`,
   `agent_hub.coordinator.nextstep.actor`), beside the full field `work`, the one for a caller who does not read each of
   the workgroups it names (`outside`) and these workgroups (`wgs`; `Step`); the age class
   (`agent_hub.pulls.age.bound`); its responsible task (`hub.core_pull.responsible_task`, ADR-1137 section 6) with the
@@ -69,7 +69,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
-from agent_hub.automerge import mergerules
+from agent_hub.automerge import mergerules, selfmerge
 from agent_hub.db import advisory
 from agent_hub.pulls import age, derive, review_source
 
@@ -141,7 +141,7 @@ FACTS: LiteralString = (
     " tt.wg_id, "
     + PERSON
     + ", jsonb_build_object('draft', p.draft, 'mergeable', p.mergeable, 'mergeable_current', p.mergeable_current,"
-    " 'ci', p.ci, 'release', p.release, 'title', p.title, 'labels', p.labels, 'merge_ready', "
+    " 'ci', p.ci, 'release', p.release, 'base', p.base, 'title', p.title, 'labels', p.labels, 'merge_ready', "
     + _SHOWN["merge_ready"]
     + ", 'merge_hold', "
     + _SHOWN["merge_hold"]
@@ -173,9 +173,13 @@ Review 2, so a pass every few seconds looks it up only for the pull requests tha
 
 def _due(item: Mapping[str, Any], run: int) -> bool:
     """Whether the merge of the pull request waits for Review `run`: for none of a release, whose changes were reviewed
-    before (`reviews` is `none` for its bases in the approval policy), and not for Review 2 where the organization's
-    rule lets it follow the merge (`mergerules.KEY`; a repository that is no core one has no such rule)."""
-    return not item["release"] and (run == 1 or item.get(mergerules.KEY) is None)
+    before (`reviews` is `none` for its bases in the approval policy), and not for Review 2 where it follows the merge:
+    the organization's rule says so and the hub merges by itself, as the merge itself decides it
+    (`selfmerge.review2_after`). The facts of a repository that is no core one name no base, since it has no such
+    rule."""
+    if item["release"]:
+        return False
+    return run == 1 or "base" not in item or not selfmerge.review2_after(item, item["base"])
 
 
 def _review(item: Mapping[str, Any], run: int) -> str | None:
@@ -256,7 +260,7 @@ class Facts:
     for a person (ADR-3398)."""
     hold: Mapping[str, Any] | None = None
     """The condition of the hub's merge that holds a `waiting` one whose own row is `merge_ready`
-    (`review_source.held_by`), None for every other."""
+    (`agent_hub.evaluation.hold`), None for every other."""
 
     @property
     def ready(self) -> bool:
@@ -295,10 +299,9 @@ def facts_of(row: Sequence[Any]) -> Facts:
     )
 
 
-def facts(connection: Connection, pulls: Sequence[UUID], *, records: bool, now: datetime) -> dict[UUID, Facts]:
-    """The open ones among `pulls` by their ID as they stand at `now`. `records` is the switch `records_decide`
-    (`review_source.params`)."""
-    rows = connection.execute(FACTS, {"ids": list(pulls), **review_source.params(records, now)}).fetchall()
+def facts(connection: Connection, pulls: Sequence[UUID], *, records: bool) -> dict[UUID, Facts]:
+    """The open ones among `pulls` by their ID. `records` is the switch `records_decide` (`review_source.params`)."""
+    rows = connection.execute(FACTS, {"ids": list(pulls), **review_source.params(records)}).fetchall()
     return {row[0]: facts_of(row) for row in rows}
 
 

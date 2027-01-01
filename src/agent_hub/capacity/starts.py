@@ -1915,6 +1915,9 @@ def dispatch(
             raise
         unjudged = later.waits(req)  # the worker ends, renews or settles the ticket, as after `close_or_leave`
     if unjudged is not None:
+        if req.kind == "run" and unjudged.get("placement_state") == "lost":
+            # a started test whose target fell silent: its task no longer works (ADR-4759), after the commit
+            effects.signal(runplace.SIGNAL, task_id=task_id)
         return later.told(db, device, req, unjudged, now) if leave else unjudged
     if leave:
         # a judgement reads every device of the workgroup: never in a request, also while its locks are free (ADR-1191,
@@ -1990,6 +1993,8 @@ def _under_lock(
             # the target learns of its attempt at once, not with its next periodic reconcile: the hint goes out after
             # the commit (`Effects.flush` of the route), as the report and the cancel hint the other device
             effects.hint(answer["device_id"], "reconcile", {})
+            # the test now waits for the VM of this attempt, which a runner of before ADR-4759 never says
+            effects.signal(runplace.SIGNAL, task_id=task_id)
         return answer
     if vm_class is None or vm_class not in CLASSES or req.cpus not in CLASSES[vm_class].cpus:
         ended = _unoffered_placed(db, device, req, now, key)
