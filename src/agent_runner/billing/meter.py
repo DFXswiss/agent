@@ -52,9 +52,13 @@ intervals of a tick are therefore kept in `runner.billing_item` and combined (`_
   the VM, the bearer, the person, the capacity, the class, the booking and the number of sessions that share the VM
   (`runner.billing_item.sharers`). The shares are those of each tick, added up, so each session has to the millisecond
   what one item per tick gave it.
-- With the same number of sharers the runtime is spread evenly over the interval. The hub relies on that where it
-  splits an item in proportion to its time: at the end of a Mac's minimum period (`agent_hub.billing.outbox`,
-  `agent_hub.billing.mac`) and where a price begins (`agent_hub.billing.prices.priced`, `agent_hub.consumption.prices`).
+- The item keeps every tick it combines (`ticks`: its length and the share, in milliseconds; none on an item of one
+  tick). The hub charges tick by tick (`agent_hub.billing.ticks`): it splits a tick, never the item, where a price
+  begins or a Mac's minimum ends, and rounds each tick's amount, so an item costs exactly what an item per tick cost.
+- Only a hub of `billing.api >= 5` takes `ticks` (`state.ticks`). Towards an older one nothing is combined: every tick
+  is written at once as items of its own, without the limit of `MAX_ITEMS`, and what was combined before is written tick
+  by tick (`_sent`). A combined item that was already in the outbox when the hub went back to an older one is refused
+  there, and what it measured follows tick by tick (`agent_runner.sync.resync.as_before`).
 - An item is written when it covers `ITEM_S`, and at the tick that does not continue it: another person, capacity,
   booking or number of sharers, a session that holds the VM no longer, a VM that stopped, metering switched off.
 - An item of several ticks lies within one UTC hour. The tick that reaches the next hour is an item of its own, as
@@ -98,9 +102,11 @@ from agent_runner.credentials import acting
 from agent_runner.model.gateways import running_service
 from agent_runner.prompts import hub_queue
 from agent_runner.sessions.records import time_text
+from agent_runner.sync import resync
 from agent_runner.vm.capacity import LEGACY_VM_DISK_GIB
 
 TICK_S = 5.0
+MILLISECOND = timedelta(milliseconds=1)
 MAX_ITEM_MS = 3_600_000
 ITEM_S = 120.0
 """The time one item covers while nothing changes: 24 ticks. With 60 s the items at the ends of short sessions and at
@@ -110,7 +116,9 @@ USD per package and hour of the price list of 2026-12-22."""
 MAX_ITEMS = 10
 """The most items one tick writes, but for the first intervals of Macs (module docstring): 240 bearers per `ITEM_S`;
 with more, the items grow longer."""
-SPAN = frozenset({"from", "to", "runtime_ms"})
+MAX_TICKS = 1000
+"""The most ticks of one item (`contracts/outbox/objects.json` `body_runtime`); an hour has 720."""
+SPAN = frozenset({"from", "to", "runtime_ms", "ticks"})
 """The fields of an item that say how much it measured; all others say of what (`_bearing`)."""
 HOLDING = frozenset({"agent_starting", "prompt_delivering", "working", "idle", "resuming", "stopping"})
 SESSION_KIND = "session"
@@ -322,44 +330,65 @@ def _bearing(item: Mapping[str, Any], sharers: int) -> tuple[int, str]:
 
 def _continues(item: Mapping[str, Any], later: Mapping[str, Any]) -> bool:
     """`later` begins where `item` ends, and both together lie within one UTC hour (`YYYY-MM-DDTHH`; an interval that
-    ends on the hour already counts to the next one, as the hub books a charge by its end)."""
-    return bool(item["to"] == later["from"] and item["from"][:13] == later["to"][:13])
+    ends on the hour already counts to the next one, as the hub books a charge by its end). An item kept since before
+    `ticks` is continued by none: what it measured is no longer known tick by tick."""
+    whole = "ticks" in item and len(item["ticks"]) < MAX_TICKS
+    return bool(whole and item["to"] == later["from"] and item["from"][:13] == later["to"][:13])
 
 
-def _covers(item: Mapping[str, Any]) -> float:
-    """The seconds between the item's `from` and `to`."""
-    return (datetime.fromisoformat(item["to"]) - datetime.fromisoformat(item["from"])).total_seconds()
+def _length_ms(item: Mapping[str, Any]) -> int:
+    """The milliseconds between the item's `from` and `to`, as the hub reads them."""
+    return (datetime.fromisoformat(item["to"]) - datetime.fromisoformat(item["from"])) // MILLISECOND
+
+
+def _sent(body: Mapping[str, Any], combined: bool) -> list[dict[str, Any]]:
+    """The items a kept one is written as: itself, without `ticks` when it has only one or none, or, towards a hub that
+    does not take them (not `combined`), one per tick."""
+    ticks = body.get("ticks", ())
+    if combined and len(ticks) > 1:
+        return [dict(body)]
+    return resync.per_tick(body)
 
 
 async def _combine(
-    conn: AsyncConnection[Any], outbox: Any, measured: Sequence[_Measured], reached: Mapping[str, str]
+    conn: AsyncConnection[Any],
+    outbox: Any,
+    measured: Sequence[_Measured],
+    reached: Mapping[str, str],
+    *,
+    combined: bool = True,
 ) -> int:
-    """Add the intervals of this tick to the items not written yet, and write the due ones (module docstring); their
-    number. `reached` is the time through which each running VM is measured: an item that ends before it is continued
-    no more."""
+    """Add the intervals of this tick to the items not written yet, and write the due ones (module docstring); the
+    number of items written. `reached` is the time through which each running VM is measured: an item that ends before
+    it is continued no more. Not `combined`: the hub takes no combined item, so everything is written."""
     cursor = await conn.execute("SELECT id, body, sharers FROM runner.billing_item ORDER BY id")
     rows = [_Row(int(number), dict(body), int(sharers)) for number, body, sharers in await cursor.fetchall()]
     # an item kept since before `sharers` (-1) has the bearing of no interval: it is written as it is, continued by none
     newest = {_bearing(row.body, row.sharers): row for row in rows}
     for one in measured:
-        bearing = _bearing(one.body, one.sharers)
+        bearing, tick = _bearing(one.body, one.sharers), [_length_ms(one.body), one.body["runtime_ms"]]
         row = newest.get(bearing)
         if row is not None and _continues(row.body, one.body):
             row.body["to"] = one.body["to"]
             row.body["runtime_ms"] += one.body["runtime_ms"]
+            row.body["ticks"].append(tick)
             row.changed = True
         else:
-            row = newest[bearing] = _Row(None, one.body, one.sharers, one.at_once)
+            row = newest[bearing] = _Row(None, one.body | {"ticks": [tick]}, one.sharers, one.at_once)
             rows.append(row)
-    now_due = [row for row in rows if row.at_once]
+    now_due = [row for row in rows if row.at_once or not combined]
     others = [
         row
         for row in rows
-        if not row.at_once and (row.body["to"] != reached.get(row.body["vm_id"]) or _covers(row.body) >= ITEM_S)
+        if not row.at_once
+        and (row.body["to"] != reached.get(row.body["vm_id"]) or _length_ms(row.body) >= ITEM_S * 1000)
     ]
-    due = [*now_due, *others[: max(MAX_ITEMS - len(now_due), 0)]]
+    due = [*now_due, *others[: max(MAX_ITEMS - len(now_due), 0)]] if combined else now_due
+    written = 0
     for row in due:
-        await outbox.enqueue(conn, "runtime", row.body)
+        for body in _sent(row.body, combined):
+            await outbox.enqueue(conn, "runtime", body)
+            written += 1
         row.written = True
     gone = [row.id for row in due if row.id is not None]
     if gone:
@@ -378,7 +407,7 @@ async def _combine(
             " FROM unnest(%s::jsonb[], %s::integer[]) WITH ORDINALITY AS r (body, sharers, n) ORDER BY r.n",
             ([Jsonb(row.body) for row in new], [row.sharers for row in new]),
         )
-    return len(due)
+    return written
 
 
 async def measure(
@@ -392,11 +421,12 @@ async def measure(
     vm_class: str | None = None,
     device_id: str | None = None,
     bookings: bool = False,
+    combined: bool = True,
 ) -> int:
     """One pass in the caller's transaction (module docstring); the number of `runtime` items written (with
     `triggered_by` when `triggered`, with the VM's capacity when `capacity`, with the bearer and the device's class
     `vm_class` - and for a VM no session bears, the device `device_id` bearing those no workgroup holds - when it is
-    given, and with the booking of a booked Mac when `bookings`)."""
+    given, and with the booking of a booked Mac when `bookings`), combined over the ticks when `combined`."""
     fields = _Fields(triggered, capacity, vm_class, device_id, bookings)
     vms: list[MeteredVm] = []
     for source in sources():
@@ -427,7 +457,7 @@ async def measure(
         for begin, end in pieces(start, now):
             first = vm.vm_kind == MAC_KIND and begin == origin
             measured.extend(_Measured(body, len(vm.sessions), first) for body in _items(vm, begin, end, fields))
-    return await _combine(conn, outbox, measured, reached)
+    return await _combine(conn, outbox, measured, reached, combined=combined)
 
 
 def whole_ms(wall: float) -> datetime:
@@ -449,7 +479,8 @@ async def tick(context: Any, service: Any) -> int:
         # switched on (again) starts at that moment and never counts the time in between
         async with env.transaction() as conn:
             await conn.execute("DELETE FROM runner.billing_meter")
-            return await _combine(conn, env.outbox, [], {})  # what was measured before is still written
+            # what was measured before is still written
+            return await _combine(conn, env.outbox, [], {}, combined=state.ticks(env.desired))
     now = whole_ms(env.wall())
     async with env.transaction() as conn:
         return await measure(
@@ -462,6 +493,7 @@ async def tick(context: Any, service: Any) -> int:
             vm_class=_device_class(context) if state.bearers(env.desired) else None,
             device_id=getattr(env, "device_id", None),
             bookings=state.bookings(env.desired),
+            combined=state.ticks(env.desired),
         )
 
 

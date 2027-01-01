@@ -9,7 +9,10 @@ The estate: the one of `test_runner_version_timing.py` (`DEVICES` online devices
 `RECORDS` subscription records of the session owner, `HISTORY` audit rows of the devices without an organization over a
 week - half of them `runner.inbound_rejected` of those records, half other rows of the devices -, and the refusals of
 `REFUSING` devices at the incident's rate over the last two hours (`BURST`), and `LIMITS` refused orders of the
-records over a week; every device connected before that week, so every refusal counts as one of its current runner. The
+records over a week; every device connected before that week, so every refusal counts as one of its current runner.
+Since #4866 also `PLACED` placed VMs that started and were given up in the window, each of another resting session,
+every `UNANSWERED_EVERY`-th inside a start without an answer and each session with `REQUESTS_BEFORE` older such
+starts, so `health.failures` is measured with the rows of `health.PLACED_SQL` and its probe with a history. The
 writer also holds an own subscription and an own API key, with `OWN_LIMITS` refused orders of them over a week and the
 refusals of their fetches by the refusing devices at the incident's rate (`reach._OWN_REFUSED`, measured on its own).
 The second program's subscriptions stand at the same volume (`_program`): the organization holds `RECORDS` further
@@ -96,6 +99,51 @@ RATE = 12
 BURST = REFUSING * RATE * 120
 """The refusals of the refusing devices over the last two hours."""
 
+PLACED = 3000
+"""Placed VMs that started and that their source gave up in the window, each of another session: the ends of placed
+test VMs of half an hour at a hundred a minute (2026-12-31 had about six test runs a minute)."""
+UNANSWERED_EVERY = 10
+"""Every tenth of them was given up inside a start that got no answer (`health.PLACED_SQL`); the others ended as a test
+run ends."""
+REQUESTS_BEFORE = 100
+"""Earlier failed starts of each of those sessions, all older than `health.REQUEST_SPAN_SECONDS` before the VM's start:
+the history the probe of `health.PLACED_SQL` must not read."""
+REQUESTS_INSIDE = 5
+"""Failed starts of each of those sessions inside that span that ended before the VM started: what the probe reads of
+a session that asked several times and finds no match in."""
+_PLACED_STARTS = """
+WITH d AS (SELECT array_agg(id ORDER BY id) AS a FROM hub.device),
+  s AS (SELECT x.id, row_number() OVER (ORDER BY x.id) AS i FROM
+    (SELECT id FROM hub.session WHERE state <> 'failed' AND id <> %(session)s ORDER BY id LIMIT %(count)s) x)
+INSERT INTO hub.work_start (session_id, caller, ticket, cpus, memory_mib, kind, created_at, expires_at, retry_at,
+  closed_at, disk_mib)
+SELECT s.id, d.a[1 + s.i %% cardinality(d.a)], lpad(to_hex(s.i), 16, '0'), 1, 2048, 'work', t.at, t.at, t.at, t.at,
+  15360
+FROM s, d, LATERAL (SELECT %(now)s::timestamptz - make_interval(secs => 60 + s.i %% %(spread)s) AS at) t
+"""
+"""One closed work VM start per session, spread over the window; the ticket is the number of the start."""
+_PLACED = f"""
+WITH d AS (SELECT array_agg(id ORDER BY id) AS a FROM hub.device)
+INSERT INTO hub.work_placement (id, work_start, session_id, task_id, source, target, cpus, memory_mib, disk_mib, state,
+  reason, created_at, expires_at, started_at, ended_at)
+SELECT {V7}, w.seq, x.id, x.task_id, w.caller, d.a[1 + (n.i + 1) % cardinality(d.a)], 1, 2048, 15360, 'cancelled',
+  '{health.GIVEN_UP}', w.created_at, w.created_at, w.created_at, w.created_at + interval '30 seconds'
+FROM hub.work_start w JOIN hub.session x ON x.id = w.session_id, d,
+  LATERAL (SELECT ('x' || w.ticket)::bit(64)::bigint AS i) n
+"""
+"""The placement of each of those starts on the next device: it started there and its source gave it up."""
+_REQUESTS = f"""
+INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state, error_code,
+  created_at, decided_at, finished_at)
+SELECT {V7}, x.org_id, x.wg_id, x.task_id, x.id, p.source, x.owner_id, 'test.run', 'failed',
+  '{health.PLACED_UNANSWERED}', t.at, t.at, t.at + interval '5 minutes'
+FROM hub.work_placement p JOIN hub.work_start w ON w.seq = p.work_start JOIN hub.session x ON x.id = p.session_id,
+  generate_series(1, %(count)s) g,
+  LATERAL (SELECT p.started_at - make_interval(secs => %(before)s + g * %(every)s) AS at) t
+WHERE ('x' || w.ticket)::bit(64)::bigint %% %(nth)s = 0
+"""
+"""Failed starts without an answer of the sessions of every `nth` placement, `count` each, the first `before` +
+`every` seconds before the VM started and each ended five minutes after it was made."""
 _FAILED = """
 WITH t AS (SELECT array_agg(id) AS a FROM hub.task WHERE id <> %(task)s),
   d AS (SELECT array_agg(id) AS a FROM hub.device)
@@ -267,7 +315,16 @@ SELECT {V7}, o, %(program)s, 1, 1, '{{}}', '\\x00', decode(repeat('00', 64), 'he
 """
 """One further record of the second program's subscription per admin organization (ADR-1882): what the placement
 counts on a device whose runner opens such records (`reach._records`, Review 2 of #2397 at 008f614)."""
-SEEDED_HERE = (*SEEDED, "hub.access_decision", "hub.credential", "hub.audit", "hub.access_limit")
+SEEDED_HERE = (
+    *SEEDED,
+    "hub.access_decision",
+    "hub.credential",
+    "hub.audit",
+    "hub.access_limit",
+    "hub.work_start",
+    "hub.work_placement",
+    "hub.operation",
+)
 ADMIN_SEEDED = (
     "hub.org",
     "hub.org_member",
@@ -306,6 +363,14 @@ def _seed(desk: Desk, owner: psycopg.Connection[Any], task: str, session: str) -
         owner.execute(_DECISIONS, values)
         owner.execute(_DECISION_LIMITS, {"since": now - timedelta(seconds=window)})
         owner.execute(_LIMITS, {**values, "org": desk.org, "count": LIMITS})
+        # the placed VMs given up in the window, the starts without an answer among them and the older ones (#4866)
+        owner.execute(_PLACED_STARTS, {**values, "count": PLACED, "spread": window - 120})
+        owner.execute(_PLACED)
+        span = health.REQUEST_SPAN_SECONDS
+        owner.execute(_REQUESTS, {"count": REQUESTS_BEFORE, "before": span, "every": 600, "nth": 1})
+        # inside the span, but ended before the VM started: read by the probe and no match
+        owner.execute(_REQUESTS, {"count": REQUESTS_INSIDE, "before": 600, "every": 600, "nth": 1})
+        owner.execute(_REQUESTS, {"count": 1, "before": 0, "every": 20, "nth": UNANSWERED_EVERY})
     _checkpoint()
     with owner.transaction():
         found = owner.execute("SELECT seq, hash, at FROM hub.audit ORDER BY seq DESC LIMIT 1").fetchone()
@@ -328,7 +393,10 @@ def _seed(desk: Desk, owner: psycopg.Connection[Any], task: str, session: str) -
         targets = [f"{desk.scene.writer.id}:{kind}" for kind in kinds]
         _burst(owner, _OWN_AUDIT, {**values, "at": head["at"], "targets": targets})
         _program(desk, owner, {**values, "at": head["at"]})
-        owner.execute("ANALYZE hub.session, hub.access_decision, hub.credential, hub.audit, hub.access_limit")
+        owner.execute(
+            "ANALYZE hub.session, hub.access_decision, hub.credential, hub.audit, hub.access_limit, hub.work_start,"
+            " hub.work_placement, hub.operation"
+        )
 
 
 def _burst(owner: psycopg.Connection[Any], statement: str, values: dict[str, Any]) -> None:
@@ -548,6 +616,22 @@ def _reach_figures(
     }
 
 
+def _counted_by_index(connection: Any, now: Any, devices: list[str]) -> None:
+    """The count holds every failure in the window, none before it, and every placed VM given up inside a start
+    without an answer, and the probe of each placement of `health.PLACED_SQL` reads the partial index of the failed
+    starts without an answer. The placements themselves are all of the window here, so the planner may read their
+    table whole."""
+    counted = health.failures(connection, now, devices)
+    assert sum(counted.values()) == FAILED_NOW + PLACED // UNANSWERED_EVERY
+    chosen = "= ANY(%(devices)s::uuid[])"
+    statement = health.FAILURES_SQL.format(
+        sessions=f"f.device_id {chosen}", operations=f"o.device_id {chosen}", placements=f"p.target {chosen}"
+    )
+    asked = {**health.params(now), "devices": sorted(devices)}
+    plan = "\n".join(str(row[0]) for row in connection.execute(f"EXPLAIN {statement}", asked).fetchall())
+    assert "operation_placed_unanswered" in plan, plan
+
+
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
 def test_the_subscription_reach_and_the_access_failures_answer_within_the_maximum_at_production_volume(
@@ -570,8 +654,7 @@ def test_the_subscription_reach_and_the_access_failures_answer_within_the_maximu
         candidates = load.refreshed(connection, load.candidates(connection, desk.wg, now, online), locked=False)
         devices = [item.device_id for item in candidates]
         assert len(devices) > 300
-        counted = health.failures(connection, now, devices)
-        assert sum(counted.values()) == FAILED_NOW  # every failure in the window, none before it
+        _counted_by_index(connection, now, devices)
         figures["health.failures (candidates)"] = _slowest(lambda: health.failures(connection, now, devices))
         figures["health.failures (textfile)"] = _slowest(lambda: health.failures(connection, now))
         auto = reach.Walk(reach.AUTO)

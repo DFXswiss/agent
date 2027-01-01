@@ -2697,12 +2697,13 @@ The hub runs no heavy check, on a release head and on an order neither ([ADR-455
    Several hub processes run it: one changes a head only under a lock and only while the pull request still stands as it read it.
 3. **Place**: the job `ciplace.place` puts each check on an eligible device with room, one that announces `ci.hub_check`; there is no controller's device that comes first.
    A check a device has room for is placed by the next round of the job, however many writers wait for the global audit lock; only a placement lock held for longer, an earlier check that waits, or a round that is full leaves it to a later one.
-   A check without a device for a minute says why in its check run: that no device had room, with the time of that judgement; or that it was not judged yet, since earlier checks or other work of the hub went first.
+   A check without a device for a minute says why in its check run: that no device had room, with the time of that judgement; or that it is not judged now, since earlier checks or other work of the hub went first.
    A check run is public, so it says nothing about the devices: no ID, no number of them and no reason of a single one (CONTRIBUTING.md, "Which machines exist is data of the hub").
-   The reason of each device assigned to the workgroup stays in the hub (`hub.ci_placement.waits`).
+   The reason of each device assigned to the workgroup stays in the hub (`hub.ci_placement.waits`), and the CI tab of the task shows it to the readers of the workgroup ([06-web.md](06-web.md) section 5.6a).
    While a check goes on waiting for room, that judgement is renewed at most every 10 minutes, since all writes of the hub to GitHub share one budget.
-   A new reason and the end of the wait wake the job that writes the check run.
-   So these words stay until the device that gets the check claims it.
+   A new reason and the end of the wait wake the job that writes the check run and tell the open pages of the task (frame `ci_waits`), each right after its commit and before the next check of the round.
+   The minute after which a check run begins to say why ends with such a wake as well.
+   The words of a judgement without room stay until the device that gets the check claims it; every other reason ends with the placement.
    A device that refuses the VM or is lost gives the check back, and the hub places it on another one.
    A check whose link GitHub does not give for 10 minutes leaves its device as well and ends `transfer_failed`, which runs again within the bounds of `ci_retry`.
 4. **Run**: the device reads the check in `ci_checks` of its state, claims it, downloads the head by GitHub's short-lived link, runs the command in a fresh CI VM and reports the end in plain (`agent_runner.ci.hub_checks`).

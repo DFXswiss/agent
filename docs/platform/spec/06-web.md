@@ -241,6 +241,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/t/:task/ci/checks`
   - Screen: the full list of the checks of one of these runs (`?run=`, §5.6a, ADR-796)
   - Right: task:read
+- Route: `/o/:org/t/:task/ci/waiting`
+  - Screen: the full list of the checks of the task that wait for a device, with `?run=` those of one run (§5.6a, ADR-796)
+  - Right: task:read
 - Route: `/o/:org/t/:task/links`
   - Screen: the full list of the links of the task (§5.2b, ADR-796)
   - Right: task:read
@@ -3310,6 +3313,7 @@ The task list links here
 
 - Sessions, their charges and consumption, operations, history, links, the action record and the versions of a whiteboard entry: newest first or oldest first; the links by name as well.
 - Linked pull requests and the runs of the platform's own checks: newest first or oldest first, both by the hub.
+- The checks that wait for a device: the order of the queue or by name.
 - Watchers, work logs and the runs of the rules: newest first or oldest first, both by the hub, or by name, of the person or of the rule, which only the client knows.
 - The files of a run: newest first, oldest first or by path.
 - The queue: the next one first or last.
@@ -4310,6 +4314,15 @@ The page states no number of the nights, because the hub names none ([E-101](../
   After a failed read, for a run with more events than the page reads, and for one with an event that does not verify or is left out, it says "Could not be read in full" / "Konnte nicht vollständig gelesen werden" (`data-state="unread"`).
   An event whose header is missing or names no usable run may belong to any run of the task, so while the page holds one it shows no state of any of them.
   The same holds for an event the live channel adds: while it is being checked the run is being read, and one that does not verify takes the state away; one that names another kind or task has no effect.
+- **Waiting for a device** (contracts/changes/CI-WAITS.md).
+  Above the runs a card names the checks of the hub's own queue that no device has yet (`ui/task-tabs/ci/Waits.tsx`, `core/ci/waits.ts`): no event tells of them, and their public check run says nothing about the devices.
+  Checks of one run that wait since the same time for the same reason are one entry: pull request and commit, the names with their cores, since when they wait, why, and each device of the workgroup by its name under the first point it fails on.
+  "Why" is that no device can take it with the time of that judgement, that it stands behind an earlier check or that other placements went first, each since when, or that no judgement of the devices is stored: before the first round, and after a device gave the check back.
+  The tab shows the first ten checks of the queue, the address of one run the first ten of its own (`waiting_run`), and with more "Show all" leads to the list page `/o/:org/t/:task/ci/waiting`, which keeps the run (`?run=`).
+  The link and the page state no number, because the hub stores none of a queue that moves on ([E-101](../KONZEPT.md#e-101)).
+  That page has one row per check, ten a page while scrolling, with a search over pull request, commit and check, in the order of the queue or by name.
+  The list (`waiting` of the runs' route, read as `?limit=1&events=1`) is read on opening, at every live frame `ci_waits` of the task and after a reconnect; a failed read keeps what was read and offers "Try again".
+  While every check of a run waits, its address shows this card in place of "not known".
 - **One head.**
   `?tab=ci&run=<run>` (a UUIDv7; anything else is ignored) shows that run alone with "All runs of this
   task"; the CI controller gives this address to every status of the head's checks (`agent/ci` and each
@@ -4326,13 +4339,14 @@ The page states no number of the nights, because the hub names none ([E-101](../
   That page reads ten runs at a time by the hub's cursor while scrolling, newest first or oldest first by the hub, with a search over the runs read so far.
   The checks of one run are at most 20: a run shows its first ten, and "Show all {n}" leads to the list page of its checks.
   The view type of the UI health report is `task.ci` (`contracts/enums/ui-views.json`); the
-  volume gate measures the tab and both list pages (`e2e/volume/task-tabs.spec.ts`, one run per round of the volume task).
+  volume gate measures the tab and its three list pages (`e2e/volume/task-tabs.spec.ts`, one run per round of the volume task).
 - Test IDs: `task.ci` (`data-status`), `ci.runs`, `ci.run` (`data-run`, `data-state`), `ci.run.head`, `ci.run.state`,
   `ci.run.open`, `ci.run.replaced`, `ci.run.newest`, `ci.all`, `ci.check` (`data-check`, `data-state`, `data-failed`), `ci.check.state`,
   `ci.check.reason`, `ci.check.exit`, `ci.check.summary`, `ci.check.started`, `ci.check.duration`, `ci.check.log`,
   `ci.loading`, `ci.empty`, `ci.failed` (the shared `LoadError` of §12.6 with its "Try again"),
   `ci.runs.overview` and `ci.checks.overview` (`.show-all`), the list pages `ci.runs.all` and `ci.checks.all` (`.back`, `.title`, `.rows`),
-  `ci.checks.reading` (`data-state`: `reading`, `unread`).
+  `ci.checks.reading` (`data-state`: `reading`, `unread`), `ci.waits` (`.list`, `.overview.show-all`, `.failed`), `ci.waiting.all`, `ci.wait` (`data-run`, `data-why`),
+  `ci.wait.head`, `ci.wait.checks`, `ci.wait.why`, `ci.wait.devices` (`data-reason`).
 
 ### 5.6b Deep link of a pull request (`/github/:owner/:repo/pull/:number`, PR-DEEP-LINK)
 

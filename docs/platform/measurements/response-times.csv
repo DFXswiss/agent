@@ -245,6 +245,8 @@ GET /o/{org}/t/{task}/ci,0,0,,500,
 
 GET /o/{org}/t/{task}/ci/checks,0,0,,500,
 
+GET /o/{org}/t/{task}/ci/waiting,0,0,,500,
+
 GET /o/{org}/t/{task}/consumption/machines,0.3,2026-12-27T14:20:52.954Z,,500,
 
 GET /o/{org}/t/{task}/consumption/sessions,0.2,2026-12-27T14:20:48.922Z,,500,

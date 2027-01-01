@@ -45,7 +45,7 @@ from uuid import UUID
 
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
-from agent_hub.scheduler.core import LOAD_FULL_PCT, LOAD_KEYS
+from agent_hub.scheduler.core import LOAD_FULL_PCT, LOAD_KEYS, measurement
 from agent_hub.stream.backlog import Backlog
 
 LOG = logging.getLogger("agent_hub.stream")
@@ -225,7 +225,9 @@ class DeviceSocket:
     run_relay: bool = False
     """The device announced `agent_hub.device.features.RUN_RELAY` on this connection (`agent_hub.relay.paths`)."""
     clock: Callable[[], datetime] = lambda: datetime.now(UTC)
-    """The hub's clock, which gives each heartbeat the time it arrived at."""
+    """The hub's clock, read once for each heartbeat when it arrives."""
+    wrote_rows: bool = False
+    """A frame of this socket wrote audit rows since it last waited for room (`agent_hub.stream.backlog.Rows.room`)."""
     _hints: deque[str] = field(default_factory=deque)
     _refusals: deque[str] = field(default_factory=deque)
     _lanes: deque[deque[str]] = field(default_factory=deque)
@@ -297,9 +299,12 @@ class DeviceSocket:
     async def _beat(
         self, on_heartbeat: Any, capacity: dict[str, Any], states: dict[str, str] | None, arrived: datetime
     ) -> None:
-        """Record one heartbeat with what its own frame named and the time it arrived at, unless the socket ended while
-        it waited for its turn."""
-        if self.close_code is None and not await on_heartbeat(capacity, states, arrived):
+        """Record one heartbeat with what its own frame named and the time it arrived at. When the socket ended while it
+        waited for its turn, only one with a load measurement is still recorded: the history keeps every measurement
+        the hub received (ADR-819 section 3)."""
+        if self.close_code is not None and measurement(capacity) is None:
+            return
+        if not await on_heartbeat(capacity, states, arrived):
             self.close(POLICY)
 
     async def receive_loop(

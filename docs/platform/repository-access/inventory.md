@@ -1052,7 +1052,7 @@ Closed by RA-07.
 | `GET /tasks/{task}/todos` | `records/routes.py:223` | repository, number and head | Task |
 | `GET /tasks/{task}/operations` | `operations/routes.py:109` | kinds of GitHub operations and results, content sealed | none, own work |
 | `GET /operations/{id}` | `operations/routes.py:124` | the same for one | none, own work |
-| `GET /tasks/{task}/ci-runs` | `contexts/routes.py:608` | number and time of check runs, content sealed | none, own work |
+| `GET /tasks/{task}/ci-runs` | `contexts/routes.py:608` | number and time of check runs, content sealed; repository, pull request, commit and name of checks waiting for a device | none, own work |
 | `GET /tasks/{task}/rule-runs` | `automation/routes.py:269` | that a pull request was opened or merged | Task |
 | `GET /sessions/{session}/terminal/{request}` | `terminal/routes.py:100`, WebSocket | that a release review runs | none, own work |
 
