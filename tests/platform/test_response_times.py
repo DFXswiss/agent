@@ -505,7 +505,15 @@ def test_a_measurement_within_its_maximum_takes_the_time_back(tmp_path: Path, ms
     assert text == held
 
 
-REAL = "2026-12-24T08:58:05.583Z"
+@pytest.mark.parametrize(("before", "until"), [("185.5", ""), ("500.0", ""), ("500.1", UNTIL), ("100.0", UNTIL)])
+def test_an_overrun_the_row_has_left_hands_its_time_to_no_later_one(tmp_path: Path, before: str, until: str) -> None:
+    """Over the former bound of 100 ms when its time was set, and within the maximum of the row now."""
+    held = HEADER + f"GET /v1/me,{before},{AT},{UNTIL}\n"
+    _, text, _ = run(tmp_path, held, line("2026-12-24T10:00:00Z", "GET", "/v1/me", "630.0"))
+    assert text == HEADER + f"GET /v1/me,630.0,2026-12-24T10:00:00.000Z,{until}\n"
+
+
+REAL ="2026-12-24T08:58:05.583Z"
 """When production measured its value in the tests of `--keep-production`."""
 
 

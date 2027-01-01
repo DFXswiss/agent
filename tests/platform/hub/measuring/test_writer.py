@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-
 import pytest
 
 from agent_hub.dfx_app.provider import DfxAppError
@@ -20,16 +18,10 @@ A = Change("test-results", "a", "a,fail", "a,pass")
 B = Change("test-results", "b", "b,pass", "b,fail")
 
 
-def text(
-    newer: Mapping[str, tuple[str, ...]],
-    refused: Sequence[Change],
-    unreadable: Sequence[Change],
-    gone: Sequence[Change],
-) -> tuple[str, str]:
-    out = f", refused: {[one.entry for one in refused]}" if refused else ""
-    out += f", unreadable: {[one.entry for one in unreadable]}" if unreadable else ""
-    out += f", gone: {[one.entry for one in gone]}" if gone else ""
-    return "a title", f"newer: {sorted(entry for entries in newer.values() for entry in entries)}{out}"
+def text(outcome: writer.Outcome) -> tuple[str, str]:
+    left = {name: getattr(outcome, name) for name in ("refused", "unreadable", "gone", "moved")}
+    out = "".join(f", {name}: {[one.entry for one in changes]}" for name, changes in left.items() if changes)
+    return "a title", f"newer: {sorted(entry for entries in outcome.newer.values() for entry in entries)}{out}"
 
 
 def write(github: GitHub, *changes: Change) -> writer.Written:
@@ -238,6 +230,19 @@ def test_a_row_that_left_the_list_is_named_apart_and_alone_writes_nothing() -> N
     write(github, A, B)
     assert github.branch().files[TESTS] == left.replace("b,pass", "b,fail")
     assert github.pulls[0]["body"] == "newer: [], gone: ['a']"
+
+
+def test_a_row_whose_ignore_nobody_can_judge_is_named_apart_and_alone_writes_nothing() -> None:
+    """The list has entries the hub did not read yet, as no reading of it is handed over here."""
+    was, becomes = ("a,2026-12-20T01:00:00Z,1,2,fail,", "a,2026-12-27T01:00:00Z,1,2,fail,2027-01-10T00:00:00Z")
+    held = f"{HEAD}{was}\nb,pass\n"
+    github = GitHub({**FILES, TESTS: held, f"{TESTS.removesuffix('.csv')}/README.md": "What these files are."})
+    ignored = Change(A.list, "a", was, becomes)
+    assert refusal(github, ignored) == writer.NOTHING_CHANGED
+    assert github.writes == []
+    write(github, ignored, B)
+    assert github.branch().files[TESTS] == held.replace("b,pass", "b,fail")
+    assert github.pulls[0]["body"] == "newer: [], moved: ['a']"
 
 
 def test_a_repository_without_develop_or_with_an_unreadable_answer_is_named() -> None:

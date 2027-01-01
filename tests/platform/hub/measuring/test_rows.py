@@ -6,6 +6,7 @@ from datetime import datetime
 
 import pytest
 
+from agent_hub.measuring import rules
 from agent_hub.measuring.rows import carry
 from agent_hub.measuring.store import Change
 from agent_hub.pulls import lists
@@ -334,7 +335,68 @@ def test_beside_entries_no_line_enters_with_an_ignore_the_row_does_not_have(
         carried = carry(text, [renewed], entries=True, ignored=None if has is None else ends(has))
         entered = end.join([HEAD.strip(), f"{name},{AT},1.7,4,{becomes}", ""])
         assert carried.text == (entered if taken else text)
-        assert (carried.newer, carried.refused, carried.unreadable) == ((), () if taken else (renewed,), ())
+        left = () if taken else (renewed,)
+        unknown = has is None  # then the ignore alone keeps the line out, and it is named so
+        assert (carried.refused, carried.moved) == (() if unknown else left, left if unknown else ())
+        assert (carried.newer, carried.unreadable) == ((), ())
+        assert [one.becomes for one in carried.entered] == ([f"{name},{AT},1.7,4,{becomes}"] if taken else [])
+
+
+CAME = "2026-12-21T00:00:00Z"
+"""An ignore that had come before the run."""
+
+
+@pytest.mark.parametrize("name", ["a", '"a"'], ids=["as it was", "changed"])
+@pytest.mark.parametrize(
+    ("held", "has", "brings", "writes"),
+    [
+        ("pass,", "", "", AT),  # the good run alone ended what an older entry still says
+        ("pass,", None, "", AT),  # also where the hub does not know the list: nothing hides then
+        (f"fail,{OLD}", "", "", AT),  # the line before says it already, and its time goes with it
+        (f"fail,{OLD}", OLD, OLD, AT),
+        (f"fail,{OLD}", None, OLD, AT),
+        ("pass,", SOON, "", ""),  # somebody ignored the row since, and the entry goes on saying so
+        ("pass,", SOON, SOON, SOON),
+        ("fail,", "", "", ""),  # nothing ended here
+        (f"fail,{SOON}", "", "", ""),
+        ("fail,", CAME, CAME, CAME),
+    ],
+)
+def test_a_failure_in_place_of_a_good_run_brings_no_ended_ignore_back(
+    name: str, held: str, has: str | None, brings: str, writes: str
+) -> None:
+    renewed = change("a", f"a,{OLD},1.5,2,{held}", f"a,{AT},1.7,4,fail,{brings}")
+    ignored = None if has is None else ends(has)
+    for end in ("\n", "\r\n"):
+        text = end.join([HEAD.strip(), f"{name},{OLD},1.5,2,{held}", ""])
+        carried = carry(text, [renewed], entries=True, ignored=ignored)
+        assert carried.text == end.join([HEAD.strip(), f"{name},{AT},1.7,4,fail,{writes}", ""])
+        row = lists.row_of("test-results", carried.entered[0].becomes)
+        assert row is not None
+        assert rules.ignored(row) == (writes == SOON)
+    # without entries nothing could bring it back, and a good run needs no such time
+    if brings == "":
+        carried = carry(text, [renewed], entries=False)
+        kept = held.partition(",")[2]
+        assert carried.entered[0].becomes == (renewed.becomes if name == "a" else f"{name},{AT},1.7,4,fail,{kept}")
+    passed = change("a", renewed.was, f"a,{AT},1.7,4,pass,")
+    assert carry(text, [passed], entries=True, ignored=ignored).entered[0].becomes == f"{name},{AT},1.7,4,pass,"
+
+
+@pytest.mark.parametrize(
+    ("before", "maximum", "kept"),
+    [
+        ("185.5", "500,", ""),  # an overrun of the former 100 ms, within the maximum now
+        ("630.0", "900,It waits.", ""),  # a person raised the maximum since
+        ("630.0", "500,", SOON),
+        ("5.0", "500,", SOON),  # never an overrun, so the ignore was given for what comes
+    ],
+)
+def test_a_new_overrun_takes_no_ignore_of_one_the_row_has_left(before: str, maximum: str, kept: str) -> None:
+    held = f"GET /a,{before},{OLD},{SOON},{maximum}"
+    renewed = Change("response-times", "GET /a", f"GET /a,{before},{OLD},{SOON}", f"GET /a,950.0,{AT},{SOON}")
+    carried = carry(f"{FULL}\n{held}\n", [renewed], entries=False)
+    assert carried.text == f"{FULL}\nGET /a,950.0,{AT},{kept},{maximum}\n"
 
 
 @pytest.mark.parametrize(("until", "kept"), [("", ""), (SOON, f",{SOON}")])

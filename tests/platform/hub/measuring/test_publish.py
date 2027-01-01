@@ -528,11 +528,47 @@ def test_a_value_over_its_maximum_that_is_faster_than_production_is_named_as_kep
 def test_a_value_is_judged_by_the_maximum_of_its_own_row() -> None:
     """Of a row that names none by the default, also for an endpoint this hub has another maximum for."""
     row = lists.Row("GET /a", lists.RUN, duration=700.0)
-    assert not publish._good(row)
-    assert publish._good(replace(row, maximum=900.0))
-    assert not publish._good(replace(row, maximum=699.9))
-    assert not publish._good(replace(row, entry="POST /v1/me/host/poll"))
-    assert publish._good(replace(row, duration=maximum.DEFAULT_MS))
+    assert not rules.good(row)
+    assert rules.good(replace(row, maximum=900.0))
+    assert not rules.good(replace(row, maximum=699.9))
+    assert not rules.good(replace(row, entry="POST /v1/me/host/poll"))
+    assert rules.good(replace(row, duration=maximum.DEFAULT_MS))
+
+
+@pytest.mark.parametrize(
+    ("before", "saw", "now", "said"),
+    [
+        ("10.0", "900,It waits.", "500,", "worse"),  # lowered during the run
+        ("10.0", "500,", "900,It waits.", "good"),  # raised
+        ("640.0", "900,It waits.", "500,", "slow"),  # over the lowered one before the run as well
+    ],
+)
+def test_the_text_judges_a_response_time_by_the_maximum_of_the_line_it_wrote(
+    scene: Scene, before: str, saw: str, now: str, said: str
+) -> None:
+    """A person changed the maximum on develop while the run went on, so the VM saw another one."""
+    old, new = took("GET /a", OLD, before), took("GET /a", AT, "630.0")
+    scene.github.develop({**files(), TIMES: f"{MAXIMA}\n{old},{now}\n"})
+    verdict = "pass" if saw.startswith("900") else "fail"
+    scene.run((store.Report(TIME, "GET /a", "a line", verdict, 630.0), f"{old},{saw}", f"{new},{saw}"))
+    assert scene.publish() == 1
+    assert scene.github.branch().files[TIMES] == f"{MAXIMA}\n{new},{now}\n"
+    body = scene.body()
+    good = said == "good"
+    assert f"- Endpoints and pages: {int(good)} within their maximum, {int(not good)} over it" in body
+    assert ("**Over the maximum: 1**" in body, "**From good to bad: 1**" in body) == (not good, said == "worse")
+
+
+@pytest.mark.parametrize(("now", "kept"), [("500,", True), ("900,It waits.", False)])
+def test_a_value_of_production_within_a_maximum_raised_since_is_a_good_one(scene: Scene, now: str, kept: bool) -> None:
+    was, back = took("GET /n", "0", "0"), took("GET /n", REAL, "653.4")
+    scene.github.develop({**files(), TIMES: f"{MAXIMA}\n{was},{now}\n"})
+    scene.run((store.Report(TIME, "GET /n", "a line", "pass", 20.0), f"{was},500,", f"{back},500,"))
+    assert scene.publish() == 1
+    assert scene.github.branch().files[TIMES] == f"{MAXIMA}\n{back},{now}\n"
+    body = scene.body()
+    assert ("**Slow value kept: 1**" in body) == kept
+    assert {f"- Endpoints and pages: {int(not kept)} within their maximum, 0 over it", "- Not finished: 0"} <= set(body)
 
 
 def test_a_value_within_the_maximum_of_develops_row_is_no_kept_value_of_production(scene: Scene) -> None:
@@ -1484,6 +1520,82 @@ def test_a_line_keeps_an_ignore_only_while_the_hub_knows_the_list_it_writes_to(s
     entered = [failed if current else lines[0], ran("green", AT, "pass")]
     assert scene.github.branch().files[TESTS] == RUNS + "\n".join([*entered, ""])
     assert ("**Not finished: 1**" in scene.body()) != current
+    assert (f"| `red` | {text.MOVED} |" in scene.body()) != current
+
+
+def readers(path: str, found: dict[str, str]) -> lists.Row:
+    """The one row of the list `path` among the files of a commit, as every reader merges it with its entries."""
+    name, folder = (TEST if path == TESTS else TIME), path.removesuffix(".csv") + "/"
+    entries = {one.removeprefix(folder): content for one, content in found.items() if one.startswith(folder)}
+    [row] = lists.parse(name, lists.texts(name, found[path], entries))
+    return row
+
+
+TASK = "01a2b852-4481-792b-b74a-ad21e12f5c24"
+
+
+@pytest.mark.parametrize("why", ["", TASK, "506.2 ms: SELECT 1"], ids=["none", "task", "overrun"])
+def test_a_good_night_ends_an_ignore_for_the_next_failures_as_well(scene: Scene, why: str) -> None:
+    """The entry still says the ignore, and the good run stands in the file alone, where the next night's failure takes
+    its place: without a word of that the entry would hide the failure, and the one after it."""
+    entry = f"{TESTS.removesuffix('.csv')}/20261220T020000Z-e6d06af0.csv"
+    said = f"{f'e6d06af0 {why}'.rstrip()},{OLD},1.5,2,fail,{LATER},red\n"
+    develop = {**files(), TESTS: f"{RUNS}{ran('red', OLD, 'fail')}\n", entry: said}
+    assert readers(TESTS, develop).ignored_until == datetime.fromisoformat(LATER)
+    scene.develop("red", "fail", LATER)
+    for day, verdict in ((25, "pass"), (26, "fail"), (27, "fail")):
+        scene.github.develop(develop)
+        scene.reads()
+        at, was = f"2026-12-{day}T01:00:00Z", develop[TESTS].split("\n")[1]
+        # a script keeps the time of the row with a run that is not good, whether it has come or not
+        becomes = ran("red", at, verdict) + ("" if verdict == "pass" else was.rpartition(",")[2])
+        scene.run((store.Report(TEST, "red", "a line", verdict), was, becomes))
+        assert scene.publish() == 1
+        develop = scene.github.branch().files
+        scene.github.pulls[-1]["state"] = "closed"
+        row = readers(TESTS, develop)
+        assert (row.at, row.result, rules.ignored(row)) == (datetime.fromisoformat(at), verdict, False)
+        scene.connection.execute(
+            "UPDATE hub.core_list_row SET at = %s, result = %s, ignored_until = %s WHERE entry = 'red'",
+            (row.at, row.result, row.ignored_until),
+        )
+
+
+@pytest.mark.parametrize("why", [TASK, "506.2 ms: SELECT 1"], ids=["task", "overrun"])
+def test_a_measured_failure_keeps_the_ignore_of_a_task_and_none_of_an_overrun(scene: Scene, why: str) -> None:
+    """Also when the script of the repository carried the time onto its line, which says no reason."""
+    entry = f"{TESTS.removesuffix('.csv')}/20261226T020000Z-e6d06af0.csv"
+    at, was = "2026-12-26T01:00:00Z", ran("red", OLD, "pass")
+    said = f"e6d06af0 {why},{at},1.5,2,fail,2026-12-28T00:00:00Z,red\n"
+    scene.github.develop({**files(), TESTS: f"{RUNS}{was}\n", entry: said})
+    scene.develop("red", "fail", "2026-12-28T00:00:00Z", at)
+    scene.reads()
+    failed = ran("red", AT, "fail") + "2026-12-28T00:00:00Z"
+    scene.run((store.Report(TEST, "red", "a line", "fail"), was, failed))
+    assert scene.publish() == 1
+    row = readers(TESTS, scene.github.branch().files)
+    assert (row.at, rules.ignored(row)) == (NOW, why == TASK)
+
+
+@pytest.mark.parametrize("beside", [True, False], ids=["entries", "the file alone"])
+@pytest.mark.parametrize(("before", "holds"), [("185.5", False), ("620.0", True)])
+def test_a_new_overrun_takes_no_ignore_of_one_it_left(scene: Scene, before: str, holds: bool, beside: bool) -> None:
+    """185.5 ms was over the former 100 ms when somebody ignored the row, and is within its 500 ms now."""
+    was, becomes = took("GET /a", OLD, before) + LATER, took("GET /a", AT, "630.0") + LATER
+    folder = {f"{TIMES.removesuffix('.csv')}/README.md": "What these files are."} if beside else {}
+    scene.github.develop({**files(), TIMES: f"{ENDPOINTS}{was}\n", **folder})
+    scene.connection.execute(
+        "INSERT INTO hub.core_list_row (org_id, repo_id, branch, list, entry, state, at, duration, ignored_until)"
+        " VALUES (%s, %s, 'develop', %s, 'GET /a', 'run', %s, %s, %s)",
+        (ORG, scene.repo, TIME, OLD, float(before), LATER),
+    )
+    scene.reads()
+    scene.run((store.Report(TIME, "GET /a", "a line", "fail", 630.0), was, becomes))
+    assert scene.publish() == 1
+    row = lists.row_of(TIME, scene.github.branch().files[TIMES].split("\n")[1])
+    assert row is not None
+    assert (row.duration, rules.ignored(row)) == (630.0, holds)
+    assert "- Not finished: 0" in scene.body()
 
 
 def test_a_red_result_stays_when_somebody_ignored_its_row_during_the_run(scene: Scene) -> None:

@@ -21,6 +21,7 @@ Amended on 2026-12-31 ([#4819](https://github.com/DFXswiss/agent/pull/4819)): a 
 Amended on 2026-12-31 ([#4851](https://github.com/DFXswiss/agent/pull/4851)): the hub also starts a run of the rows that would soon be too old, so no row turns develop red only because time passed ("The renewal between the nights").
 Amended on 2027-01-01 ([#5052](https://github.com/DFXswiss/agent/pull/5052)): the VMs of a renewal whose row is soon too old go before waiting test runs, on one device per repository at a time, and a row whose VM no device takes is named (points 3 and 12, "The renewal between the nights").
 Amended on 2027-01-01 ([#5062](https://github.com/DFXswiss/agent/pull/5062)): the transaction that writes a standstill also sends its frames, every event counts by its own time, the named reason is that of the run itself, and an error while the hub writes one is shown at the run (point 20).
+Amended on 2027-01-01 ([#5257](https://github.com/DFXswiss/agent/pull/5257)): the text judges a response time by the maximum of the line it wrote, a row that waits only because develop's lists moved says so, and an ignore ends with the failure it was given for (point 8).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -93,7 +94,12 @@ Amended on 2027-01-01 ([#5062](https://github.com/DFXswiss/agent/pull/5062)): th
    When anything else of the line changed on develop, such as new columns of the list, the new values of the run enter develop's line, which keeps its name, its maximum with the reason and its number of columns.
    A good result ends the ignore of that line; with any other one a list without entries keeps the ignore of develop's line, and a list with them takes that of the new line, because an entry may have taken back what develop's line still says.
    The hub judges the line as it enters it: one with an ignore the row does not have on develop, or with a later end, stays out, and the row is named as not finished.
-   Beside entries it knows the ignores from its last reading of the list; where develop's files are others by now, every line with an ignore stays out.
+   Beside entries it knows the ignores from its last reading of the list; where develop's files are others by now, every line with an ignore stays out, and its row is named as not finished with this reason.
+   The text counts a response time by the maximum beside the line it wrote, so one somebody changed on develop during the run decides, and not the one the VM saw.
+   An ignore never holds a newer failure of another kind than the one it was given for ([ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) point 3), so the hub takes it off the line of a new overrun whose row had left the overrun before.
+   A good run that only the file holds has ended the ignore an older entry still says, and a bad run in its place would bring that ignore back.
+   So the hub writes the time of that bad run into its `ignored_until`: a time that has come holds nothing, every reader knows it, and it is newer than what the entry says.
+   It writes none while the row has an ignore in force on develop, and the next good run empties the column.
    The hub reads the two files from GitHub for that moment and keeps neither.
 9. Only the hub of production opens a real pull request, the first one from a run an administrator starts by hand (owner's decision).
    No other environment gets a real credential for it: there a run ends with its results and the reason `github_not_configured`, at once, and only tests write against the stand-in for GitHub.

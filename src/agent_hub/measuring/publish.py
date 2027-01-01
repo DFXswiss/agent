@@ -50,7 +50,7 @@ from agent_hub.dfx_app.pending import NEWEST, OPEN, OWN, SERVES, SERVING
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.dfx_app.results import BASE
 from agent_hub.measuring import night, rules, store, text, writer
-from agent_hub.measuring.rows import Ignored
+from agent_hub.measuring.rows import Ignored, with_ignore
 from agent_hub.pulls import lists
 from agent_hub.sessions.effects import Effects
 
@@ -166,11 +166,6 @@ def _over(row: lists.Row | None) -> float | None:
     if row is None or row.duration is None:
         return None
     return row.duration if row.duration > _limit(row) else None
-
-
-def _good(row: lists.Row | None) -> bool:
-    """`rules.good`, the one judgement `rows.carry` uses as well."""
-    return rules.good(row)
 
 
 def _develop(entry: str, held: Sequence[Any]) -> lists.Row | None:
@@ -294,12 +289,37 @@ def sound(
     return (same or back) and _ignore(before, after, develop)
 
 
+def _without_ended(change: store.Change, develop: lists.Row | None) -> store.Change:
+    """The change without the ignore a repository's script carried onto a new overrun, when the row on develop has left
+    the one it was given for (`rules.has_left`). The row there is that of the list with its entries, the line as it was
+    where the hub holds none."""
+    after = lists.row_of(change.list, change.becomes)
+    if after is None or after.ignored_until is None or rules.good(after):
+        return change
+    if not rules.has_left(lists.row_of(change.list, change.was) if develop is None else develop):
+        return change
+    line = with_ignore(change.list, change.becomes, "")
+    return change if line is None else replace(change, becomes=line)
+
+
+def _prior(develop: lists.Row | None, was: lists.Row | None, now: lists.Row | None) -> lists.Row | None:
+    """The row from before the run: develop's with its entries while it is older than what the run entered (`now`), else
+    the line as it was, judged by the maximum the entered line has."""
+    if develop is not None and _before(develop, now):
+        return develop
+    return was if was is None or now is None else replace(was, maximum=now.maximum)
+
+
 def _ms(value: float | None) -> str:
     return "" if value is None else f"{value:.1f} ms"
 
 
 def facts(
-    run: Run, rows: Sequence[Sequence[Any]], earlier: int, refused: Mapping[Entry, str] | None = None
+    run: Run,
+    rows: Sequence[Sequence[Any]],
+    earlier: int,
+    refused: Mapping[Entry, str] | None = None,
+    written: Mapping[Entry, str] | None = None,
 ) -> text.Facts:
     """What the text says of the rows of `_ROWS`. A row counts by what its VM found once the repository's script entered
     it; one the script left alone holds a slow value of production or of the volume scenes, one it gave its value of
@@ -307,8 +327,10 @@ def facts(
     row was what develop's list said with its entries, which may be newer than its line in the file (ADR-3245); that
     line decides where the list holds this run already, or a newer one. The rows of `refused`, whose line the list did
     not take (`rows.Carried`), are not finished either, also one of an earlier run of the same pull request; it holds
-    what the text says of each, or nothing."""
-    out = refused or {}
+    what the text says of each, or nothing. `written` are the lines the lists got: somebody may have changed a maximum
+    on develop while the run went on, and a response time counts by the one beside it there, not by the one the VM
+    saw."""
+    out, lines = refused or {}, written or {}
     good: dict[str, int] = dict.fromkeys(lists.LISTS, 0)
     bad: dict[str, list[text.Row]] = {name: [] for name in lists.LISTS}
     worse, unfinished, kept = [], [], []
@@ -320,23 +342,23 @@ def facts(
         ):
             unfinished.append(text.Row(entry, out.get((name, entry), "")))
             continue
-        if change is None or returned(change, verdict, milliseconds, run.created_at, develop):
-            holds = develop if change is None else lists.row_of(name, becomes)
-            value = _over(holds) if name == lists.TIMES else None
+        now = None if change is None else lists.row_of(name, lines.get((name, entry), becomes))
+        back = change is not None and returned(change, verdict, milliseconds, run.created_at, develop)
+        if change is None or (back and not rules.good(now)):
+            value = _over(develop if change is None else now) if name == lists.TIMES else None
             if entered and value is not None and _faster(verdict, milliseconds, value):
                 kept.append(text.Row(entry, f"kept {_ms(value)}, test VM {_ms(milliseconds) or 'faster'}"))
             else:
                 reasons = text.WHY if verdict is None else text.WHY_ENTER  # `why` is that of the job `_ROWS` names
                 unfinished.append(text.Row(entry, out.get((name, entry)) or reasons.get(why, "")))
             continue
-        now = lists.row_of(name, becomes)
         # a duration by the maximum of its row, whatever the verdict beside it says; `sound` compared both otherwise
         if rules.good(now):
             good[name] += 1
             continue
         row = text.Row(entry, _ms(now.duration if now is not None else milliseconds) if name == lists.TIMES else "")
         bad[name].append(row)
-        if rules.good(develop if develop is not None and _before(develop, now) else lists.row_of(name, was)):
+        if rules.good(_prior(develop, lists.row_of(name, was), now)):
             worse.append(row)
     own = {(name, entry) for name, entry, *_ in rows}
     unfinished += [text.Row(one[1], out[one]) for one in sorted(set(out) - own)]
@@ -380,7 +402,7 @@ def changes(
                 until.setdefault(name, {})[entry] = develop.ignored_until
         if row not in taken and sound(change, verdict, milliseconds, develop, begun):
             taken.add(row)
-            found.setdefault(paths[change.list], []).append(change)
+            found.setdefault(paths[change.list], []).append(_without_ended(change, develop))
             if run_id != run.id:
                 earlier.add(row)
     return found, earlier, {name: Ignored(mark, until.get(name, {})) for name, mark in marks.items()}
@@ -436,17 +458,14 @@ def _write(
     if not changed:
         raise writer.NotWritten(writer.NOTHING_CHANGED)
 
-    def words(
-        newer: Mapping[str, tuple[str, ...]],
-        refused: Sequence[store.Change],
-        unreadable: Sequence[store.Change],
-        gone: Sequence[store.Change],
-    ) -> tuple[str, str]:
-        out = {(one.list, one.entry): "" for one in refused}
-        out |= {(one.list, one.entry): text.UNREADABLE for one in unreadable}
-        out |= {(one.list, one.entry): text.GONE for one in gone}
-        said = facts(run, rows, len(earlier.difference(out)), out)
-        return _title(run), text.body(said, [entry for entries in newer.values() for entry in entries])
+    def words(outcome: writer.Outcome) -> tuple[str, str]:
+        out = {(one.list, one.entry): "" for one in outcome.refused}
+        out |= {(one.list, one.entry): text.UNREADABLE for one in outcome.unreadable}
+        out |= {(one.list, one.entry): text.GONE for one in outcome.gone}
+        out |= {(one.list, one.entry): text.MOVED for one in outcome.moved}
+        written = {(one.list, one.entry): one.becomes for one in outcome.entered}
+        said = facts(run, rows, len(earlier.difference(out)), out, written)
+        return _title(run), text.body(said, [entry for entries in outcome.newer.values() for entry in entries])
 
     proposal = writer.Proposal(text.message(run.head), words, run.commit, keep, refreshes, ignored)
     return repository.write(standing, changed, proposal)

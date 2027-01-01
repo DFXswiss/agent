@@ -5,6 +5,7 @@ It amends [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)
 [ADR-3037](3037-the-platform-merges-the-generated-lists-by-their-rows.md) stays for the lists of other repositories and for branches from before this decision.
 Amended by [ADR-3374](3374-a-new-ignore-of-a-test-row-names-its-repair-task.md) (2026-12-27): the first field of a line may name a task or an overrun beside the mark, an entry with tasks whose times have all come is tidied although its lines are long, and a time given for an overrun counts for its run alone (points 4 and 5).
 Amended on 2026-12-30 ([#4536](https://github.com/DFXswiss/agent/pull/4536)): a row that came back holds the run of the CSV file again when that is its value of production (points 3 and 6).
+Amended on 2027-01-01 ([#5257](https://github.com/DFXswiss/agent/pull/5257)): an ignored time never holds a newer failure of another kind than the one it was given for (point 3).
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
@@ -39,6 +40,10 @@ Amended on 2026-12-30 ([#4536](https://github.com/DFXswiss/agent/pull/4536)): a 
    A bad run leaves it and repeats it in its own line, so an older good run of another branch does not take it back.
    For the same reason a time taken back by hand comes back with a newer bad run that another branch entered while the row was still ignored.
    Whoever still wants the row to count then takes it back once more; until then every check names it as ignored.
+   A time never holds a newer failure of another kind than the one it was given for (amendment of 2027-01-01, [#5257](https://github.com/DFXswiss/agent/pull/5257)); every reader decides that from the rows and entries alone:
+   - One given for an overrun of a test run ([ADR-3374](3374-a-new-ignore-of-a-test-row-names-its-repair-task.md) point 2) holds no newer run, also when that run repeats the time and no line names a task for it.
+   - One of a response time that was an overrun, over 100 ms, and is within the maximum of its row by now holds no later overrun.
+     A response time of 100 ms or less was never an overrun: whoever ignored its row meant what comes after it, so that time stays until it comes.
    `new` in that column gives a row that never ran, `gone` takes a row away.
    The row then stays gone, also when a branch that still had it renews it later or the measuring run writes it into the CSV file.
    Only an entry with `new` brings it back, and the scripts write one before the first run of such a row.
