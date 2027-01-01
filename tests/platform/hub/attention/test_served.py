@@ -281,7 +281,7 @@ WAITS = ("noagent", "no_agent", "paused")
 WORKS = ("working", "working", "working")
 
 
-@pytest.mark.parametrize("column", ["github_wait_until", "retry_until"])
+@pytest.mark.parametrize("column", ["github_wait_until", "retry_wait_until"])
 def test_every_surface_tells_the_same_of_a_wait_and_of_the_work_beside_it(situation: Situation, column: str) -> None:
     """KONZEPT E-106: one stored derivation, so the page, the lists, the counters, the tool and diagnose agree."""
     task, session = situation.working()
