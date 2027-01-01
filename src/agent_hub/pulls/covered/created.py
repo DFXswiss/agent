@@ -115,9 +115,7 @@ _ROWS: LiteralString = (
 )
 KNOWN: LiteralString = (
     "SELECT v.org_id, v.repo, coalesce(m.full_name, v.repo), v.number, v.at, v.fresh, c.id IS NOT NULL, c.github_id,"
-    " c.name_taken_at FROM "
-    + _ROWS
-    + " at timestamptz, fresh timestamptz)"
+    " c.name_taken_at FROM " + _ROWS + " at timestamptz, fresh timestamptz)"
     " LEFT JOIN hub.covered_repo o ON o.org_id = v.org_id AND o.full_name = v.repo"
     " LEFT JOIN LATERAL (SELECT n.full_name FROM hub.covered_repo n WHERE o.state = 'retired' AND n.org_id = o.org_id"
     " AND n.github_id = o.github_id AND n.state <> 'retired' ORDER BY n.full_name LIMIT 1) m ON true"
@@ -384,10 +382,17 @@ def _take(
         first[org, name, number] = (repo, *said)
     named = [
         {
-            **{"id": new_id(now), "org_id": str(org), "repo": repo, "name": name, "number": number},
-            **{"at": at.isoformat(), "fresh": fresh.isoformat()},
+            "id": new_id(now),
+            "org_id": str(org),
+            "repo": repo,
+            "name": name,
+            "number": number,
+            "at": at.isoformat(),
+            "fresh": fresh.isoformat(),
             # the repository `KNOWN` judged the registration against, which the write is bound to (`_SAME_REPO`)
-            **{"seen": bool(seen), "github_id": ident, "taken_at": None if taken is None else taken.isoformat()},
+            "seen": bool(seen),
+            "github_id": ident,
+            "taken_at": None if taken is None else taken.isoformat(),
         }
         for (org, name, number), (repo, at, fresh, seen, ident, taken) in first.items()
     ]
