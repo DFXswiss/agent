@@ -198,6 +198,9 @@ builds the facts of a pull request a live request names first (`agent_hub.autome
 PENDING_PER_BASE = 5
 """The requests of one base waiting for facts that a pass looks at before it claims the next one of the base
 (`_claim`): a waiting request never holds back a younger one of its base."""
+WAITING_PER_BASE = 50
+"""The requests of one base that wait for the hub's facts of a merge (`WAITING`) a claim looks at before it stops
+(`_claim`, `_settle_waiting`): one whose facts came is not held back by older ones without them."""
 FACTS_WAIT_SECONDS = 1800
 """How long a request waits for the hub's facts of its head at most, from its creation; then it ends
 `assessment_failed` with the blocker `facts_pending` (`_facts_pending`)."""
@@ -406,18 +409,26 @@ _TRIED_AFTER = (
 """The next `TRIED_WINDOW` requests with an attempt after the place the last pass reached: the partial index
 `merge_request_tried` in its order (`created_at`, `id`), so the read stops after the window."""
 _TRIED_PROVEN = (
-    "SELECT q.id, q.org_id, q.repo, q.base, g.merge_sha FROM hub.merge_request q"
+    "SELECT id, org_id, repo, base, merge_sha FROM ("
+    "SELECT q.id, q.org_id, q.repo, q.base, g.merge_sha, q.created_at FROM hub.merge_request q"
     " JOIN hub.core_repo r ON r.org_id = q.org_id AND r.full_name = q.repo AND r.unlisted_at IS NULL AND r.coordinated"
     " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = q.number AND p.state = 'merged'"
     " AND p.head_sha = q.head_sha"
     " JOIN hub.gh_pull g ON g.repository_id = r.github_id AND g.number = q.number AND g.merged"
     " AND g.owner = split_part(r.full_name, '/', 1) AND g.head_sha = q.head_sha AND g.merge_sha IS NOT NULL"
-    f" WHERE q.id = ANY(%(ids)s::uuid[]) AND {TRIED} AND {_TRIED_REST}{_NOT_RUNNING}"
-    " ORDER BY q.created_at, q.id LIMIT %(limit)s"
+    f" WHERE q.id = ANY(%(ids)s::uuid[]) AND q.origin <> '{requests.OUTSIDE}' AND {TRIED} AND {_TRIED_REST}"
+    f"{_NOT_RUNNING} UNION ALL "
+    "SELECT q.id, q.org_id, q.repo, q.base, o.facts ->> 'merge_commit', q.created_at FROM hub.merge_request q"
+    " JOIN hub.pull_record_pull o ON o.org_id = q.org_id AND o.repo = q.repo AND o.number = q.number"
+    " AND o.state = 'merged' AND o.facts ->> 'head_sha' = q.head_sha AND o.facts ->> 'merge_commit' IS NOT NULL"
+    f" WHERE q.id = ANY(%(ids)s::uuid[]) AND q.origin = '{requests.OUTSIDE}' AND {TRIED} AND {_TRIED_REST}"
+    f"{_NOT_RUNNING}) proven ORDER BY created_at, id LIMIT %(limit)s"
 )
 """Of the window (`_TRIED_AFTER`, `ids`), the requests with an attempt (`TRIED`) whose merge the hub's own facts prove
 at their pinned head, with the merge commit the mirror names (`_MERGED_KNOWN` alike): the primary key, then the unique
-names of `hub.core_repo`, `hub.core_pull` and `hub.gh_pull`; a base with a running request takes no place. Before, the
+names of `hub.core_repo`, `hub.core_pull` and `hub.gh_pull`; for a request outside the core repositories the hub's own
+read of its pull request (`_OUTSIDE_MERGED_KNOWN` alike, `pull_record_pull_key`; before the follow-up of #5251 none
+proved it here). A base with a running request takes no place. Before, the
 statement read every request with an attempt and limited only what it found (follow-up of #4452, point 5 of the second
 analysis)."""
 _TRIED_START = (datetime.min.replace(tzinfo=UTC), UUID(int=0))
@@ -863,7 +874,7 @@ def _claim(
         due = now - timedelta(seconds=RECHECK_SECONDS) if recheck is None else recheck
         params = {"org": org, "repo": repo, "base": base, "recheck": due}
         oldest = _OLDEST_WAITING if waiting else _OLDEST
-        for _ in range(PENDING_PER_BASE + 1):
+        for _ in range(WAITING_PER_BASE if waiting else PENDING_PER_BASE + 1):
             row = connection.execute(oldest, params).fetchone()  # of a frozen organization only an enqueued one
             if row is None:
                 return None
@@ -2179,23 +2190,31 @@ def _settle_waiting(pool: Pool, clock: Callable[[], datetime]) -> int:
     `merge_request_waiting` alone (`_WAITING_BASES`, `_OLDEST_WAITING`). Where an event that may have brought the facts
     began the pass (`basewait.news`: the reader's row, the mirror's merge commit, a new head), each of them looked at
     before this pass is due, also a moment ago (KONZEPT E-105); else one `FACTS_RECHECK_SECONDS` after its last look,
-    which finds the end of a wait and an event a restart lost. The number of requests it carried to a new state."""
+    which finds the end of a wait and an event a restart lost. A base is claimed again until none of its requests can be
+    settled, at most `PENDING_PER_BASE` + 1 times; where a pass stopped at that bound or at `BASES_PER_PASS`, and it
+    settled some, the next pass begins at once (follow-up of #5251; before, one request per base and pass). The number
+    of requests it carried to a new state."""
     began = clock()
     wait = RECHECK_SECONDS - FACTS_RECHECK_SECONDS if basewait.news() else RECHECK_SECONDS
     recheck = began - timedelta(seconds=wait)  # a look of this pass is never before it (`_claim`, `_wait_unconfirmed`)
     with pool.connection() as connection:
         bases = connection.execute(_WAITING_BASES, {"limit": BASES_PER_PASS, "recheck": recheck}).fetchall()
-    moved = 0
+    moved, more = 0, len(bases) == BASES_PER_PASS
     for org, repo, base in bases:
-        claimed = _claim(pool, clock(), org, repo, base, waiting=True, recheck=recheck)
-        if claimed is None:
-            continue
-        try:
-            _confirmed(pool, clock, claimed)
-        except Exception:  # one request's failure never stops the pass; `_EXPIRED` keeps its waiting reason
-            LOG.exception("merging.execute waiting request failed")
-        requests.note_ended(pool, claimed[ID])
-        moved += 1
+        for _ in range(PENDING_PER_BASE + 1):
+            claimed = _claim(pool, clock(), org, repo, base, waiting=True, recheck=recheck)
+            if claimed is None:
+                break
+            try:
+                _confirmed(pool, clock, claimed)
+            except Exception:  # one request's failure never stops the pass; `_EXPIRED` keeps its waiting reason
+                LOG.exception("merging.execute waiting request failed")
+            requests.note_ended(pool, claimed[ID])
+            moved += 1
+        else:
+            more = True
+    if more and moved:  # each such pass settles at least one, so they end
+        basewait.moved()
     return moved
 
 

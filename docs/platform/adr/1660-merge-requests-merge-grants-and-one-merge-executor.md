@@ -188,7 +188,7 @@ What existed before this decision:
   A refusal that cannot hide a merge - the first write's definite refusal, or one before any write - is recorded at once.
   One that may hide a merge - an earlier write of the request may still have merged, or the answer to a sent enqueue was unclear and GitHub's queue no longer held it (`queue_refused`) - is decided by the hub's own synced facts alone: the reader's row merged at exactly the pinned head and the mirror of GitHub's deliveries with its merge commit (`hub.core_pull`, `hub.gh_pull`) end it `merged`.
   Outside the core repositories it is the hub's own read of the pull request, merged at the pinned head with its merge commit (`hub.pull_record_pull`, `records.outside_read`; follow-up of #5209): before, that commit was not kept, and such a merge ended `failed` or `cancelled`.
-  Each of these facts begins the executor's next pass after its commit, which looks at every request that waits for them, also one looked at a moment ago ([E-105](../KONZEPT.md#e-105)); the look every five seconds only recovers an event that was lost.
+  Each of these facts begins the executor's next pass after its commit, which looks at the requests that wait for them within the bounds of note 17, also one looked at a moment ago ([E-105](../KONZEPT.md#e-105)); the look every five seconds only recovers an event that was lost.
   Until they do it waits `queued` with `merge_unconfirmed` (`merge_unconfirmed_workflows` for a refusal for `workflows`), without an attempt and without a write.
   After ten minutes without them it ends `failed` with `merge_unconfirmed`, never `refused`, whatever the facts show (Review 1 of #4332 at c75779de): the hub keeps the time it wrote a pull request's facts (`read_at`), not the time GitHub was asked, so an open row read before the merge may look newer than GitHub's answer, and no read of the facts at the pinned head rules a merge out.
   Another head in the reader's row does (note 21).
@@ -335,12 +335,14 @@ What existed before this decision:
     A proven request that a pass reaches but skips - beyond the first 20 proven ones of its window, of a base with a running request, or one a claim or a cancel holds locked (`_TRIED_ONE`, `SKIP LOCKED`) - waits a further whole round of up to `ceil(N / 200)` passes until the window reaches it again, and once more for every pass that skips it (Review 2 of #4464, finding 5).
     The window's place is kept in the process's memory, so a new process begins again at the oldest.
   - `W`, `S`: the waiting phase of a pass (`_settle_waiting`) takes at most `executor.BASES_PER_PASS` (20) bases with a due waiting request, the base of the oldest first (`_WAITING_BASES`).
-    Of each base it looks at up to `PENDING_PER_BASE` + 1 (6) due waiting requests, the oldest first, and claims the first one that the proof or its passed wait lets end (`_claim`, `_OLDEST_WAITING`): at most one per base in this phase.
-    One looked at without a result is due again 5 seconds later (`FACTS_RECHECK_SECONDS`), so a pass at least 5 seconds after that look looks at the same oldest ones again.
-    So a proven request behind 6 older unproven ones of its base may wait for more than one pass, while those 6 stay due before it.
+    Of each base a claim looks at up to `WAITING_PER_BASE` (50) due waiting requests, the oldest first, and takes the first one that the proof, another head or its passed wait lets end (`_claim`, `_OLDEST_WAITING`).
+    The base is claimed again until none is left that can end, at most `PENDING_PER_BASE` + 1 (6) times; a request looked at without a result is not looked at twice in one pass.
+    Where a pass stopped at the 6 of a base or at the 20 bases and ended some, the next pass begins at once (`basewait.moved`).
+    Before the follow-up of #5251 a claim looked at 6 requests, and a pass ended one per base.
+    One looked at without a result is due again 5 seconds later (`FACTS_RECHECK_SECONDS`), and at once in a pass that an event began ([E-105](../KONZEPT.md#e-105)).
+    So only a proven request behind 50 older unproven ones of its base may wait for more than one pass, while those stay due before it.
     Each of them may be ended once its wait of 600 seconds passed (`CONFIRM_SECONDS`); that time is when a pass may end it, not a promise that one ends it then, since the 20 bases and the order above still apply.
-    The proven one can end before any of the 6: a pass within 5 seconds of the last look, as at a wake, finds them not due and claims the proven one, and with a writer the ordinary phase of the same pass (`_BASES`, `_claim` without `waiting`) may claim it too, since the 6 were just looked at and are not due there.
-    So two of one base can end in one pass.
+    With a writer the ordinary phase of the same pass (`_BASES`, `_claim` without `waiting`) may claim the proven one too, since the older ones were just looked at and are not due there.
     Beyond 20 bases a base waits for the passes of the older ones.
   - `P`, `P+c`, `Pw`: a pass of `personacts.settle` reads at most `PER_PASS` (50) waiting requests of a person's act, the lowest ID first, whether proven or not, and skips a row another transaction holds (`settle.DUE`, `FOR UPDATE SKIP LOCKED`), so a request beyond the 50th can be read while a locked lower one stays open.
     A request beyond the first 50 unlocked ones is looked at only once enough of those ended, each within its own wait: 10 minutes from `unconfirmed_at` or from GitHub's answer (`settle.UNCLEAR`), 30 minutes after a reported merge (`settle.CONFIRM`), and for an act without an answer the 16 minutes of `store.ANSWER_WITHIN` and then those 10 minutes (`act_unanswered`), 26 minutes in all.
