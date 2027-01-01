@@ -10,7 +10,10 @@ its root:
   `$KIND` names the work, here and in every other command: `test`, `time` or `enter`, and `$HEAD` the measured commit.
 - `lists`: for `test-results` and `response-times` the command `run`, which renews the one row named by `$ENTRY`; the
   pattern a line of its output starts with when it carries the result, `line`; and how that line says that the result is
-  bad: `fail`, a pattern, or `milliseconds`, a pattern whose group is a duration, when that is above `over`.
+  bad: `fail`, a pattern, or `milliseconds`, a pattern whose group is a duration, when that is above the maximum
+  (`verdict`): the one the endpoint's row names in the list (`file`, column `max_ms`), else the group of the pattern
+  `maximum` in that line, else the platform's default, which the order names (`maximum_ms`). The program does not read
+  the one bound for all endpoints (`over`) a definition may still name.
 - `enter`, per list: takes those lines from its standard input and writes the list file, `file`, whose lines are CSV
   with the name of the row first. The program reports each line the command changed, as it was and as it is.
 
@@ -24,6 +27,7 @@ from __future__ import annotations
 import contextlib
 import csv
 import json
+import math
 import os
 import re
 import signal
@@ -81,24 +85,44 @@ def own_work(directory: Path) -> float:
     return time.perf_counter() - begun
 
 
-def verdict(part: dict[str, Any], line: str) -> dict[str, Any] | None:
+def maxima(file: Path) -> dict[str, float]:
+    """The maximum in ms of each row of a list that names one; none for a list without the column `max_ms`."""
+    with file.open(encoding="utf-8", newline="") as text:
+        rows = csv.reader(text)
+        header = next(rows, [])
+        if "max_ms" not in header:
+            return {}
+        column = header.index("max_ms")
+        found = {}
+        for row in rows:
+            with contextlib.suppress(ValueError, IndexError):
+                if math.isfinite(limit := float(row[column])) and limit > 0:
+                    found[row[0]] = limit
+        return found
+
+
+def verdict(part: dict[str, Any], line: str, default: float, own: float | None = None) -> dict[str, Any] | None:
     """The `verdict`, `pass` or `fail`, as the repository's patterns read the line, for a duration with its
-    `milliseconds`; None when a duration is missing."""
+    `milliseconds`; None when a duration is missing. `own` is the maximum the endpoint's row names (module
+    docstring)."""
     if "milliseconds" in part:
         found = re.search(part["milliseconds"], line)
         if found is None:
             return None
         taken = float(found.group(1))
-        return {"verdict": "fail" if taken > part["over"] else "pass", "milliseconds": taken}
+        if own is None:
+            said = re.search(part["maximum"], line) if "maximum" in part else None
+            own = default if said is None else float(said.group(1))
+        return {"verdict": "fail" if taken > own else "pass", "milliseconds": taken}
     return {"verdict": "fail" if re.search(part["fail"], line) else "pass"}
 
 
-def result(part: dict[str, Any], output: str) -> dict[str, Any] | None:
+def result(part: dict[str, Any], output: str, default: float, own: float | None = None) -> dict[str, Any] | None:
     """The last line of the output that carries a result, with its verdict."""
     lines = [line.strip() for line in output.splitlines() if re.match(part["line"], line)]
     if not lines or len(lines[-1].encode()) > LINE_MAX:
         return None
-    found = verdict(part, lines[-1])
+    found = verdict(part, lines[-1], default, own)
     return None if found is None else {"line": lines[-1], **found}
 
 
@@ -107,6 +131,7 @@ def measured(order: dict[str, Any], lists: dict[str, Any], root: Path, until: fl
     reason = None
     endpoints = order["kind"] == "time"
     fastest = min(own_work(root) for _ in range(5)) if endpoints else 0.0
+    limits = {name: maxima(root / part["file"]) for name, part in lists.items() if "milliseconds" in part}
     for wanted in order["rows"]:
         if time.monotonic() >= until:
             reason = "time_up"  # the rows after it never began, so another VM may renew them
@@ -118,7 +143,8 @@ def measured(order: dict[str, Any], lists: dict[str, Any], root: Path, until: fl
             reason = "time_up"
             break
         after = own_work(root) if endpoints else 0.0
-        found = result(part, output)
+        own = limits.get(wanted["list"], {}).get(wanted["entry"])
+        found = result(part, output, order["maximum_ms"], own)
         fastest = min(fastest, before, after) if endpoints else fastest
         if endpoints and max(before, after) > fastest * DISTURBED:
             print(f"disturbed: {wanted['entry']}", file=sys.stderr, flush=True)

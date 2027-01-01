@@ -79,7 +79,7 @@ LANE_SECONDS = 1.0
 """How long it waits for the connections of the lane. All of them are open and free at the start; one that is not (it
 broke, and the pool opens another) is not waited for longer and counts as unprepared."""
 STATEMENT_TIMEOUT: LiteralString = "90ms"
-"""The longest one statement of the preparation runs: it holds the bound of every statement of the hub (100 ms,
+"""The longest one statement of the preparation runs: it holds the bound of every statement of the hub (its maximum,
 ADR-1191) by itself, and the one that runs when the limit is reached ends soon after. A connection on which one takes
 longer is lent unprepared."""
 LOCK_TIMEOUT: LiteralString = "10ms"

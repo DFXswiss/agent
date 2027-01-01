@@ -1,0 +1,668 @@
+"""U-HUB-openpulls-events (ADR-1517 section 12, rule E-105): the guard of open pull requests and the status of a task
+follow an event or a deadline by themselves; the minute passes find nothing afterwards and log what they had to catch.
+Against a real PostgreSQL."""
+
+from __future__ import annotations
+
+import logging
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+import pytest
+
+from agent_hub import signals
+from agent_hub.attention import jobs as attention_jobs
+from agent_hub.attention import store as attention_store
+from agent_hub.automerge import hubfacts
+from agent_hub.coordinator import nextstore
+from agent_hub.coordinator import noted as coordinator_noted
+from agent_hub.evaluation import decide
+from agent_hub.features import E93_AGENT_DB_AUTHORITY, OPEN_PULL_GUARD
+from agent_hub.jobs.turns import Turns
+from agent_hub.merging import basetake
+from agent_hub.openpulls import jobs, noted, store
+from agent_hub.operations.steps import FINISHED_SIGNAL
+from agent_hub.pulls import told
+from agent_hub.sessions.transitions import RESTED_SIGNAL
+from tests.platform.hub.conftest import uuid7
+from tests.platform.hub.held_lock import brief, held, passes_until, queued
+from tests.platform.hub.openpulls.test_openpulls import HEAD, LATER, NUMBER, REPO, _now, _orders, _session, _sweep
+from tests.platform.hub.openpulls.test_wakes import (
+    UNFINISHED,
+    Scene,
+    _idle,
+    _kinds,
+    _recheck,
+    _record,
+    _rows,
+    _shown,
+    _used_up,
+)
+from tests.platform.hub.operations.support import Ops
+
+MINUTE = timedelta(minutes=1)
+
+
+@pytest.fixture(autouse=True)
+def woken(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, float]]:
+    """No note, no deadline and no left-over step of another test, both passes past their first round; the wakes of the
+    job, as `(name, after)`."""
+    monkeypatch.setattr(noted, "NOTED", coordinator_noted.Noted())
+    monkeypatch.setattr(noted, "DUE", noted.Deadlines())
+    for module, name in ((jobs, "LEFT"), (jobs, "NOTED_LEFT"), (attention_jobs, "FOLLOWED")):
+        monkeypatch.setattr(module, name, Turns("invented.job"))
+    monkeypatch.setattr(jobs, "_after", [store.FIRST])
+    monkeypatch.setattr(jobs, "_caught_up", [True])
+    monkeypatch.setattr(attention_jobs, "_caught_up", [True])
+    found: list[tuple[str, float]] = []
+
+    def wake(name: str, after: float = 0.0) -> bool:
+        found.append((name, after))
+        return True
+
+    for module in (noted, jobs):
+        monkeypatch.setattr(module, "wake", wake)
+    return found
+
+
+def _context(ops: Ops, now: datetime, *off: str) -> Any:
+    config = ops.hub.app.state.hub.config
+    switches = SimpleNamespace(enabled=lambda name: name not in off and config.features.enabled(name))
+    named = SimpleNamespace(features=switches, device_online_seconds=config.device_online_seconds)
+    return SimpleNamespace(pool=ops.hub.pool, clock=lambda: now, config=named)
+
+
+def _step(ops: Ops, now: datetime, *off: str) -> dict[str, int]:
+    return jobs.step_noted(_context(ops, now, *off))
+
+
+def _key(scene: Scene) -> tuple[UUID, int]:
+    return UUID(scene.repo), NUMBER
+
+
+def _finished(ops: Ops) -> Scene:
+    """An idle task whose pull request has its facts."""
+    scene = _idle(ops)
+    _rows(ops, scene, "success")
+    return scene
+
+
+def _state(ops: Ops, scene: Scene, state: str) -> None:
+    ops.desk.execute("UPDATE hub.core_pull SET state = %s WHERE repo_id = %s", state, scene.repo)
+
+
+def _quiet(caplog: pytest.LogCaptureFixture) -> bool:
+    return "caught" not in caplog.text
+
+
+def _due(scene: Scene) -> datetime | None:
+    found = noted.DUE.get(_key(scene))
+    return None if found is None else found[0]
+
+
+def _built(ops: Ops, scene: Scene) -> None:
+    """A link of the open task names the pull request, as the device of its session reported it, so the hub builds its
+    facts (`hubfacts.BUILT_FOR`)."""
+    involvement, tag = uuid7(), f"w{1:041d}A"
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
+        " VALUES (%s, 1, %s, %s, %s, now())",
+        ops.scene.wg,
+        tag,
+        scene.task,
+        scene.session,
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+        " VALUES (%s, %s, 1, %s, %s, %s, 'created', %s, now(), now())",
+        involvement,
+        ops.scene.wg,
+        tag,
+        scene.task,
+        scene.session,
+        "A" * 379,
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, role, source, operation_id, at)"
+        " VALUES (%s, %s, %s, %s, %s, 'created', 'operation', %s, %s)",
+        involvement,
+        ops.desk.org,
+        scene.repo,
+        NUMBER,
+        scene.task,
+        uuid7(),
+        scene.ended - timedelta(hours=1),
+    )
+
+
+def _changed(ops: Ops, scene: Scene, at: datetime) -> None:
+    """The pull request changed at `at`, and the event noted it."""
+    ops.desk.execute("UPDATE hub.core_pull SET changed_at = %s WHERE repo_id = %s", at, scene.repo)
+    told.announce([_key(scene)])
+
+
+def _after(ops: Ops, scene: Scene) -> datetime:
+    """A time the guard may act at, not before the newest change of the scene, which has the database's own time."""
+    [(changed,)] = ops.desk.rows("SELECT changed_at FROM hub.core_pull WHERE repo_id = %s", scene.repo)
+    return max(scene.ended + LATER, cast(datetime, changed))
+
+
+def test_an_event_and_then_the_deadline_act_without_a_pass(
+    ops: Ops, woken: list[tuple[str, float]], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Red before: the change waited for the minute pass, and so did the end of the ten minutes."""
+    scene = _finished(ops)
+    told.announce([_key(scene)])
+    assert woken == [(noted.JOB, coordinator_noted.SETTLE_S)]
+    assert _step(ops, scene.ended + MINUTE) == {"left": 1}  # its turn just ended
+    due = _due(scene)
+    assert due is not None
+    assert scene.ended < due <= scene.ended + LATER
+    assert woken[1:] == [(noted.JOB, (due - scene.ended - MINUTE).total_seconds())]  # the job comes at that time
+    assert _step(ops, due - timedelta(seconds=1)) == {}
+    assert _step(ops, due) == {"notice": 1}  # nobody noted anything
+    assert [row[:3] for row in _orders(ops, scene.repo)] == [("notice", scene.session, HEAD)]
+    assert _due(scene) == due + store.REPEAT_AFTER
+    assert _sweep(ops, due + MINUTE) == {"told": 1}
+    _recheck(ops)
+    assert _quiet(caplog)
+
+
+def test_the_close_of_a_pull_request_ends_the_shown_limit_at_once(ops: Ops, caplog: pytest.LogCaptureFixture) -> None:
+    """Red before: nothing is written to the task, so the status kept the limit until the recheck. It follows also while
+    the guard is off."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft")
+    at = _used_up(ops, scene)
+    assert _sweep(ops, at) == {"limit": 1}
+    assert _record(ops, scene) == UNFINISHED
+    caplog.clear()
+    _state(ops, scene, "merged")
+    told.announce([_key(scene)])
+    assert _step(ops, at, OPEN_PULL_GUARD) == {}
+    assert _record(ops, scene) != UNFINISHED
+    _recheck(ops)
+    assert _quiet(caplog)
+
+
+def test_the_minute_passes_log_what_they_had_to_catch(ops: Ops, caplog: pytest.LogCaptureFixture) -> None:
+    scene = _idle(ops)
+    _shown(ops, scene, "draft")
+    at = _used_up(ops, scene)
+    assert "openpulls.sweep caught what no event and no deadline brought (a defect of the event path): " in caplog.text
+    assert f"repo={scene.repo} number={NUMBER}" in caplog.text
+    assert _sweep(ops, at) == {"limit": 1}
+    _state(ops, scene, "closed")
+    _recheck(ops)
+    assert _record(ops, scene) != UNFINISHED
+    assert f"attention.recheck caught what no event brought (a defect of the event path): {scene.task}" in caplog.text
+
+
+def test_the_first_round_of_a_process_catches_up_and_is_no_defect(ops: Ops, caplog: pytest.LogCaptureFixture) -> None:
+    """A restart between the event and its effect: notes and deadlines are gone, the first pass acts and sets the
+    deadline again."""
+    scene = _finished(ops)
+    told.announce([_key(scene)])
+    noted.NOTED = coordinator_noted.Noted()
+    noted.DUE.clear()
+    jobs._caught_up[0] = attention_jobs._caught_up[0] = False
+    _shown(ops, scene, "draft")
+    at = scene.ended + LATER
+    assert _sweep(ops, at) == {"notice": 1}
+    _recheck(ops)
+    assert _quiet(caplog)
+    assert (jobs._caught_up, attention_jobs._caught_up) == ([True], [True])
+    assert _due(scene) == at + store.REPEAT_AFTER
+    assert _step(ops, at) == {}
+
+
+def test_two_events_at_once_are_one_order(ops: Ops) -> None:
+    """Two notes join one pass, and two passes at once - this job's and the sweep's - give one order."""
+    scene = _finished(ops)
+    at = scene.ended + LATER
+    _step(ops, at - timedelta(hours=1))
+    told.announce([_key(scene)])
+    noted.note_task(UUID(scene.task))
+    start = threading.Barrier(2)
+
+    def run(what: Any) -> dict[str, int]:
+        start.wait(timeout=30)
+        return cast(dict[str, int], what(ops, at))
+
+    with ThreadPoolExecutor(2) as threads:
+        both = list(threads.map(run, (_step, _sweep)))
+    assert sum(each.get("notice", 0) for each in both) == 1, both
+    assert [row[0] for row in _orders(ops, scene.repo)] == ["notice"]
+
+
+def test_a_task_at_work_costs_one_read(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its pull request is neither judged nor decided, and the end of the turn notes it again."""
+    scene = _finished(ops)
+    nextstore.store_now(ops.hub.app.state.hub, {_pull_id(ops, scene): UUID(str(ops.desk.org))})
+    _session(ops, scene.session, "working", scene.ended)
+    monkeypatch.setattr(nextstore, "_page", _never)
+    monkeypatch.setattr(store, "step", _never)
+    told.announce([_key(scene)])
+    assert _step(ops, scene.ended + LATER) == {}
+    assert _due(scene) is None
+
+
+def _never(*_args: Any, **_named: Any) -> Any:
+    raise AssertionError("nothing more is read")
+
+
+def _pull_id(ops: Ops, scene: Scene) -> UUID:
+    [(found,)] = ops.desk.rows("SELECT id FROM hub.core_pull WHERE repo_id = %s", scene.repo)
+    return UUID(str(found))
+
+
+def test_the_end_of_a_turn_and_of_an_operation_note_the_task(ops: Ops) -> None:
+    task = UUID(int=7)
+    named: dict[str, UUID | int | str] = {
+        "operation_id": UUID(int=8),
+        "session_id": UUID(int=9),
+        "org_id": UUID(int=10),
+        "state": "succeeded",
+    }
+    assert signals.emit(FINISHED_SIGNAL, task_id=str(task), **named) == 0
+    assert noted.NOTED.take() == ([], [task])
+    assert signals.emit(RESTED_SIGNAL, task_id=task) == 0
+    assert noted.NOTED.take() == ([], [task])
+    scene = _finished(ops)
+    noted.note_task(UUID(scene.task))  # its open pull request is found by its links
+    assert _step(ops, scene.ended + LATER) == {"notice": 1}
+
+
+@pytest.mark.parametrize("coordinated", [False, True])
+def test_the_facts_and_the_next_step_note_the_pull_request(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, coordinated: bool
+) -> None:
+    """The facts of every pull request, whatever the mode of its task (red before for one without the mode)."""
+    scene = _finished(ops)
+    pull = SimpleNamespace(coordinated=coordinated, changed=True, repo_id=UUID(scene.repo), number=NUMBER)
+    monkeypatch.setattr(coordinator_noted, "NOTED", coordinator_noted.Noted())
+    noted.NOTED.take()  # the end of the turn of the scene
+    hubfacts._step(cast(Any, SimpleNamespace(pull=pull)), repaired=False)
+    assert noted.NOTED.take() == ([_key(scene)], [])
+    assert nextstore.run_job(ops.hub.app.state.hub) == 1
+    assert noted.NOTED.take() == ([_key(scene)], [])
+    assert nextstore.run_job(ops.hub.app.state.hub) == 0
+    assert noted.NOTED.take() == ([], [])
+
+
+def test_the_decision_waits_for_the_facts_of_the_change(ops: Ops, caplog: pytest.LogCaptureFixture) -> None:
+    """The facts of a change are built within seconds, and until then the hub may take the next step itself: neither
+    the event nor the sweep wakes a session meanwhile. It waits no longer than `GUARD_AFTER`, whatever changes."""
+    scene = _idle(ops)
+    _built(ops, scene)
+    at = _after(ops, scene)
+    _changed(ops, scene, at)
+    assert _step(ops, at) == {}
+    assert noted.DUE.parked(_key(scene))
+    assert _due(scene) == at + store.GUARD_AFTER
+    assert _sweep(ops, at + MINUTE) == {}
+    _changed(ops, scene, at + 9 * MINUTE)
+    assert _step(ops, at + 9 * MINUTE) == {}
+    assert _due(scene) == at + store.GUARD_AFTER  # the second change moved nothing
+    assert _step(ops, at + store.GUARD_AFTER) == {"notice": 1}
+    assert not noted.DUE.parked(_key(scene))
+    assert _quiet(caplog)
+
+
+@pytest.mark.parametrize("why", ["busy", "refused", "unread"])
+def test_the_wait_for_the_facts_never_begins_again(ops: Ops, monkeypatch: pytest.MonkeyPatch, why: str) -> None:
+    """Red before: what held the decision back at the end of the ten minutes forgot that they were over, so the next
+    change parked the pull request for ten more."""
+    scene = _idle(ops)
+    _built(ops, scene)
+    at = _after(ops, scene)
+    _changed(ops, scene, at)
+    assert _step(ops, at) == {}
+    end = at + store.GUARD_AFTER
+
+    def refused(*_args: Any, **_named: Any) -> Any:
+        raise psycopg.errors.LockNotAvailable
+
+    with monkeypatch.context() as patch:
+        if why == "busy":
+            patch.setattr(store, "prompt_lock", lambda *_args: False)
+        elif why == "refused":
+            patch.setattr(store, "step", refused)
+        else:
+            patch.setattr(jobs, "_NOTED", "SELECT nothing")
+        assert _step(ops, end) == ({"busy": 1} if why == "busy" else {})
+    _changed(ops, scene, end)
+    assert noted.DUE.waited(_key(scene))
+    assert _step(ops, end + noted.AGAIN) == {"notice": 1}
+    assert not noted.DUE.waited(_key(scene))
+
+
+def test_facts_the_hub_never_builds_are_not_waited_for(ops: Ops) -> None:
+    """Red before: a pull request no open link names waited ten minutes after each change for facts that never come."""
+    scene = _idle(ops)
+    at = _after(ops, scene)
+    _changed(ops, scene, at)
+    assert _step(ops, at) == {"notice": 1}
+
+
+def test_one_part_that_fails_costs_no_decision(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Red before: a status or a next step that failed ended the pass after it took the notes."""
+    scene = _finished(ops)
+    monkeypatch.setattr(attention_jobs, "follow", _never)
+    monkeypatch.setattr(nextstore, "store_now", _never)
+    told.announce([_key(scene)])
+    assert _step(ops, scene.ended + LATER) == {"notice": 1}
+    assert "openpulls.step status failed" in caplog.text
+    assert "openpulls.step next step failed" in caplog.text
+
+
+def test_a_status_that_fails_stops_no_other(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    scene = _idle(ops)
+    _shown(ops, scene, "draft")
+    at = _used_up(ops, scene)
+    assert _sweep(ops, at) == {"limit": 1}
+    _state(ops, scene, "closed")
+    tasks = [UUID(scene.task)]
+    with monkeypatch.context() as patch:
+        patch.setattr(attention_store, "refresh", _never)
+        assert attention_jobs.follow(ops.hub.app.state.hub, tasks) == 1
+    assert f"refresh of task {scene.task} failed" in caplog.text
+    assert attention_jobs.FOLLOWED.left() == {}
+    assert attention_jobs.follow(ops.hub.app.state.hub, tasks) == 1
+    assert _record(ops, scene) != UNFINISHED
+
+
+def test_a_pass_takes_one_page_and_the_next_the_rest(
+    ops: Ops, woken: list[tuple[str, float]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(jobs, "PASS_LIMIT", 1)
+    scene = _finished(ops)
+    noted.NOTED.take()  # the end of the turn of the scene
+    other = UUID(int=5)
+    told.announce([(other, 1), _key(scene)])
+    for task in (UUID(int=6), UUID(int=7)):
+        noted.note_task(task)
+    woken.clear()
+    assert _step(ops, scene.ended + LATER) == {}
+    assert woken == [(noted.JOB, coordinator_noted.SETTLE_S)]
+    assert _step(ops, scene.ended + LATER) == {"notice": 1}
+    assert noted.NOTED.take() == ([], [])
+
+
+def test_a_decision_a_lock_held_back_is_repeated_alone(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Neither the hub's decision nor the next step is worked out again each second; a new event brings them."""
+    scene = _finished(ops)
+    at, asked = scene.ended + LATER, cast(list[str], [])
+
+    def judged(_context: Any, found: list[Any], _now: datetime) -> list[Any]:
+        asked.extend("judged" for _ in found)
+        return []
+
+    told.announce([_key(scene)])
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "prompt_lock", lambda *_args: False)
+        assert _step(ops, at) == {"busy": 1}
+        patch.setattr(jobs, "_judged", judged)
+        patch.setattr(nextstore, "store_now", lambda *_args: asked.append("next step"))
+        assert _step(ops, at + noted.AGAIN) == {"busy": 1}
+        assert asked == []
+        told.announce([_key(scene)])
+        assert _step(ops, at + 2 * noted.AGAIN) == {"busy": 1}
+        assert asked == ["judged", "next step"]
+    assert _step(ops, at + 3 * noted.AGAIN) == {"notice": 1}
+
+
+def test_the_sweep_leaves_what_the_job_set_meanwhile(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Red before: it asked once at its start which pull requests wait for their facts, and its late write replaced a
+    newer deadline."""
+    scene = _finished(ops)
+    at, newer = scene.ended + LATER, scene.ended + 2 * LATER
+    plain_step, plain_candidates = store.step, store.candidates
+
+    def parked(*args: Any) -> Any:
+        found = plain_candidates(*args)
+        noted.DUE.put(_key(scene), newer, at, noted.PARKED)
+        return found
+
+    def stepped(*args: Any, **named: Any) -> Any:
+        found = plain_step(*args, **named)
+        noted.DUE.put(_key(scene), newer, at)
+        return found
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "candidates", parked)
+        assert _sweep(ops, at) == {}
+    noted.DUE.clear()
+    monkeypatch.setattr(store, "step", stepped)
+    assert _sweep(ops, at) == {"notice": 1}
+    assert _due(scene) == newer
+
+
+def test_a_task_another_writer_holds_is_tried_again_soon(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    scene = _finished(ops)
+    at = scene.ended + LATER
+    monkeypatch.setattr(store, "prompt_lock", lambda *_args: False)
+    told.announce([_key(scene)])
+    assert _step(ops, at) == {"busy": 1}
+    assert _due(scene) == at + noted.AGAIN
+
+
+def test_a_held_audit_lock_leaves_the_order_and_the_status_over(ops: Ops) -> None:
+    """ADR-4716 section 7: no thread waits for the lock; what it left over comes with the next pass."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft")
+    at = _used_up(ops, scene)
+    assert _sweep(ops, at) == {"limit": 1}
+    _state(ops, scene, "closed")
+    told.announce([_key(scene)])
+    with held(ops.hub.pool):
+        assert _step(ops, at) == {}
+    assert _record(ops, scene) == UNFINISHED
+    assert list(attention_jobs.FOLLOWED.left()) == [UUID(scene.task)]
+    assert _step(ops, at) == {}  # nobody noted anything
+    assert _record(ops, scene) != UNFINISHED
+    assert attention_jobs.FOLLOWED.left() == {}
+
+
+def test_an_order_under_a_held_audit_lock_comes_with_the_next_pass(ops: Ops) -> None:
+    """The decision waits for the audit lock only for a moment, and the next pass takes it without a new note."""
+    scene = _finished(ops)
+    at = scene.ended + LATER
+    told.announce([_key(scene)])
+    with held(ops.hub.pool):
+        assert brief(lambda: _step(ops, at)) == {}
+        assert brief(lambda: _sweep(ops, at)) == {}
+    assert _kinds(ops, scene) == []
+    assert list(jobs.NOTED_LEFT.left()) == list(jobs.LEFT.left()) == [_key(scene)]
+    assert _step(ops, at) == {"notice": 1}
+    assert jobs.NOTED_LEFT.left() == {}
+    assert _sweep(ops, at) == {"told": 1}
+
+
+def test_the_events_give_every_order_once_while_writers_queue_for_the_audit_lock(ops: Ops) -> None:
+    """ADR-4716 section 7, as for the sweep: the lock is never free, and each left-over decision waits longer."""
+    scenes = [_idle(ops, name=f"{REPO}-{index}") for index in range(3)]
+    at = max(_after(ops, scene) for scene in scenes)
+    told.announce([_key(scene) for scene in scenes])
+    with queued(ops.hub.config.database):
+        passes_until(lambda: all(_kinds(ops, scene) for scene in scenes), lambda: _step(ops, at))
+    assert _sweep(ops, at) == {"told": len(scenes)}
+    assert [len(_kinds(ops, scene)) for scene in scenes] == [1] * len(scenes)
+
+
+def test_a_decision_another_lock_refused_comes_first_in_the_next_pass(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene = _finished(ops)
+    at = scene.ended + LATER
+    told.announce([_key(scene)])
+
+    def refused(*_args: Any, **_named: Any) -> Any:
+        raise psycopg.errors.LockNotAvailable
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "step", refused)
+        assert _step(ops, at) == {}
+    assert list(jobs.NOTED_LEFT.left()) == [_key(scene)]
+    assert _step(ops, at) == {"notice": 1}
+    assert jobs.NOTED_LEFT.left() == {}
+
+
+def test_what_could_not_be_read_is_noted_again(
+    ops: Ops, woken: list[tuple[str, float]], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    scene = _finished(ops)
+    told.announce([_key(scene)])
+    noted.note_task(UUID(scene.task))
+    with monkeypatch.context() as patch:
+        patch.setattr(jobs, "_NOTED", "SELECT nothing")
+        assert _step(ops, scene.ended + LATER) == {}
+    assert "openpulls.step reading what was noted failed" in caplog.text
+    assert woken[-1] == (noted.JOB, jobs.UNREAD_S)
+    assert _step(ops, scene.ended + LATER) == {"notice": 1}
+
+
+def test_the_decision_a_status_reads_is_made_anew(
+    ops: Ops, woken: list[tuple[str, float]], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Of an open pull request with its facts alone, and only while the hub decides; one whose row another transaction
+    holds is tried again soon, and one that fails costs neither the status nor the guard. The open pages are told of a
+    decision that shows something else, since the job `evaluation.decide` finds no change any more."""
+    scene = _finished(ops)
+    at, made, pages = scene.ended + MINUTE, cast(list[tuple[UUID, int]], []), cast(list[set[UUID]], [])
+    plain = decide.decide_switched
+
+    def decided(connection: Any, repo_id: UUID, number: int, *rest: Any, **named: Any) -> str:
+        made.append((repo_id, number))
+        return plain(connection, repo_id, number, *rest, **named)
+
+    monkeypatch.setattr(decide, "decide_switched", decided)
+    monkeypatch.setattr(jobs, "frames", SimpleNamespace(send=pages.append))
+    for off in ((), (), (E93_AGENT_DB_AUTHORITY,)):
+        told.announce([_key(scene)])
+        assert _step(ops, at, *off) == {"left": 1}
+    assert made == [_key(scene)] * 2
+    assert pages == [{UUID(str(ops.desk.org))}]  # the second one says the same
+
+    def refused(*_args: Any, **_named: Any) -> str:
+        raise psycopg.errors.LockNotAvailable
+
+    monkeypatch.setattr(decide, "decide_switched", refused)
+    told.announce([_key(scene)])
+    assert _step(ops, at) == {"left": 1}
+    assert (noted.JOB, noted.AGAIN.total_seconds()) in woken
+    assert noted.NOTED.take() == ([_key(scene)], [])
+    monkeypatch.setattr(decide, "decide_switched", _never)
+    told.announce([_key(scene)])
+    assert _step(ops, at) == {"left": 1}
+    assert f"openpulls.step judging repo={scene.repo} number={NUMBER} failed" in caplog.text
+
+
+def test_a_decision_that_fails_stops_no_other(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    scene = _finished(ops)
+    monkeypatch.setattr(store, "step", _never)
+    told.announce([_key(scene)])
+    assert _step(ops, scene.ended + LATER) == {}
+    assert _sweep(ops, scene.ended + LATER) == {}
+    assert f"openpulls decision repo={scene.repo} number={NUMBER} failed" in caplog.text
+
+
+@pytest.mark.parametrize("why", ["outdated", "runs", "told", "waiting", "base", "gave_up"])
+def test_every_decision_that_ends_with_the_time_says_when(ops: Ops, why: str) -> None:
+    scene = _idle(ops)
+    _shown(ops, scene, "draft")
+    at = scene.ended + LATER
+    if why == "outdated":
+        ops.desk.execute("UPDATE hub.core_pull_shown SET changed_at = changed_at - interval '1 hour'")
+        expected, kind = at + store.GUARD_AFTER, "left"
+    elif why == "runs":
+        _shown(ops, scene, "checks_running")
+        expected, kind = at + store.REPEAT_AFTER, "left"
+    elif why == "told":
+        assert _sweep(ops, at) == {"notice": 1}
+        expected, kind = at + store.GUARD_AFTER, "told"  # the notice was not handed out yet
+        at += MINUTE
+    elif why == "waiting":
+        expected, kind = at + timedelta(hours=2), "left"
+        ops.desk.execute("UPDATE hub.session SET github_wait_until = %s WHERE id = %s", expected, scene.session)
+    elif why == "base":  # the hub took the base in a minute ago, and no new head came yet
+        ops.desk.execute("UPDATE hub.core_pull SET draft = false WHERE repo_id = %s", scene.repo)
+        ops.desk.execute(
+            "INSERT INTO hub.base_take (id, org_id, pull_id, request_id, repo, number, base, head_sha, base_tip,"
+            " merge_base, common, own, round, state, taken_at, held_until) SELECT %s, p.org_id, p.id, %s, 'a/b',"
+            " p.number, p.base, p.head_sha, %s, %s, ARRAY['a.py'], NULL, 1, 'sent', %s, %s FROM hub.core_pull p"
+            " WHERE p.repo_id = %s",
+            uuid7(),
+            uuid7(),
+            "b" * 40,
+            "c" * 40,
+            at - MINUTE,
+            at + 29 * MINUTE,
+            scene.repo,
+        )
+        expected, kind = at - MINUTE + timedelta(seconds=basetake.CONFIRM_SECONDS), "left"
+    else:
+        _session(ops, scene.session, "stopped", scene.ended)
+        assert _sweep(ops, at) == {"start": 1}
+        [(started,)] = ops.desk.rows(
+            "SELECT id::text FROM hub.session WHERE task_id = %s ORDER BY created_at DESC LIMIT 1", scene.task
+        )
+        _session(ops, started, "stopped", at)
+        at += LATER
+        expected, kind = at + noted.AGAIN, "gave_up"
+    assert _sweep(ops, at) == {kind: 1}
+    assert _due(scene) == expected
+
+
+def test_a_deadline_wakes_once_and_the_earliest_counts(woken: list[tuple[str, float]]) -> None:
+    now = datetime.fromisoformat("2027-01-01T00:00:00+00:00")
+    one, other, due = (UUID(int=1), 1), (UUID(int=1), 2), noted.Deadlines()
+    due.arm(now)
+    assert woken == []  # nothing is due
+    due.put(one, now + 10 * MINUTE, now)
+    due.arm(now)
+    due.arm(now)
+    assert woken == [(noted.JOB, 600.0)]
+    due.put(other, now, now)  # never at once: a decision that says so again does not turn without a pause
+    due.arm(now)
+    assert woken[1:] == [(noted.JOB, 1.0)]
+    assert due.ripe(now, 9) == {}
+    assert due.ripe(now + MINUTE, 9) == {other: None}
+    due.arm(now + MINUTE)
+    assert woken[2:] == [(noted.JOB, 540.0)]
+    due.put(one, None, now)
+    assert due.ripe(now + timedelta(days=1), 9) == {}
+
+
+def test_the_deadlines_are_bounded_and_need_a_running_job(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = datetime.fromisoformat("2027-01-01T00:00:00+00:00")
+    monkeypatch.setattr(noted, "NOTES_MAX", 2)
+    monkeypatch.setattr(noted, "wake", lambda *_args, **_named: False)
+    due = noted.Deadlines()
+    for number in (1, 2, 3):
+        due.put((UUID(int=1), number), now + MINUTE, now)
+    due.arm(now)
+    assert due._alarm is None  # no loop of the job took the wake, so the next one asks again
+    assert [number for _repo, number in due.ripe(now + MINUTE, 1)] == [1]  # no more than a pass takes
+    assert [number for _repo, number in due.ripe(now + MINUTE, 9)] == [2]
+
+
+def test_no_event_notes_nothing(ops: Ops, woken: list[tuple[str, float]], caplog: pytest.LogCaptureFixture) -> None:
+    """`announce` without a key (a push to a base) only begins the build of the facts, which notes each pull request."""
+    told.announce([])
+    assert woken == []
+    with caplog.at_level(logging.INFO, "agent_hub.openpulls"):
+        assert _step(ops, _now(ops)) == {}
+    assert caplog.text == ""
+    assert attention_jobs.follow(ops.hub.app.state.hub, []) == 0

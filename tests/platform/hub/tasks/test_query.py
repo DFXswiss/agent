@@ -1950,7 +1950,7 @@ def test_a_statement_over_its_time_is_refused_and_the_connection_stays_usable(
     a failure. The connection goes back to the pool without the setting and answers the next request; a request
     without a query is not bounded.
 
-    The slow statement takes 75 ms: above the 50 ms of the test's bound, and below the 100 ms budget of every hub
+    The slow statement takes 75 ms: above the 50 ms of the test's bound, and below the budget of every hub
     statement, which the unbounded request runs in full (a sleep of 400 ms there was a hub statement over the budget,
     `tests/platform/hub/statement_budget.py`)."""
     task = _capture(desk)

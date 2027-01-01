@@ -1,6 +1,6 @@
 """U-HUB-credentials (timing, rule E-87, ADR-1191 section 6): the calls the second program's login and credentials
-change answer within 100 ms each at a volume like production's - `POST /v1/device-requests` of a `program.login` with
-its device check (`store._program_login_device`, `409 peer_outdated` and stored) and the device's read
+change answer within the maximum each at a volume like production's - `POST /v1/device-requests` of a `program.login`
+with its device check (`store._program_login_device`, `409 peer_outdated` and stored) and the device's read
 `GET /v1/device/credentials/{owner}/{kind}` of the second program's record (with the switch `multi_agent` on, and off,
 where it answers `404` and clears the notice) and the client's choice of a device for that login
 (`GET /v1/me/devices?purpose=program_login`) - over many device requests, stored records and change notices of other
@@ -75,7 +75,7 @@ def further_estate(desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubD
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 @pytest.mark.usefixtures("own_estate")
-def test_the_second_programs_login_and_record_answer_within_100_ms_at_production_volume(desk: Desk) -> None:
+def test_the_second_programs_login_and_record_answer_within_the_maximum_at_production_volume(desk: Desk) -> None:
     writer, device = desk.scene.writer, desk.scene.device
     client = desk.client(device)
     path = f"/v1/device/credentials/{writer.id}/{KIND}"
@@ -111,7 +111,7 @@ def test_the_second_programs_login_and_record_answer_within_100_ms_at_production
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 @pytest.mark.usefixtures("further_estate")
-def test_with_multi_agent_off_the_read_of_a_second_program_kind_answers_within_100_ms(desk: Desk) -> None:
+def test_with_multi_agent_off_the_read_of_a_second_program_kind_answers_within_the_maximum(desk: Desk) -> None:
     writer, device = desk.scene.writer, desk.scene.device
     client = desk.client(device)
     path = f"/v1/device/credentials/{writer.id}/{KIND}"

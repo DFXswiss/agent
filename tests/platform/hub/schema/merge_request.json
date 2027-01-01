@@ -43,7 +43,8 @@
     "(org_id, repo, base, created_at, id) WHERE ((state = 'queued'::text) AND (enqueued_at IS NULL) AND (person_act IS NULL) AND (reason = ANY (ARRAY['merge_unconfirmed'::text, 'merge_unconfirmed_workflows'::text])))",
     "(created_at, id) WHERE ((state = 'queued'::text) AND (attempts > 0) AND (enqueued_at IS NULL) AND (person_act IS NULL))",
     "(org_id, repo, number, head_sha) WHERE (state = 'merged'::text)",
-    "(org_id, repo, base, ended_at DESC) WHERE (state = 'merged'::text)"
+    "(org_id, repo, base, ended_at DESC) WHERE (state = 'merged'::text)",
+    "(wg_id, ended_at, id) WHERE ((state = 'refused'::text) AND (origin = 'api'::text) AND (reason = 'assessment_failed'::text) AND (cardinality(blockers) = 2) AND (blockers[1] = 'merge_criteria'::text) AND (blockers[2] = ANY (ARRAY['merge_criteria_stale'::text, 'merge_criteria_disputed'::text, 'merge_criteria_unpublished'::text])))"
   ],
   "plaintext_allowed": [
     "repo"
@@ -69,7 +70,8 @@
       "the requests that wait for the hub's facts after a refusal that may hide a merge (migration 20261230013000_merge_request_waiting)",
       "the queued requests an earlier write of which may have merged, in the order of the executor's window (migration 20261230093000_merge_request_tried)",
       "the records of a merge of a pull request at a head, not unique: older rows may hold two (migration 20261230121000_merge_request_merged_head, ADR-1660 note 15)",
-      "the hub's newest merge into a base (migration 20261231141500_merge_request_merged_base)"
+      "the hub's newest merge into a base (migration 20261231141500_merge_request_merged_base)",
+      "the ordered merges refused only because the merge constraints were not current (migration 20261231214900_merge_request_held)"
     ],
     "triggers": [
       "a rollout writes no second record of a merge, also when the previous hub code writes it (follow-up of #4464,",

@@ -827,7 +827,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 3,
     reason:
       'the repositories entered for measuring runs (src/agent_hub/measuring/repositories.json, a handful), what the ' +
-      'last start gave for each of them, and the fields of the four bounds of the setting (BOUND_NAMES, ADR-2852)',
+      'last start gave for each of them, and the fields of the five numbers of the setting (BOUND_NAMES, ADR-2852)',
   },
   'src/ui/screens/repos/light.tsx': {
     count: 3,

@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| GET | `/o/{org}/s/{session}` | anon | plain | open, section 5 |
+| GET | `/o/{org}/s/{session}` | anon | plain | not measured |

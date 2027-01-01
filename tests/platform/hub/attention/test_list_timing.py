@@ -1,6 +1,6 @@
-"""U-HUB-attention (timing of the list, ADR-1191 sections 2 and 6): `GET /v1/orgs/{org}/attention` answers within 100 ms
-in every single call at a volume like production's, for a reader of `READABLE` workgroups, and its statement reads the
-tasks of the page alone.
+"""U-HUB-attention (timing of the list, ADR-1191 sections 2 and 6): `GET /v1/orgs/{org}/attention` answers within the
+maximum in every single call at a volume like production's, for a reader of `READABLE` workgroups, and its statement
+reads the tasks of the page alone.
 
 Until #2832 the statement joined every record of the category with its task before it cut the page, so it scanned
 `hub.task` of the whole platform for ten rows (inventory V-PR2832). The page is now chosen from the attention records;
@@ -229,7 +229,7 @@ def _near_the_end(situation: Situation, category: str) -> str:
 
 
 @pytest.mark.timing
-def test_every_list_answers_within_100_ms_from_the_tasks_of_its_page(
+def test_every_list_answers_within_the_maximum_from_the_tasks_of_its_page(
     volume: Situation, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for kind in limits.PER_MINUTE:

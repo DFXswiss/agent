@@ -1,5 +1,5 @@
-"""`POST /v1/device/operations` with a `ci.rerun` answers within 100 ms on every single request (ADR-1191 section 6;
-ADR-889, addendum of 2026-12-29).
+"""`POST /v1/device/operations` with a `ci.rerun` answers within the maximum on every single request (ADR-1191 section
+6; ADR-889, addendum of 2026-12-29).
 
 The registration stores the start of a session's rerun or refuses it (`agent_hub.cistart.operations`): the pull
 request's facts, the ends of the named checks on its head (`store.ENDED`), the open reruns of the head, the insert and
@@ -35,7 +35,7 @@ CASES = ("accepted", "accepted repeated", "duplicate", "not_ended")
 
 
 @pytest.mark.timing
-def test_every_registration_of_a_rerun_stays_below_100_ms(
+def test_every_registration_of_a_rerun_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     task, session = ops.session()

@@ -1136,6 +1136,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "one per workgroup: the merge constraints of its newest settings event (ADR-1316 D-7)",
         ),
+        "wg_merge_constraints_state": (
+            "latest",
+            "one per workgroup: what its kept merge constraints are worth now (KONZEPT E-101,"
+            " 20261231214800_merge_constraints_state)",
+        ),
         "merge_manager": (
             "entity",
             "the merge managers an admin appointed for an organization, at most 100 live (ADR-1660, 2026-12-18)",
@@ -1176,11 +1181,17 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "one per ignored entry of a core repository's lists, 50 open ones among a task's newest 200 (ADR-2778)",
         ),
-        "measuring_run": ("record", "one per core repository and night, and one per start by hand (ADR-2852)"),
+        "measuring_run": (
+            "record",
+            "one per core repository and night, one per start by hand and one per renewal of a few rows (ADR-2852)",
+        ),
         "measuring_job": ("record", "one per VM of a measuring run: per test run or batch of endpoints (ADR-2852)"),
         "measuring_row": ("record", "one per row of the two lists a measuring run renews (ADR-2852)"),
         "measuring_source": ("record", "one per VM of a measuring run that asked for its source (ADR-2852)"),
-        "measuring_setting": ("record", "one per organization that measures (ADR-2852)"),
+        "measuring_setting": (
+            "record",
+            "one per organization that measures, with the rows that need a person, about 0.2 KB each (ADR-2852)",
+        ),
         "measuring_night": ("record", "one per measured repository and night (ADR-2852)"),
         "pull_note": ("entity", "one per note a session wrote about a pull request (ADR-2925)"),
         "release_canary": ("entity", "at most one per release request: its canary task (ADR-1821 section 13)"),
@@ -1442,6 +1453,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "github_quota_phase": ("latest", "at most three rows per resource the quota chart shows (ADR-1914)"),
         "github_quota_row": ("latest", "one row per GitHub identity and resource, today core alone (ADR-1914)"),
         "github_quota_scarcest": ("latest", "one row per resource the quota chart shows, today core alone (ADR-1914)"),
+        "ops_item": (
+            "latest",
+            "one row per item of the operations page: a runner device of the platform overview, a part of the hub's own"
+            " environment, a kind another writer adds, and the summary (ADR-4753); a gone item's row is removed",
+        ),
         "github_held_total": (
             "record",
             "the held GitHub requests of all identities: one row per resource and hour or minute with one - at most 24"

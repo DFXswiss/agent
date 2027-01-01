@@ -1,5 +1,5 @@
 """ADR-1191 (rule E-87): the open call `POST /v1/device/outbox` with a `runner.alert guest_operator_root_on` and the
-job `device.decision_carry` that carries it over answer within 100 ms on every request and every run (Review 1 of
+job `device.decision_carry` that carries it over answer within the maximum on every request and every run (Review 1 of
 #1966; `agent_hub.device.decisions.ask_carry`, `carry_pass`).
 
 The push writes one row of `hub.device_decision_carry` and nothing else for the alert; the job writes the override with
@@ -19,10 +19,11 @@ import uuid
 import pytest
 
 from agent_hub.device import decisions
+from agent_hub.http import maximum
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.outbox.support import Outbox
 
-BUDGET_S = 0.1
+BUDGET_S = maximum.DEFAULT_SECONDS
 ROUNDS = 20
 ALERT = {"alert": "guest_operator_root_on", "value": 1}
 
@@ -52,7 +53,7 @@ def _seed(migrated_db: HubDatabase) -> None:
 
 
 @pytest.mark.timing
-def test_the_push_and_the_carry_stay_within_100_ms(outbox: Outbox, migrated_db: HubDatabase) -> None:
+def test_the_push_and_the_carry_stay_within_the_maximum(outbox: Outbox, migrated_db: HubDatabase) -> None:
     outbox.desk.execute("UPDATE hub.device SET kind = 'org' WHERE id = %s", outbox.device.id)
     _seed(migrated_db)
     device = outbox.device.id

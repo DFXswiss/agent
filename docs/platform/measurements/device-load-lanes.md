@@ -14,6 +14,8 @@ All times are in ms.
 `thread` and `connection` are the mean wait for a worker thread and for a database connection.
 `Longest thread` and `Longest connection` are the longest single wait of whichever request had it.
 `Longest db` is no wait: it is the largest sum of the statements of one request.
+`Over 100 ms` counts the requests above the one value the script compares every request with (`BUDGET_MS` of `docs/platform/measurements/device-lane/measure.py`).
+It is a comparison value of this measurement and not the maximum response time of a call: those are kept per endpoint and per statement, and this note checks none of them.
 
 ## Phase 1: the requests of production
 
@@ -43,8 +45,8 @@ All times are in ms.
 - The hub used 45 % of a core with the lanes and 46 % with one lane.
 - No request waited longer than 8.6 ms for a thread or 3.7 ms for a connection in either variant.
 - Of the requests over 100 ms, 15 of 16 are reports with the lanes and 25 of 29 with one lane; the others are GitHub budgets (1 and 3) and one work start at 100.5 ms.
-  Their time is in their statements: the largest sum of the statements of one report was 127.1 ms and 131.2 ms.
-  These are single values over the bound of 100 ms, in both variants.
+  The table does not say where the time of these requests went: each column is the largest value of any request of the call, so no value is paired with a slow request.
+  The 127.1 ms and 131.2 ms of `Longest db` are the largest sum of the statements of one report, not the time of one statement and not a value of each report over 100 ms.
 - Every report was accepted (1176 answers 200) in both variants.
 
 ## Phase 2: twice the requests of production
@@ -82,16 +84,17 @@ All times are in ms.
 - The reports over 100 ms are 2140 of 2332 in both variants; the run's output shows the same number twice, with different medians.
 - Reports refused: with the lanes 23 with 429 and 4 with 409 (`origin_seq_gap`) of 2332; with one lane 18 and 1.
 
-## The longest single statement, and how much the machine decides
+## The longest single statement, and how much the runs differ
 
 Since #4919 the script also tells the longest single statement of a request with its shape (`Longest statement`) and, apart from it, the longest wait of a pipeline (`Longest pipeline wait`); before, it had only the sum per request.
 The hub counts a wait of a connection while a pipeline is on as one statement (`agent_hub.http.timing.PIPELINE_SHAPE`), though it may cover several, and a report runs its statements in pipelines.
 Of a statement sent in a pipeline only the send is timed under its own shape; the server's time of it is in the wait of the pipeline.
 So `Longest statement` is the longest among the statements timed singly, and for a report the two values belong together.
 Six later runs of the script, each in another 8-core test VM, were much slower than the run above: at phase 1 the hub used 99 % to 124 % of a core against 45 %, and the median of all requests was 32.9 ms to 343.2 ms against 7.6 ms.
-The hub's code and the script are not the reason: the unchanged develop 1952a17 used 124 % of a core at phase 1 in such a VM (run tr-a35b4c056109).
+The unchanged develop 1952a17 was as slow in such a VM: it used 124 % of a core at phase 1 (run tr-a35b4c056109).
 The script with and without the new values used about as much of a core in one such VM (run tr-b72fb56a3aa9: 124 % and 116 % with the first of them, 120 % without).
-So the VM or its host is the reason; the figures do not tell the two apart.
+So neither a change of the hub's code nor the new values of the script explain the difference, which points to the surroundings of a run.
+The runs do not prove that the VM or its host is the cause: nothing of either was measured, and no run repeated the first one's speed.
 
 Run tr-cc4289e4b7d3 at dabfed4, all requests and the three calls with the longest values:
 
@@ -122,19 +125,23 @@ Run tr-cc4289e4b7d3 at dabfed4, all requests and the three calls with the longes
 - The longest single statement of a work start was a `COMMIT` of up to 128.6 ms, or at phase 1 with one lane the read of its task (`SELECT id, org_id, wg_id, owner_id, state, state_reason FROM hub.task`, 30.8 ms).
 - The longest single statement of all was the write of the GitHub budgets (`INSERT INTO hub.github_budget_word`): 144.7 ms at phase 1 with one lane, 335.5 ms and 347.4 ms at phase 2.
   With the lanes at phase 1 the longest of all was the `COMMIT` of a report (64.3 ms).
-- The write of a chunk waited up to 206.8 ms for its lock (`pg_advisory_xact_lock`) at phase 2 with the lanes.
-- The values over 100 ms are over the bound.
-  The time of a statement is taken in the hub's process, so where the process has no room it holds the wait of its thread for the interpreter besides the time in the database.
+- The statement that takes the lock of a chunk's write (`pg_advisory_xact_lock`) took up to 206.8 ms at phase 2 with the lanes.
+  That is the time the hub's process saw pass for the statement; how much of it was a wait for the lock the run does not tell.
+- The time of a statement is taken in the hub's process, so where the process has no room it holds the wait of its thread for the interpreter besides the time in the database.
+  A value over 100 ms is therefore above the comparison value of this script and no proof that the statement itself was over its maximum.
   No run in a VM as fast as the first one has these values yet.
 - Every report was accepted in this run, in both variants and both phases.
 
 ## What this does and does not show
 
 - At the rate of production, on a machine where the process has room, the lanes change nothing that this measurement can tell apart: the longest wait is 8.6 ms for a thread and 3.7 ms for a connection in either variant.
-- Where the process has no room, at twice that rate or on a slower machine, the lanes keep reports and work starts from waiting behind other device requests for a thread (longest 25.1 ms against 623.6 ms for a report at phase 2 of the last run), and pay for it with waits for a connection.
-  In the last run the other calls also waited longer for a thread with the lanes at phase 2 (all requests up to 1221.3 ms against 623.6 ms, the GitHub budgets up to 1145.1 ms against 507.7 ms).
-  At phase 2 both runs kept in full have the higher median of all requests with the lanes (133.6 ms against 107.9 ms, 376.1 ms against 286.0 ms); at phase 1 of the last run it is the other way (32.9 ms against 136.0 ms), where the order of the two in the VM may be the reason.
-  Two runs in different VMs show no repeatable difference of the answers as a whole.
+- Where the process has no room, at twice that rate or in a slower run, the lanes keep reports and work starts from waiting behind other device requests for a thread (longest 25.1 ms against 623.6 ms for a report at phase 2 of the last run).
+- At phase 2, and only there, the longest wait for a connection was higher with the lanes in both runs kept in full (184.2 ms against 65.5 ms, 412.1 ms against 149.4 ms); the first run also has the mean (61.2 ms against 15.2 ms).
+  At phase 1 of the last run it is the other way: the longest wait for a connection was lower with the lanes, for a report 41.0 ms against 77.1 ms and for a work start 36.1 ms against 95.3 ms.
+  The table of the last run has longest values only, no means, so it shows no price of the lanes at phase 1.
+- In the last run the other calls also waited longer for a thread with the lanes at phase 2 (all requests up to 1221.3 ms against 623.6 ms, the GitHub budgets up to 1145.1 ms against 507.7 ms).
+- At phase 2 both runs kept in full have the higher median of all requests with the lanes (133.6 ms against 107.9 ms, 376.1 ms against 286.0 ms), while the p99 and the slowest request point the other way in the first run (327.3 ms against 342.9 ms, 498.6 ms against 523.7 ms) and the same way as the median in the last (1244.1 ms against 886.1 ms, 1887.8 ms against 1132.5 ms).
+  At phase 1 of the last run the median is lower with the lanes (32.9 ms against 136.0 ms), where the order of the two in the VM may be the reason.
 - A first run of the same two commands on the same day (run tr-efacdbc33614) gave other figures for `one-lane` at phase 2: median 272.2 ms, p99 928.2 ms, slowest 1373.3 ms, longest wait for a thread 723.6 ms, 309 reports refused with 409 and 11 with 429 of 2332, while the hub with the lanes accepted all 2332.
   Only the end of that run's output was kept, so its other figures are not here.
 - The figures spread widely from run to run and from VM to VM, so they compare two variants only within one run, and these runs do not decide which variant answers faster under overload.

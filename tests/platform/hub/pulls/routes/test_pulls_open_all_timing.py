@@ -1,4 +1,4 @@
-"""Every open pull request of the overview repositories answers within 100 ms (KONZEPT E-87, ADR-1191 section 6;
+"""Every open pull request of the overview repositories answers within the maximum (KONZEPT E-87, ADR-1191 section 6;
 ADR-1516 section 10, contracts/changes/PULLS-EVERY-OPEN.md): `GET /v1/orgs/{org}/pulls/open-all` as the one page "Pull
 Requests" reads it, at a production-like volume - 7 repositories of the setting with 50 open pull requests each (350:
 every state, drafts, release pull requests, linked to tasks of three persons, by their title or to no task) and 2,000
@@ -38,7 +38,7 @@ import pytest
 from agent_hub import features
 from agent_hub.coordinator import nextstep, nextstore
 from agent_hub.crypto.encoding import format_time
-from agent_hub.http import limits, timing
+from agent_hub.http import limits, maximum, timing
 from agent_hub.pulls import every, shown
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
@@ -48,7 +48,7 @@ from tests.platform.hub.quiet import quiet
 
 REPOS, OPEN, ENDED, HISTORY = 7, 50, 2000, 3000
 ROUNDS = 3
-BOUND_MS = 100.0
+BOUND_MS = maximum.of_ms("GET /v1/orgs/{org}/pulls/open-all")
 ROUTE = "GET /v1/orgs/{org}/pulls/open-all"
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 SEED = f"""
@@ -417,7 +417,7 @@ def lists(people: dict[str, str], wg: str) -> list[dict[str, str]]:
 
 @pytest.mark.timing
 @pytest.mark.parametrize("records", [True, False], ids=["records_decide_on", "records_decide_off"])
-def test_every_request_of_every_open_pull_request_stays_below_100_ms(
+def test_every_request_of_every_open_pull_request_stays_below_the_maximum(
     desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, records: bool
 ) -> None:
     monkeypatch.setitem(limits.PER_MINUTE, "session", 100_000)

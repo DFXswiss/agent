@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| POST | `/v1/recovery/finish` | anon | plain | violation [V-PR2849](../V-PR2849.md) |
+| POST | `/v1/recovery/finish` | anon | plain | partly measured [P-PR4525](../P-PR4525.md) |

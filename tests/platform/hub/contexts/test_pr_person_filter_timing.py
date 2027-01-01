@@ -1,4 +1,4 @@
-"""The open pull requests of one responsible person answer within 100 ms (KONZEPT E-87, ADR-1191 section 6;
+"""The open pull requests of one responsible person answer within the maximum (KONZEPT E-87, ADR-1191 section 6;
 contracts/changes/PULLS-ONE-PAGE.md): `GET /v1/workgroups/{wg}/pr-links?state=open&person=<user>` as the one page "Pull
 Requests" reads it while a person is chosen - its first page with `counts` and `stale_people`, and every further page
 of that person's list -, on the volume of `test_pr_stale_people_timing` (620 open links of which 400 are older than 24
@@ -22,7 +22,7 @@ import psycopg
 import pytest
 
 from agent_hub.crypto.ids import uuid7
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, held_open, link_pass
 from tests.platform.hub.contexts.test_merge_obligations_timing import LIMIT as OBLIGATIONS_LIMIT
@@ -32,7 +32,7 @@ from tests.platform.hub.contexts.test_merge_obligations_timing import seed as ob
 from tests.platform.hub.contexts.test_pr_stale_people_timing import OLD, OPEN, SEEDED, seed
 from tests.platform.hub.quiet import quiet
 
-BOUND_MS = 100.0
+BOUND_MS = maximum.of_ms("GET /v1/workgroups/{wg}/pr-links")
 RUNS = 20
 """Measured first pages per person."""
 LIMIT = 25
@@ -41,7 +41,7 @@ ROUTE = "GET /v1/workgroups/{wg}/pr-links"
 
 
 @pytest.mark.timing
-def test_the_open_pull_requests_of_one_person_answer_within_100_ms(
+def test_the_open_pull_requests_of_one_person_answer_within_the_maximum(
     checkpoints: Checkpoints,
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,
@@ -115,7 +115,7 @@ OWED_RUNS = 20
 
 
 @pytest.mark.timing
-def test_the_open_obligations_of_one_person_answer_within_100_ms(
+def test_the_open_obligations_of_one_person_answer_within_the_maximum(
     checkpoints: Checkpoints,
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,
@@ -125,8 +125,8 @@ def test_the_open_obligations_of_one_person_answer_within_100_ms(
     `test_merge_obligations_timing.py` (6000 links of 2000 tasks, an obligation for every merged link, one in fifteen
     still open, 20,000 obligations of other workgroups): every page of the list of each person - the writer who opened
     the tasks, the reader to whom every third task is assigned, and a user without a task - measured once each, every
-    request and every statement held to 100 ms; the list of every person without `person` beside it, the figure before
-    the change. The persons' lists are exactly the whole list split by the hub's rule."""
+    request and every statement held to the maximum; the list of every person without `person` beside it, the figure
+    before the change. The persons' lists are exactly the whole list split by the hub's rule."""
     scene = checkpoints.scene
     obligations_seed(checkpoints, owner, [])
     owner.execute(

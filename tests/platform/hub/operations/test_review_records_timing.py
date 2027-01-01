@@ -1,5 +1,5 @@
-"""Check H3f of `POST /v1/device/operations` answers within 100 ms at a production-like volume (the owner's rule for
-every Agent API endpoint, ADR-1191 section 6; docs/platform/pull-request-records.md, "How a review is recorded").
+"""Check H3f of `POST /v1/device/operations` answers within the maximum at a production-like volume (the owner's rule
+for every Agent API endpoint, ADR-1191 section 6; docs/platform/pull-request-records.md, "How a review is recorded").
 
 The registration of a `review.verdict` with `review_record` adds the statements of check H3f
 (`agent_hub.operations.review_records`): the repository by its name (`REPO`), the pull request's row held with the link
@@ -57,7 +57,7 @@ from typing import Any
 import psycopg
 import pytest
 
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.operations import review_records
 from agent_hub.prflow import jobs as flow
 from agent_hub.prflow.routes import Chain
@@ -85,7 +85,7 @@ REPOS, PULLS, LINKS, HEADS = 5, 1000, 3, 3
 BUSY_HEADS, BUSY_LINKS = 300, 200
 ROUNDS = 20
 PARENTS, CHILDREN, MANY_CHILDREN = 5000, 20, 5000
-BOUND_MS = 100.0
+BOUND_MS = maximum.DEFAULT_MS
 ROUTE = "POST /v1/device/operations"
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 HEAD = "lpad(to_hex(h), 40, '0')"
@@ -253,7 +253,7 @@ def _round(owner: psycopg.Connection[Any], ops: Ops, repo: Any, round_: int) -> 
 
 @pytest.mark.timing
 @pytest.mark.parametrize("children", [review_records.MAX_CHILDREN, MANY_CHILDREN])
-def test_every_registration_of_a_review_record_stays_below_100_ms(
+def test_every_registration_of_a_review_record_stays_below_the_maximum(
     children: int, ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(pull_store, "review2_model", lambda repo, base: None)  # the policy names no model here
