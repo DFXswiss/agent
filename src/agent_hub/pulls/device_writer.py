@@ -38,7 +38,8 @@ acting GitHub account; `opened`, the record the task's own operation on the devi
   account's fork alone: the device takes the way of the acting account, or asks again with `here` where it finds the
   branch in the repository. Only a pull request needs a branch that exists; a commit or a push makes it. So for these
   the answer is `unknown` only outside the core repositories, where the acting account opened the open pull request
-  with that head: the hub keeps it (`hub.covered_pull`), but not whether it comes from a fork.
+  with that head: the hub keeps it (`hub.covered_pull`), but not whether it comes from a fork. The rows of a retired
+  repository are read no more and do not count.
 
 **The account**: a company record of the task's organization with a GitHub App (ADR-681), enabled for the session's
 workgroup (`hub.github_enablement`), in every repository, coordinated or not. To write a branch it is first the
@@ -100,8 +101,8 @@ READ: LiteralString = (
     " OR EXISTS (SELECT 1 FROM hub.core_pull p JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id"
     "  AND f.number = p.number WHERE p.repo_id = r.id AND p.state = 'open' AND p.head = %(branch)s"
     "  AND f.facts ->> 'fork' = 'false'),"
-    " EXISTS (SELECT 1 FROM hub.covered_pull p WHERE p.repo_id = g.id AND p.state = 'open' AND p.head = %(branch)s"
-    "  AND lower(p.author) = lower(%(login)s::text))"
+    " r.id IS NULL AND g.state <> 'retired' AND EXISTS (SELECT 1 FROM hub.covered_pull p WHERE p.repo_id = g.id"
+    "  AND p.state = 'open' AND p.head = %(branch)s AND lower(p.author) = lower(%(login)s::text))"
     " FROM hub.session s"
     " LEFT JOIN hub.core_repo r ON r.org_id = s.org_id AND r.full_name = %(name)s AND r.unlisted_at IS NULL"
     " LEFT JOIN hub.core_pull q ON q.repo_id = r.id AND q.number = %(number)s"

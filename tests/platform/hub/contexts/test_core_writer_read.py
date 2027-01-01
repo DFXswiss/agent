@@ -198,6 +198,15 @@ def test_a_branch_with_an_open_pull_request_of_the_acting_account_outside_the_co
     assert error(client.get(path(session, "someone-else/tool", branch="other", login="someone"))) == there
     assert error(client.get(path(session, "someone-else/tool", branch="feature", login="another"))) == there
     assert error(client.get(path(session, "someone-else/tool"))) == there
+    # a repository that became a core one keeps its old rows, which nobody reads any more
+    ops.desk.execute("UPDATE hub.covered_repo SET state = 'retired' WHERE id = %s", repo_id)
+    assert error(client.get(ask)) == there
+    ops.desk.execute("UPDATE hub.covered_repo SET state = 'covered' WHERE id = %s", repo_id)
+    assert error(client.get(ask)) == none("unknown")
+    listed = repo(ops, "someone-else/tool")
+    assert error(client.get(ask)) == there
+    ops.desk.execute("UPDATE hub.core_repo SET unlisted_at = now() WHERE id = %s", listed)
+    assert error(client.get(ask)) == none("unknown")
     ops.desk.execute("UPDATE hub.covered_pull SET state = 'closed', closed_at = now() WHERE repo_id = %s", repo_id)
     assert error(client.get(ask)) == there
 

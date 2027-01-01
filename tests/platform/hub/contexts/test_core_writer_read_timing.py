@@ -52,7 +52,7 @@ def test_the_account_that_writes_and_each_statement_stay_below_100_ms(
         before = len(timer.seen)
         response = client.get(target)
         assert response.status_code == 200, response.text
-        assert response.json()["writer"] == {"identity": writer, "login": LOGIN}
+        assert response.json()["writer"] == {"identity": writer, "login": LOGIN, "installed": True}
         assert len(timer.seen) == before + 1
         return timer.seen[-1]
 
