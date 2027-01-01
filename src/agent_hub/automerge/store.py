@@ -575,10 +575,11 @@ keeps for the same core pull request, under every key epoch (`merging.requests.o
 one the links marked same with a link without a tie are tied to then (`merging.requests.GROUP_TIE`), or for the one the
 link or the links marked same with it name (`merging.requests.NAMED_PULL`), a link named as it or tied to it or an
 unnamed one marked same with such a link (`merging.requests.LINKS_OFF`), which is how the links of a repository outside
-the core list are found for the merge as well (`merging.requests.OUTSIDE_OFF`, which also holds for an unnamed link that only shares a task: that one may be
-another pull request's, so no other link shows it); false for a link with neither a core pull request nor a name. An
-opt-out holds for the pull request, the strictest setting wins (incident of 2026-12-22: DFXswiss/app#1981 was merged
-under a merge order through an older session's link left `inherit` while the newest one was `off`)."""
+the core list are found for the merge as well (`merging.requests.OUTSIDE_OFF`, which also holds for an unnamed link that
+only shares a task: that one may be another pull request's, so no other link shows it); false for a link with neither a
+core pull request nor a name. An opt-out holds for the pull request, the strictest setting wins (incident of
+2026-12-22: DFXswiss/app#1981 was merged under a merge order through an older session's link left `inherit` while
+the newest one was `off`)."""
 _LINKS = (
     "SELECT l.wg_id, l.epoch, l.tag, l.task_id, t.org_id, t.state <> 'closed',"
     " l.outcome IS NOT NULL OR w.state IS NOT DISTINCT FROM 'merged', s.setting, s.conditions,"
@@ -604,8 +605,8 @@ _LINKS = (
     " WHERE (l.wg_id, l.epoch, l.tag) IN (SELECT * FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]))"
 )
 NO_JIT = "SELECT pg_catalog.set_config('jit', 'off', %s)"
-"""JIT off before `_LINKS` (`links`), for the rest of the transaction (true) or, where each statement runs on its own, of
-the session, which the pool resets after its borrower (false). As `contexts.linkstates` has it for its pass: the
+"""JIT off before `_LINKS` (`links`), for the rest of the transaction (true) or, where each statement runs on its own,
+of the session, which the pool resets after its borrower (false). As `contexts.linkstates` has it for its pass: the
 planner counts every branch of `PULL_OFF` for every link, most of which no link takes, so its estimate passes
 `jit_above_cost` from a few links on. The compilation took about 160 ms in every call, the statement itself 2 ms for 50
 links and 6 ms for 200 (#4999, `test_opt_out_timing.py`)."""
@@ -2767,10 +2768,10 @@ named as the same pull request (`pr_link_pull_number`) - a link without a name i
 agree on, by their names or else by their ties (`merging.requests.LINK_PULL`) -, those tied to it from that time, with
 or without a name (`pr_link_auto_merge_off`), and the unnamed ones marked same with the link or with one of those
 (`pr_link_root`). Where the names of a group marked same contradict each other, or the hub's own records tie the group
-to another pull request or to more than one, the word for the link reaches no other pull request: a link without a name then names none, and the
-unnamed links of that group keep their `off` (Review 2 of #4723). An unnamed link that only shares the task
-keeps its `off`, since it may be another pull request's (`merging.requests.OUTSIDE_OFF`); a person sets that link
-itself, or names it first."""
+to another pull request or to more than one, the word for the link reaches no other pull request: a link without a name
+then names none, and the unnamed links of that group keep their `off` (Review 2 of #4723). An unnamed link that
+only shares the task keeps its `off`, since it may be another pull request's (`merging.requests.OUTSIDE_OFF`); a
+person sets that link itself, or names it first."""
 
 
 def _take_back_offs(

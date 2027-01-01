@@ -160,11 +160,11 @@ def test_every_link_of_an_open_task_goes_to_the_device_of_its_newest_main_sessio
 def test_the_read_runs_no_transaction_and_receives_its_answers_whole(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ADR-1191 (#2703): the route's work is the device's view, the links, their auto-merge state (and the setting before
-    it that keeps the database from compiling that read, `automerge.store.NO_JIT`) and the notices (no organization's
-    core repositories here), each a statement of its own received in one call (`db.whole`), without the `BEGIN`,
-    isolation level and `COMMIT` that each waited for the interpreter once more under the hub's load; the connection
-    goes back with the hub's own cursors, transactions and settings."""
+    """ADR-1191 (#2703): the route's work is the device's view, the links, their auto-merge state (and the setting
+    before it that keeps the database from compiling that read, `automerge.store.NO_JIT`) and the notices (no
+    organization's core repositories here), each a statement of its own received in one call (`db.whole`), without the
+    `BEGIN`, isolation level and `COMMIT` that each waited for the interpreter once more under the hub's load; the
+    connection goes back with the hub's own cursors, transactions and settings."""
     scene(checkpoints)
     expected = watched(checkpoints)
     sent: list[str] = []
