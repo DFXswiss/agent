@@ -30,7 +30,8 @@ An act pins the base and the head of this read, and GitHub judges the write. The
 there but the organization's merge freeze; what GitHub's rules hold is named as a warning the person confirms, and so
 is a word GitHub did not say (`UNREAD_RULES`): it names none for a draft. Nothing is written on a pull request into
 `main`, `master` or `staging` there (`outside_merge.released`): the hub cannot tell what a release of such a
-repository needs.
+repository needs. The one exception is a repository that has no release path and takes every change on that branch
+(`working_base`, ADR-4749): there such a base is the working branch, and no release.
 """
 
 from __future__ import annotations
@@ -84,6 +85,9 @@ LOOK = 100
 RETRY = frozenset({"throttled", "rate_limited"})
 """A refusal of GitHub that ends the pass: the rows stay due."""
 GONE = frozenset({"not_found", "forbidden"})
+PATH_BRANCHES = ("develop", "staging")
+"""The branches of a release path before its last one: a repository that has one of them works there, and its `main` or
+`master` is a release base (`working_base`)."""
 _SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 _NODE = re.compile(r"[A-Za-z0-9_=+/-]{1,128}")
 _WORD = re.compile(r"[a-z_]{1,40}")
@@ -120,7 +124,7 @@ _MOVED = (
     "UPDATE hub.person_pull SET asked_at = %(now)s, waiting = true WHERE person_id = %(person)s AND org_id = %(org)s"
     " AND repo = %(repo)s AND number = %(number)s"
 )
-_FACTS = "state, draft, base, head, head_sha, node_id, conflict, word, author_id, methods, method, ruled"
+_FACTS = "state, draft, base, head, head_sha, node_id, conflict, word, author_id, methods, method, ruled, working_base"
 _COLUMNS = f"asked_at, read_at, outcome, account_id, role, waiting, stale, frozen, acts, {_FACTS}"
 _FROZEN = "COALESCE((SELECT z.frozen FROM hub.merge_freeze z WHERE z.org_id = p.org_id), false)"
 _OF = (
@@ -141,7 +145,7 @@ _KEEP = (
     " outcome = %(outcome)s, account_id = %(account)s, role = %(role)s, state = %(state)s, draft = %(draft)s,"
     " base = %(base)s, head = %(head)s, head_sha = %(head_sha)s, node_id = %(node_id)s, conflict = %(conflict)s,"
     " word = %(word)s, author_id = %(author_id)s, methods = %(methods)s, method = %(method)s, ruled = %(ruled)s,"
-    " frozen = %(frozen)s, acts = %(acts)s"
+    " working_base = %(working_base)s, frozen = %(frozen)s, acts = %(acts)s"
     " WHERE person_id = %(person)s AND org_id = %(org)s AND repo = %(repo)s AND number = %(number)s"
 )
 _ENDED = (
@@ -189,6 +193,8 @@ class Named:
     method: str | None
     ruled: list[str] | None
     """Those of `methods` a rule of the base excludes."""
+    working_base: str | None
+    """The branch the repository works on (`working_base`), read only for a base that is a release base by its name."""
     frozen: bool
     proven: int | None
     """The person's account while it is proven, else None."""
@@ -377,14 +383,48 @@ def facts_of(pull: object) -> tuple[dict[str, Any], bool]:
     return facts, _part(_part(base, "repo"), "private") is not False
 
 
+async def working_base(github: Any, repo: str, pull: Any) -> str | None:
+    """The base of the pull request when it is the branch the repository works on: GitHub names it the default branch,
+    and there is no branch of a release path before it (`PATH_BRANCHES`). None for every other base and for anything
+    GitHub does not answer, so the base stays what its name says. Only a plain `not_found` shows that a branch does not
+    exist, and only after the same read answered for the base itself: GitHub hides from a connection without the right
+    to the contents of a repository all its branches alike. Each answer is asked for anew, since the write rests on
+    it."""
+    base = _part(pull, "base")
+    name = _name_of(_part(base, "ref"))
+    if _part(_part(base, "repo"), "default_branch") != name:
+        return None
+    path = f"/repos/{repo}/branches/"
+    try:
+        if _part(await github.fresh(path + quote(name, safe="")), "name") != name:
+            return None
+        for other in PATH_BRANCHES:
+            try:
+                await github.fresh(path + other)
+            except GitHubAppError as error:
+                if error.code != "not_found":
+                    raise
+            else:
+                return None
+    except GitHubAppError as error:
+        if error.code in RETRY:
+            raise
+        LOG.warning("personacts.pulls: the branches did not read code=%s", error.code)
+        return None
+    return name
+
+
 async def read(github: Any, repo: str, number: int, account: int) -> dict[str, Any]:
-    """The pull request, the role of `account` there and the merge methods, as `_KEEP` takes them; `GitHubAppError` when
-    GitHub does not answer. A list of collaborators GitHub does not give leaves the role unread; methods it does not
-    name are not known."""
+    """The pull request, the role of `account` there, the merge methods and for a release base by its name whether the
+    repository works on it, as `_KEEP` takes them; `GitHubAppError` when GitHub does not answer. A list of collaborators
+    GitHub does not give leaves the role unread; methods it does not name are not known."""
+    from agent_hub.records import outside_merge  # noqa: PLC0415 - it reads the merge rules, which import this package
+
     path = f"/repos/{repo}/pulls/{number}"
     gone = {**NOTHING, "outcome": UNKNOWN, "account": account, "role": None}
     try:
-        facts, private = facts_of(await computed(github, path, await github.fresh(path)))
+        pull = await computed(github, path, await github.fresh(path))
+        facts, private = facts_of(pull)
     except GitHubAppError as error:
         if error.code in GONE:
             return gone
@@ -402,7 +442,8 @@ async def read(github: Any, repo: str, number: int, account: int) -> dict[str, A
     if private and role in (None, "none"):
         return gone
     allowed = await methods_of(github, repo, quote(facts["base"], safe="/")) if facts["state"] == "open" else {}
-    return {**NOTHING, **facts, **allowed, "outcome": READ, "account": account, "role": role}
+    works = await working_base(github, repo, pull) if outside_merge.released(facts["base"]) else None
+    return {**NOTHING, **facts, **allowed, "working_base": works, "outcome": READ, "account": account, "role": role}
 
 
 def after(key: Sequence[Any]) -> dict[str, Any]:

@@ -23,7 +23,8 @@ own connected account, so GitHub judges the right at the write and nobody gains 
   request stays open for the result (`requests.store.UNWRITTEN`).
 - **In every repository** (ADR-3819). For a pull request of a repository the hub does not keep, the facts and the right
   are those the hub read for this person (`outside`), never older than `outside.FRESH` at the write; nothing is written
-  on one into `main`, `master` or `staging`, and no merge with a method the repository's settings switch off
+  on one into `main`, `master` or `staging` unless the repository has no release path and works on that very branch
+  (`Pull.released`, ADR-4749), and no merge with a method the repository's settings switch off
   (`METHOD_REFUSED`), which GitHub takes from nobody. A method only a rule of the base excludes is a condition
   (`METHOD_RULED`): who may pass the rule GitHub alone knows. A re-run there passes over `run_unread`: the hub knows
   neither the run nor the right, and GitHub judges both at the write.
@@ -305,6 +306,14 @@ class Pull:
     """The merge methods the repository allows, None while they are not known and for a kept pull request."""
     ruled: list[str] | None = None
     """Those of them a rule of the base excludes."""
+    working_base: str | None = None
+    """The branch a repository without a release path works on (`outside.working_base`), None for a kept pull request
+    and wherever the base's name alone decides."""
+
+    def released(self) -> bool:
+        """The base is a release base the platform writes nothing into: a name of `outside_merge.released` in a
+        repository the hub does not keep, unless the repository works on exactly this branch."""
+        return not self.kept and outside_merge.released(self.base) and self.base != self.working_base
 
     def holds(self) -> str | None:
         """The rule of GitHub that holds the merge, as far as the hub keeps GitHub's word."""
@@ -352,6 +361,7 @@ def _outside(named: outside.Named) -> Pull:
         kept=False,
         methods=found.methods,
         ruled=found.ruled,
+        working_base=found.working_base,
     )
 
 
@@ -393,7 +403,7 @@ def of_pull(found: Pull | None, act: str) -> Judged:
     wanted = "closed" if act == REOPEN else "open"
     if found.state != wanted:
         return Judged("not_closed" if act == REOPEN else "not_open", needs=NEEDS[act])
-    if not found.kept and outside_merge.released(found.base):
+    if found.released():
         return Judged(outside.RELEASE_BASE, needs=NEEDS[act])
     if act == MERGE:
         return _merge(found)

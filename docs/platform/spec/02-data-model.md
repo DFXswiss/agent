@@ -3167,7 +3167,7 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `person_pull` (ADR-3819, migration `20261228191500_person_acts_any_repository`)
   - Columns: (`person_id`, `org_id`, `repo`, `number`) PK, `asked_at`, `read_at` NULL (both bump columns of its row history), `outcome` NULL (`read`, `unread`, `unknown`), `account_id` bigint NULL and `role` NULL (as in `person_act`; the account the read judged),
     `state`, `draft`, `base`, `head`, `head_sha`, `node_id`, `conflict`, `word` (GitHub's `mergeable_state`), `author_id`, `methods` (the merge methods the repository's settings allow), `ruled` (those of them a rule of the base excludes, migration `20261228231500_person_proof_record`) and `method` (the proposed one), null unless the outcome is `read`,
-    `waiting`, `stale`, `frozen` and `acts` jsonb (the state the page shows, as the job judged it); partial indexes of the rows that wait for a read and of those that count
+    `working_base` NULL (the base when the repository has no `develop` and no `staging` and works on it, ADR-4749, migration `20270101061500_person_pull_working_base`), `waiting`, `stale`, `frozen` and `acts` jsonb (the state the page shows, as the job judged it); partial indexes of the rows that wait for a read and of those that count
   - Notes: a pull request of a repository the hub does not keep, as the hub last read it for the person who named it (`agent_hub.personacts.outside`, job `personacts.pulls`).
     Read and shown only for the person's proven account; only that person's acts are judged from it, and never one in a kept repository; never deleted (E-66), every update kept in `row_history`
 - Table: `core_pull_acts` (ADR-3726, migration `20261228164000_person_offers`)

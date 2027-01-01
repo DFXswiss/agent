@@ -1418,10 +1418,10 @@ class Estate:
                 # that waits for its first read (migration 20261228191500_person_acts_any_repository)
                 "INSERT INTO hub.person_pull (person_id, org_id, repo, number, asked_at, read_at, outcome, account_id,"
                 " role, state, draft, base, head, head_sha, node_id, conflict, word, author_id, waiting, stale, frozen,"
-                " methods, method, acts, ruled) VALUES"
+                " methods, method, acts, ruled, working_base) VALUES"
                 " (%s, %s, 'dfxswiss/example', 172, %s, %s, 'read', 101, 'admin', 'open', true, 'develop',"
                 " 'feature/example', repeat('c', 40), 'PR_kwDOAAAAAA', false, 'draft', 101, false, false, false,"
-                " ARRAY['merge', 'squash'], 'squash', '[]', ARRAY['merge'])",
+                " ARRAY['merge', 'squash'], 'squash', '[]', ARRAY['merge'], 'main')",
                 (writer.id, org, now, now),
             ),
             (

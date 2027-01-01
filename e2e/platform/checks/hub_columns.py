@@ -1113,7 +1113,7 @@ person_act: corepulls | id:uuid request_id:uuid org_id:uuid person_id:uuid accou
 person_pull: corepulls | person_id:uuid org_id:uuid repo:clear number:number asked_at:time read_at:time outcome:code
   account_id:number role:code state:code draft:flag base:clear head:clear head_sha:code node_id:code conflict:flag
   word:code author_id:number waiting:flag stale:flag frozen:flag methods:codes method:code acts:json
-  ruled:codes
+  ruled:codes working_base:clear
 github_account: corepulls | user_id:uuid account_id:number named_at:time confirmed_at:time proven_account:number
   proof_account:number proof_record:uuid proof_sig:bytes
 github_right: corepulls | repo_id:uuid account_id:number org_id:uuid role:code read_at:time expired_at:time
