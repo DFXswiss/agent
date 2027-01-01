@@ -260,7 +260,6 @@ CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(
                 "wake_pending",
                 "wake_unknown",
                 "pulls_unheard",
-                "github_wait",
                 "model_retry",
                 "ended_early",
                 "end_unchecked",

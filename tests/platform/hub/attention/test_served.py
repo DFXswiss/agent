@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -100,8 +101,6 @@ BY_RECORD = {
     "blocked/files_unsaved": "unknown",
     "blocked/files_unknown": "unknown",
     "blocked/pulls_unheard": "unknown",  # ADR-1517 section 10: a silent device, so nobody knows that the agent failed
-    # ADR-4783: a wait stands here while nothing of the task works, and under `working` while something does
-    "blocked/github_wait": "paused",
     "blocked/wake_undelivered": "failed",  # ADR-4685: a step ended, but the hub could not wake the agent for it
     "blocked/wake_pending": "paused",  # KONZEPT E-106: a step ended, the agent is being woken - no work and no end
     "blocked/wake_unknown": "paused",  # the same while its device is away: never working
@@ -290,35 +289,40 @@ def _told(situation: Situation, task: str) -> dict[str, Any]:
     states = [name for name in WORK_STATES if _tasks(situation, work_state=name)]
     for group, names in (("by_work_state", states), ("by_overview", overviews), ("by_situation", situations)):
         assert [name for name, number in counts[group].items() if number] == names, group
-    named = record["reason"] if record["reason"] in diagnose.STANDING else diagnose.WAKE_RECORDS.get(record["reason"])
-    finding = named or diagnose.STANDS.get(str(diagnose.hub_next(answer)))
+    account: Any = SimpleNamespace(call=lambda _method, path: get(path))
     return {
         "page": (record["work_state"], record["overview"], record["situation"]),
         "lists": (*states, *overviews, *situations),
         "state": tool_tasks.record_field(row, record, "agent_state"),
         "next": tool_tasks.standstill(row, record)["hub_next"],
-        "finding": finding or "task_running",
+        "finding": diagnose._open(account, task, answer, row)["reason"],
     }
 
 
 WAITS = ("noagent", "no_agent", "paused")
 WORKS = ("working", "working", "working")
+PENDING = ("pending", "pending", "pending")
 
 
-@pytest.mark.parametrize("column", ["github_wait_until", "retry_wait_until"])
-def test_every_surface_tells_the_same_of_a_wait_and_of_the_work_beside_it(situation: Situation, column: str) -> None:
+@pytest.mark.parametrize(
+    ("column", "shown", "state", "finding"),
+    [
+        ("github_wait_until", PENDING, "waits", "task_pending"),
+        ("retry_wait_until", WAITS, "paused", "task_continues"),
+    ],
+)
+def test_every_surface_tells_the_same_of_a_wait_and_of_the_work_beside_it(
+    situation: Situation, column: str, shown: tuple[str, ...], state: str, finding: str
+) -> None:
     """KONZEPT E-106: one stored derivation, so the page, the lists, the counters, the tool and diagnose agree."""
     task, session = situation.working()
     until = situation.hub.clock() + timedelta(hours=1)
-    write = f"UPDATE hub.session SET {column} = %s WHERE id = %s"
-    situation.desk.execute(write, until, session)
+    situation.desk.execute(f"UPDATE hub.session SET {column} = %s WHERE id = %s", until, session)
     situation.refresh(task)
     works = {"page": WORKS, "lists": WORKS, "state": "working", "next": "works", "finding": "task_running"}
     assert _told(situation, task) == works
     situation.step(session, "idle")
-    situation.desk.execute(write, until, session)
-    situation.refresh(task)
-    waits = {"page": WAITS, "lists": WAITS, "state": "paused", "next": "continues", "finding": "task_continues"}
+    waits = {"page": shown, "lists": shown, "state": state, "next": "continues", "finding": finding}
     assert _told(situation, task) == waits
 
 

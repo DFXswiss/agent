@@ -87,12 +87,6 @@ describe('reasons and actions', () => {
     expect(reasonText('blocked', { reason: 'model_retry', wait_until: null }, options).key).toBe(
       'attention.reason.model_retry',
     );
-    // the same waits while nothing of the task works (ADR-4783): the same words under `blocked`
-    for (const reason of ['github_wait', 'model_retry'])
-      expect(reasonText('blocked', { reason, wait_until: until }, options)).toEqual({
-        key: `attention.reason.${reason}.at`,
-        params: { time: '14:05' },
-      });
     // without a time, without the field, another reason, or a timed reason in the wrong category
     expect(reasonText('blocked', { reason: 'quota_wait', wait_until: null }, options)).toEqual({
       key: 'attention.reason.quota_wait',

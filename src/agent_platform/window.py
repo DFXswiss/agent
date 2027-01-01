@@ -935,9 +935,6 @@ RECORDS = {
         " held`, `agent-platform vault decide`). Without a decision within 15 minutes it is not sent."
     ),
     ("blocked", "quota_wait"): "The session waits for model quota and goes on by itself when the quota is back.",
-    ("blocked", "github_wait"): (
-        "An action of the session waits for GitHub's quota; it goes on by itself when the quota is back."
-    ),
     ("blocked", "model_retry"): (
         "The model provider refused the session's last request; the session waits, and the platform continues its turn"
         " by itself."

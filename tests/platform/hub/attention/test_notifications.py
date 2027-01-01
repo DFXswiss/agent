@@ -134,7 +134,7 @@ def test_a_turn_that_ends_in_a_wait_for_github_is_not_told_as_done(situation: Si
     situation.desk.execute("UPDATE hub.session SET github_wait_until = %s WHERE id = %s", until, session)
     situation.hub.clock.advance(30)
     situation.step(session, "idle")
-    assert situation.kind(task) == ("blocked", "github_wait")
+    assert situation.kind(task) == ("pending", "github_wait")
     assert _notifications(situation, rules.TASK_IDLE) == []
     assert _notifications(situation) == []
 
