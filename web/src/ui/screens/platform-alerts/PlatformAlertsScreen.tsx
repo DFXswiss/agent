@@ -2,8 +2,8 @@
 // page (calm pages, ADR-796 C4) in the hub's order, the most urgent first, with a search, a filter by state and further
 // orders. A row is a rule, or one thing of it that is not in order: its name, what it is about, its state in words with
 // the ring of its tone, how long ago that began (the exact time on demand), and for a rule without data the reason in
-// words. The time of the evaluation stands once, above the list. "In order" is green only while that evaluation
-// counts: from the end the hub names on, every state is shown as not known, in grey, with the last one it had. Read by
+// words. The time of the evaluation stands once, above the list. "In order" is green only while the evaluation of its row
+// counts: from the end the hub names on, a state is shown as not known, in grey, with the last one it had. Read by
 // `useAlerts`, kept current by the live channel. Only for platform admins, whose right the hub's route asks for: for
 // anyone else the neutral "not available" page, and nothing is asked for.
 import '../../../core/i18n/lazy/platform-alerts';
@@ -22,7 +22,7 @@ import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { NotAvailable } from '../errors/pages';
 import { usePlatformAdmin } from '../platform-fleet/usePlatformAdmin';
-import { useAlerts } from './data';
+import { type Judged, useAlerts } from './data';
 import { ruleName, subject } from './words';
 
 type T = ReturnType<typeof useI18n>['t'];
@@ -30,27 +30,23 @@ type T = ReturnType<typeof useI18n>['t'];
 /** What the page shows apart from the other labels: the ID of a VM, handed out by its copy control alone. */
 const APART: readonly string[] = ['vm'];
 
-interface Item {
-  readonly alert: Alert;
-  /** The evaluation behind the state no longer counts. */
-  readonly stale: boolean;
-}
+const NONE: readonly Judged[] = [];
 
 const lastWord = (t: T, { state, critical }: Alert): string =>
   state === 'firing'
     ? t(critical ? 'platform-alerts.state.critical' : 'platform-alerts.state.warning')
     : t(`platform-alerts.state.${state}`);
 
-const stateWord = (t: T, { alert, stale }: Item): string =>
+const stateWord = (t: T, { alert, stale }: Judged): string =>
   stale ? t('platform-alerts.state.unknown', { state: lastWord(t, alert) }) : lastWord(t, alert);
 
-function toneOf({ alert: { state, critical }, stale }: Item): Tone {
+function toneOf({ alert: { state, critical }, stale }: Judged): Tone {
   if (stale || state === 'no_data') return 'neutral';
   if (state === 'ok') return 'good';
   return state === 'firing' && critical ? 'bad' : 'warn';
 }
 
-function AlertRow({ item }: RowProps<Item>) {
+function AlertRow({ item }: RowProps<Judged>) {
   const { t } = useI18n();
   const { alert, stale } = item;
   const about = subject(t, alert, APART);
@@ -101,8 +97,8 @@ function AlertRow({ item }: RowProps<Item>) {
   );
 }
 
-const keyOf = (item: Item): string => alertKey(item.alert);
-const matches = (item: Item, values: Readonly<Record<string, string>>): boolean =>
+const keyOf = (item: Judged): string => alertKey(item.alert);
+const matches = (item: Judged, values: Readonly<Record<string, string>>): boolean =>
   values.state === '' || values.state === item.alert.state;
 
 /** When the hub evaluated the rules, or since when it no longer does. */
@@ -129,9 +125,8 @@ export function PlatformAlertsScreen() {
   const { t, locale } = useI18n();
   const admin = usePlatformAdmin();
   const { alerts, evaluated, stale, error, reload } = useAlerts(admin === true);
-  const items = useMemo(() => (alerts ?? []).map((alert): Item => ({ alert, stale })), [alerts, stale]);
   const text = useCallback(
-    (item: Item) =>
+    (item: Judged) =>
       // a pasted ID of a VM finds its row, though the page does not show it
       [ruleName(t, item.alert), subject(t, item.alert), stateWord(t, item)].join(' '),
     [t],
@@ -146,19 +141,19 @@ export function PlatformAlertsScreen() {
     ],
     [t],
   );
-  const sorts = useMemo<readonly SortDef<Item>[]>(
+  const sorts = useMemo<readonly SortDef<Judged>[]>(
     () => [
       // the hub's order
       { id: 'urgent', label: t('platform-alerts.sort.urgent'), compare: asGiven },
       { id: 'since', label: t('platform-alerts.sort.since'), compare: (a, b) => b.alert.since - a.alert.since },
-      { id: 'name', label: t('calm.list.sort.name'), compare: byText((item: Item) => ruleName(t, item.alert), locale) },
+      { id: 'name', label: t('calm.list.sort.name'), compare: byText((item: Judged) => ruleName(t, item.alert), locale) },
     ],
     [t, locale],
   );
   if (admin === false) return <NotAvailable testId="platform-alerts.forbidden" />;
   const title = t('platform-alerts.title');
   return (
-    <FullListPage<Item>
+    <FullListPage<Judged>
       title={title}
       info={
         <Info topic={title} testId="platform-alerts.info">
@@ -171,7 +166,7 @@ export function PlatformAlertsScreen() {
       {...(evaluated !== null && { intro: <EvaluatedAt at={evaluated.evaluatedAt} stale={stale} /> })}
       searchLabel={t('platform-alerts.search')}
       listId="platform.alerts"
-      items={items}
+      items={alerts ?? NONE}
       getKey={keyOf}
       Row={AlertRow}
       text={text}
