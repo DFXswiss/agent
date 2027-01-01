@@ -452,6 +452,34 @@ def test_a_build_whose_base_moved_on_is_remembered_by_the_definition_at_the_prov
     assert hubfacts._seen(lane.stored.context, read, job, built, (at_tip, at_recorded), **named) is None
 
 
+def test_a_listing_of_the_default_branch_is_remembered_only_beside_the_base_s_own(lane: Lane) -> None:
+    """The base is `develop`, the default branch `main`. Red before for the first: the listing at the tip of `main`
+    stood on nothing."""
+    lane.ready()
+    lane.branch("main", NEXT)
+    held, clock = lane.scene.held(), lane.scene.clock
+    read = hubfacts.AppRead(lane.github, clock, settled=hubfacts.SETTLED)  # type: ignore[arg-type]
+    asyncio.run(read.get(f"/repos/{STORED}/pulls/{NUMBER}"))
+    pull = SimpleNamespace(full_name=STORED, number=NUMBER, coordinated=False, conflicted=False)
+    ruled: dict[str, Any] = {"gated": (), "repairing": (), "noticing": (), "verified_rows": False}
+    tips = {"develop": BASE, "main": NEXT}
+    job: Any = SimpleNamespace(held=held, pull=pull, tips=tips, at=clock(), fell_back=False, visual=(), **ruled)
+    built = hubfacts.Built(HEAD, "develop", {}, hubfacts.Checked(True))
+    used: Any = SimpleNamespace(settled=lambda *_: True, current=lambda _stood: True)
+    path = f"/repos/{held.repo}/contents/.github/workflows"
+    at_base, at_default, at_neither = (hubfacts.Ask("one", path, (("ref", sha),)) for sha in (BASE, NEXT, OWN))
+
+    def seen(*asks: hubfacts.Ask) -> Any:
+        return hubfacts._seen(lane.stored.context, read, job, built, asks, finished=False, used=used)
+
+    both = seen(at_base, at_default)
+    assert both is not None
+    assert both.tips == (("develop", BASE), ("main", NEXT))
+    assert seen(at_base).tips == (("develop", BASE),)
+    assert seen(at_default) is None  # the base was judged at another commit, which is the tip of `main`
+    assert seen(at_base, at_neither) is None
+
+
 def test_the_memory_is_bounded(lane: Lane, monkeypatch: pytest.MonkeyPatch) -> None:
     lane.ready()
     seen = unchanged.UNCHANGED.of((lane.stored.repo, NUMBER))

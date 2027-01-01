@@ -161,7 +161,7 @@
   "lock.fork": "Der Pull Request kommt aus einem Fork; solche gibt der Hub nicht frei.",
   "lock.merge_method": "GitHub erlaubt auf main keine Merge-Methode, die der Hub verwendet.",
   "lock.release_blocked": "Eine andere Merge-Regel hält den Pull Request auf; keine Ausnahme hebt sie auf.",
-  "lock.merge_criteria": "Der Hub hat keine gültige Kopie der Merge-Kriterien dieser Arbeitsgruppe und mergt deshalb nichts; speichere die Merge-Kriterien in den Einstellungen der Arbeitsgruppe neu.",
+  "lock.merge_criteria": "Der Hub hat keine gültige Kopie der Merge-Kriterien dieser Arbeitsgruppe und mergt deshalb nichts. Veröffentliche sie auf der Einstellungsseite der Arbeitsgruppe oder mit agent-platform wg settings publish erneut; sind sie strittig, speichere die Einstellungen neu.",
   "lock.branch_protected": "Diese Arbeitsgruppe schützt main, deshalb mergt der Hub nicht dorthin.",
   "lock.merge_verdicts_unread": "Diese Arbeitsgruppe verlangt bestandene Verdicts, die der Hub nicht lesen kann; deshalb mergt er nicht.",
   "lock.separate_duties_unread": "Diese Arbeitsgruppe verlangt getrennte Aufgaben, was der Hub nicht nachweisen kann; deshalb mergt er nicht.",

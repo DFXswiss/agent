@@ -1543,7 +1543,8 @@ Codes (closed list in `agent_platform/errors.py`): `not_paired`, `agent_revoked`
 --app-id`), `telegram_refused`, `telegram_unreachable` (ADR-904 S2b, `vault telegram`), `sign_in_failed` (ADR-904 S2c,
 `mailbox signin`), `vm_size_invalid` (ADR-1085, org create, wg create and wg placement with --session-vm-cpus: a
 size that is not on offer, with the fixed sentence of the package catalogue and the reason), `deploy_refused`,
-`signing_failed` (ADR-849 §7, `deploy sign`).
+`signing_failed` (ADR-849 §7, `deploy sign`), `constraints_unpublished` (ADR-1316 D-7, a save of the workgroup settings
+whose merge constraints are not published, and `wg settings publish`).
 Every fixed text that names a step with a person has a row in the table "Without a person" of
 `docs/platform/agent-parity.md` with the way without one (`tests/platform/test_without_person.py`).
 

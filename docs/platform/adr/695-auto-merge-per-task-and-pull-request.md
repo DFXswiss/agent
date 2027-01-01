@@ -476,7 +476,8 @@ A report of a candidate without facts carries why the device's read failed (`rea
 - `read_failed` with `source` `device` and no cause: the hub reads the pull request, but the device read no facts and named no cause (a runner before this addendum).
 
 The reader records every read GitHub refused or that did not reach it on the repository (`hub.core_repo.read_failure*`) until a reconciliation succeeds.
-The reason and its detail are kept with the link's state (`hub.auto_merge_state.reason_detail`), audited `pr.auto_merge` (event `waiting`, the detail as `read_*` without GitHub's message) whenever either changes, and shown with the link (`detail`, absent with every other reason; `pr show`, the task's pull request page).
+The reason and its detail are kept with the link's state (`hub.auto_merge_state.reason_detail`), audited `pr.auto_merge` (event `waiting`, the detail as `read_*` without GitHub's message) whenever either changes, and shown with the link (`detail`, absent with every other reason but `constraints_unjudged`; `pr show`, the task's pull request page).
+With `constraints_unjudged` the detail names why the hub keeps no current constraints of the workgroup and what repairs it ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md), amendment of D-7 of 2026-12-31).
 No device writes a notice of it (no coordination on the device, E-88): the hub-written notice of ADR-1316 P4 tells the session.
 `unread` stays only on a row a previous hub wrote.
 The facts themselves are still read by the watching device in this step; that the hub builds them from its own reader and the device stops reading them is the next step of work package P5 of ADR-1316.
@@ -1249,6 +1250,7 @@ The check suite of a workflow run is left out like one of an ignored workflow (a
 5. Every listed check run of the suite is completed and skipped, there is at least one, and each is proven to be a job of a workflow run of the suite (`hubfacts._jobs_alone`).
    GitHub adds a check run a workflow creates with its token to any suite of GitHub Actions on the commit ([ADR-2111](2111-dispatched-runs-report-a-commit-status.md)), so a failed, cancelled, running or skipped one of a workflow that still exists may stand in the suite of a skipped run.
    The proof is GitHub's list of the jobs of exactly that run and attempt: it names the ID of the check run with the address of a job, `https://github.com/{repo}/actions/runs/{run}/job/{id}`, and every entry of the list is a skipped job in that form.
+   The list must be whole by GitHub's `total_count`, as in point 7: the hub reads its first 100 entries, so a run with more jobs stays a check.
    Where the suite has several workflow runs, the list of each one must read in that form, so a valid one never hides what another did not say.
    The ID alone proves nothing, since GitHub lists a check run written with a token among those jobs too, but with the address `https://github.com/{repo}/runs/{id}`.
    Read on 2026-12-31 at commit `00b6a912` of DFXswiss/agent, the trial of ADR-2111: 159388083975 is a job of run 51570587480, and 159388167555 a check run which that job wrote and GitHub lists under run 51566923268.
@@ -1267,14 +1269,16 @@ The head stays held, is built again after 0, 4, 15 and 60 seconds and then at it
 A head whose merge base moved without a push to it, so that the comparison and GitHub's figures differ, stays held until they agree again.
 A listing counts as read only when each entry names a file of its own by its bare name and by the path of exactly that name.
 A path of the comparison, the listing or a run counts only in the one form GitHub writes it: relative, without an empty, `.` or `..` part, a backslash or a control character (`hubfacts._is_path`).
-The path of a run may have a space in its file name, and only printable ASCII without `%`, since another way to write the name would make a file of the listing look deleted.
-An ID counts only as a whole number above zero (`hubfacts._github_id`), so a check run and a workflow run never meet at a value that names no suite, and a workflow run without a known suite leaves nothing out.
+The path of a run may have a space in its file name, and only printable ASCII without `%` and `@`, since another way to write the name, or a ref beside it, would make a file of the listing look deleted.
+An ID counts only as a whole number above zero and below 2^63 (`rules.checks.github_id`, the one rule for the facts, the rules of a merge, the heavy rows and the coordinator's re-run), so a check run and a workflow run never meet at a value that names no suite, and a workflow run without a known suite leaves nothing out.
 A check suite that is there but out of form is never taken for an absent one (`hubfacts.ODD_SUITE`): only a check run GitHub names no suite of reaches the older exception for the cancellers' skipped job `nothing to run`, any other stays a check.
 The mirror of the deliveries refuses a check run with such a suite instead of keeping it without one, so its commit stays unknown and GitHub is asked.
 A run whose own ID does not read has no place in an order by ID, so it neither replaces another run of its name nor is replaced by one (`rules.checks.undisplaced`), and of workflow runs the same holds within one second (`rules.checks.latest`).
-A workflow run whose `created_at` is missing or out of form has no place in the order by time either.
+A workflow run whose `created_at` is missing, out of form or no real time, such as one of month 13, has no place in the order by time either.
 Each such run is judged beside the newest one that has a place, and the worst result counts.
 The light-check rule of every merge (`rules.light`, `rules.gate`) and the required checks of a release (`mergepolicy.inputs`) judge such a run in the same way.
+In the gate of agent CI a check run that did not pass and has no ID also stands in front of the statuses, so no green status of its context hides it (`rules.gate.found_of`).
+The coordinator re-runs nothing on a head where a workflow run names a check suite out of form, since it may be a second run of any suite.
 A list of jobs that does not read or does not prove point 5 is asked again by each later build, like the comparison.
 A skipped run in general stays no pass.
 
@@ -1288,6 +1292,7 @@ A skipped run in general stays no pass.
   At a commit they never change, so all pull requests of the base share one read of the listing and of the configuration per commit, one listing more per commit of a default branch that is not the base, and each head costs one comparison per commit, one more for each build while it proves nothing.
   The jobs of point 5 are read last, only where all else holds: one request per workflow run and attempt, kept once it proves them.
   The hub's own rows of the check runs hold no address, so the list of the jobs serves both ways to read a head.
+  Such a build is remembered like any other, so a later due time renews its facts without a request while its inputs stand: the listing of the base stands on the base's proven tip, the one of another default branch on the proven tip of that branch.
 - **A base that moves during the build:** the end of a build that left such a run out reads the tips of point 8 again (`hubfacts._still`).
   Where one is another commit or does not read, or the default branch is another one, the build is dropped and the head is held until the next build, which judges the new commit.
   Nothing is judged a second time in the same build: a push can bring the workflow back, name it in the configuration or change what the pull request adds, and one comparison of the tips covers all three.
@@ -1351,6 +1356,7 @@ What comes before `draft` in section 3 (`not_admin`, `not_eligible`, `waits_for`
 - The hub's own pass writes one audit row per head and reason, also when the reason comes back or the hub restarts: the row of the link keeps the reasons named so far (`noted`), so no decision reads the audit ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 6).
   A device's report writes another row for a reason the head named before when it follows a refused or outdated attempt or a failed read of the head (`_repeats`): the audit then shows that the wait began again.
   A reason without facts of the head is audited whenever it or its detail changed, as before.
+  A wait for the workgroup's constraints (`constraints_unjudged`) counts with its cause: the hub's own pass stores the cause and its repair as a report does, and another cause has a row of its own.
 - The page and the agent tool add what comes next and who does it: the hub, the task or a person.
   A refused attempt says that the hub tries again when the pull request changes, a stopped link that a person sets auto-merge again or a new head comes.
 
@@ -1388,7 +1394,9 @@ The new pull request then counted as created by the old task, and the exemption 
 - **Two pull requests of the same number created in the same second**: GitHub's creation time has whole seconds, so when the old repository and its replacement opened the number in the same second, the old mirror's row passes the comparison of the times while `hub.core_repo.github_id` is stale.
   Since the follow-up of #4731 and #4777 the old mirror's row counts, for the author and for the creation's ID alike, only where its login is the reader's author (`hub.core_pull.author`), so a pull request somebody else opened in that second is no longer part of the gap, and the author half of it is closed.
   What is left is the same account opening both pull requests in that second: then the old pull request's ID proves the old creation for the new pull request.
-  It ends with the next successful read of the repository, which moves its GitHub ID.
+  The next successful read of the repository, which moves its GitHub ID, ends only that proof by the ID.
+  Until a delivery of the new pull request is projected, the mirror then holds no row of the number under the new GitHub ID, so the times decide; they fit, and the old creation by the same account still counts for the new pull request.
+  The gap ends only once that delivery is projected, when the mirror's row of the new pull request contradicts the old ID.
   The reader keeps no immutable ID of the present pull request or of the repository at its read that the mirror's row could be compared with: `hub.core_pull.node_id` is GitHub's node ID, which the mirror does not keep, and the reader's row does not keep the repository's GitHub ID it was read under.
   Closing this rest needs such a column and a change of the reader, so it is left open.
 - A creation of somebody else is never part of either gap: it always counts against the exemption, and so does every writing row of anybody else.

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/measuring-setting-put.request.json",
   "title": "PUT /v1/orgs/{org}/measuring-setting request",
-  "description": "body of PUT /v1/orgs/{org}/measuring-setting (03-api.md section 4.22, ADR-2852): the task of the organization the VMs of its measuring runs belong to and are billed to, the percentage of every device's VM memory they leave free for other work, and the most VMs and cores that run at the same time, on one device and in all; a number that is absent keeps its value, or gets the default of a first setting (30, 2, 4, 8 and 24), and null is refused; the cores in all are never fewer than those of the largest VM, 16",
+  "description": "body of PUT /v1/orgs/{org}/measuring-setting (03-api.md section 4.22, ADR-2852): the task of the organization the VMs of its measuring runs belong to and are billed to, the percentage of every device's VM memory they leave free for other work, and the most VMs and cores that run at the same time, on one device and in all, and how many hours before a row of develop is too old the hub renews it; a number that is absent keeps its value, or gets the default of a first setting (30, 2, 4, 8, 24 and 24), and null is refused; the cores in all are never fewer than those of the largest VM, 16",
   "type": "object",
   "properties": {
     "task_id": {
@@ -32,6 +32,11 @@
       "type": "integer",
       "minimum": 16,
       "maximum": 64
+    },
+    "renew_hours": {
+      "type": "integer",
+      "minimum": 4,
+      "maximum": 48
     }
   },
   "required": [
