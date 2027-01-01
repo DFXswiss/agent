@@ -598,7 +598,7 @@ def test_a_lost_claim_waits_for_the_audit_lock_holding_no_row_of_the_agent(world
         held = acting.execute("SELECT state FROM hub.agent WHERE id = %s FOR SHARE NOWAIT", (agent.agent_id,))
         assert held.fetchone() == ("active",)
     thread.join(20)
-    assert outcomes == [(uuid.UUID(scene.user.id), agent.agent_id)], outcomes
+    assert outcomes == [[(uuid.UUID(scene.user.id), agent.agent_id)]], outcomes
     row = agent_row(scene.hub, agent.agent_id)
     assert row is not None
     assert (row["state"], row["revoked_reason"], row["vm_claim"]) == ("revoked", "session_ended", "lost")

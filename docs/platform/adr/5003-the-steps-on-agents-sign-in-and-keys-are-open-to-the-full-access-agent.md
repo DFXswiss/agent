@@ -152,8 +152,11 @@ In each form the agent's signed request is the proof, the person is told at once
     The agent connects that standby agent with its own key (section 4) and claims for it in the same request (`claim` of `POST /v1/me/agents`), because nobody runs it yet.
   - The code works at once, without a browser, a passkey or anybody present.
     `recover --hub` with it makes a computer that agent, and no other agent ends.
-  - The person is told and sees the standby agent in the list of agents.
-    It ends with the agent that drew the code, and the code with it.
+  - The person is told and sees the standby agent in the list of agents, with the agent that drew it.
+    Revoking it there voids the code alone.
+  - It ends with the agent that drew the code, and with it the code and everything the code let in: further agents, a passkey and its browser sessions.
+  - The person cannot turn that code into their own one.
+    The agent knows it, so it would stay with a thief of the agent's key after the revocation; the person makes a code of their own instead.
   - The person's own code stays valid.
     On an account with a passkey the command also orders a new one from the person: `POST /v1/me/recovery/begin` tells them, their client makes it when they want, and the command waits for nothing of it.
   - An agent never stores the person's own code (`403 forbidden`, `human_only`).
@@ -178,14 +181,15 @@ In each form the agent's signed request is the proof, the person is told at once
     Today this is the removal of an approval key, which gives no approval and which the person undoes by registering the key again.
   - In an account without a passkey nobody could confirm, so the gate asks nothing there.
     It admits a local agent and the hosted orchestrator alike, and an agent that acts as a session stays refused.
-  - Every other step behind the confirmation is a defect of ADR-4749 section 4, opened by the pull request of its group, which gives it a result that ends with the agent:
+  - One entry is open work and no end state.
+    Every other step behind the confirmation is a defect of ADR-4749 section 4 and no permission to stay closed; the pull request of its group opens it with a result that ends with the agent:
     - `POST /v1/orgs/{org}/person-acts` (C1): pull request #4990, the group C.
-    - `POST /v1/me/approval-passkeys/register/begin` and `register/finish` (B2): the pull request of group B.
-    - `POST /v1/workgroups/{wg}/deploy-targets` (B3): the pull request of group B.
-    - `POST /v1/deploy-targets/{id}/signatures` (B4): the pull request of group B.
-  - Opening them here with the agent's proof alone was rejected, because a stolen key could register an approval key or a deploy device, or approve a deploy, and the result would stay after the revocation.
-  - Group B, the release and deploy approval, has no pull request yet.
-    The same pull request opens the release approval `POST /v1/workgroups/{wg}/release-approvals` (B1) and with it the merge of a production release (B5), which no confirmation stands before.
+    - `POST /v1/me/approval-passkeys/register/begin` and `register/finish` (B2): not opened yet, group B of ADR-4749 section 4.
+    - `POST /v1/workgroups/{wg}/deploy-targets` (B3): not opened yet, group B of ADR-4749 section 4.
+    - `POST /v1/deploy-targets/{id}/signatures` (B4): not opened yet, group B of ADR-4749 section 4.
+  - No confirmation stands before the release approval `POST /v1/workgroups/{wg}/release-approvals` (B1) and the canary of a release (B5), and both refuse the agent: not opened yet, group B of ADR-4749 section 4.
+  - The screens, bridges and secrets that refuse the agent (D1 to D6) are behind no confirmation either: not opened yet, group D of ADR-4749 section 4.
+  - Opening the steps of group B here with the agent's proof alone was rejected, because a stolen key could register an approval key or a deploy device, or approve a deploy, and the result would stay after the revocation.
 
 What the agent does not have with these forms, because it would need the secret of the person's authenticator or of their identity:
 

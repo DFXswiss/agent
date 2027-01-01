@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 from agent_hub.agents.notify import KIND
+from tests.platform.hub.agents import test_key_forms as key_forms
 from tests.platform.hub.agents.own import (
     Confirming,
     OwnAgent,
@@ -38,6 +39,7 @@ from tests.platform.hub.agents.support import (
     rows,
     stored_agent,
 )
+from tests.platform.hub.auth.authenticator import Account, FakeBrowser
 from tests.platform.hub.conftest import HubHarness
 from tests.platform.hub.events.support import stored_org
 from tests.platform.hub.orgs.support import Actor, OrgDraft, World
@@ -277,6 +279,51 @@ def test_the_standby_agent_of_a_code_is_active_at_once_and_ends_with_the_agent(s
     assert scene.person.browser.delete(f"{PATH}/{scene.first.actor.id}").status_code == 200
     assert scene.state(agent) == "revoked"
     assert code(agent.client(hub).post("/v1/agent/claim", json=made.claim_body)) == REVOKED
+
+
+@pytest.mark.parametrize("ended", ["the agent that drew the code", "the code alone"])
+def test_what_a_code_let_in_ends_with_it(scene: Scene, ended: str) -> None:
+    """The attack: a thief of the agent's key drew a code, and with it connected a further agent, added a passkey and
+    signed in with it. The revocation of the agent ends all of that, and so does the person who only voids the code."""
+    hub, person, standby = scene.hub, scene.person, paired(scene.hub)
+    made = scene.made(standby, scene.chain)
+    assert scene.first.actor.browser.post(PATH, json={**made.body, **made.claim_body}).status_code == 200
+    submitted(scene.draft)
+    standby.user_id = user_uuid(person)
+    third, _chain, _claimed = scene.connect(
+        scene.chain.confirms(standby, agent_actor(hub, standby), person.id, 2), gen=3
+    )
+    account = Account(person.id, b"", person.identity, b"", b"")
+    forms = key_forms.Scene(FakeBrowser(hub), account, standby)
+    own = key_forms.added(forms)
+    signed_in = forms.browser.client(key_forms.signed_in(forms, own))
+    assert signed_in.get("/v1/agent/me").status_code == 200
+    target = str(standby.agent_id) if ended == "the code alone" else scene.first.actor.id
+    assert person.browser.delete(f"{PATH}/{target}").status_code == 200
+    assert (scene.state(standby), scene.state(third)) == ("revoked", "revoked")
+    assert scene.state(scene.first.agent) == ("active" if ended == "the code alone" else "revoked")
+    for client in (standby.client(hub), third.client(hub), signed_in):
+        assert code(client.get("/v1/agent/me")) == REVOKED
+    assert code(key_forms.sign_in(forms, own)) == (400, "credential_invalid")
+    assert code(standby.client(hub).post("/v1/agent/claim", json=made.claim_body)) == REVOKED
+
+
+def test_nobody_else_draws_a_code(scene: Scene) -> None:
+    """An agent of an ordinary session, another person's agent with full access and a revoked agent, each with a valid
+    confirmation that claims at once; an altered one is refused to the agent itself."""
+    hub, person, standby = scene.hub, scene.person, paired(scene.hub)
+    made = scene.made(standby, scene.chain)
+    body = {**made.body, **made.claim_body}
+    private, device = stored_org(scene.world, person, private=True), scene.world.device("platform")
+    assert code(session_agent(hub, person, private, device).client(hub).post(PATH, json=body)) == FORBIDDEN
+    foreign = own_agent(hub, scene.world.user(), [], access="full")
+    assert foreign.actor.browser.post(PATH, json=body).status_code in (400, 401, 409)
+    revoked = stored_agent(hub, user_uuid(person), state="revoked")
+    assert code(revoked.client(hub).post(PATH, json=body)) == REVOKED
+    other = {**body, "cert": scene.chain.certificate(paired(hub), person.id, 2)}
+    assert code(scene.first.actor.browser.post(PATH, json=other)) == INVALID
+    assert scene.state(standby) == "open"
+    assert rows(hub, "SELECT count(*) FROM hub.agent WHERE confirmed_by IS NOT NULL") == [(0,)]
 
 
 def test_a_wrong_claim_confirms_nothing(scene: Scene) -> None:

@@ -940,7 +940,7 @@ def listed(connection: Connection, rows: Sequence[Sequence[Any]], now: datetime)
     from agent_hub.agents import passkeys  # noqa: PLC0415 - the credentials of an agent reach this module again
 
     credentials = passkeys.listed(connection, [row[0] for row in rows if row[1] == "active"])
-    chained = lineage.chains(connection, [row[0] for row in rows if row[22] is not None])
+    chained = lineage.chains(connection, [row[0] for row in rows if row[19] is not None])
     agents = []
     for row in rows:
         agent_id, state, label_ct, created, confirmed, claimed, used, revoked, expires, replaces, remote = row[:11]
