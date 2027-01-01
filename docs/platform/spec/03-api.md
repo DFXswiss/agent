@@ -1522,7 +1522,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `decision` = every other `needs_decision`, `stuck` = `blocked` without `quota_wait`, `urgency_hold`, `wake_pending`, `wake_unknown` and `model_retry`, `paused` = these five,
     `pull` = `done/pull_*` (contracts/changes/PULL-LACKS.md),
     `result` = `done` without `done/closed`, `done/unstarted` and `done/pull_*`, `todo` = `done/unstarted`, `working` = `working`; `closed` = the closed tasks, with `since` those finished since then), two of them together `request_invalid`; order `since ASC, task_id ASC` for `needs_decision` and `waiting` (longest waiting first), else `since DESC, task_id DESC`; `limit` default 50, max 100;
-    `mine=1`: the records that wait for the caller (`waits_for`, §4.6.0); `since` (RFC 3339): only records that entered their category at or after it.
+    `mine=1`: the records that wait for the caller (`waits_for`, §4.6.0); `since` (RFC 3339): only records whose `since`, the beginning of the reason they name (§4.6.0), is at or after it.
     `total` (contracts/changes/list-pages.md), only in the answer without `before`: the records all filters of the request leave together, counted up to 1,001, which means more than 1,000
 - Endpoint: `GET /v1/orgs/{org}/attention/summary`
   - Right: org:member
@@ -4470,6 +4470,8 @@ The task row of a hosted orchestrator names in `serving_org_id` the organization
 
 Other notification rules: `task.idle` to the task owner when the main session goes `working → idle` after at least 10 s of `working`, unless the task's attention record is `needs_decision` or `blocked`; `task.failed` to the owner when the task becomes `failed`, unless its attention record is `needs_decision` (then `task.attention` says more);
 a record that shows an open question or approval (`needs_decision/question`, `needs_decision/approval`) does not hold back `task.failed` (ADR-076 addendum 2026-12-14);
+a `blocked` record of a task whose end the hub cannot prove (ADR-4681) holds back no `task.idle`, except `result_unread`;
+a turn of at least 10 s whose end told nobody, because the task then waited or its work went on, is told when that wait ends without a turn, or with the end of the next turn however short, unless a person wrote in between (ADR-4783 section 2);
 an open step (`needs_decision/assigned`) holds back `task.idle` and `task.failed` only while the agent on it waits for credit, a computer or model quota (`task_attention.need`, ADR-2911 decision 5);
 while unread, the `task.attention` of an open step and the one of what its agent waits for each hold back only a further one of their own kind (ADR-2911 decision 5);
 `task.attention` (KOR-39) to the task owner when the task's attention record enters `needs_decision` or `blocked` (not for a `blocked` record of a failed task, which `task.failed` covers), once per occasion and, for a further occasion of the same task, only once the previous `task.attention` of that task was read (`ref` = `<category>:<reason>:<seq>`;
@@ -9717,7 +9719,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Dedupe fields: – (idempotency key only)
   - Window: –
   - Result: `{}` – succeeds at once; the hub books the task as completed at the end of the turn (`task.close {by: "agent", reason: "agent_done", operation}`, `completed_by` `agent`) when no pull request of it is open, no prompt waits for delivery, nothing else of it waits and no device of it is silent (ADR-4681 section 6),
-    its attention record is `done/idle` or `blocked` with the reason of an unproven end – `end_unchecked`, `result_unread`, `pull_missing`, `terminal_open`, `files_unsaved` or `files_unknown` (`agent_hub.attention.derive.UNPROVEN`) – (a booking after the end of the turn also needs the proof of section 8 that the close loses nothing),
+    its attention record is `done/idle` or `blocked` with the reason of an unproven end – `end_unchecked`, `result_unread`, `pull_missing`, `terminal_open`, `files_unsaved` or `files_unknown` (`agent_hub.attention.derive.UNPROVEN`) –,
+    or it is `blocked/ended_early` and the report was requested after the turn that stopped early (`agent_hub.tasks.completion._books_from`, ADR-4681 section 7) (a booking after the end of the turn also needs the proof of section 8 that the close loses nothing),
     no pull request it created lacks its link; a question or an open step from before ADR-2911 holds no booking (only a report of the turn that just ended counts; `attention.recheck` books a waiting report once nothing is open)
   - Changed by ADR-076 addendum 2026-12-14: the newest input of a person ends a question here as in the attention record, the newer of the newest prompt and the newest turn a person typed into the pane of a main session (`agent_hub.attention.store.person_input`).
 - Type: `task.mode`

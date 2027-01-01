@@ -62,11 +62,12 @@ export function useTaskRuntime(row: TaskRow): string | null {
 /** How often the time a task has stood still is shown anew. */
 const STAND_TICK_MS = 60_000;
 
-/** Why an open task no agent works on stands still, beside its state line (ADR-4783): since when it waits this way (a
- *  wait begins with its own reason; a task that needs a person, when it first did), since when nothing of it has worked
- *  at all where that is another time, and what the hub does next - all as the hub stored them. A task that only waits is
- *  never said to run, and one of which nobody knows whether something runs (a silent device) is never said to stand: the
- *  page says since when no work is known. A reason this page has no words for is named as unknown, never left out. */
+/** Why an open task no agent works on stands still, beside its state line (ADR-4783): since when it waits this way
+ *  (the beginning of the reason the record names, also of one a person has to act on after another one), since when
+ *  nothing of it has worked at all where that is another time, and what the hub does next - all as the hub stored them.
+ *  A task that only waits is never said to run, and one of which nobody knows whether something runs (a silent device)
+ *  is never said to stand: the page says since when no work is known. A reason this page has no words for is named as
+ *  unknown, never left out. */
 function TaskStandstill({ record, now }: { readonly record: AttentionRow; readonly now: number }) {
   const { t, locale } = useI18n();
   const next = record.hub_next;

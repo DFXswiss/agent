@@ -228,7 +228,7 @@
   "next.person": "Next: a person has to act",
   "next.merges": "Next: the hub merges the pull request",
   "next.watches_pull": "Next: the hub keeps following the pull request",
-  "next.nothing": "Next: nothing until a message reaches the task",
+  "next.nothing": "Next: the hub starts nothing by itself; once the result is delivered, it closes the task",
   "next.unknown": "Next: unknown",
   "item.next": "Next step",
   "item.since": "Since {time}",
