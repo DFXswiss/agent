@@ -4,7 +4,7 @@
 // `windowed-list.test.tsx`.
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useCallback, useState } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createI18n } from '../../../src/core/i18n';
 import { I18nProvider } from '../../../src/ui/i18n';
 import { WindowedList, type WindowedListProps } from '../../../src/ui/lists/WindowedList';
@@ -74,9 +74,38 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** A capped table: its rows scroll in a frame of their own, and its button turns their order around, of which the list
- *  hears nothing. */
-function Capped({ items }: { readonly items: readonly Item[] }) {
+/**
+ * Lays the page out until the test ends: rows 100 px high below each other in a view of 100 px, each end of the list 1 px
+ * high beside them. `scrolled` is how far the reader went down, `end` where the older end stands when not below the rows.
+ */
+function laidOut(): { scrolled: number; end?: number } {
+  const place: { scrolled: number; end?: number } = { scrolled: 0 };
+  const height = window.innerHeight;
+  window.innerHeight = 100;
+  vi.stubGlobal('scrollBy', vi.fn());
+  const { scrollBy } = Element.prototype;
+  Element.prototype.scrollBy = vi.fn();
+  const spy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const rows = [...document.querySelectorAll('[data-key]')];
+    const older = place.end ?? rows.length * 100;
+    const mark = this.dataset.listEnd;
+    // what is neither a row nor an end is the frame the rows scroll in: it fills the view
+    if (mark === undefined && !rows.includes(this)) return { top: 0, bottom: 100, height: 100 } as DOMRect;
+    const top = (mark === undefined ? rows.indexOf(this) * 100 : mark === 'older' ? older : 0) - place.scrolled;
+    const size = mark === undefined ? 100 : 1;
+    return { top, bottom: top + size, height: size } as DOMRect;
+  });
+  onTestFinished(() => {
+    spy.mockRestore();
+    Element.prototype.scrollBy = scrollBy;
+    window.innerHeight = height;
+  });
+  return place;
+}
+
+/** A capped table: its rows scroll in a frame of their own (`open`: with the page, as on a phone), and its button turns
+ *  their order around, of which the list hears nothing. */
+function Capped({ items, open = false }: { readonly items: readonly Item[]; readonly open?: boolean }) {
   const [turned, setTurned] = useState(false);
   const frame = useCallback((node: HTMLElement | null) => {
     if (node === null) return;
@@ -84,7 +113,7 @@ function Capped({ items }: { readonly items: readonly Item[] }) {
     Object.defineProperty(node, 'clientHeight', { value: 100 });
   }, []);
   return (
-    <div ref={frame} style={{ overflowY: 'auto' }}>
+    <div ref={frame} style={{ overflowY: open ? 'visible' : 'auto' }}>
       <button type="button" data-testid="turn" onClick={() => setTurned(!turned)}>
         turn
       </button>
@@ -96,15 +125,16 @@ function Capped({ items }: { readonly items: readonly Item[] }) {
     </div>
   );
 }
-const capped = (items: readonly Item[]) => view({ items, renderWindow: (rows) => <Capped items={rows} /> });
+const capped = (items: readonly Item[], props: Partial<Props> = {}) =>
+  view({ items, renderWindow: (rows) => <Capped items={rows} />, reorders: true, ...props });
 
-/** The reader comes near the first or last row in the frame; whether that very row is watched. */
-function edge(at: 0 | -1): boolean {
+/** The reader comes near the first or last row in the frame, or leaves it; whether that very row is watched. */
+function edge(at: 0 | -1, near = true): boolean {
   const row = [...document.querySelectorAll('[data-key]')].at(at)!;
   const found = watching.find(({ targets }) => targets.has(row));
   if (found === undefined) return false;
   act(() =>
-    found.report([{ target: row, isIntersecting: true } as unknown as IntersectionObserverEntry], null as never),
+    found.report([{ target: row, isIntersecting: near } as unknown as IntersectionObserverEntry], null as never),
   );
   return true;
 }
@@ -129,6 +159,111 @@ describe('a capped table that brings rows while its frame is scrolled', () => {
     expect(shown()).toEqual(span(0, 4).reverse());
     expect(edge(-1)).toBe(true);
     expect(shown()).toEqual(span(0, 6).reverse());
+  });
+
+  it('keeps its bound after a late word of the row at its edge, and goes on when the reader returns to it', () => {
+    const place = laidOut();
+    render(capped(make(10)));
+    place.scrolled = 300;
+    edge(-1);
+    place.scrolled = 0;
+    edge(-1);
+    expect(shown()).toEqual(span(0, 6));
+    place.scrolled = 500;
+    edge(-1);
+    expect(shown()).toEqual(span(2, 8));
+  });
+
+  it.each([
+    { where: 'in its frame', open: false, come: (near?: boolean) => edge(-1, near) },
+    { where: 'on a phone', open: true, come: (near?: boolean) => end('older', near) },
+  ])('moves on once a visit and never grows while it has an order of its own, $where', async ({ open, come }) => {
+    const place = laidOut();
+    render(capped(make(14), { renderWindow: (rows) => <Capped items={rows} open={open} /> }));
+    await act(async () => fireEvent.click(screen.getByTestId('turn')));
+    place.scrolled = 300;
+    come();
+    expect(shown()).toEqual(span(0, 6).reverse());
+    place.scrolled = 500;
+    for (const from of [2, 4, 6]) {
+      come();
+      expect(shown()).toEqual(span(from, from + 6).reverse());
+      // the older rows came in above the view: the reader still stands at the end, and it is watched on
+      expect(come()).toBe(true);
+      expect(shown()).toEqual(span(from, from + 6).reverse());
+      come(false);
+    }
+    // in the order of the list a reader who stands at the end goes on at once
+    come();
+    expect(shown()).toEqual(span(8, 14).reverse());
+  });
+
+  it('goes on at once at an end it stood at when the table comes back to the order of the list', async () => {
+    const place = laidOut();
+    render(capped(make(14)));
+    await act(async () => fireEvent.click(screen.getByTestId('turn')));
+    place.scrolled = 300;
+    edge(-1);
+    place.scrolled = 500;
+    edge(-1);
+    edge(-1);
+    expect(shown()).toEqual(span(2, 8).reverse());
+    await act(async () => fireEvent.click(screen.getByTestId('turn')));
+    edge(-1);
+    expect(shown()).toEqual(span(4, 10));
+  });
+
+  it('stands at each end for itself, and at none after a jump to the newest', async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    const place = laidOut();
+    render(capped(make(14)));
+    await act(async () => fireEvent.click(screen.getByTestId('turn')));
+    place.scrolled = 300;
+    edge(-1);
+    place.scrolled = 500;
+    edge(-1);
+    edge(-1, false);
+    edge(-1);
+    expect(shown()).toEqual(span(4, 10).reverse());
+    // at the other end the window goes back once, and the end it stood at before is still no new visit
+    place.scrolled = 0;
+    edge(0);
+    edge(0);
+    expect(shown()).toEqual(span(2, 8).reverse());
+    place.scrolled = 500;
+    edge(-1);
+    expect(shown()).toEqual(span(2, 8).reverse());
+    // the jump puts the focus on the row at the top, the last one of the list's window, which brings a page
+    fireEvent.click(screen.getByTestId('list.newest'));
+    expect(shown()).toEqual(span(0, 6).reverse());
+    edge(-1);
+    expect(shown()).toEqual(span(2, 8).reverse());
+  });
+
+  it('counts the row at the edge of the frame also where the focused end stands far below it', () => {
+    const place = laidOut();
+    place.scrolled = 200;
+    place.end = 5000;
+    render(capped(make(8), { maxRows: 4 }));
+    act(() => screen.getByTestId('list.older').focus());
+    expect(shown()).toEqual(span(0, 6));
+  });
+
+  it('brings the page for the focus that waits below the frame, which is scrolled to its top', () => {
+    const place = laidOut();
+    const paging = { hasMore: true, onLoadMore: vi.fn(), loading: false, failed: false };
+    const list = render(capped(make(6), paging));
+    place.scrolled = 300;
+    edge(-1);
+    expect(shown()).toEqual(span(0, 6));
+    place.scrolled = 0;
+    place.end = 50;
+    act(() => screen.getByTestId('list.older').focus());
+    expect(paging.onLoadMore).toHaveBeenCalledTimes(1);
+    list.rerender(capped(make(6), { ...paging, loading: true }));
+    list.rerender(capped(make(8), paging));
+    expect(shown()).toEqual(span(0, 8));
+    expect(document.activeElement).toHaveTextContent('r6');
   });
 });
 
@@ -166,6 +301,134 @@ describe('a list that brings rows while scrolling', () => {
     list.rerender(view({ items: make(8), ...paging }));
     expect(shown()).toEqual(span(0, 6));
     expect(onLoadMore).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps its bound when a page arrives after the reader went back, and goes on when they return', () => {
+    const place = laidOut();
+    const onLoadMore = vi.fn();
+    const paging = { hasMore: true, onLoadMore, loading: false, failed: false };
+    const list = render(view({ items: make(6), ...paging }));
+    place.scrolled = 300;
+    end('older');
+    expect(shown()).toEqual(span(0, 6));
+    for (let loaded = 6; loaded < 14; loaded += 2) {
+      const window = span(loaded - 6, loaded);
+      // down at the loaded end: the next page is read, and the reader goes back up while it is on its way
+      place.scrolled = 500;
+      end('older');
+      expect(onLoadMore).toHaveBeenCalledTimes(loaded / 2 - 2);
+      list.rerender(view({ items: make(loaded), ...paging, loading: true }));
+      place.scrolled = 0;
+      list.rerender(view({ items: make(loaded + 2), ...paging }));
+      expect(shown()).toEqual(window);
+      // a late word of the observer moves nothing either, and the end is watched on
+      end('older');
+      expect(shown()).toEqual(window);
+      // back at the end the rows of that page come
+      place.scrolled = 500;
+      end('older');
+      expect(shown()).toEqual(span(loaded - 4, loaded + 2));
+    }
+  });
+
+  it('moves nothing by a late word of the newer end, and goes on there when the reader returns', () => {
+    const place = laidOut();
+    render(view({ items: make(10) }));
+    place.scrolled = 500;
+    for (let move = 0; move < 3; move += 1) end('older');
+    expect(shown()).toEqual(span(4, 10));
+    end('newer');
+    expect(shown()).toEqual(span(4, 10));
+    place.scrolled = 0;
+    end('newer');
+    expect(shown()).toEqual(span(2, 8));
+  });
+
+  it('keeps its bound when the browser window gives a row out of view its focus back', () => {
+    const place = laidOut();
+    render(view({ items: make(10) }));
+    place.scrolled = 300;
+    end('older');
+    const last = () => screen.getAllByTestId('row').at(-1)!;
+    for (let round = 0; round < 3; round += 1) {
+      place.scrolled = 0;
+      act(() => last().focus());
+      expect(shown()).toEqual(span(0, 6));
+      act(() => last().blur());
+    }
+    // in view its focus brings the next rows
+    place.scrolled = 500;
+    act(() => last().focus());
+    expect(shown()).toEqual(span(2, 8));
+  });
+
+  it('brings rows for the focus on its last row also where the end stands far below it, as on a board', () => {
+    const place = laidOut();
+    place.end = 5000;
+    // the view shows all the rows: none of them may go
+    window.innerHeight = 1000;
+    render(view({ items: make(10) }));
+    for (const count of [6, 8]) {
+      act(() => screen.getAllByTestId('row').at(-1)!.focus());
+      expect(shown()).toEqual(span(0, count));
+    }
+  });
+
+  it('brings the page that the focus on its last row asked for where the end stands far below that row', () => {
+    const place = laidOut();
+    place.end = 5000;
+    window.innerHeight = 1000;
+    const paging = { hasMore: true, onLoadMore: vi.fn(), loading: false, failed: false };
+    const list = render(view({ items: make(6), ...paging }));
+    act(() => screen.getAllByTestId('row').at(-1)!.focus());
+    act(() => screen.getAllByTestId('row').at(-1)!.focus());
+    expect(paging.onLoadMore).toHaveBeenCalledTimes(1);
+    list.rerender(view({ items: make(6), ...paging, loading: true }));
+    list.rerender(view({ items: make(8), ...paging }));
+    expect(shown()).toEqual(span(0, 8));
+  });
+
+  it('brings the page that the focus on the first row of an ascending list asked for', () => {
+    const place = laidOut();
+    place.end = -5000;
+    window.innerHeight = 1000;
+    const paging = { hasMore: true, onLoadMore: vi.fn(), loading: false, failed: false };
+    const ascending = (from: number, loading: boolean) =>
+      view({ items: make(8).slice(from), newest: 'end', size: 6, ...paging, loading });
+    const list = render(ascending(2, false));
+    act(() => screen.getAllByTestId('row')[0]!.focus());
+    expect(paging.onLoadMore).toHaveBeenCalledTimes(1);
+    list.rerender(ascending(2, true));
+    list.rerender(ascending(0, false));
+    expect(shown()).toEqual(span(0, 8));
+  });
+
+  it('leaves a page hidden for the focus on a row above the last one', () => {
+    const place = laidOut();
+    const paging = { hasMore: true, onLoadMore: vi.fn(), loading: false, failed: false };
+    const list = render(view({ items: make(6), ...paging }));
+    place.scrolled = 300;
+    end('older');
+    end('older');
+    place.scrolled = 0;
+    act(() => screen.getAllByTestId('row')[1]!.focus());
+    list.rerender(view({ items: make(6), ...paging, loading: true }));
+    list.rerender(view({ items: make(8), ...paging }));
+    expect(shown()).toEqual(span(0, 6));
+  });
+
+  it('moves on for a late page when no row near the reader goes', () => {
+    const place = laidOut();
+    const paging = { hasMore: true, onLoadMore: vi.fn(), loading: false, failed: false };
+    const list = render(view({ items: make(6), ...paging }));
+    place.scrolled = 300;
+    end('older');
+    place.scrolled = 500;
+    end('older');
+    list.rerender(view({ items: make(6), ...paging, loading: true }));
+    place.scrolled = 300;
+    list.rerender(view({ items: make(8), ...paging }));
+    expect(shown()).toEqual(span(2, 8));
   });
 
   it('says a failed read at its end, keeps the rows and reads again on request only', () => {

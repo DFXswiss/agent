@@ -16,7 +16,8 @@ For `SECONDS` seconds
 
 The figures are printed (`pytest -s`): the longest time a delivery waited for the projector, the oldest reconciliation
 and the longest time a report waited for its fold, the last two in the hub's time. Every delivery and every report
-counts, also those still waiting at the end.
+counts, also those still waiting at the end, and a repository counts from the start of the lanes until it was reconciled
+for the first time.
 
 The test is not marked `timing` (ADR-3753): its bounds are no speed of a request, a page or a statement, but the ages at
 which a build of merge facts stops taking the mirror's answer, and jobs that wait behind others exceed them by far."""
@@ -141,6 +142,8 @@ class Seen:
         """The deliveries no look saw projected yet, with the time each was stored."""
         self.lags: list[float] = []
         self.ages: list[float] = []
+        self.began: datetime | None = None
+        """When the lanes began, in the hub's time: the age of a repository that was never reconciled counts from it."""
         self.waits: dict[int, float] = {}
         """How long each report was seen waiting, in the hub's time; one that is never folded goes on counting."""
         self._arrived: dict[int, float] = {}
@@ -176,10 +179,13 @@ class Seen:
             self.waits[found] = (now - self._arrived.setdefault(found, now)) * SCALE
 
     def _reconciled(self, connection: psycopg.Connection[Any]) -> None:
+        began = self.began
+        if began is None:
+            return
         now = self._clock()
         rows = connection.execute("SELECT reconciled_at FROM hub.core_repo WHERE org_id = %s", (ORG,)).fetchall()
-        if all(row[0] is not None for row in rows):  # counted once each was reconciled, the first within a minute
-            self.ages.append(max((now - row[0]).total_seconds() for row in rows))
+        # a repository not reconciled yet counts from the start of the lanes, so a late first one breaks the bound too
+        self.ages.append(max((now - (row[0] or began)).total_seconds() for row in rows))
 
 
 def contending(job: Job, passes: list[float]) -> Job:
@@ -255,6 +261,7 @@ def test_the_lanes_keep_up_while_every_other_job_waits_for_a_lock(
     async def scene() -> tuple[int, int]:
         runner = HubJobs(jobs, context, lanes=True)
         await runner.prepare()
+        seen.began = clock()
         runner.start()
         try:
             return await asyncio.to_thread(drive, watch, writer, github, seen, clock)

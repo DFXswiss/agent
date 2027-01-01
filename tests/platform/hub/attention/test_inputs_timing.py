@@ -6,7 +6,7 @@ On develop 57db10d its statement took 120.2 ms in the volume test of #1939, whic
 task: the task is a parameter of the correlated lookups, so the planner estimated every link to be the task's, expected
 the first match at once and scanned all 1,000,000 links for a task that had none. Where a few tasks hold most links or
 operations - an orchestrating task links hundreds of pull requests - the estimate is the same. The lookups now ask for
-one row in the order of a partial index that leads with the task (`_LINK_OPEN`, `_RUNNING`, `_NEWEST_WORKING`), so the
+one row in the order of a partial index that leads with the task (`LINK_OPEN`, `_RUNNING`, `_NEWEST_WORKING`), so the
 plan reads at most one index entry whatever the statistics say: measured with the planner's custom plan and with its
 generic plan (`plan_cache_mode = force_generic_plan`, as a statement prepared by the pool may run).
 
@@ -144,7 +144,7 @@ def test_the_attention_inputs_read_no_other_tasks_links_or_operations(
 ) -> None:
     measured, other = seeded
     now = datetime.now(UTC)
-    query = store._INPUTS_ALL.format(person=store.person_input("t.id"))
+    query, _params = store._inputs_query([measured], now)
     figures: dict[str, float] = {}
     with hub_pool.connection() as connection:
         connection.autocommit = True

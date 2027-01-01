@@ -573,6 +573,52 @@ def test_an_end_before_the_last_turns_ping_keeps_the_turns_id_and_wakes_the_pare
     run(rig, body)
 
 
+@pytest.mark.parametrize("snapshots", [("stopped",), ("stopping", "stopped")])
+def test_an_end_after_a_failed_ping_of_the_last_turn_keeps_the_turns_id_and_wakes_the_parent(
+    rig: Rig, snapshots: tuple[str, ...]
+) -> None:
+    """Review 2 of #5080: the ping of the last turn failed, so the parent never learned of that turn. The end that
+    follows `idle` without a `suspended` snapshot is then no release: it is the first ping the parent gets with that
+    turn's ID, and it wakes the parent. Told again, it is sent once."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        desired = found.ops.kit.session_env
+        record = found.controller.notify
+        failed: list[Any] = []
+
+        async def refuse(_context: Any, ping: Any) -> None:
+            failed.append(ping)
+            raise RuntimeError("the guest does not answer")
+
+        found.controller.notify = refuse
+        state(found, remote_children=[listed(child, parent)])
+        await found.controller.remote.reconcile(desired.desired)
+        await events.mark(child, request)
+        await events.output(child, "The change looks good.", "msg_a")
+        await events.end(child, request)
+        await settle_remote(found)
+        state(found, remote_children=[listed(child, parent, "idle")])
+        await found.controller.remote.reconcile(desired.desired)
+        assert [(ping.ping_id, ping.wake) for ping in failed] == [(turns.ping_id(child, request), True)]
+        assert found.pinged == []
+        found.controller.notify = record
+        for step in snapshots:
+            state(found, remote_children=[listed(child, parent, step)])
+            await found.controller.remote.reconcile(desired.desired)
+        await settle_remote(found)
+
+        assert child not in found.controller.remote.released  # `suspended` was never seen
+        assert [(ping.ping_id, ping.wake) for ping in found.pinged] == [(turns.ping_id(child, request), True)]
+        await found.controller.remote.reconcile(desired.desired)
+        await settle_remote(found)
+        assert len(found.pinged) == 1  # once
+
+    run(rig, body)
+
+
 def test_the_result_and_the_ping_of_a_remote_child_come_from_the_inbox(rig: Rig) -> None:
     async def body(env: Any) -> None:
         found = await setup(env)

@@ -138,7 +138,7 @@ def test_a_wait_in_front_of_the_continuation_holds_the_wait_as_well(
     task still goes on by itself, so the wait is not settled, and no time of the continuation is named."""
     task, _write = working_task(tool, hub, account)
     stopped(hub, task)
-    record(hub, task, "working", "github_wait", wait_until=RETRY_AT)
+    record(hub, task, "pending", "github_wait", wait_until=RETRY_AT)
     queue(hub, task, [[]] * 8)
     clocked(monkeypatch, [])
     waited = tool.run("task", "wait", "--task", task, "--timeout", "4")[1]
@@ -205,8 +205,10 @@ def test_the_stop_reads_the_time_of_the_continuation(tool: Tool, hub: HubFake, a
         assert stop() == (None, False)
     del answer["retry_at"]  # a hub before the field
     assert stop() == (None, False)
-    record(hub, task, "working", "github_wait")
-    assert stop() == (None, True)
+    # a hub before ADR-4759 stored the wait in `working`: it continues all the same
+    for category in ("pending", "working"):
+        record(hub, task, category, "github_wait")
+        assert stop() == (None, True)
     # a failed task without a model access never continues, whatever the answer carries
     answer["task"] |= {"state": "failed", "state_reason": "model_access_unavailable"}
     answer["retry_at"] = RETRY_AT

@@ -1561,7 +1561,8 @@ The page `/platform/operations/sources` shows for each registered hub environmen
 - The hub stores state, colour and `stale_at` with each result; the page shows them, turns a result grey at the moment `stale_at` passes and counts ages from the stored times.
 - Every stored result, also an unchanged one, reaches the open pages by the frame `platform_ops_sources`; nothing reads on a period.
 - A source whose read or store fails with an unexpected error is logged by its ID; the other sources and the expiry of old results go on.
-- Probe and host count for 3 minutes, the log access for 15 minutes, the live tests for 26 hours.
+- Probe and host count for 3 minutes, the log access for 15 minutes, the live tests for three of the intervals their source was registered with, at most 26 hours.
+- An environment registered without a log store has no result of the log access at all.
 - The probe sees an environment only through its public address: a dead tunnel and a dead hub are both "not reachable through its public address".
 - The page is down when the hub that serves it is down, so the outside monitor of `GET /v1/health` stays necessary.
 

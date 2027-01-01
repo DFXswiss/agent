@@ -367,6 +367,19 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "nothing for this workgroup while they are not. Do not save again: run `agent-platform wg settings publish "
         "--wg <wg_id>`, which publishes them and changes nothing when they are published already."
     ),
+    ("constraints_unpublished", "constraints_differ"): (
+        "The hub keeps other merge constraints for the stored workgroup settings (event `seq`) than these settings "
+        "hold, and this command could not have them contested (`cause`; with `changed` false it left the settings as "
+        "they were). Save the settings again, which needs write access to the workgroup, makes a new event and "
+        "publishes its constraints: `agent-platform wg settings --wg <wg_id> --pr-draft-default <true|false>` with "
+        "the present value changes nothing else."
+    ),
+    ("hub_refused", "settings_tool_outdated"): (
+        "The hub did not take this save of the workgroup settings (`hub_error` `client_outdated`): it takes the "
+        "settings event of a connected agent only in the form a newer `agent-platform` writes. Nothing was stored: "
+        "the settings, their merge constraints and the workgroup's merges are as they were. Update `agent-platform` "
+        "on this machine, then run the same command again."
+    ),
     ("constraints_unpublished", "settings_invalid"): (
         "The newest workgroup settings (event `seq`) do not fit their contract, so no merge constraints are published "
         "from them, and the hub merges nothing for this workgroup. Save the settings again with every value they are "
