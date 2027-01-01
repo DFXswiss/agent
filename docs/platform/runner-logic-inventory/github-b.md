@@ -222,7 +222,7 @@
 - names: `agent_runner.github.ops:app_client`, `agent_runner.github.ops:jwt_client`, `agent_runner.github.ops:on_repo`, `agent_runner.github.ops:OnRepo`, `agent_runner.github.ops:widened_client`, `agent_runner.github.ops:app_installation_lists`, `agent_runner.github.ops:READ_PULLS`, `agent_runner.github.ops:READ_CONTENTS`,
   `agent_runner.github.ops:quota_owner`
 - kind: choose, fallback
-- decides: which repository and permissions an installation token is minted for, when it is widened, that a `401` drops the cached token, and which rate gate (account, installation, App) a client counts against.
+- decides: which repository and permissions an installation token is minted for, when it is widened, that a `401`, or a `404` of the repository the token was minted for, drops the cached token (after such a `404` GitHub is asked for the installation), and which rate gate (account, installation, App) a client counts against.
 - inputs: the operation type and repository, the record's body, the device's token cache.
 - hub knows today: nothing.
 - two devices differ: versions mint tokens of different width for the same work (a rights difference).
