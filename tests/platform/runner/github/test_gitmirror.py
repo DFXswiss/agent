@@ -438,7 +438,10 @@ def test_a_device_reached_with_tls_asks_no_mirror_without_it(tmp_path: Path) -> 
         kept = Kept(mirror.url, secure=True)
         assert kept.read(tmp_path) is None
         assert kept.reads.result() == {"source": "github", "mirror_fallback": "invalid"}
-        assert kept.lines[0].endswith(" outcome=invalid ms=0 bytes=0 cause=no_tls")
+        before, _, after = kept.lines[0].partition(" ms=")  # the time is measured: any number of milliseconds
+        assert before.endswith(" outcome=invalid")
+        assert after.partition(" ")[0].isdigit()
+        assert after.partition(" ")[2] == "bytes=0 cause=no_tls"
         assert mirror.asked == []
 
 
