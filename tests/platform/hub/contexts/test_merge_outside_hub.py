@@ -1339,6 +1339,24 @@ def test_a_hold_waits_for_the_audit_lock_before_it_locks_the_row(
     assert holds_audited(ops) == [("pr_text", "hub")]
 
 
+def test_an_ask_gives_up_while_another_work_holds_the_pull_requests_queue(ops: Ops) -> None:
+    """The job holds the audit lock when it asks; the executor and a person's cancel hold the lock of the pull request
+    and then wait for the audit lock. Without a bound both waited for each other until PostgreSQL ended one of them."""
+    ready(ops)
+    results: list[Any] = []
+    job = threading.Thread(target=lambda: results.append(merged(ops)), daemon=True)
+    with transaction(ops.hub.pool) as cancel:
+        requests._lock(cancel, UUID(str(ops.desk.org)), REPO.lower(), NUMBER)
+        job.start()
+        job.join(timeout=5)
+        assert results == [{outside_merge.BUSY: 1}]  # it ended while the other work still holds the lock
+        wait_audit_lock(cancel)
+    assert asked(ops) == []
+    assert marks(ops) == [(None, None)]
+    assert holds_audited(ops) == []
+    assert merged(ops) == {"asked": 1}
+
+
 def test_a_judgement_that_fails_keeps_the_build_for_the_job(
     ops: Ops, answered: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
