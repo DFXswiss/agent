@@ -663,9 +663,11 @@ def close(account: Account, args: Any, context: Context) -> dict[str, Any]:
         try:
             found = converse(account, session, closing)
         except PlatformError as error:
-            if (error.fields.get("reason"), error.fields.get("failure")) != ("not_offered", "no_session"):
+            gone = (error.fields.get("reason"), error.fields.get("failure")) == ("not_offered", "no_session")
+            # the device says the same of a session of another person, so the session's own state decides
+            if not gone or session_row(account, session)["session"].get("state") not in FINAL:
                 raise
-            found = {"closed": False, "browser_id": None, "reason": "session_ended"}  # the device knows it first
+            found = {"closed": False, "browser_id": None, "reason": "session_ended"}
     if made:
         task_close(account, task)
     return {**place, **found, "task_closed": made}

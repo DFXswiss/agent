@@ -17,6 +17,7 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from agent_platform import devicereq, hubend, operate, tasks, vault, vnc
 from agent_platform.errors import PlatformError
+from agent_platform.hub import AgentClient, refused
 from agent_platform.operate import Local, Options, checked_step, parse_steps, web_address
 from agent_platform.wsclient import HandshakeFailed
 from agent_runner.crypto import hpke
@@ -576,7 +577,7 @@ def test_the_offer_of_a_device_is_asked_for_until_it_comes(monkeypatch: pytest.M
 
 
 def test_the_browser_of_a_session_opens_and_closes_without_its_task(
-    tool: Tool, hub: HubFake, device: Device, session: str
+    tool: Tool, hub: HubFake, device: Device, session: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     device.answers = [_opened("stopped"), {"ok": True, "result": {"closed": True, "reason": "browser_closed"}}]
     code, found = tool.run("browser", "open", "--session", session)
@@ -584,14 +585,59 @@ def test_the_browser_of_a_session_opens_and_closes_without_its_task(
     code, closed = tool.run("browser", "close", "--session", session)
     assert (code, closed["closed"], closed["reason"], closed["task_closed"]) == (0, True, "browser_closed", False)
     relay(hub).script[devicereq.OPERATE_KIND] = [[({"step": "failed", "code": "no_session"}, True)]]
-    closed = tool.run("browser", "close", "--session", session)[1]  # the device knows the end before the hub
-    assert (closed["closed"], closed["reason"]) == (False, "session_ended")
+    code, closed = tool.run("browser", "close", "--session", session)  # it may be a session of another person
+    assert (code, closed["reason"], closed["failure"]) == (1, "not_offered", "no_session")
+    relay(hub).script[devicereq.OPERATE_KIND] = [[({"step": "failed", "code": "no_session"}, True)]]
+    with monkeypatch.context() as patch:
+        states = iter(["vm_ready", "vm_ready", "stopped"])  # it ends while the device is asked
+        read = operate.session_row
+
+        def row(account: Any, session_id: str) -> Any:
+            found = read(account, session_id)
+            return {**found, "session": {**found["session"], "state": next(states)}}
+
+        patch.setattr(operate, "session_row", row)
+        code, closed = tool.run("browser", "close", "--session", session)
+    assert (code, closed["closed"], closed["reason"]) == (0, False, "session_ended")
     relay(hub).script[devicereq.OPERATE_KIND] = [[({"step": "failed", "code": "upstream_unreachable"}, True)]]
     assert tool.run("browser", "close", "--session", session)[1]["failure"] == "upstream_unreachable"
     state_of(hub).rows[session]["state"] = "stopped"
     assert tool.run("browser", "close", "--session", session)[1]["reason"] == "session_ended"
     task = state_of(hub).rows[session]["task_id"]
     assert hub.tasks[task]["task"]["state"] != "closed"
+
+
+def _refuse_writes(monkeypatch: pytest.MonkeyPatch, status: int, code: str) -> None:
+    asked = AgentClient._request
+
+    def request(client: AgentClient, method: str, path: str, body: object | None) -> Any:
+        if method != "GET":
+            raise refused(code, status, None, None)
+        return asked(client, method, path, body)
+
+    monkeypatch.setattr(AgentClient, "_request", request)
+
+
+@pytest.mark.parametrize(("status", "code"), [(403, "forbidden"), (409, "conflict")])
+@pytest.mark.parametrize("name", ["open", "close", "snapshot", "run"])
+def test_a_request_the_hub_refuses_is_no_success(
+    tool: Tool, device: Device, session: str, monkeypatch: pytest.MonkeyPatch, *, name: str, status: int, code: str
+) -> None:
+    _refuse_writes(monkeypatch, status, code)
+    exit_code, found = act(tool, session, name, stdin='[{"do": "snapshot"}]')
+    assert (exit_code, found["ok"], found["hub_error"]) == (1, False, code)
+    assert device.steps == []
+
+
+def test_a_sandbox_the_hub_does_not_close_is_no_success(
+    tool: Tool, hub: HubFake, device: Device, sandboxes: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    device.answers = [_opened()]
+    session = tool.run("browser", "open")[1]["session_id"]
+    _refuse_writes(monkeypatch, 403, "forbidden")
+    code, found = tool.run("browser", "close", "--session", session)
+    assert (code, found["ok"], found["hub_error"]) == (1, False, "forbidden")
+    assert hub.tasks[sandboxes[0]["task_id"]]["task"]["state"] != "closed"
 
 
 def test_a_sandbox_somebody_gave_work_to_stays(

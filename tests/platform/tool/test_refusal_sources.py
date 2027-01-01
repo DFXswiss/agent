@@ -71,7 +71,7 @@ ALLOWED: dict[str, dict[str, tuple[int, str]]] = {
         ),
         "operate.close": (
             1,
-            "the device says the session is gone, and its browser with it; any other failure is raised",
+            "the session ended meanwhile by its own state, and its browser with it; any other failure is raised",
         ),
         "operate.open_browser": (1, "the sandbox ended before its browser opened: one other is taken, else raised"),
         "ownlogins.into_others": (1, "stored with an address still due, which is raised after the others"),
