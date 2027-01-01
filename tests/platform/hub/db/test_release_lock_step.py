@@ -22,6 +22,7 @@ PENDING = frozenset(
     {
         STEP,
         "20270101185200_browser_operate",
+        "20270101203000_release_total",
         "20270101220502_pull_overview_unsettled",
         "20270101234500_merge_release_identity",
     }
