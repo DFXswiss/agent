@@ -1223,7 +1223,7 @@ Sie verlinken noch nicht in KONZEPT.md auf
   - Paket / PR: Aufgabe auf agent
   - Rest: M
   - Abh.: Modellwahl je Task (Lücke)
-- Element: [E-66](../KONZEPT.md#e-66) – Der Hub löscht nicht (Nachtrag 2026-12-08)
+- Element: [E-66](../KONZEPT.md#e-66) – The software deletes no received data of its own accord; people may delete (added 2026-12-08, made precise on 2027-01-01)
   - Stand: teilweise
   - Belege: Draft-PR 782 (`hub-deletion-ban-e66`): Migrationen `20261210092540_row_history` (Trigger `hub.keep_row()`, Tabelle `hub.row_history`) und `20261210092541_removed_archives` (Archive `hub.<tabelle>_removed`, Fristjobs verschieben statt löschen); `src/agent_hub/storage/history.py` mit Prüftest; [ADR-111](../adr/111-bounded-hub-storage.md) §7;
     [runbooks/hub-storage.md](../runbooks/hub-storage.md) §6

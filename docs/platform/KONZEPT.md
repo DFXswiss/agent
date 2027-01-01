@@ -2867,6 +2867,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Supplement of 2027-01-01 – the ban binds the software, not people:**
   - **What:** points 1 and 2 of the rule above say whom the ban binds and who may delete.
     Where an older text of this repository says that the hub does not delete or deletes nothing, it means a deletion the software makes of its own accord.
+    Where an older text cites E-66 for a row that stays after a person removed something, it describes what is built, not a demand of this rule.
   - **Expressly triggered** means that a person orders the deletion of this data, in the web client, with the agent tool or with a command of the operator.
     An agent that carries out such an order acts for its person ([E-107](#e-107)); it never infers a deletion from another order.
     A deletion that a schedule, a limit, an age or a state sets off is one of the software's own accord.
@@ -5709,19 +5710,24 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Schließt: (a), (d), (e) and (f) stay for the reason given; (b) is settled by the supplement of 2027-01-01; (c) needs a decision between E-46 and E-66; storage needs the measurement before the rollout
 - Regel / Stelle: [E-66](#e-66) point 2 – deletions by a person that the software does not really carry out (as of 2027-01-01)
   - Gebauter Stand heute: what a person deletes leaves the live tables or the view, and a copy or the original stays stored.
-    Secrets are not affected: the sealed content of a credential, a login or a key is never copied.
+    The copies in `hub.row_history` never hold the sealed content of a credential, a login or a key; three of the marked rows below do keep their secret.
     - **Copied into `hub.row_history`:** the trigger `hub.keep_row()` copies the row a person deletes, without its secrets (`agent_hub.storage.history.HISTORY`, migration `20261210092540_row_history`).
       This concerns, among others, credential records, subscriptions with their readings, mailboxes, GitHub identities, agent profiles, links of tasks, links of pull requests, push subscriptions and an unfinished registration.
-      Personal rules of a workgroup stay there as a whole, sealed.
+      Records that are a user's own text and no secret - personal rules and the `orchestrator_*` records - stay there as a whole, sealed.
       No API answers with these rows, but the export of an organization carries them.
     - **Moved into an archive `hub.<table>_removed`:** the classes `checkpoint-oversized`, `checkpoint-oversized-idle` and `log-stored` of `agent-hub storage-cleanup`, which the operator applies by hand, delete live objects.
       The metadata of each object stays in `hub.context_object_removed` without a limit.
       The chunks the trigger archives stay in `hub.context_chunk_removed` until 72 hours have passed or the operator applies the matching archive class.
       The attachment archives get nothing from a person's deletion today, because no function lets a person delete a stored attachment.
-    - **Only marked:** the row stays in its live table with its content and gets a mark.
-      This concerns a removed passkey (`removed_at`), a removed Telegram bot (`removed_at`), a removed checklist item of a milestone (`ended_at`) and a voided work log (`voided_at`).
+    - **Only marked, and the secret stays:** the row stays in its live table with its secret and gets a mark.
+      - A model credential: `DELETE /v1/me/model-credentials/{kind}` only sets `removed_at` on `hub.central_credential`, and the sealed content `ct` stays (`agent_hub.model_credentials.store.remove`).
+      - An item of the agent vault: a person can only revoke it, which sets `revoked_at` on `hub.vault_item`, and its sealed content `ct` stays ([ADR-101](adr/101-agent-vault.md)).
+      - A GitHub webhook: retiring it sets `retired_at` on `hub.github_hook`, and its `secret` stays.
+    - **Only marked, without a secret:** the row stays in its live table and gets a mark.
+      This concerns, among others, a removed passkey (`removed_at`), a retired approval passkey (`retired_at`), a removed Telegram bot (`removed_at`), a removed checklist item of a milestone (`ended_at`), a voided work log (`voided_at`),
+      an ended task pin (`unpinned_at`), an ended task watch (`ended_at`), a removed repository watch and a removed pull request ignore (both `removed_at`).
     - **Whiteboard entries:** a deletion adds the event `whiteboard.delete`; the earlier events of the entry stay in `hub.event`, and the hub still lists the entry with `deleted: true`.
-    - **No function to delete:** a direct message ([ADR-1050](adr/1050-direct-messages.md)) and an item of the agent vault ([ADR-101](adr/101-agent-vault.md)), which a person can only revoke.
+    - **No function to delete:** a direct message ([ADR-1050](adr/1050-direct-messages.md)) and, as named above, an item of the agent vault.
   - Schließt: no package yet; what the software does in each of these places needs an order of its own
 - Regel / Stelle: [E-66](#e-66) Der Hub löscht nicht – gefaltete GitHub-Budgetberichte ([ADR-1914](adr/1914-every-github-quota-wait-is-a-defect.md) Lücke G6)
   - Gebauter Stand heute: Der Job `github_budgets.fold` löscht jede Zeile von `hub.github_budget_report` in der Transaktion, die sie in die Stunden, die Limitwechsel, die Aufschlüsselung und das Mangelsignal faltet (`agent_hub.github_budgets.store.FOLDED`); ein gescheiterter Durchlauf löscht nichts.
