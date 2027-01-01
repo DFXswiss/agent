@@ -574,6 +574,9 @@ class RunUsageBody(Strict):
 
 BEARER_IDS: dict[str, str] = {"session": "session_id", "workgroup": "wg_id", "device": "device_id", "mac": "mac_id"}
 """The id field each bearer kind of a `runtime` item names, and only that one (`contracts/outbox/objects.json`)."""
+MAX_TICKS = 1000
+"""The most measurements one `runtime` item combines; the runner ends an item there (`agent_runner.billing.meter`)."""
+MeasuredTick = Annotated[list[Annotated[int, Field(ge=1, le=3_600_000)]], Field(min_length=2, max_length=2)]
 
 
 class RuntimeBody(Strict):
@@ -619,6 +622,20 @@ class RuntimeBody(Strict):
     its booking in `booking_id`, and one without it is a Mac of no booking. Absent on an item metered before (an older
     runner, or one that read `billing.api` 3), which the hub matches by workgroup and device as before; never false or
     null (`agent_hub.billing.mac.booking_of`)."""
+    ticks: list[MeasuredTick] | None = Field(default=None, min_length=2, max_length=MAX_TICKS)
+    """The measurements the item combines, `[length, share]` each in milliseconds, one after the other from `from` to
+    `to` (`agent_hub.billing.ticks`, only towards a hub of `billing.api >= 5`). Absent for a single measurement and
+    from an older runner. They are exactly the item: the shares add up to `runtime_ms`, the lengths to the interval
+    (`agent_hub.billing.outbox.book_runtime`); else what is charged would not be what is counted."""
+
+    @model_validator(mode="after")
+    def _ticks_are_the_item(self) -> RuntimeBody:
+        if self.ticks is not None:
+            if any(share > length for length, share in self.ticks):
+                raise ValueError("a tick's share is no longer than the tick")
+            if sum(share for _length, share in self.ticks) != self.runtime_ms:
+                raise ValueError("the shares of the ticks are the item's runtime")
+        return self
 
     @model_validator(mode="after")
     def _optional(self) -> RuntimeBody:
@@ -632,6 +649,7 @@ class RuntimeBody(Strict):
             "disk_gib",
             "booking_id",
             "names_booking",
+            "ticks",
         )
         _absent_not_null(self, optional)
         if self.size is None and self.cpus is None:

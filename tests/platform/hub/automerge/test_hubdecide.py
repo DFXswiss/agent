@@ -371,12 +371,14 @@ def released(checkpoints: Checkpoints, head: str | None = None) -> Any:
 
 def test_the_release_of_rules_documents_merges_a_members_pull_request(checkpoints: Checkpoints) -> None:
     """ADR-4767: an admin decided on exactly this change, so the hub's own pass selects and merges it though its task is
-    a member's and its head in no class. Without the release, and with one of another head, it waits."""
+    a member's and its head in no class. Without the release, and with one of another head, it waits: the pass does not
+    select it (`hubdecide.BY_ADMIN`), and the report names the reason."""
     task, _session, _identity = ready(checkpoints)
     core_repo(checkpoints)
     by_admin(checkpoints, task, admin=False)
     finished(checkpoints, facts(**UNCLASSED, rules_files="only"))
     assert hub_pass(checkpoints) == 0
+    assert report(checkpoints, item("clean", auto_merge={"attempt": None}))[0] == 200
     assert state_of(checkpoints)[1] == "not_admin"
     hubdecide.again(repo=released(checkpoints, "e" * 40))
     assert hub_pass(checkpoints) == 0

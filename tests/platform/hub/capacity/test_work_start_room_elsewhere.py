@@ -151,19 +151,28 @@ def test_a_suspended_or_resuming_session_keeps_its_waiting_test_vm(scene: Moves,
     assert client.post(PATH, json=sized(session, 1, 1)).json() == {"state": "grant"}
 
 
-@pytest.mark.parametrize(
-    ("state", "running"),
-    [("suspended", None), ("suspended", "succeeded"), ("stopping", "executing"), ("stopped", "executing")],
-    ids=["no-test-run", "test-run-ended", "session-stopping", "session-stopped"],
-)
-@pytest.mark.parametrize("wait", [0, 4], ids=["before-retry", "judged"])
-def test_every_other_waiting_start_of_such_a_session_still_ends(
-    scene: Moves, state: str, running: str | None, wait: int
-) -> None:
-    """Only a running `test.run` keeps the ticket, and only while the session has not ended."""
+@pytest.mark.parametrize("state", ["suspended", "vm_assigning", "agent_starting"])
+def test_such_a_session_keeps_its_waiting_work_vm_as_well(scene: Moves, state: str) -> None:
+    """Without any `test.run`: the hub may hold an old state of a session its device works for."""
     _, session = scene.task(state="working")
-    if running is not None:
-        started_run(scene, session, state=running)
+    scene.desk.offline(scene.room)
+    scene.desk.online(scene.short, MINI_FULL)
+    client = scene.fleet.client(scene.short)
+    assert waits(client.post(PATH, json=sized(session, 1, 1)).json()) == ("waiting", "disk")
+    session_state(scene, session, state)
+    assert client.post(PATH, json=sized(session, 1, 1)).json() == {"state": "waiting"}  # before its retry time
+    scene.desk.hub.clock.advance(4)
+    scene.desk.online(scene.short, {**MINI_FULL, disk.ROOM: 40 * GIB})
+    assert client.post(PATH, json=sized(session, 1, 1)).json() == {"state": "grant"}
+
+
+@pytest.mark.parametrize("running", [False, True], ids=["no-test-run", "test-run"])
+@pytest.mark.parametrize("state", ["stopping", "stopped"])
+@pytest.mark.parametrize("wait", [0, 4], ids=["before-retry", "judged"])
+def test_the_end_of_the_session_ends_its_waiting_start(scene: Moves, state: str, running: bool, wait: int) -> None:
+    _, session = scene.task(state="working")
+    if running:
+        started_run(scene, session)
     scene.desk.offline(scene.room)
     scene.desk.online(scene.short, MINI_FULL)
     client = scene.fleet.client(scene.short)
