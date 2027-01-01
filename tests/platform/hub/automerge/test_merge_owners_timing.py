@@ -783,7 +783,8 @@ def test_the_lists_with_several_deep_proofs_are_measured(
     of its pull requests in one statement. Measured here with several of them in one list (`DEEP`): the selections of
     `unlinked`, `hubfacts.kept_many` and `reads.rows` of 100 links with theirs among them, and the hub's own selections
     of finished pull requests, these and `reads.rows` also with no creating task, so the way of each is asked
-    (`candidates`)."""
+    (`candidates`), and so for the attention's pull requests of the tasks that wrote to them
+    (`attention.pulls.lacks_sent`; Review 2 of #5144)."""
     hub, _scene, org, now = seeded(checkpoints, owner, migrated_db, monkeypatch)
     monkeypatch.setitem(globals(), "CALLS", DEEP_CALLS)
     closed(owner, migrated_db, org, now)
@@ -810,8 +811,23 @@ def test_the_lists_with_several_deep_proofs_are_measured(
         measured["hubfacts.kept_many"] = every_call(lambda c=connection: hubfacts.kept_many(c, keys, now))
         measured["reads.rows"] = every_call(lambda c=connection: reads.rows(c, keys))
     candidates(owner, hub, now, org, database=migrated_db, measured=measured)
+    tasks = [  # the tasks that wrote to the pull requests with the longest ways first
+        row[0]
+        for row in owner.execute(
+            "SELECT ct.task_id FROM hub.core_pull_task ct LEFT JOIN unnest(%s::uuid[], %s::int[]) k(repo, number)"
+            " ON k.repo = ct.repo_id AND k.number = ct.number WHERE ct.org_id = %s AND ct.number %% 4 = 0"
+            " GROUP BY ct.task_id ORDER BY count(k.repo) DESC, ct.task_id LIMIT %s",
+            ([repo for repo, _number in deep], [number for _repo, number in deep], org, attention_jobs.BATCH),
+        )
+    ]
     with hub.pool.connection() as connection:
         measured["reads.rows, no creating task"] = every_call(lambda c=connection: reads.rows(c, keys))
+        for name, count in (("jobs.PULLED", attention_jobs.PULLED), ("jobs.BATCH", attention_jobs.BATCH)):
+            some = tasks[:count]
+            print("tasks with an open pull request", name, len(attention_pulls.lacks_sent(connection, some, now)()))
+            measured[f"attention.pulls.lacks_sent, {name} tasks"] = every_call(
+                lambda c=connection, s=some: attention_pulls.lacks_sent(c, s, now)
+            )
     report({f"{DEEP}: {name}": durations for name, durations in measured.items()})
 
 
