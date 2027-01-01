@@ -37,7 +37,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Iterator
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import partial
 from typing import Any, cast
 
@@ -476,24 +476,29 @@ def _merge_jobs(ops: Ops, took: dict[str, list[float]]) -> None:
         took.setdefault("asked", []).append(ms)
         _orgs, ms = _timed(partial(outside_hold.moved, connection))
         took.setdefault("hold moved", []).append(ms)
-        found, ms = _timed(partial(connection.execute, outside_merge.UNCHECKED, (row[0],)))
-        assert found.fetchone() == (None,)
-        took.setdefault("unchecked", []).append(ms)
-        connection.execute(
-            "UPDATE hub.pull_record_pull SET merge_asked = NULL, facts = facts || %s WHERE id = %s",
-            (Jsonb({"checks": "none", "base_ref": "develop"}), row[0]),
-        )
-        found, ms = _timed(partial(connection.execute, outside_merge.UNCHECKED, (row[0],)))
-        assert found.fetchone() == ("hold",)
-        took.setdefault("unchecked, to hold", []).append(ms)
-        later = {"org": row[1], "limit": outside_merge.LIMIT}
-        found, ms = _timed(partial(connection.execute, outside_merge.FINISHED_LATER, later))
-        assert row[0] in {one for one, _later in found.fetchall()}
-        took.setdefault("finished later", []).append(ms)
-        _cursor, ms = _timed(partial(connection.execute, outside_merge.BARE, {"id": row[0], "now": now}))
-        took.setdefault("bare", []).append(ms)
-        _cursor, ms = _timed(partial(connection.execute, outside_merge.CHECKED, (row[0],)))
-        took.setdefault("checked", []).append(ms)
+        _unchecked(connection, row, now, took)
+
+
+def _unchecked(connection: Any, row: Any, now: datetime, took: dict[str, list[float]]) -> None:
+    """The statements of the hold of a head without any check, after its read and after a record that finished it."""
+    found, ms = _timed(partial(connection.execute, outside_merge.UNCHECKED, (row[0],)))
+    assert found.fetchone() == (None,)
+    took.setdefault("unchecked", []).append(ms)
+    connection.execute(
+        "UPDATE hub.pull_record_pull SET merge_asked = NULL, facts = facts || %s WHERE id = %s",
+        (Jsonb({"checks": "none", "base_ref": "develop"}), row[0]),
+    )
+    found, ms = _timed(partial(connection.execute, outside_merge.UNCHECKED, (row[0],)))
+    assert found.fetchone() == ("hold",)
+    took.setdefault("unchecked, to hold", []).append(ms)
+    later = {"org": row[1], "limit": outside_merge.LIMIT}
+    found, ms = _timed(partial(connection.execute, outside_merge.FINISHED_LATER, later))
+    assert row[0] in {one for one, _later in found.fetchall()}
+    took.setdefault("finished later", []).append(ms)
+    _cursor, ms = _timed(partial(connection.execute, outside_merge.BARE, {"id": row[0], "now": now}))
+    took.setdefault("bare", []).append(ms)
+    _cursor, ms = _timed(partial(connection.execute, outside_merge.CHECKED, (row[0],)))
+    took.setdefault("checked", []).append(ms)
 
 
 OWNER_EVERY = 4
