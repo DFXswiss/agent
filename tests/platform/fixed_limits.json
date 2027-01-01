@@ -1708,6 +1708,7 @@
    "LOGIN_MAX": "size",
    "NAME_MAX": "size",
    "NUMBER_MAX": "integer",
+   "SECONDS_MAX": "integer",
    "TITLE_MAX": "size"
   },
   "src/agent_hub/pulls/history.py": {
