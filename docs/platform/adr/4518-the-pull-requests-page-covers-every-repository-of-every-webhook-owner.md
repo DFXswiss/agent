@@ -104,7 +104,10 @@ The event is GitHub's `repository` delivery with the action `archived` or `unarc
   A retired repository that got such a pull request is brought back by the job `pulls.covered_created`, which the request wakes (`REVIVED`).
   That holds for a pull request GitHub was never asked for, and for one the hub read before: the request makes the read of such a row due at once (`KEEP_PULL`), and a read that is due and was not asked for since brings the repository back.
   A read the reader put off itself, due a fixed time after its ask, brings nothing back, so a repository another job retires again is not brought back for ever.
+  The job cannot tell that read from a request that comes soon after an ask: a row GitHub was asked for within `AGAIN_SECONDS` (300 seconds) before the request made it due brings nothing back either.
+  Only the minute job `pulls.covered_repos` covers that repository again then, as it covers every retired repository an installation reaches with an open pull request the platform created (`_state` in `src/agent_hub/pulls/covered/repos.py`).
   A repository the job brings back in a timed pass that no wake announced is a lost event of the request's wake: the job logs it as a defect of the event path, by the ID of the repository's row (`_lost` in `src/agent_hub/pulls/covered/created.py`, rule E-105 point 6).
+  The request commits before it wakes the job, so the job judges what a timed pass found only when its next pass begins: a wake that came by then announced it, and nothing is logged.
   The holds take the lock of an update and not the one of a key change, so the insert of a pull request, by a delivery or a request, waits for none of them.
   The relay's transaction of a `repository` delivery, which goes on to store the row of the repositories outside the figures, holds the rows of the repository the same way (`TOLD` in `src/agent_hub/pulls/covered/delivery.py`).
   A registration of a pull request whose row a delivery wrote already sets `platform` in that row, so it can wait for one write transaction of that same pull request and for nothing else.
