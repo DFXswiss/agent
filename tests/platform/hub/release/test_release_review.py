@@ -344,6 +344,20 @@ def test_the_outcome_goes_only_with_the_final_answer_of_the_kind(checkpoints: Ch
     assert shown["at"] is not None
 
 
+def test_an_answer_with_an_outcome_outdates_the_shown_facts_after_its_commit(
+    checkpoints: Checkpoints, required: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """KONZEPT E-105: the approval makes the kept facts of its release old. Red before: the pages heard nothing of it
+    until the next pass of the job that keeps what they show."""
+    release = Release(checkpoints)
+    envelope = release.ordered(required)
+    seen: list[Any] = []  # what another connection finds when the views' job is woken
+    outcome = "SELECT outcome FROM hub.release_review"
+    monkeypatch.setattr("agent_hub.pulls.told.outdated", lambda: seen.append(release.desk.rows(outcome)))
+    assert release.answer(envelope, "given") == (200, {})
+    assert seen == [[("given",)]]
+
+
 @pytest.mark.parametrize(("outcome", "wrote"), [("given", True), ("given", False), ("review_refused", True)])
 def test_the_audit_names_the_person_their_passkey_and_who_writes(
     checkpoints: Checkpoints, required: int, outcome: str, wrote: bool

@@ -7,7 +7,9 @@
 //   list's own (`OPEN_FILTER_KEYS`). This page has no defaults: a filter the address does not name is "All".
 // - With a person chosen the list holds the pull requests whose responsible task lies in one workgroup, the one the
 //   address names (`wg`, the default workgroup without it): the page names it and leads to the others
-//   (`PersonWorkgroup`). Without a person it holds every repository of the setting.
+//   (`PersonWorkgroup`). A workgroup of the address goes out only once the organization's log confirms it: until then
+//   nothing is read, and for one that is not found the page says so and reads nothing. Without a person it holds every
+//   counted repository.
 // - The list of the release pull requests holds the entry of the production release (`ReleaseCard`) for a person who may
 //   release: it acts on these pull requests.
 // - The hub filters, orders and counts. The one number of the page is the total the hub stored for exactly these
@@ -79,6 +81,10 @@ export function EveryOpenScreen() {
   const aged = useStore(pullsAgeFilterActive, app.store);
   const wg = useWgChoice();
   const named = useNamedChoices();
+  // without a person the list depends on no workgroup and names none
+  const found = usePullsScope(named.wg);
+  const confirmed = person === null || wg === null || found.kind === 'ready';
+  const missing = !confirmed && found.kind === 'not-found';
   const { values } = useUrlFilters(OPEN_FILTER_KEYS);
   const [sortValue] = useQueryParam(SORT_KEY);
   const sort = SORTS.find((id) => id === sortValue) ?? SORTS[0];
@@ -95,7 +101,7 @@ export function EveryOpenScreen() {
     [org, query, pages],
   );
   // a further page keeps the rows on screen and is read alone
-  const read = useOrgRead<OpenPages>(org, `open-all\n${search}`, ready ? load : null, (held) => {
+  const read = useOrgRead<OpenPages>(org, `open-all\n${search}`, ready && confirmed ? load : null, (held) => {
     return held.next !== null && held.pages < pages;
   });
   const { further } = read;
@@ -188,7 +194,11 @@ export function EveryOpenScreen() {
         },
       })}
       empty={
-        answer === null ? (
+        missing ? (
+          <p className="px-4 py-3 text-sm text-gray-600" data-testid="pulls.not-found">
+            {t('pulls.not-found')}
+          </p>
+        ) : answer === null ? (
           <ReadState read={read} failed="repos.open.failed" loading="repos.open.loading" testId="pulls.open" />
         ) : (
           <p className="px-4 py-3 text-sm text-gray-600" data-testid="pulls.open.empty">

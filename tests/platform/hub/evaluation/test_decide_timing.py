@@ -19,6 +19,7 @@ times, its freeze revision, its repository's revision or, of the same inputs, it
 stored decision's times or revisions are newer (#2383). The reads of the switch `finding_classes` count the merge
 blockers of the review records at the head they read (`engine.HEAD_BLOCKERS`, #2383) over two review records of every
 open pull request at its head and two at an older head, on the index `pull_record_review`.
+The ageing step has a test of its own: it walks every live decision, so it is measured over all of them.
 """
 
 from __future__ import annotations
@@ -32,7 +33,9 @@ from uuid import UUID
 import psycopg
 import pytest
 from psycopg.types.json import Jsonb
+from psycopg_pool import ConnectionPool
 
+from agent_hub.automerge import hubfacts
 from agent_hub.crypto.ids import uuid7
 from agent_hub.evaluation import decide
 from agent_hub.http import maximum
@@ -274,9 +277,98 @@ def _reviews_of_an_ended_one(writer: psycopg.Connection[Any], repo: UUID) -> Non
         with writer.transaction():
             kept = writer.execute(decide._ENDED_REVIEWS, (repo, CLOSED)).fetchone()
         assert kept is not None
-        assert kept[0] == LARGEST.obj
+        assert kept[:2] == (LARGEST.obj, ORG)
 
     _each_call("reviews of an ended one", read)
+
+
+def _readable_again(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], repo: UUID, keys: dict[str, Any]
+) -> None:
+    """`decide._READABLE` over marked views alone, whose decisions read the first revision of the repository."""
+
+    def readable() -> list[tuple[Any, ...]]:
+        with writer.transaction():
+            return writer.execute(decide._READABLE, keys).fetchall()
+
+    assert readable() == []  # no change of the repository since: nothing to decide again
+    _each_call("readable, none", readable)
+    owner.execute("UPDATE hub.core_repo SET read_error = 'forbidden' WHERE id = %s", (repo,))
+    assert readable() == []  # every one walked, none can decide
+    _each_call("readable, all walked", readable)
+    owner.execute("UPDATE hub.core_repo SET read_error = NULL WHERE id = %s", (repo,))
+    found = readable()
+    assert [row[1] for row in found] == list(range(CLOSED + 1, CLOSED + 1 + decide.AGED_BATCH))
+    assert all(row[3] is not None and row[8] is not None for row in found), "each with its view and its facts"
+    _each_call("readable, a batch", readable)
+
+
+@pytest.mark.timing
+def test_every_statement_of_the_ageing_step_stays_within_the_maximum(
+    writer: psycopg.Connection[Any],
+    owner: psycopg.Connection[Any],
+    clock: FixedClock,
+    migrated_db: HubDatabase,
+    hub_pool: ConnectionPool[psycopg.Connection[Any]],
+) -> None:
+    """`decide.age` and `decide._expires_in` over `OPEN` open pull requests and `ENDED_LIVE` that wait for their end:
+    while every view is of facts that decide, while every one aged and is marked already (the longest walk, which reads
+    each view and finds none), and while a batch is found and marked; `decide._readable` over the marked ones, without
+    a change of the repository, while it cannot be read and once it can again. At last one step marks every view."""
+    repo = _seed(owner, clock)
+    unmarked = Jsonb(tree.view(OUTCOMES, "develop"))
+    everything = "UPDATE hub.core_pull_decision SET shown_rules = %s, source_changed_at = %s"
+    owner.execute(everything, (unmarked, clock()))
+    owner.execute("UPDATE hub.core_pull_facts SET source_read_at = %s", (clock(),))
+    owner.execute("UPDATE hub.core_pull SET changed_at = %s WHERE state = 'open'", (clock() - timedelta(seconds=1),))
+    owner.execute("ANALYZE " + ", ".join(SEEDED))
+    quiet(migrated_db, *SEEDED)
+    now, late = clock(), clock() + timedelta(seconds=hubfacts.MAX_AGE_S + 1)
+
+    def keys(at: Any, number: int = CLOSED) -> dict[str, Any]:
+        oldest = at - timedelta(seconds=hubfacts.MAX_AGE_S)
+        return {"oldest": oldest, "repo": repo, "number": number, "most": decide.AGED_BATCH}
+
+    def aged(at: Any, number: int = CLOSED) -> list[tuple[Any, ...]]:
+        with writer.transaction():
+            return writer.execute(decide._AGED, keys(at, number)).fetchall()
+
+    def next_built() -> object:
+        return writer.execute(decide._NEXT_BUILT, (keys(now)["oldest"],)).fetchone()
+
+    assert "core_pull_decision_live" in _plan(writer, decide._AGED, keys(now))
+    assert aged(now) == []
+    _each_call("aged, none", lambda: aged(now))
+    assert next_built() == (now,)
+    _each_call("next expiry", next_built)
+    found = aged(late)
+    assert [row[1] for row in found] == list(range(CLOSED + 1, CLOSED + 1 + decide.AGED_BATCH))
+    _each_call("aged, a batch", lambda: aged(late))
+    marked: list[int] = []
+
+    def mark() -> None:
+        rows = [[row[at] for row in found] for at in (0, 1, 2)]
+        views = [Jsonb(tree.refreshed(row[3])) for row in found]
+        with writer.transaction():
+            marked.append(writer.execute(decide._MARK_AGED, (*rows, views)).rowcount)
+
+    _each_call("mark aged", mark)
+    assert set(marked) == {decide.AGED_BATCH}
+    owner.execute(everything, (VIEW, clock()))
+    quiet(migrated_db, *SEEDED)
+    assert aged(late, 0) == []
+    _each_call("aged, all marked", lambda: aged(late, 0))
+    assert next_built() == (None,)
+    _each_call("next expiry, all marked", next_built)
+    owner.execute(  # each view is one of the head of its own pull request
+        "UPDATE hub.core_pull_decision SET repo_revision = 1,"
+        " shown_rules = jsonb_set(shown_rules, '{head}', to_jsonb(head_sha))"
+    )
+    quiet(migrated_db, *SEEDED)
+    _readable_again(writer, owner, repo, keys(now))
+    owner.execute(everything, (unmarked, clock()))
+    assert decide.age(hub_pool, late) == (OPEN + ENDED_LIVE, [])
+    assert decide.age(hub_pool, late) == (0, [])
 
 
 @pytest.mark.timing
@@ -319,11 +411,13 @@ def test_every_statement_of_the_decision_job_stays_within_the_maximum(
         plan = _plan(writer, statement, (repo, middle))
         assert "pull_record_review" in plan or "pull_record_head" in plan  # the head's records by key (#2383)
         _each_call(name, reading(statement))
-    kept: dict[str, Any] = {"repo": repo, "number": middle}
+    kept: dict[str, Any] = {"repo": repo, "number": middle, "built": now}
     writer.execute(
         "UPDATE hub.core_pull_decision SET shown_rules = %s WHERE repo_id = %s AND number = %s", (LARGEST, repo, middle)
     )
-    assert writer.execute(decide._KEPT_VIEW, kept).fetchone() == ("develop", LARGEST.obj, now)
+    stored = writer.execute(decide._KEPT_VIEW, kept).fetchone()
+    assert stored is not None
+    assert (stored[:3], len(stored)) == (("develop", LARGEST.obj, now), decide._KEPT_COLUMNS)
     _each_call("kept view", lambda: writer.execute(decide._KEPT_VIEW, kept).fetchone())
     for fresh in (True, False):
         read = {**kept, "head": found[2], "built": now, "fresh": fresh, "changed": found[9]}
