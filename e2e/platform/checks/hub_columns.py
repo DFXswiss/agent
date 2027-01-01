@@ -431,6 +431,9 @@ operator_newest: metrics | device_id:uuid label:operator read:flag at:time start
   fable:numbers
 subscription_overview: metrics | user_id:uuid org_ids:uuids releases:json tenths:numbers paused:codes
   lowest_free_percent:number low_runs_again_at:time zone:code day:time tokens:json tokens_prepared:flag computed_at:time
+alert_state: metrics | rule:code labels:json state:code rank:number listed:flag since:time value:number reason:code
+  evaluated_at:time stale_at:time
+alert_input: metrics | metric:code at:time labels:json value:number
 subscription_course: metrics | credential_id:uuid step:number owner_id:uuid since:time at:times general:numbers
   fable:numbers
 operator_course: metrics | device_id:uuid label:operator step:number since:time at:times read:flags general:numbers
@@ -658,6 +661,8 @@ ci_placement: cichecks | id:uuid source_id:uuid ticket:code session_id:uuid wg_i
   memory_mib:number order_sealed:code@ciphertext target_id:uuid refused:uuids state:code reason:code cancel:code
   result_sealed:code@ciphertext created_at:time placed_at:time started_at:time ended_at:time check_id:uuid
   priority:number result:json waits:json
+ci_creation: cichecks | id:uuid org_id:uuid device_id:uuid repo:code head_sha:code name:code sent_at:time
+  attempts:number attempted_at:time sent:code granted:number reason:code unproven:codes
 ci_report: cichecks | id:uuid head_id:uuid org_id:uuid name:code n:number check_run_id:number phase:code said:clear
   asked_at:time ended_at:time failure:code
 ci_start: corepulls | id:uuid org_id:uuid wg_id:uuid repo:code number:number head_sha:code checks:clear actor_id:uuid

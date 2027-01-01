@@ -645,6 +645,9 @@ RULES: tuple[TableRule, ...] = (
     # never deleted; it holds the hash of a single-use code that expired minutes after the link was made and the
     # guest's public key, no secret
     TableRule("guest_link", DEVICE_ROWS),
+    # the check run creations of a device's CI controller without an answer (ADR-4550, migration
+    # 20261231083000_ci_creation): never deleted; what was authorized once is authorized no second time after a move
+    TableRule("ci_creation", DEVICE_ROWS),
     TableRule("metric_sample", DEVICE_ROWS),
     # the newest sample of each entity (migration 20261219175412_metric_latest), kept like the samples
     TableRule("metric_latest", DEVICE_ROWS),
@@ -1330,6 +1333,14 @@ EXCLUDED: Mapping[str, str] = {
         "the figures of a person's subscriptions a small view shows (ADR-4570, migration"
         " 20261230190000_subscription_overview), derived from the subscriptions, their readings and their use: a"
         " restored hub holds none and its job subscriptions.overview computes them"
+    ),
+    "alert_state": (
+        "the states of the platform's alert rules (ADR-4754), derived from the hub's own figures and the devices'"
+        " samples: a restored hub holds none and its job alerts.evaluate computes them within a minute"
+    ),
+    "alert_input": (
+        "the measured values the windows of the alert rules read (ADR-4754): a restored hub measures again, and a rule"
+        " without its past values has no data until then"
     ),
     "list_total": (
         "the totals of the device lists and of a workgroup's outdated VMs (KONZEPT E-101, migration"

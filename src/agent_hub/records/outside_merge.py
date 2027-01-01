@@ -94,7 +94,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub import github_access, personwaits
 from agent_hub.attention.pulls import only_a_person
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AuditRow, append_audit, wait_audit_lock
 from agent_hub.automerge import admins, holds, hubfacts, owners
 from agent_hub.automerge.conditions import CHECKS, Conditions, Facts
 from agent_hub.automerge.rules.read import is_holding
@@ -577,6 +577,8 @@ async def build_due(context: Any, app: Any, scope: Any, budget: outside_read.Bud
             budget.spend(now)
             built, failure = await _build(read, row, now)
         with outside_hold.announced(context.pool) as connection:
+            if built is not None:  # its judgement may audit a hold: the audit lock comes before the row (`_one`)
+                wait_audit_lock(connection)
             previous = connection.execute(PREVIOUS, (row[0],)).fetchone()
             connection.execute(KEEP, keep_params(row, built, failure, context.clock()))
             if built is not None:
@@ -711,9 +713,12 @@ def _ask(connection: Any, row: Any, now: datetime, scope: Any) -> str:
 
 
 def _one(pool: Any, pending: Any, now: datetime, scope: Any) -> str:
-    """Step 3 of the module docstring for one row; the name it is counted by."""
+    """Step 3 of the module docstring for one row; the name it is counted by. The audit lock comes before the row, as in
+    a registration and in `outside_write.settle`: the other order could end in a deadlock that loses a hold or a
+    refusal."""
     try:
         with outside_hold.announced(pool) as connection:
+            wait_audit_lock(connection)
             row = connection.execute(HELD, (pending[0],)).fetchone()
             return "locked" if row is None else _ask(connection, row, now, scope)
     except Exception:  # one row's failure is logged and never stops the others

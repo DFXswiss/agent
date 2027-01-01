@@ -548,6 +548,15 @@ agent-platform task create --wg <wg_id> --text - --model <model_id>  < prompt.tx
 agent-platform task model --task <task_id> --model <model_id>   # change it (the task's owner only); default clears it
 ```
 
+A model that only DFX access runs - the DeepSeek models over OpenRouter, for example
+`deepseek/deepseek-v4.1-flash-1214` - pins a new task to DFX access by itself, also when you have an own subscription:
+naming it is your choice of paid DFX access for that task, and the fallback settings do not bar it (ADR-1027,
+amendment of 2026-12-31).
+Such a task stays there: every session and subagent of it runs a model of DFX access, and a model of another access is
+refused with `combination_fixed`; create a new task for another model.
+A task without a combination (`task show`: no `combination`) is not pinned by a later `task model`: it walks its
+owner's settings, so give it such a model only while `models` names the model's `unpinned.selectable` as true.
+
 The main session and every subagent that names no model of its own run on the task's model - unless the task's owner
 set a model for their subagents (ADR-1032):
 
@@ -2880,6 +2889,7 @@ agent-platform platform settings                                 # switches, org
 agent-platform platform fleet                                    # every device and VM (platform admins), no names
 agent-platform platform fleet-series --range 24h [--device <id>] # the platform's load and work per step (platform admins)
 agent-platform platform fleet-series --range 7d --device <id>    # one device's CPU, memory, disk and load per step
+agent-platform platform alerts                                   # every alert rule with its state (platform admins)
 agent-platform platform source add --kind hub_env --name hub-env-a --origin https://hub-a.example  # register a hub environment; its report token is shown once (operators)
 agent-platform platform source list                              # every operations source with its newest results, never a token (admins)
 agent-platform platform source retire <source_id>                # end a source at once; its token is refused from then on (operators)
@@ -2950,6 +2960,9 @@ Each device's `load_use` is its one load figure: `pct` is 100 less the hub's fre
 With `--device` it gives one device's CPU, memory and disk use and its load figure, each with its free counterpart (`free_cpu_pct`, `free_memory_pct`, `free_disk_pct`, `free_pct`).
 A step the hub's background pass has not computed, also one before the oldest measurement where its back-fill stops, says `computed: false`.
 It also names the hub time the answer was built for (`built_at`) and whether it is `outdated` (built more than 5 s before the read, as after a pause in reading); while it is outdated, or the hub has not stored an answer yet (`unavailable` with `retry_after`), the command reads again after a second, at most five times, and then prints the last answer with its `outdated` (or the refusal).
+`platform alerts` gives every alert rule of the platform with the state the hub evaluated last (`firing`, `pending`, `no_data` or `ok`), the most urgent first.
+A rule with `no_data` names its `reason`, and a row with `stale: true` was not evaluated again in time: its state no longer counts, also an `ok`.
+The hub only shows these states and sends no message about them.
 
 Subscriptions (rule E-31): each subscription has its own login on a platform device, is measured and renewed
 there and never comes to a computer of your user.

@@ -65,6 +65,28 @@ CALLS: dict[str, Call] = {
     "GET /v1/device/github-mirror/{owner}/{name}/ci-reports": Call(
         "device", "mirrored_checks", query={"head_sha": "{head}"}, answer={"kept": True, "current": True}
     ),
+    "POST /v1/device/github-mirror/{owner}/{name}/ci-reports": Call(
+        "device",
+        "mirrored_checks",
+        body={
+            "head_sha": "{head}",
+            "age": 0,
+            "creations": [
+                {
+                    "id": "01a2c799-91c2-7f6d-a505-a03c691cf5f3",
+                    "name": "agent/unit",
+                    "age": 5,
+                    "attempts": 1,
+                    "known": 0,
+                    "given_up": False,
+                    "sent": "queued",
+                    "report": "queued",
+                }
+            ],
+            "refused": None,
+        },
+        answer={"kept": True, "creations": ...},
+    ),
     "GET /v1/device/github-mirror/{owner}/{name}/actions/runs": Call(
         "device",
         "mirrored_checks",
@@ -128,8 +150,9 @@ CALLS: dict[str, Call] = {
     "POST /v1/device/ci-placements/poll": Call(
         "device", "placement", body={"ids": ["{id}"]}, answer={"placements": ...}
     ),
+    # the report that does the most: a refused check of the hub's own queue, which the open pages of its task are told
     "POST /v1/device/ci-placements/report": Call(
-        "target", "placement", body={"id": "{id}", "state": "running"}, answer={"state": "running"}
+        "target", "queue_placed", body={"id": "{id}", "state": "refused"}, answer={"state": "requested"}
     ),
     "POST /v1/device/ci-placements/room": Call(
         "device", "placement", body={"session_id": "{session}", "cpus": 1}, answer={"room": True}

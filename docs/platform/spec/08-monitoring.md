@@ -937,6 +937,8 @@ never pushed there; `PROJECT.md`):
   - Target path in the infrastructure repo: `fleet-host-memory-absent` selector + own zero fallback
   - Content: for a new runner device
 
+Grafana evaluates these rules and delivers their alerts; the hub evaluates and shows them as well and sends nothing (§6.5).
+
 Alert rules (all `severity` + `component="agent-platform"`).
 Where each rule counts under §1.2:
 - Device alerts (the host and its runner's link to the hub): `agent-runner-textfile-absent`, `agent-runner-textfile-stale`, `agent-runner-capacity-low`, `agent-runner-sync-fatal`, `agent-runner-hub-disconnected`, `agent-runner-hub-unreachable`.
@@ -1529,6 +1531,64 @@ The page `/platform/operations/sources` shows for each registered hub environmen
 - Probe and host count for 3 minutes, the log access for 15 minutes, the live tests for 26 hours.
 - The probe sees an environment only through its public address: a dead tunnel and a dead hub are both "not reachable through its public address".
 - The page is down when the hub that serves it is down, so the outside monitor of `GET /v1/health` stays necessary.
+
+### 6.5 The alert rules as the hub evaluates them (platform admins)
+
+[ADR-4754](../adr/4754-the-hub-evaluates-and-shows-the-alert-rules.md): the job `alerts.evaluate` judges every rule of `alerting/agent-platform.yaml` and `alerting/ci-queue.yaml` (§5) once a minute and stores the states in `hub.alert_state`; `GET /v1/platform/alerts` and the page `/platform/alerts` (`06-web.md` §7.6a) show them.
+The delivery of the alerts stays with Grafana: the hub sends none.
+The catalogue is `agent_hub.alerts.rules.RULES`; `tests/platform/hub/alerts/test_catalogue.py` fails when a rule, a threshold or a `for` differs from the two files, so a change of a rule changes both in one pull request.
+
+**States.**
+
+- `pending`: the condition holds, but not yet for the rule's `for`.
+- `firing`: it has held that long.
+- `no_data`: the hub does not hold the input of the rule, or not a current one; the row names the reason.
+- `ok`: the input is current and the condition does not hold.
+- From `stale_at` on, 150 s after the evaluation, a row counts as unknown whatever its state.
+  A violation that was pending before such a gap starts anew, because nobody knows whether it lasted.
+
+**Inputs.**
+
+- The hub's own rules read the text of `agent_hub.prom` as the job `storage.textfile` measured it last, so both evaluations judge the same numbers and the longest durations are taken once; without `AGENT_HUB_TEXTFILE_DIR` the pass measures them itself.
+  Figures older than 120 s count as none.
+- What the mirror process (ADR-4716) counts of the failed reads, the closed gaps and the redeliveries, the pass reads from `agent_hub_mirror.prom` beside it.
+  While that process runs the jobs and its file is missing or older than 120 s, the four rules about these counters are `no_data` (`figures_old`), for the hub's own part alone would show them in order.
+- The values a rule compares over time are kept in `hub.alert_input` as long as the longest window that reads them.
+  A counter that is lower than before restarted with its process, so its new value counts as growth, as in `increase()`.
+- The hub samples once a minute, Grafana's source every 15 s: a condition shorter than a minute can be seen by one of them alone.
+
+**The rules the hub evaluates (33).**
+
+| Rules | Input in the hub |
+|---|---|
+| the 30 rules `agent-hub-*` | the metrics of `agent_hub.prom` the rule names |
+| `agent-runner-hub-disconnected` | the connection of each active platform device |
+| `agent-runner-vm-broken` | the VMs set aside in the newest samples of a device |
+| `agent-runner-vm-memory` | the memory alarms of a VM's newest sample |
+
+A sample counts for these rules while it is fresh; a device without one has no value.
+`agent-hub-database-growth` is `no_data` until the hub has kept the size of the database for a day.
+`agent-hub-mirror-process-gone` is `no_data` while no mirror process was seen and the hub has watched for less than a day.
+
+**The rules that are `no_data` (34).**
+
+| Reason | Rules |
+|---|---|
+| `device_only` | every other rule `agent-runner-*` (24) |
+| `device_similar` | `agent-runner-capacity-low`, `agent-runner-vm-probe-failed` |
+| `device_first_only` | `agent-runner-task-wipe-failed` |
+| `device_sync_stopped` | `agent-runner-sync-fatal` |
+| `ci_controller` | the six rules `ci-*` |
+
+- `device_only`: the value stands only in the textfile of the runner; the hub is not told of it.
+- `device_similar`: the hub holds a figure with another meaning.
+  The capacity of a heartbeat counts the free memory with the warm VMs of the pool, the rule does not; the state of a VM's sample is no answer of its probe.
+- `device_first_only`: the audit row `runner.task_wiped` names the first failure of a wipe only, and none says that it is over.
+- `device_sync_stopped`: a runner whose sync stopped sends the hub nothing, also not that it stopped.
+- `ci_controller`: only the textfile of the CI controller has the value.
+
+None of these is judged by a similar figure under its name, because the page would then say something else than the alert.
+An audit row `runner.alert` marks only the beginning of a condition and never its end, so no rule is judged by it.
 
 ## 7. Tests
 
