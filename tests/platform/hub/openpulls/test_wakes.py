@@ -244,6 +244,19 @@ def _commit(ops: Ops, scene: Scene, at: datetime) -> None:
     )
 
 
+def _opened_again(ops: Ops, scene: Scene, at: datetime) -> None:
+    """The change the reader records when it sees the closed pull request open again."""
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, cause)"
+        " VALUES (%s, %s, %s, %s, %s, 'reopened', 'read')",
+        str(uuid7()),
+        ops.desk.org,
+        scene.repo,
+        NUMBER,
+        at,
+    )
+
+
 def _typed(ops: Ops, scene: Scene, at: datetime) -> None:
     """A person typed into the session at `at`, and its turn ended at once."""
     ops.desk.execute(
@@ -573,6 +586,29 @@ def test_a_notice_no_device_takes_is_shown_to_a_person(ops: Ops) -> None:
     assert _sweep(ops, at + LATER) == {"notice": 1}
     assert _kinds(ops, scene) == [("notice", "draft"), ("unheard", "draft"), ("notice", "draft")]
     assert _steps(ops, scene.task) == ["notice", "unheard", "delivered", "notice"]
+
+
+def test_a_notice_of_a_closed_pull_request_says_nothing_of_the_device(ops: Ops) -> None:
+    """Red before: closed a minute after its notice and opened again hours later at the same head, the pull request
+    showed its device as silent at once, although the notice had been on offer for a minute only."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft")
+    ordered = scene.ended + LATER
+    assert _sweep(ops, ordered) == {"notice": 1}
+    state = "UPDATE hub.core_pull SET state = %s WHERE repo_id = %s"
+    ops.desk.execute(state, "closed", scene.repo)
+    assert _sweep(ops, ordered + timedelta(hours=1)) == {}
+    ops.desk.execute(state, "open", scene.repo)
+    again = ordered + timedelta(hours=5)
+    _opened_again(ops, scene, again)
+    _shown(ops, scene, "draft")
+    for minutes in (1, 59):
+        assert _sweep(ops, again + timedelta(minutes=minutes)) == {"told": 1}
+        assert _record(ops, scene) != UNHEARD
+    assert _sweep(ops, again + store.REPEAT_AFTER) == {"unheard": 1}
+    assert _record(ops, scene) == UNHEARD
+    assert ops.desk.rows("SELECT silent_since FROM hub.core_pull_order WHERE kind = 'unheard'") == [(again,)]
+    assert _sweep(ops, again + store.REPEAT_AFTER + timedelta(minutes=1)) == {"left": 1}  # once per silence
 
 
 def test_a_device_that_is_silent_after_a_turn_is_silent_since_that_turn(ops: Ops) -> None:
@@ -1083,15 +1119,7 @@ def test_a_pull_request_that_was_closed_meanwhile_waits_anew(ops: Ops) -> None:
     assert _sweep(ops, scene.ended + timedelta(hours=1)) == {}
     ops.desk.execute(state, "open", scene.repo)
     again = scene.ended + timedelta(hours=5)
-    ops.desk.execute(
-        "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, cause)"
-        " VALUES (%s, %s, %s, %s, %s, 'reopened', 'read')",
-        str(uuid7()),
-        ops.desk.org,
-        scene.repo,
-        NUMBER,
-        again,
-    )
+    _opened_again(ops, scene, again)
     _shown(ops, scene, "draft", "checks_running", actor="ci", kind="running")
     seen = again + timedelta(minutes=1)
     for minutes in (0, 59):

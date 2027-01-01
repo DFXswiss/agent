@@ -202,7 +202,8 @@ Nobody saw that these wakes changed nothing.
   A failed task keeps the reason of its failure and shows beside it that its wakes are used up (`attention_row.pulls_unfinished`), since otherwise nobody sees that no further session starts by itself.
   A failure that already waits for a person's decision, as used-up credit does, names that decision alone.
 - **A silent device**: a notice the session's device did not take within an hour woke nobody, so it does not count as a wake.
-  The silence begins with the latest of the first notice the device did not take since it last took one, the end of the session's own wait and the end of its last turn.
+  The silence begins with the latest of the first notice the device did not take since it last took one, the end of the session's own wait, the end of its last turn and the last time the pull request was opened again.
+  While a pull request is closed, its notice is not on offer, so that time says nothing about the device.
   That first notice may be one of an earlier head, so a head somebody else moves does not start the silence anew; the record shows only an order of the present head.
   The notice of the present head is on offer for ten minutes (`GUARD_AFTER`) before the silence is recorded, so a device that is back takes it first.
   The guard records it once per silence and head as the order `unheard` with that beginning (`silent_since`), audited `pr.unattended`, and the attention record is `blocked/pulls_unheard` since then: whether the agent still works is unknown.

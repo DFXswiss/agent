@@ -102,9 +102,10 @@ does not count, and it says nothing about the agent: the order `unheard` once pe
 keeps since when the device is silent, and the attention record says that it is unknown whether the agent works. The
 silence begins with the latest of the first notice (of any head) the device did not take since it last took one, the end
 of the session's own wait and the end of its last turn, so a turn of the session ends it, and a device that is silent
-again after it is recorded again. A notice of a new head is on offer for `GUARD_AFTER` first, since its device may take
-it at once. The notice stays listed while it holds, and once it was handed the next wake follows as before. A retired
-one counts for the silence only when it was on offer for `GUARD_AFTER`.
+again after it is recorded again. A notice of a closed pull request is not on offer, so the silence begins at the
+earliest when the pull request was opened again (`wakes.reopened`). A notice of a new head is on offer for `GUARD_AFTER`
+first, since its device may take it at once. The notice stays listed while it holds, and once it was handed the next
+wake follows as before. A retired one counts for the silence only when it was on offer for `GUARD_AFTER`.
 
 **Counted** (the same order: a real blocker is commented and counted, never kept silent). A pull request rule 1 leaves
 alone (a person-wait) gets the order `waits`, and
@@ -953,9 +954,9 @@ def _unheard(
 ) -> Step:
     """The step while the newest order of the session holds the next one back: `told`, or for an own pull request whose
     notice the device did not take within `REPEAT_AFTER` - of the first order it did not take, of the end of the
-    session's own wait and of the end of its last turn, the latest of them - the order `unheard`, once per silence and
-    head (module docstring, "A silent device"), and never before the present notice was on offer for `GUARD_AFTER`. A
-    session already silent keeps the beginning of that silence."""
+    session's own wait, of the end of its last turn and of the last time the pull request was opened again, the latest
+    of them - the order `unheard`, once per silence and head (module docstring, "A silent device"), and never before the
+    present notice was on offer for `GUARD_AFTER`. A session already silent keeps the beginning of that silence."""
     ordered_at, delivered = order
     if not pull.own or delivered or ordered_at > now - GUARD_AFTER:
         return Step("told")
@@ -965,7 +966,9 @@ def _unheard(
     if since > now - REPEAT_AFTER:
         return Step("told")
     since = max(since, wakes.turn_ended(connection, newest[0]) or since)
-    if since > now - REPEAT_AFTER:
+    # closed meanwhile, the pull request had its notice on offer only since it was opened again
+    offered = max(since, wakes.reopened(connection, pull.repo_id, pull.number) or since)
+    if offered > now - REPEAT_AFTER:
         return Step("told")
     recorded = _newest_order(connection, pull, (wakes.UNHEARD,), newest[0])
     if recorded is not None and recorded[0] > since:
@@ -974,7 +977,7 @@ def _unheard(
     holds = _holds(pull, now, found)
     if holds is not None:  # the notice is kept back meanwhile (`wakes.offer`), so nobody can take it
         return holds
-    began = wakes.silent_since(connection, task.id, newest[0]) or since
+    began = wakes.silent_since(connection, task.id, newest[0]) or offered
     _order(
         connection,
         pull,

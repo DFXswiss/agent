@@ -65,8 +65,9 @@ with the step nobody took. While that is the newest order of the pull request, t
 no `limit`: the guard records the order `unheard` once per silence, with the time the silence began (`silent_since`),
 and the attention record is `blocked/pulls_unheard` since that time: whether the agent still works is unknown. The
 silence begins with the latest of the first notice it did not take since it last took one (`untaken_since`, over every
-head: a head somebody else moves does not make the device less silent), the end of the session's own wait and the end of
-its last turn (`turn_ended`). It is recorded only once the notice of the present head was on offer for
+head: a head somebody else moves does not make the device less silent), the end of the session's own wait, the end of
+its last turn (`turn_ended`) and the last time the pull request was opened again (`reopened`): while it is closed, its
+notice is not on offer. It is recorded only once the notice of the present head was on offer for
 `store.GUARD_AFTER`, so a device that is back takes that one first. It ends once the session works again or the notice
 was handed; a device that is silent again after such a turn is recorded again. The record shows only an order of the
 present head.
@@ -470,6 +471,10 @@ _UNTAKEN = (
 )
 """By the index `core_pull_order_head` on repository and number. A retired order says something of the device only when
 it was on offer for `GUARD_AFTER` before (`store`, "Retired")."""
+_REOPENED = (
+    "SELECT h.at FROM hub.core_pull_change h WHERE h.repo_id = %s AND h.number = %s AND h.kind = 'reopened'"
+    " ORDER BY h.at DESC LIMIT 1"
+)
 _TURN_ENDED = (
     "SELECT e.received_at FROM hub.session_transition e WHERE e.session_id = %(session)s AND e.seq > (SELECT w.seq"
     " FROM hub.session_transition w WHERE w.session_id = %(session)s AND w.state = 'working' ORDER BY w.seq DESC"
@@ -485,6 +490,13 @@ def untaken_since(connection: Connection, repo_id: UUID, number: int, session_id
     named = {"repo": repo_id, "number": number, "session": session_id}
     row = connection.execute(_UNTAKEN, named).fetchone()
     return None if row is None else cast(datetime | None, row[0])
+
+
+def reopened(connection: Connection, repo_id: UUID, number: int) -> datetime | None:
+    """When the hub last saw the pull request opened again, None when it never was; by the index
+    `core_pull_change_cycle`."""
+    row = connection.execute(_REOPENED, (repo_id, number)).fetchone()
+    return None if row is None else cast(datetime, row[0])
 
 
 def turn_ended(connection: Connection, session_id: UUID) -> datetime | None:
