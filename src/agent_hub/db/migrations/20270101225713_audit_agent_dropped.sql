@@ -1,4 +1,4 @@
--- 20270101220501_audit_agent_dropped: The audit keeps no index of an agent's rows in the order of the chain
+-- 20270101225713_audit_agent_dropped: The audit keeps no index of an agent's rows in the order of the chain
 -- transaction: none
 -- requires: 20261226220601_audit_account_total
 --

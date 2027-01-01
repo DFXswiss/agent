@@ -1,4 +1,4 @@
--- 20270101220502_audit_scope_ranges: One index of the audit per task and one per session instead of two each
+-- 20270101225714_audit_scope_ranges: One index of the audit per task and one per session instead of two each
 -- transaction: none
 -- requires: 20261226174500_audit_scope_indexes
 -- requires: 20261228173254_audit_readable_ranges

@@ -175,7 +175,7 @@ def scoped(
     their number, largest first (ties by the values), at most `limit`.
 
     The index of the task or of the session carries every column of the count, so its rows are counted from the index
-    alone (`20270101220502_audit_scope_ranges`); only `task.rank`, whose spread rows no list shows (`query.HIDDEN`), is
+    alone (`20270101225714_audit_scope_ranges`); only `task.rank`, whose spread rows no list shows (`query.HIDDEN`), is
     read from the table."""
     where = "org_id = %(org)s AND wg_id = %(wg)s AND at >= %(since)s AND at < %(until)s"
     where += "" if task is None else " AND task_id = %(task)s"

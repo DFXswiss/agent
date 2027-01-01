@@ -1,4 +1,4 @@
--- 20270101220503_audit_target_merged: One index of the audit per target instead of two
+-- 20270101225715_audit_target_merged: One index of the audit per target instead of two
 -- transaction: none
 -- requires: 20261218203702_audit_target_action
 -- requires: 20261228204042_audit_target_ranges

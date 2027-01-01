@@ -82,8 +82,8 @@ MIGRATIONS = (
     "20261228123116_audit_org_reads",
     "20261228173254_audit_readable_ranges",
     "20261228204042_audit_target_ranges",
-    "20270101220502_audit_scope_ranges",
-    "20270101220503_audit_target_merged",
+    "20270101225714_audit_scope_ranges",
+    "20270101225715_audit_target_merged",
 )
 """The migrations that build the indexes of the list; a later one replaces what an earlier one built."""
 MERGE = "01930001-00ee-7000-8000-000000000000"
