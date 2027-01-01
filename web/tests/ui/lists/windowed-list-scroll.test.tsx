@@ -201,6 +201,46 @@ describe('a capped table that brings rows while its frame is scrolled', () => {
     expect(shown()).toEqual(span(0, 6).reverse());
   });
 
+  it('is small again in another order after it grew on a tall screen', () => {
+    const place = laidOut();
+    const list = render(view({ items: make(14), order: 'asc' }));
+    window.innerHeight = 1000;
+    end('older');
+    end('older');
+    expect(shown()).toEqual(span(0, 8));
+    window.innerHeight = 100;
+    list.rerender(view({ items: make(14).reverse(), order: 'desc' }));
+    place.scrolled = 300;
+    end('older');
+    place.scrolled = 500;
+    end('older');
+    expect(shown()).toEqual(span(6, 12).reverse());
+  });
+
+  it('takes another order before it has a row', () => {
+    const list = render(view({ items: [], order: 'asc', hasMore: true, onLoadMore: vi.fn(), loading: true }));
+    list.rerender(view({ items: [], order: 'desc', hasMore: true, onLoadMore: vi.fn(), loading: true }));
+    list.rerender(view({ items: make(6), order: 'desc' }));
+    expect(shown()).toEqual(span(0, 4));
+  });
+
+  it('grows at the newer end of a tall screen also while the focus waits at the older one', () => {
+    const place = laidOut();
+    const paging = { hasMore: true, onLoadMore: vi.fn(), loading: false, failed: false };
+    render(view({ items: make(8), ...paging }));
+    place.scrolled = 300;
+    end('older');
+    place.scrolled = 500;
+    end('older');
+    expect(shown()).toEqual(span(2, 8));
+    act(() => screen.getByTestId('list.older').focus());
+    expect(paging.onLoadMore).toHaveBeenCalledTimes(1);
+    place.scrolled = 0;
+    window.innerHeight = 1000;
+    end('newer');
+    expect(shown()).toEqual(span(0, 8));
+  });
+
   it('reads on at the end of an order whose next pages stand above it, after the first ones with a pause', () => {
     vi.useFakeTimers();
     onTestFinished(() => void vi.useRealTimers());
