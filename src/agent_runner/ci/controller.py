@@ -543,9 +543,11 @@ confirmed (`StartIntent.since`), by the monotonic clock: longer than the hub kee
 still lists is never forgotten, nor is any while its list cannot be read."""
 CLOCK_DRIFT = 1.002
 """How much faster this device's monotonic clock may run than the hub's says time passes (`_given`), so an age is never
-taken for too short. A clock that is set right is slewed by at most 500 ppm, and the two may be slewed in opposite
-directions: 1.0005 / 0.9995 is a little more than 1.001. The rest, as much again, is margin for how far the clocks
-themselves are off. A start of the last minute counts as at most 0.12 seconds older by it."""
+taken for too short. A clock that is set right is slewed by at most 500 ppm - no fact of every time service but what
+the runbook of the hub requires of both sides (`docs/platform/runbooks/hub-operation.md`: `chronyd` needs
+`maxslewrate 500` for it) - and the two may be slewed in opposite directions: 1.0005 / 0.9995 is a little more than
+1.001. The rest, as much again, is margin for how far the clocks themselves are off. A start of the last minute counts
+as at most 0.12 seconds older by it."""
 (HEAD_NOT_SYNCED,) = WAITING
 """What a start of ADR-4463 waits for of the poll (`Controller._start_lacks`): it does not follow the head by itself.
 Reported to the hub, which shows it and keeps the start open."""
@@ -613,9 +615,12 @@ def runner_text(op: str, error: Exception) -> str:
 
 def github_text(kind: str | None) -> str:
     """Why a check waits for the head's archive from GitHub (`WAIT_GITHUB`): GitHub's quota (`rate_limited`), another
-    failure of the last fetch by its kind, or no fetch yet."""
+    failure of the last fetch by its kind, or no fetch yet. A spool that took no write is no failure of GitHub's and is
+    named as what it is (`AppGitHub.archive`)."""
     if kind == "rate_limited":
         return "waiting for GitHub (quota)"
+    if kind == "spool_unwritable":
+        return "waiting for the device's disk to take the code"
     return f"waiting for GitHub ({kind or 'archive'})"
 
 
@@ -1329,7 +1334,11 @@ class StartIntent:
     starts them no second time. `past`: an admin's start that passes over the head's missing Review 1 for the checks it
     orders (ADR-4463), and `version` the definition it was judged with, known once its end `taken` was asked: under
     another one it releases nothing (`Exemption`). `poll_only`: the hub refused such a start before ADR-4463, so it
-    causes no read of GitHub (`Controller._start_lacks`, KONZEPT E-93).
+    causes no read of GitHub (`Controller._start_lacks`, KONZEPT E-93). `core`: the hub said that such a start, which
+    names no workgroup, is an admin's of a core repository, whose workgroup it judged itself. The ledger of a controller
+    from before that word holds such starts without either (`unplaced`): nothing says for whom they may run, so the
+    hub's list places them anew (`Controller._place_start`), and a confirmed `taken` of one it no longer lists starts
+    nothing.
 
     **The rule of a `past` start: it is live only in the memory of the controller that read it, and there only until
     something speaks against it; everywhere else it is revoked.** A revoked one (`revoked`) releases and orders nothing
@@ -1354,6 +1363,12 @@ class StartIntent:
     version: str | None = None
     poll_only: bool = False
     since: float = 0.0
+    core: bool = False
+
+    @property
+    def unplaced(self) -> bool:
+        """A start of ADR-4463 that names no workgroup and that no hub called one of a core repository (`core`)."""
+        return self.poll_only and not self.past and self.wg is None and not self.core
 
     @property
     def revoked(self) -> bool:
@@ -1382,6 +1397,8 @@ class StartIntent:
             found["served"] = list(self.served)
         if self.poll_only:
             found["poll_only"] = True
+        if self.core:
+            found["core"] = True
         return found
 
 
@@ -1421,7 +1438,8 @@ def start_intent_of(value: object) -> tuple[str, StartIntent] | None:
     if past:
         return ident, StartIntent(*found, PULL_LEFT, member=True, wg=wg, past=True, poll_only=True)
     member, polled = value.get("member") is True, value.get("poll_only") is True
-    intent = StartIntent(*found, end=end, member=member, wg=wg, served=served, poll_only=polled)
+    core = polled and wg is None and value.get("core") is True
+    intent = StartIntent(*found, end=end, member=member, wg=wg, served=served, poll_only=polled, core=core)
     if intent.unsure and intent.end == UNKNOWN_CHECK:
         intent.end = None
     if not intent.names and intent.end == "taken":
@@ -3345,8 +3363,14 @@ class Controller:
             # every context the earlier start posted for an open check: per check, and the own status an older
             # controller posted of a heavy check also with `statuses` = `aggregate` (`Orphan.own`). A status `statuses`
             # no longer names, which the head only went on with (`Orphan.carried`), and such an aggregate end only
-            # where they are nobody else's on the commit (`_beside`), also at every repeat (`Leftover.alone`)
-            carried: set[str] = set() if repository.per_check else set(orphan.carried)
+            # where they are nobody else's on the commit (`_beside`), also at every repeat (`Leftover.alone`). An entry
+            # written while `statuses` still named the check has no `carried` yet: where `statuses` changed with this
+            # very restart its own statuses are such ones too, unless the ledger cannot tell who reported (number 0),
+            # which keeps the last word of an older controller's heavy check
+            carried: set[str] = set()
+            if not repository.per_check:
+                told = 0 not in self.parties.get((repository.key, orphan.sha), {})
+                carried = set(orphan.carried) | (set(orphan.own) if told else set())
             beside = {name for name in carried if self._beside(repository, orphan.number, orphan.sha, name)}
             contexts = [
                 f"agent/{name}"
@@ -3377,7 +3401,9 @@ class Controller:
     async def _end_heavy(self, head: Head) -> None:
         """End what a controller from before ADR-4552 left of the heavy checks of a head now accepted under the same
         definition, before the head takes its own checks back (`_adopt`): a started one is cancelled in the runner, so
-        it keeps no VM, and one that was queued, ran or waited for its retry decision gets the last word `NO_HEAVY`."""
+        it keeps no VM, and one that was queued, ran or waited for its retry decision gets the last word `NO_HEAVY`.
+        A decision that waited under another definition is no heavy check's: it ends `NEW_DEFINITION` first, so a light
+        check the definition dropped is not told that heavy checks never run."""
         names = frozenset(check.name for check in head.checks)
         for index, orphan in enumerate(self.orphans):
             same = (orphan.repo.lower(), orphan.number, orphan.sha) == (head.repository.key, head.number, head.sha)
@@ -3387,6 +3413,7 @@ class Controller:
                 self.orphans[index] = replace(orphan, checks=kept)
                 await self._end_orphan(head.repository, replace(orphan, checks=left), "stopped", NO_HEAVY)
         self.orphans = [orphan for orphan in self.orphans if orphan.checks]
+        self._end_waiting(head.repository, head.number, head.sha, NEW_DEFINITION, keep=head.version)
         self._end_waiting(head.repository, head.number, head.sha, NO_HEAVY, keep=head.version, names=names)
 
     async def _cancel(self, check_id: str, reason: str) -> None:
@@ -3900,7 +3927,9 @@ class Controller:
             return
         known = self.start_intents.get(ident)
         if known is not None:
-            if automatic and known.end is None:
+            if known.unplaced:
+                self._place_start(ident, known, start)
+            elif automatic and known.end is None:
                 known.names = (ALL_LIGHT,)
             elif listed and known.unsure:
                 known.member = True
@@ -3914,7 +3943,7 @@ class Controller:
             # the hub judged the workgroup of an admin's start in a core repository itself, as of every member's there
             judged = polled and not rerun and start.get("by_admin") is True and start.get("outside") is False
             scoped = {**record, "id": ident, "names": names, "wg": None if judged else start.get("wg_id")}
-            again = start_intent_of({**scoped, "member": True, "past": past, "poll_only": polled})
+            again = start_intent_of({**scoped, "member": True, "past": past, "poll_only": polled, "core": judged})
             intent = None if again is None or (again[1].wg is None and not judged) else again[1]
             if intent is not None and past:
                 intent.end, intent.since = None, self.clock()
@@ -3926,6 +3955,22 @@ class Controller:
             intent = StartIntent(*found, member=bool(found[3]) and listed) if found is not None and fits else None
         if intent is not None:
             self._keep(ident, intent)
+
+    def _place_start(self, ident: str, known: StartIntent, start: Mapping[str, Any]) -> None:
+        """The hub lists a start of ADR-4463 that the ledger of an older controller kept without a workgroup
+        (`StartIntent.unplaced`): that controller took the hub's word that an admin gave it for the hub's judgement of
+        the workgroup, which holds in a core repository alone. The list says which it is. Of a core repository it stays
+        as it is; else it takes the workgroup the hub names and is judged for it (`_start_judged`), also where `taken`
+        was asked already: the hub lists it, so it recorded no end. Without a workgroup it is left out, as a new one."""
+        wg = start.get("wg_id")
+        if start.get("rerun") is not True and start.get("by_admin") is True and start.get("outside") is False:
+            known.core = True
+        elif isinstance(wg, str) and START_ID.fullmatch(wg) is not None:
+            known.wg = wg
+            if known.end == "taken":
+                known.end, known.served = None, ()
+        else:
+            del self.start_intents[ident]
 
     def _start_judged(self, intent: StartIntent) -> str | None:
         """The end of an intent by the definition its head is followed with (`_start_end`), None while it waits. A
@@ -4027,10 +4072,13 @@ class Controller:
         if reason is not None:
             self.log(f"ci.start_ended number={intent.number} reason={reason}")
             return
-        if current != intent.sha:
+        if current != intent.sha or intent.unplaced:
             # pushed over or closed since the end was asked (a lost answer, then a push): the hub reads it
-            # `not_the_head` or `not_open`, and a pending command of the newer head - a comment's - stays as it is
+            # `not_the_head` or `not_open`, and a pending command of the newer head - a comment's - stays as it is.
+            # Or an older controller asked `taken` without the workgroup, and the hub no longer lists the start: nothing
+            # says for whom it may run, so it starts nothing; a new start runs the check
             dropped = "not_open" if current is None else "not_the_head"
+            dropped = dropped if current != intent.sha else "workgroup_unknown"
             self.log(f"ci.start_dropped number={intent.number} reason={dropped}")
             return
         if intent.past and intent.wg is not None and intent.version is not None:
@@ -4785,8 +4833,16 @@ class Controller:
         ordered it. False when that failed (asked again on the next poll). It is the transfer of the code the check runs
         on, no fact GitHub is asked for (ADR-2032 section 5), so a start of ADR-4463 causes it as every other one does
         on a followed head; it is deleted once every check of the head has ended (`_advance`), and none is fetched ahead
-        or kept for a start that may come."""
-        if head.archive is not None or not (wanted or any(run.state == "queued" for run in head.runs)):
+        or kept for a start that may come. A check that starts nowhere because it was ordered for another workgroup
+        than the one that bears the run now (`_borne_by_another`) needs no code either: while no other check waits,
+        GitHub is not asked for the archive (KONZEPT E-93), and the start that releases the check fetches it."""
+
+        def held(check: Check, ordered: bool) -> bool:
+            return ordered and self._bearer_changed(head, check)
+
+        fresh = [check for check in wanted if not held(check, self._starts_by_order(head, check))]
+        queued = [run for run in head.runs if run.state == "queued" and not held(run.check, run.ordered)]
+        if head.archive is not None or not (fresh or queued):
             return True
         target = self.config.spool / f"{secrets.token_hex(12)}.tar.gz"
         try:

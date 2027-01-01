@@ -40,6 +40,9 @@ Deployment behind the production name is part of the cutover plan ([CUTOVER.md](
   token every request `401`.
 - **Keep the hub's clock right by slewing, and do not pause its host.**
   The hub says how old an admin's start past the review rule is, and the CI controller tells by it whether the pull request closed after the start (ADR-4463).
+  Hub and every device with a CI controller slew their clock by at most 500 ppm: that bound is a requirement of this runbook, and the controller's allowance of 0.2 % is built on it (`CLOCK_DRIFT`).
+  `ntpd` and `systemd-timesyncd` keep the bound by themselves, as the kernel's own slewing does.
+  `chronyd` does not: its default is about 83333 ppm, so set `maxslewrate 500` in `chrony.conf` on both sides.
   A wall clock set back alone makes no start younger, nor does a suspended Linux host.
   Two cases are not covered: a hypervisor that stops every clock of the guest while the wall clock afterwards is behind by less than the start's true age, and clocks of hub and device that run apart by more than 0.2 %.
   On a system without `CLOCK_BOOTTIME` a suspended host counts like the first one.
