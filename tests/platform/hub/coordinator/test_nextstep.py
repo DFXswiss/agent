@@ -528,6 +528,25 @@ def test_a_job_that_waits_for_the_end_of_a_turn_says_so() -> None:
         assert shown(derive(Pull(HEAD), kept, None, NOW, main=main))[:2] == ("idle", "conflict")
 
 
+def test_the_time_of_a_job_that_waited_for_a_turn_begins_with_the_end_of_that_turn() -> None:
+    """ADR-4700 point 6, as `machine.retold` counts it. Red before: after a turn longer than `DELIVERY_BOUND` a job just
+    offered was shown as `idle` and overdue."""
+    at, offered = ago(hours=1), ago(minutes=1)
+    kept = state("conflict", at, order=order("conflict", at, offered=format_time(offered)))
+    found = derive(Pull(HEAD), kept, None, NOW, main=session())
+    assert shown(found) == ("ordered", "conflict", "hub", *times(offered, offered + DELIVERY_BOUND))
+    assert found.json(NOW)["overdue"] is False
+    late = found.json(offered + DELIVERY_BOUND + timedelta(minutes=1))
+    assert (late["kind"], late["overdue"]) == ("idle", True)
+    # what keeps the hub from replacing the session holds the job since it was offered as well
+    held = {**kept, "order": {**kept["order"], "held": "session_busy"}}
+    waits = derive(Pull(HEAD), held, None, NOW, main=session())
+    assert shown(waits) == ("waiting", "session_busy", "hub", *times(offered, None))
+    # once a session has the job, it is shown since its order as before
+    given = {**kept, "order": {**kept["order"], "delivered_at": format_time(NOW)}}
+    assert derive(Pull(HEAD), given, None, NOW, given=session()).since == at
+
+
 @pytest.mark.parametrize("held", machine.TAKE_HOLDS)
 def test_a_job_its_session_does_not_take_says_what_keeps_the_hub_from_replacing_it(held: str) -> None:
     """ADR-4700: also while that session is in a turn, which hangs; other work on the pull request still shows."""

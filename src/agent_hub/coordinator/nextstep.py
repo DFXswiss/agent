@@ -522,8 +522,9 @@ def _bound(kept: Kept, *, worked: bool = True) -> datetime | None:
 def _ordered(kept: Kept, session: Session | None, main: Session | None, now: datetime) -> Next | None:
     """The job of the kept state while it is on its way (module docstring, 4); None without one, or once its session
     began its turn, ended or had `DELIVERY_BOUND` to begin it (`store._running`). A job that waits for the end of the
-    turn of the main session `main` (`machine.Order.parked`, ADR-3486) is a wait for that session, and one the session
-    does not take while the hub cannot replace it yet a wait for what holds it (`Kept.untaken`). A kept job beside a
+    turn of the main session `main` (`machine.Order.parked`, ADR-3486) is a wait for that session, and the time of its
+    delivery begins with that end (`machine.Order.offered`, ADR-4700 point 6), as in `machine.retold`. One the session
+    does not take while the hub cannot replace it yet is a wait for what holds it (`Kept.untaken`). A kept job beside a
     first review job that is held (`Kept.held`) is done. A job stale facts hide (`machine.State.hidden_since`) is not on
     its way: the machine waits for the reader and names that reason (`_wait`)."""
     order = kept.order
@@ -531,6 +532,7 @@ def _ordered(kept: Kept, session: Session | None, main: Session | None, now: dat
         return None
     kind, at, delivered = str(order.get("kind")), _at(order.get("at")), kept.delivered
     if delivered is None:
+        at = _at(order.get("offered")) or at
         turn = main if order.get("parked") is True and main is not None and main.runs else None
         reason = kept.untaken if turn is None else machine.PARKED
         if reason is None:
