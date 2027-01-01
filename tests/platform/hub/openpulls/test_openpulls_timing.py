@@ -262,7 +262,6 @@ def test_the_lookups_of_used_up_wakes_stay_below_the_maximum(
     record does not say so (`attention.jobs._RECHECK`): both beside `ENDED_ORDERS` such orders of other tasks, for tasks
     that have one each, half of them failed."""
     repo = _orders(ops, owner)
-    owner.execute(USED_UP, (repo,))
     tasks = [
         UUID(str(task))
         for (task,) in ops.desk.rows(
@@ -271,6 +270,10 @@ def test_the_lookups_of_used_up_wakes_stay_below_the_maximum(
     ]
     failed = tasks[: ORDERS // 2]
     owner.execute("UPDATE hub.task SET state = 'failed' WHERE id = ANY(%s)", (failed,))
+    # the scene writes its tasks without a record: the hub's own job derives each before the wakes are used up, so the
+    # record of a failed task does not say so, which is what `_RECHECK` looks for
+    attention_jobs.backfill(ops.hub.app.state.hub)
+    owner.execute(USED_UP, (repo,))
     quiet(migrated_db, *(f"hub.{table}" for table in (*ORDERS_SEEDED, "task", "task_attention", "session")))
     pool, now = ops.hub.pool, _now(ops) + LATER
 
