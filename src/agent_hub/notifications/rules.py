@@ -192,7 +192,7 @@ class Notification:
             "org_id": None if self.org_id is None else str(self.org_id),
             "wg_id": None if self.wg_id is None else str(self.wg_id),
             "task_id": None if self.task_id is None else str(self.task_id),
-            "ref": self.ref,
+            "ref": view.reference(self.kind, self.ref),
             "detail": view.detail(self.kind, self.ref),
             "target": view.target(self.kind, self.org_id, self.wg_id, self.task_id, self.ref),
             "created_at": format_time(self.created_at),

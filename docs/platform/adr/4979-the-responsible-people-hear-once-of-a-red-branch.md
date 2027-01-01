@@ -31,6 +31,7 @@ A notice per commit would be no help either, because a red branch gets many comm
 4. **A phase that is over before its first notice was sent sends both**, the red one first.
    The rows of both are written by then, and a person who finds only the green one in the list would not know what it ends.
    A notice of a branch goes out only once every earlier one of that branch is sent or has failed, so the last one a person gets says how the branch stands.
+   Earlier is the one written earlier (`place`), not the one whose phase has the smaller ID: two IDs of one millisecond have no order.
 5. **A cancelled run alone is told to nobody.**
    Such a phase is `held`; when another cause joins, it is told then, once.
    If none does, its end is told to nobody either.
@@ -48,11 +49,14 @@ A notice per commit would be no help either, because a red branch gets many comm
 9. **Sending** comes after the commit, by the pass of `pulls.red_branches` that judged the branch.
    It publishes the rows as the frame `notification`, as every other kind does; neither kind is pushed to an installed app.
    The sweep every minute sends what is left and logs a notice nobody had tried as a defect.
-   A job takes a notice with `SKIP LOCKED` and leaves it alone for 30 s after a try.
+   A notice another pass wrote is left to that pass for ten seconds; one that only waited for an earlier notice of its branch is no defect and is not logged.
+   A job takes one notice at a time with `SKIP LOCKED`, commits its try, and leaves a failed one alone for 30 s.
+   It then keeps the row locked from the look whether the try is still its own until the end is written.
+   So a hub that was held up neither sends a notice another one took over nor overwrites its end, and a failure at one branch costs no other branch a try.
    After five tries the notice is `failed`, with a second audit row and an error in the log; the row stays in each person's list.
 10. **Audit:** `branch.notice` with the side, the reason (`turned_red`, `cause_joined`, `checks_green`, `undelivered`), the kinds of cause and the number of people, also when that is zero.
 11. **Names from GitHub are plain data of a bounded form**: an owner and a name as GitHub allows them, and a branch of at most 255 printable ASCII characters.
-    With any other name the notice has the plain sentence without it, and opens the organization's home.
+    With any other name the notice has the plain sentence without it, its `ref` is answered as null, and it opens the organization's home.
 
 ## Consequences
 
@@ -61,9 +65,11 @@ A notice per commit would be no help either, because a red branch gets many comm
   The same holds for the pull requests of a cause that joins later.
 - Without work management a person cannot change the preference; a choice stored before still holds.
 - A try counts as sent once the frames are published; a browser that is closed reads the row from the list.
+- The list holds a notice once; a browser may get its frame twice when the hub stops between publishing it and writing that down, because a lost notice would be worse than a repeated one.
+- A notice whose hub stopped before sending it comes with the first sweep ten seconds after it was written, so within about 70 s.
 - A notice that cannot be sent holds back the later ones of its branch until it has failed, about four minutes at the most.
-- Load, calculated from the code: one statement more per sweep, so one per minute, and one more after each round that sent something.
-  A red phase costs about six statements and one insert per person when it opens, and about four and one count per person to send; its end costs the same.
+- Load, calculated from the code: one statement more per sweep, so one per minute, and one more after each notice that was tried.
+  A red phase costs about six statements and one insert per person when it opens, and about five and one count per person to send; its end costs the same.
   No model takes part.
 
 ## Alternatives
