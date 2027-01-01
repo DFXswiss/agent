@@ -51,6 +51,7 @@ Nobody acted on it: on 2026-12-31 `develop` of DFXswiss/agent stayed red for hou
    A missing or failed row, or an expired one without such a run, gets a repair task that is told to measure that row outside the CI.
 9. **`staging` and `main`.**
    Their repair is ordered on `develop`, and the order forbids a push or a merge into them and a release.
+   Only in a repository without a listed `develop` the order names the red branch itself.
    A cause with the same kind and a common check or row as an open repair of the repository shares that repair.
    When the repair on `develop` is over and the other branch is still red at the same commit, the cause shows `waits_for_release` and gets no order.
    The same holds when an attempt ended without a result while `develop` is green: then nothing is left to repair there.

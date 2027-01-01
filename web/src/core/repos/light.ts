@@ -20,7 +20,46 @@ export const REASONS = [
 ] as const;
 export type CauseReason = (typeof REASONS)[number];
 
+/** Where the repair of a cause stands (ADR-4983). */
+export const REPAIRS = ['waiting', 'rerun', 'measuring', 'ordered', 'paused', 'shared', 'person'] as const;
+export type RepairState = (typeof REPAIRS)[number];
+/** Why nobody repairs it now; the other states need no reason beside their word. */
+export const REPAIR_REASONS = [
+  'cancelled',
+  'waits_for_release',
+  'rerun_held',
+  'no_owner',
+  'no_right',
+  'not_startable',
+  'not_picked_up',
+  'task_closed',
+  'session_ended',
+  'pull_closed',
+  'still_red',
+  'no_pull',
+  'gave_up',
+] as const;
+export type RepairReason = (typeof REPAIR_REASONS)[number];
+
+export interface Repair {
+  readonly state: RepairState;
+  /** The hub's word for the reason; `REPAIR_REASONS` has a text for the known ones. */
+  readonly reason: string;
+  readonly since: string;
+  /** The attempt it is at, 0 before the first order, of `attempts`. */
+  readonly attempt: number;
+  readonly attempts: number;
+  readonly task: { readonly id: string; readonly number: number | null } | null;
+  /** Whether a measuring run renews the rows. */
+  readonly measured: boolean;
+  readonly pull: number | null;
+  /** The branch whose repair it shares. */
+  readonly shares: string | null;
+}
+
 export interface Cause {
+  /** Null until the hub decided on a repair, and from a hub before ADR-4983. */
+  readonly repair: Repair | null;
   readonly kind: CauseKind;
   /** Null for a reason a newer hub names. */
   readonly reason: CauseReason | null;
@@ -84,8 +123,41 @@ export function evidenceOf(lights: readonly Light[]): readonly Evidence[] {
 const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0;
 const sha = (value: unknown): value is string | null => value === null || typeof value === 'string';
 
-function cause(value: unknown): Cause | null {
+/** The repair of a cause; null without one and for a state of a newer hub, undefined for an answer out of its form. */
+function repairOf(value: unknown): Repair | null | undefined {
+  if (value === null || value === undefined) return null;
   if (
+    !isRecord(value) ||
+    typeof value.reason !== 'string' ||
+    typeof value.since !== 'string' ||
+    !isCount(value.attempt) ||
+    !isCount(value.attempts)
+  ) {
+    return undefined;
+  }
+  const state = REPAIRS.find((known) => known === value.state);
+  if (state === undefined) return null;
+  const { task } = value;
+  return {
+    state,
+    reason: value.reason,
+    since: value.since,
+    attempt: value.attempt,
+    attempts: value.attempts,
+    task:
+      isRecord(task) && typeof task.id === 'string'
+        ? { id: task.id, number: isCount(task.number) ? task.number : null }
+        : null,
+    measured: typeof value.run_id === 'string',
+    pull: isCount(value.pull) ? value.pull : null,
+    shares: typeof value.shares === 'string' ? value.shares : null,
+  };
+}
+
+function cause(value: unknown): Cause | null {
+  const repair = isRecord(value) ? repairOf(value.repair) : undefined;
+  if (
+    repair === undefined ||
     !isRecord(value) ||
     typeof value.since !== 'string' ||
     !Array.isArray(value.entries) ||
@@ -101,6 +173,7 @@ function cause(value: unknown): Cause | null {
     return null;
   }
   return {
+    repair,
     kind: CAUSES.find((kind) => kind === value.kind) ?? 'unclear',
     reason: REASONS.find((reason) => reason === value.reason) ?? null,
     since: value.since,

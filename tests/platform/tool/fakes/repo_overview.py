@@ -31,6 +31,9 @@
 - `PUT /v1/orgs/{org}/merge-owners` (admins, else `403`): one person on or off; a person `repos(hub).admins` does not
   name is `400 params_invalid` at `/person_id` when named on. As in the hub (`agent_hub.automerge.owners`), an
   unchanged save writes nothing.
+- `PUT /v1/orgs/{org}/repair-owner` (admins, else `403`): the caller, or nobody with `wg_id` null, owns the repair tasks
+  of a repository of `repos(hub).listed`, every other one `404` (ADR-4983); the answer is kept in
+  `repos(hub).repair_owners`.
 """
 
 from __future__ import annotations
@@ -82,6 +85,8 @@ class Repos:
     """The merge owners as `GET /v1/orgs/{org}/merge-owners` answers them."""
     admins: list[str] = field(default_factory=list)
     """The persons the fake takes as admins of the organization for a merge owner."""
+    repair_owners: list[Json] = field(default_factory=list)
+    """Each answer of `PUT /v1/orgs/{org}/repair-owner`, in order."""
 
 
 def repos(hub: HubFake) -> Repos:
@@ -150,6 +155,22 @@ def install(hub: HubFake) -> None:
     _install_merge_rules(hub, role)
     _install_merge_owners(hub, role)
     _install_release_branches(hub, role)
+    _install_repair_owner(hub, role)
+
+
+def _install_repair_owner(hub: HubFake, role: Callable[[Request, str], str | None]) -> None:
+    """The route of the owner of the repair tasks (module docstring)."""
+
+    def put(request: Request, body: Any, org: str) -> tuple[int, Any]:
+        if role(request, org) != "admin":
+            return 403, {"error": "forbidden"}
+        if body["repo"].lower() not in repos(hub).listed:
+            return 404, {"error": "not_found"}
+        owner = None if body["wg_id"] is None else request.user
+        repos(hub).repair_owners.append({"repo": body["repo"], "owner_id": owner, "wg_id": body["wg_id"]})
+        return 200, repos(hub).repair_owners[-1]
+
+    hub.add_route("PUT", r"/v1/orgs/(?P<org>[0-9a-f-]+)/repair-owner", put)
 
 
 def _install_release_branches(hub: HubFake, role: Callable[[Request, str], str | None]) -> None:

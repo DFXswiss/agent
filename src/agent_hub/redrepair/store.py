@@ -91,7 +91,7 @@ _COVERED: LiteralString = (
 _WRITE: LiteralString = (
     "INSERT INTO hub.core_branch_repair (id, org_id, repo_id, cause_id, state, reason, attempt, shares_id, run_id,"
     " head_sha, since, next_at, ended_at) VALUES (%(id)s, %(org)s, %(repo)s, %(cause)s, %(state)s, %(reason)s,"
-    " %(attempt)s, %(shares)s, %(run)s, %(head)s, %(now)s, %(next)s, %(ended)s) ON CONFLICT (cause_id) DO UPDATE SET"
+    " %(attempt)s, %(shares)s, %(run)s, %(head)s, %(since)s, %(next)s, %(ended)s) ON CONFLICT (cause_id) DO UPDATE SET"
     " state = EXCLUDED.state, reason = EXCLUDED.reason, attempt = EXCLUDED.attempt, shares_id = EXCLUDED.shares_id,"
     " run_id = EXCLUDED.run_id, head_sha = EXCLUDED.head_sha, since = EXCLUDED.since, next_at = EXCLUDED.next_at,"
     " ended_at = EXCLUDED.ended_at RETURNING id"
@@ -137,18 +137,16 @@ class _Turn:
         next_at: datetime | None = None,
         task: Any = None,
     ) -> tuple[UUID, bool]:
-        """Write the state with its audit row; the repair and whether that changed anything."""
+        """Write the state with its audit row; the repair and whether that changed anything. A new head of the branch
+        alone keeps `since` and writes no audit row."""
         held, number = self.held, self.attempt if attempt is None else attempt
-        head = self.case.head_sha
-        if held is not None and (held.state, held.reason, held.attempt, held.shares_id, held.run_id, held.head_sha) == (
-            state,
-            reason,
-            number,
-            shares,
-            run,
-            head,
-        ):
-            return held.id, False
+        head, since = self.case.head_sha, self.now
+        wanted = (state, reason, number, shares, run)
+        same = held is not None and (held.state, held.reason, held.attempt, held.shares_id, held.run_id) == wanted
+        if held is not None and same:
+            if held.head_sha == head:
+                return held.id, False
+            since = held.since
         values = {
             "id": _new_id(self.now),
             "org": self.case.org_id,
@@ -160,12 +158,13 @@ class _Turn:
             "shares": shares,
             "run": run,
             "head": head,
-            "now": self.now,
+            "since": since,
             "next": next_at,
             "ended": self.now if state == ENDED else None,
         }
         ident = cast(tuple[UUID], self.connection.execute(_WRITE, values).fetchone())[0]
-        self.audit(ident, state, reason, number, task=task)
+        if not same:
+            self.audit(ident, state, reason, number, task=task)
         return ident, True
 
     def audit(self, repair: UUID, step: str, reason: str, attempt: int, *, task: Any = None) -> None:
@@ -292,7 +291,7 @@ def _again(turn: _Turn) -> Step | None:
     asked = reruns.begin(turn.connection, turn.case, switches=switches(turn.hub.features), now=turn.now)
     if asked:
         return _state(turn, RERUN, "failed_run")
-    since = turn.now if turn.held is None else turn.held.since
+    since = turn.held.since if turn.held is not None and turn.held.reason == RERUN_HELD else turn.now
     if asked is None and since > turn.now - reruns.HELD_FOR:
         return _state(turn, WAITING, RERUN_HELD)
     return None

@@ -851,6 +851,15 @@ The platform never writes an allowed-signers list: the line of a retired approva
     Only an admin of the organization changes it, never a session (`403 mode_needs_instruction`) but the admin's hosted orchestrator (ADR-1528); the same list again changes nothing.
     A change counts with the next registration of a `github.rerun`.
     Audit `org.release_branches {before, after}` (the names joined by commas, `before` null without a setting), which waits for no audit lock like that of `PUT /v1/orgs/{org}/pull-overview`; read audit `read.org.release_branches`
+- Endpoint: `PUT /v1/orgs/{org}/repair-owner` **(ADR-4983)**
+  - Right: org:admin, and wg:write in `wg_id`
+  - Request → Response: `{repo, wg_id}` → `{repo, owner_id, wg_id}`: the caller owns the tasks the hub creates to repair a red branch of `repo` (`owner/name`), in the workgroup `wg_id` (`hub.core_branch_repair_owner`).
+    `wg_id` null takes the setting back; then the owner of the task behind the newest pull request in question owns such a task.
+    Nobody names another person, because the work runs on the accounts of the owner.
+    `404 not_found` for a repository the organization does not list and for a workgroup of another organization; the same values again change nothing.
+    Never a session (`403 mode_needs_instruction`) but the admin's hosted orchestrator (ADR-1528).
+    `GET /v1/orgs/{org}/pulls/summary` shows the setting as `repair_owner`.
+    Audit `org.repair_owner {step}` (`set` or `cleared`)
 - Endpoint: `GET /v1/workgroups/{wg}/merge-grants` / `POST …/merge-grants` / `POST …/merge-grants/{grant}/revoke` **(ADR-1660, only while the switch `merge_requests` is on)**
   - Right: wg:read / org:admin or a live merge manager / org:admin or a live merge manager
   - Request → Response: `?before=&limit=&state=&person=` (each optional) → `{grants:[merge_grant], cut, can_manage, next_before?, total?}` / `{person_id, repo, base, release?, until?}` → `merge_grant` / → `merge_grant`.
@@ -924,6 +933,8 @@ The platform never writes an allowed-signers list: the line of a retired approva
     While GitHub's answer does not decide on the repository yet (ADR-2842), the request stays `queued`; a claimed one of which nothing was sent then becomes `queued` again.
     That job runs by a timer and no event wakes it: that a queued request waits for the timer is a defect against [E-105](../KONZEPT.md#e-105).
     Audit `pr.workflow_run {event, action, reason}` with the acting agent
+    The hub itself asks for one re-run of the failed jobs of a light check of a red `develop`, `staging` or `main` by the same table and job ([ADR-4983](../adr/4983-the-hub-orders-the-repair-of-a-red-branch.md)).
+    The same list, slot and run checks hold for it, no route takes such a request, and its `actor_id` is null.
 - Endpoint: `GET /v1/orgs/{org}/workflow-run-requests/{request}` / `GET /v1/orgs/{org}/workflow-runs?repo=&branch=` **(contracts/changes/WORKFLOW-RUNS.md)**
   - Right: org:member / org:member
   - Request → Response: → the request, with `run` `{id, attempt, status, conclusion}` once the hub keeps the run GitHub named for it (without such an answer the only run it can be), else null (below for `outside` true) / → `{repo, workflows:[{workflow, kind, start, rerun}], runs:[{id, attempt, workflow, kind, branch, head_sha, status, conclusion, created_at}], current, cut, outside}`.
@@ -6131,6 +6142,9 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - `light` of a branch is the hub's stored verdict **(ADR-4679)**: null until there is one, else `{state, since, red}` with `state` `green` or `red`; it stays while the checks of a newer head run, which `ci` shows.
     `red` is null for a green branch, else `{since, checks, checks_total, causes:[{kind, reason, since, entries, entries_total, first_red_sha, last_good_sha, unjudged, pulls, pulls_total, pulls_unnamed}]}`; the request computes none of it (contracts/changes/ADR-4679.md).
     `checks`, `entries` and `pulls` hold their first 10; `evidence=all` answers every one the hub keeps, at most 200 each.
+  - `repair` of a cause is the hub's stored repair of it **(ADR-4983)**: null until the hub decided, else `{state, reason, since, attempt, attempts, task:{id, number}|null, run_id, pull, shares}`.
+    `state` is `waiting`, `rerun`, `measuring`, `ordered`, `paused`, `shared` or `person`, and `reason` says why (contracts/changes/ADR-4983.md); `shares` names the branch whose repair it shares.
+    `repair_owner` of a repository is `{owner_id, wg_id, set_at}`, null without the setting.
   - Every count leaves out the open pull requests the caller ignores; `ignored` names how many open ones it left out, per repository and in total **(ADR-1035 amendment 1)**.
   - The query picks the repositories of `repos` (contracts/changes/LISTS-REPOSITORIES.md); `totals`, `blocked` and `ignored` stay those of every listed one.
     `show` is `blocked` or `superseded` (with superseded pull requests), `repo` one repository (`owner/name` or an alias).

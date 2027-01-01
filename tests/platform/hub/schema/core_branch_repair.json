@@ -1,0 +1,32 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["repo_id", "uuid"],
+    ["cause_id", "uuid"],
+    ["state", "text"],
+    ["reason", "text"],
+    ["attempt", "integer"],
+    ["shares_id", "uuid"],
+    ["run_id", "uuid"],
+    ["head_sha", "text"],
+    ["since", "timestamp with time zone"],
+    ["next_at", "timestamp with time zone"],
+    ["ended_at", "timestamp with time zone"]
+  ],
+  "unique": [
+    "cause_id"
+  ],
+  "plaintext_allowed": [
+    "repo_id"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the one repair of a cause of a red branch (ADR-4983, migration 20270101035000_core_branch_repair)"
+    ],
+    "plaintext_allowed": [
+      "the row ID of the core repository, no name"
+    ]
+  }
+}

@@ -84,7 +84,7 @@ function Facts({
         <Branches row={row} unjudged />
         <ReadState row={row} />
       </p>
-      <Lights repo={repo} lights={row.lights} allTo={repoBranchesPath(org, repo)} />
+      <Lights org={org} repo={repo} lights={row.lights} allTo={repoBranchesPath(org, repo)} />
     </>
   );
 }

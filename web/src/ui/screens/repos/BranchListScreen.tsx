@@ -1,7 +1,8 @@
 // Everything behind the red branches of one core repository (ADR-4679; 06-web.md section 12.3c, C3 and C4):
 // `/o/:org/repos/:owner/:name/branches`, the list page of the card "State of the branches" (`light.tsx`), which shows ten
 // of each list and leads here with its branch, its cause and its kind as filters. One row is a red check, a row of the
-// lists of test runs and response times or a pull request in question. The page reads the summary of this one repository
+// lists of test runs and response times or a pull request in question; above them stands the repair of each cause
+// (`Repairs`, ADR-4983). The page reads the summary of this one repository
 // with `evidence=all` and again on every live frame `pulls` of the org (`useSummary`); search, filters and order are over
 // rows that are all here.
 import '../../../core/i18n/lazy/repos';
@@ -18,6 +19,7 @@ import type { RowProps } from '../../lists/WindowedList';
 import { useSummary } from './hooks';
 import { EVIDENCE_KEYS } from './light';
 import { repoPath, Status } from './parts';
+import { Repairs } from './repair';
 
 type Item = Evidence & { readonly repo: string };
 
@@ -80,6 +82,7 @@ function Every({ org, repo }: { readonly org: string; readonly repo: string }) {
   const lights = ready ? (status.summary.repos[0]?.lights ?? []) : [];
   const items = evidenceOf(lights).map((item) => ({ ...item, repo }));
   const capped = lights.some((light) => light.causes.some((cause) => cause.entriesTotal > cause.entries.length));
+  const red = lights.some((light) => light.causes.length > 0);
   const filters = useMemo(
     (): readonly FilterDef[] => [
       {
@@ -126,7 +129,14 @@ function Every({ org, repo }: { readonly org: string; readonly repo: string }) {
       matches={matches}
       incomplete={capped}
       ready={ready}
-      {...(capped && { intro: <Capped lights={lights} /> })}
+      {...(red && {
+        intro: (
+          <>
+            <Repairs org={org} repo={repo} lights={lights} />
+            <Capped lights={lights} />
+          </>
+        ),
+      })}
       empty={
         ready ? (
           <p className="text-sm text-gray-600" data-testid="repos.evidence.empty">

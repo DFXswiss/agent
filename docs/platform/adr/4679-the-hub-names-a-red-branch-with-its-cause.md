@@ -117,6 +117,7 @@ The orders for open pull requests start from pull requests alone, and the note a
 11. **What it does not do:** it orders nothing, tells nobody and holds no merge.
     It reads no setting of a workgroup and no working mode.
     `store.episodes` is the read a later change starts from.
+    Amended on 2027-01-01: [ADR-4983](4983-the-hub-orders-the-repair-of-a-red-branch.md) orders the repair of each cause, which this job only announces.
 
 ## Consequences
 

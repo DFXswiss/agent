@@ -28,7 +28,8 @@ CREATE TABLE hub.core_branch_repair (
                                                     'person', 'ended')),
   reason      text        NOT NULL CHECK (reason ~ '^[a-z][a-z_]{{0,63}}$'),
   attempt     integer     NOT NULL DEFAULT 0 CHECK (attempt BETWEEN 0 AND 3),
-  shares_id   uuid        REFERENCES hub.core_branch_repair (id),
+  -- a row of this table; no foreign key, because a restored backup writes the rows of a table in any order
+  shares_id   uuid,
   run_id      uuid        REFERENCES hub.measuring_run (id),
   head_sha    text        NOT NULL CHECK (head_sha ~ '^([0-9a-f]{{40}}|[0-9a-f]{{64}})$'),
   since       timestamptz NOT NULL,
