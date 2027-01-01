@@ -1,5 +1,5 @@
-"""The job `redrepair.sweep` (ADR-4983, point 2): decides on every open cause of a red branch and every open repair, each
-in a transaction of its own (`store.step`).
+"""The job `redrepair.sweep` (ADR-4983, point 2): decides on every open cause of a red branch and every open repair,
+each in a transaction of its own (`store.step`).
 
 The judge of the branches wakes it after each change of a cause (`agent_hub.redrepair.announce`). Every
 `SWEEP_SECONDS` it looks again, because an attempt fails and a pause ends by time alone. A cause that only this look

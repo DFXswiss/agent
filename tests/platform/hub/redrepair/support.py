@@ -195,7 +195,8 @@ class Red(World):
     def failed_run(self, head: str, name: str, file: str = LIGHT, conclusion: str = "timed_out") -> None:
         """The mirror holds the workflow run of the failed check `name` of `head`."""
         now = self.clock()
-        [(check,)] = self.rows("SELECT github_id FROM hub.core_check WHERE head_sha = %s AND name = %s", sha(head), name)
+        asked = "SELECT github_id FROM hub.core_check WHERE head_sha = %s AND name = %s"
+        [(check,)] = self.rows(asked, sha(head), name)
         self.ops.desk.execute(
             "INSERT INTO hub.gh_check_run (id, owner, repository_id, head_sha, name, suite_id, status, conclusion,"
             " fact_digest, as_of, written_at, source)"

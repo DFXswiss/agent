@@ -16,7 +16,8 @@ SHOWN: LiteralString = (
     " AND ct.repo_id = p.repo_id AND ct.role = ANY(%(roles)s) AND ct.at >= o.ordered_at"
     " ORDER BY ct.at DESC, ct.id DESC LIMIT 1)) FROM hub.core_branch_repair p"
     " LEFT JOIN hub.core_branch_repair s ON s.id = p.shares_id"
-    " LEFT JOIN hub.core_branch_red_cause sc ON sc.id = s.cause_id LEFT JOIN hub.core_branch_red se ON se.id = sc.red_id"
+    " LEFT JOIN hub.core_branch_red_cause sc ON sc.id = s.cause_id"
+    " LEFT JOIN hub.core_branch_red se ON se.id = sc.red_id"
     " LEFT JOIN hub.core_branch sb ON sb.id = se.branch_id"
     " LEFT JOIN hub.measuring_run m ON m.id = COALESCE(p.run_id, s.run_id)"
     " LEFT JOIN LATERAL (SELECT x.task_id, x.ordered_at FROM hub.core_branch_repair_order x"
@@ -26,7 +27,8 @@ SHOWN: LiteralString = (
 """The open repairs of an organization with the task, the pull request and the measuring run of the newest attempt; one
 that shares a repair shows those of the shared one."""
 OWNERS: LiteralString = (
-    "SELECT repo_id, owner_id, wg_id, set_at FROM hub.core_branch_repair_owner WHERE org_id = %s AND owner_id IS NOT NULL"
+    "SELECT repo_id, owner_id, wg_id, set_at FROM hub.core_branch_repair_owner"
+    " WHERE org_id = %s AND owner_id IS NOT NULL"
 )
 
 

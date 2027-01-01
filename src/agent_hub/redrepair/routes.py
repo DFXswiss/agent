@@ -1,5 +1,6 @@
-"""`PUT /v1/orgs/{org}/repair-owner` (`org:admin`, never a session: `403 mode_needs_instruction`): who owns the tasks the
-hub creates to repair a red branch of a repository (`settings`, ADR-4983). `GET /v1/orgs/{org}/pulls/summary` shows it."""
+"""`PUT /v1/orgs/{org}/repair-owner` (`org:admin`, never a session: `403 mode_needs_instruction`): who owns the tasks
+the hub creates to repair a red branch of a repository (`settings`, ADR-4983). `GET /v1/orgs/{org}/pulls/summary` shows
+it."""
 
 from __future__ import annotations
 

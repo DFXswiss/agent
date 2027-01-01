@@ -4,8 +4,8 @@
 of them in the caller's transaction, under the advisory lock of its repository, which it only tries: of two hubs at once
 one decides and the other leaves the cause to its next pass. The states of a repair:
 
-- `waiting`: no order, for the reason it names: `cancelled`, `waits_for_release`, `rerun_held`, or why the hub may create
-  no task (`no_owner`, `no_right`, `not_startable`); each is looked at again with every pass.
+- `waiting`: no order, for the reason it names: `cancelled`, `waits_for_release`, `rerun_held`, or why the hub may
+  create no task (`no_owner`, `no_right`, `not_startable`); each is looked at again with every pass.
 - `rerun`: the hub runs the failed light checks again (`reruns`).
 - `measuring`: a measuring run covers the expired rows (`run_id`).
 - `ordered`: a task has the order of the attempt (`orders`); `paused`: the attempt failed for the reason it names, and
