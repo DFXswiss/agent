@@ -2673,7 +2673,10 @@ From 04:45 on the night ends such a run and measures its rows with its own.
    Every command gets the kind of the VM as `$KIND` and the measured commit as `$HEAD`; a `setup` whose runs compare files with the history fetches that itself, since the download holds none.
    It also names how a line with a result begins (`line`) and what in it says that the result is bad (`fail`, or `milliseconds` above the maximum).
    That maximum is the one the endpoint's row names in the list (`max_ms`), else the one the line names (`maximum`), else the default of 500 ms (ADR-4525).
-   A row without such a line has no result, and nothing runs twice.
+   A row without such a line has no result, and no row runs twice.
+   It may also name a command `ready`, which the program runs once after a red test run, for at most 30 seconds (`READY_LIMIT_S`).
+   When that fails, the VM was at fault: the row has no result, and the VM is lost with the reason `setup_failed`, as after a failed `setup`; otherwise the red result stands.
+   A program that does not know a key of the file ignores it, and the hub never reads the file.
    Around every endpoint the program times a fixed piece of work of its own.
    When that took more than twice its fastest, something else was at work on the device, and the value is left out as not finished.
 3. **End**: it reports the end once (`POST /v1/device/measuring-jobs/{id}/end`).

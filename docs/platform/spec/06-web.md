@@ -1928,7 +1928,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
 
   "Model availability" reads what the list of the subscriptions (`/subscriptions/all`) reads, with the same rights (`GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/summary` with the course of the page's period, `useSubscriptionsRead`; the token use per hour, `useTokenUse`), and nothing is computed in the browser.
   Below its two charts a platform admin also sees the section "GitHub quota" (`GitHubQuotaChart.tsx`, the owner's orders of 2026-12-27 and 2026-12-28), from `GET /v1/platform/github-quota`; every figure in it is a free share, never a used one.
-  At its top left stands the large figure of "Model availability" (`FreeShare`): "34.9% free", the share of the hourly requests of all identities together that is free now (`free.percent`), with its bar.
+  At its top left stands the large figure of "Model availability" (`FreeShare`): "36.4% free", the product of the free shares of all identities with a live window (`free.percent`, ADR-1914 section 2), with its bar.
+  So one identity that is used up makes it 0 %, and the figure follows from the rows below it.
   Beside it stand how many of the identities with a live window are usable, when the scarcest one is full again and how many requests were held back in the period; the (i) of the heading says what counts.
   While no identity has a live window (`kept.state` `none`) the sentence `subscriptions.github.none` stands in place of the figure, never 0 %.
   Where the kept figure is not the current one, a sentence of its own says so in that place: `subscriptions.github.renewing` while the hub works it out again (`renewing`; the section then reads again after ten seconds) and `subscriptions.github.behind` with the time of the last pass when its job stands still (`behind`).
@@ -4722,6 +4723,7 @@ A run of the hub between the nights says that it renews values soon too old, and
   It is pushed to the installed app with the variant `no_access` ("No subscription of your organization is usable right now.", `sw.js`).
 - `workgroup.merge_constraints` (ADR-1316 D-7, to the admins of the organization, at most once per workgroup, settings event and cause): the hub cannot merge for workgroup X because the merge rules of its newest settings were not published (`stale`) or two publications differ (`disputed`), opening the settings of the workgroup, where the page offers the repair.
 - `measuring.standstill` (ADR-2852, to the assignee, else the owner, of the task the measuring runs belong to, once per standstill): "A measuring run of X makes no progress – its page says since when and why", opening the page of the measuring runs; not pushed.
+- `measuring.standstill_over` (ADR-2852, to whoever was told of that standstill, once): "The standstill of a measuring run of X is over – its page shows how it goes on", opening the same page; not pushed.
 - `branch.red` and `branch.green` (ADR-4979, to the admins of the organization and the people responsible for the pull requests in question, each once per red phase): "develop of o/r is red – cause: Code" and "develop of o/r is green again – cause was: Code", opening `/o/:org/repos/:owner/:name/branches`; not pushed.
   Without a readable detail they read "A branch of X is red" and "A branch of X is green again".
 
@@ -8241,6 +8243,7 @@ A **list page** is a sub-page whose single purpose is one list.
     The rights profiles stand by name, which is how a person looks for one.
     The outdated VMs have one order because a VM can have several holds or none, so there is no one stored time to order it by.
     The work VMs of a session stand by ID, because the hub stores the time of their newest sample and none of their creation.
+    The checks of a task that wait for a device stand in the order of the queue, because a person asks there which of them comes next.
     A list without a search has no text to search: the security activity, the audit, the passkeys, the push devices and the access of a member show times, words of the client and IDs, and the audit has filters.
     Exception: the page a release is approved on (`release-sign`) and its steps have no search and no sort, because a person signs or confirms a list seen as a whole, in the order of the release text; a filtered list would hide what is signed.
 - #: C5
@@ -8346,11 +8349,14 @@ A row a person works in stays in the document when the window leaves it or never
 The window keeps its bound meanwhile: the rows in the document are at most the window and the kept ones.
 A focused row the window left stays beside it in the same way until the focus leaves it.
 The window grows past `maxRows` only where a move would drop a row in the visible part or within one height of it, and only while the end it moves to, or the focus that came there, is as near.
+It does not grow for the focus that waits at the end where older rows come in: that focus goes on to the first new row and takes the view with it.
 So a page that arrives after the reader went back drops no such row: where the move would, nothing moves, and its rows come when they return.
 On a list page the window moves by itself while scrolling: near either end of the window the next rows are shown and the
 rows at the other end are dropped, so the number of rows in the document stays bounded.
 In a capped table the rows at the edges of its frame stand for the ends, also after the table was ordered anew or a row that was kept for its focus is gone.
-While a table stands in an order of its own (the heads of the task list), a full window does not grow: each time the reader comes to an end it moves on by one page, and the rows that come and go stand anywhere in that order, also in view.
+The heads of the task list order all loaded tasks, not only the rows of the window: the window moves in that order within its bound, every loaded task can be reached, and a new order is shown from its first row on.
+The tasks of a further page come in anywhere in that order: the last row shown stays where it is, and the focus that waits at the end goes to the first new task, also when that one stands above.
+In every list a page that brings no row behind the last loaded one is followed by the next one while the reader stays at the end: the first five at once, then one per second.
 When the window reaches the loaded end and the hub has more, the list reads the hub's next page by its cursor, one page
 at a time and only while the person scrolls on, never all pages in a loop.
 The hub does the filter, the order or the grouping wherever it can.

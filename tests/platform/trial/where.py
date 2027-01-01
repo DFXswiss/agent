@@ -9,8 +9,9 @@ between its begin and its end.
 
 The server's time is an upper bound: each step that was not logged counts as `FLOOR_MS`, and the whole never as more
 than the hub's figure, which includes it. It is unknown, and the hub's figure stays the one that is judged
-(`invariants.slow`), for a statement of a pipeline or of `executemany`, for one that failed, and for every one when the
-log does not show a statement the trial sends to prove that it can be read.
+(`invariants.slow`), for a statement of a pipeline or of `executemany`, for one whose commit the server does not log
+(`_logged`), for one that failed, and for every one when the log does not show a statement the trial sends to prove that
+it can be read.
 
 `Calls` keeps the database time and the number of statements of the slowest call of each route, `Builds` the builds of
 each pass of the reader.
@@ -28,8 +29,9 @@ from threading import local as thread_state
 from typing import Any
 
 import psycopg
-from psycopg import sql
+from psycopg import pq, sql
 
+from agent_hub.db.whole import WholeCursor
 from agent_hub.http import maximum, timing
 
 SERVER_LOG = "/srv/trial/log"
@@ -127,6 +129,22 @@ def _pid(connection: Any) -> int | None:
         return None
 
 
+def _logged(cursor: Any, params: Any = None, *, prepare: bool | None = None, binary: bool | None = None) -> bool:
+    """Whether the server logs the whole time of a statement `cursor` is about to execute.
+
+    In autocommit, outside a transaction block, the statement is its own transaction. Sent in the steps parse, bind and
+    execute, it commits only at the `Sync` after them, and PostgreSQL logs no time of that: the steps in the log would
+    be too low a bound. Only one simple query has its commit in its logged time. psycopg sends one for a statement
+    without parameters, with an answer in text and not prepared; a statement it may prepare after some executions counts
+    as not logged whole, since nothing public says whether it did. `WholeCursor` never sends a simple query."""
+    connection = cursor.connection
+    if not connection.autocommit or connection.pgconn.transaction_status != pq.TransactionStatus.IDLE:
+        return True
+    if params is not None or binary or cursor.format != pq.Format.TEXT or isinstance(cursor, WholeCursor):
+        return False
+    return prepare is False or connection.prepare_threshold is None
+
+
 class Statements:
     """The slow statements of the hub and the server's own time of each (module docstring)."""
 
@@ -147,8 +165,8 @@ class Statements:
     # --- in the hub's threads ---
 
     @contextlib.contextmanager
-    def _on(self, connection: Any) -> Iterator[None]:
-        self._here.pid, self._here.began = _pid(connection), time.time()
+    def _on(self, connection: Any, *, logged: bool = True) -> Iterator[None]:
+        self._here.pid, self._here.began = _pid(connection) if logged else None, time.time()
         try:
             yield
         finally:
@@ -157,14 +175,14 @@ class Statements:
     def executing(self, execute: Callable[..., Any]) -> Callable[..., Any]:
         """`execute` of the hub's cursors, which also says on which connection it runs."""
 
-        def run(cursor: Any, *args: Any, **options: Any) -> Any:
-            with self._on(cursor.connection):
-                return execute(cursor, *args, **options)
+        def run(cursor: Any, query: Any, params: Any = None, **options: Any) -> Any:
+            with self._on(cursor.connection, logged=_logged(cursor, params, **options)):
+                return execute(cursor, query, params, **options)
 
         return run
 
     def commanding(self, command: Callable[..., Generator[Any, Any, Any]]) -> Callable[..., Generator[Any, Any, Any]]:
-        """The same for the commands a connection sends itself, such as its `COMMIT`."""
+        """The same for the commands a connection sends itself, such as its `COMMIT`, each one simple query."""
 
         def run(connection: Any, *args: Any, **options: Any) -> Generator[Any, Any, Any]:
             with self._on(connection):
@@ -197,21 +215,23 @@ class Statements:
             row = admin.execute(query, (self._log, start, size), binary=True).fetchone()
             yield b"" if row is None else bytes(row[0])
 
-    def _read(self, admin: psycopg.Connection[Any]) -> dict[int, list[Step]] | None:
-        """The steps of the connections of the slow statements; None when the log does not show what was just sent."""
+    def _read(self, admin: psycopg.Connection[Any], slow: Iterable[Slow]) -> dict[int, list[Step]] | None:
+        """The steps of the connections of the statements `slow`; None when the log does not show what was just sent."""
         own = admin.info.backend_pid
         try:
             admin.execute("SELECT pg_sleep(%s)", (PROBE_MS / 1000,))
-            found = steps(self._chunks(admin, self._size(admin)), {own, *(one.pid for one in self.slow if one.pid)})
+            found = steps(self._chunks(admin, self._size(admin)), {own, *(one.pid for one in slow if one.pid)})
         except psycopg.Error:
             return None
         return found if any(step.ms is not None and step.ms >= PROBE_MS for step in found[own]) else None
 
     def judged(self, admin: psycopg.Connection[Any]) -> list[Judged]:
         """Every slow statement with the server's own time, the longest by the hub's timer first. `admin` is a new
-        connection of a superuser to the database of `begin`."""
-        found = self._read(admin)
-        slow = sorted(self.slow, key=lambda one: -one.seconds)
+        connection of a superuser to the database of `begin`. One that a thread of the hub ends meanwhile is left out:
+        the log is read for the connections of those known at the start."""
+        with self._lock:
+            slow = sorted(self.slow, key=lambda one: -one.seconds)
+        found = self._read(admin, slow)
         return [
             Judged(
                 one.name,

@@ -245,7 +245,7 @@ Since 2026-12-28 [ADR-3757](3757-every-chart-fills-the-full-width.md) makes this
   Measured on 2026-12-26 at 1470 × 923 with both task cards filled (12 open tasks) and without the card of the devices: 1 774 px before and 2 493 px after the change, with `start_net_free` on and off alike.
 - **A third chart, "GitHub quota"** (the owner's order of 2026-12-27).
   Below the two charts a platform admin also sees the share of the hourly GitHub quota left (`GitHubQuotaChart.tsx`), open, in the full width, on the same range switch and time axis and drawn across its card below 861 px like them; nobody else sees it or asks for it.
-  Since the owner's order of 2026-12-28 the free share of all GitHub identities together stands above it as a large figure, and between the two one row per identity, at most ten, with the way to the full list.
+  The product of the free shares of all GitHub identities ([ADR-1914](1914-every-github-quota-wait-is-a-defect.md) section 2) stands above it as a large figure, and between the two one row per identity, at most ten, with the way to the full list.
   Everything this section says about both charts of the card holds for it, the exceptions from C2 and C6 included, and the figure and the rows are part of what the page may be higher for.
   It stands on the start page alone, so it needs no exception from E-61.
 

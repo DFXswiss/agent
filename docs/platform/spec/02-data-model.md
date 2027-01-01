@@ -420,6 +420,8 @@ Size limits from `04-crypto.md` E8.
     No request runs such a read, with the switch on or off (ADR-2431): `PUT /v1/tasks/{task}/placement` queues its workgroup on the scheduler's background thread after its commit (`agent_hub.scheduler.signals.on_waiting`, `on_workgroup`).
   - Partial index `session_task_live` (`task_id`) WHERE `state` NOT IN (`stopped`, `failed`) (ADR-1191, #2046, built concurrently, hub migration `20261224093000_session_task_live`): the sessions of a task that have not ended.
     It is read by the needs of moving tasks (`room.NEED_VMS`, `room.NEED_BOOKED`) and by the registration's count of a task's sessions up to its bound (`placement.LIVE_OF_TASK_SQL`, at most the hub setting `AGENT_HUB_SUBAGENT_MAX_TASK_LIVE` of entries).
+  - Partial index `session_unsettled` (`task_id`) of the live sessions that start, work or wait by their own columns or whose stored `meaning` has the kind `work`, `wait` or `unknown` (ADR-4759, built concurrently, hub migration `20270101161500_session_unsettled`, condition `agent_hub.sessions.work.UNSETTLED_SQL`).
+    By it the job `operations.expire` finds the task of a wait or a meaning nobody stored yet.
   - Partial index `session_release_open_task` (`task_id`) WHERE `release_requested_at` IS NOT NULL AND `release_closed_at` IS NULL (ADR-1191, #2046, built concurrently, hub migration `20261224093001_session_release_open_task`): the open release marks of a task.
     The batched read of the needs of the tasks a move books (`agent_hub.capacity.room.need_many`: `NEED_VMS`, `NEED_BOOKED`) reads a task's work VMs, open marks and next sessions without a VM through them, never the sessions the task ended.
   - Column `parent_device_id` uuid NULL, no FK (ADR-1191, #2046, hub migration `20261224093003_session_parent_device`): the device the parent runs on, which `agent_hub.operations.children.create_child` writes with every child a `subagent.request` creates.
@@ -942,9 +944,12 @@ A turn without that proof and without a case of the check counts as unchecked (`
 `session.worked_turn_seq` integer NULL (hub migration `20261231235000_session_turn_worked`) is the newest of these turn ends whose last instruction of a person asked for work (`scope` `work` of that audit).
 Only such a turn end settles an early stop of an earlier turn.
 
-What a device proved about a main session at rest (ADR-4681 section 8, hub migration `20261231220900_session_rest`, outbox audit `session.rest {workspace, terminal}`):
+What a device proved about a main session at rest (ADR-4681 section 8, hub migration `20261231220900_session_rest`, outbox audit `session.rest {workspace, terminal, attaches?}`):
 `session.rest_seq` integer NULL is the transition the newest report is bound to, `rest_workspace` text NULL (`git`, `git_unsaved`, `unknown`) says whether git holds every file of the session, `rest_terminal` boolean NULL whether a terminal is attached, and `rest_at` timestamptz NULL when the hub received it.
 A report from before the session's newest `working` transition says nothing about its present rest.
+`session.terminal_attaches` integer NULL (hub migration `20270101120600_session_terminal_hold`) is the number of the newest terminal the session's device joined a tunnel for, written before the tunnel is paired, and `rest_attaches` integer NULL how many terminals the newest report covers.
+While the first is greater, or the report names none (an older runner), the hub closes no task on it.
+On the device, `runner.context_session.terminal_attaches` integer counts the terminals granted on the session, and `terminal_open` boolean says that one was granted and not seen gone yet (runner migration `20270101120500_terminal_attaches`).
 On the device, `runner.context_session.rest_reported` (runner migration `20261231150500_rest_reported`) keeps the last report of the present rest.
 `runner.context_session.workspace_state` text NULL (same migration; `git`, `git_unsaved`) keeps the newest answer of this rest to whether git holds the workspace: from a checkpoint, or from an export the guest refused for its conversation alone (`detail.cause` `workspace_clean`, `workspace_unsaved`).
 A later request without an answer leaves it, and the next turn or a person's terminal clears it.
@@ -1001,7 +1006,7 @@ A task works only while the hub knows that a part of it runs ([ADR-4759](../adr/
 A task of which nothing works while something of it waits is `pending`, with the cause of its oldest wait as `state_reason` and the beginning of that wait as `state_at`; one whose device does not answer is `unknown` with the reason `device_silent`.
 A test the hub placed is judged by its attempt (`run_placement`), and one the runner carries out itself, or that joined the run of another operation, by `operation.test_vm`; without either the task is `unknown` with the reason `test_unreported`.
 A `mail.send` or `telegram.send` with an open row of `vault_send` (`confirm_by` set, `decided_at` NULL, `until` not passed) waits with the cause `confirmation` since `asked_at`, and `task_attention` names the person of `confirm_by` (`ref_kind` `user`, `needs_decision/confirmation`).
-`task.waits` (jsonb, hub migration `20261231131318_task_waits`) holds every part that waits or is unknown, the oldest first and at most 20, also while another part works: `{cause, since, until, session_id, operation_id}`, the causes of `contracts/common.json#/$defs/wait_cause`.
+`task.waits` (jsonb, hub migration `20261231131318_task_waits`) holds every part that waits or is unknown, the oldest first and at most 20 (always the oldest of every cause), also while another part works: `{cause, since, until, session_id, operation_id}`, the causes of `contracts/common.json#/$defs/wait_cause`.
 `session.meaning` (jsonb NULL, hub migration `20261231161500_session_meaning`) holds what a session does, `{kind, cause, since}` with `work`, `wait`, `rest`, `end` or `unknown`, written in the statement that stores the waits of its task and only where it changed.
 A row without it is read as resting or ended by its state and as unknown in every other state.
 The partial index `task_active` (hub migration `20261231131418_task_active`) holds every task that works, waits or is unknown.
@@ -1014,10 +1019,14 @@ After that the records of the tasks follow that depend on the device while no pa
 The record of a task that waits for a place follows a change of the devices of its organization (`log.appended`, `device.retired`), and that of a continued turn its time (`attention.timed`, which wakes the job `attention.waits`).
 A heartbeat that clears an offline time left on the row of a device whose connection lives emits `device.presence` as a connect does; only a connect through a hub process of an older release leaves such a time.
 The signal stores nothing itself: what follows it is the one derivation, so the heartbeat stores no state a connect of the same device would not store (ADR-4581 section 1).
-The job `operations.expire` compares beside that path every 30 seconds (`agent_hub.operations.jobs.settle_lagging`): it derives every task that works, waits or is unknown or has a running operation, corrects each whose stored state disagrees in transactions of at most ten tasks, and logs each one it corrected, once; the passed end of a wait has no event, so that correction is not logged.
+The job `operations.expire` compares beside that path every 30 seconds (`agent_hub.operations.jobs.settle_lagging`).
+It derives every task that works, waits or is unknown or has a running operation or a session of the index `session_unsettled`, corrects each whose stored state disagrees in transactions of at most ten tasks, and logs each one it corrected, once.
+The passed end of a wait has no event, so that correction is not logged.
 Its log line names a correction as a task the event path lost, a defect of that path; it does not find a resting task that is only being woken, whose record follows by the signal alone.
 So `idle` without a reason means that no session of the task works, that nothing of it waits, and that no device of it is silent.
-A turn a stop by the model provider ended that the platform continues at a known time leaves the task `idle` with the class of that stop as its reason; its wait `model_retry` in `waits` and the attention record `blocked/model_retry` name that time, the record with `wait_until` and `since`, and once nothing continues it the record is `needs_decision/model_refused` (ADR-4686).
+A turn a stop by the model provider ended that the platform continues at a known time leaves the task `pending` with the reason `model_retry` while nothing else of it waits.
+The wait in `waits` and the attention record `blocked/model_retry` name that time, the record with `wait_until` and `since`.
+Once nothing continues it the task is `idle` with the class of that stop and the record is `needs_decision/model_refused` (ADR-4686).
 `GET /v1/tasks/{task}` names it as `retry_at` whichever record wins, since a quota wait or a blocking operation outranks `blocked/model_retry`.
 A session row keeps the stop as its `state_reason` while the session is `idle`, `suspended` or `resuming` without a reason of that state; its next `working` or its end ends it, and a pause or a resume with a reason of its own names that reason while it lasts.
 Whether the last turn of a task's main session was refused is therefore no column: `GET /v1/tasks/{task}` reads it from the session's transitions over its whole history and serves it as `main_stop` (`agent_hub.sessions.derive.main_stop_sql`).
@@ -2042,6 +2051,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Kind `workgroup.merge_constraints`: admitted by hub migration `20261231123425_merge_constraints_notice` (ADR-1316 D-7), a row of the workgroup to an admin of the organization when the hub keeps no current merge constraints of the newest settings event,
     at most once per workgroup, settings event and cause (`wg_merge_constraints_state.told_seq`), with the `ref` `<cause>:<scope_seq>` (`stale` or `disputed`).
   - Kind `measuring.standstill`: admitted by hub migration `20261231083319_measuring_standstill` (ADR-2852), a row of the task the measuring runs belong to, to its assignee, else its owner, once per standstill of a run, with the run as `ref`.
+  - Kind `measuring.standstill_over`: admitted by hub migration `20270101145900_measuring_standstill_over` (ADR-2852), a row of the same task and `ref` to whoever got the row of that standstill, once, when the run moved again or ended.
   - Kinds `branch.red`, `branch.green`: admitted by hub migration `20270101040000_core_branch_notice` (ADR-4979), an organization-level row to each person told of a red branch and of its end, each once per red phase, with the `ref` `<red phase>:<causes>:<owner>/<name>:<branch>`.
 - Table: `direct_message` (hub migration `20261212154500_direct_messages`)
   - Columns: `id` PK (= `header.id`), `org_id`, `sender_id` (the sender person), `author_id` (the signer: the sender or one of its agents), `recipient_id` (CHECK ≠ `sender_id`), `reply_to` NULL, `thread_id` (`reply_to`'s thread, else `id`), `created_at` (the hub's receive time), `ct_bytes` (1–16384), `header` jsonb, `ct` bytea, `sig` bytea (64 bytes), `read_at` NULL
@@ -2444,6 +2454,8 @@ The backup exports none of them: a restored hub projects its audit again.
     since #3800 `gh_delivery_gap_push` (`repository_id`, `event`, `delivered_at`) of every gap of a `push` or without an event, open or closed, for the proof that a run is a branch's (`agent_hub.workflowruns.origin`), built concurrently, hub migration `20261228221200_github_delivery_gap_push`
   - Notes: one row per delivery GitHub lists that the hub does not hold (hub migration `20261222182000_github_delivery_ledger`): a refusal the route keeps (`request` `400`, `owner` `403`, `size` `413`) is closed `settled` at once;
     `failed`, `signature` and `unstored` (a listed answer `2XX` the hub does not hold) stay open until the delivery is stored (`stored`), a later attempt or the read of its content shows such a refusal (`settled`, with that refusal's `reason`; since #4715), GitHub has it no more or it is older than GitHub's three days (`expired`), or an import replaces it (`import`);
+    a refusal `owner` settles nothing where the mirror holds the delivery's repository (`gh_repo`) or GitHub's list names none: such a gap is closed `expired` and counts as lost, a later refusal with the `reason` the gap had while open (#4959, #4976), one first seen as refused with the `reason` `failed` and its `http_status` `403`, closed at once and never open (#5099);
+    first seen, a `workflow_job` and a `check_suite` with the action `requested` or `rerequested`, which carry no result, are closed `settled` with `owner` all the same (#5178);
     appended once and `closed_at`/`closed_by` set once, never deleted (E-66, class `kept`): the writer may update only these two, the columns of the redelivery and, since hub migration `20261231101500_github_delivery_gap_reason`, `reason` (column grants); not exported (no org's data)
 - Table: `hub_start` [AO]
   - Columns: `id` uuid PK, `kind` CHECK in (`start`,`stop`), `at` timestamptz, `version` text (1 to 64 characters), `commit_sha` text (`unknown` or 40 lower-case hex);
@@ -2640,7 +2652,8 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `github_quota_scarcest`
   - Columns: `resource` PK, `identity` NULL, `reset_at` NULL, `written_at`, `rate_limit`, `remaining` bigint NULL, `free_percent` double precision NULL, `usable`, `live` integer NULL
   - Notes: the identity with the smallest current share of the quota left and the reset of its window, computed from the kept words by the job `github_budgets.quota` every ten seconds (`quota.keep_scarcest`; class `3c`, same migration); both NULL while no identity has a live word; not exported.
-    Beside them the free share of all identities with a live word together: the sums of their limits and of what is left, its percentage, and how many are usable of how many (hub migration `20261228161000_github_quota_free`); all five NULL while none has one, or in a row from before that migration.
+    Beside them stand the figures of all identities with a live word (hub migration `20261228161000_github_quota_free`), all five NULL while none has one, or in a row from before that migration.
+    `free_percent` is the product of their free shares in percent, each before its rounding; `rate_limit` and `remaining` are the plain sums of their limits and of what is left, for information and not its source; `usable` of `live` are usable.
     How long they are the current ones is in `github_quota_phase`
 - Table: `github_budget_hour`
   - Columns: (`identity`, `resource`, `hour`) PK, `rate_limit`, `remaining_min`, `counted_*`, `held_*` bigint, `longest_*` (per lane `write`, `read`, `background`), `limit_live` boolean, `share_min`, `hub_share_min` double precision NULL (0 to 1); index (`hour`)
@@ -2893,7 +2906,12 @@ The backup exports none of them: a restored hub projects its audit again.
     Of the runs the answer leaves out it counts such a newer one, one whose end the read took from the mirror and that is proven by it, one that stands apart, and one whose place a newer run took that takes no run's row, since GitHub's list holds one run of a name and workflow alone.
     Such a newer run stands apart, is a display of the hub's App, or has another name since the reader asked.
     Of these only the newer one a delivery wrote after the reader asked supersedes a check of the answer: each older one of its name and workflow, or of its name alone where its own workflow is not known, but none whose row a read that asked later wrote together with its own (one `read_at`).
-    A run that stands apart and that the answer leaves out, whose start a delivery wrote after the reader asked and whose end in the mirror proves it as passed, stays apart and unfinished while its workflow is not known, until a read that asked after that start ends it.
+    The same holds between two runs the answer leaves out: what a read that asked later counted beside each other supersedes one another in no earlier read that is written last.
+    A read therefore gives the rows of the runs of a name it saw beside each other one `read_at`, the newest of them, but not a run that stands apart.
+    Two limits stay until the next read: of two runs of a name without a known workflow only the newer has a row, so an earlier read written last shows the result of that one alone.
+    And once a delivery wrote one of two runs again after the later read was written, the newer run supersedes the older one, as in the CI that delivery computed from the rows.
+    A run that stands apart and that the answer leaves out, whose start a delivery wrote after the reader asked and whose end in the mirror proves it as passed, ends but stays apart while neither the hub nor the answer knows its workflow: it counts as passed and supersedes nothing.
+    The reader then queues another read of the pull request or branch at once, and the first read that asked after that start gives the run its place.
     An older run of GitHub's list does not take the row of a newer one that was displaced so or just ended by the mirror and did not pass, and in the build of a merge commit of no newer one that failed.
     A run that proves later to be a display of the hub's App (ADR-3794) loses its row on the webhook route.
     Both take the transaction-level advisory lock of the commit's checks (`core_check_head:<repo_id>:<head_sha>`, `agent_hub.pulls.sync.lock_head`) before any row of its pull requests, branches or checks, since the route writes the check first and the reader the pull request first; the build takes it for GitHub's merge commit.

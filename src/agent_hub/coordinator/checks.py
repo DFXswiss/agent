@@ -176,8 +176,9 @@ async def ended_outside(
     """GitHub's IDs of the check runs no check of the change ended, by the annotations of at most `READS` cancelled or
     failed ones: `time_limit`, those the time limit of their job stopped, and `runner`, only when there is one, those a
     proven failure of their runner or of GitHub ended (`outside`). One whose annotations do not read is not named, nor
-    is one whose annotations fill the page (`full`): a later one may say that a person cancelled it or that a step
-    failed, and a named run is started again by itself (`prflow.facts.time_limited`)."""
+    is one somebody or a newer run cancelled (`BY_SOMEBODY`), whatever else they say, nor one whose annotations fill the
+    page (`full`): a later one may say that a person cancelled it or that a step failed, and a named run is started
+    again by itself (`prflow.facts.time_limited`)."""
     ended = [
         run
         for run in runs
@@ -193,6 +194,8 @@ async def ended_outside(
             continue
         said = [item.get("message") for item in notes if isinstance(item, dict)]
         messages = [message for message in said if isinstance(message, str)]
+        if any(BY_SOMEBODY.search(message) for message in messages):
+            continue  # also beside a time limit or a lost runner: no start undoes what somebody cancelled
         if any(TIME_LIMIT.search(message) for message in messages):
             limited.append(run["id"])
         elif outside(run["conclusion"], messages):

@@ -9,7 +9,8 @@
   ],
   "primary_key": ["repo_id", "name"],
   "plaintext_allowed": [
-    "name"
+    "name",
+    "repo_id"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
@@ -19,7 +20,8 @@
       "was later (migration 20270101150500_core_branch_place_unknown)"
     ],
     "plaintext_allowed": [
-      "the name of a branch at GitHub, as `hub.core_branch.name`, no text"
+      "the name of a branch at GitHub, as `hub.core_branch.name`, no text",
+      "`repo_id` is the ID of the row of `hub.core_repo` (a uuid with a foreign key), as `hub.core_branch.repo_id`"
     ]
   }
 }

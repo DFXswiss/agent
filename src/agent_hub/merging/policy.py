@@ -168,12 +168,12 @@ class Writer(Protocol):
 
 
 REMOVED = "removed"
-"""`Writer.dequeue`: the pull request is out of the merge queue because the writer took it out, so the queue did not
-merge it."""
+"""`Writer.dequeue`: the pull request is out of the merge queue because the writer took it out - GitHub's answer names
+the entry it removed -, so the queue did not merge it."""
 GONE = "gone"
-"""`Writer.dequeue`: the pull request was not in the merge queue any more, or left it although the removal failed. Its
-queue may have merged it, and GitHub's read of the pull request may not show that yet (`executor._out_of_queue`). None
-instead of both: not known to be out."""
+"""`Writer.dequeue`: the pull request was not in the merge queue any more, or left it without an answer that says the
+removal did it. Its queue may have merged it, and GitHub's read of the pull request may not show that yet
+(`executor._out_of_queue`). None instead of both: not known to be out."""
 
 
 def writable_orgs(writer: Writer) -> frozenset[str] | None:
