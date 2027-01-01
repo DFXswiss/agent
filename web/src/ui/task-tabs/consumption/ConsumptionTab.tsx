@@ -81,6 +81,7 @@ import { formatBytes, formatCores, formatDuration } from '../../../core/monitori
 import { sendErrorCode } from '../../../core/tasks/send';
 import { useNow } from '../../countdown/useNow';
 import { useLiveReload } from '../../hooks/useLiveReload';
+import { shownState } from '../../../core/sessions/shown';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
@@ -91,7 +92,14 @@ import { useAppEnv } from '../../shell/context';
 type Translate = ReturnType<typeof useI18n>['t'];
 type Locale = ReturnType<typeof useI18n>['locale'];
 export type Item =
-  | { readonly kind: 'session'; readonly row: SessionRow; readonly name: ServedName; readonly now: number }
+  | {
+      readonly kind: 'session';
+      readonly row: SessionRow;
+      /** The task of the session, whose waits say how its state is shown (`core/sessions/shown.ts`). */
+      readonly task: string;
+      readonly name: ServedName;
+      readonly now: number;
+    }
   | { readonly kind: 'workvm'; readonly row: WorkvmRow }
   | { readonly kind: 'test'; readonly row: TestRunRow; readonly now: number };
 
@@ -221,13 +229,14 @@ export type SessionItem = Extract<Item, { kind: 'session' }>;
 export function SessionText({ item }: { readonly item: SessionItem }) {
   const { t, locale } = useI18n();
   const row = item.row;
+  const shown = shownState(row);
   return (
     <span data-testid="consumption.session" data-session={row.sessionId} data-role={row.role}>
       {t('consumption.session.row', {
         role: roleName(t, row),
         session: row.sessionId.slice(0, 8),
         model: rowModel(row, t('consumption.model.none')),
-        state: t(`task.state.${row.state}`),
+        state: t(`task.state.${shown}`),
         runtime: formatRuntime(row.runtimeMs),
         equivalent: formatUsd(row.equivalent.totalMicroUsd, locale),
         tokens: formatNumber(row.tokens, locale),
@@ -274,7 +283,7 @@ function sessionColumns(t: Translate, locale: Locale, open: (id: string) => void
       id: 'state',
       header: t('consumption.col.state'),
       kind: 'status',
-      cell: (item) => <SessionState state={item.row.state} />,
+      cell: (item) => <SessionState row={item.row} />,
     },
     {
       id: 'tokens',
@@ -820,10 +829,10 @@ export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
     () =>
       read.status === 'ready'
         ? read.found.sessions
-            .map((session): SessionItem => ({ kind: 'session', row: session, name, now: machines.now }))
+            .map((session): SessionItem => ({ kind: 'session', row: session, task: taskId, name, now: machines.now }))
             .sort(newestFirst)
         : [],
-    [read, name, machines.now],
+    [read, taskId, name, machines.now],
   );
   // the test-run rows are rebuilt only when a row changes: a tick within the day keeps their arrays unless one
   // of them grows (KOR-35, `useDayNow`)

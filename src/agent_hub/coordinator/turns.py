@@ -9,9 +9,9 @@ section `task_modes` (`modes.device_state`), the rules of the device for such a 
 
 - `answer_turn_end` false: the turn-end guard answers no turn end of the task - since ADR-1316 P9b the hub's own
   decision (`agent_hub.movedtarget.store.UNANSWERED_MODES`, final `unanswered`), before it the runner's
-  `agent_runner.github.moved_target`; a session that stops early after a job of the hub is continued by its next job (a
-  review of its head finds the unfinished work, the job `fix_review` follows), and one that stops early before the
-  first job since a person's instruction is continued by the early-stop check (`agent_hub.earlystop.store.handed_job`);
+  `agent_runner.github.moved_target`; a session that stops early is continued by the early-stop check while no job of
+  the hub runs, also after a job, since the last instruction of a person may name more than the hub leads
+  (`agent_hub.earlystop.store.handed_job`);
 - `quiet_operations`: the end of these operations wakes no session of the task (`agent_runner.pings.wake`), and their
   pending answer names no wake (`agent_runner.pings.note`): they give the session nothing to do;
 - `wake_on_stopped_child` false: the end of a child the session stopped itself wakes no session of the task.

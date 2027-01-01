@@ -1,10 +1,12 @@
-"""Every open pull request of the overview repositories answers within 100 ms (KONZEPT E-87, ADR-1191 section 6;
+"""Every open pull request of the overview repositories answers within the maximum (KONZEPT E-87, ADR-1191 section 6;
 ADR-1516 section 10, contracts/changes/PULLS-EVERY-OPEN.md): `GET /v1/orgs/{org}/pulls/open-all` as the one page "Pull
 Requests" reads it, at a production-like volume - 7 repositories of the setting with 50 open pull requests each (350:
 every state, drafts, release pull requests, linked to tasks of three persons, by their title or to no task) and 2,000
 ended ones each (14,000 of closed history), beside 3,000 closed tasks of the persons. Every run of the review columns is
 held only by review rows of the source the switch `records_decide` does not count (`SOURCES`), and the test runs with
-the switch on and off: each row of a page takes both lookups of `agent_hub.pulls.review_source.hidden` per run.
+the switch on and off: each row of a page takes both lookups of `agent_hub.pulls.review_source.hidden` per run. Every
+repository has a merge rule for the pull requests of admins on `develop`, so the pass of the job looks up the rule and
+the creation of each pull request into it (`agent_hub.automerge.mergerules.FACT` in `agent_hub.pulls.shown.FACTS`).
 
 Measured, `ROUNDS` times each: every page of the feature list in each of the four orders (the "Load all" of the page),
 the release list, both kinds in one, a workgroup's, the short pages of 10 rows of a preview, each state, each next
@@ -36,16 +38,17 @@ import pytest
 from agent_hub import features
 from agent_hub.coordinator import nextstep, nextstore
 from agent_hub.crypto.encoding import format_time
-from agent_hub.http import limits, timing
+from agent_hub.http import limits, maximum, timing
 from agent_hub.pulls import every, shown
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.measured import measured
+from tests.platform.hub.pulls.decisions import JUDGE, judge
 from tests.platform.hub.quiet import quiet
 
 REPOS, OPEN, ENDED, HISTORY = 7, 50, 2000, 3000
 ROUNDS = 3
-BOUND_MS = 100.0
+BOUND_MS = maximum.of_ms("GET /v1/orgs/{org}/pulls/open-all")
 ROUTE = "GET /v1/orgs/{org}/pulls/open-all"
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 SEED = f"""
@@ -53,6 +56,8 @@ INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, read_at, reconciled
   coordinated)
 SELECT {V7}, %(org)s, 'example-org/repo-' || r, %(now)s, %(now)s, %(now)s, 'ok', 60, true
 FROM generate_series(1, {REPOS}) r;
+INSERT INTO hub.core_merge_rule (org_id, repo, base, merge_after, pulls, set_at)
+SELECT %(org)s, 'example-org/repo-' || r, 'develop', 'review1', 'admins', %(now)s FROM generate_series(1, {REPOS}) r;
 INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, labels, state, base, head, head_sha,
   created_at, updated_at, changed_at, ci, mergeable, mergeable_current, review1_result, review1_head_sha,
   review1_on_head, review2_result, review2_head_sha, review2_on_head, class, counted, merge_ready, release, read_at,
@@ -175,7 +180,9 @@ columns is held by them only, so each row of a page takes both lookups of `revie
 page reads for its reviews."""
 SEEDED = (
     "hub.core_repo",
+    "hub.core_merge_rule",
     "hub.core_pull",
+    "hub.core_pull_decision",
     "hub.task",
     "hub.core_pull_task",
     "hub.core_check",
@@ -190,7 +197,7 @@ SEEDED = (
 ANALYZE = "ANALYZE " + ", ".join(SEEDED)
 """The tables `SEED`, `LED` and `SOURCES` fill, quieted before the first timed call (`tests/platform/hub/quiet.py`,
 CONTRIBUTING)."""
-STORED = ("hub.core_pull_shown", "hub.core_pull_figure", "hub.core_pull_counted")
+STORED = ("hub.core_pull_shown", "hub.core_pull_figure", "hub.core_pull_person_figure", "hub.core_pull_counted")
 """What the job stores and the list reads."""
 SETTING = [f"example-org/repo-{r}" for r in range(1, REPOS + 1)]
 
@@ -212,9 +219,11 @@ def seed(desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, r
         **people,
     }
     params["at"] = format_time(desk.hub.clock() - timedelta(minutes=5))
-    for statement in (SEED + LED + SOURCES[records] + ";" + ANALYZE).split(";"):
+    for statement in (SEED + LED + SOURCES[records]).split(";"):
         if statement.strip():
             owner.execute(statement, params)
+    owner.execute(JUDGE, judge(desk.hub.clock()))  # the hub's merge decision of every pull request
+    owner.execute(ANALYZE)
     assert scene.admin.browser.put(f"/v1/orgs/{scene.org}/pull-overview", json={"repos": SETTING}).status_code == 200
     assert stored(desk) == REPOS * OPEN
     # the seed's checkpoints and autovacuum before the first timed call
@@ -408,7 +417,7 @@ def lists(people: dict[str, str], wg: str) -> list[dict[str, str]]:
 
 @pytest.mark.timing
 @pytest.mark.parametrize("records", [True, False], ids=["records_decide_on", "records_decide_off"])
-def test_every_request_of_every_open_pull_request_stays_below_100_ms(
+def test_every_request_of_every_open_pull_request_stays_below_the_maximum(
     desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, records: bool
 ) -> None:
     monkeypatch.setitem(limits.PER_MINUTE, "session", 100_000)

@@ -10,8 +10,8 @@ or SIGINT the hub shuts down in order and exits with 0: it first closes its live
 streams forever), then uvicorn finishes the open requests and runs the lifespan shutdown (jobs stopped, read log
 written, pool closed). Unlike plain uvicorn, `HubServer` does not re-raise the signal after the orderly shutdown, so
 supervisors see a clean exit instead of -15. While it serves, its event loop's default executor counts the waits for a
-worker thread (`agent_hub.http.timing.TimedExecutor`) and a watch thread writes the stall of the loop and the load
-(`agent_hub.http.loadwatch`).
+worker thread (`agent_hub.http.timing.TimedExecutor`), a watch thread writes the stall of the loop and the load
+(`agent_hub.http.loadwatch`), and another keeps which work holds a lock others wait for (`agent_hub.db.lockwatch`).
 
 Idle connections (KOR-18): the server keeps an idle HTTP connection for `KEEP_ALIVE_S` (uvicorn's default is 5 s).
 The side that closes an idle connection first must be the client, otherwise a request sent at that moment is lost.
@@ -34,6 +34,7 @@ import threading
 from collections.abc import Callable, Generator, Sequence
 from typing import Any
 
+import psycopg
 import uvicorn
 from fastapi import FastAPI
 from uvicorn.config import LOGGING_CONFIG
@@ -41,6 +42,7 @@ from uvicorn.config import LOGGING_CONFIG
 from agent_hub import __version__, github_access
 from agent_hub.app import Pool, create_app
 from agent_hub.config import ConfigError, HubConfig, load_config
+from agent_hub.db.lockwatch import LockWatch
 from agent_hub.device.rehearsal import LOGGER as CONNECTIONS_LOGGER
 from agent_hub.health.memory import LOGGER as MEMORY_LOGGER
 from agent_hub.health.restarts import LOGGER as RESTART_LOGGER
@@ -73,8 +75,9 @@ class HubServer(uvicorn.Server):
 
     async def serve(self, sockets: list[socket.socket] | None = None) -> None:
         """Serve with the hub's default executor (`agent_hub.http.timing.TimedExecutor`, Python's number of worker
-        threads for the general lane and as many each for the device lane and the report lane) and the watch of the
-        load (`agent_hub.http.loadwatch`) from before the start to after the stop."""
+        threads for the general lane, as many each for the device lane and the report lane and half as many for the
+        start lane) and the watch of the load (`agent_hub.http.loadwatch`) and of the waits in the database
+        (`agent_hub.db.lockwatch`) from before the start to after the stop."""
         loop = asyncio.get_running_loop()
         executor = timing.TimedExecutor(timing.default_workers())
         loop.set_default_executor(executor)
@@ -86,16 +89,27 @@ class HubServer(uvicorn.Server):
             pool=self.hub_pool,
             connections=self.http_connections,
         )
+        waits = LockWatch(self.watch_connection)
         watch.start()
+        waits.start()
         try:
             await super().serve(sockets)
         finally:
+            waits.stop()
             watch.stop()
 
     def hub_pool(self) -> Pool | None:
         """The pool of the running hub; None before its lifespan opened it."""
         context = getattr(self.hub_app.state, "hub", None)
         return getattr(context, "pool", None)
+
+    def watch_connection(self) -> psycopg.Connection[Any] | None:
+        """A connection of its own for the watch of the waits (`agent_hub.db.lockwatch`), outside both pools; None
+        while the hub has not opened its pool."""
+        if self.hub_pool() is None:
+            return None
+        database = self.hub_app.state.hub.config.database
+        return psycopg.connect(**database.connect_kwargs(), autocommit=True, cursor_factory=timing.TimedCursor)
 
     def http_connections(self) -> int:
         """The HTTP and WebSocket connections the server holds open now."""
@@ -116,6 +130,9 @@ class HubServer(uvicorn.Server):
 
 PLACEMENT_LOGGER = "agent_hub.scheduler"
 """The logger of the placement log lines `scheduler.placed` and `scheduler.waiting` (ADR-819 section 11)."""
+MIRROR_LOGGER = "agent_hub.mirror"
+"""The logger of the lines `mirror duty: role=… took …` of the hub and the mirror process, and of the start and the stop
+of the latter (ADR-4716 section 3)."""
 
 
 class WithoutQuery(logging.Filter):
@@ -135,14 +152,16 @@ def log_config() -> dict[str, Any]:
     """uvicorn's logging configuration plus the placement log (ADR-626 §2), the durations of requests and
     statements (`TIMING_LOGGER`, `agent_hub.http.timing`), the passes of `health.memory_release` (`MEMORY_LOGGER`,
     `agent_hub.health.memory`), the line `hub.start` (`RESTART_LOGGER`, `agent_hub.health.restarts`) and the line
-    `hub.device_connections` (`CONNECTIONS_LOGGER`, `agent_hub.device.rehearsal`), all at INFO on uvicorn's `default`
-    handler (stderr). The timing, memory, start and connection lines are not passed on to the root logger (`propagate`
-    false); the placement lines are. No line of uvicorn names the query of a request (`WithoutQuery`)."""
+    `hub.device_connections` (`CONNECTIONS_LOGGER`, `agent_hub.device.rehearsal`), and which process takes and leaves
+    the jobs of the webhook mirror (`MIRROR_LOGGER`), all at INFO on uvicorn's `default` handler (stderr). The timing,
+    memory, start and connection lines are not passed on to the root logger (`propagate` false); the placement and
+    mirror lines are. No line of uvicorn names the query of a request (`WithoutQuery`)."""
     settings: dict[str, Any] = copy.deepcopy(LOGGING_CONFIG)
     settings["filters"] = {"without_query": {"()": WithoutQuery}}
     for handler in settings["handlers"].values():
         handler["filters"] = ["without_query"]
     settings["loggers"][PLACEMENT_LOGGER] = {"handlers": ["default"], "level": "INFO"}
+    settings["loggers"][MIRROR_LOGGER] = {"handlers": ["default"], "level": "INFO"}
     settings["loggers"][TIMING_LOGGER] = {"handlers": ["default"], "level": "INFO", "propagate": False}
     settings["loggers"][MEMORY_LOGGER] = {"handlers": ["default"], "level": "INFO", "propagate": False}
     settings["loggers"][RESTART_LOGGER] = {"handlers": ["default"], "level": "INFO", "propagate": False}

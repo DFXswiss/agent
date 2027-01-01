@@ -128,6 +128,8 @@ final class TaskListTests: XCTestCase {
         await lists.lengthen(30)
         let (store, state) = make(lists)
         defer { store.stop() }
+        // The first agent a check names drops the list, so it is known before.
+        await store.refreshAll()
         state.load()
         await store.tasksJob?.value
         store.moreTasks("b")
@@ -208,6 +210,7 @@ final class TaskListTests: XCTestCase {
     func testAnEmptyListNamesItsSituationAndAFilterSaysThatNothingMatches() {
         XCTAssertEqual(TaskSituation.allCases.map { model([], filters: TaskFilters(situation: $0)).message },
                        ["No question or approval waits.", "No task waits for a person.", "No agent is running.",
+                        "No task waits to go on by itself.", "Every computer with a task says whether it works.",
                         "Nothing is stuck."])
         for filters in [TaskFilters(text: "ab"), TaskFilters(urgency: "low")] {
             XCTAssertEqual(model([TaskSection(organization: "a", total: 0)], filters: filters).message,

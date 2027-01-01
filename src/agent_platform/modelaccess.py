@@ -33,8 +33,10 @@ The task's model (ADR-641; twin of the web's model picker):
   `not_preferred`: the person's access preference does not use that access, `dfx_setting`: the person's fallback
   settings bar that DFX access),
   the hub's result for a picker (`state`, `until`, `selectable`, KONZEPT E-58: the tool computes none of it, as the web
-  client), and the models the provider does not offer at all with their reason (`withheld`). The hub's list is the one
-  source: the tool holds no list of models. Each model shows its provider family (`provider_family`, ADR-1027: named
+  client; for a model that only DFX access runs also `unpinned`, the hub's result for a task without a pinned
+  combination), and the models the provider does not offer at all with their reason (`withheld`). The hub's list is
+  the one source: the tool holds no list of models.
+  Each model shows its provider family (`provider_family`, ADR-1027: named
   by a hub with the feature `multi_agent` on, which then also lists the models of the relayed families `openai` and
   `google` - only a task pinned to such a family takes one; null from a hub that names none); the own subscription and
   API key and the organization's subscriptions of a model are named by its provider, in the same words for every one
@@ -357,10 +359,26 @@ def _access(value: object, family: str | None) -> dict[str, Any] | None:
     return {"kind": kind, "available": row["available"], "reason": reason, "until": until, "text": text}
 
 
+def _unpinned(value: object) -> dict[str, Any] | None:
+    """The hub's result of a model for a task without a pinned combination (`unpinned`, ADR-1027 amendment of
+    2026-12-31: named for a model that only DFX access runs, whose own result says what a new task gets), None when it
+    is malformed."""
+    row = _record(value)
+    if row is None:
+        return None
+    ok, until = _when(row.get("until"))
+    if row.get("state") not in MODEL_STATES or not isinstance(row.get("selectable"), bool) or not ok:
+        return None
+    return {"state": row["state"], "until": until, "selectable": row["selectable"]}
+
+
 def _model(value: object) -> dict[str, Any] | None:
     """One model of the list, None when it is malformed."""
     row = _record(value)
     if row is None or model_of(row.get("model_id")) is None:
+        return None
+    unpinned = _unpinned(row["unpinned"]) if "unpinned" in row else None
+    if "unpinned" in row and unpinned is None:
         return None
     label, retires, available = row.get("label"), row.get("retires"), row.get("available")
     if not isinstance(label, str) or not isinstance(available, bool):
@@ -386,6 +404,7 @@ def _model(value: object) -> dict[str, Any] | None:
         "state": state,
         "until": until,
         "selectable": selectable,
+        **({} if unpinned is None else {"unpinned": unpinned}),
         "context_window": number(row.get("context_window")),
         "max_output": number(row.get("max_output")),
         "price_per_mtok": prices if isinstance(prices, dict) else None,

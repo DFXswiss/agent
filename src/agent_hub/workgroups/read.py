@@ -40,7 +40,9 @@
   Every row carries `runner_version` (KONZEPT E-89, `agent_hub.device.runner_version.state_json`): the running and the
   expected runner version and the state, `below_minimum_version` for a device the hub gives no work. Every row
   carries `start_failures` (rule E-78 point 6, task 01a29cae, `agent_hub.scheduler.health.state_json`): the starts
-  that failed on the device in the hub's window and whether they take it out of the placement of new sessions.
+  that failed on the device in the hub's window and whether they take it out of the placement of new sessions; and
+  `operations_waiting` (`agent_hub.operations.waiting.shown`): the accepted operations whose start the device has
+  not reported for over two minutes, with the age of the oldest, as a job stored them.
 
 Every device row of these lists carries the capacity fields of `agent_hub.scheduler.core.Capacity.fields` (the reported
 `capacity`, `capacity_low` with `capacity_reasons`, `memory_use` and `load`): the scheduler's own rule, served once,
@@ -82,6 +84,7 @@ from agent_hub.device import runner_version
 from agent_hub.errors import HubError
 from agent_hub.events import paging
 from agent_hub.events.routes import parse_uuid
+from agent_hub.operations import waiting as backlog
 from agent_hub.platformjoin.sql import self_joined
 from agent_hub.scheduler import health
 from agent_hub.scheduler.core import Capacity
@@ -434,6 +437,8 @@ def org_devices(
                 "runner_version": runner_version.state_json(row[18]),
                 # the starts that failed there in the window and whether they take it out of the placement
                 "start_failures": health.state_json(failed.get(device_id, 0)),
+                # the accepted operations whose start it has not reported for over two minutes, as the job stored them
+                "operations_waiting": backlog.shown(row[20]),
             }
         )
     total = {"total": int(counted[0][0])} if single else {}
@@ -478,7 +483,8 @@ def _org_devices_sql(page: str, kept: str, total: str) -> str:
         f"{page} ORDER BY d.enrolled_at DESC, d.id DESC LIMIT %(limit)s)"
         " SELECT t.total, r.device, r.kind, r.state, r.last_heartbeat_at, r.agent_version, r.capacity, r.wgs,"
         " r.assigned_org, r.enrolled, r.name_hint, r.serves_orgs, r.joined, r.sessions, r.vms, r.connected,"
-        f" r.retired_at, r.retired_by, r.retire_reason, r.runner_version, r.host_name, {LOAD_NAMES}"
+        " r.retired_at, r.retired_by, r.retire_reason, r.runner_version, r.host_name, r.operations_waiting,"
+        f" {LOAD_NAMES}"
         f" FROM {total} AS t"
         " LEFT JOIN (SELECT d.id AS device, d.kind, d.state, p.last_heartbeat_at, d.agent_version, d.capacity,"
         " ARRAY(SELECT a.wg_id::text FROM hub.wg_device a JOIN hub.wg w ON w.id = a.wg_id WHERE w.org_id = %(org)s"
@@ -500,7 +506,7 @@ def _org_devices_sql(page: str, kept: str, total: str) -> str:
         " (SELECT count(*) FROM hub.vm v WHERE v.device_id = d.id AND v.state <> 'deleted') END AS vms,"
         # a row whose connection ended keeps the last contact time but is offline (agent_hub.stream.presence)
         " p.disconnected_at IS NULL AS connected, d.retired_at, d.retired_by, d.retire_reason, d.runner_version,"
-        f" d.host_name, {LOAD_COLUMNS} AS load_history"
+        f" d.host_name, p.operations_waiting, {LOAD_COLUMNS} AS load_history"
         " FROM page q JOIN hub.device d ON d.id = q.id LEFT JOIN hub.device_presence p ON p.device_id = d.id"
         ") AS r ON true ORDER BY r.enrolled DESC, r.device DESC"
     )

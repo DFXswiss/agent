@@ -152,13 +152,17 @@ def test_the_agent_writer_refuses_preexisting_retry_intents(kind: str) -> None:
     path = f"/repos/{repo}/actions/workflows/platform-pr-check.yml/dispatches"
     assert _posts(fake) == [path]
     # the one retry that is the hub's: the second start of a run that only its time limit ended (`plan.TIME_LIMIT`)
+    # and the start of a head without a run, which is no retry (`plan.NO_RUN`)
     limited = dataclasses.replace(_write(kind, reason="time_limit"), repo=repo)
+    lost = dataclasses.replace(_write(kind, no_run="true", records="true"), repo=repo)
     if kind == "ci_recover":
         writer.write(limited)
-        assert _posts(fake) == [path, path]
+        writer.write(lost)
+        assert _posts(fake) == [path] * 3
     else:
-        with pytest.raises(WriteRefused, match="manual_retry"):
-            writer.write(limited)
+        for write in (limited, lost):
+            with pytest.raises(WriteRefused, match="manual_retry"):
+                writer.write(write)
 
 
 @pytest.mark.parametrize("kind", ["ci_dispatch", "ci_recover", "ci_rerun"])
@@ -399,8 +403,8 @@ ALLOWING = Assessment(
     holds=("draft_hold:held",),
 )
 """An assessment that allows a start of the light checks and would send a pull request out of draft back."""
-RED = dataclasses.replace(ALLOWING, light="failed", holds=())
-"""One that allows a re-run."""
+RED = dataclasses.replace(ALLOWING, light="failed", holds=(), light_reruns=(1, 2, 3))
+"""One that allows a re-run of every run a test keeps (`_kept`)."""
 RELEASING = dataclasses.replace(ALLOWING, fork_approval_allowed=True, holds=())
 """One that allows the approval of a fork's held runs."""
 

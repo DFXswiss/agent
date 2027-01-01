@@ -1,4 +1,0 @@
-658ff02f,2026-12-28T21:39:20.400Z,3.6,,POST /v1/device/run-placements/cancel
-658ff02f,2026-12-28T21:39:21.296Z,12.2,,POST /v1/device/run-placements/report
-658ff02f,2026-12-28T21:39:20.335Z,36.7,,POST /v1/device/work-start
-658ff02f,2026-12-28T21:39:21.885Z,12.20,,WORK run_placements.beside_audit_lock

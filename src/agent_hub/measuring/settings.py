@@ -6,6 +6,11 @@
   finds room.
 - `bounds`: how many measuring VMs may run at the same time and how many cores they may have together, on one device and
   in all, by day as by night (`Bounds`, `agent_hub.measuring.place`).
+- `renew_hours`: how many hours before a row of develop is too old the hub starts a run for it
+  (`agent_hub.measuring.renewal`).
+
+The columns `given_up` and `given_up_at` of the table are no setting: the hub keeps the rows there that need a person,
+and when it last looked at them (`renewal.keep`).
 
 A change names only what it sets (`write`): the rest keeps its value, also beside another change at the same time.
 """
@@ -14,7 +19,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping
 from dataclasses import asdict, dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -31,6 +36,12 @@ LEAST_TOTAL_CORES = vm_size.ALL_SIZES[-1]
 """The least cores in all an organization can set: those of the largest VM a run may need (`plan.vms`). Its VMs never
 have more together than the setting says, so with fewer the rows of such a VM would never be renewed. The table refuses
 less as well (migration `20261230130300_measuring_bounds_hold`)."""
+RENEW_HOURS = 24
+"""The lead time of a first setting, and of the table. A run of a few rows and its pull request take about two hours by
+the bounds of a set-up, a long test run and the entry of the results, and then a person has to merge it (ADR-2852 point
+16): with 24 hours the greater part of a working day lies in between, whatever the hour at which the row is too old.
+With half of it the pull request for a row of the morning is ready late in the evening. The pages call a row about to be
+too old only later (`agent_hub.pulls.owner.SOON`), when its renewal should be merged."""
 
 
 @dataclass(frozen=True)
@@ -45,24 +56,35 @@ class Bounds:
     total_vms: int = 8
     total_cores: int = 24
 
+    @property
+    def guaranteed(self) -> int:
+        """How many measuring VMs of the organization are placed also while CI checks and test runs wait
+        (`agent_hub.measuring.place`): half of those it may have in all, rounded up, so never none."""
+        return (self.total_vms + 1) // 2
+
 
 @dataclass(frozen=True)
 class Setting:
     task_id: UUID
     free_percent: int
     bounds: Bounds = Bounds()
+    renew_hours: int = RENEW_HOURS
+
+    @property
+    def lead(self) -> timedelta:
+        return timedelta(hours=self.renew_hours)
 
     @property
     def shares(self) -> dict[str, int]:
         """The numbers of the setting."""
-        return {"free_percent": self.free_percent, **asdict(self.bounds)}
+        return {"free_percent": self.free_percent, **asdict(self.bounds), "renew_hours": self.renew_hours}
 
     @property
     def described(self) -> dict[str, Any]:
         return {"task_id": str(self.task_id), **self.shares}
 
 
-_FIRST = {"free_percent": FREE_PERCENT, **asdict(Bounds())}
+_FIRST = {"free_percent": FREE_PERCENT, **asdict(Bounds()), "renew_hours": RENEW_HOURS}
 """The numbers of a first setting that names none, by their columns."""
 _COLUMNS = ", ".join(("task_id", *_FIRST))
 _WRITE = (
@@ -81,7 +103,7 @@ setting that changes nothing gives no row."""
 
 
 def _setting(row: tuple[Any, ...]) -> Setting:
-    return Setting(row[0], row[1], Bounds(*row[2:]))
+    return Setting(row[0], row[1], Bounds(*row[2:-1]), row[-1])
 
 
 def read(connection: Connection, org_id: UUID) -> Setting | None:

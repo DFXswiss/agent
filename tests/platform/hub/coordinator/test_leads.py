@@ -13,12 +13,13 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.autofix import store as autofix
-from agent_hub.coordinator import enrol, light, light_begun, machine, store, texts
+from agent_hub.coordinator import enrol, jobs, light, light_begun, machine, noted, store, texts
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.dfx_app import display
 from agent_hub.pulls import handoff
 from agent_hub.sessions.taskstate import lock_task
+from agent_hub.supervision.rules import DELIVERY_BOUND
 from tests.platform.hub import person_waits
 from tests.platform.hub.coordinator.test_coordinator import (
     HEAD,
@@ -252,10 +253,10 @@ def test_only_a_review_or_a_subagent_of_this_pull_request_holds_its_review(ops: 
     """DFXswiss/agent#2666 and #2757 on 2026-12-26: a development subagent for a change of its own held every pull
     request of the task (`work_running`, then `review_running`), and so did its test run. It holds none before its first
     push and then only the pull request it wrote; nor does a review whose pull request the hub cannot tell
-    (ADR-3486)."""
+    (ADR-3486), once the `DELIVERY_BOUND` in which it may be of any head is over (point 10, `test_own_way.py`)."""
     now = _now(ops)
     task, session = _two_pulls(ops, now)
-    helper = _helper(ops, session, now - timedelta(minutes=1), profile=profile)
+    helper = _helper(ops, session, now - DELIVERY_BOUND - timedelta(minutes=1), profile=profile)
     ops.desk.execute(
         "UPDATE hub.session h SET device_id = m.device_id FROM hub.session m WHERE m.id = %s AND h.id = %s",
         *(session, helper),
@@ -274,8 +275,9 @@ def test_only_a_review_or_a_subagent_of_this_pull_request_holds_its_review(ops: 
     assert _driver(ops, task)["order"]["id"] == job["id"]  # its work goes on
     with transaction(ops.hub.pool) as connection:
         found = store.working_of(connection, UUID(task), now + timedelta(minutes=1))
-        # it holds no step; it may be the one that does the delivered job, which only delays the job's repeat (ADR-3364)
-        assert store.work_on(found, store.key_of(REPO, NUMBER)) == store.Work(may_work=True)
+        # it holds no step, and not the repeat of a delivered job either: it was not started for that one (ADR-4700);
+        # it may build a head, which only keeps the hour of the author's own turn (ADR-3486 point 2)
+        assert store.work_on(found, store.key_of(REPO, NUMBER)) == store.Work(building=True)
     [(repo,)] = ops.desk.rows("SELECT repo_id::text FROM hub.core_pull WHERE number = %s", NUMBER)
     _wrote(ops, task, helper, repo, number=NUMBER, at=now + timedelta(minutes=2))
     with transaction(ops.hub.pool) as connection:
@@ -419,11 +421,11 @@ def test_a_read_of_links_that_reached_its_bound_is_not_taken_for_complete(ops: O
 
 
 @pytest.mark.parametrize("case", ["no_push", "pushed_another", "its_test_run", "own_test_run", "own_earlier_run"])
-def test_a_conflict_is_not_ordered_again_beside_the_fix_that_runs(ops: Ops, case: str) -> None:
-    """The hub ties a fix to its pull request only by its push: a fixer without one counted for none, and one that had
-    pushed another pull request of the task for that one, as did their test runs and those of the main session. So the
-    same conflict was ordered a second time after 15 minutes. A run the main session started for uncommitted work before
-    the job came counts as well. `CHECKS_WAIT` stays the bound."""
+def test_only_the_fix_a_conflict_job_began_holds_its_repeat(ops: Ops, case: str) -> None:
+    """The subagent started for the job is its fix before its first push and holds the repeat up to `CHECKS_WAIT`. Work
+    tied to another pull request of the task holds nothing (ADR-4700): the job of a session that ended its turn without
+    a push comes again after `DELIVERY_BOUND`. Red on the old state: it waited 6 hours while a test run or a subagent of
+    the other pull request went on."""
     now = _now(ops)
     task, session = _two_pulls(ops, now)
     [(repo,)] = ops.desk.rows("SELECT repo_id::text FROM hub.core_pull WHERE number = %s", NUMBER)
@@ -457,11 +459,31 @@ def test_a_conflict_is_not_ordered_again_beside_the_fix_that_runs(ops: Ops, case
         found: dict[str, Any] = older["order"]
         return found
 
-    for minutes in (20, 90, 300):
+    for minutes in (20, 90, 300) if case == "no_push" else (10,):
         _sweep(ops, now + timedelta(minutes=minutes))
         assert (order()["kind"], order()["id"]) == ("conflict", job["id"])
-    _sweep(ops, now + machine.CHECKS_WAIT + timedelta(minutes=5))
+    _sweep(ops, now + (machine.CHECKS_WAIT + timedelta(minutes=5) if case == "no_push" else timedelta(minutes=20)))
     assert (order()["kind"], order()["rested"]) == ("conflict", 1)
+
+
+def test_work_the_hub_can_tie_to_nothing_holds_a_delivered_job_only_briefly(ops: Ops) -> None:
+    """ADR-4700. The jobs of two pull requests went out in one prompt, so the hub cannot tell which one the test run of
+    that turn belongs to. Red on the old state: the conflict of the one waited 6 hours for it."""
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    ops.desk.execute("UPDATE hub.core_pull SET mergeable = 'conflict' WHERE number = %s", NUMBER)
+    _sweep(ops, now)
+    [job] = _jobs(ops)
+    assert len(job["covers"]) == 2
+    assert _post(ops, job["id"], session, covers=job["covers"]).status_code == 200
+    _turn(ops, session)
+    _test_run(ops, session, _now(ops) + timedelta(minutes=1))
+    [given] = _driver(ops, task)["others"].values()
+    for minutes, rested in ((10, 0), (20, 1)):
+        _sweep(ops, now + timedelta(minutes=minutes))
+        [older] = _driver(ops, task)["others"].values()
+        assert (older["order"]["kind"], older["order"].get("rested", 0)) == ("conflict", rested)
+        assert (older["order"]["id"] == given["order"]["id"]) is (rested == 0)
 
 
 def test_what_may_be_the_work_on_a_delivered_job() -> None:
@@ -475,47 +497,97 @@ def test_what_may_be_the_work_on_a_delivered_job() -> None:
     pushed = store.Touch(main, "o/r#2", at(-50))
     after = store.Touch(main, "o/r#2", at(-40), job=True)
 
-    def may(items: list[store.Item], *touches: store.Touch, moved: datetime | None = None, state: str = "idle") -> bool:
-        working = store.Working(items, store.Touches(list(touches), {}), now)
-        return store.work_on(working, "o/r#1", (main, state, None, moved)).may_work
+    helper = UUID(int=2)
 
-    def subagent(runs: bool, moved: int | None = None, reviews: bool = False) -> store.Item:
-        found = store.Subagent(at(-90), runs, reviews, None if moved is None else at(moved))
-        return store.Item("o/r#2", subagent=found, reviews=reviews)
+    def may(
+        found: store.Subagent | None,
+        *touches: store.Touch,
+        ran: tuple[int, int | None] | None = None,
+        moved: datetime | None = None,
+        state: str = "idle",
+    ) -> bool:
+        """`found` the task's subagent, `ran` the start and the end of an operation of it."""
+        items = [] if found is None else [store.Item(store.ELSEWHERE, subagent=found, session=helper)]
+        if ran is not None:
+            began, ended = ran
+            end = None if ended is None else at(ended)
+            items.append(store.Item(store.ELSEWHERE, ended=end, subagent=found, began=at(began), session=helper))
+        touched = store.Touches(list(touches), {} if found is None else {helper: found})
+        return store.work_on(store.Working(items, touched, now), "o/r#1", (main, state, None, moved)).may_work
 
-    def operation(began: int, ended: int | None = None, by: store.Item | None = None) -> store.Item:
-        end = None if ended is None else at(ended)
-        return store.Item("o/r#2", ended=end, subagent=None if by is None else by.subagent, began=at(began))
+    def subagent(created: int, runs: bool = True, moved: int | None = None, reviews: bool = False) -> store.Subagent:
+        return store.Subagent(at(created), runs, reviews, None if moved is None else at(moved))
 
-    running, review = subagent(True), subagent(True, reviews=True)
-    for item, expected in (
-        (running, True),
-        (subagent(False, -15), True),
-        (subagent(False, -16), False),
-        (subagent(False), False),
-        (review, False),
-        (operation(-30), True),
-        (operation(-30, by=subagent(False)), True),
-        (operation(-30, ended=-15), True),
-        (operation(-30, ended=-16), False),
-        (operation(-61), True),  # it began before the job, or before the job's repeat
-        (operation(-61, ended=-15), True),
-        (operation(-30, by=review), False),
+    for found, expected in (
+        (subagent(-55), True),
+        (subagent(-55, False, -15), True),
+        (subagent(-55, False, -16), False),
+        (subagent(-55, False), False),
+        (subagent(-55, reviews=True), False),
+        (subagent(-61), False),  # from before the job
+        (subagent(-45), False),  # the session had turned to the other pull request
     ):
-        assert may([item], job, pushed) is expected, item
-        assert not may([item], pushed), item  # no delivered job
-    # the last turn of the main session, also after its push to another one, until the task got a newer job
-    assert may([], job, pushed, moved=at(-15))
-    assert not may([], job, pushed, moved=at(-16))
-    assert not may([], job, pushed)
-    assert not may([], job, pushed, after, moved=at(-15))
-    assert may([running], job, pushed, after)
-    # of two jobs of one prompt the turn may be on either (ADR-3486), also while it runs
+        assert may(found, job, pushed) is expected, found
+        assert not may(found, pushed), found  # no delivered job
+    rests = subagent(-55, False)
+    assert may(rests, job, pushed, ran=(-30, None))
+    assert may(rests, job, pushed, ran=(-30, -15))
+    assert not may(rests, job, pushed, ran=(-30, -16))
+    # its own push ties it: to the job's pull request as its work, to another one as none of it
+    assert not may(subagent(-55), job, store.Touch(helper, "o/r#2", at(-50)))
+    # a turn on another pull request holds nothing, whether it runs or ended
+    for state in ("idle", "working"):
+        assert not may(None, job, pushed, moved=at(-15), state=state)
+        assert not may(None, job, after, moved=at(-15), state=state)
+    # of two jobs of one prompt the turn may be on either while it runs (ADR-3486)
     beside = store.Touch(main, "o/r#2", at(-59), job=True)
-    assert may([], job, beside, moved=at(-15))
-    assert may([], job, beside, moved=at(-50), state="working")
-    assert not may([], job, beside, moved=at(-16))
-    assert not may([], job, after, moved=at(-50), state="working")
+    assert may(None, job, beside, moved=at(-50), state="working")
+    assert not may(None, job, beside, moved=at(-15))
+    assert not may(subagent(-55), job, beside)
+    # a job handed into a turn on other work waits for the end of that turn, not of a later one
+    handed = store.Touch(main, "o/r#1", at(-40), job=True, mid=True)
+    assert may(None, pushed, handed, moved=at(-55), state="working")
+    assert not may(None, pushed, handed, moved=at(-30), state="working")
+
+
+def test_only_untied_work_that_runs_is_named_as_such() -> None:
+    now = datetime(2026, 12, 27, 12, tzinfo=UTC)
+
+    def untied(*pulls: str | None, ended: datetime | None = None) -> bool:
+        items = [store.Item(pull, ended=ended, began=now) for pull in pulls]
+        return store.work_on(store.Working(items, store.Touches([], {}), now), "o/r#1").untied
+
+    assert untied(None)
+    assert untied(None, "o/r#2")
+    assert not untied(None, "o/r#1")
+    assert not untied("o/r#1")
+    assert not untied()
+    assert not untied(None, ended=now)
+
+
+def test_only_what_the_hub_ties_to_the_pull_request_begins_the_growing_time_again() -> None:
+    """ADR-4700 point 8. Red on the old state: each state change of a subagent the hub ties to nothing began the time of
+    a delivered job again, so in a task where something always runs it came only after `CHECKS_WAIT`."""
+    now = datetime(2026, 12, 27, 12, tzinfo=UTC)
+    main = UUID(int=1)
+
+    def work(pull: str | None, on: str) -> store.Work:
+        helper = store.Subagent(now, runs=False, reviews=True, moved=now + timedelta(minutes=9))
+        touches = store.Touches([store.Touch(main, on, now)], {})
+        found = store.Working([store.Item(pull, subagent=helper, reviews=True)], touches, now)
+        return store.work_on(found, "o/r#1", (main, "idle", None, now + timedelta(minutes=5)))
+
+    minutes: dict[tuple[str | None, str], tuple[int, int | None]] = {
+        (None, "o/r#1"): (9, 5),
+        ("o/r#1", "o/r#1"): (9, 9),
+        ("o/r#1", "o/r#2"): (9, 9),
+        ("o/r#2", "o/r#1"): (5, 5),
+        (None, "o/r#2"): (9, None),
+    }
+    for (pull, on), (quiet, rested) in minutes.items():
+        found = work(pull, on)
+        assert found.quiet_since == now + timedelta(minutes=quiet)
+        assert found.rested_since == (None if rested is None else now + timedelta(minutes=rested))
 
 
 def test_a_helper_of_another_pull_request_delays_no_second_start_of_a_review(ops: Ops) -> None:
@@ -614,7 +686,7 @@ def test_writes_that_may_be_missing_leave_the_hub_unable_to_tell() -> None:
     for found in (whole, cut):  # what happened since then is all known
         assert found.every(late, None) == ["o/r#2"]
         assert (found.on(main, at(6)), found.on(main, None)) == ("o/r#3", "o/r#2")
-        assert found.on(writer, None) == store.ELSEWHERE  # `_may_work` counts it wherever it is
+        assert found.on(writer, None) == store.ELSEWHERE  # `Touches.fixes` ties it by its job
 
 
 def test_a_push_that_runs_names_no_pull_request(ops: Ops) -> None:
@@ -707,7 +779,9 @@ def test_a_failed_read_of_the_tasks_to_lead_never_ends_the_pass(
     assert "coordinator.enrol reading the tasks failed" in caplog.text
 
 
-def test_a_light_run_only_its_time_limit_ended_is_no_fix_job_yet(ops: Ops) -> None:
+@pytest.mark.parametrize("ended", ["time_limit", "runner"])
+def test_a_light_run_only_its_time_limit_or_a_runner_ended_is_no_fix_job_yet(ops: Ops, ended: str) -> None:
+    """Red before for `runner`: the fix job at once, for a check no change of the head broke."""
     task, session = ops.session()
     repo = _pull(ops, task)
     _session(ops, session, "idle")
@@ -720,7 +794,7 @@ def test_a_light_run_only_its_time_limit_ended_is_no_fix_job_yet(ops: Ops) -> No
         repo,
     )
     _review(ops, repo, 1, "no_defect", comment=None, at=now, record=(task, session))
-    details = {"check_details": {"not_started": [], "helpers": [], "time_limit": [91]}}
+    details = {"check_details": {"not_started": [], "helpers": [], "time_limit": [], ended: [91]}}
     _checks(ops, repo, "failure", built=now, red=True, more=details)
     _sweep(ops, now)
     state = _state(ops, task)
@@ -731,6 +805,107 @@ def test_a_light_run_only_its_time_limit_ended_is_no_fix_job_yet(ops: Ops) -> No
     ordered = _state(ops, task).order
     assert ordered is not None
     assert ordered.kind == "fix_checks"
+
+
+def test_light_checks_nobody_starts_get_a_job_after_the_light_wait(ops: Ops) -> None:
+    """Red before: after 6 hours."""
+    task, session = ops.session()
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    now = _now(ops)
+    _review(ops, repo, 1, "no_defect", comment=None, at=now, record=(task, session))
+    orders = []
+    for later in (timedelta(), machine.LIGHT_WAIT - timedelta(minutes=1), machine.LIGHT_WAIT + timedelta(minutes=1)):
+        _checks(ops, repo, "none", built=now + later, light_missing=True)
+        _sweep(ops, now + later)
+        orders.append(_state(ops, task).order)
+    assert orders[:2] == [None, None]
+    assert orders[2] is not None
+    assert (orders[2].kind, orders[2].reason) == ("ask", "checks")
+
+
+def _start(
+    ops: Ops, repo: str, kind: str, at: datetime, *, claimed: bool = True, head: str = HEAD, **detail: str
+) -> None:
+    """A start of the light checks, or the question about a lost one, as the flow records it."""
+    key = UUID(str(uuid7())).hex * 2
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, 'live', %s, %s)",
+        *(str(uuid7()), ops.desk.org, repo, NUMBER, head, kind, key, Jsonb({"cycle": "0", **detail}), at),
+    )
+    if claimed:
+        ops.desk.execute(
+            "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at)"
+            " VALUES (%s, %s, %s, 'claimed', %s)",
+            *(str(uuid7()), ops.desk.org, key, at),
+        )
+
+
+def test_light_checks_whose_start_and_recovery_were_lost_get_a_job_at_once(ops: Ops) -> None:
+    """The flow asked `ci_lost`, which nobody carried out. Red on the old state: the job came after 6 hours."""
+    task, session = ops.session()
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    now, minute = _now(ops), timedelta(minutes=1)
+    _review(ops, repo, 1, "no_defect", comment=None, at=now, record=(task, session))
+
+    def swept(later: timedelta) -> machine.State:
+        _checks(ops, repo, "none", built=now + later, light_missing=True)
+        _sweep(ops, now + later)
+        found: machine.State = _state(ops, task)
+        return found
+
+    _start(ops, repo, "ci_dispatch", now, records="true")
+    waiting = swept(minute)
+    assert (waiting.step, waiting.order, waiting.wait_reason) == ("checks", None, "light_missing")
+    assert waiting.wait_until == waiting.stuck_since + machine.LIGHT_WAIT  # type: ignore[operator]
+    _start(ops, repo, "ci_recover", now + 11 * minute, records="true", no_run="true")
+    # what another head, an earlier open cycle or another question recorded counts nothing
+    _start(ops, repo, "ask", now, claimed=False, reason="ci_lost", head="d" * 40)
+    _start(ops, repo, "ask", now, claimed=False, reason="ci_lost", cycle="1")
+    _start(ops, repo, "ask", now, claimed=False, reason="light_not_started")
+    recovered = swept(20 * minute)
+    assert recovered.order is None
+    assert recovered.wait_until is not None
+    assert abs(recovered.wait_until - (now + 26 * minute)) < timedelta(milliseconds=2)
+    _start(ops, repo, "ask", now + 21 * minute, claimed=False, reason="ci_lost")
+    asked = swept(22 * minute).order
+    assert asked is not None
+    assert (asked.kind, asked.reason) == ("ask", "checks")
+    # a run came after all: the job no session got is withdrawn, and the head waits for its checks
+    _checks(ops, repo, "pending", built=now + 23 * minute)
+    _sweep(ops, now + 23 * minute)
+    runs = _state(ops, task)
+    assert (runs.step, runs.order, runs.wait_reason) == ("checks", None, "checks_pending")
+
+
+def test_the_step_alone_orders_the_job_of_a_noted_lost_start(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """What the flow does after it recorded `ci_lost` (`prflow.jobs.sweep`): it notes the pull request, and the job
+    `coordinator.step` alone orders the job. No build and no pass of `coordinator.sweep` comes after the question."""
+    task, session = ops.session()
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    now, minute = _now(ops), timedelta(minutes=1)
+    _review(ops, repo, 1, "no_defect", comment=None, at=now, record=(task, session))
+    _start(ops, repo, "ci_dispatch", now, records="true")
+    _start(ops, repo, "ci_recover", now + 11 * minute, records="true", no_run="true")
+    _checks(ops, repo, "none", built=now + 20 * minute, light_missing=True)
+    _sweep(ops, now + 20 * minute)
+    assert _state(ops, task).order is None
+    monkeypatch.setattr(noted, "NOTED", noted.Noted())
+    monkeypatch.setattr(jobs, "_stepped", {})
+    monkeypatch.setattr(jobs, "_waiting", {})
+    at = now + 21 * minute
+    context = SimpleNamespace(pool=ops.hub.pool, clock=lambda: at, config=ops.hub.app.state.hub.config)
+    _start(ops, repo, "ask", at, claimed=False, reason="ci_lost")
+    jobs.step_noted(context)
+    assert _state(ops, task).order is None  # the question alone wakes nothing
+    noted.note_pull((UUID(repo), NUMBER))
+    jobs.step_noted(context)
+    asked = _state(ops, task).order
+    assert asked is not None
+    assert (asked.kind, asked.reason) == ("ask", "checks")
 
 
 def test_auto_fix_never_orders_a_conflict_the_machine_ordered(ops: Ops) -> None:

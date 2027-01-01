@@ -4,8 +4,8 @@ belongs to the feature `work_management`: while it is off the route does not exi
 
 | Route | Right | |
 |---|---|---|
-| `GET /v1/tasks/{task}/worklogs?before&limit` | `task:read` | → `{worklogs, next_before, total, time}`, every log of
-  the task, live and voided, newest first |
+| `GET /v1/tasks/{task}/worklogs?before&limit&sort` | `task:read` | → `{worklogs, next_before, total, time}`, every log
+  of the task, live and voided, newest first or, with `sort=oldest`, oldest first |
 | `POST /v1/tasks/{task}/worklogs` | `task:write` | `{worklog_id, started_at, seconds, user_id?, adjust?,
   remaining_seconds?, replaces_id?}` → `{worklog, time}`; `replaces_id` is the edit of a log |
 | `POST /v1/tasks/{task}/worklogs/{worklog}/void` | `task:write` | `{remaining_seconds?}` → `{worklog, time}` |
@@ -22,9 +22,10 @@ database still chose such a transaction for (the previous hub code during a roll
 conflict` with `detail.reason` `hierarchy` (`agent_hub.workitems.store.concurrent`), never a `5xx`, and the request may
 be sent again.
 
-The list is newest first with the cursor of the other lists (`next_before`), `limit` 1 to 200 (default 50), and
-names on every page the number of logs over all of them (`total`, at most `store.LOGS_TOTAL_MAX` + 1: more than
-`store.LOGS_TOTAL_MAX`). The read log `read.task.worklogs` is written by the pipeline.
+The list has the cursor of the other lists (`next_before`), which belongs to its order (`agent_hub.events.views`),
+`limit` 1 to 200 (default 50), and names on every page the number of logs over all of them (`total`, at most
+`store.LOGS_TOTAL_MAX` + 1: more than `store.LOGS_TOTAL_MAX`). The read log `read.task.worklogs` is written by the
+pipeline.
 """
 
 from __future__ import annotations
@@ -37,6 +38,7 @@ from pydantic import Field
 
 from agent_hub.auth.fields import Strict, Uuid7
 from agent_hub.errors import HubError
+from agent_hub.events import views
 from agent_hub.events.routes import parse_count
 from agent_hub.features import WORK_MANAGEMENT
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
@@ -80,10 +82,14 @@ def _count(text: str | None, default: int, minimum: int, maximum: int) -> int:
     return parse_count(text, default, minimum, maximum)
 
 
-def _list(context: HubContext, user: UUID, task_id: UUID, before: str | None, limit: int) -> dict[str, Any]:
+def _list(
+    context: HubContext, user: UUID, task_id: UUID, before: str | None, limit: int, *, sort: str | None
+) -> dict[str, Any]:
     with context.pool.connection() as connection:
         task = readable_task(connection, user, task_id)
-        return store.list_logs(connection, task, before=before, limit=limit)
+        asked = views.view(sort)
+        after, oldest = asked.after(before), asked.sort == views.OLDEST
+        return store.list_logs(connection, task, after=after, limit=limit, oldest=oldest, mark=asked.mark)
 
 
 def _log(context: HubContext, user: UUID, task_id: UUID, body: WorklogRequest) -> tuple[dict[str, Any], Effects]:
@@ -128,11 +134,17 @@ def _void(
     feature=WORK_MANAGEMENT,
 )
 async def get_worklogs(
-    context: Context, principal: CurrentPrincipal, task: str, *, before: str | None = None, limit: str | None = None
+    context: Context,
+    principal: CurrentPrincipal,
+    task: str,
+    *,
+    before: str | None = None,
+    limit: str | None = None,
+    sort: str | None = None,
 ) -> dict[str, Any]:
     count = _count(limit, store.LIST_DEFAULT, 1, store.LIST_MAX)
     user = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(_list, context, user, path_id(task), before, count)
+    return await asyncio.to_thread(_list, context, user, path_id(task), before, count, sort=sort)
 
 
 @router.post("/v1/tasks/{task}/worklogs", auth="browser", right="task:write", feature=WORK_MANAGEMENT)

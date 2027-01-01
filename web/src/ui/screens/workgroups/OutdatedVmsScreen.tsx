@@ -2,7 +2,8 @@
 // section 7.2, ADR-093): a row per hold of each VM (one row for a VM nothing holds), per paused session that moves along
 // and per session that continues without the state of the old VM. `?vm=` and `?kind=` choose one VM and one of these
 // kinds, as the row of the workgroup and the confirmation of "Switch now" link them. The hub serves the switch status
-// with the devices of the workgroup, whole. The first row of each VM that the filters and the search leave offers "Switch
+// with the devices of the workgroup, whole; the VMs stand in its one order, each with its rows
+// together: a VM has several holds, so an order by their times would be computed here (KONZEPT E-101). The first row of each VM that the filters and the search leave offers "Switch
 // now" (`VmSwitchDialog.tsx`) unless the VM switches already, as the row of the workgroup does for the first ten VMs; the
 // hub refuses members without administration rights.
 import '../../../core/i18n/lazy/workgroups';

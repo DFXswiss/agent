@@ -15,6 +15,7 @@ from agent_hub.contexts import involvement
 from agent_hub.crypto import context
 from agent_hub.crypto.encoding import format_time
 from agent_hub.operations import limits
+from agent_hub.pulls.covered import created as created_pulls
 from agent_hub.subscription_kinds import BY_KIND
 from tests.platform.hub.agents.support import agent_client
 from tests.platform.hub.autofix.support import without_auto_fix
@@ -188,6 +189,31 @@ def test_a_pull_request_leads_to_every_task_and_session(checkpoints: Checkpoints
         assert error(client.get(path(ops))) == (200, found)
     for client in (scene.stranger.browser, agent_client(hub, UUID(scene.stranger.id))):
         assert client.get(path(ops)).status_code in (403, 404)
+
+
+@pytest.mark.parametrize(
+    ("op_type", "role", "wakes"),
+    [
+        ("github.create_pull_request", "created", 1),
+        ("github.create_pull_request", "adopted", 1),
+        ("github.push", "pushed", 0),
+        ("github.merge_base", "resolved_conflicts", 0),
+        ("github.comment", "commented", 0),
+        ("github.get_pull_request", "read", 0),
+    ],
+)
+def test_a_registered_creation_wakes_the_job_that_keeps_it(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, op_type: str, role: str, wakes: int
+) -> None:
+    """`created` and `adopted` and no other role, and no repetition of a row (ADR-4675)."""
+    assert {"created", "adopted"} == created_pulls.ROLES
+    _task, session = ops.session()
+    operation = done(ops, session, op_type)
+    woken: list[str] = []
+    monkeypatch.setattr(created_pulls, "wake_job", woken.append)
+    for replayed in (False, True):
+        assert involve(ops, session, operation, role) == (200, {"replayed": replayed})
+    assert woken == [created_pulls.JOB] * wakes
 
 
 def test_an_unlinked_pull_request_shows_who_worked_on_it(ops: Ops) -> None:

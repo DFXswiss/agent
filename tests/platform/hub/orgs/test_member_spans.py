@@ -281,11 +281,14 @@ it first sleeps `commit_delay` microseconds (the most the server takes), however
 with the server's lock of the log's write in hand, so every waiting commit of any other session stands behind it: a
 test that uses them stalls the tests beside it (F-PR2306). No test of this file uses them any more: `commit_waits` tells
 the wait without one."""
+FLUSH_SECONDS = FLUSH["commit_delay"] / 1_000_000
+"""How long such a commit waits at least. No maximum of a statement (`agent_hub.http.maximum`): the server takes no
+longer delay, so the wait is told by its own length."""
 
 
 @contextmanager
 def slow_flush(database: HubDatabase) -> Iterator[Pool]:
-    """A pool of one connection of the hub's writer whose waiting commits take over 100 ms (`FLUSH`); no other
+    """A pool of one connection of the hub's writer whose waiting commits take over `FLUSH_SECONDS`; no other
     connection gets the settings: the role has them only while this one is opened."""
     role = sql.Identifier(database.writer_role)
     with database.admin() as admin:
@@ -325,9 +328,9 @@ def only_reads_the_cursor(database: HubDatabase, config: HubConfig, owner: str) 
     assert not [text for text in texts if text.startswith(("INSERT", "UPDATE", "DELETE"))]
 
 
-def no_statement_over_the_budget(figures: list[timing.StatementFigures]) -> None:
+def no_statement_waited_for_the_flush(figures: list[timing.StatementFigures]) -> None:
     largest = max(figures, key=lambda item: item.largest)
-    assert largest.largest <= timing.BUDGET_SECONDS, largest
+    assert largest.largest <= FLUSH_SECONDS, largest
 
 
 def test_the_first_start_of_a_hub_without_an_org_waits_for_no_disk(

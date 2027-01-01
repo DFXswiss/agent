@@ -165,6 +165,10 @@
       "ORDER_TIMEOUT_MAX": "transport",
       "schedule_of": "format"
     },
+    "agent_runner.ci.beside": {
+      "LATE_KEEP_S": "transport",
+      "STARTS_KEEP_S": "transport"
+    },
     "agent_runner.ci.budgets": {
       "REPORT_TIMEOUT_S": "transport"
     },
@@ -173,6 +177,8 @@
       "BYPASS_KEEP_S": "transport",
       "Controller._ask_retry": "transport",
       "LEFT_KEEP_S": "transport",
+      "RELEASE_WAIT_MAX_S": "transport",
+      "RELEASE_WAIT_S": "transport",
       "RUNNER_ANSWER_S": "transport",
       "RUNNER_SLOW_ANSWER_S": "transport",
       "UNJUDGED_KEEP_S": "transport"
@@ -183,11 +189,7 @@
     "agent_runner.ci.github": {
       "ASK_S": "transport",
       "AppGitHub.gate_due.read": "format",
-      "GATE_RUN_CREATED_S": "transport",
-      "GIVEN_UP_S": "transport",
-      "LATE_S": "transport",
-      "SETTLED_S": "transport",
-      "SKEW_S": "transport"
+      "GATE_RUN_CREATED_S": "transport"
     },
     "agent_runner.ci.keep": {
       "rank": "format"
@@ -221,7 +223,8 @@
     "agent_runner.contexts.involvement": {
       "CORE_FRESH_S": "transport",
       "CORE_PAUSE_S": "transport",
-      "CORE_WAIT_S": "transport"
+      "CORE_WAIT_S": "transport",
+      "SOON_S": "transport"
     },
     "agent_runner.crypto.centralsecrets.buildrule": {
       "TIMEOUT_DEFAULT": "format",
@@ -265,11 +268,20 @@
     "agent_runner.github.gitdata": {
       "_common": "format"
     },
+    "agent_runner.github.gitmirror": {
+      "CONNECT_S": "transport",
+      "FIRST_BYTE_S": "transport",
+      "IDLE_S": "transport",
+      "TOTAL_S": "transport"
+    },
     "agent_runner.github.gitsend": {
       "DROP_S": "transport",
       "HELD_S": "transport",
       "STALE_MAX": "transport",
       "STALE_S": "transport"
+    },
+    "agent_runner.github.gitwhole": {
+      "SECONDS": "transport"
     },
     "agent_runner.github.merge": {
       "LOCK_POLL_S": "transport"
@@ -408,6 +420,18 @@
     "agent_runner.model.ordered": {
       "POLL_S": "transport"
     },
+    "agent_runner.model.policy": {
+      "CHILD_LOGIN_WAIT_S": "format"
+    },
+    "agent_runner.notices.delivery": {
+      "PENDING_S": "transport"
+    },
+    "agent_runner.notices.tasks": {
+      "LISTEN_RETRY_S": "transport"
+    },
+    "agent_runner.operations.creations": {
+      "SENT_SPAN_S": "transport"
+    },
     "agent_runner.operations.pipeline": {
       "PERIOD_S": "transport",
       "STORE_ATTEMPTS": "transport"
@@ -432,6 +456,9 @@
     },
     "agent_runner.queries.refetch": {
       "latest_name": "format"
+    },
+    "agent_runner.queries.tools.get_operation": {
+      "POLL_S": "transport"
     },
     "agent_runner.quota.parsers": {
       "MAX_EPOCH_S": "format",
@@ -647,14 +674,17 @@
       "BROWSE_RESERVE": "transport",
       "CALL_MARGIN": "transport",
       "CRYPT_TIMEOUT": "physics",
+      "DEVICE_SECONDS": "transport",
       "GUEST_MARGIN": "transport",
       "LINK_PHASE_SECONDS": "transport",
+      "LIST_SECONDS": "transport",
       "POLL_AFTER_MIN": "transport",
       "QUEUE_POLL": "transport",
       "READY_POLL_S": "transport",
       "SILENT_HUB_S": "transport",
       "START_TIMEOUT": "transport",
       "SYNC_TIMEOUT": "transport",
+      "VOLUME_GRACE": "transport",
       "WAIT_LOG_S": "format",
       "_budget": "transport"
     },
@@ -665,6 +695,9 @@
     "agent_runner.workvm.placed_source": {
       "RESUME_SECONDS": "transport",
       "TRAVEL_SECONDS": "transport"
+    },
+    "agent_runner.workvm.placed_target": {
+      "REOPEN_SECONDS": "transport"
     },
     "agent_runner.workvm.calls": {
       "BUSY_SECONDS": "transport",

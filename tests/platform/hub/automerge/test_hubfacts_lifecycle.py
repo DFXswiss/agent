@@ -7,8 +7,8 @@ cannot read give no order until the next build.
 
 A real PostgreSQL. GitHub is left out where its own tests cover it: the reader's reads of the pull requests
 (`tests/platform/hub/pulls/test_pull_reader.py`) and the build's reads (`test_hubfacts_build.py`,
-`test_hubfacts_device_parity.py`) are stand-ins here, so the pass runs exactly the build loop, the keeping and the
-decision."""
+`test_hubfacts_device_parity.py`) and the read of what the base changed (`test_basestate.py`) are stand-ins here, so
+the pass runs exactly the build loop, the keeping and the decision."""
 
 from __future__ import annotations
 
@@ -23,13 +23,13 @@ from uuid import UUID
 import pytest
 
 from agent_hub import features
-from agent_hub.automerge import hubfacts, review_columns, visual_carry
+from agent_hub.automerge import basestate, hubfacts, review_columns, visual_carry
 from agent_hub.automerge import store as automerge_store
 from agent_hub.automerge.conditions import Conditions
 from agent_hub.automerge.rules import checks
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import OFF
-from agent_hub.pulls import leftovers
+from agent_hub.pulls import derive, handoff, leftovers
 from agent_hub.pulls import reader as pull_reader
 from agent_hub.pulls.github_app import GitHubAppError
 from tests.platform.hub.automerge import support
@@ -99,7 +99,13 @@ class Scene:
 
         monkeypatch.setattr(pull_reader.Reader, "_reconcile_due", nothing)
         monkeypatch.setattr(pull_reader.Reader, "_read_queue", nothing)
+
+        # what the base changed, which a build reads while the merge executor is on: the head contains its base
+        async def state(*_args: Any) -> dict[str, Any]:
+            return dict(support.UNMOVED)
+
         monkeypatch.setattr(hubfacts, "build", build)
+        monkeypatch.setattr(basestate, "state", state)
 
     def run(self, *builds: Any) -> None:
         """One pass of the reader with these builds."""
@@ -168,6 +174,311 @@ def test_a_merge_commit_s_run_whose_app_contradicts_itself_replaces_no_other(sce
     assert scene.desk.rows(
         "SELECT github_id, conclusion FROM hub.core_check WHERE head_sha = %s ORDER BY github_id", MERGE
     ) == [(40, "failure"), (41, "success")]
+
+
+def _run(ident: int, conclusion: str | None, *, apart: bool = False) -> dict[str, Any]:
+    status = "in_progress" if conclusion is None else "completed"
+    found = {"name": "build", "status": status, "conclusion": conclusion, "id": ident}
+    return found | ({checks.APART: True} if apart else {})
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "kept"),
+    [
+        # the proof comes with the end of the run, and it goes
+        ([_run(41, None, apart=True)], [_run(41, "success")], [(41, "", "success")]),
+        ([_run(41, None)], [_run(41, "success", apart=True)], [(41, "apart", "success")]),
+        # an older run of the name stands or comes back beside it
+        (
+            [_run(40, "failure"), _run(41, None, apart=True)],
+            [_run(40, "failure"), _run(41, "success")],
+            [(41, "", "success")],
+        ),
+        (
+            [_run(40, "failure"), _run(41, None)],
+            [_run(40, "failure"), _run(41, "success", apart=True)],
+            [(40, "", "failure"), (41, "apart", "success")],
+        ),
+        # a newer run came with the proof, and one that GitHub lists in place of the other
+        (
+            [_run(41, None, apart=True)],
+            [_run(41, "failure"), _run(42, "success")],
+            [(42, "", "success")],
+        ),
+        (
+            [_run(41, None, apart=True)],
+            [_run(42, "success", apart=True)],
+            [(41, "apart", None), (42, "apart", "success")],
+        ),
+        # GitHub lists the latest run of a name alone, so a pass that displaces an unproven failure hides none
+        (
+            [_run(41, "failure", apart=True)],
+            [_run(42, "success")],
+            [(41, "apart", "failure"), (42, "", "success")],
+        ),
+        # GitHub's list and the hub's own row beside it name one run, only one of them the contradiction
+        ([], [_run(41, "success"), _run(41, "success", apart=True)], [(41, "apart", "success")]),
+    ],
+)
+def test_successive_builds_keep_one_row_of_a_merge_commit_s_run(
+    scene: Scene, before: list[dict[str, Any]], after: list[dict[str, Any]], kept: list[tuple[int, str, str]]
+) -> None:
+    """Review 2 of #4560: a run whose App proved something only at its end stood in two rows, one of them unfinished
+    for ever, and a link that names the check waited for it."""
+    scene.run(built(merge=(MERGE, before, [])))
+    scene.later("UPDATE hub.core_pull SET changed_at = changed_at + interval '1 second' WHERE repo_id = %s")
+    scene.run(built(merge=(MERGE, after, [])))
+    assert _kept_runs(scene) == kept
+
+
+def _kept_runs(scene: Scene) -> list[tuple[int, str, str | None]]:
+    return [
+        (ident, "apart" if workflow == derive.apart(ident) else workflow, conclusion)
+        for ident, workflow, conclusion in scene.desk.rows(
+            "SELECT github_id, workflow, conclusion FROM hub.core_check WHERE head_sha = %s"
+            " ORDER BY github_id, workflow",
+            MERGE,
+        )
+    ]
+
+
+@pytest.mark.parametrize("apart", [True, False])
+@pytest.mark.parametrize("seconds", [0, 1])
+def test_a_build_says_nothing_of_a_run_written_after_it_began(scene: Scene, seconds: int, apart: bool) -> None:
+    """Reviews of #4628: what GitHub listed before a delivery came says nothing of the row the delivery wrote, and the
+    run gets no second one under the other key."""
+    scene.desk.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, github_id, read_at)"
+        " SELECT gen_random_uuid(), org_id, id, %s, 'check_run', %s, 'build', 'in_progress', 41, %s"
+        " FROM hub.core_repo WHERE id = %s",
+        MERGE,
+        derive.apart(41) if apart else "",
+        FIXED_NOW + timedelta(seconds=seconds),
+        str(scene.repo.id),
+    )
+    scene.run(built(merge=(MERGE, [_run(41, "success", apart=not apart)], [])))
+    of_row, of_list = ("apart", "") if apart else ("", "apart")
+    assert _kept_runs(scene) == [(41, of_row, None) if seconds else (41, of_list, "success")]
+
+
+def test_a_build_keeps_a_failure_an_older_run_took_the_row_of(scene: Scene) -> None:
+    """Review 2 of #4628: run 41 failed apart and proves its App now; while the build ran, the late pass of 40 took the
+    row of the name. The build deleted the row of 41 and wrote it nowhere."""
+    scene.run(built(merge=(MERGE, [_run(41, "failure", apart=True)], [])))
+    scene.desk.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id, read_at)"
+        " SELECT gen_random_uuid(), org_id, id, %s, 'check_run', 'build', 'completed', 'success', 40, %s"
+        " FROM hub.core_repo WHERE id = %s",
+        MERGE,
+        FIXED_NOW + timedelta(seconds=1),
+        str(scene.repo.id),
+    )
+    scene.later("UPDATE hub.core_pull SET changed_at = changed_at + interval '1 second' WHERE repo_id = %s")
+    scene.run(built(merge=(MERGE, [_run(41, "failure")], [])))
+    assert _kept_runs(scene) == [(41, "", "failure")]
+
+
+@pytest.mark.parametrize(
+    ("after", "kept"),
+    [
+        (_run(42, "success"), [(41, "apart", "failure"), (42, "", "success")]),
+        # GitHub opened the ended run again (Review 1 of #4628)
+        (_run(41, None, apart=True), [(41, "apart", None)]),
+    ],
+)
+def test_a_build_ends_a_run_that_is_listed_no_more_from_the_mirror(
+    scene: Scene, after: dict[str, Any], kept: list[tuple[int, str, str]]
+) -> None:
+    """Review 2 of #4628: another run of the name displaced the unfinished run 41 from GitHub's list, and it failed."""
+    scene.run(built(merge=(MERGE, [_run(41, None, apart=True)], [])))
+    scene.desk.execute("UPDATE hub.core_repo SET github_id = COALESCE(github_id, 7) WHERE id = %s", str(scene.repo.id))
+    scene.desk.execute(
+        "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, app_id, app_slug, status, conclusion,"
+        " fact_digest, seq, as_of, written_at, source, owner) SELECT 41, github_id, %s, 'build', 777, 'dfx-agent',"
+        " 'completed', 'failure', sha256('f'), 1, now(), now(), 'delivery', split_part(full_name, '/', 1)"
+        " FROM hub.core_repo WHERE id = %s",
+        MERGE,
+        str(scene.repo.id),
+    )
+    scene.later("UPDATE hub.core_pull SET changed_at = changed_at + interval '1 second' WHERE repo_id = %s")
+    scene.run(built(merge=(MERGE, [after], [])))
+    assert _kept_runs(scene) == kept
+
+
+def _mirrored(scene: Scene, ident: int, conclusion: str, slug: str) -> None:
+    """The mirror holds the run `ident` as ended an hour before the builds."""
+    scene.desk.execute("UPDATE hub.core_repo SET github_id = COALESCE(github_id, 7) WHERE id = %s", str(scene.repo.id))
+    ended = FIXED_NOW - timedelta(hours=1)
+    scene.desk.execute(
+        "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, app_id, app_slug, status, conclusion,"
+        " fact_digest, seq, as_of, written_at, source, owner) SELECT %s, github_id, %s, 'build', 777, %s,"
+        " 'completed', %s, sha256('f'), 1, %s, %s, 'delivery', split_part(full_name, '/', 1)"
+        " FROM hub.core_repo WHERE id = %s",
+        ident,
+        MERGE,
+        slug,
+        conclusion,
+        ended,
+        ended,
+        str(scene.repo.id),
+    )
+
+
+def _build(scene: Scene, *runs: dict[str, Any]) -> None:
+    """The next build of the merge commit, whose list names `runs`."""
+    scene.later("UPDATE hub.core_pull SET changed_at = changed_at + interval '1 second' WHERE repo_id = %s")
+    scene.run(built(merge=(MERGE, list(runs), [])))
+
+
+@pytest.mark.parametrize("seen", [True, False], ids=["the end in a row", "the end in the mirror alone"])
+def test_a_run_a_build_saw_opened_again_ends_by_a_later_end_alone(scene: Scene, seen: bool) -> None:
+    """Review 2 of #4628: run 41 had passed, the next build saw it opened again, and the one after it lists 42 in its
+    place. The mirror's old end restored the pass."""
+    _mirrored(scene, 41, "success", "dfx-agent")
+    if seen:
+        _build(scene, _run(41, "success", apart=True))
+    _build(scene, _run(41, None, apart=True))
+    for _ in range(2):
+        _build(scene, _run(42, "success"))
+        assert _kept_runs(scene) == [(41, "apart", None), (42, "", "success")]
+    scene.desk.execute(
+        "UPDATE hub.gh_check_run SET conclusion = 'failure', as_of = %s, written_at = %s",
+        FIXED_NOW,
+        FIXED_NOW + timedelta(seconds=1),
+    )
+    _build(scene, _run(42, "success"))
+    assert _kept_runs(scene) == [(41, "apart", "failure"), (42, "", "success")]
+
+
+def test_a_second_copy_of_an_end_before_the_start_ends_no_run_a_build_saw_opened_again(scene: Scene) -> None:
+    """Review 1 of #4628: the end of run 41 lies an hour before its start, so the row's time has to lie after both."""
+    began, ended = FIXED_NOW - timedelta(hours=1), FIXED_NOW - timedelta(hours=2)
+    end = handoff.Check("check_run", MERGE, "build", "completed", "success", 41, began, ended, ended)
+    [(org_id,)] = scene.desk.rows("SELECT org_id FROM hub.core_repo WHERE id = %s", str(scene.repo.id))
+    repo = handoff.Repo(scene.repo.id, org_id, None, frozenset())
+    with scene.desk.hub.pool.connection() as connection:
+        assert handoff.write_check(connection, repo, end, FIXED_NOW - timedelta(minutes=1))
+    _build(scene, _run(41, None))
+    with scene.desk.hub.pool.connection() as connection:
+        assert not handoff.write_check(connection, repo, end, FIXED_NOW + timedelta(seconds=9))
+    assert _kept_runs(scene) == [(41, "", None)]
+
+
+def test_a_reopened_run_of_a_build_whose_end_the_mirror_alone_holds_lies_after_its_start(scene: Scene) -> None:
+    """Review 1 of #4865: the row held the start alone, after the end in the mirror, and got the start's time."""
+    began, ended = FIXED_NOW - timedelta(minutes=30), FIXED_NOW - timedelta(hours=1)
+    [(org_id,)] = scene.desk.rows("SELECT org_id FROM hub.core_repo WHERE id = %s", str(scene.repo.id))
+    repo = handoff.Repo(scene.repo.id, org_id, None, frozenset())
+    start = handoff.Check("check_run", MERGE, "build", "in_progress", None, 41, began, None, began)
+    end = handoff.Check("check_run", MERGE, "build", "completed", "success", 41, began, ended, ended)
+    with scene.desk.hub.pool.connection() as connection:
+        assert handoff.write_check(connection, repo, start, FIXED_NOW - timedelta(minutes=1))
+    _mirrored(scene, 41, "success", "vendor")
+    written = []
+    for _ in range(2):
+        _build(scene, _run(41, None))
+        written += scene.desk.rows("SELECT updated_at, read_at FROM hub.core_check WHERE github_id = 41")
+    assert written[0] == written[1]
+    with scene.desk.hub.pool.connection() as connection:
+        assert not handoff.write_check(connection, repo, end, FIXED_NOW + timedelta(seconds=9))
+    assert _kept_runs(scene) == [(41, "", None)]
+
+
+def test_an_older_run_a_build_lists_takes_no_row_of_a_newer_failure(scene: Scene) -> None:
+    """Review 1 of #4865: the mirror's end proved the failed 41, and the list named the older pass 40 alone."""
+    _build(scene, _run(41, None, apart=True))
+    _mirrored(scene, 41, "failure", "vendor")
+    late = FIXED_NOW + timedelta(seconds=1)
+    scene.desk.execute("UPDATE hub.gh_check_run SET as_of = %s, written_at = %s", FIXED_NOW, late)
+    for _ in range(2):
+        _build(scene, _run(40, "success"))
+        assert _kept_runs(scene) == [(41, "", "failure")]
+    _build(scene, _run(42, "success"))
+    assert _kept_runs(scene) == [(42, "", "success")]
+
+
+def test_a_build_names_a_run_as_its_end_in_the_mirror_does(scene: Scene) -> None:
+    """Review 2 of #4628: run 41 began as `lint` and failed as the hub's verdict `agent/ci`; its old name made it a
+    display, so the build took the failure away."""
+    _build(scene, _run(41, None, apart=True) | {"name": "lint"})
+    _mirrored(scene, 41, "failure", "dfx-agent")
+    scene.desk.execute(
+        "UPDATE hub.gh_check_run SET name = 'agent/ci', app_id = 6080269, as_of = %s, written_at = %s",
+        FIXED_NOW,
+        FIXED_NOW + timedelta(seconds=1),
+    )
+    _build(scene, _run(42, "success", apart=True))
+    assert _kept_runs(scene) == [(41, "", "failure"), (42, "apart", "success")]
+    assert scene.desk.rows("SELECT name FROM hub.core_check WHERE github_id = 41") == [("agent/ci",)]
+
+
+@pytest.mark.parametrize("apart", [True, False])
+def test_a_build_keeps_one_row_of_a_renamed_run(scene: Scene, apart: bool) -> None:
+    """Review 2 of #4628: the row of the old name stood unfinished beside the new one."""
+    _build(scene, _run(41, None, apart=apart) | {"name": "lint"})
+    _build(scene, _run(41, "success", apart=apart))
+    assert _kept_runs(scene) == [(41, "apart" if apart else "", "success")]
+
+
+@pytest.mark.parametrize("change", ["apart", "renamed"])
+def test_a_build_brings_back_the_run_that_one_had_replaced(scene: Scene, change: str) -> None:
+    """Review 1 of #4628: run 41 leaves the row it had taken from the failure of 40, which stood nowhere then. GitHub
+    lists 41 alone; the start of 40 that comes late takes nothing back."""
+    _mirrored(scene, 40, "failure", "vendor")
+    _build(scene, _run(41, "success"))
+    assert _kept_runs(scene) == [(41, "", "success")]
+    _build(scene, _run(41, "success", apart=True) if change == "apart" else _run(41, "success") | {"name": "lint"})
+    kept = [(40, "", "failure"), (41, "apart" if change == "apart" else "", "success")]
+    assert _kept_runs(scene) == kept
+    began = FIXED_NOW - timedelta(hours=2)
+    late = handoff.Check("check_run", MERGE, "build", "in_progress", None, 40, began, None, began)
+    with scene.desk.hub.pool.connection() as connection:
+        [(org_id,)] = connection.execute("SELECT org_id FROM hub.core_repo WHERE id = %s", (scene.repo.id,)).fetchall()
+        repo = handoff.Repo(scene.repo.id, org_id, None, frozenset())
+        assert not handoff.write_check(connection, repo, late, FIXED_NOW + timedelta(seconds=9))
+    assert _kept_runs(scene) == kept
+
+
+def test_a_build_brings_no_run_back_where_github_lists_a_proven_one_of_the_name(scene: Scene) -> None:
+    _mirrored(scene, 40, "failure", "vendor")
+    _build(scene, _run(41, "success"))
+    _build(scene, _run(41, "success", apart=True), _run(42, "success"))
+    assert _kept_runs(scene) == [(41, "apart", "success"), (42, "", "success")]
+
+
+def test_a_build_writes_no_older_run_over_a_row_written_after_it_began(scene: Scene) -> None:
+    """Review 2 of #4628: GitHub's list named the pass of 40, and the failure of 41 came while the build ran."""
+    scene.desk.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id, read_at)"
+        " SELECT gen_random_uuid(), org_id, id, %s, 'check_run', 'build', 'completed', 'failure', 41, %s"
+        " FROM hub.core_repo WHERE id = %s",
+        MERGE,
+        FIXED_NOW + timedelta(seconds=1),
+        str(scene.repo.id),
+    )
+    scene.run(built(merge=(MERGE, [_run(40, "success")], [])))
+    assert _kept_runs(scene) == [(41, "", "failure")]
+
+
+@pytest.mark.parametrize("doubted", [False, True])
+def test_a_build_ends_the_two_rows_an_earlier_version_left_of_one_run(scene: Scene, doubted: bool) -> None:
+    """The rows as #4560 left them: the unfinished one is taken back, with a copy in the history, and no other run's."""
+    scene.run(built(merge=(MERGE, [_run(41, "success", apart=True)], [])))
+    scene.desk.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, github_id, read_at)"
+        " SELECT gen_random_uuid(), org_id, id, %s, 'check_run', name, 'in_progress', ident, %s"
+        " FROM hub.core_repo, (VALUES ('build', 41), ('lint', 7)) AS v(name, ident) WHERE id = %s",
+        MERGE,
+        FIXED_NOW,
+        str(scene.repo.id),
+    )
+    scene.later("UPDATE hub.core_pull SET changed_at = changed_at + interval '1 second' WHERE repo_id = %s")
+    scene.run(built(merge=(MERGE, [_run(41, "success", apart=doubted)], [])))
+    assert _kept_runs(scene) == [(7, "", None), (41, "apart" if doubted else "", "success")]
+    removed = scene.desk.rows(
+        "SELECT old_values->>'github_id' FROM hub.row_history WHERE table_name = 'core_check' AND op = 'delete'"
+    )
+    assert removed == [("41",)]
 
 
 REVIEWED = (

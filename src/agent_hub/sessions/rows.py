@@ -55,6 +55,8 @@ organization of its owner serves it: that organization, as the last access decis
 (ADR-371 section 1).
 `agent_program` is the agent program the task runs, sent for every task (contracts/changes/TASK-AGENT-PROGRAM.md): a
 client reads it and assumes no program for a task without a `combination`.
+`waits` (ADR-4759) lists every part of the task that waits or is unknown, the oldest first, also while another part
+works: `{cause, since, until, session_id, operation_id}` as `agent_hub.sessions.work` derived it, stored with the state.
 `cut` (ADR-631 section 6 step 4): with `failover_of`, it names a session whose turn was cut on a device short of room,
 so this session repeats it after a move, not after a device failure.
 `model_outdated` (ADR-641 section 2 as amended 2026-12-12): with `failover_of`, it names a session the hub ended
@@ -80,6 +82,8 @@ TASK-SESSION-FACTS.md); web client and agent tool show them and compute none of 
 - `last_change_at` of a task: its last activity or its last state change, whichever is later.
 - `actions` of a task (`task_actions`): what may be done to it by its state; the client adds the writer right it
   verified itself.
+- `meaning` of a session (ADR-4759): what it does, `{kind, cause, since}` with `work`, `wait`, `rest`, `end` or
+  `unknown`, stored where the hub derives the task (`agent_hub.sessions.work.served`).
 - `running` of a session: it has not ended (`derive.FINAL`); `controls`: `interrupt` while a turn runs
   (`controls.INTERRUPTIBLE`) and `stop` until it begins to end (`derive.ENDING`), the two actions of
   `POST /v1/sessions/{session}/control`.
@@ -105,7 +109,6 @@ from agent_hub.features import WORK_MANAGEMENT, Switches
 from agent_hub.models.names import label_sql
 from agent_hub.profiles import store as profiles
 from agent_hub.profiles.model import ORCHESTRATOR
-from agent_hub.scheduler.sessionvms import program_sql
 from agent_hub.sessions.controls import INTERRUPTIBLE
 from agent_hub.sessions.derive import (
     CLOSED,
@@ -116,6 +119,7 @@ from agent_hub.sessions.derive import (
     model_outdated_sql,
     runner_not_updated_sql,
 )
+from agent_hub.sessions.work import served
 
 Connection = psycopg.Connection[Any]
 TASK_ACTIONS = ("close", "rename_agent", "set_identity", "set_profile", "set_modes", "start_agent")
@@ -254,7 +258,8 @@ _TASK_COLUMNS_REST = (
     " AND t.state_reason IN ('model_access_unavailable', 'combination_unavailable') THEN"
     " (SELECT a.cause->>'pool_org' FROM hub.session_access a WHERE a.session_id = (SELECT s.id FROM hub.session s"
     " WHERE s.task_id = t.id AND s.depth = 0 ORDER BY s.created_at DESC, s.id DESC LIMIT 1)) END,"
-    f" (SELECT {program_sql('p')} FROM (SELECT NULL::uuid AS id, t.id AS task_id) p)"
+    " t.agent_program,"
+    " t.waits"
 )
 TASK_COLUMNS = task_columns()
 """The task columns: `TASK_FIELDS`, then the chosen device and VM (ADR-075; `placement` only when one is chosen) and
@@ -276,9 +281,11 @@ likewise only while the feature is on), and its start and due
 date (ADR-906 section 5; `start_date`, `due_date`: calendar days `YYYY-MM-DD`, null without one; likewise only while
 the feature is on), and its sprint and story points (ADR-906 section 4; `sprint_id` and `points`, null without one,
 `agent_hub.workplan`; likewise only while the feature is on), then the organization that serves a hosted orchestrator
-(`serving_org_id`, module docstring), and last the agent program the task runs (`agent_program`, always: the one of its
-combination, else what the hub runs a task without one with - `agent_hub.scheduler.sessionvms.program_sql` of a session
-without a combination of its own, the one derivation every placement uses, read in the row's own statement). The rank
+(`serving_org_id`, module docstring), then the agent program the task runs (`agent_program`, always: the one of its
+combination, else what the hub runs a task without one with; the stored column `task.agent_program`, which the column's
+default and the trigger `task_combination_program` write when the task or its combination is written, so no read
+derives it - migration `20261231053644_task_agent_program`, KONZEPT E-101), and last the waits of the task (`waits`,
+always; ADR-4759). The rank
 of a task
 (ADR-906 section 3) is hub-internal and never a column of the row: a list ordered by it answers the order, never the
 value (`agent_hub.boards.rank`)."""
@@ -320,6 +327,7 @@ SESSION_FIELDS = (
     "recovery_attempt",
     "recovery_not_before",
     "binding",
+    "meaning",
 )
 MODEL_OUTDATED_SQL = model_outdated_sql("hub.session.failover_of")
 """SQL of `model_outdated` (module docstring): the session `failover_of` names ended `model_outdated`."""
@@ -340,7 +348,7 @@ SESSION_COLUMNS = (
     " THEN bound_family ELSE COALESCE((SELECT c.provider_family"
     " FROM hub.session_combination c WHERE c.session_id = hub.session.id), (SELECT c.provider_family"
     " FROM hub.task_combination c WHERE c.task_id = hub.session.task_id), bound_family) END,"
-    " 'model_id', bound_model_id) END,"
+    " 'model_id', bound_model_id) END, meaning,"
     " CASE WHEN state_reason = 'combination_unavailable' THEN COALESCE((SELECT a.cause ->> 'detail'"
     " FROM hub.session_access a WHERE a.session_id = hub.session.id), 'device_runtime') END,"
     f" {label_sql('hub.session.model_id')}, {label_sql('hub.session.bound_model_id')}"
@@ -441,8 +449,9 @@ def _task(row: tuple[Any, ...]) -> dict[str, Any]:
     device, vm, modes, completed_by, first_change, links, unended, monitor = row[base : base + 8]
     combination, status, resolution, status_at = row[base + 8 : base + 12]
     issue_type, type_id, parent, color, epic, key, original, remaining, spent = row[base + 12 : base + 21]
-    start, due, sprint, points, serving, program = row[base + 21 :]
+    start, due, sprint, points, serving, program, waits = row[base + 21 :]
     found["agent_program"] = program
+    found["waits"] = waits
     if combination is not None:
         found["combination"] = combination
     if serving is not None:
@@ -529,6 +538,7 @@ def _sessions(connection: Connection, found_rows: list[tuple[Any, ...]]) -> list
         row, (detail, label, bound_label) = full[: len(SESSION_FIELDS)], full[len(SESSION_FIELDS) :]
         found = _zip(SESSION_FIELDS, row)
         found["model_label"] = label
+        found["meaning"] = served(found["state"], found["meaning"])
         if found["binding"] is not None:
             found["binding"] = {**found["binding"], "model_label": bound_label}
         if detail is not None:

@@ -208,6 +208,29 @@ export function deviceChildren(build: Builder, node: DeviceNode): void {
 
 export const rowKey = (row: TreeRow): string => row.key;
 
+/** What a row names: its IDs and the names the page has for them. */
+const words = (row: TreeRow): readonly (string | null)[] => {
+  if (row.kind === 'vm') return [row.item.vm_id, row.wgName];
+  if (row.kind === 'session') return [row.item.session_id, row.title];
+  return row.kind === 'workvm' ? [row.item.workvm_id] : [];
+};
+
+/** The text a search of a list page of the tree matches, by the key of a row: that of its whole entry, so an entry (a
+ *  row of the first level with the rows below it) stays together. */
+export function entryTexts(rows: readonly TreeRow[]): ReadonlyMap<string, string> {
+  const entries: TreeRow[][] = [];
+  for (const row of rows) {
+    if (row.level === rows[0]!.level) entries.push([row]);
+    else entries.at(-1)!.push(row);
+  }
+  return new Map(
+    entries.flatMap((entry) => {
+      const text = entry.flatMap(words).join(' ');
+      return entry.map((row) => [row.key, text] as const);
+    }),
+  );
+}
+
 /** Whether two builds of a row render the same: every field the same value (entities by identity). */
 export function sameRow(a: TreeRow, b: TreeRow): boolean {
   const left = a as unknown as Record<string, unknown>;

@@ -270,10 +270,11 @@ Each kind has its own switch, `pull_records_closing` and `pull_records_notice` (
 
 Who writes which record, each in the transaction that writes what it records, in one statement:
 
-- `closing`, the hub: the coordinator's step that orders the closing job of a head whose reviews are clean and whose checks passed (`agent_hub.coordinator.store.step`).
-  Its codes are `finished` and, for a review carried over from an older head, `review1_carried` or `review2_carried`.
-  It is kept once per pull request and head (`pull_record_closing_once`); a second closing job of the same head writes nothing.
-  Only a task in the working mode `coordinator` has a closing job, so only such a task gets a closing record.
+- `closing`, the hub: the coordinator's step that closes a head whose reviews are clean and whose checks passed (`agent_hub.coordinator.store.step`): with a closing job, or without one while the hub leads the pull request and `records_decide` is on, because that job would hold no work.
+  A draft whose Ready is left to its session still gets that job ([ADR-3371](adr/3371-a-finished-pull-request-names-what-holds-it.md) point 7).
+  The codes of the record are `finished` and, for a review carried over from an older head, `review1_carried` or `review2_carried`.
+  It is kept once per pull request and head (`pull_record_closing_once`); a second closing of the same head writes nothing.
+  Only a task in the working mode `coordinator` has this step, so only such a task gets a closing record.
 - `notice`, the hub: every order of the guard of open pull requests (`agent_hub.openpulls.store`), with the code `told` for a notice to the session, `started` for a new main session, `gave_up` for a started session that ended without a new head, and `review2_model` beside it when the order asks for a new Review 2.
   The guard's count of a person-wait is a notice with the code `waits_for_person` and the login of the wait, when it has a login's form.
   The guard's own once-rules (`core_pull_order_once`) are the records' duplicate rule: one record per order or count.
@@ -304,7 +305,9 @@ A person starts both reviews, the release review and the security review, on the
   Amended on 2026-12-28 ([ADR-3765](adr/3765-the-platform-decides-who-reaches-a-repository.md), not built yet): from its package RA-07 on it answers only who reaches the repository, and everybody else as for an unknown pull request.
 - The button creates one ordinary task with `release_review` (`POST /v1/tasks`): the repository, the pull request, the type, the head, the tip of `main` and the start of the reviewed range, exactly as the page showed them.
   A release review reads from the tip of `main`; a security review builds on the newest finished security review of the pull request at another head and reads from that head, else from the tip of `main`.
-- Only a person with a live grant to merge the repository into `main` starts one, never an agent of any kind, and nothing starts by itself.
+- Only a person with a live grant to merge the repository into `main` starts one, and nothing starts by itself.
+  The person's agent with full access, connected by the person or the hosted orchestrator, starts one like the person and with the person's grant ([ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md)).
+  The agent of a session starts none (`403 mode_needs_instruction`), so that no session orders its own review.
 - A pull request of a fork is no release, also when its branch is named `staging`.
   The hub knows it from the facts it kept of any head; before it has any, a review starts only while the head is the tip of the repository's own `staging`.
 - One review of a type runs per pull request and head: a second click, a second person or a reload finds the first (`409 conflict`, `exists`).
@@ -428,7 +431,8 @@ This part is built and active without a switch.
   One the hub dropped itself before it sent anything (`stale`) is planned again as long as the head still wants its start.
   A lasting refusal such as `not_found`, `cross_tenant` or a missing permission uses the start up ([ADR-1661](adr/1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md), "A lost start of the light checks").
   The recovery follows only a start that was sent, or used up by a lasting refusal or the last of those repetitions, and brought no run; the question `ci_lost` is recorded when the recovery brought none either, or when every attempt of one of them was lost.
-  DFXswiss/agent has no recovery, so there `ci_lost` also follows a start that was used up in the same way, or that was sent and brought no run.
+  In DFXswiss/agent the recovery needs facts that prove a light workflow without a run until late enough after the start (`plan.Assessment.proven_at`): it starts only the workflows without one, and nothing that ran is retried.
+  The question `ci_lost` after that recovery needs the same proof.
   When every attempt of the start was lost, the question needs no fresh facts of the head either.
   It is a record alone: no code sends it to a person.
   The workflow that listens for the comment ends with the comments, in the one activation.
@@ -452,7 +456,8 @@ This part is built and active without a switch.
 - Auto-merge's draft hold of a person ends, with `records_decide` on, when the Review 1 record of exactly the head is newer than the hold, as the newer Review 1 comment of the head ended it before (DFXswiss/agent#2425).
   The build reads no comment for the hold and keeps the time of a hold that holds (`draft_held_at`), and the decision reads the time of that record in the statement of the review columns.
   A carried Review 1, a record of another head or no record ends no hold.
-- The carry-over of a clean review to a later head ([ADR-1468](adr/1468-carry-over-of-reviews-in-the-coordinator-mode.md)) names an earlier review by its record, not by its comment ID, and reads its clear facts, not the comment's text.
+- The coordinator's own carry-over of a clean review to a later head ([ADR-1468](adr/1468-carry-over-of-reviews-in-the-coordinator-mode.md), amended on 2026-12-31) judges nothing and counts for no open head while the records decide.
+  A review stays valid then by the review record of [ADR-2930](adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md) or by the carry of the visual baselines, whose Review 1 the coordinator counts once the light checks of the head have a run.
   No Review 1 is scoped to an interdiff ([ADR-1476](adr/1476-scoped-review-1-of-a-later-round-in-the-coordinator-mode.md)) while the records decide: a later head is offered the reduced review of a conflict resolution or gets the full review ([ADR-3099](adr/3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md)).
 - The devices that wait for Review 1 today read it from the comments: the hold of the full suite, the facts of the label `ci`, the order of the local CI report, the merge pre-check, the approval gate and the CI controller.
   They read the Review 1 record of the head from the hub instead.
@@ -580,7 +585,7 @@ The hub refuses a merge blocker without it, so the class cannot be chosen withou
 | `security` | An access, a secret, a boundary of trust or of encryption is weakened. |
 | `data` | Stored data is lost, corrupted or changed in a way that cannot be taken back. |
 | `money` | A booking, a balance, a price or a payout becomes wrong. |
-| `rule` | Running code breaks a binding rule of the platform, such as the limit of 100 ms for every call. |
+| `rule` | Running code breaks a binding rule of the platform, such as the maximum response time of an endpoint. |
 | `false_rule` | A binding document of the repository states something false that others act on. |
 
 What is a task to-do and no merge blocker:
@@ -627,7 +632,7 @@ Operations, the same for a session, a local agent and the hosted orchestrator, a
 | `task.todo_list` | returns the to-dos of a task | every session of the task and every review of one of its pull requests |
 | `task.todo_add` | adds one to-do | the same, and a person with write rights |
 | `task.todo_done` | marks one done, with pull request and head | a session of the task, and a person |
-| `task.todo_drop` | drops one | a person only |
+| `task.todo_drop` | drops one | a person or their agent with full access, never a session |
 
 A review does not call `task.todo_add` for its findings: while the switches `finding_classes` and `task_todos` are both on, the hub writes the to-dos of a review record itself, in the transaction that stores the record, for the task responsible for the pull request (ADR-2294 point 6).
 With either switch off a review record opens and reopens no to-do, and its findings are stored as before the switches.
@@ -677,7 +682,7 @@ The details this concept left open, decided in its sense when the list was built
 - A person's add, done, drop and reopen take the global audit lock before the task's row, the order of every writer of `hub.task` ([data model](spec/02-data-model.md), `hub.core_pull`).
 - A person reopens a done or dropped to-do (#2411) beside done and drop, with the same rights: `POST /v1/tasks/{task}/todos/{todo}/reopen`, the action "Reopen" of a done or dropped row in the web, and `agent-platform todo reopen`.
   It takes the audit lock, then the task's row with its count within 200 open to-dos, then the to-do, and writes one audit row `task.todo_reopen` naming the person.
-  An open to-do is a conflict (`todo_state`); a session has no operation for it, because only a person undoes what was done or dropped.
+  An open to-do is a conflict (`todo_state`); a session has no operation for it, because only a person or their agent with full access undoes what was done or dropped.
 - A repetition reads the list only while the switch is on, refuses a clear field its type cannot have (`params_invalid`, `/task_todo`), and carries the first registration's field unchanged.
   Its digest is kept in the detail of the operation's audit row `operation.accepted` (`task_todo`), the place where the hub already keeps what a repetition is checked against, so no table is added; another field is `id_conflict`.
   The work runs before that audit row, which also keeps whether this operation's work was refused (`task_todo_refused`), so a repetition answers what its own operation did, never another operation's success.
@@ -687,7 +692,7 @@ The details this concept left open, decided in its sense when the list was built
   The hub stores them in the transaction that creates the task, at positions 1 to n in the order of the list; it reads only the clear headers and never parses the prompt, whose text stays sealed.
   Each to-do of an order keeps as `created_by` the author who signed the creation and its events: the person, or the person's agent with its own identity (ADR-082); the responsible person is the task's owner.
   Each also keeps as `text_event_id` the ID of the event `task.todo` the creation stored as its text.
-  The bound of 20 keeps the creation within 100 ms by construction: one more statement each for the task's organization, its count and the to-dos, besides the events of their texts; a task gets more to-dos afterwards through the routes of a person.
+  The bound of 20 keeps the creation within its maximum by construction: one more statement each for the task's organization, its count and the to-dos, besides the events of their texts; a task gets more to-dos afterwards through the routes of a person.
   A to-do ID that exists already refuses the whole creation (`todo_exists`).
   A repetition of the creation names the same list with the same event IDs in the same order, the events the creation stored; another event of the same to-do is `id_conflict`, and an event without a UUIDv7 as its ID is `request_invalid` with its pointer before any lookup.
   A text of an order is the event `text_event_id` names, and only that event: it must open, and its `ref` must be the to-do and its author `created_by`.
@@ -753,6 +758,9 @@ The details this concept left open, decided in its sense when the list was built
 ### After the merge
 
 - The task stays open with its to-dos, and its session goes on with them: it opens the next pull request of the same task.
+- A session that rests while to-dos are open and no pull request of the task is gets woken by the job `supervision.todos`, once for each state of the list, with a prompt that names them ([ADR-4681](adr/4681-the-hub-closes-delivered-tasks.md) section 3).
+  After two wakes under one input of a person, or a wake that changed nothing or never arrived, the task shows `blocked/pulls_unfinished` to people.
+- A to-do that is no longer valid is marked done with the merged pull request that settled it, so it keeps no task open for ever; the hub itself never drops one.
 - The page of the merged pull request shows the to-dos it left, with their state.
 - A to-do with a switch: the switch is turned on by its own pull request only when the to-dos that name it are done.
 
@@ -820,9 +828,9 @@ Clear columns only; every text is a sealed event.
   The records and merge blockers it serves are those of the head the same answer names, the head the route's own read returned, so a count of an older head is never shown and a push between the two reads never mixes two heads.
   Every route is for members only, also for a public repository, and answers as an unknown route while the switch is off.
 
-### Why every call stays within 100 ms
+### Why every call stays within its maximum
 
-The limit and its measurement are those of [every hub API call answers within 100 ms](adr/1191-every-hub-api-call-answers-within-100-ms.md).
+The maximum is that of the endpoint ([ADR-4525](adr/4525-every-endpoint-has-its-own-maximum-response-time.md)), and its measurement that of [ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md).
 
 - Every statement of a read reads by key or bounded ranges of an index named above, except the page of the earlier heads (`heads=earlier`, below), and a call has a fixed number of statements.
   No read joins more than the rows of one page.
@@ -834,12 +842,12 @@ The limit and its measurement are those of [every hub API call answers within 10
 - The page of the earlier heads has at most 50 records, but it passes over the records of the current head in the range of the pull request, and no limit bounds how many these are.
   The worst case is a current head with very many records and fewer earlier ones than a page holds: PostgreSQL then reads the whole range of the pull request and sorts the few records it keeps.
   With 12,000 records at the current head, ten times the records of the busiest pull request of the timing test, the page and its total took at most 4.6 ms, and at most 47.8 ms after a restart with the page cache emptied.
-  With 50,000, far above any real number, they took at most 92.2 ms, but up to 161.3 ms after such a restart, which is over 100 ms: the page stays within the limit at the realistic extreme of 12,000, not at every number of records ([P-PR2360](hub-call-inventory/P-PR2360.md)).
-- Every other count the page shows is a column, changed in the transaction that changes what it counts; the count of a release pull request is changed by the job that transaction queues (section "Releases"), and each statement of the queue and of the job stays within 100 ms on its own ([F-PR2406](hub-call-inventory/F-PR2406.md)).
+  With 50,000, far above any real number, they took at most 92.2 ms, and up to 161.3 ms after such a restart ([P-PR2360](hub-call-inventory/P-PR2360.md)).
+- Every other count the page shows is a column, changed in the transaction that changes what it counts; the count of a release pull request is changed by the job that transaction queues (section "Releases"), and each statement of the queue and of the job stays within the default maximum on its own ([F-PR2406](hub-call-inventory/F-PR2406.md)).
 - Every write is one transaction with a fixed number of statements: the findings of a record and the to-dos they open are each one statement with several rows, bounded by the limits above.
 - No call makes a GitHub request: the link line and the dispatch of checks are jobs queued in the transaction, and the decision is recomputed by the next cycle of its job.
 - No call opens a sealed text: the hub cannot, and the browser does it after the answer.
-- Each new call and each changed one gets its row in the [hub call inventory](hub-call-inventory.md) with its statements, and the repository's normal timing tests show that it answers within 100 ms, once before the activation.
+- Each new call and each changed one gets its row in the [hub call inventory](hub-call-inventory.md) with its statements, and the repository's normal timing tests show that it answers within its maximum, once before the activation.
   No measurement at production's volume is needed: for the calls of this concept the owner's decision of 2026-12-23 changes section 6 of that rule ([KONZEPT.md](KONZEPT.md#regel-pull-request-records)).
 
 ## The page
@@ -1002,7 +1010,9 @@ Everything below acts only while `pull_records_all_repositories` is on, for a pu
 
 ### The hub acts outside the core repositories
 
-#2531 builds the first part of the hub's own access to the repositories outside the core list, behind the switch `pull_records_outside_hub` of `src/agent_hub/features.json`, off in every environment.
+#2531 builds the first part of the hub's own access to the repositories outside the core list, behind the switch `pull_records_outside_hub`.
+The owner decided on 2026-12-31 that the hub acts in every repository it can reach, in every environment, with the author rules, the release bases and the holds below unchanged.
+`src/agent_hub/features.json` states in which environment the switch is on.
 It acts only together with `pull_records` and `pull_records_all_repositories`; with any of the three off, every statement, answer and job stays as before.
 No device reads or writes GitHub for it: the hub reads in the background and writes itself ([KONZEPT E-88](KONZEPT.md#e-88), [KONZEPT E-93](KONZEPT.md#e-93)).
 
@@ -1052,6 +1062,11 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   It waits for the first read of the row, for a read of that head not older than three minutes and for the provider of the row's organization; it records `stale`, `expired`, `no_branch` (a fork's branch), `no_change_yet`, `no_light_workflows` or `platform_ci` without a dispatch, and GitHub's refusal as `refused:<code>`.
   The read keeps for it the head branch of the repository itself and the paths of `lifecycle.light_workflows`, at most ten.
   A repository whose trusted file names no light workflows keeps running its workflows on their own triggers.
+- A write that is refused (#4756), for example in a repository the App may only read: the hub does not send it again at that head by itself.
+  The page of the pull request names it instead of a hold of the merge: `ready_refused` for a refused Ready while the pull request is a draft, `light_refused` for a refused start of the light checks while its checks are not green.
+  A person does that one step, and the page names who merges afterwards as for every other hold (`outside_merge.merger_at`): the hub where it may merge the head by itself.
+  It is audited once per write as `pr.merge_held` with the reason `ready_refused:<code>` or `light_refused:<code>` (`outside_write.settle`), for the pull request and task the write was claimed for, also when the row meanwhile waits for another write.
+  A refused way back to draft is no refused Ready: it is audited as `revert_refused:<code>`, after the Ready and after the comparison alike, and the page does not name it.
 - What an admin must grant before the switch is turned on: the App's installation on those repositories (selected repositories, or all of the account), with `pull_requests` and `contents` write for `pull.lifecycle` and `actions` write for `actions.dispatch` as `dfx_app.json` names them, and `AGENT_HUB_CORE_REPOS_ORG` with the one App configured for the hub.
   The hub checks the switches, the configuration, the provider's tenant and that the installation reaches the repository; GitHub alone checks that the installation holds the write permissions.
 - The merge (#2558): the hub's one merge executor merges such a pull request on the rule and the conditions of a core pull request, never on a list of its own (`agent_hub.records.outside_merge`, migration `20261224121328_pull_record_pull_merge`), and only while the merge executor runs (`merge_executor`).
@@ -1066,6 +1081,7 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   The hub asks for the merge only of a pull request a task of an admin of the organization created ([ADR-695](adr/695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-26); every other one is kept `held:not_admin` for a person and is built again for its age only once its person is an admin.
   A pull request whose creating tasks all belong to a merge owner of the organization (addendum of 2026-12-28) is held neither `held:not_admin` nor for a protected path; a fork still is, and a `held:person` row of such a pull request is built again for its age once, when its person was named after that build (`owners.NAMED_SINCE`).
   A task of anybody else that pushed to it, rebased it or fixed its conflicts through a named link makes it nobody's again.
+  A pull request that changes rules documents and other files is held `held:rules_mixed`, and one that changes rules documents alone `held:rules_release` ([ADR-4767](adr/4767-rules-documents-change-alone-and-with-an-admins-release.md)): the hub keeps no right of an account in these repositories, so an admin of the repository merges it with their own account.
   A pull request here that no platform task created has no row of the hub, so the owner's decision cannot reach it: a person merges it.
   The creating task comes from the rows its session wrote (`hub.pr_link_pull`, `hub.pr_involvement`), so a pull request without such a row is no admin's.
   A name a member gave a link by hand (`agent-platform pr name`) alone does not prove it either: at least one of these rows must be named by a device.
@@ -1082,8 +1098,40 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   A head without any check fails the rule `checks` and is named `no_checks`: nothing is green without a check, so the hub never asks for its merge.
   The request: the job `records.outside_merge` asks the merge executor once per head (`requests.enqueue_automatic`, origin `records_outside`) when the installation reaches the repository, the organization does not list it, its base is no release base (`main`, `master`, `staging`), the newest read names the build's base and the verdict is `merge`.
   Otherwise the row keeps why (`held:<reason>`) until its next build.
+  An auto-merge `off` of any link of the pull request holds the merge as in the core repositories (#4723): of every task, session, workgroup and key epoch, except a link booked `merged` (`requests.OUTSIDE_OFF`).
+  The links are found by their names (`hub.pr_link_pull`).
+  A link tied to another core pull request by what its task did there is that one's, whatever its name says (`requests.tie_allows`), so its `off` holds only there.
+  One tied to this very pull request, from when the organization listed the repository, holds it also without a name.
+  An `off` of a link without a name holds as well while that link is marked same as a named one or as one tied to this pull request (#4999), or belongs to a task the hub knows worked on the pull request, since the hub cannot tell which pull request it is.
+  Such a task is the row's, the one of a named link, one in a working role under a named link (created, adopted, pushed, rebased, resolved its conflicts, or asked by a person, `requests.OWNING_ROLES`), or one that gave a record of it.
+  Once the organization lists the repository, only the named links of the old row count beside the core pull request's own.
+  Once nothing else is open the row is held `held:opt_out` and a person can still merge it.
+  That hold ends with the last such `off`: in the transaction of the setting that takes it back, else right after the change by the job `records.outside_follow`, also while the pull request is not ready for its merge (`requests.RELEASE`, at most 50 pull requests in one transaction).
+  Whoever changed a name, a mark, an outcome or the tasks of a link, or removed it, wakes that job after the commit (`outside_hold.wake`), and it goes on until nothing is left.
+  The open page hears of it at once, and no build of the hour's budget is needed.
+  A head the hub asked for before turns `held:asked` then, since the hub asks once per head and a person merges it.
+  A person's `on` or `inherit` of a link takes back the `off` of the other links named as the same pull request, tied to it or marked same in the workgroup, also when the link itself has no name.
+  Where the names of links marked same contradict each other, or the hub's own records tie one of them to another pull request or several of them to different ones, a link without a name is no pull request for certain, so its setting reaches no other link (`requests.LINK_PULL`).
+  While no link of such a group has a name, their common tie to a pull request of a repository the organization took off its list names it.
+  Every link of the pull request shows an `off` that holds through names, ties or marks as its own setting.
+  It leaves the `off` of a link without a name that only shares the task: a person sets that link itself, or names it first (`agent-platform pr name`).
+  The merge executor asks the same again right before every send of its write, also after it renewed its token, and refuses with `opt_out`; the hub asks once per head, so a person merges that head then.
   The page of the pull request shows that reason and who can merge it: a person, or the hub once nothing is open any more (`hold` of the first page of its records).
+  The row keeps that hold as the page shows it: a trigger derives it in the write that changes it (migration `20261231183000_pull_record_pull_hold`, #4788), and the read of the page only selects it.
+  Only a read of GitHub that names the row's head counts; one that failed or names another head changes no hold while its cause stands.
+  Right after the commit of a write that changed a hold the hub sends the live frame `pulls` (`agent_hub.records.outside_hold`), and an open page shows the new hold at once, without a click.
   The reason names the first open condition and does not say who merges in the end (`outside_merge.merger`): a person does for a release base, a head the hub asked for before, a pull request the hub cannot confirm as an admin's, one in no class while the class counts, a pair of branches off the profile's path, a fork, a base outside `auto_merge.bases` and a protected path, whatever else is open.
+  A person also does while a link of the pull request is set `off`.
+  Who can merge follows the settings and the roles (#4956): the setting of a link and the entry that makes another person an admin, or takes that role, write it again in their own transaction for at most 50 held pull requests, and the open page hears of it at once.
+  A setting that ends holds writes only these, and the job does the rest.
+  The job `records.outside_follow` writes what is left and what a name, a mark or a merged link changed right after it (`agent_hub.records.outside_follow.settle`); every setting and every change of the admins wakes it as well, also when it moved no hold itself.
+  No statement waits for a row another transaction holds: the job looks again after 0.1 to 0.8 seconds until nothing is left (#4999, `outside_follow.LEFT`, `outside_merge.RETRIES`).
+  Its timed pass every ten seconds is only the safety net: what it alone corrects was announced by nobody and is logged as a defect of the event path (`outside_merge.LOST`), except in the first pass of a process, which takes over what changed while the hub was stopped.
+  A wake explains such a correction only within two seconds after that pass (`outside_merge.WAKE_SECONDS`); a later one belongs to another change.
+  A pass that lists a repository or takes it off the list wakes the job too, because that decides which `off` counts (`agent_hub.pulls.sync`).
+  The hold `held:not_admin` ends the same way once the person is an admin or a merge owner, without a build and also while the pull request is not ready (`outside_follow.ADMIT`).
+  A hold from before these two parts were kept apart is judged again once from the facts of its row, without a read of GitHub (`outside_merge.judge_again`, migration `20270101062000_pull_record_pull_judged_again`); one of a pull request closed at the upgrade once it is reopened.
+  A hold that is not shown, as of a closed pull request, does not follow; the write that shows it again wakes the job (`outside_hold.announced`).
   Each hold is audited `pr.merge_held {number, reason, merged_by}` on the row, in its workgroup and task: once while the next builds find the same reason again.
   The transaction that keeps a build writes that reason already, so the status of a resting task never loses it between two builds (#3178); while a request of the head lives nothing is held, and the executor judges the build itself.
   A fork, a base outside `auto_merge.bases` and a protected path keep only the hub from merging, so each is named only while nothing else is open.
@@ -1135,7 +1183,7 @@ What must hold before the activation pull request merges; its text names each po
    They state the rule by the switch: while `records_decide` is on, the record; while it is off, the comment; they name no environment.
 3. Every device that runs sessions, the approval gate `agent/approval` or the CI controller runs a runner version that reads the records from the hub, as the hub's list of devices shows.
    The minimum runner version does not rise for it ([ADR-1932](adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)), so the activation waits until no device runs an older one.
-4. Every new or changed call of the project has its row in the [hub call inventory](hub-call-inventory.md) with its statements, and the repository's normal timing tests show, once before the activation, that it answers within 100 ms on every single request.
+4. Every new or changed call of the project has its row in the [hub call inventory](hub-call-inventory.md) with its statements, and the repository's normal timing tests show, once before the activation, that it answers within its maximum on every single request.
    No measurement at production's volume is needed (the owner's decision in [KONZEPT.md](KONZEPT.md#regel-pull-request-records)).
 5. Every other coordinated repository has its reviewed pull request ready that changes its documents and pinned tests (section "Other coordinated repositories"); a repository without such places needs none.
 6. The tests of section "What must be shown when it is built" are green on the head of `develop`, with all switches on and with all switches off, `e93_agent_db_authority` included.
@@ -1218,11 +1266,10 @@ A place that reads only what people write by hand stays, and its entry says so.
   A merge request that waits for facts keeps waiting without a claim meanwhile (`src/agent_hub/merging/executor.py:385`).
   Precondition: the switch `records_decide`.
 - `src/agent_hub/coordinator/carry.py:131` and `src/agent_hub/coordinator/carry.py:252`: the carry-over of a clean review to a later head ([ADR-1468](adr/1468-carry-over-of-reviews-in-the-coordinator-mode.md)) takes its candidates by comment ID and reads the text of the older Review 2 comment from GitHub.
-  Replaced by: the review record of the older head and its clear facts.
+  Replaced by: the carried review record of [ADR-2930](adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md) (`src/agent_hub/pulls/review_carry.py`), which every reader of the reviews counts.
   Precondition: the switch `records_decide`.
-  Built: with records deciding the candidates are the clean review records of another head (`carry.RECORD_CANDIDATES`), the model of a Review 2 record is judged from its review row without a read of GitHub, and the judgement names the record (`src/agent_hub/coordinator/carry.py`).
-  Built: only a judgement of the source the switch names counts (`State.judged`, `src/agent_hub/coordinator/machine.py`): a judgement that names a comment from before the activation is judged again from the records (`carry.RECORD_DUE`), and after the way back one that names a record counts no more.
-  Built: the closing comment names the carried record and its head and says that a person merges the pull request, because the merge counts only a review of exactly the head ([ADR-1468](adr/1468-carry-over-of-reviews-in-the-coordinator-mode.md) section 6, unchanged); the merge obligation counts a carried judgement as before.
+  Built: with records deciding this carry judges nothing (`carry.judge_due`) and no judgement counts for an open head (`Facts.carry_on`); after the way back a judgement that names a record counts no more (`State.judged`, `src/agent_hub/coordinator/machine.py`).
+  Built: the merge obligation keeps counting a judgement kept before ([ADR-1468](adr/1468-carry-over-of-reviews-in-the-coordinator-mode.md), amended on 2026-12-31).
   The statements of this entry and of the next, with their timing test, are in [F-PR2429](hub-call-inventory/F-PR2429.md).
 - `src/agent_hub/coordinator/scope.py:71` and `src/agent_hub/coordinator/texts.py:76`: a scoped Review 1 ([ADR-1476](adr/1476-scoped-review-1-of-a-later-round-in-the-coordinator-mode.md)) names the earlier review comments with defects by their IDs in its prompt.
   Replaced by: the earlier review records and their findings, named by record.
@@ -1308,6 +1355,8 @@ A place that reads only what people write by hand stays, and its entry says so.
   With `records` false or absent in an answer it is the comment rule as before (`_by_comments`, `src/agent_runner/ci/controller.py:2985` and `src/agent_runner/ci/controller.py:2997`): this device's record of the Review 1 comment, else GitHub at most once per poll interval, and a comment the comment rule counted stays counted without a new read at GitHub (`src/agent_runner/ci/controller.py:3007`).
   The refusal `unknown_op` of an older runner is the one refusal that means the comment rule (`src/agent_runner/ci/controller.py:2982`).
   A runner that is away, answers `not_ready` or `internal` or refuses otherwise leaves the rule unknown: the head is held, `ci.review_unknown` is logged, each held check's status and `agent/ci` name the runner's wait (`WAIT_RUNNER`) instead of the general hold until the runner answers, and the next poll or tick asks again.
+  A draft that is not followed yet is asked for again on every tick until an answer comes (`Controller.missed`).
+  The runner reads the hub's count beside its main loop and gives a clean record whose answer came too late to the next question, within 30 s (`src/agent_runner/ci/beside.py`); every other late answer is read anew.
   One behaviour differs from before the review records while the switch is off, as the owner decided: a runner that is away or refuses holds a start until it answers again - a delay, never a wrong start.
   With the switch off the runner answers `review` without a hub call: `review_records.read` returns `COMMENTS` before any request (`src/agent_runner/github/review_records.py:215`), and the runner answers from this device's record (`src/agent_runner/ci/area.py:734`).
   Nothing that starts something relies on a remembered Review 1 (`Head.reviewed`) or switch: a queued check asks `_review1` at every tick (`src/agent_runner/ci/controller.py:2885`), and the gate at every poll for every head except a followed head with a held check, which the tick of the same round reads (`src/agent_runner/ci/controller.py:1561`).
@@ -1340,7 +1389,7 @@ The comments of every coordinated repository end together with `records_decide` 
   Built: `review.verdict` gives the role `reviewed` (`src/agent_runner/contexts/involvement.py:86`).
 - `.github/workflows/ci-after-review-1.yml:68` and `.github/workflows/ci-after-review-1.yml:92`: the CI gate runs on every new comment and dispatches the light checks for a defect-free Review 1 comment of a trusted poster ([no CI before Review 1](adr/902-no-ci-before-review-1.md)).
   Replaced by: the hub's job `ci_dispatch` on the Review 1 record; the workflow ends.
-  For a pull request whose responsible task belongs to a workgroup with the setting `hub_leads` on (ADR-1417, addendum of 2026-12-28), a light run that only its time limit ended is started once more as well (`ci_recover` with the reason `time_limit`, ADR-1661).
+  For a pull request whose responsible task belongs to a workgroup with the setting `hub_leads` on (ADR-1417, addendum of 2026-12-28), a light run that only its time limit or a proven failure of a runner or of GitHub ended is started once more as well (`ci_recover` with the reason `time_limit`, ADR-1661).
   Precondition: the switch `records_decide`, in the one activation, which also starts the light checks on the record.
   Built: the hub's job `prflow.dispatch` starts them on the record while the switch is on (pull request #2441).
   Built: nothing of the platform starts the gate while the record decides (pull request #2440, the entry below; the CI controller already starts it no more, `_gate` at `src/agent_runner/ci/controller.py:1588`).
@@ -1608,7 +1657,7 @@ Nothing is compared in operation, so the proof comes before the activation, by t
 - The same path with all switches off behaves as today, with the comments.
 - A pull request open at the activation with only review comments counts no review until its reviews are records at its current head, and its page shows the one sentence of the section "What follows a record instead of a comment".
 - No answer of the Agent API carries `counts.agreement`, and nothing compares a comment with a record.
-- For every new call, its statements and its timing test within the limit of 100 ms.
+- For every new call, its statements and its timing test within the maximum of its endpoint.
 - A review whose only findings are to-dos lets the pull request merge and leaves the task open with exactly those to-dos.
 - A review with one merge blocker holds the merge, and the stored decision names it.
 - A merge blocker without a harm is refused.

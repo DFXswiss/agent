@@ -14,7 +14,9 @@ parent's and the child's device locally before:
   `operation.params` event (`child_prompts` of the child in `sessions`, `placed`: at most `LIST_MAX` per child, oldest
   first, only while its operation is `accepted` or `executing`) until that device answers step `accepted`, or step
   `refused` with the code when it can never hand it over - only for a session that runs on it and an instruction
-  routed to it; the first answer counts. Repeated items change nothing.
+  routed to it; the first answer counts. Repeated items change nothing and send no hint: a device answers again with
+  every reconcile while the hub still lists the instruction, so a hint for each repetition made the devices of parent
+  and child reconcile, and answer, over and over while their outboxes were late.
 - **What the parent's device sees** (`remote_children` of its device state, `listing`): every child of its sessions on
   another device that has not ended or ended within `RECENT`, with its state and the `subagent.instruct` operations
   the child's device accepted (`accepted`) or refused (`refused`, with the code) whose operation the parent's device
@@ -25,7 +27,10 @@ parent's and the child's device locally before:
   `subagent.retry` a child is also listed with `retry_of` and `operation_id` when it is the hub's next attempt of a
   child a device refused for lack of capacity, or whose start did not come up (`agent_hub.sessions.child_retry`), and
   with `reason`: the failure reason of a failed child, or why a child without a device waits, as the scheduler judged it
-  last (`state_reason` of the waiting child, ADR-2928) - left out while no pass has judged it.
+  last (`state_reason` of the waiting child, ADR-2928) - left out while no pass has judged it -, or `access_pending`
+  (`agent_hub.models.pending.UNDECIDED`): the child has its device, and the hub has not decided its model access yet.
+  A child between two turns is listed with `wait` when the hub's record names what it waits for
+  (`agent_hub.sessions.child_wait`, ADR-4686).
 - **What keeps the task** (`busy`, for the release decision of ADR-631 section 2): a child on another device that
   is not `idle`, `suspended` or ended, or one that has not ended with an instruction routed to it that its device has
   neither accepted nor refused while its operation is `accepted` or `executing` (a refused instruction, or one whose
@@ -59,9 +64,11 @@ from agent_hub.db import kept
 from agent_hub.db.kept import Read
 from agent_hub.device.features import SUBAGENT_RETRY, announced
 from agent_hub.errors import HubError
+from agent_hub.models.pending import UNDECIDED
 from agent_hub.outbox.base import ItemContext
 from agent_hub.outbox.bodies import ChildPromptBody
 from agent_hub.scheduler import load
+from agent_hub.sessions import child_wait
 from agent_hub.sessions.derive import FINAL, STOPPED, STOPPING
 from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task
 from agent_hub.sessions.transitions import SessionRow, hub_transition, lock_session
@@ -166,7 +173,7 @@ def handed(connection: Connection, session_ids: list[str]) -> dict[str, tuple[bo
 
 _CHILD_COLUMNS = (
     "id, parent_session_id, state, subagent_setting_model, state_reason, retry_of, origin_operation_id, device_id,"
-    " created_at"
+    " created_at, retry_wait_until"
 )
 _REMOTE_CHILD = (
     "parent_device_id = d.device AND parent_device_id IS NOT NULL AND parent_device_id IS DISTINCT FROM device_id"
@@ -180,7 +187,10 @@ _LISTING_COLUMNS = (
     " LIMIT %(max)s), ARRAY(SELECT ARRAY[r.operation_id::text, r.refusal] FROM hub.child_prompt r"
     " JOIN hub.operation o ON o.id = r.operation_id WHERE r.session_id = c.id AND r.refusal IS NOT NULL"
     f" AND o.type = %(instruct)s AND o.state IN {LIVE_SQL} ORDER BY r.routed_at, r.operation_id LIMIT %(max)s),"
-    " c.subagent_setting_model, c.state_reason, c.retry_of, c.origin_operation_id, c.device_id IS NULL"
+    " c.subagent_setting_model, c.state_reason, c.retry_of, c.origin_operation_id, c.device_id IS NULL,"
+    " EXISTS (SELECT 1 FROM hub.access_pending u WHERE u.occasion = 'session' AND u.subject = c.id::text"
+    " AND u.trigger = 'child' AND u.decided_at IS NULL),"
+    f" {child_wait.COLUMNS}"
 )
 _LISTING_FROM = (
     " FROM (SELECT %(device)s::uuid AS device OFFSET 0) d"
@@ -188,6 +198,7 @@ _LISTING_FROM = (
     f" UNION ALL (SELECT {_CHILD_COLUMNS} FROM hub.session WHERE {_REMOTE_CHILD}"
     " AND ended_at > %(since)s AND ended_at <= %(until)s::timestamptz)) c"
     " CROSS JOIN LATERAL (SELECT p.device_id FROM hub.session p WHERE p.id = c.parent_session_id LIMIT 1) p"
+    f"{child_wait.JOINS}"
     f" WHERE p.device_id = d.device AND {ELSEWHERE}"
     " ORDER BY c.created_at, c.id"
 )
@@ -213,7 +224,8 @@ keeps after its first runs: the window is a range with two parameters, the upper
 excludes nothing - with a lower bound alone a generic plan takes a third of the index for it
 (`agent_hub.central.device_state.ROUTED`); and the parent is a lateral subquery with `LIMIT 1`, one probe of
 `session_pkey` per child, which the planner can neither pull up nor turn into a join that starts from the device's
-sessions (`session_device`). The rows, their order and their fields are those of the join before."""
+sessions (`session_device`). The rows, their order and their fields are those of the join before; what a child between
+two turns waits for comes with them by probes of two primary keys (`agent_hub.sessions.child_wait.JOINS`)."""
 UNTIL = "infinity"
 """The upper bound of the window of ended children in `LISTING_SQL`: none (module docstring of `LISTING_SQL`)."""
 
@@ -235,7 +247,7 @@ def listing(connection: Connection, device_id: UUID, now: datetime) -> list[dict
     retries = bool(rows) and announced(connection, device_id, SUBAGENT_RETRY)
     found = []
     for row in rows:
-        child, parent, state, accepted, refused, from_setting, reason, first, request, waiting = row
+        child, parent, state, accepted, refused, from_setting, reason, first, request, waiting, undecided, *waits = row
         item: dict[str, Any] = {"session_id": str(child), "parent_session_id": str(parent), "state": state}
         if accepted:
             item["accepted"] = list(accepted)
@@ -246,7 +258,12 @@ def listing(connection: Connection, device_id: UUID, now: datetime) -> list[dict
             item["setting_failure"] = {"model_id": from_setting, "reason": reason}
         if retries:
             judged = reason if state == "failed" or (waiting and (first is not None or anywhere)) else None
+            if state == "requested" and undecided:
+                judged = UNDECIDED
             item |= _retry_fields(first, request, state, judged)
+        wait = child_wait.wait_of(state, waits, now)
+        if wait is not None:
+            item["wait"] = wait
         found.append(item)
     return found
 
@@ -295,8 +312,8 @@ def refused(connection: Connection, device_id: UUID) -> list[dict[str, Any]]:
 
 def _retry_fields(first: Any, operation: Any, state: str, reason: str | None) -> dict[str, Any]:
     """The fields of SUBAGENT-RETRY for a device that announced `subagent.retry` (`listing`): the chain and the request
-    of the hub's next attempt of a child (`agent_hub.sessions.child_retry`), and why a child failed or waits without a
-    device (`reason`, None when neither or not judged)."""
+    of the hub's next attempt of a child (`agent_hub.sessions.child_retry`), and why a child failed or waits for a
+    device or for its model access (`reason`, None when neither or not judged)."""
     out: dict[str, Any] = {}
     if first is not None and operation is not None:
         out["retry_of"], out["operation_id"] = str(first), str(operation)
@@ -423,17 +440,23 @@ def _routed(item: ItemContext, body: ChildPromptBody) -> None:
 
 
 def _answered(item: ItemContext, body: ChildPromptBody) -> None:
-    """Step `accepted` or `refused` of the child's device: the first answer of an instruction counts."""
+    """Step `accepted` or `refused` of the child's device: the first answer of an instruction counts. Only that one
+    writes and tells the parent's device; a repeated one changes nothing (module docstring)."""
     session_id = body.session_id
     refused = body.code if body.step == "refused" else None
     row = item.connection.execute(
-        "UPDATE hub.child_prompt SET accepted_at = CASE WHEN refusal IS NULL AND %s::text IS NULL"
-        " THEN COALESCE(accepted_at, %s) ELSE accepted_at END, refusal = CASE WHEN accepted_at IS NULL"
-        " THEN COALESCE(refusal, %s) ELSE refusal END WHERE operation_id = %s AND session_id = %s"
+        f"UPDATE hub.child_prompt r SET accepted_at = CASE WHEN %s::text IS NULL THEN %s::timestamptz END, refusal = %s"
+        f" WHERE r.operation_id = %s AND r.session_id = %s AND {OPEN_SQL}"
         " RETURNING (SELECT p.device_id FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
         " WHERE c.id = %s)",
         (refused, item.now, refused, body.operation_id, session_id, session_id),
     ).fetchone()
     if row is None:
-        raise HubError("not_found")
+        answered = item.connection.execute(
+            "SELECT 1 FROM hub.child_prompt WHERE operation_id = %s AND session_id = %s",
+            (body.operation_id, session_id),
+        ).fetchone()
+        if answered is None:
+            raise HubError("not_found")
+        return
     item.effects.hint(cast(UUID, row[0]), RECONCILE_HINT, {})  # the parent's device lists the acceptance

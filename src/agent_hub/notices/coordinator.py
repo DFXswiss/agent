@@ -8,17 +8,21 @@
   whose turn has not begun yet (`_begins`) is told as one in a turn to go on with it (`texts.MID_TURN`).
   All jobs of one session are one prompt (`texts.prompt`): `covers` names them, `id` is the oldest, and `prompt_id` is
   derived from it and the session (`agent_hub.autofix.delivery.prompt_id`), so a repeated hand-over to the same session
-  is the same prompt and the guest takes it once. The device reports a prompt the session took before for its `id`
-  alone, so a job that came later is listed again. What does not fit one prompt (`texts.TEXT_MAX`) is a further one. No
-  job is listed while the early-stop check may still continue the session (ADR-1417 addendum "An early stop no job
-  continues"): the device takes a job before a continuation, and a hand-back, an urgent job or one ordered before the
-  person's instruction does not wait for the end of the turn. A job for the rows of the heavy runs is listed only while
+  is the same prompt and the guest takes it once. The device reports a prompt the session took before for
+  exactly the jobs it held (`agent_runner.notices.delivery.taken`), so a job that came later is listed again. What
+  does not fit one prompt (`texts.TEXT_MAX`) is a further one. No job is listed while the early-stop check may still
+  continue the session (ADR-1417 addendum "An early stop no job continues"): the device takes a job before a
+  continuation, and a hand-back, an urgent job or one ordered before the person's instruction does not wait for the end
+  of the turn. A job for the rows of the heavy runs is listed only while
   the kept facts of its head still say that the head waits for these rows alone (`store.rows_waited`, ADR-3478): a light
   check may have started again or gone red since the pass that ordered it, and the next pass withdraws it then.
 - `outcome`: `delivered` sets the `delivered_at` of each job of `covers` once (`agent_hub.coordinator.store.delivered`);
   `held` and `refused` change nothing - the jobs stay listed. When none of them is a job of the task's newest or of
   another open pull request of it (ADR-1417 addendum "Every open pull request"), of a session the device runs, it is
-  `404 not_found`; one that is no job any more beside others that are changes nothing. A
+  `404 not_found`; one that is no job any more beside others that are changes nothing. When the hub cannot read the
+  state of a job reported (`agent_hub.coordinator.failing`), `delivered` answers `503` as for a held row, so it is
+  reported again until the state is readable or given up; what it says of the other jobs is kept at once (`AGAIN`),
+  since a job that stayed listed without the unreadable one would be another prompt and handed a second time. A
   repeated `delivered` of jobs whose `delivered_at` the read already finds set is answered from that read,
   unchanged, without locking the mode's row: the lock made the repetition a write transaction with a durable commit of
   its own that changed nothing (ADR-1191 section 4; `delivered_at` is only ever set once, so a set one stays set).
@@ -46,6 +50,7 @@ from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
 from agent_hub.audit.recorder import unchanged
 from agent_hub.autofix.delivery import prompt_id
 from agent_hub.coordinator import store, texts
+from agent_hub.coordinator.failing import FAILED, readable
 from agent_hub.coordinator.machine import CLOSED, HANDED_BACK, QUICK, Order, State, outdated, rows_job
 from agent_hub.earlystop import store as earlystop
 from agent_hub.errors import HubError, busy
@@ -53,6 +58,9 @@ from agent_hub.supervision.rules import DELIVERY_BOUND
 
 KIND = "coordinator"
 LINE = "the coordinator of the task's pull requests has work for this session."
+AGAIN = "again"
+"""The answer of `outcome` when a job of the report is that of a state the hub cannot read: what the report says of the
+others is kept, and once that is committed the route answers `503`, so the device reports all of them again."""
 LOCK_WAIT_MS = 50
 _NEWEST = (
     "JOIN LATERAL (SELECT s.id, s.device_id, s.state FROM hub.session s WHERE s.task_id = tm.task_id AND s.depth = 0"
@@ -86,11 +94,25 @@ _LISTED = (
 "Every open pull request")."""
 
 
+def _kept(value: dict[str, Any]) -> list[dict[str, Any]]:
+    """The states of the driver state as they are stored: the task's newest pull request's, then those of its other
+    open ones."""
+    own = {key: item for key, item in value.items() if key not in (store.OTHERS, FAILED)}
+    others = [item for item in (value.get(store.OTHERS) or {}).values() if isinstance(item, dict)]
+    return [own, *others] if own else others
+
+
 def _states(value: dict[str, Any]) -> list[State]:
-    """The states of the driver state: the task's newest pull request's, then those of its other open ones."""
-    own = {key: item for key, item in value.items() if key != store.OTHERS}
-    found = [State.of(own)] if own else []
-    return found + [State.of(item) for item in (value.get(store.OTHERS) or {}).values() if isinstance(item, dict)]
+    """The states of the driver state (`_kept`); one the machine cannot read holds no job a session could get, and
+    stops no other (`failing`)."""
+    return [state for item in _kept(value) if (state := readable(item)) is not None]
+
+
+def _unread(value: dict[str, Any], named: list[str]) -> bool:
+    """Whether one of the jobs `named` is that of a state the machine cannot read (`failing`), so a report of its
+    delivery cannot be kept yet."""
+    held = [item for item in _kept(value) if isinstance(item.get("order"), dict) and item["order"].get("id") in named]
+    return any(readable(item) is None for item in held)
 
 
 def listed(
@@ -211,9 +233,12 @@ def outcome(
         unchanged()
         return {"state": "open"}
     orders = [state.order for state in _states(row[1]) if state.order is not None and state.order.id in covers]
+    if not orders:
+        raise busy()  # the state of no job reported can be read (`failing`), so nothing of the report can be kept yet
+    answer = {"state": AGAIN if _unread(row[1], named) else "delivered"}
     if all(order.delivered_at is not None for order in orders):
         unchanged()  # a repeated report, answered from the read without a row lock (module docstring)
-        return {"state": "delivered"}
+        return answer
     connection.execute(f"SET LOCAL lock_timeout = '{LOCK_WAIT_MS}ms'")
     try:  # the global audit lock before the mode's row, which the audit row of `store.delivered` needs after it
         connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
@@ -226,4 +251,4 @@ def outcome(
         raise busy() from held
     if not changed:
         unchanged()  # a repeated report
-    return {"state": "delivered"}
+    return answer

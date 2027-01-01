@@ -484,7 +484,7 @@ def light_world(rng: random.Random, config: bytes | None) -> FakeGitHub:
             "conclusion": pair[1],
             "created_at": "2026-12-15T10:00:00Z",
         }
-        for ident in range(rng.randint(0, 3))
+        for ident in range(1, 1 + rng.randint(0, 3))
     ]
     runs = [
         {"id": ident, "name": rng.choice(("check", "static")), "status": "completed", "conclusion": "success"}
@@ -718,6 +718,16 @@ def test_a_held_guard_read_is_raised() -> None:
             run(guard.guarded(GuardRead(api), repo, number, pull, head))
         assert raised.value.code == "rate_limited"
     assert run(guard.guarded(GuardRead(guard_cases.Api({})), "o/r", 7, pull, head)).draft_hold == "none"
+
+
+def test_the_guard_asks_the_review_rules_at_the_tip_the_build_names() -> None:
+    """#4601: `rules_at` reaches the read of REVIEW.md; without it the recorded base is asked as before."""
+    repo, number, head = guard_cases.REPO, guard_cases.NUMBER, guard_cases.HEAD
+    tip, pull = "1" * 40, guard_cases.pull(head, False)
+    api = guard_cases.Api({f"/repos/{repo}/contents/REVIEW.md?ref={tip}": guard_cases.RateLimit()})
+    with pytest.raises(GitHubAppError):
+        run(guard.guarded(GuardRead(api), repo, number, pull, head, rules_at=tip))
+    assert run(guard.guarded(GuardRead(api), repo, number, pull, head)).review1 == "missing"
 
 
 def test_a_failing_file_list_and_a_policy_that_does_not_load(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -308,6 +308,13 @@
       ]
     },
     {
+      "name": "hub volume/task rows",
+      "kind": "volume",
+      "paths": [
+        "tests/platform/hub/volume/test_task_rows*"
+      ]
+    },
+    {
       "name": "hub volume/tasks and topics",
       "kind": "volume",
       "paths": [
@@ -321,6 +328,13 @@
       "kind": "platform",
       "paths": [
         "tests/platform/hub/agents/"
+      ]
+    },
+    {
+      "name": "hub/alerts",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/alerts/"
       ]
     },
     {
@@ -639,7 +653,8 @@
       "name": "hub/github",
       "kind": "platform",
       "paths": [
-        "tests/platform/hub/github/"
+        "tests/platform/hub/github/",
+        "tests/platform/hub/gitmirror/"
       ]
     },
     {
@@ -647,6 +662,7 @@
       "kind": "platform",
       "paths": [
         "tests/platform/hub/ghmirror/",
+        "tests/platform/hub/mirror/",
         "tests/platform/hub/openpulls/"
       ]
     },
@@ -880,6 +896,13 @@
       ]
     },
     {
+      "name": "hub/operations page",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/ops/"
+      ]
+    },
+    {
       "name": "hub/organizations",
       "kind": "platform",
       "paths": [
@@ -911,6 +934,7 @@
       "name": "hub/platform",
       "kind": "platform",
       "paths": [
+        "tests/platform/hub/opssources/",
         "tests/platform/hub/platform/"
       ]
     },
@@ -1356,6 +1380,13 @@
       ]
     },
     {
+      "name": "repository/git mirror",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/gitmirror/"
+      ]
+    },
+    {
       "name": "repository/harness evals",
       "kind": "platform",
       "paths": [
@@ -1482,6 +1513,8 @@
         "tests/platform/runner/github/test_fork*",
         "tests/platform/runner/github/test_gitobj*",
         "tests/platform/runner/github/test_gitwire*",
+        "tests/platform/runner/github/test_gitmirror*",
+        "tests/platform/runner/github/test_gitwhole*",
         "tests/platform/runner/github/test_push*",
         "tests/platform/runner/github/test_signing*",
         "tests/platform/runner/github/test_sha256*",
@@ -2520,11 +2553,44 @@
     "src/agent_doubles/": [
       "tests/platform/doubles/"
     ],
+    "src/agent_gitmirror/": [
+      "tests/platform/gitmirror/"
+    ],
+    "src/agent_gitmirror/apptoken.py": [
+      "tests/platform/gitmirror/test_apptoken.py"
+    ],
+    "src/agent_gitmirror/settings.py": [
+      "tests/platform/gitmirror/test_settings.py",
+      "tests/platform/runner/github/test_gitmirror_service.py"
+    ],
+    "src/agent_gitmirror/ticket.py": [
+      "tests/platform/gitmirror/test_ticket.py",
+      "tests/platform/hub/gitmirror/test_settings_and_ticket.py",
+      "tests/platform/hub/monitoring/test_git_mirror_signal.py",
+      "tests/platform/hub/operations/test_git_mirror.py",
+      "tests/platform/runner/github/test_gitmirror_service.py"
+    ],
+    "src/agent_gitmirror/wire.py": [
+      "tests/platform/gitmirror/test_wire.py"
+    ],
     "src/agent_guest/": [
       "tests/platform/guest/"
     ],
     "src/agent_hub/": [
       "tests/platform/hub/"
+    ],
+    "src/agent_hub/relay/paths.py": [
+      "tests/platform/hub/relay/test_paths.py",
+      "tests/platform/hub/stream/test_run_relay.py",
+      "tests/platform/runner/runplace/test_relay.py"
+    ],
+    "src/agent_hub/relay/server.py": [
+      "tests/platform/hub/relay/test_server.py",
+      "tests/platform/hub/stream/test_run_relay.py",
+      "tests/platform/runner/runplace/test_relay.py"
+    ],
+    "src/agent_hub/relay/ticket.py": [
+      "tests/platform/hub/relay/test_ticket.py"
     ],
     "src/agent_platform/": [
       "tests/platform/tool/"
@@ -2800,14 +2866,21 @@
     "src/agent_hub/cicontrol/checkruns.py": [
       "tests/platform/hub/cicontrol/test_checkruns.py"
     ],
+    "src/agent_hub/cicontrol/waits.py": [
+      "tests/platform/hub/cicontrol/test_waits.py",
+      "tests/platform/hub/contexts/test_lists_timing.py"
+    ],
     "src/agent_hub/ghmirror/cireports.py": [
-      "tests/platform/hub/contexts/test_mirror_ci_reports.py"
+      "tests/platform/hub/cicontrol/test_checkruns.py",
+      "tests/platform/hub/contexts/test_mirror_ci_reports.py",
+      "tests/platform/runner/ci/test_check_run_life.py"
     ],
     "src/agent_hub/github_calls.py": [
       "tests/platform/hub/test_github_calls.py",
       "tests/platform/hub/automerge/test_buildhours.py",
       "tests/platform/hub/deliveryledger/test_listing.py",
-      "tests/platform/hub/monitoring/test_github_breakdown.py"
+      "tests/platform/hub/monitoring/test_github_breakdown.py",
+      "tests/platform/trial/test_trial.py"
     ],
     "src/agent_platform/alone.py": [
       "tests/platform/tool/test_alone.py"
@@ -3009,6 +3082,9 @@
       "web/tests/ui/person-acts.test.tsx",
       "web/tests/ui/release-approval.test.tsx"
     ],
+    "web/src/core/platform/alerts.ts": [
+      "web/tests/core/platform/alerts.test.ts"
+    ],
     "web/src/core/platform/fleet-series.ts": [
       "web/tests/core/platform/fleet-series.test.ts"
     ],
@@ -3029,6 +3105,12 @@
     "web/src/core/platform/invites.ts": [
       "web/tests/core/platform/invites.test.ts",
       "web/tests/ui/platform-invites.test.tsx"
+    ],
+    "web/src/core/platform/operations.ts": [
+      "web/tests/core/platform/operations.test.ts"
+    ],
+    "web/src/core/platform/ops-sources.ts": [
+      "web/tests/core/platform/ops-sources.test.ts"
     ],
     "web/src/core/platform/work-starts.ts": [
       "web/tests/core/platform/work-starts.test.ts"

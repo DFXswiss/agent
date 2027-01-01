@@ -24,8 +24,7 @@ agents also have their own routes (authentication class `agent`). `tests/platfor
 every registered route against this rule.
 
 The agent of a session whose task has the built-in profile `orchestrator`, which only the hosted orchestrator's task
-gets, at its creation, is the user's hosted orchestrator. Since the owner's decision of 2026-12-17 (ADR-1528, in the
-owner's words: "du musst dowas zwingend können, grundsätzlich musst du alles können was ich kann") it may do what its
+gets, at its creation, is the user's hosted orchestrator. Since the decision of 2026-12-17 (ADR-1528) it may do what its
 user may, for the user and with the user's rights, like every other agent of the user: the gate admits it on every
 route above, apart from `ORCHESTRATOR_EXCEPTIONS`, the steps that stay with the person (the passkey, the account's
 security and the person's approvals), each with its reason. The same exceptions hold for every agent paired to a

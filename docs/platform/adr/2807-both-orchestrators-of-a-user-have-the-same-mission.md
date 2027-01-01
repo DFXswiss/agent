@@ -5,6 +5,8 @@ It replaces, for the hosted orchestrator, the limit of [ADR-320](320-hosted-orch
 Amended by [ADR-2925](2925-notes-about-a-pull-request-stay-on-the-platform.md) (2026-12-26): the profile also has `pull.note` and `pull.note_list`, and a merge blocker is a note on the pull request instead of a comment.
 Amended by [ADR-4463](4463-an-admin-starts-the-platforms-checks-and-a-pull-request-outside-the-core-repositories-gets-them.md) (2026-12-30) for section 4: an orchestrator of an admin of the organization may start checks past a missing Review 1 on the user's order.
 Amended by [ADR-4552](4552-no-heavy-check-runs-in-the-ci.md) (2026-12-30) for section 4: `pr ci-start` and the comment command start light checks only; nothing starts a heavy check.
+Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): section 1 is superseded where a lead holds back the hosted orchestrator or a named agent while it does not hold back the person.
+Until the pull request that opens it lands, the code still behaves as described here, which is a known defect listed there (section 4, D13).
 
 - [KONZEPT](../KONZEPT.md): [E-91](../KONZEPT.md#e-91), [E-76](../KONZEPT.md#e-76), [E-88](../KONZEPT.md#e-88), [E-93](../KONZEPT.md#e-93), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no

@@ -1,7 +1,7 @@
 """U-HUB-subscriptions (timing, ADR-1191; ADR-3046 decision 7): every step of the job `subscriptions.prune_steps`
-(`jobs.StepSweep`, `steps.prune`) holds the locks of its records (`steps.STEP_LOCK`) for less than 100 ms, from its
-first statement to its commit, a request of a swept record waits less than 100 ms for its lock, and every statement
-stays within 100 ms, at the worst volume of Review 1 of #3046 at 959f4cd2: 100 records with packed rows of all four
+(`jobs.StepSweep`, `steps.prune`) holds the locks of its records (`steps.STEP_LOCK`) for less than the maximum, from its
+first statement to its commit, a request of a swept record waits less than the maximum for its lock, and every statement
+stays within the maximum, at the worst volume of Review 1 of #3046 at 959f4cd2: 100 records with packed rows of all four
 lengths for three owners each, every packed row full (the kept steps and two older ones, which the sweep cuts off), so
 each step rewrites every packed row of its batch. While the first round of passes runs, a thread takes the lock of one
 swept record after the other, as a push does (`steps.lock_record`), and times how long each waits.
@@ -10,7 +10,7 @@ The rows are written directly (the sweep reads only the packed rows, `hub.subscr
 fixed share, as in `test_subscription_step_course_timing.py`. The job runs its passes as the hub runs them, until they
 reached the end once; each step is timed around its transaction (the time
 it holds the locks), each statement by the hub's own timer (`agent_hub.http.timing.TIMINGS.statement`);
-`tests/platform/hub/statement_budget.py` fails the test on any statement of the hub over 100 ms besides.
+`tests/platform/hub/statement_budget.py` fails the test on any statement of the hub over the maximum besides.
 
 With `AGENT_HUB_SWEEP_ONE_BATCH` (the figure "before" of the pull request; never set in CI) the test prunes the same
 rows in one transaction of every record, as one pass did before the fix, and only prints its figures."""
@@ -31,7 +31,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.db.pool import transaction
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.subscriptions import jobs, steps
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
@@ -41,8 +41,8 @@ from tests.platform.hub.orgs.support import new_id
 
 ONE_BATCH = os.environ.get("AGENT_HUB_SWEEP_ONE_BATCH") is not None
 """The measurement of the figure before the fix (module docstring); never set in CI."""
-BOUND = timing.BUDGET_SECONDS
-"""ADR-1191 section 1: every statement within 100 ms, each single one; and a step holds its locks no longer."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every statement within the maximum, each single one; and a step holds its locks no longer."""
 RECORDS = 100
 OWNERS = 3
 """The worst case of Review 1 of #3046 at 959f4cd2: 100 records with packed rows of all four lengths for three owners
@@ -80,9 +80,9 @@ def captured(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, float]]:
     found: list[tuple[str, float]] = []
     statement = timing.TIMINGS.statement
 
-    def on_statement(owner: str, shape: timing.Shape, seconds: float) -> None:
+    def on_statement(owner: str, shape: timing.Shape, seconds: float, *limit: float) -> None:
         found.append((f"{owner} {shape.digest} {shape.text[:90]}", seconds))
-        statement(owner, shape, seconds)
+        statement(owner, shape, seconds, *limit)
 
     monkeypatch.setattr(timing.TIMINGS, "statement", on_statement)
     return found
@@ -186,7 +186,7 @@ class _Requests:
 
 @pytest.mark.timing
 @pytest.mark.timeout(1800)
-def test_every_step_of_the_sweep_holds_its_locks_and_each_statement_within_100_ms(
+def test_every_step_of_the_sweep_holds_its_locks_and_each_statement_within_the_maximum(
     keys: Keys,
     sweep_volume: dict[str, list[Any]],
     captured: list[tuple[str, float]],

@@ -108,6 +108,8 @@ WAITS: tuple[Wait, ...] = (
             {"mergeable": "conflict", "fix_open": True},
         )
     ),
+    # a pull request with many rounds waits before the first Review 1 of its head (ADR-4718)
+    Wait(State(total=machine.ROUNDS), {}),
     *(
         Wait(delivered(_given(kind)), holds)
         for kind in WANTS
@@ -126,7 +128,7 @@ WAITS: tuple[Wait, ...] = (
             {"hold_read": True, "hold": None if reason == machine.NOT_MERGED else reason},
             kinds=tuple(kind for kind in WANTS if kind != "review_1"),
         )
-        for reason in (*machine.SESSION_HOLDS, machine.NOT_MERGED)
+        for reason in (*machine.JOB_HOLDS, machine.NOT_MERGED)
     ),
     # a running fix holds more than its own kind
     *(
@@ -139,6 +141,8 @@ WAITS: tuple[Wait, ...] = (
     ),
     # and so does the re-run of a red check, which comes before the first Review 1 like its fix
     Wait(delivered(_given(RETRY)), {"ci": "failure", "rerun": ((5, 1),)}, kinds=("review_1", RETRY)),
+    # every red check is red on the base as well
+    Wait(State(), {"review1": clean(1), "base_checks": (("tests", "red"),)}, kinds=CHECKED),
     # the checks of the head are pending again while the fix of a red one runs
     *(
         Wait(delivered(_given("fix_checks")), {**AGAIN, "wait": (why, None, ())}, MINUTE, CHECKED)
@@ -202,9 +206,27 @@ def test_the_machine_gives_no_order_the_table_forbids_and_the_table_names_every_
             else:
                 assert held is not True, (at, reason, own, kind)
     named = {"no_change_yet", "change_unread", "turn_open", "work_running", "review_running", "auto_fix"}
-    named |= {"merge_unknown", "carry_pending", "review2_unread", "fix_running", "person_asked", "checks_pending"}
-    named |= {"light_missing", "rerun_pending", *UNSEEN}
+    named |= {"merge_unknown", "carry_pending", "review2_unread", "fix_running", "session_asked", "checks_pending"}
+    named |= {"light_missing", "rerun_pending", "rounds_pause", *UNSEEN}
     assert seen >= named
+
+
+@pytest.mark.parametrize(("waits", "reason"), [(False, "review_running"), (True, "review_waits_device")])
+@pytest.mark.parametrize("fix", ["fix_review", "fix_checks"])
+def test_only_a_review_created_after_the_result_of_review_1_holds_review_2(fix: str, waits: bool, reason: str) -> None:
+    """One that is older is the Review 1 itself, whose subagent runs on, so the machine gives Review 2 beside it. No
+    row says which of them runs, so the table calls the missing Review 2 neither explained nor owed."""
+    fixing = delivered(_given(fix))
+    works = {**WORKS, "review_waits": waits}
+    older = step(led(**WANTS["review_2"], **works), fixing, MINUTE)
+    assert older.order is not None
+    assert (older.step, older.order.kind) == ("review_2", "review_2")
+    created = NOW + MINUTE / 2
+    works |= {"helper_busy_since": created, "reviewing_since": created}
+    newer = step(led(**WANTS["review_2"], **works), fixing, MINUTE)
+    assert (newer.step, newer.wait_reason) == ("fixing", reason)
+    one = Standing(NOW, "fixing", reason, None, HEAD, fix)
+    assert [one.held(kind, HEAD) for kind in ("review_1", "review_2")] == [True, None]
 
 
 @pytest.mark.parametrize("why", UNSEEN)
@@ -282,7 +304,7 @@ def _reasons(before: State, shows: dict[str, Any], later: timedelta, *, leads: b
 
 def test_only_a_hub_that_leads_names_a_reason_that_proves_it() -> None:
     """Also one that ceased to lead and still holds a state with such a reason names none in a new row."""
-    undecided = {machine.QUICK_RUNNING, machine.WORK_RUNNING, machine.OTHER_JOB}
+    undecided = {machine.QUICK_RUNNING, machine.WORK_RUNNING, machine.OTHER_JOB, machine.HEAVY_QUEUE}
     assert set(machine.NAMED) - undecided == parity_led.PROOFS
     named, unled = set(), set()
     finished: dict[str, Any] = {"review1": clean(1), "review2": clean(2), "ci": "success"}
@@ -298,7 +320,8 @@ def test_only_a_hub_that_leads_names_a_reason_that_proves_it() -> None:
         for reason in (state.wait_reason, *sorted(parity_led.PROOFS)):
             unled |= _reasons(replace(state, wait_reason=reason), shows, later, leads=False)
     assert not unled & parity_led.PROOFS
-    assert named >= parity_led.PROOFS - {machine.SILENT}  # an error of the machine itself
+    # an error of the machine itself, the word of the rows before ADR-4700, and a wait none of these facts has
+    assert named >= parity_led.PROOFS - {machine.SILENT, machine.PERSON_ASKED, machine.REVIEW_WAITS_DEVICE}
 
 
 def _unled(drive: Drive, led: parity_waits.Led = ()) -> Drive:

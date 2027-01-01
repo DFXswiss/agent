@@ -12,9 +12,10 @@
 //   `3d`, `7d`) and the bar shows no age of its own (ADR-1516 section 11): one age filter for the whole page.
 // - Each row: the repository and number as the link to the pull request on GitHub (a link the person follows; the page
 //   reads only the Agent API), the title, the author, the responsible task and person or "No task", when it was opened
-//   and changed last, its state in words with its tone, what else blocks it in plain words, who acts next, and what
-//   happens next on it: the step, who has it, since when and until when, or that nothing is running (ADR-3368). Each is
-//   the hub's stored word; the row says each fact once and combines none.
+//   and changed last, its state in words with its tone, what else blocks it in plain words, the condition of the hub's
+//   merge that holds one whose reviews and checks are clean (`MergeHoldLine`), who acts next, and what happens next on
+//   it: the step, who has it, since when and until when, or that nothing is running (ADR-3368). Each is the hub's stored
+//   word; the row says each fact once and combines none.
 //
 // The client computes no figure, state or order (CONTRIBUTING "The frontend shows what the database holds").
 import { useCallback, useMemo } from 'react';
@@ -44,6 +45,7 @@ import { TimeLabel } from '../../calm/TimeLabel';
 import type { Tone } from '../../calm/tone';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
+import { MergeHoldLine } from '../../merges/MergeHoldLine';
 import { personName } from '../../names/names';
 import { PULL_GRID, PullColumns } from '../../pulls/columns';
 import { useDirectory, useOrgView } from '../tasks/hooks';
@@ -108,19 +110,17 @@ type OrderedQuery = OpenAllQuery & { readonly sort: string };
 /** The query of the hub the address names for `kind`, with the person of the filter at the top of the page. `top` is the
  *  age filter at the top while the feature `pulls_age_filter` is on (`{ age }`, null for "All"; ADR-1516 section 11):
  *  then the list's age is the page's and its own (`oage`) counts for nothing; without `top` the list keeps its own.
- *  `wg` is the workgroup of the address the person's pull requests are of (null: the default one). A state or next step
- *  the filters do not know (an older link) counts as not chosen: the hub refuses it, and the filter shows it as "All". */
+ *  A state or next step the filters do not know (an older link) counts as not chosen: the hub refuses it, and the filter
+ *  shows it as "All". */
 export function queryOf(
   values: Readonly<Record<string, string>>,
   sort: string,
   person: string | null,
   kind: OpenKind,
   top?: { readonly age: string | null },
-  wg: string | null = null,
 ): OrderedQuery {
   return {
     kind,
-    wg,
     repo: values[EVERY_KEYS.repo] ?? '',
     state: [...STATES, REVIEW].find((state) => state === values[EVERY_KEYS.state]) ?? '',
     next: NEXT.find((next) => next === values[EVERY_KEYS.next]) ?? '',
@@ -289,6 +289,18 @@ function Work({ work }: { readonly work: OpenWork | null }) {
           )}
         </span>
       )}
+      {work.place !== undefined && (
+        <span data-testid="pulls.every.work.place">{t('pulls.every.work.place', { place: String(work.place) })}</span>
+      )}
+      {work.repeats !== null && (
+        <span
+          className="min-w-0 text-red-800 [overflow-wrap:anywhere]"
+          data-testid="pulls.every.work.repeats"
+          data-repeats={work.repeats.reason}
+        >
+          {t(`pulls.every.work.repeats.${work.repeats.reason}`, { count: String(work.repeats.count) })}
+        </span>
+      )}
       {by !== null && by.id !== null && (
         <span className="min-w-0 [overflow-wrap:anywhere]" data-testid="pulls.every.work.by" data-by={by.kind}>
           <NameWithId name={t(`pulls.every.work.by.${by.kind}`)} id={by.id} testId="pulls.every.work.by.name" />
@@ -391,6 +403,7 @@ export function OpenRow({ item }: RowProps<OpenAllPull>) {
           testId="pulls.every.state"
         />
         <Blockers item={item} />
+        <MergeHoldLine hold={item.mergeHold} testId="pulls.every.hold" />
       </div>
       <div className="flex min-w-0 flex-col gap-1">
         <span className="text-xs text-gray-600 md:hidden">{t('pulls.col.next')}</span>

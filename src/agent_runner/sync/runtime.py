@@ -25,7 +25,7 @@ from __future__ import annotations
 import functools
 import random
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -35,7 +35,8 @@ from psycopg import AsyncConnection
 from agent_runner import hardware, registry
 from agent_runner.crypto.storage import storage_key
 from agent_runner.encoding import b64u_decode
-from agent_runner.sync import extensions, outbox, resync
+from agent_runner.httpshare import SharedTransport
+from agent_runner.sync import confirm, extensions, outbox, resync
 from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.http import HubClient, HubEvent, LaneStats
 from agent_runner.sync.push import Pusher
@@ -81,8 +82,9 @@ class SyncRuntime:
         return self.pusher.transition_resets
 
     def take(self, desired: Mapping[str, Any]) -> None:
-        """Keep what the hub of this device state says it takes from the outbox (`resync.RESETS`)."""
+        """Keep what the hub of this device state says it takes from the outbox (`resync.RESETS`, `confirm.AHEAD`)."""
         self.pusher.transition_resets = desired.get(resync.RESETS) is True
+        self.pusher.starts_ahead = desired.get(confirm.AHEAD) is True
 
     async def close(self) -> None:
         await self.client.aclose()
@@ -121,23 +123,44 @@ def hub_lanes(context: Any) -> tuple[LaneStats, ...]:
     return client.stats() if isinstance(client, HubClient) else ()
 
 
+def _client(
+    context: Any,
+    options: SyncOptions,
+    transport: httpx.AsyncBaseTransport | None,
+    on_event: Callable[[HubEvent], Awaitable[None]] | None = None,
+) -> HubClient:
+    identity = context.identity
+    client = HubClient(
+        hub_url=identity.device.hub_url,
+        key_id=identity.device.key_id,
+        signing_key=identity.keys.signing_key(),
+        hub_key=b64u_decode(identity.device.hub_key),
+        transport=transport,
+        wall=options.wall,
+        on_event=on_event,
+        **dict(options.client_settings),
+    )
+    client.unsigned_headers[RENEWAL_HEADER] = ",".join(RENEWAL_FEATURES)
+    return client
+
+
+def own_client(context: Any) -> HubClient | None:
+    """A hub client for a reader with an event loop of its own (`ci.beside`), made and closed in that loop: the
+    connections of `runtime(context).client` belong to the main loop. It heals itself like that one and reports
+    nothing, since a report needs the main loop's store. None while the device is not enrolled."""
+    if getattr(context, "identity", None) is None:
+        return None
+    options = _options(context)
+    return _client(context, options, None if options.transport is None else SharedTransport(options.transport))
+
+
 def build(context: Any, options: SyncOptions) -> SyncRuntime:
     identity = context.identity
     host = context.host
     package: str = options.package or host.package
     key = storage_key(identity.keys.sig)
     signing_key = identity.keys.signing_key()
-    client = HubClient(
-        hub_url=identity.device.hub_url,
-        key_id=identity.device.key_id,
-        signing_key=signing_key,
-        hub_key=b64u_decode(identity.device.hub_key),
-        transport=options.transport,
-        wall=options.wall,
-        on_event=functools.partial(report_event, context, key),
-        **dict(options.client_settings),
-    )
-    client.unsigned_headers[RENEWAL_HEADER] = ",".join(RENEWAL_FEATURES)
+    client = _client(context, options, options.transport, functools.partial(report_event, context, key))
     sealer = options.sealer or StoreSealer(
         storage_key=key, device_id=identity.device.device_id, signing_key=signing_key
     )
@@ -172,6 +195,11 @@ def build(context: Any, options: SyncOptions) -> SyncRuntime:
     return SyncRuntime(client=client, pusher=pusher, ws=ws, storage_key=key, wall=options.wall)
 
 
+def _options(context: Any) -> SyncOptions:
+    options = getattr(context, "sync_options", None)
+    return options if isinstance(options, SyncOptions) else SyncOptions()
+
+
 def runtime(context: Any) -> SyncRuntime | None:
     """The sync runtime of `context`, built on first use; None while the device is not enrolled."""
     existing = getattr(context, ATTRIBUTE, None)
@@ -179,7 +207,6 @@ def runtime(context: Any) -> SyncRuntime | None:
         return existing
     if context.identity is None:
         return None
-    options = getattr(context, "sync_options", None)
-    built = build(context, options if isinstance(options, SyncOptions) else SyncOptions())
+    built = build(context, _options(context))
     setattr(context, ATTRIBUTE, built)
     return built

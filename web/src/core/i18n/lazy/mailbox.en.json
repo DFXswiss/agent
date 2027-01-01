@@ -35,7 +35,6 @@
   "release.save": "Save the release",
   "release.sort": "In the order of the release",
   "sort.changed": "Newest change first",
-  "sort.reading": "The order by name applies once every mailbox is loaded…",
   "check": "Check",
   "check.start": "Check the mailbox",
   "check.starting": "Sending the check to the device…",

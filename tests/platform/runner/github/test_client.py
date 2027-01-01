@@ -291,6 +291,56 @@ def test_answers_that_are_not_usable_are_invalid() -> None:
     run(body)
 
 
+@pytest.mark.parametrize(
+    ("status", "path", "moved"),
+    [
+        (301, "", REPO),
+        (307, "/issues", REPO),
+        (308, "/pulls/1", REPO),
+        (301, "/issues/1", None),  # a transferred issue: the repository keeps its name
+        (307, "/issues/1/comments", None),
+        (301, "/branches/old", None),  # a renamed branch
+        (301, "/commits/old/check-runs", None),  # a commit named by a renamed branch
+        (301, "/commits/old/status", None),
+        (302, "/pulls/1", None),  # no answer to a former name
+        (404, "", None),
+    ],
+)
+def test_a_redirect_names_a_renamed_repository_only_where_nothing_else_moved(
+    status: int, path: str, moved: str | None
+) -> None:
+    async def body() -> None:
+        async with mock_client(answering(httpx.Response(status, json={}))) as client:
+            with pytest.raises(GitHubError) as failed:
+                await client.request("GET", f"/repos/{REPO}{path}")
+        assert (failed.value.status, failed.value.moved) == (status, moved)
+
+    run(body)
+
+
+@pytest.mark.parametrize(
+    ("method", "status", "path", "missing"),
+    [
+        ("GET", 404, "", REPO),
+        ("GET", 404, "/pulls", REPO),
+        ("GET", 404, "/pulls/1", None),  # a missing part of the repository
+        ("GET", 404, "/installation", None),
+        ("PATCH", 404, "", None),  # a write: the token may lack the right to it
+        ("GET", 403, "", None),
+    ],
+)
+def test_a_not_found_names_the_repository_only_for_a_read_of_the_repository_itself(
+    method: str, status: int, path: str, missing: str | None
+) -> None:
+    async def body() -> None:
+        async with mock_client(answering(httpx.Response(status, json={}))) as client:
+            with pytest.raises(GitHubError) as failed:
+                await client.request(method, f"/repos/{REPO}{path}")
+        assert (failed.value.status, failed.value.missing) == (status, missing)
+
+    run(body)
+
+
 def test_web_forms_post_without_token_and_classify_refusals(github: GitHub) -> None:
     github.faults({"route": "POST /login/device/code", "kind": "error", "status": 503, "times": 1})
 

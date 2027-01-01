@@ -1,5 +1,5 @@
 """U-HUB-webhooks (rule E-87, ADR-1191 sections 2 and 6, ADR-2032 S2): the hook kinds keep the webhook route's
-statements and time, and every other statement S2 changed stays within 100 ms at production-like rows.
+statements and time, and every other statement S2 changed stays within the maximum at production-like rows.
 
 In every test run, on a few deliveries and without a seed, since a count of statements needs none:
 `test_the_webhook_route_makes_the_same_statements_for_either_hook_kind` and
@@ -19,8 +19,8 @@ per forged delivery.
 
 `test_the_relay_hands_on_with_the_hook_s_kind_from_its_one_read`: the job `webhooks.relay` over `RELAYED` deliveries
 through each kind at 100,000 stored deliveries; the kind comes from the read of the row (`store.NEXT_RAW`), so an
-`app` hook's delivery makes the statements of an `owner` hook's whose repository no organization lists (no hand-off
-read) and one more, the count of the skipped hand-off.
+`app` hook's delivery makes the statements of an `owner` hook's whose repository no organization lists without those of
+the hand-off (`HANDED_ON`) and one more, the count of the skipped hand-off.
 
 `test_the_other_statements_s2_changed_stay_within_the_bound`: `GET /v1/device/github-events` (`store.FEED_HOOKS`),
 `POST /v1/device/github-budgets` and `GET /v1/platform/github-budgets` (`github_budgets.store.ACTIVE_HOOKS` and
@@ -79,7 +79,22 @@ FEED_ROWS = 1_000_000
 CALLS = 50
 ROUTE = "github/webhooks"
 FORGED_BYTES = 1024 * 1024
-"""A forged delivery of the largest body the route reads (`routes.MAX_BODY`)."""
+"""A forged delivery of the largest body the route reads (`intake.MAX_BODY`)."""
+HANDED_ON = (
+    # the signs of the default branch's ancestry, kept also when the hand-off fails (`handoff.signs`, #4526)
+    "savepoint of the signs",
+    "read of the listed repositories the signs are for",
+    "release of the signs",
+    # the hand-off to the pull reader, rolled back alone when it fails (`handoff.hand_off_safely`)
+    "savepoint of the hand-off",
+    "read of the listed repositories the hand-off is for",
+    "release of the hand-off",
+    # the covered repositories, rolled back alone when they fail; a push writes nothing there (ADR-4518, #4518)
+    "savepoint of the covered repositories",
+    "release of the covered repositories",
+)
+"""What the relay makes for a push through an `owner` hook whose repository no organization lists, and not through an
+`app` hook: one statement each, in the job `webhooks.relay` and never in a request."""
 
 HOOKS = f"""
 INSERT INTO hub.github_hook (id, owner, secret, created_at, created_by, retired_at, kind, app_id)
@@ -312,9 +327,8 @@ def relay_statements(
         made = shapes(found, "webhooks.relay") - start
         per_delivery[name] = sum(made.values()) / count
         print("relay statements per delivery", name, per_delivery[name], {t: n / count for t, n in made.items()})
-    # an `app` hook's delivery makes neither the hand-off's read of the listed repositories nor its savepoint and
-    # release, and one more: the count of the skipped hand-off
-    assert round(per_delivery["app hook"], 2) == round(per_delivery["owner hook"] - 3 + 1, 2)
+    # an `app` hook's delivery makes none of the hand-off's statements, and one more: the count of the skipped hand-off
+    assert round(per_delivery["app hook"], 2) == round(per_delivery["owner hook"] - len(HANDED_ON) + 1, 2)
 
 
 def test_the_relay_makes_no_hand_off_statement_for_an_app_hook(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:

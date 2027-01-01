@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner reports only the oldest job of a coordinator's prompt after its restart, so the other jobs of that prompt are handed a second time"}

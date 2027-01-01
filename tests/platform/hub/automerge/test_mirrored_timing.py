@@ -1,5 +1,5 @@
 """ADR-2939, ADR-1191: every database statement with which a build takes its pull request from the mirror
-(`agent_hub.automerge.mirrored`) stays within 100 ms on each single execution, on a real PostgreSQL with the stored
+(`agent_hub.automerge.mirrored`) stays within the maximum on each single execution, on a real PostgreSQL with the stored
 deliveries, pull requests, comments and reviews of a large organization.
 
 The largest pull request read has 200 comments and 200 reviews, each with a text of the size of a review record; the
@@ -11,12 +11,13 @@ module of its own: its seeding is heavy. Marked `timing`: it runs only in a meas
 from __future__ import annotations
 
 import gc
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
+from uuid import UUID, uuid4
 
 import pytest
 
-from agent_hub.automerge import buildhours, mirrored, standing, unchanged
+from agent_hub.automerge import buildhours, hubfacts, mirrored, standing, unchanged
 from agent_hub.deliveryledger import ledger
 from agent_hub.ghmirror import losses
 from agent_hub.http import timing
@@ -92,8 +93,9 @@ INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, 
   closed_at, closed_by) SELECT '{HOOK}', 'large-' || n, 'push', 413, 'size', r.reconciled_at - '2 minutes'::interval,
   now(), CASE WHEN n %% 2 = 0 THEN r.github_id END, now(), 'settled'
   FROM hub.core_repo r, generate_series(1, {LARGE}) n WHERE r.id = %(repo)s;
-INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at)
-  SELECT '{HOOK}', 'open-' || n, 'deployment', 500, 'failed', now(), now()
+INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,
+  repository_id) SELECT '{HOOK}', 'open-' || n, CASE WHEN n %% 2 = 0 THEN 'check_run' ELSE 'deployment' END, 500,
+  'failed', now(), now(), CASE WHEN n %% 2 = 0 THEN 4711 WHEN n %% 3 = 0 THEN %(github)s END
   FROM generate_series(1, {ledger.MAX_MISSING}) n;
 UPDATE hub.gh_hook_health SET open_failed = {ledger.MAX_MISSING};
 INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion, github_id, read_at)
@@ -109,8 +111,27 @@ INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, fa
 """
 """The ledger's gaps: stored ones, refused ones of another repository, of events of no fact in this one and without a
 repository, those without a repository from before the pull request, large pushes the reader made good, and as many
-open ones as are looked through (`mirrored.gapless`); the checks of a commit among many, and the kept facts of many
-pull requests (`unchanged.renew`)."""
+open ones as are looked through (`mirrored.gapless`), half of them of checks of another repository; the checks of a
+commit among many, and the kept facts of many pull requests (`unchanged.renew`, `hubfacts.keep`)."""
+
+
+def _keep(connection: Any, scene: Scene) -> bool:
+    """Keep a build over the kept facts of one of the many pull requests, with other facts each time, so that the write
+    also keeps a version of the row (`hub.keep_row`)."""
+    at = scene.clock()
+    due = hubfacts.Due(scene.stored.repo, 999 + FACTS, STORED, at)
+    kept = {"text": "y" * 2000, "build": uuid4().hex}
+    built = hubfacts.Built("b" * 40, "develop", kept, hubfacts.Checked(read=True))
+    org = UUID(str(scene.stored.desk.org))
+    return hubfacts.keep(connection, org, due, at, built=built, failure=None, proven_at=at)
+
+
+def _write(scene: Scene, seen: unchanged.Seen, now: datetime) -> None:
+    """The two writes of the kept facts, a renewal without a build and a build (`_keep`), in one transaction."""
+    with scene.stored.desk.hub.pool.connection() as connection:
+        key = (scene.stored.repo, 1000 + FACTS)
+        assert unchanged.renew(connection, key, seen, now, now, proven_at=now, aged_s=1) == now
+        assert _keep(connection, scene)
 
 
 def _named(admin: Any, scene: Scene) -> dict[str, Any]:
@@ -136,7 +157,7 @@ def test_the_oldest_time_of_a_head_is_read_by_the_index_of_the_commit(
 
 
 @pytest.mark.timing
-def test_each_statement_of_a_build_from_the_mirror_stays_below_100_ms(
+def test_each_statement_of_a_build_from_the_mirror_stays_below_the_maximum(
     stored: object, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     comments = [{**HUMAN, "id": number + 1, "body": TEXT} for number in range(OWN)]
@@ -191,9 +212,7 @@ def test_each_statement_of_a_build_from_the_mirror_stays_below_100_ms(
                 is None
             )
         assert proof.reason == buildhours.NOT_RECONCILED
-        with scene.stored.desk.hub.pool.connection() as connection:
-            key = (scene.stored.repo, 1000 + FACTS)
-            assert unchanged.renew(connection, key, seen, now, now, proven_at=now, aged_s=1) == now
+        _write(scene, seen, now)
 
     for _ in range(WARM):
         read()
@@ -208,12 +227,13 @@ def test_each_statement_of_a_build_from_the_mirror_stays_below_100_ms(
     timed = {item.shape.digest for item in statements}
     for statement in (*mirrored.STATEMENTS, losses.LOST, unchanged._RENEW):
         assert timing.shape_of(statement).digest in timed, statement
+    assert any(item.shape.text.startswith("INSERT INTO hub.core_pull_facts ") for item in statements)
     assert len(timed) >= len(mirrored.STATEMENTS) + 3
     assert [(item.shape.text[:80], item.largest) for item in statements if item.largest >= BOUND_SECONDS] == []
 
 
 @pytest.mark.timing
-def test_the_oldest_time_of_a_large_head_stays_below_100_ms(
+def test_the_oldest_time_of_a_large_head_stays_below_the_maximum(
     stored: object, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`mirrored.OLDEST`, the one statement that reads every row of the head, on a head of `MANY` rows of each kind. In

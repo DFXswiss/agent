@@ -1,5 +1,5 @@
-"""U-HUB-prflow live (timing, ADR-1191): every statement of the steps 3 to 5 of ADR-1661 stays within 100 ms on each
-single call, on a real PostgreSQL, at a volume above the core repositories' real one.
+"""U-HUB-prflow live (timing, ADR-1191): every statement of the steps 3 to 5 of ADR-1661 stays within the maximum on
+each single call, on a real PostgreSQL, at a volume above the core repositories' real one.
 
 The jobs run outside every request, but each of their statements runs in a transaction that holds rows a request may
 need, so each one is bounded like a request's (ADR-1191 section 3). Seeded: `PULLS` open pull requests with the hub's
@@ -13,7 +13,8 @@ the pending read of `prflow.live` again beside those marked starts, which it wal
 the newest status of a head (`live.NEWEST`), the hub's own re-run of a head (`live.RERAN`, `RUN` of them) and the
 coordinator's states of a pull request (`live.ORDERED`, alone and with `live.LOCKED`, `TASKS` tasks with the mode), the
 hub's own Ready of a pull request before a time (`facts.HUB_READY`, `READIES` of them), the earlier
-starts that may have reached GitHub (`live.TRIED`, `RUN` of them on one head, with `store._DONE` of that head),
+starts that may have reached GitHub (`live.TRIED`, `RUN` of them on one head, with `store._DONE` of that head) and the
+newest start of that head (`live.STARTS`),
 the draft changes of a pull request since a Ready (`facts.DRAFT_CHANGES`, `CHANGES` of them among `OLD` changes),
 the node ID (`live.NODE`) and the base's chain of pushes among `BRANCHES` listed branches (`live.LINEAR`) with the write
 of that chain (`agent_hub.pulls.handoff.LINEAR`), the view the revalidation reads (`store.read_pull`), what was
@@ -41,13 +42,14 @@ import psycopg
 import pytest
 
 from agent_hub.crypto.ids import uuid7
+from agent_hub.http import maximum
 from agent_hub.prflow import dispatch, facts, handoff, live, store
 from agent_hub.pulls import handoff as pulls_handoff
 from tests.platform.hub.automerge.test_opt_out_timing import TAG
 from tests.platform.hub.conftest import FixedClock, HubDatabase
 from tests.platform.hub.quiet import quiet
 
-BOUND = 0.100
+BOUND = maximum.DEFAULT_SECONDS
 CALLS = 20
 PULLS = 3_000
 LINKS = 3
@@ -316,6 +318,9 @@ def _unclear_starts(writer: psycopg.Connection[Any], owner: psycopg.Connection[A
     assert len(writer.execute(live.TRIED, params).fetchall()) == RUN
     assert writer.execute(live.TRIED, (*params[:5], "1")).fetchall() == []  # another open cycle
     _each_call("earlier unclear attempts", lambda: writer.execute(live.TRIED, params).fetchall())
+    # what the coordinator reads of a head without a run: every start of it counts, no question `ci_lost` was asked
+    assert live.starts_of(writer, repo, number, head) == (False, now - timedelta(minutes=5))
+    _each_call("newest start", lambda: live.starts_of(writer, repo, number, head))
     pull = store.read_pull(writer, repo, number)
     assert pull is not None
     assert store.read_done(writer, pull, now, live=True).lost
@@ -479,7 +484,7 @@ def test_every_statement_of_the_live_job_answers_rightly_and_both_pending_reads_
 
 
 @pytest.mark.timing
-def test_every_statement_of_the_live_job_and_its_assessor_stays_within_100_ms(
+def test_every_statement_of_the_live_job_and_its_assessor_stays_within_the_maximum(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
 ) -> None:
     _statements(writer, owner, clock, migrated_db)

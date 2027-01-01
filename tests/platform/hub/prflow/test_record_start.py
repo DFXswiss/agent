@@ -10,6 +10,7 @@ real intervals and without a build in between, as while the reader has no budget
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -20,13 +21,16 @@ import psycopg
 import pytest
 
 from agent_hub import features
+from agent_hub.automerge import hubfacts
 from agent_hub.automerge.rules import checks
+from agent_hub.coordinator import noted
 from agent_hub.crypto.ids import uuid7
 from agent_hub.mergepolicy import inputs
-from agent_hub.prflow import dispatch, jobs, start, store
+from agent_hub.prflow import dispatch, jobs, runs, start, store
+from agent_hub.prflow.assessors import Assessor
 from agent_hub.prflow.facts import FactsAssessor
 from agent_hub.prflow.live import Write, WriteRefused
-from agent_hub.prflow.plan import LIMITED_TRIES, TRIES
+from agent_hub.prflow.plan import LIMITED_TRIES, TRIES, Assessment
 from agent_hub.records.store import Finding
 from tests.platform.hub.prflow.test_dispatch import Dispatching
 from tests.platform.hub.prflow.test_shadow import Pool
@@ -122,15 +126,64 @@ def led(owner: psycopg.Connection[Any], scene: Scene, *, enabled: bool = True) -
     )
 
 
+FRESH = hubfacts.fresh
+"""The rule of the kept facts' age itself, which `Clock` asks with the time of the passes."""
+
+
+class Clock:
+    """The time of the passes for what else happens in a test with `own_clock`. The kept facts age by it, not by the
+    database's clock, which stands still while a test lets hours pass. And the reader builds the head again on it: every
+    `hubfacts.REBUILD_S`, as one that does not change, and once the delivery ledger proves more (`proves`). No build is
+    kept before a pass reached its time."""
+
+    def __init__(self) -> None:
+        self.head: tuple[psycopg.Connection[Any], Scene] | None = None
+        self.built_at: datetime | None = None
+        self.proven_at: datetime | None = None
+        self.coming: datetime | None = None
+
+    def proves(self, owner: psycopg.Connection[Any], scene: Scene, proven_at: datetime) -> None:
+        """The builds taken `WALK` after `proven_at` or later prove until then that the head has no run."""
+        self.head, self.coming = (owner, scene), proven_at
+
+    def reach(self, at: datetime, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A pass runs at `at`: the facts are as old as they are then, and the build due by then is kept."""
+
+        def fresh(row: Any, _now: datetime, **named: Any) -> bool:
+            return FRESH(row, at, **named)
+
+        monkeypatch.setattr(hubfacts, "fresh", fresh)
+        if self.built_at is None:
+            self.built_at = at  # the facts the test began with
+        further = self.coming is not None and at >= self.coming + WALK
+        if further:
+            self.proven_at, self.coming = self.coming, None
+        if self.head is not None and (further or at - self.built_at >= timedelta(seconds=hubfacts.REBUILD_S)):
+            _keep(*self.head, at, self.proven_at)
+            self.built_at = at
+
+
+CLOCK: Clock | None = None
+"""The clock of a test with `own_clock`; None: every build is kept at once, and the database's clock tells its age."""
+
+
+@pytest.fixture
+def own_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(globals(), "CLOCK", Clock())
+
+
 def _passes(
     pool: Pool, begin: datetime, monkeypatch: pytest.MonkeyPatch, dispatcher: Dispatching, *, first: int, last: int
 ) -> dict[UUID, int]:
     """The passes of both jobs from `first` to `last` seconds after `begin` at their intervals, the slowest order (the
-    dispatch job before the planner's pass of the same second); each organization's first start by its second."""
+    dispatch job before the planner's pass of the same second); each organization's first start by its second. With
+    `own_clock` the reader's build that is due comes before both."""
     monkeypatch.setattr(dispatch, "DISPATCHER", [dispatcher])
     begun: dict[UUID, int] = {}
     for second in range(first, last + 1, int(dispatch.INTERVAL_SECONDS)):
         at = begin + timedelta(seconds=second)
+        if CLOCK is not None:
+            CLOCK.reach(at, monkeypatch)
         context = SimpleNamespace(pool=pool, clock=lambda at=at: at, config=SimpleNamespace(features=FLOW))
         dispatch.sweep(context)
         for write in dispatcher.writes:
@@ -958,29 +1011,246 @@ def test_a_start_github_refused_for_its_rate_limit_is_sent_once_the_quota_is_bac
     assert [row[0] for row in kept] == ["refused:limited_github_403"]
 
 
-@pytest.mark.parametrize(("repo", "recovered"), [(AGENT, 0), (APP, 1)])
+@pytest.mark.usefixtures("own_clock")
+@pytest.mark.parametrize("repo", [AGENT, APP])
 def test_starts_the_rate_limit_keeps_refusing_end_after_a_bounded_number(
     writer: psycopg.Connection[Any],
     owner: psycopg.Connection[Any],
     hub_pool: Pool,
     monkeypatch: pytest.MonkeyPatch,
-    *,
     repo: str,
-    recovered: int,
 ) -> None:
     """The first start and `plan.LIMITED_TRIES` more, over more than the hour of GitHub's quota; then what follows a
-    start that did not help: the one recovery where there is one, and the question to a person."""
+    start that did not help: the one recovery, and the question to a person. The delivery ledger stays `WALK` behind,
+    so the proof follows the passes."""
     now = datetime.now(UTC)
     scene = _scene(writer, owner, repo)
     decide(writer, review(scene, at=now), FLOW, now=now)
     _facts(owner, scene)
     dispatcher = Refusing(*(_quota() for _ in range(30)))
+    _built(owner, scene, now)
     assert _passes(hub_pool, now, monkeypatch, dispatcher, first=0, last=3600) == {}
     assert _kinds(owner) == {"ci_dispatch": LIMITED_TRIES}
-    assert _passes(hub_pool, now, monkeypatch, dispatcher, first=3630, last=7200) == {}
-    assert _kinds(owner) == {"ci_dispatch": LIMITED_TRIES + 1, **({"ci_recover": 1} if recovered else {})}
-    assert len(dispatcher.answers) == 30 - LIMITED_TRIES - 1 - recovered
+    for first in range(3630, 7200, 600):
+        _built(owner, scene, now + timedelta(seconds=first) - WALK)
+        assert _passes(hub_pool, now, monkeypatch, dispatcher, first=first, last=first + 570) == {}
+    assert _kinds(owner) == {"ci_dispatch": LIMITED_TRIES + 1, "ci_recover": 1}
+    assert len(dispatcher.answers) == 30 - LIMITED_TRIES - 2
     assert "ci_lost" in _asked(owner, scene)
+
+
+WALK = timedelta(minutes=10)
+"""How far the delivery ledger is behind the build after a long outage, whose list it compares over several passes."""
+
+
+def _built(owner: psycopg.Connection[Any], scene: Scene, proven_at: datetime) -> None:
+    """The next build of the head's facts: it proves until `proven_at` that the head has no run and was taken `WALK`
+    later. With `own_clock` it is kept by the first pass from then on, else at once."""
+    if CLOCK is None:
+        _keep(owner, scene, proven_at + WALK, proven_at)
+    else:
+        CLOCK.proves(owner, scene, proven_at)
+
+
+def _keep(owner: psycopg.Connection[Any], scene: Scene, taken: datetime, proven_at: datetime | None) -> None:
+    """A build taken at `taken` as the reader keeps it: it found the same facts, and the row of the pull request names
+    the time of its own newest change, as `hubfacts.due` reads it."""
+    row = owner.execute(
+        "SELECT f.facts, GREATEST(p.read_at, p.changed_at) FROM hub.core_pull p JOIN hub.core_pull_facts f"
+        " ON f.repo_id = p.repo_id AND f.number = p.number WHERE p.repo_id = %s AND p.number = %s",
+        (scene.repo, NUMBER),
+    ).fetchone()
+    assert row is not None
+    due = hubfacts.Due(scene.repo, NUMBER, AGENT, row[1])
+    built = hubfacts.Built(HEAD, "develop", row[0], hubfacts.Checked(read=True))
+    assert hubfacts.keep(owner, scene.org, due, taken, built=built, failure=None, proven_at=proven_at)
+
+
+def _one_of_two(owner: psycopg.Connection[Any], scene: Scene, missing: str, ran: str) -> None:
+    """The facts of a head whose required light workflow `missing` has no run, while `ran` has one."""
+    names = [missing, ran]
+    both = {"enabled": True, "auto_ready": True, "required_workflows": names, "light_workflows": names}
+    more = {
+        inputs.KEY: {"config": {"lifecycle": both}},
+        checks.LIFECYCLE_OPEN: {"missing": [missing], "running": [], "read": True, "ran": [ran]},
+    }
+    owner.execute(
+        "UPDATE hub.core_pull_facts SET facts = facts || %s WHERE repo_id = %s", (json.dumps(more), scene.repo)
+    )
+
+
+@pytest.mark.usefixtures("own_clock")
+def test_a_build_counts_only_once_its_time_has_come(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], hub_pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The build that proves enough is taken `WALK` after what it proves, later than the wait for the recovery ends:
+    nothing is planned on it before, and the older facts the head has until then prove nothing. Red with a build kept
+    before the passes began: the recovery came with the first pass after that wait."""
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, AGENT)
+    _facts(owner, scene)
+    decide(writer, review(scene, at=now), FLOW, now=now)
+    dispatcher = Refusing(WriteRefused("github_502"))
+    _built(owner, scene, now + runs.KNOWN_AFTER)
+    taken = int((runs.KNOWN_AFTER + WALK).total_seconds())
+    assert taken > 600 + int(jobs.SWEEP_INTERVAL_SECONDS)  # `plan.CI_WAIT_SECONDS`
+    assert _passes(hub_pool, now, monkeypatch, dispatcher, first=0, last=taken - 30) == {}
+    assert _kinds(owner) == {"ci_dispatch": 1}
+    begun = _passes(hub_pool, now, monkeypatch, dispatcher, first=taken, last=taken + 180)
+    assert list(begun) == [scene.org]
+    assert _kinds(owner) == {"ci_dispatch": 1, "ci_recover": 1}
+
+
+@pytest.mark.usefixtures("own_clock")
+@pytest.mark.parametrize("partly", [False, True])
+@pytest.mark.parametrize("lost", ["github_502", "timeout", "killed"])
+def test_a_start_that_brought_no_run_is_recovered_once_where_retries_are_a_person_s(
+    writer: psycopg.Connection[Any],
+    owner: psycopg.Connection[Any],
+    hub_pool: Pool,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    lost: str,
+    partly: bool,
+) -> None:
+    """GitHub answered the start with a failure or not at all, or the hub was stopped after the claim (`killed`: it
+    stands without an outcome). The pull request changes no more, and only the reader's builds go on. The first one that
+    proves no run after the start brings one recovery, which leaves out the workflow that has its run (`partly`); lost
+    as well, the first one that proves no run after the recovery brings the question `ci_lost`, and nothing else is ever
+    started. One that proves a second less may miss a run whose delivery was lost and leads to neither, however late it
+    was taken (`WALK`): red before, when the time of the build less a fixed one passed for the proof."""
+    now, second = datetime.now(UTC), timedelta(seconds=1)
+    proof = runs.KNOWN_AFTER
+    scene = _scene(writer, owner, AGENT)
+    _facts(owner, scene)
+    decide(writer, review(scene, at=now), FLOW, now=now)
+    dispatcher = Refusing(*([] if lost == "killed" else [WriteRefused(lost)]))
+    if lost == "killed":
+        owner.execute(
+            "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) SELECT gen_random_uuid(), org_id,"
+            " key, 'claimed', %s FROM hub.core_pull_intent WHERE repo_id = %s AND kind = 'ci_dispatch'",
+            (now, scene.repo),
+        )
+    if partly:
+        _one_of_two(owner, scene, LIGHT[0], ".github/workflows/other.yml")
+    for built, first, last in ((second, 0, 900), (proof - second, 930, 1020)):
+        _built(owner, scene, now + built)
+        assert _passes(hub_pool, now, monkeypatch, dispatcher, first=first, last=last) == {}
+        assert (_kinds(owner), "ci_lost" in _asked(owner, scene)) == ({"ci_dispatch": 1}, False)
+    _built(owner, scene, now + proof)
+    begun = _passes(hub_pool, now, monkeypatch, dispatcher, first=1050, last=1200)
+    assert list(begun) == [scene.org]
+    [sent] = dispatcher.writes
+    assert (sent.kind, sent.detail["no_run"], sent.begun) == ("ci_recover", "true", ("other.yml",) if partly else ())
+    again = now + timedelta(seconds=begun[scene.org])
+    _built(owner, scene, again + proof - second)
+    _passes(hub_pool, now, monkeypatch, dispatcher, first=1230, last=2400)  # past the wait for the recovery
+    assert "ci_lost" not in _asked(owner, scene)
+    _built(owner, scene, again + proof)
+    # the coordinator's step is woken once, when another connection can read the question already: after the commit
+    told: list[int] = []
+    monkeypatch.setattr(noted, "NOTED", noted.Noted())
+    monkeypatch.setattr(noted, "wake", lambda *_, **__: told.append(_asked(owner, scene).count("ci_lost")))
+    _passes(hub_pool, now, monkeypatch, dispatcher, first=2430, last=4200)
+    assert (told, noted.NOTED.take()) == ([1], ([(scene.repo, NUMBER)], []))
+    assert _asked(owner, scene).count("ci_lost") == 1
+    assert _kinds(owner) == {"ci_dispatch": 1, "ci_recover": 1}
+    assert len(dispatcher.writes) == 1
+
+
+class Between:
+    """An assessor after whose answer `change` runs once, before the start chooses its workflows."""
+
+    def __init__(self, plain: Assessor, change: list[Callable[[], None]]) -> None:
+        self.plain = plain
+        self.change = change
+
+    def assess(self, connection: Any, pull: store.Pull) -> Assessment | None:
+        found = self.plain.assess(connection, pull)
+        if self.change:
+            self.change.pop()()
+        return found
+
+
+def test_a_recovery_sends_nothing_when_its_missing_workflow_appears_while_it_is_judged(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], hub_pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The recovery is judged on facts that name one of two workflows without a run, and a build that found its run is
+    kept before the start reads which ones ran. Red before: those facts name none missing, so it started both again."""
+    now, other = datetime.now(UTC), ".github/workflows/other.yml"
+    proof = runs.KNOWN_AFTER
+    scene = _scene(writer, owner, AGENT)
+    _facts(owner, scene)
+    decide(writer, review(scene, at=now), FLOW, now=now)
+    dispatcher = Refusing(WriteRefused("github_502"))
+    _one_of_two(owner, scene, LIGHT[0], other)
+    _built(owner, scene, now + timedelta(seconds=1))
+    assert _passes(hub_pool, now, monkeypatch, dispatcher, first=0, last=900) == {}
+    _built(owner, scene, now + proof)
+
+    def appears() -> None:
+        ran = {"missing": [], "running": [LIGHT[0]], "read": True, "ran": [other, LIGHT[0]]}
+        more = {checks.LIFECYCLE_OPEN: ran, "light_missing": False, "checks": "pending"}
+        owner.execute(
+            "UPDATE hub.core_pull_facts SET facts = facts || %s WHERE repo_id = %s", (json.dumps(more), scene.repo)
+        )
+        _built(owner, scene, now + proof + timedelta(seconds=1))
+
+    change, deciding = [appears], dispatch._deciding
+    monkeypatch.setattr(dispatch, "_deciding", lambda row: Between(deciding(row), change))
+    assert _passes(hub_pool, now, monkeypatch, dispatcher, first=1050, last=1200) == {}
+    assert (change, dispatcher.writes) == ([], [])  # the facts changed during the check, and nothing was sent
+    ended = owner.execute(
+        "SELECT r.outcome FROM hub.core_pull_intent i JOIN hub.core_pull_intent_run r ON r.key = i.key"
+        " WHERE i.repo_id = %s AND i.kind = 'ci_recover'",
+        (scene.repo,),
+    ).fetchall()
+    assert [row[0] for row in ended] == ["stale"]  # the next pass judged it on the new facts
+
+
+def test_a_second_start_sends_nothing_when_another_run_appears_while_it_is_judged(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], hub_pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The second start after a time limit is judged on facts whose only red run the limit ended, and a build that found
+    another run is kept before the write is chosen. Red before: the second start compared no builds, so it sent every
+    workflow beside that run."""
+    on = features.Switches("local", frozenset({features.RECORDS_DECIDE, features.HUB_PR_ORCHESTRATION}))
+    monkeypatch.setitem(globals(), "FLOW", on)  # the passes of this module read it
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, AGENT)
+    led(owner, scene)
+    _facts(owner, scene)
+    decide(writer, review(scene, at=now), on, now=now)
+    dispatcher = Dispatching(listed=LISTED)
+    _passes(hub_pool, now, monkeypatch, dispatcher, first=0, last=60)
+    owner.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id, read_at)"
+        " VALUES (%s, %s, %s, %s, 'check_run', 'unit', 'completed', 'cancelled', 41, now())",
+        (uuid7(), scene.org, scene.repo, HEAD),
+    )
+    _facts(owner, scene, checks="failure", red_checks=True, light_missing=False)
+    owner.execute(
+        "UPDATE hub.core_pull_facts SET facts = facts || %s WHERE repo_id = %s",
+        (json.dumps({"check_details": {"not_started": [], "helpers": [], "time_limit": [41]}}), scene.repo),
+    )
+    at = now + timedelta(seconds=120)
+    jobs.sweep(SimpleNamespace(pool=hub_pool, clock=lambda: at, config=SimpleNamespace(features=on)))
+    assert _kinds(owner) == {"ci_dispatch": 1, "ci_recover": 1}  # the second start is planned
+
+    def appears() -> None:
+        _facts(owner, scene, checks="pending", light_missing=False)
+
+    change, deciding = [appears], dispatch._deciding
+    monkeypatch.setattr(dispatch, "_deciding", lambda row: Between(deciding(row), change))
+    _passes(hub_pool, now, monkeypatch, dispatcher, first=150, last=270)
+    assert change == []  # the facts changed during the check
+    assert [write.kind for write in dispatcher.writes] == ["ci_dispatch"]
+    ended = owner.execute(
+        "SELECT r.outcome FROM hub.core_pull_intent i JOIN hub.core_pull_intent_run r ON r.key = i.key"
+        " WHERE i.repo_id = %s AND i.kind = 'ci_recover'",
+        (scene.repo,),
+    ).fetchall()
+    assert [row[0] for row in ended] == ["stale"]  # the next pass judged it on the new facts
 
 
 @pytest.mark.parametrize("repo", [AGENT, APP])

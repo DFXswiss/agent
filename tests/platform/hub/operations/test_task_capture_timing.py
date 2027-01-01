@@ -1,6 +1,6 @@
 """E-87 / ADR-1191 for `task.capture` and its read (ADR-2778): `POST /v1/device/operations` that captures the task of an
 entry, assigns an existing task or pull request, answers the open target, and the repetition of these answers, and
-`GET /v1/orgs/{org}/repairs/{owner}/{name}` at its first page and one from the middle, within 100 ms, each single
+`GET /v1/orgs/{org}/repairs/{owner}/{name}` at its first page and one from the middle, within the maximum, each single
 request and each statement, at a volume beyond production's (where the table is new and empty).
 
 The volume, seeded as marked fixture setup (`tests/platform/hub/statement_budget.py`): `TASKS` further tasks of the
@@ -79,7 +79,7 @@ def asking(ops: Ops) -> str:
 
 
 @pytest.mark.timing
-def test_a_capture_and_the_read_answer_within_100_ms_at_volume(
+def test_a_capture_and_the_read_answer_within_the_maximum_at_volume(
     ops: Ops, asking: str, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     named = ops.scene.new_task()

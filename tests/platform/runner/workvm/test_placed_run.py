@@ -523,6 +523,63 @@ def test_a_placed_run_tells_its_session_why_it_waits_for_a_device(
     assert set(told[1:]) == {None}
 
 
+def test_an_operation_that_joined_a_placed_run_hears_whether_it_runs(scene: dict[str, Device]) -> None:
+    """Rule E-106, ADR-4759: the hub sees the attempt of the run's own operation, so the runner says nothing of it; an
+    operation that joined the run has no attempt, and gets the word of the run - also one that joins while it runs."""
+    said: list[tuple[str, str]] = []
+    placeable, goes_on = asyncio.Event(), asyncio.Event()
+
+    async def report(operation_id: str, word: str) -> None:
+        said.append((operation_id, word))
+
+    async def until(met: Callable[[], bool]) -> None:
+        async with asyncio.timeout(30):
+            while not met():
+                await asyncio.sleep(0.01)
+
+    async def main() -> list[dict[str, Any]]:
+        async with stores(scene):
+            vms = scene[DEVICE_B].vms
+            assert vms is not None
+            original = vms.deps.shell_for
+
+            def shell_for(vm: Any) -> Any:
+                call = original(vm)
+
+                async def wrapped(argv: Any, **kwargs: Any) -> Any:
+                    if argv[3] == "start":
+                        await goes_on.wait()
+                    return await call(argv, **kwargs)
+
+                return wrapped
+
+            vms.deps.shell_for = shell_for
+            hub = FakeHub(choose=lambda refused: DEVICE_B if placeable.is_set() else None)
+            async with placing(scene, hub) as placed:
+                runs = runs_of(scene[DEVICE_A], lambda _context: placed)
+                runs.report = report
+                own = asyncio.ensure_future(runs.execute(ctx(OP)))
+                await until(lambda: bool(runs.active))
+                joined = asyncio.ensure_future(runs.execute(ctx(OP_TWO)))
+                (active,) = runs.active.values()
+                await until(lambda: OP_TWO in active.operations)
+                assert said == []  # no device took the run yet: every one of them waits
+                placeable.set()
+                await until(lambda: bool(said))
+                assert said == [(OP_TWO, "running")]
+                late = asyncio.ensure_future(runs.execute(ctx(OP_ONE)))
+                await until(lambda: OP_ONE in active.operations and len(said) > 1)
+                assert said == [(OP_TWO, "running"), (OP_ONE, "running")]
+                goes_on.set()
+                async with asyncio.timeout(60):
+                    return [await own, await joined, await late]
+
+    results = asyncio.run(main())
+    assert [result["state"] for result in results] == ["passed"] * 3
+    assert len({result["run_id"] for result in results}) == 1
+    assert OP not in {operation for operation, _word in said}
+
+
 def test_the_target_applies_the_hub_s_lifetime_to_the_placed_run_s_vm(scene: dict[str, Device]) -> None:
     """ADR-1849 for a placed run: the target holds its VM, so the target reads the hub's lifetime and bounds it; the
     result the session's device records names that lifetime, as a run on the session's own device does."""
@@ -582,6 +639,39 @@ def test_a_run_whose_volume_does_not_open_says_so_and_goes_to_no_other_device(
     assert ended == ["deleted", "run_ended"]
     assert [(attempt["target"], attempt["state"]) for attempt in hub.attempts.values()] == [(DEVICE_B, "ended")]
     assert scene[DEVICE_B].world.started == scene[DEVICE_A].world.started == []
+
+
+@pytest.mark.parametrize("lacks", ["order", "workspace", "source-keys"])
+def test_a_volume_failure_is_not_lost_when_the_order_does_not_arrive_either(
+    scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch, lacks: str
+) -> None:
+    """Review 2 of #4639: the refused transfer was reported as a refusal, and the hub started the run elsewhere, as it
+    did once a transfer that kept breaking was out of time. With the source's verified key it reads which volume
+    failed; without one the run ends without a result, on no device."""
+    scene[DEVICE_B].world.helper_fail["crypt"] = jobs.ShellResult(jobs.CRYPT_FAILED, b"", False)
+    hub = FakeHub(choose=lambda refused: DEVICE_A if DEVICE_B in refused else DEVICE_B)
+    if lacks == "order":  # sealed to a key `B` does not hold
+        real, stranger = scene[DEVICE_B].keys, X25519PrivateKey.generate().public_key().public_bytes_raw()
+        monkeypatch.setattr(scene[DEVICE_B], "keys", lambda: Keys(kem=stranger, sig=real().sig))
+    elif lacks == "workspace":
+        hub.break_workspace = 1_000_000  # every stream
+    else:
+        monkeypatch.setattr(Target, "_sealed", _nothing)  # it asks for the source's keys first
+        hub.lose_results = True
+    result = play(scene, hub)
+    ((vm_id, *ended),) = rows(scene[DEVICE_B], "SELECT id::text, state, delete_reason FROM runner.workvm")
+    assert ended == ["deleted", "run_ended"]
+    if lacks != "source-keys":
+        said = manager.VOLUME_FAILED.format(where=f"the test VM {vm_id} on the device {DEVICE_B}")
+        assert (result["state"], result["reason"], result["tail"]) == ("error", "start_failed", said)
+    else:
+        assert (result["state"], result["reason"]) == ("error", "result_lost")
+    assert [(attempt["target"], attempt["state"]) for attempt in hub.attempts.values()] == [(DEVICE_B, "ended")]
+    assert scene[DEVICE_B].world.started == scene[DEVICE_A].world.started == []
+
+
+async def _nothing(*_arguments: Any) -> None:
+    return None
 
 
 def test_a_run_lost_after_its_start_is_never_run_again(scene: dict[str, Device]) -> None:

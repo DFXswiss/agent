@@ -48,6 +48,8 @@ export const COVERS = [
   'list:task.ci',
   'route:/o/:org/t/:task/ci/checks',
   'list:task.ci.checks',
+  'route:/o/:org/t/:task/ci/waiting',
+  'list:task.ci.waiting',
   'tab:participants',
   'route:/o/:org/t/:task/people',
   'list:task.people',
@@ -306,6 +308,16 @@ test('route:/o/:org/t/:task/ci/checks', async ({ volume }, info) => {
     ready: (page) => page.getByTestId('ci.checks.all.rows').getByTestId('ci.check').first(),
     primary: (page) => page.getByTestId('ci.checks.all.back'),
     also: ['list:task.ci.checks'],
+  });
+});
+
+// the checks that wait for a device (CI-WAITS): the data set can hold none (`gaps.ts`), so the page says so
+test('route:/o/:org/t/:task/ci/waiting', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/o/:org/t/:task/ci/waiting',
+    path: orgPath(volume.data, `/t/${volume.data.big_task}/ci/waiting`),
+    ready: (page) => page.getByTestId('ci.empty'),
+    primary: (page) => page.getByTestId('ci.waiting.all.back'),
   });
 });
 

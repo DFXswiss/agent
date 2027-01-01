@@ -25,7 +25,8 @@ DASHBOARD_UIDS = ("agent-platform-devices", "agent-platform-vms", "agent-platfor
 """The dashboards of the runner's textfile; the test stack checks every panel for data (`agent_monitoring.stack`)."""
 HUB_DASHBOARD_UIDS = ("agent-platform-hub",)
 """The dashboards of the hub's textfile `agent_hub.prom` (ADR-1191 section 7: the operator's view of the requests and
-statements over 100 ms); delivered with the others, not checked for data by the test stack, which reads no hub."""
+statements over their maximum); delivered with the others, not checked for data by the test stack, which reads no
+hub."""
 ALERT_FOLDER = "Infrastructure"
 RULE_UIDS = (
     "agent-runner-textfile-absent",
@@ -39,6 +40,11 @@ RULE_UIDS = (
     "agent-hub-pulls-read-slow",
     "agent-hub-pulls-read-failing",
     "agent-hub-pull-facts-late",
+    "agent-hub-coordinator-standstill",
+    "agent-hub-mirror-projector-late",
+    "agent-hub-mirror-reconciliation-late",
+    "agent-hub-github-reports-unfolded",
+    "agent-hub-mirror-process-gone",
     "agent-hub-database-growth",
     "agent-hub-data-volume-warning",
     "agent-hub-data-volume-critical",
@@ -73,6 +79,9 @@ RULE_UIDS = (
     "agent-runner-hub-unreachable",
     "agent-hub-device-start-failing",
     "agent-hub-device-prompts-late",
+    "agent-hub-start-undecided",
+    "agent-hub-access-queue-still",
+    "agent-hub-device-operations-waiting",
     "agent-hub-restarts-unclean",
     "agent-hub-github-budget-low",
     "agent-hub-github-quota-wait",
@@ -81,7 +90,6 @@ RULE_UIDS = (
     "agent-hub-github-hook-silent",
     "agent-hub-github-handoff-failed",
     "agent-hub-request-over-budget",
-    "agent-hub-open-call-over-budget",
     "agent-hub-statement-over-budget",
 )
 DEVICE_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")

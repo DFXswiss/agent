@@ -397,11 +397,11 @@ def append_audit(connection: psycopg.Connection[Any], row: AuditRow) -> StoredAu
 def append_audits(connection: psycopg.Connection[Any], rows: Sequence[AuditRow]) -> list[StoredAudit]:
     """Append rows in their order inside the connection's transaction, as `append_audit` appends each, with one lock,
     one read of the chain's head and one insert for all of them (ADR-1191: a request that audits many rows answers
-    within 100 ms). Inside an open transaction the rows join it as they are - no savepoint around them: every failure
-    here raises and so ends the caller's transaction, which a savepoint's two round trips per append would not change
-    -, and outside one they are appended in a transaction of their own. The check of the isolation level and the lock
-    are one statement: the head is read in the next one, after the lock is held; both are sent before the first answer
-    is read. The hashes are those of `audit_hash` (`_prepared_hash`). Rows `hold` kept for the connection
+    within its maximum). Inside an open transaction the rows join it as they are - no savepoint around them: every
+    failure here raises and so ends the caller's transaction, which a savepoint's two round trips per append would not
+    change -, and outside one they are appended in a transaction of their own. The check of the isolation level and the
+    lock are one statement: the head is read in the next one, after the lock is held; both are sent before the first
+    answer is read. The hashes are those of `audit_hash` (`_prepared_hash`). Rows `hold` kept for the connection
     (`held`) are appended first, before `rows`; the answer names `rows` alone.
 
     `rows` are checked before the kept rows are taken, so a row that breaks the form leaves them kept."""
@@ -453,7 +453,8 @@ class AuditNeeded(Exception):
 @contextmanager
 def without_audit_lock(connection: psycopg.Connection[Any]) -> Iterator[None]:
     """A block of one transaction on `connection` that takes the global audit lock nowhere (the judgement of a work
-    start, `agent_hub.capacity.starts`, and the placement of a waiting session, `agent_hub.scheduler.reschedule`).
+    start, `agent_hub.capacity.starts`, and the placements of a waiting session, `agent_hub.scheduler.reschedule`, and
+    of a CI check, `agent_hub.ciplace.jobs`).
     `wait_audit_lock` and `try_audit_lock` of the functions it shares with writers that hold the lock answer at once and
     take nothing; what the lock guarded there is guarded by the locks the caller names (`agent_hub.scheduler.occupancy`,
     "Lock order"). An append raises `AuditNeeded` instead of waiting for the lock."""
@@ -483,18 +484,18 @@ def wait_audit_lock(connection: psycopg.Connection[Any]) -> None:
 
 
 BRIEF_WAIT_MS = 80
-"""The longest wait of a statement of `brief_audit_lock`'s transaction for a lock, below the 100 ms every statement
+"""The longest wait of a statement of `brief_audit_lock`'s transaction for a lock, below the maximum every statement
 keeps (ADR-1191)."""
 BRIEF_WAIT = "SELECT pg_catalog.set_config('lock_timeout', %s, true)"
 """The bound of every lock wait for the rest of the transaction."""
 
 
-def brief_audit_lock(connection: psycopg.Connection[Any]) -> None:
-    """Take the global audit lock for the transaction, waiting in its queue for at most `BRIEF_WAIT_MS`, else raise
+def brief_audit_lock(connection: psycopg.Connection[Any], wait_ms: int = BRIEF_WAIT_MS) -> None:
+    """Take the global audit lock for the transaction, waiting in its queue for at most `wait_ms`, else raise
     `AuditHeld` (the caller rolls back). For a job's step that must get its turn while the lock is busy, where a try
     finds it held nearly every time. Only as the first lock of a transaction, before any row, so the wait closes no
     circle. The bound stays for the later locks of the transaction (`psycopg.errors.LockNotAvailable`)."""
-    connection.execute(BRIEF_WAIT, (f"{BRIEF_WAIT_MS}ms",))
+    connection.execute(BRIEF_WAIT, (f"{wait_ms}ms",))
     try:
         connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
     except psycopg.errors.LockNotAvailable as held_by_another:

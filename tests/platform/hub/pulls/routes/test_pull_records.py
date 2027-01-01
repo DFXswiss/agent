@@ -21,6 +21,7 @@ from agent_hub.records import lists, store
 from agent_hub.records.store import Finding, NewRecord
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.orders import both_orders
 from tests.platform.hub.pulls.routes.support import SHA_A, SHA_B, Seed
 
 Json = dict[str, Any]
@@ -293,6 +294,31 @@ def test_the_records_of_the_earlier_heads_leave_the_current_head_out(
     for value in ("current", "", "EARLIER"):
         refused = get(desk, path, status=400, heads=value)
         assert refused == {"error": "request_invalid", "detail": {"pointers": ["/heads"]}}, value
+
+
+def test_the_records_come_in_both_orders(desk: Desk, seed: Seed) -> None:
+    """LISTS-VIEWS-TIMES: the first record first with `sort=oldest`, of every head and of the earlier ones, also among
+    records of one moment; a cursor of it belongs to the heads it was asked with."""
+    world = World(desk, seed)
+    written = [world.notice(seconds, head) for seconds, head in ((1, SHA_B), (1, SHA_B), (2, SHA_A), (3, SHA_B))]
+    path, browser = pull_path(desk) + "/records", desk.scene.reader.browser
+    earlier = {"heads": "earlier"}
+    whole = both_orders(browser, path, "records", following="next", beside=earlier)
+    assert whole == get(desk, path)["records"]
+    old = both_orders(browser, path, "records", following="next", heads="earlier")
+    assert old == [item for item in whole if item["head_sha"] == SHA_B]
+    cursor = get(desk, path, sort="oldest", heads="earlier", limit="1")
+    assert (cursor["records"][0], cursor["total"]) == (whole[-1], 3)
+    assert {item["id"] for item in whole[-2:]} == {str(item.id) for item in written[:2]}
+    refusal = get(desk, path, status=400, sort="oldest", before=cursor["next"])
+    assert refusal == {"error": "request_invalid", "detail": {"pointers": ["/before"]}}
+    # the cursor of the older order names a place alone, so the list of the other heads goes on behind it
+    orders: list[Json] = [{}, {"sort": "newest"}]
+    for order in orders:
+        place = get(desk, path, limit="2", **order)["next"]
+        assert get(desk, path, heads="earlier", before=place, **order)["records"] == whole[2:]
+        place = get(desk, path, heads="earlier", limit="1", **order)["next"]
+        assert get(desk, path, before=place, **order)["records"] == whole[1:]
 
 
 REVIEW_ROW = (

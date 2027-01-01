@@ -1,6 +1,6 @@
 """U-HUB-pull-overview-locks (timing, ADR-1191 sections 2, 3 and 6, rule E-87, V51): a save of the open pull request
 overview of the core organization - the list changing from 8 to 9 entries and back, and an unchanged list - answers
-within 100 ms, each single request and each single statement measured at the hub (`agent_hub.http.timing`), while
+within the maximum, each single request and each single statement measured at the hub (`agent_hub.http.timing`), while
 another transaction holds either lock the save took before: the global audit lock (`AUDIT_LOCK`) or the lock of the
 reader's list (`agent_hub.pulls.sync.LOCK_KEY`). Both locks are taken with the same statement shape
 (`SELECT pg_advisory_xact_lock(%s)`), so a figure of production alone does not tell which one a save waited for; the
@@ -17,7 +17,7 @@ Phases, each measured with its own figures:
 2. The lock of the list held the same way (a pass of the list that takes long): `CALLS` changing saves.
 3. No holder, the background work beside the saves: the job `pulls.sync_overview` and the read log's passes over the
    waiting rows (`readwait.chain_all`) run again and again in a thread while `CALLS` changing saves run; their
-   statements stay within 100 ms as well.
+   statements stay within the maximum as well.
 
 Afterwards the background work runs once more without a holder: every audit row of a save is in the chain in the
 order of the saves, every unchanged and refused save is in it once (a first row or a counted repeat), the chain
@@ -56,17 +56,18 @@ from agent_hub import github_access
 from agent_hub.audit import readwait
 from agent_hub.audit.chain import AUDIT_LOCK, verify_chain
 from agent_hub.coordinator import nextstore
-from agent_hub.http import limits, timing
+from agent_hub.http import limits, maximum, timing
 from agent_hub.pulls import frames, overview, shown, sync
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.timing_links import job_summary
 
-BOUND = 0.100
-"""ADR-1191 section 1: every call and every statement within 100 ms, each single one."""
-HOLD_SECONDS = 0.500
-"""How long another transaction holds a lock at a time: five times the bound, so a save that waits for it is seen."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every call and every statement within the maximum, each single one."""
+HOLD_SECONDS = 2 * maximum.DEFAULT_SECONDS
+"""How long another transaction holds a lock at a time: twice the default maximum, so a save that waits for it is
+seen."""
 GAP_SECONDS = 0.020
 """How long the holder lets go between two holds."""
 CALLS = 20
@@ -168,7 +169,7 @@ class Report:
         route = routes[0]
         expected = CALLS if saves is None else saves
         assert route.count == expected, (route.count, expected)
-        lines = [f"{title}: {route.count} saves, slowest {route.largest * 1000:.1f} ms, {route.over} over 100 ms"]
+        lines = [f"{title}: {route.count} saves, slowest {route.largest * 1000:.1f} ms, {route.over} over the maximum"]
         self.over += route.over
         self.slowest = max(self.slowest, route.largest * 1000)
         for item in sorted(snapshot.statements, key=lambda statement: -statement.largest):
@@ -499,8 +500,8 @@ def test_concurrent_saves_of_one_organization_wait_for_each_other_within_100_ms(
     earlier one commits. `WRITERS` threads save `CALLS` times each as the same admin, all at once; the first changing
     save holds its transaction until another save waits for it (`FirstHold`), so the wait happens in every run, not
     only when the scheduler lets two saves meet. Every single request and every statement of the route stays within
-    100 ms, measured at the hub; the slowest run of `_LOCKED` and `_FIRST` is the figure of the wait, and a sampler's
-    count of seen waits is printed beside it. Afterwards the audit chain verifies and holds the saves' rows
+    the maximum, measured at the hub; the slowest run of `_LOCKED` and `_FIRST` is the figure of the wait, and a
+    sampler's count of seen waits is printed beside it. Afterwards the audit chain verifies and holds the saves' rows
     `org.pull_overview` each once, in the order of the saves: the kept versions of the setting (`hub.row_history`,
     in the order of their updates under the row's lock) and the setting now give the entries before and after each
     change, and the rows' `before_count` and `count` are exactly those, in the chain's order."""
@@ -756,14 +757,65 @@ def test_a_first_save_beside_a_pass_that_rolls_back_gives_the_page_its_setting_w
     assert (_counted(desk, org) or [])[: len(EIGHT)] == EIGHT
 
 
+STORED_SIZE = 3
+"""A size of the setting's row that differs from the number of its names (`EIGHT`): a read that counts the names would
+answer 8, one that reads the stored figure answers this. The trigger `core_pull_overview_size` stores the size with the
+names (migration `20261231082400_pull_overview_size`)."""
+
+
+def _stored_size(database: HubDatabase, org: UUID) -> int | None:
+    with psycopg.connect(database.writer_url, autocommit=True) as connection:
+        row = connection.execute("SELECT size FROM hub.core_pull_overview WHERE org_id = %s", (org,)).fetchone()
+    return None if row is None else int(row[0])
+
+
+def test_without_a_counted_row_the_reads_answer_the_stored_size_of_the_setting_and_count_nothing(
+    desk: Desk, migrated_db: HubDatabase
+) -> None:
+    """Review 2 of #4672 (KONZEPT E-101): without the organization's row of `hub.core_pull_counted` - the first save
+    left it out beside a brief lock of the table (`shown.first`) - the reads answer the stored setting with nothing
+    counted (`shown.counted`), and its size and `uncounted` are the figure the setting's row stores, never the number of
+    its names at the request. The save stored the size of its eight names; the test then stores `STORED_SIZE` with the
+    trigger switched off, and the counts, also the preview with `limit`, answer that figure beside the eight names.
+    Any later write of the setting stores the size of its names again."""
+    org = _no_setting_yet(desk, "insert")
+    browser = desk.scene.admin.browser
+    with psycopg.connect(migrated_db.writer_url) as locker:
+        locker.execute("LOCK TABLE hub.core_pull_counted IN SHARE ROW EXCLUSIVE MODE")
+        save = browser.put(f"/v1/orgs/{org}/pull-overview", json={"repos": EIGHT})
+        locker.rollback()  # the lock ends without a write
+    assert save.status_code == 200, save.text
+    assert _counted(desk, org) is None  # the reads answer the fallback
+    assert _stored_size(migrated_db, org) == len(EIGHT)  # the save stored the size with the names
+    with migrated_db.admin() as admin:
+        admin.execute("ALTER TABLE hub.core_pull_overview DISABLE TRIGGER core_pull_overview_size")
+        try:
+            admin.execute("UPDATE hub.core_pull_overview SET size = %s WHERE org_id = %s", (STORED_SIZE, org))
+        finally:
+            admin.execute("ALTER TABLE hub.core_pull_overview ENABLE ALWAYS TRIGGER core_pull_overview_size")
+    assert _stored_size(migrated_db, org) == STORED_SIZE
+    counts = browser.get(f"/v1/orgs/{org}/pulls/open-counts")
+    preview = browser.get(f"/v1/orgs/{org}/pulls/open-counts?limit=2")
+    assert counts.status_code == 200, counts.text
+    assert preview.status_code == 200, preview.text
+    answer = counts.json()
+    assert answer["repos"] == [{"repo": name, "open": None} for name in EIGHT]
+    assert (answer["total"], answer["uncounted"], answer["figures"]) == (None, STORED_SIZE, None)
+    first = preview.json()
+    assert first["repos"] == [{"repo": name, "open": None} for name in EIGHT[:2]]
+    assert (first["repos_total"], first["uncounted"]) == (STORED_SIZE, STORED_SIZE)
+    assert browser.put(f"/v1/orgs/{org}/pull-overview", json={"repos": NINE}).status_code == 200
+    assert _stored_size(migrated_db, org) == len(NINE)  # the trigger stores the size with every write of the names
+
+
 @pytest.mark.timing
 @pytest.mark.parametrize("kind", ["insert", "update"])
 def test_the_first_save_beside_a_pass_that_holds_the_counted_row_is_answered_within_100_ms(
     desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
     """The figure of the first save's wait for a pass (Review 2 of #4622, ADR-1191 V51): the pass holds the
-    organization's row of `hub.core_pull_counted` `HOLD_SECONDS` after its settlement, five times the bound, so a save
-    that waits for it shows it; the request and every statement of the route within 100 ms, measured at the hub, the
+    organization's row of `hub.core_pull_counted` `HOLD_SECONDS` after its settlement, twice the bound, so a save that
+    waits for it shows it; the request and every statement of the route within the maximum, measured at the hub, the
     insert of that row (`shown.FIRST`) named with its own figure."""
     org = _no_setting_yet(desk, kind)
     found = _measured(monkeypatch)

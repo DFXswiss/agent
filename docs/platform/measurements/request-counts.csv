@@ -1,2 +1,4 @@
-endpoint,requests,over_100_ms,measured_at
-POST /v1/device/work-start,2590,1,2026-12-29T03:50:26.998Z
+endpoint,requests,over_max,measured_at
+POST /v1/device/outbox,96,0,2026-12-31T23:46:11.909Z
+
+POST /v1/github/webhooks,56,0,2026-12-31T10:21:47.829Z

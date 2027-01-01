@@ -52,6 +52,7 @@ import { useReveal } from '../../../hooks/useReveal';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { Dialog } from '../../../screens/members/Dialog';
+import { useListSorts } from '../../../screens/task/work/sorts';
 import { DialogActions } from '../../../responsive/Sheet';
 import { useAppEnv } from '../../../shell/context';
 import { useReason } from '../github/reason';
@@ -713,6 +714,8 @@ export function OrgKasAllPage() {
   useFreshReload(app.store, refresh, SUBSCRIPTIONS_REFRESH_MS);
   const now = useNow(true, CLOCK_MS);
   const items = useOrgRows(round, now);
+  // the organizations stand by their IDs, the order the page has them in; their names are sealed
+  const sorts = useListSorts(items, orgKey, { given: { label: t('calm.list.sort.given') }, name: orgText });
   return (
     <FullListPage<OrgRow>
       title={t('credentials.orgkas.all.title')}
@@ -722,6 +725,7 @@ export function OrgKasAllPage() {
       getKey={orgKey}
       Row={OrgKasRow}
       text={orgText}
+      sorts={sorts}
       searchLabel={t('credentials.orgkas.search')}
       empty={<p data-testid="orgkas.all.none">{t('credentials.orgkas.all.none')}</p>}
       testId="orgkas.all"

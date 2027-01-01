@@ -15,6 +15,7 @@ Amended by [ADR-3826](3826-the-hub-judges-the-database-change-notice.md) (amendm
 Amended on 2026-12-27: the setting also names the bases `main` whose releases wait for their release gate ([amendment](#amendment-2026-12-27-a-release-waits-for-its-gate-by-the-setting)).
 Amended on 2026-12-28: only the setting names them, no constant of the code ([amendment](#amendment-2026-12-28-no-constant-names-a-release-gate)).
 Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md): a person may merge past a missing review or check through their own GitHub account ([amendment](#amendment-2026-12-28-a-persons-own-merge)).
+Amended on 2026-12-30 (decision of the owner): an admin may release one pull request, or one task with every pull request of it, to merge after Review 1 ([amendment](#amendment-2026-12-30-an-admin-releases-one-pull-request-or-one-task)).
 
 - [KONZEPT](../KONZEPT.md): none
 - Deviates from DESIGN.md: no
@@ -145,7 +146,8 @@ David May, an owner of this repository, decided on 2026-12-17 after the analysis
 
 - A carry-over record written by the hub counts as Review 1 / Review 2 of a new head when the hub proves the task's own diff did not change: the identical tree on the same merge base (also a message-only change), or the identical patch-id of the own diff against the merge base after a base move.
 - The record names the new head and carries the evidence: the older reviewed head, its review comment, and the tree SHA or the patch-id.
-- The hub writes such records only for tasks in the working mode `coordinator` in a public repository, while its switch `coordinator_review_carry` is on (ADR-1468 sections 1, 2 and 4).
+- The hub writes such records only for tasks in the working mode `coordinator` in a public repository, while its switch `coordinator_review_carry` is on (ADR-1468 sections 1, 2 and 4) and the review comments decide, that is while `records_decide` is off (ADR-1468, amended on 2026-12-31).
+  While the records decide, only the carried review record of [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md) counts for a new head.
 - A carried Review 2 counts only where the older head's Review 2 reports the integer defects 0 and, where the base names `review2_model`, names that model on every pass lane (decision 3).
 - The full suite still runs on the new head, and its light checks must pass there (decision 10).
 - Heads whose conflict resolution changed the own diff keep the reduced review of ADR-1193.
@@ -296,3 +298,57 @@ Decision of the owner of 2026-12-27.
 - The rule itself stays: such a merge waives neither Review 2 nor a fix.
   It counts as a merge outside the platform's own conditions, so the obligation of decision 4 opens for it as for a merge on GitHub's page.
 - Every merge of the hub, of auto-merge and of a session keeps every condition above, "holds every merge" of 2026-12-27 included.
+
+## Amendment (2026-12-30): an admin releases one pull request or one task
+
+Decision of the owner of 2026-12-30.
+The setting of 2026-12-26 speaks for a repository and base as a whole; an admin can now also say it for one pull request or for one task, without opening the repository for everything else.
+
+- **What a release says, and the levels.**
+  The rule, its values and the order of the levels stand in one place, `docs/a38.md`, "Which reviews Ready and a merge need".
+  The command and the API take the values of a release as they stand there.
+- **Why no level asks for both reviews.**
+  A pull request is held back with auto-merge `off`, a hold or a draft already, so a second way would only add a contradiction between the levels.
+  So their order changes no decision; it only says which release is named as the reason.
+- **One pull request**: `hub.core_pull_merge_release`, one row per repository and number (migration `20261230231200_merge_release`).
+  It holds for every later head of that pull request too.
+- **One task**: `hub.task_merge_release`, one row per task.
+  It holds for every pull request the task wrote to, those of today and those of later, while the release stands.
+  Such a link counts only from an operation of the task that the hub carried out (`hub.core_pull_task`, `source` `operation`, a role that wrote); a link guessed from a title, or a task that read, commented or reviewed, releases nothing.
+  With several tasks one released task is enough; the oldest release is named.
+- **Which pull requests.**
+  Those of a listed, coordinated core repository, never a release pull request and never one into `staging` or `main`.
+  The write refuses the others with `409 conflict` and the reason `not_core`, `release_pull` or `release_base`, and every decision asks again, so one retargeted there since waits for both reviews.
+  A task takes its release whatever its pull requests are, since the limit is judged for each of them.
+- **Who.**
+  An admin of the organization by the hub's verified membership, as for the setting.
+  A session of a task never sets or takes one back, also not for its own task or pull request and also not when its task is an admin's (`403 mode_needs_instruction`); there is no operation for it.
+  An admin's local agent and hosted orchestrator act as that admin (ADR-1528).
+- **Where.**
+  On the page of the pull request and in the tab "Details" of the task, with `agent-platform pr merge-after --pr <pull> review1|inherit` and `agent-platform task merge-after --task <id> review1|inherit`, or with `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release` and `PUT /v1/tasks/{task}/merge-release`.
+  Without a value both commands show what holds.
+- **One reader decides.**
+  `mergerules.FACT` answers for the three levels together, and every gate reads it live: the stored decision, auto-merge, the merge executor's last check, the hub's own Ready, the Ready a session asks for, the coordinator and the approval gate.
+  So a release counts with the next decision, and one taken back before the merge restores the wait at once.
+  The merge executor asks the same fact again right before every send of the merge, also before the one after a `401`, and at each look at a pull request in GitHub's merge queue (`merging.executor._follow_gone`, column `hub.merge_request.review2_follows`).
+  Where no level lets Review 2 follow any more, a release taken back as well as a setting changed to `both`, it sends nothing, takes the pull request out of the merge queue and puts the request back to `queued` with the reason `review_rule_changed`; its next claim assesses the head again.
+  A merge that happened stays, also when the take back came after the send; its Review 2 and the obligation of decision 4 stay too.
+  As for the setting, it acts only while the hub merges by itself (`hub_self_merge`), and a head the approval gate judged before is judged again on the pull request's next event or on its hourly pass.
+- **Visible.**
+  The two pages, `pr show` and the tree of the merge conditions name the level, the person and the time.
+  Both cards follow a change live, by the frame `pulls` of the organization and again after a reconnect.
+  No request works out what they show ([KONZEPT E-101](../KONZEPT.md#e-101)).
+  The page of the pull request reads the level from `hub.core_pull_merge_after` (migration `20261231233800_merge_after_stored`).
+  The save of a pull request's own release writes it in its transaction.
+  Every other event that may change it - a task's release, the setting, a person of the merge owners, a new, reopened or retargeted pull request, a task's new link, a change of the core repositories or of whose work the head is - wakes the job `automerge.merge_after` after its commit (`automerge.asked` names each one).
+  The job stores the pull requests concerned at once, in bounded pages outside the request, and only then sends the frame `pulls`, so a page that reads on the frame finds the new level ([KONZEPT E-105](../KONZEPT.md#e-105)).
+  The job `coordinator.next_steps` works every open one out again every few seconds, only as the safety net for a wake a restart lost.
+  The stored decision keeps the level, the person and the time of the release it was taken with (`release` in `hub.core_pull_decision.rules`), and the tree names that one.
+  So an old decision is never shown beside another admin or another release; a later one shows with the next decision, which every change of a release orders: the job `evaluation.decide` begins its pass at once and not with its timer.
+  A reader who may not read the workgroup of the released task sees the release without the task's ID.
+- **Kept.**
+  Each change is the audit row `pr.merge_release` or `task.merge_release` with the person and the values before and after, the replaced row stays in `hub.row_history` (E-66), and the same value again changes nothing.
+  No change waits for the audit lock: while another transaction holds it, the row waits in `hub.audit_read_wait`, whose check admits it since migration `20261231233800_merge_after_stored`.
+- **No feature switch.**
+  Without a release nothing changes.
+- Contract: `contracts/changes/MERGE-RELEASES.md`.

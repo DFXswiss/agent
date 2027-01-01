@@ -45,7 +45,9 @@
     ["spent_seconds", "integer"],
     ["count_xid", "bigint"],
     ["open_todos", "integer"],
-    ["opener_id", "uuid"]
+    ["opener_id", "uuid"],
+    ["agent_program", "text"],
+    ["waits", "jsonb"]
   ],
   "unique": [
     "org_id, number"
@@ -65,6 +67,7 @@
     "(org_id, topic_id, rank) WHERE (topic_id IS NOT NULL)",
     "(owner_id, state_at, id) WHERE ((state = 'failed'::text) AND (state_reason = 'model_access_unavailable'::text))",
     "(owner_id, state_at, id) WHERE ((state = 'failed'::text) AND (state_reason = ANY (ARRAY['model_access_unavailable'::text, 'combination_unavailable'::text])))",
+    "(id) WHERE ((state = 'idle'::text) AND (state_reason = ANY (ARRAY['model_rate_limit'::text, 'model_overloaded'::text, 'model_server_error'::text, 'model_authentication_failed'::text])))",
     "(wg_id, closed_at) WHERE (closed_at IS NOT NULL)",
     "(wg_id, last_activity_at DESC, id DESC) WHERE (state <> 'closed'::text)",
     "(org_id, last_activity_at DESC, id DESC) INCLUDE (wg_id)",
@@ -75,14 +78,16 @@
     ["task_rank_form", "CHECK ((rank ~ '^[0-9a-z]{0,39}[1-9a-z]$'::text))"]
   ],
   "closed": [
-    ["state", ["scheduling", "starting", "working", "idle", "failed", "closed"]],
+    ["state", ["scheduling", "starting", "working", "pending", "unknown", "idle", "failed", "closed"]],
     ["status", ["todo", "inProgress", "completed"]],
     ["urgency", ["low", "normal", "high", "urgent"]]
   ],
   "defaults": [
     ["status", "'inProgress'::text"],
     ["urgency", "'normal'::text"],
-    ["open_todos", "0"]
+    ["open_todos", "0"],
+    ["agent_program", "'claude-code'::text"],
+    ["waits", "'[]'::jsonb"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "triggers": [
@@ -127,7 +132,9 @@
       "the time spent, the sum of the live work logs kept by the trigger `work_log_spent` (ADR-1191, migration",
       "20261222131500_task_spent_seconds)",
       "the transaction that last changed state, status or urgency (ADR-108 section 1b, migration 20261223094944_task_counts_kept)",
-      "the person or agent who opened the task, written with it (ADR-1010 section 3, migration 20261226141110_task_opener)"
+      "the person or agent who opened the task, written with it (ADR-1010 section 3, migration 20261226141110_task_opener)",
+      "the agent program the task runs, kept by the default and the trigger `task_combination_program` (KONZEPT E-101,",
+      "migration 20261231053644_task_agent_program)"
     ],
     "unique": [
       "KOR-52"
@@ -147,9 +154,10 @@
       "(owner_id, state_at, id): an owner's tasks that failed for want of model access, oldest failure first (ADR-2431,",
       "20261224160513_task_model_access_failed)",
       "the same order for a failure of either agent program's access (20261227164633_task_access_failed)",
+      "the idle tasks the model provider stopped (ADR-4686, 20261231081600_task_model_stopped)",
       "ADR-1191, #2892, migration 20261226121500_task_wg_closed: a workgroup's closed tasks by their close, for the start tree",
       "ADR-1191, #2892, migration 20261226231800_task_wg_open: a workgroup's open tasks, newest activity first, for the same list",
-      "#2996, migration 20261227035048_task_working: the tasks that work or are about to, for the interval of the hosted orchestrator's passes",
+      "ADR-4759, migration 20261231131418_task_active: the tasks that work or go on by themselves, for the hosted orchestrator's passes and the operations' job",
       "ADR-1191, #2831, migration 20261227014220_task_org_activity: an organization's tasks, newest activity first, for its list",
       "ADR-1191, #4177, migration 20261229013000_task_list_orders: a workgroup's tasks by the latest activity, with number, urgency, creation and close,",
       "and by urgency (`agent_hub.tasks.read.RANK_SQL`), then the latest activity, for its list"
@@ -162,7 +170,9 @@
       "KOR-77, migration 0044 (ADR-107)"
     ],
     "defaults": [
-      "KOR-77: the previous hub code inserts agent tasks"
+      "KOR-77: the previous hub code inserts agent tasks",
+      "agent_program: the first program, which a task without a combination runs, also for an insert of the previous hub",
+      "code (migration 20261231053644_task_agent_program)"
     ],
     "triggers": [
       "the numbering of tasks and subagents before an insert (KOR-52, migration 0037; 4 = insert)",

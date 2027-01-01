@@ -979,6 +979,11 @@ def test_the_page_names_the_workgroup_the_release_is_approved_in(checkpoints: Ch
     assert place(release.writer) is None
     release.desk.execute("UPDATE hub.core_pull SET head = 'staging' WHERE number = %s", NUMBER)
     assert place(release.writer) == str(scene.wg)
+    # so does the release branch into another branch of that name in capitals
+    release.desk.execute("UPDATE hub.core_pull SET base = 'MAIN' WHERE number = %s", NUMBER)
+    assert place(release.writer) is None
+    release.desk.execute("UPDATE hub.core_pull SET base = 'main' WHERE number = %s", NUMBER)
+    assert place(release.writer) == str(scene.wg)
     # so does a fork's branch of that name
     fork = "UPDATE hub.core_pull_facts SET facts = jsonb_set(facts, '{fork}', %s::jsonb) WHERE number = %s"
     release.desk.execute(fork, "true", NUMBER)

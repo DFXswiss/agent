@@ -954,6 +954,8 @@
           "description": "the open tasks of one overview of the start page (working, waiting, no_agent: the hub's query overview) or of one of its finer situations (HOT-53: the hub's query situation; each lies in exactly one overview)",
           "enum": [
             "working",
+            "pending",
+            "unknown",
             "waiting",
             "no_agent",
             "answer",
@@ -3657,6 +3659,30 @@
             },
             "params": {
               "$ref": "../ops/objects.json#/$defs/params_ci_rerun"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "github.release_rules"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_github_release_rules"
             },
             "idempotency_key": {
               "$ref": "#/$defs/idempotency_key"

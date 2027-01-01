@@ -64,10 +64,16 @@ final class MenuBarStore: ObservableObject {
     private var notifier: Notifier?
     private var running = false
     private var refresh: Task<Void, Never>?
+    /// The check of that refresh failed, so it only ends its reads.
+    private var ending = false
+    /// Counts the refreshes, so one that ends late leaves the next one alone.
+    private var begun = 0
+    /// The question for the pairing, while it is on its way.
+    private var check: Check?
     private var timer: Timer?
     private var visiblePeople: UsagePeriod?
     private var visibleTasks: TaskQuery?
-    /// Counts the pairings that ended, so an answer to an earlier one is known as such.
+    /// Counts how often everything read was dropped, so an answer to a read from before is known as such.
     private var pairing = 0
     /// The agent everything here was read with.
     private var agent: String?
@@ -137,10 +143,7 @@ final class MenuBarStore: ObservableObject {
     func start() {
         guard available, demo == nil, !running else { return }
         running = true
-        Task {
-            if let previous = refresh, previous.isCancelled { await previous.value }
-            if running { await refreshAll() }
-        }
+        Task { if running { await refreshAll() } }
     }
 
     func stop() {
@@ -148,6 +151,7 @@ final class MenuBarStore: ObservableObject {
         dropPages()
         timer?.invalidate()
         timer = nil
+        check?.cancel()
         refresh?.cancel()
     }
 
@@ -182,16 +186,16 @@ final class MenuBarStore: ObservableObject {
         notifier?.forget()
     }
 
-    /// The overview or the window opened.
+    /// The overview or the window opened. The check of the pairing is under way when this returns, so the page that
+    /// opens now waits for it.
     func opened() {
-        checkAvailability()
-        Task { await refreshAll() }
+        _ = beginRefresh()
     }
 
-    /// The Mac woke up.
+    /// The Mac woke up. As in `opened` the refresh is under way when this returns, so a stop right after it ends it.
     func woke() {
         guard running, needsRefresh(at: now()) else { return }
-        Task { await refreshAll() }
+        opened()
     }
 
     func needsRefresh(at now: Date) -> Bool {
@@ -206,58 +210,100 @@ final class MenuBarStore: ObservableObject {
     }
 
     func refreshAll() async {
-        checkAvailability()
-        guard available, demo == nil, refresh == nil else { return }
-        timer?.invalidate()
-        let job = Task {
-            defer { refresh = nil }
-            // The pairing of the last read, also of the one before a restart.
-            let known = agent ?? notifier?.pairing
-            let check = Task { await checkPairing() }
-            await withTaskCancellationHandler {
-                if let known, await read(of: known, check) { return }
-                if let agent = await check.value, agent != known { _ = await read(of: agent, check) }
-            } onCancel: { check.cancel() }
-        }
-        refresh = job
-        await job.value
-        guard running, !job.isCancelled, refresh == nil else { return }
-        failures = offline ? failures + 1 : 0
-        schedule()
+        await beginRefresh()?.value
     }
 
-    /// Reads with a pairing, beside the check whether it is still this one. Nothing is shown before that check has
-    /// answered; when it names another pairing or fails, the reads end and their answers are dropped.
-    private func read(of known: String, _ check: Task<String?, Never>) async -> Bool {
-        async let summary: Void = updateSummary(of: known, check)
-        async let counts: Void = updateCounts(of: known, check)
-        guard await check.value == known else { return false }
-        if !unpaired {
+    /// Starts a refresh, unless one runs. `stop` ends it with its check, also before either of them began.
+    ///
+    /// One that failed or was stopped only ends its reads and shows nothing more. The next one begins all the same, so
+    /// a page that opens now waits for its check, but it asks only after the last of these reads ended.
+    private func beginRefresh() -> Task<Void, Never>? {
+        checkAvailability()
+        let previous = refresh
+        guard available, demo == nil, previous == nil || ending || previous?.isCancelled == true else { return nil }
+        ending = false
+        begun += 1
+        timer?.invalidate()
+        let number = begun
+        let check = Task {
+            await previous?.value
+            return await checkPairing(of: number)
+        }
+        let job = Task {
+            await previous?.value
+            await read(beside: check, of: known)
+            endRefresh(number)
+        }
+        self.check = check
+        refresh = job
+        return job
+    }
+
+    /// The last step of a refresh, so it counts what it left before the next one, which waits for it, reads anything.
+    /// A stopped one does not count, and only the latest sets the timer.
+    private func endRefresh(_ number: Int) {
+        let latest = number == begun
+        if latest { refresh = nil }
+        guard running, !Task.isCancelled else { return }
+        failures = offline ? failures + 1 : 0
+        if latest { schedule() }
+    }
+
+    /// Reads the summary and the counts beside the check of the pairing (`answer`), and the open pages after it.
+    private func read(beside check: Check, of known: String?) async {
+        async let summary: Void = updateSummary(beside: check, of: known)
+        async let counts: Void = updateCounts(beside: check, of: known)
+        let checked = (try? await check.value.get()) != nil
+        if checked, !Task.isCancelled, !unpaired {
             if visiblePeople != nil, peopleJob == nil { requestPeople() }
             if visibleTasks != nil, tasksJob == nil { requestTasks() }
         }
+        // Also after a failed check: one of the two may already have said that the pairing ended.
         _ = await (summary, counts)
-        if !Task.isCancelled, !offline, readAt != nil, unpaired { unpaired = false }
+        guard checked, !Task.isCancelled else { return }
+        if !offline, readAt != nil, unpaired { unpaired = false }
         notify()
-        return true
     }
 
+    /// The agent a check of the pairing named, and which of the pairings counted here it is.
+    private struct Checked {
+        let agent: String
+        let pairing: Int
+    }
+    private typealias Check = Task<Result<Checked, Error>, Never>
+
+    /// The agent of the last read, also of the one before a restart, which only the notifier remembers.
+    private var known: String? { agent ?? notifier?.pairing }
+
     /// Every refresh asks whose pairing it reads with: the tool can have been paired anew since the last read, without
-    /// any error. Without that answer nothing is shown.
-    private func checkPairing() async -> String? {
-        let result = await result(client.fetchPairing)
-        guard !Task.isCancelled else { return nil }
-        switch result {
+    /// any error. Without that answer nothing is shown. That the pairing ended or is another one counts also after a
+    /// stop, so nothing of the former one stays.
+    private func checkPairing(of number: Int) async -> Result<Checked, Error> {
+        defer { if number == begun { check = nil } }
+        switch await result(client.fetchPairing) {
         case .success(let agent):
-            if let known = self.agent, known != agent { forgetPairing() }
+            // Also when none was known: what was read until now may belong to another one.
+            if known != agent { forgetPairing() }
             self.agent = agent
-            return agent
+            return .success(Checked(agent: agent, pairing: pairing))
         case .failure(let error):
+            if number == begun { ending = true }
             note(error)
-            summary.update(.failure(error), now: now())
-            counts.update(.failure(error), now: now())
-            return nil
+            if !Task.isCancelled {
+                summary.update(.failure(error), now: now())
+                counts.update(.failure(error), now: now())
+                // A chart that opened during the check waited for the summary, which is not read now.
+                if visiblePeople != nil, tokenUse.value == nil { tokenUse.update(.failure(error), now: now()) }
+            }
+            return .failure(error)
         }
+    }
+
+    /// Waits for a check that was on its way when a page asked. Without its answer the page is not read: nobody knows
+    /// whose it would be.
+    private static func wait(for check: Check?) async throws {
+        _ = try await check?.value.get()
+        try Task.checkCancellation()
     }
 
     private func notify() {
@@ -278,7 +324,9 @@ final class MenuBarStore: ObservableObject {
         }
     }
 
+    /// Reads, unless the refresh was stopped before.
     private func result<Value>(_ read: () async throws -> Value) async -> Result<Value, Error> {
+        guard !Task.isCancelled else { return .failure(CancellationError()) }
         let asked = pairing
         do {
             let value = try await read()
@@ -288,36 +336,71 @@ final class MenuBarStore: ObservableObject {
         }
     }
 
-    /// An answer beside the check of the pairing, none when that names another one or fails. The pairing can also end
-    /// while the answer waits for the check: then it is one to an earlier pairing as well.
-    private func result<Value>(_ read: () async throws -> Value, of known: String,
-                               _ check: Task<String?, Never>) async -> Result<Value, Error>? {
-        let asked = pairing
-        let result = await result(read)
-        guard await check.value == known, !Task.isCancelled else { return nil }
-        return asked == pairing ? result : .failure(ReadError.unpaired)
+    /// What counts of a read beside the check of the pairing, decided here alone; none leaves the last answer as it is.
+    ///
+    /// | The check | The early answer |
+    /// | --- | --- |
+    /// | names another agent | is one to the former pairing: ended, and read again at once |
+    /// | names the known agent | counts |
+    /// | fails | does not count: ended, so the next refresh can start |
+    /// | ends with a stopped refresh | does not count, and nothing is read again |
+    ///
+    /// That the pairing the check named, or without one the known pairing, ended counts always, whoever found it, also
+    /// after a stop.
+    private func answer<Value: Sendable>(_ read: @escaping @Sendable () async throws -> Value, beside check: Check,
+                                         of known: String?) async -> Result<Value, Error>? {
+        var asked = pairing
+        // Without a known pairing there is nothing to compare the check with, so nothing is read before it.
+        let early = known == nil ? nil : Task { await result(read) }
+        return await withTaskCancellationHandler {
+            let checked = try? await check.value.get()
+            // Its answer cannot count any more, so nothing waits for it; what it already said is still heard.
+            if checked == nil || checked?.agent != known { early?.cancel() }
+            let last: Result<Value, Error>?
+            if let checked, checked.agent != known {
+                asked = checked.pairing
+                last = await result(read)
+            } else {
+                last = await early?.value
+            }
+            if asked != pairing { return .failure(ReadError.unpaired) }
+            if case .failure(let error)? = last, case ReadError.unpaired = error { return last }
+            return checked == nil || Task.isCancelled ? nil : last
+        } onCancel: {
+            early?.cancel()
+        }
     }
 
     private func note(_ error: Error) {
         if case ReadError.unpaired = error { endPairing() }
     }
 
-    private func updateSummary(of known: String, _ check: Task<String?, Never>) async {
-        guard let result = await result(client.fetchSummary, of: known, check) else { return }
+    /// Hears from the read of a page that the pairing it asked with ended, also when the read was stopped since. Returns
+    /// whether its answer still counts.
+    private func hear<Value>(_ result: Result<Value, Error>, of asked: Int) -> Bool {
+        let counts = !Task.isCancelled
+        if case .failure(let error) = result, asked == pairing { note(error) }
+        return counts
+    }
+
+    private func updateSummary(beside check: Check, of known: String?) async {
+        let read = { @Sendable [client] in try await client.fetchSummary() }
+        guard let result = await answer(read, beside: check, of: known) else { return }
         if case .failure(let error) = result { note(error) }
         summary.update(result, now: now())
         // The hub names the days of the chart in this answer.
         if visiblePeople != nil, !unpaired { requestTokenUse() }
     }
 
-    private func updateCounts(of known: String, _ check: Task<String?, Never>) async {
-        guard let result = await result(client.fetchCounts, of: known, check) else { return }
+    private func updateCounts(beside check: Check, of known: String?) async {
+        let read = { @Sendable [client] in try await client.fetchCounts() }
+        guard let result = await answer(read, beside: check, of: known) else { return }
         if case .failure(let error) = result { note(error) }
         counts.update(result, now: now())
         guard !counts.failed else { return }
         let questions = await self.result(client.fetchQuestions)
-        guard !Task.isCancelled else { return }
         if case .failure(let error) = questions { note(error) }
+        guard !Task.isCancelled else { return }
         self.questions.update(questions, now: now())
     }
 
@@ -345,15 +428,19 @@ final class MenuBarStore: ObservableObject {
         tokenUse = Reading()
     }
 
-    /// Reads the tokens per hour, unless a read is on its way or the hub named no days.
+    /// Reads the tokens per hour, unless a read is on its way or the hub named no days. During the check of the pairing
+    /// nothing starts: the summary read beside it asks for them again.
     func requestTokenUse() {
-        guard available, demo == nil, tokenJob == nil, let days = summary.value?.overview?.tokens else { return }
-        tokenJob = Task { [weak self, client] in
+        guard available, demo == nil, check == nil, tokenJob == nil,
+              let days = summary.value?.overview?.tokens else { return }
+        tokenJob = Task { [weak self, client, pairing] in
             let result: Result<TokenUse, Error>
-            do { result = .success(try await client.fetchTokenUse(days)) } catch { result = .failure(error) }
-            guard !Task.isCancelled, let self else { return }
+            do {
+                try Task.checkCancellation()
+                result = .success(try await client.fetchTokenUse(days))
+            } catch { result = .failure(error) }
+            guard let self, self.hear(result, of: pairing) else { return }
             self.tokenJob = nil
-            if case .failure(let error) = result { self.note(error) }
             self.tokenUse.update(result, now: self.now())
         }
     }
@@ -362,16 +449,18 @@ final class MenuBarStore: ObservableObject {
         guard available, let period = visiblePeople else { return }
         cancel(&peopleJob)
         people.error = nil
-        peopleJob = Task { [weak self, client] in
+        peopleJob = Task { [weak self, client, check, pairing] in
             let result: Result<People, Error>
-            do { result = .success(try await client.fetchPeople(period)) } catch { result = .failure(error) }
-            guard !Task.isCancelled, let self else { return }
+            do {
+                try await Self.wait(for: check)
+                result = .success(try await client.fetchPeople(period))
+            } catch { result = .failure(error) }
+            guard let self, self.hear(result, of: pairing) else { return }
             self.peopleJob = nil
             switch result {
             case .success(let value):
                 self.people = PeopleReading(value: value, fetchedAt: self.now())
             case .failure(let error):
-                self.note(error)
                 // The rest of the page has its own reads and stays as it is.
                 self.people.error = error as? ReadError ?? .processFailed
             }
@@ -427,12 +516,14 @@ final class MenuBarStore: ObservableObject {
 
     private func readTasks(_ read: @escaping @Sendable (any AgentReading) async throws -> [TaskSection]) {
         cancel(&tasksJob)
-        tasksJob = Task { [weak self, client] in
+        tasksJob = Task { [weak self, client, check, pairing] in
             let result: Result<[TaskSection], Error>
-            do { result = .success(try await read(client)) } catch { result = .failure(error) }
-            guard !Task.isCancelled, let self else { return }
+            do {
+                try await Self.wait(for: check)
+                result = .success(try await read(client))
+            } catch { result = .failure(error) }
+            guard let self, self.hear(result, of: pairing) else { return }
             self.tasksJob = nil
-            if case .failure(let error) = result { self.note(error) }
             self.tasks.update(result, now: self.now())
         }
     }

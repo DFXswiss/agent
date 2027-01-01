@@ -1,6 +1,6 @@
-"""U-HUB-workflowruns (timing, ADR-1191): every route of the starts and re-runs answers each call within 100 ms in the
-hub's process, on a real PostgreSQL, at a volume far above the real one, and so does every statement of the routes and
-of the job `workflowruns.send`.
+"""U-HUB-workflowruns (timing, ADR-1191): every route of the starts and re-runs answers each call within the maximum in
+the hub's process, on a real PostgreSQL, at a volume far above the real one, and so does every statement of the routes
+and of the job `workflowruns.send`.
 
 The estate is `support.Estate` with
 
@@ -18,17 +18,18 @@ The estate is `support.Estate` with
   back, every 30th a push of `AGENT` to the branch a start names with a body of 20 kB, all of which that start reads;
 - `RUNS_OUTSIDE` runs of a repository the hub does not coordinate, among `REACHED` ones its installation reaches and
   the mirror names, and `GAPS` deliveries the ledger knows the hub missed, all older than the runs a cut list shows, of
-  the one webhook the hub expects, beside `FORMER` ones it does not expect any more;
+  the one webhook the hub expects, beside `FORMER` ones it does not expect any more; GitHub's list named no event of
+  every 49th, of each repository and of none, so the partial indexes of the gaps without an event are not empty;
 - `REQUESTS` ended requests of the organization, every fourth on develop, and `RECENT` refused ones on develop within
   the last two hours, which the slot's read must pass over;
 - `REQUESTS` ended requests outside the list, in their own table.
 
 Measured, `CALLS` calls each, by the auto-fix timing test's timer around the hub app's whole ASGI stack (`Timer`,
-`Bench`), every one below 100 ms: a start stored, a start refused `run_active` with its audit row in a transaction of
-its own, a start on the branch of a pull request, a re-run stored, a request shown with the run it made, the newest
+`Bench`), every one below the maximum: a start stored, a start refused `run_active` with its audit row in a transaction
+of its own, a start on the branch of a pull request, a re-run stored, a request shown with the run it made, the newest
 runs of the repository and of develop, and the re-run and the newest runs of a repository outside the list. A
-slow call writes the hub's line `hub.slow`, here from 100 ms on, with its database, pool, thread and outbound time, and
-the test prints the slowest statements of the starts, `COMMIT` among them. Every statement of `slots`, `store`,
+slow call writes the hub's line `hub.slow`, here from the maximum on, with its database, pool, thread and outbound time,
+and the test prints the slowest statements of the starts, `COMMIT` among them. Every statement of `slots`, `store`,
 `target`, `outside` and `jobs` on these tables and the mirror's position (`ci.POSITION`) is timed one by one on a
 connection of the hub's role. The plans of the reads are asserted to go by index, never by a
 sequential scan of a seeded table.
@@ -173,7 +174,8 @@ SELECT CASE WHEN n = 0 THEN '{HOOK}' ELSE 'app:former-' || n END, 'app', %(now)s
   FROM generate_series(0, {FORMER}) n;
 INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,
   repository_id)
-SELECT '{HOOK}', 'gap-' || n, CASE WHEN n %% 2 = 0 THEN 'workflow_run' ELSE 'check_run' END, 500, 'failed',
+SELECT '{HOOK}', 'gap-' || n, CASE WHEN n %% 49 = 0 THEN NULL WHEN n %% 2 = 0 THEN 'workflow_run' ELSE 'check_run' END,
+  500, 'failed',
   %(now)s - interval '1 day' - n * interval '1 minute', %(now)s,
   CASE WHEN n %% 5 = 0 THEN NULL WHEN n %% 5 < 3 THEN %(outside)s ELSE %(agent)s END
   FROM generate_series(1, %(gaps)s) n;
@@ -465,7 +467,7 @@ def test_every_route_answers_and_no_statement_reads_a_seeded_table_whole(
 
 
 @pytest.mark.timing
-def test_every_route_and_statement_stays_below_100_ms(
+def test_every_route_and_statement_stays_below_the_maximum(
     estate: Estate, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     took = _measured(estate, owner, migrated_db, monkeypatch)

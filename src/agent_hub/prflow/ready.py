@@ -53,13 +53,13 @@ as `prflow.live` carries out its writes (its lock class `live.LOCK`, its rows `l
 
 A Ready that ends without the write - `stale`, `refused:<code>`, `failed`, or never run within `store.LIVE_WINDOW` -
 is told to the task and wanted again by auto-merge (`agent_hub.operations.readying.failed`,
-`agent_hub.automerge.store._ready_failed`), never lost silently. One whose write provably never left the hub
-(`refused:unsent_<code>`) uses up none of the attempts of its head and is wanted again after a growing wait. While the
-provider waits out a rate limit, an intent waits without a claim only with the full writer, which says so
-(`full_writer.FullWriter.paused`, `OrgWriters.waits`); the Ready-only writer (`ready_writer.ReadyWriter`) does not, so
-the intent is claimed and ends `refused:unsent_throttled`. A Ready that timed out after it was sent is recorded
-`refused:timeout`: it counts as an attempt and gets no compensation, although GitHub may have carried it out
-(`unclear`).
+`agent_hub.automerge.store._ready_failed`), never lost silently. One that failed for a reason that passes by itself
+(`store.READY_PASSES`: it never left the hub, a rate limit, a server error, no answer) uses up none of the attempts of
+its head and is wanted again after a growing wait. While the provider waits out a rate limit, an intent waits without a
+claim only with the full writer, which says so (`full_writer.FullWriter.paused`, `OrgWriters.waits`); the
+Ready-only writer (`ready_writer.ReadyWriter`) does not, so the intent is claimed and ends
+`refused:unsent_throttled`. A Ready that timed out after it was sent is recorded
+`refused:timeout`: GitHub may have carried it out, so it gets the compensation of an unclear one (`unclear`).
 
 Where the organization has no writer of the coordinator role (`live.WRITER` registers none for it), nothing is written
 and the registration refuses Ready with `hub_writer_unavailable` before (`readying.writes_for`), so no session waits
@@ -147,21 +147,22 @@ def _by_itself(row: Sequence[Any]) -> bool:
     return row[4] == READY and isinstance(detail, dict) and detail.get("origin") == "auto_merge"
 
 
-def _by_admin(connection: Any, row: Sequence[Any], now: datetime) -> bool:
+def _by_admin(connection: Any, row: Sequence[Any], now: datetime, marked: list[UUID]) -> bool:
     """Whether the hub may still take the pull request out of draft by itself (`conditions.NOT_ADMIN`): it comes from
     an admin or from a person whose pull requests the hub merges at once (`agent_hub.automerge.owners.ADMIN_OR_OWNER`),
-    or an open merge order covers it (`orders.COVERS_PULL`). First, at the hub's time `now`, the sign of every newest
+    an open merge order covers it (`orders.COVERS_PULL`), or an admin of the repository released its rules documents at
+    its present head (`rulesrelease.CORE`). First, at the hub's time `now`, the sign of every newest
     kept read of the default branch older than `heads.MAX_AGE_S` (`heads.expire`), as the executor asks it
     (`owners.holds`), so a merge owner's head proof never decides Ready on a read older than that (follow-up of #4526,
-    point R2)."""
-    from agent_hub.automerge import heads, orders, owners  # noqa: PLC0415 - `automerge` imports this package
+    point R2); the repositories it marked go into `marked` (`asked.after_commit` around the caller's transaction)."""
+    from agent_hub.automerge import heads, orders, owners, rulesrelease  # noqa: PLC0415 - `automerge` imports this
 
-    heads.expire(connection, now)
-    asked = (
-        f"SELECT {owners.ADMIN_OR_OWNER} OR {orders.COVERS_PULL} FROM hub.core_pull p"
+    marked.extend(heads.expire(connection, now))
+    question = (
+        f"SELECT {owners.ADMIN_OR_OWNER} OR {orders.COVERS_PULL} OR {rulesrelease.CORE} FROM hub.core_pull p"
         " WHERE p.repo_id = %s AND p.number = %s"
     )
-    found = connection.execute(asked, (row[1], int(row[2]))).fetchone()
+    found = connection.execute(question, (row[1], int(row[2]))).fetchone()
     return found is not None and found[0] is True
 
 
@@ -404,13 +405,19 @@ def _reviewed(connection: Any, pull: store.Pull, row: Sequence[Any]) -> str | No
 
 
 def _decided(
-    connection: Any, pull: store.Pull, row: Sequence[Any], writers: live.OrgWriters, now: datetime
+    connection: Any,
+    pull: store.Pull,
+    row: Sequence[Any],
+    writers: live.OrgWriters,
+    now: datetime,
+    *,
+    marked: list[UUID],
 ) -> str | None:
     """The revalidation of an intent the reader's row allows (steps 0 and 1): the node ID the reader keeps; `DEFERRED`
     while the facts, the node ID or the organization's writer (`OrgWriters.decides`) are missing for now; `stale` when
     the facts refuse a Ready or no longer call for its compensation (`_reviewed`), and for auto-merge's own Ready of a
     pull request the hub may no longer take out of draft by itself (`_by_admin`)."""
-    if _by_itself(row) and not _by_admin(connection, row, now):
+    if _by_itself(row) and not _by_admin(connection, row, now, marked):
         return "stale"
     refused = _refusal_of(connection, pull, _own(row)) if row[4] == READY else _reviewed(connection, pull, row)
     if refused is not None:
@@ -428,21 +435,23 @@ def _decided(
 def _prepared(pool: Any, row: Sequence[Any], writers: live.OrgWriters, now: datetime) -> str | None:
     """Step 0 (module docstring): the node ID; `DEFERRED` while something is missing for now; None when the reader's
     row or the hub's facts no longer allow the write (the claim records why)."""
-    with transaction(pool) as connection:
+    from agent_hub.automerge import asked  # noqa: PLC0415 - `automerge` imports this package
+
+    with asked.after_commit() as marked, transaction(pool) as connection:
         pull = store.read_pull(connection, cast(UUID, row[1]), int(row[2]))
         if _behind(connection, pull, row):
             return live.DEFERRED
         if pull is None or not _allowed_now(pull, row):
             return None
-        found = _decided(connection, pull, row, writers, now)
+        found = _decided(connection, pull, row, writers, now, marked=marked)
     return None if found == "stale" else found
 
 
 def _claim(
-    connection: Any, row: Sequence[Any], now: datetime, writers: live.OrgWriters
+    connection: Any, row: Sequence[Any], now: datetime, writers: live.OrgWriters, marked: list[UUID]
 ) -> tuple[str | None, live.Write | None]:
     """Step 1: (`stale` or `FOREIGN`, None) recorded at once, (`DEFERRED`, None) left for the next pass, (`claimed`,
-    the write) claimed, (None, None) when another process holds or claimed it."""
+    the write) claimed, (None, None) when another process holds or claimed it. `marked` as in `_by_admin`."""
     org, key = cast(UUID, row[0]), str(row[5])
     locked = connection.execute("SELECT pg_try_advisory_xact_lock(%s, hashtext(%s))", (live.LOCK, key)).fetchone()
     if not locked or not locked[0] or connection.execute(live._RAN, (org, key)).fetchone() is not None:
@@ -454,7 +463,7 @@ def _claim(
         found = live.FOREIGN if pull is not None and pull.org_id != org else "stale"
         connection.execute(live._RUN, (uuid7(), org, key, found, now))
         return found, None
-    node = _decided(connection, pull, row, writers, now)
+    node = _decided(connection, pull, row, writers, now, marked=marked)
     if node == live.DEFERRED:
         return live.DEFERRED, None
     if node == "stale":
@@ -473,12 +482,14 @@ def _claim(
 def _written(writers: live.OrgWriters, write: live.Write) -> tuple[str, str | None]:
     """Step 2, outside every transaction: the outcome of the one write through the organization's writer, and the head
     GitHub answered for a Ready (`live._READY`; None for every other write or an answer without it). A write that
-    provably never left the hub (`WriteRefused.unsent`) is `refused:unsent_<code>`, as in `prflow.live`: it is no
-    attempt of the head (`readying.MAX_ATTEMPTS`) and never `unclear`."""
+    provably never left the hub (`WriteRefused.unsent`) is `refused:unsent_<code>` and one GitHub answered with its own
+    rate limit (`WriteRefused.declined`) `refused:limited_<code>`, as in `prflow.live`: GitHub carried out neither, so
+    neither is `unclear`, and neither is an attempt of the head (`store.READY_PASSES`)."""
     try:
         answered = writers.write(write)
     except live.WriteRefused as refused:
-        return _refused(f"unsent_{refused.code}" if refused.unsent else refused.code), None
+        mark = "unsent_" if refused.unsent else "limited_" if refused.declined else ""
+        return _refused(f"{mark}{refused.code}"), None
     except Exception:  # an error the writer did not name is recorded as `failed` and never stops the pass
         LOG.exception("prflow.ready repo=%s number=%d org=%s failed", write.repo, write.number, write.org)
         return "failed", None
@@ -486,11 +497,11 @@ def _written(writers: live.OrgWriters, write: live.Write) -> tuple[str, str | No
 
 
 def unclear(outcome: str) -> bool:
-    """An outcome that is compensated because GitHub may have carried out the Ready (Review 1 of 72ab7f8, ADR-1298):
-    `failed` (an error the writer did not name) or `refused:github_5xx` (a gateway status after the mutation). The
-    provider names what else can happen after the POST, so `refused:timeout`, `refused:unreachable` (the connection
-    broke) and `refused:invalid_answer` (an answer it could not read) are not among them."""
-    return outcome == "failed" or outcome.startswith("refused:github_5")
+    """An outcome that is compensated because GitHub may have carried out the Ready (Review 1 of 72ab7f8, ADR-1298,
+    `store.READY_UNCLEAR`): `failed` (an error the writer did not name), `refused:github_5xx` (a gateway status after
+    the mutation), `refused:timeout`, `refused:unreachable` (the connection broke) or `refused:invalid_answer` (an
+    answer it could not read). One that never left the hub is named so (`refused:unsent_<code>`) and is none of them."""
+    return re.search(store.READY_UNCLEAR, outcome) is not None
 
 
 def compensation(
@@ -550,11 +561,13 @@ def _one(
     """Steps 0 to 3 for one pending intent; the name it is counted by. The outcome's `ran_at` is the time the write
     ended (`clock`, never before the pass's `now`), so `readying.revert` measures from the write, not the pass. `pace`
     books the write and never holds it (`live`, "Pace")."""
+    from agent_hub.automerge import asked  # noqa: PLC0415 - `automerge` imports this package
+
     try:
         if _prepared(pool, row, writers, now) == live.DEFERRED:
             return live.DEFERRED
-        with transaction(pool) as connection:
-            outcome, write = _claim(connection, row, now, writers)
+        with asked.after_commit() as marked, transaction(pool) as connection:
+            outcome, write = _claim(connection, row, now, writers, marked)
         if write is not None:
             if pace is not None:
                 pace.spend(1)

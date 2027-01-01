@@ -11,6 +11,11 @@
     "origin_operation_id": null,
     "depth": 1,
     "state": "stopped",
+    "meaning": {
+      "kind": "end",
+      "cause": null,
+      "since": null
+    },
     "state_reason": null,
     "model_access": "api_key",
     "model_id": "claude-opus-5-5",

@@ -1,9 +1,9 @@
-"""The ordered, filtered and counted lists of linked pull requests answer within 100 ms (KONZEPT E-87, ADR-1191 section
-6; contracts/changes/LISTS-LINKED-PULLS.md): `GET /v1/workgroups/{wg}/pr-links` with `sort`, `kept`, `auto`, `total` and
-`people` - the preview of 10 rows of a page in each order, alone, with each person and with an age, every page of a list
-page in each order, alone and with an age, and every page of it with each filter in the order `need` -, the total of
-every link a workgroup ever had, the total of a task's list with more links than a page holds, and the preview of the
-open obligations.
+"""The ordered, filtered and counted lists of linked pull requests answer within the maximum (KONZEPT E-87, ADR-1191
+section 6; contracts/changes/LISTS-LINKED-PULLS.md): `GET /v1/workgroups/{wg}/pr-links` with `sort`, `kept`, `auto`,
+`total` and `people` - the preview of 10 rows of a page in each order, alone, with each person and with an age, every
+page of a list page in each order, alone and with an age, and every page of it with each filter in the order `need` -,
+the total of every link a workgroup ever had, the total of a task's list with more links than a page holds, and the
+preview of the open obligations.
 
 The volume is the one of `test_pr_age_filter_timing` (620 open links over 1000 tasks of several persons and agents,
 beside 6000 links that ended, with involvement rows), here with `INVOLVED` involvement rows for every link and every
@@ -38,7 +38,7 @@ import pytest
 
 from agent_hub.contexts import store
 from agent_hub.crypto.ids import uuid7
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, held_open, link_pass, merge_account
 from tests.platform.hub.contexts.test_merge_obligations_timing import LINKS, OPEN_EVERY
@@ -48,7 +48,7 @@ from tests.platform.hub.contexts.test_pr_age_filter_timing import involve
 from tests.platform.hub.contexts.test_pr_stale_people_timing import OPEN, SEEDED, seed
 from tests.platform.hub.quiet import quiet
 
-BOUND_MS = 100.0
+BOUND_MS = maximum.of_ms("GET /v1/workgroups/{wg}/pr-links")
 RUNS = 20
 """Measured reads of each preview."""
 LIMIT = 50
@@ -278,7 +278,7 @@ def open_lists(read: Read, persons: list[str], measured: dict[str, list[float]])
 
 
 @pytest.mark.timing
-def test_the_ordered_and_filtered_open_lists_answer_within_100_ms(
+def test_the_ordered_and_filtered_open_lists_answer_within_the_maximum(
     checkpoints: Checkpoints,
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,
@@ -335,7 +335,7 @@ def test_the_ordered_and_filtered_open_lists_answer_within_100_ms(
 
 
 @pytest.mark.timing
-def test_the_preview_of_the_open_obligations_answers_within_100_ms(
+def test_the_preview_of_the_open_obligations_answers_within_the_maximum(
     checkpoints: Checkpoints,
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,

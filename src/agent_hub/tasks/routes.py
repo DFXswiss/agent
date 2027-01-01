@@ -36,7 +36,7 @@ of origin `order` (`CreateTaskWithTodos`, `agent_hub.tasks.service.create_task`)
 without it, so the field is refused as every unknown field.
 It takes `release_request`: the task is the canary of that release request (ADR-1821 section 13,
 `agent_hub.release.canary`). It takes `release_review`: the task is this review of a release pull request, started by a
-person's click and never by an agent (`agent_hub.release.review_page`).
+person or their agent with full access and never by a session's agent (`agent_hub.release.review_page`).
 """
 
 from __future__ import annotations
@@ -79,7 +79,8 @@ from agent_hub.notifications.rules import publish_rows
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import member_orgs
 from agent_hub.placement.service import AUTOMATIC, Requested
-from agent_hub.records import lists
+from agent_hub.pulls.covered import created as created_pulls
+from agent_hub.records import lists, outside_hold
 from agent_hub.release import review_page
 from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.scheduler import signals as scheduler_signals
@@ -1016,7 +1017,7 @@ def _task(context: HubContext, user: UUID, task: UUID, tz: str | None = None) ->
         if found is None:
             raise HubError("not_found")
         rights.require(connection, user, rights.TASK_READ, wg_id=found[0])
-        body = read.get_task(connection, task)
+        body = read.get_task(connection, task, context.clock())
         if context.config.features.enabled(WORK_MANAGEMENT):
             body["reader"] = reader.readers(connection, user, [task], reader.reading(tz, context.clock()))[0]
         if context.config.features.enabled(URGENCY_QUOTA_PAUSE):
@@ -1108,8 +1109,15 @@ def _outcomes(context: HubContext, device: UUID, items: list[completion.Item]) -
             booking=context.config.features.enabled(PR_OUTCOMES_BOOK),
             reported=reported,
         )
+    if reported:
+        created_pulls.wake()  # where the hub cannot read the repository, the outcome ends the kept pull request
+        outside_hold.wake()  # the `off` of a merged link holds nothing any more
     linkstates.store_report(context.pool, reported, now=now, online=context.config.device_online_seconds)
     effects.flush()
+    for wg_id, outcomes in reported.items():
+        for (epoch, tag), ended in outcomes.items():
+            if ended:
+                completion.link_ended(wg_id, epoch, tag)
     return body
 
 

@@ -1,8 +1,8 @@
 """U-HUB-orgs access (timing, ADR-1811 section 5, ADR-1191): `GET /v1/orgs/{org}/access` answers every single call
-within 100 ms in the hub's process, and every database statement of it stays within 100 ms, on a real PostgreSQL with
-an organization of `MEMBERS` members whose accounts carry the history the hub keeps forever (E-66): per member
-`PASSKEYS` passkeys and one removed, `LIVE` valid sessions and `ENDED` ended or expired ones, `AGENTS` active agent
-pairings and `REVOKED` revoked ones; beside it `OTHERS` accounts of other organizations with the same history. The
+within the maximum in the hub's process, and every database statement of it stays within the maximum, on a real
+PostgreSQL with an organization of `MEMBERS` members whose accounts carry the history the hub keeps forever (E-66): per
+member `PASSKEYS` passkeys and one removed, `LIVE` valid sessions and `ENDED` ended or expired ones, `AGENTS` active
+agent pairings and `REVOKED` revoked ones; beside it `OTHERS` accounts of other organizations with the same history. The
 seeded members join at the organization's genesis entry (`joined_seq` 0), an entry its log holds: the route reads a
 member only with its joining entry, as the log projection writes every member.
 
@@ -112,7 +112,7 @@ def _pages(org: str, body: dict[str, Any]) -> dict[str, str]:
 
 
 @pytest.mark.timing
-def test_the_access_route_and_each_of_its_statements_stay_below_100_ms(
+def test_the_access_route_and_each_of_its_statements_stay_below_the_maximum(
     world: World, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for kind in limits.PER_MINUTE:  # the test measures the route, not the rate limits of one client

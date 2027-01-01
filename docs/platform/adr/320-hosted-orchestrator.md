@@ -17,6 +17,8 @@ obvious and professional choices are decided, recorded and reported; only real b
 §3 amended by [ADR-2807](2807-both-orchestrators-of-a-user-have-the-same-mission.md) (2026-12-26): the hosted orchestrator has the same mission as the user's local orchestrator and the coordinating GitHub writes it needs; it still writes no code, documentation or review.
 §1 amended by pull request #3390: the hosted orchestrator runs on either agent program, on the subscriptions of an organization of its owner.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §4 - from P4 the orchestrator's state is sealed between the guest and the central executor and the runner carries only ciphertext; a runner device of the platform no longer seals or opens it under `CK` (§2); devices of an organization keep this decision until D-538-1 (§6).
+Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): section 2 is superseded where the approval of the hosted orchestrator needs the person's browser, and so are the words above that except passkey, account-security and approval steps.
+Until the pull request that opens it lands, the code still behaves as described here, which is a known defect listed there (section 4, A3).
 
 - [KONZEPT](../KONZEPT.md): [Idee 34](../KONZEPT.md#k-idee-34), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11)
 - Deviates from DESIGN.md: no
@@ -253,6 +255,8 @@ The mode routes judge the orchestrator's agent as every agent inside a platform 
 - *Way for the person:* the orchestrator says so and points the person to the web (the task page, "Arbeitsweisen"),
   where the person switches the mode on (session rules, section "Hosted orchestrator").
 - [KONZEPT.md part D](../KONZEPT.md#d-offen) lists the open decision with both variants.
+- *Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md):* this exception has ended.
+  [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) lets the hosted orchestrator switch a mode on for its person, and nobody is pointed to the web for it.
 
 **Forbidden, enforced by the platform** (not only by the prompt):
 - **No operation type at all**: the built-in profile `orchestrator` allows the empty set.
@@ -536,8 +540,8 @@ Decision:
   The renewal (`model.gateways`) and the
   used-up check (`model.fallback`) judge the bound session for that organization too (`hosted.org_for`).
   (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §2, §3 and §10, 2026-12-08, rule
-  E-73: the hub applies this rule unchanged and chooses the organization and, among its subscriptions, the one with
-  the most free quota (`agent_hub.models.access`); the runner chooses nothing - `hosted.pool_org_of`, `pool_org` and
+  E-73: the hub applies this rule unchanged and chooses the organization and, among its subscriptions, the one
+  the rule of [KONZEPT E-73](../KONZEPT.md#e-73) names (`agent_hub.models.access`); the runner chooses nothing - `hosted.pool_org_of`, `pool_org` and
   `org_for` are removed - and only checks the ordered entry against the organizations the session may be served for
   (`agent_runner.model.hosted.served_for`).
   Waits and their release are the hub's as well.)

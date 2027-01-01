@@ -2,19 +2,21 @@
 // against the core test world and a fake hub - the newest runs with state, counts, reason and pull request and the way
 // to every one, the start of one repository and of all with what each gave, the stop, the setting, what a member who is
 // no administrator sees, the search, filters and further pages of the list, the read again and its failure.
-import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useRoutes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { putEvents } from '../../src/core/store/slices/events';
+import { frames } from '../../src/core/store/slices/repos';
 import { I18nProvider } from '../../src/ui/i18n';
 import { routes } from '../../src/ui/screens/repos/routes';
 import { useRuns } from '../../src/ui/screens/repos/useRuns';
 import { AppEnvProvider } from '../../src/ui/shell/context';
-import { OLDER, OLDEST, RUN, runPage, runRow, SETTING, TASK } from '../core/measuring/answers';
+import { givenUpRow, OLDER, OLDEST, RUN, runPage, runRow, SETTING, TASK } from '../core/measuring/answers';
 import { type TaskWorld, taskWorld, type WorldOptions } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
+import { readOn } from './reach';
 import { entry } from './ticketing-kit';
 
 const Pages = () => useRoutes(routes);
@@ -33,7 +35,9 @@ async function open(
   const further = { now: older ?? (() => runPage([runRow(OLDER, { night: null, started_by: t.me.id })])) };
   const reads: (string | null)[] = [];
   t.client.on(`GET /v1/orgs/${t.org}/measuring-runs`, (_body, target) => {
-    const before = new URLSearchParams(target.split('?')[1] ?? '').get('before');
+    const asked = new URLSearchParams(target.split('?')[1] ?? '');
+    // the place of a further page, of the runs or of the rows given up
+    const before = asked.get('before') ?? asked.get('given_from');
     reads.push(before);
     if (answer.now === null) throw new HubError('unavailable', 503);
     return before === null ? answer.now : further.now();
@@ -113,6 +117,7 @@ describe('the page of the measuring runs', () => {
     expect(screen.getByTestId('measuring.setting.bounds')).toHaveTextContent(
       'Test VMs at the same time, at most: 1 per device (cores: 2), 6 in all (cores: 16).',
     );
+    expect(screen.getByTestId('measuring.setting.renew')).toHaveTextContent('again 24 hours before it is too old');
     expect(within(screen.getByTestId('measuring.setting')).getByRole('link')).toHaveAttribute(
       'href',
       `/o/${t.org}/t/${TASK}`,
@@ -121,6 +126,64 @@ describe('the page of the measuring runs', () => {
     expect(screen.getAllByTestId('measuring.run.stop')).toHaveLength(1);
     // every run is on the page
     expect(screen.queryByRole('link', { name: 'Show all measuring runs' })).toBeNull();
+  });
+
+  it('says since when a run stands still, when the hub noticed, and why as of that time', async () => {
+    const under = { state: 'measuring', number: null, ended_at: null };
+    const stands = (reason: string) => ({
+      stands: { since: '2026-12-31T01:00:00.000Z', at: '2026-12-31T03:15:00.000Z', reason },
+    });
+    const vms = { waiting: 384, placed: 0, done: 0, unfinished: 0 };
+    await open(
+      runPage([
+        runRow(RUN, { ...under, ...stands('not_placed'), vms }),
+        runRow(OLDER, { ...under, ...stands('odd') }),
+        runRow(OLDEST, { ...under, stands: null }),
+      ]),
+    );
+    const [still, odd, moving] = await screen.findAllByTestId('measuring.run');
+    const said = within(still!).getByTestId('measuring.run.stands');
+    expect(said).toHaveTextContent(
+      /^No progress since .+\. Noticed .+: Devices were online, but the hub had placed no VM on them\.$/,
+    );
+    expect(said).toHaveAttribute('data-code', 'not_placed');
+    // the hub read the reason once: the time it noticed stands beside it, not only since when nothing moved
+    expect(within(said).getByTestId('measuring.run.stands.at').querySelector('time')).toHaveAttribute(
+      'datetime',
+      '2026-12-31T03:15:00.000Z',
+    );
+    expect(still).toHaveTextContent('384 waiting');
+    expect(within(still!).queryByRole('button', { name: 'Show the code' })).toBeNull();
+    // a reason of a later hub: its code on demand
+    expect(odd).toHaveTextContent('The reason has no sentence on this page.');
+    fireEvent.click(within(odd!).getByRole('button', { name: 'Show the code' }));
+    expect(odd).toHaveTextContent('odd');
+    expect(within(moving!).queryByTestId('measuring.run.stands')).toBeNull();
+  });
+
+  it('reads the runs again at once when the hub says that a standstill began or ended', async () => {
+    const under = { state: 'measuring', number: null, ended_at: null };
+    const stands = { since: '2026-12-31T01:00:00.000Z', at: '2026-12-31T03:15:00.000Z', reason: 'vm_silent' };
+    const { t, answer, reads } = await open(runPage([runRow(RUN, { ...under, stands })]));
+    expect(await screen.findByTestId('measuring.run.stands')).toHaveTextContent(
+      'A VM had started and reported nothing since.',
+    );
+    const before = reads.length;
+    act(() => frames.pulls(t.store, { org_id: t.org })); // a change of a pull request
+    expect(reads).toHaveLength(before);
+    answer.now = runPage([runRow(RUN, { ...under, stands: null })]);
+    act(() => frames.pulls(t.store, { org_id: t.org, measuring: true }));
+    await waitFor(() => expect(screen.queryByTestId('measuring.run.stands')).toBeNull());
+    expect(reads).toHaveLength(before + 1);
+  });
+
+  it.each([
+    ['en', 'The hub refused a list of the repository'],
+    ['de', 'Der Hub hat eine Liste des Repositorys abgelehnt'],
+  ] as const)('names a refused list (%s)', async (locale, text) => {
+    const refused = runRow(RUN, { state: 'failed', reason: 'lists_refused', number: null });
+    await open(runPage([refused]), {}, locale);
+    expect(await screen.findByTestId('measuring.run')).toHaveTextContent(text);
   });
 
   it('shows the five newest runs and leads to every one', async () => {
@@ -234,12 +297,230 @@ describe('the page of the measuring runs', () => {
     const { t, answer } = await open(runPage([]));
     putEvents(t.store, t.org, [entry(t, t.org, 1, { kind: 'member.profile', ref: t.me.id }, { display_name: 'Ada' })]);
     const by = { night: null, state: 'stopped', number: null, started_by: t.me.id, stopped_by: t.me.id };
-    answer.now = runPage([runRow(RUN, by), runRow(OLDER, { night: null })]);
+    answer.now = runPage([
+      runRow(RUN, by),
+      runRow(OLDER, { night: null, started_by: '0190f000-0000-7000-8000-00000000cc01' }),
+      runRow(OLDEST, { night: null }),
+    ]);
     again();
-    const [named, unnamed] = await screen.findAllByTestId('measuring.run');
+    const [named, unnamed, renewal] = await screen.findAllByTestId('measuring.run');
     expect(named).toHaveTextContent('Started by Ada');
     expect(named).toHaveTextContent('Stopped by Ada');
     expect(unnamed).toHaveTextContent('Started by hand');
+    // neither a night nor a person: the hub renews rows
+    expect(renewal).toHaveTextContent('Renews values soon too old');
+    expect(renewal).not.toHaveTextContent('Started by hand');
+  });
+
+  it('says that the night took over from a run', async () => {
+    await open(runPage([runRow(RUN, { night: null, state: 'failed', reason: 'night_began', number: null })]));
+    const run = await screen.findByTestId('measuring.run');
+    expect(run).toHaveTextContent('The nightly run took over: it measures these values as well.');
+    expect(within(run).queryByTestId('measuring.code')).toBeNull();
+  });
+
+  it.each([
+    ['before', 5.5, 'in 5 h'],
+    ['after', -2.5, '2 h ago'],
+  ] as const)('names the pull request to merge and its deadline, %s it', async (_, hours, said) => {
+    const due = new Date(Date.now() + hours * 3_600_000).toISOString();
+    const over = { due_at: due, tries: 0, reason: 'to_merge', number: 142 };
+    const rows = [givenUpRow('hub/1', over), givenUpRow('hub/2', { ...over, repo: null, alias: 'api' })];
+    await open(runPage([], { given_up: { total: 2, rows } }));
+    const [named, unnamed] = await screen.findAllByTestId('measuring.given');
+    expect(named).toHaveTextContent(`Merge deadline: ${said}`);
+    expect(named).toHaveTextContent('The new value waits in its pull request. A person has to merge it.');
+    expect(named).not.toHaveTextContent('Tries');
+    const link = within(named!).getByRole('link', { name: 'Pull request #142' });
+    expect(link).toHaveAttribute('href', 'https://github.com/dfxswiss/front-api/pull/142');
+    // the exact time without hovering: one click or tap
+    expect(within(named!).getByTestId('calm.time.exact')).toBeEmptyDOMElement();
+    fireEvent.click(within(named!).getByTestId('calm.time.toggle'));
+    expect(within(named!).getByTestId('calm.time.exact')).toHaveTextContent(/\d{2}:\d{2}/);
+    // the hub knows the repository by its alias alone: no address, the number all the same
+    expect(unnamed).toHaveTextContent('Pull request #142');
+    expect(within(unnamed!).queryByRole('link')).toBeNull();
+  });
+
+  it.each([
+    [
+      'en',
+      'No run can start: the hub could not read the lists of the repository.',
+      'No run can start: the hub refused a list of the repository, because it does not know its form or the list is too long.',
+    ],
+    [
+      'de',
+      'Kein Lauf kann starten: Der Hub konnte die Listen des Repositorys nicht lesen.',
+      'Kein Lauf kann starten: Der Hub hat eine Liste des Repositorys abgelehnt, weil er ihre Form nicht kennt oder sie zu lang ist.',
+    ],
+  ] as const)('says in %s, on both pages, that no run starts without the lists', async (locale, unread, refused) => {
+    const rows = [
+      givenUpRow('hub/1', { tries: 0, reason: 'lists_not_read' }),
+      givenUpRow('hub/2', { tries: 0, reason: 'lists_refused' }),
+    ];
+    for (const page of ['', '/given/all']) {
+      await open(runPage([], { given_up: { total: 2, rows } }), {}, locale, page);
+      const [first, second] = await screen.findAllByTestId('measuring.given');
+      expect(first).toHaveTextContent(unread);
+      expect(second).toHaveTextContent(refused);
+      cleanup();
+    }
+  });
+
+  it.each([
+    [
+      'en',
+      'The run waits: for more than an hour no device could take its test VM. The hub goes on trying.',
+      'Tries: 1',
+    ],
+    [
+      'de',
+      'Der Lauf wartet: Seit mehr als einer Stunde konnte kein Gerät seine Test-VM aufnehmen. Der Hub versucht es weiter.',
+      'Versuche: 1',
+    ],
+  ] as const)('says in %s, on both pages, that no device takes the VM of a row', async (locale, said, tries) => {
+    const rows = [givenUpRow('hub/1', { tries: 1, reason: 'not_placed' })];
+    for (const page of ['', '/given/all']) {
+      await open(runPage([], { given_up: { total: 1, rows } }), {}, locale, page);
+      const row = await screen.findByTestId('measuring.given');
+      expect(row).toHaveTextContent(said);
+      expect(row).toHaveTextContent(tries);
+      cleanup();
+    }
+  });
+
+  it('shows the first rows that need a person, with the reason, and leads to every one', async () => {
+    const rows = [
+      givenUpRow('repository/contracts'),
+      givenUpRow('GET /v1/me', { list: 'response-times', reason: 'odd', tries: 1 }),
+      ...[1, 2, 3, 4].map((n) => givenUpRow(`hub/${n}`, { reason: 'not_merged' })),
+    ];
+    await open(runPage([], { given_up: { total: 14, rows } }));
+    const [first, second, ...others] = await screen.findAllByTestId('measuring.given');
+    expect(first).toHaveTextContent('repository/contracts');
+    expect(first).toHaveTextContent('Test run');
+    expect(first).toHaveTextContent('Tries: 3');
+    expect(first).toHaveTextContent('No device had room for the test VM in time.');
+    expect(first).toHaveTextContent('Too old:');
+    expect(within(first!).queryByRole('link')).toBeNull();
+    expect(second).toHaveTextContent('Response time');
+    expect(second).toHaveTextContent('a reason this page has no sentence for');
+    expect(second).not.toHaveTextContent('odd');
+    fireEvent.click(within(second!).getByRole('button', { name: 'Show the code' }));
+    expect(second).toHaveTextContent('odd');
+    expect(others).toHaveLength(1);
+    // the number is the hub's
+    fireEvent.click(screen.getByRole('link', { name: 'Show all 14' }));
+    await waitFor(() => expect(screen.getAllByTestId('measuring.given')).toHaveLength(6));
+    expect(screen.getByTestId('measuring.given.all.title')).toHaveTextContent('All values that wait for a person');
+    fireEvent.click(screen.getByTestId('measuring.given.all.back'));
+    expect(await screen.findByTestId('measuring.repositories')).toBeInTheDocument();
+  });
+
+  it.each([
+    [0, []],
+    [1, [givenUpRow('repository/contracts')]],
+  ] as const)('names no further rows while the card shows every one of %i', async (total, rows) => {
+    await open(runPage([], { given_up: { total, rows } }));
+    expect(await screen.findByTestId('measuring.repositories')).toBeInTheDocument();
+    expect(screen.queryAllByTestId('measuring.given')).toHaveLength(total);
+    expect(screen.queryAllByTestId('measuring.given.card')).toHaveLength(total);
+    expect(screen.queryByTestId('measuring.given.first.show-all')).toBeNull();
+  });
+
+  it('lists every row that needs a person, page by page, with search and filters and without a number', async () => {
+    const first = [givenUpRow('hub/1'), givenUpRow('GET /v1/me', { list: 'response-times', reason: 'too_late' })];
+    // the hub stored the list anew in between: a row of the first page stands on the second one as well
+    const second = [givenUpRow('hub/1'), givenUpRow('hub/2', { repo: null, alias: 'api' })];
+    const { reads } = await open(
+      runPage([], { given_up: { total: 3, rows: first }, next_given_from: 10 }),
+      {},
+      'en',
+      '/given/all',
+      () => runPage([], { given_up: { total: 3, rows: second } }),
+    );
+    expect(await screen.findAllByTestId('measuring.given')).toHaveLength(2);
+    readOn('measuring.given.all.rows');
+    await waitFor(() => expect(screen.getAllByTestId('measuring.given')).toHaveLength(3));
+    expect(reads).toEqual([null, '10']);
+    const first3 = () => screen.getAllByTestId('measuring.given').map((row) => row.textContent?.slice(0, 5));
+    expect(first3()).toEqual(['hub/1', 'GET /', 'hub/2']);
+    fireEvent.change(screen.getByTestId('measuring.given.all.sort'), { target: { value: 'repo' } });
+    await waitFor(() => expect(first3()).toEqual(['hub/2', 'hub/1', 'GET /']));
+    const only = async (text: string) => {
+      await waitFor(() => expect(screen.getAllByTestId('measuring.given')).toHaveLength(1));
+      expect(screen.getByTestId('measuring.given')).toHaveTextContent(text);
+      fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+      await waitFor(() => expect(screen.getAllByTestId('measuring.given')).toHaveLength(3));
+    };
+    fireEvent.change(screen.getByRole('combobox', { name: 'Kind' }), { target: { value: 'response-times' } });
+    await only('GET /v1/me');
+    fireEvent.change(screen.getByRole('combobox', { name: 'Repository' }), { target: { value: 'api' } });
+    await only('hub/2');
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'did not end in time' } });
+    await only('GET /v1/me');
+    expect(screen.queryByTestId('measuring.given.all.count')).toBeNull();
+  });
+
+  const told = (t: TaskWorld) => act(() => frames.pulls(t.store, { org_id: t.org, measuring: true }));
+  const reconnected = (t: TaskWorld) =>
+    act(() => t.store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })));
+
+  it.each([
+    ['the live frame', told],
+    ['a reconnect', reconnected],
+  ] as const)('shows the rows that need a person anew on %s, on the card', async (_, news) => {
+    const given = (rows: readonly ReturnType<typeof givenUpRow>[]) => ({ given_up: { total: rows.length, rows } });
+    const { t, answer, reads } = await open(runPage([], given([givenUpRow('hub/1')])));
+    expect(await screen.findByTestId('measuring.given')).toHaveTextContent('hub/1');
+    const before = reads.length;
+    answer.now = runPage([], given([givenUpRow('hub/2')]));
+    news(t);
+    await waitFor(() => expect(screen.getByTestId('measuring.given')).toHaveTextContent('hub/2'));
+    expect(reads).toHaveLength(before + 1);
+  });
+
+  it.each([
+    ['the live frame', told],
+    ['a reconnect', reconnected],
+  ] as const)('reads every page shown again on %s, and the rows stay meanwhile', async (_, news) => {
+    const page = (entry: string, next: number | null) =>
+      runPage([], { given_up: { total: 2, rows: [givenUpRow(entry)] }, next_given_from: next });
+    const older = () => page('hub/2', null);
+    const { t, answer, further, reads } = await open(page('hub/1', 10), {}, 'en', '/given/all', older);
+    expect(await screen.findAllByTestId('measuring.given')).toHaveLength(1);
+    readOn('measuring.given.all.rows');
+    await waitFor(() => expect(screen.getAllByTestId('measuring.given')).toHaveLength(2));
+    const names = () => screen.getAllByTestId('measuring.given').map((row) => row.textContent?.slice(0, 5));
+    // a read that fails takes nothing away
+    answer.now = null;
+    news(t);
+    await waitFor(() => expect(reads).toEqual([null, '10', null]));
+    expect(names()).toEqual(['hub/1', 'hub/2']);
+    answer.now = page('hub/3', 10);
+    further.now = () => page('hub/4', null);
+    news(t);
+    expect(names()).toEqual(['hub/1', 'hub/2']);
+    await waitFor(() => expect(names()).toEqual(['hub/3', 'hub/4']));
+    expect(reads).toEqual([null, '10', null, null, '10']);
+    act(() => frames.pulls(t.store, { org_id: t.org })); // a change of a pull request
+    expect(reads).toHaveLength(5);
+  });
+
+  it('reads the list again after the live frame when its first read failed', async () => {
+    const { t, answer } = await open(null, {}, 'en', '/given/all');
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    answer.now = runPage([], { given_up: { total: 1, rows: [givenUpRow('hub/1')] } });
+    told(t);
+    expect(await screen.findByTestId('measuring.given')).toHaveTextContent('hub/1');
+  });
+
+  it('says that the rows that need a person could not be read, and that there is none', async () => {
+    const { answer } = await open(null, {}, 'en', '/given/all');
+    expect(await screen.findByRole('alert')).toHaveTextContent('The values that wait for a person could not be read.');
+    answer.now = runPage([]);
+    fireEvent.click(screen.getByTestId('measuring.given.all.retry'));
+    expect(await screen.findByText('No value waits for a person.')).toBeInTheDocument();
   });
 
   it.each(['', '/runs/all'])('stops a run after the question (page "%s")', async (page) => {
@@ -279,6 +560,7 @@ describe('the page of the measuring runs', () => {
       ['device_cores', '4', '0', '7'],
       ['total_vms', '8', '0', '33'],
       ['total_cores', '24', '15', '65'],
+      ['renew_hours', '24', '3', '49'],
     ] as const) {
       expect(screen.getByTestId(`measuring.setting.dialog.${bound}`)).toHaveValue(first);
       for (const value of [over, under, '']) {
@@ -395,6 +677,33 @@ describe('the page of the measuring runs', () => {
     await waitFor(() => expect(pulls()).toEqual(['3', '2', '4']));
   });
 
+  it('orders by repository once the last page is read: a late and a failed page keep the order of the hub', async () => {
+    const api = { repo: null, alias: 'api' };
+    const waiting: { answer: (page: unknown) => void; fail: () => void }[] = [];
+    const late = () =>
+      new Promise((resolve, reject) =>
+        waiting.push({ answer: resolve, fail: () => reject(new HubError('unavailable', 503)) }),
+      );
+    const first = [runRow(RUN, { number: 4 }), runRow(OLDER, { repo: null, alias: 'bot', number: 3 })];
+    await open(runPage(first, { next_before: OLDER }), {}, 'en', '/runs/all', late);
+    const pulls = () => screen.getAllByTestId('measuring.run').map((run) => /#(\d)/.exec(run.textContent)?.[1]);
+    fireEvent.change(await screen.findByTestId('measuring.all.sort'), { target: { value: 'repo' } });
+    // the last page is late: the runs stand as the hub gave them, and the page says so
+    await waitFor(() => expect(waiting).toHaveLength(1));
+    expect(screen.getByTestId('measuring.all.reading')).toHaveTextContent('once the whole list is loaded');
+    expect(pulls()).toEqual(['4', '3']);
+    // it fails: still no order over a part of the list, and nothing is asked for again by itself
+    await act(async () => waiting[0]!.fail());
+    const retry = await screen.findByRole('button', { name: 'Try again' });
+    expect(pulls()).toEqual(['4', '3']);
+    expect(waiting).toHaveLength(1);
+    fireEvent.click(retry);
+    await waitFor(() => expect(waiting).toHaveLength(2));
+    await act(async () => waiting[1]!.answer(runPage([runRow(OLDEST, { ...api, number: 2 })])));
+    await waitFor(() => expect(pulls()).toEqual(['2', '3', '4']));
+    expect(screen.queryByTestId('measuring.all.reading')).toBeNull();
+  });
+
   it('reads further pages, reads again and keeps the runs when a read fails', async () => {
     stubEnd();
     const { answer, reads } = await open(runPage([runRow(RUN)], { next_before: RUN }), {}, 'en', '/runs/all');
@@ -490,7 +799,7 @@ describe('the reads of the runs', () => {
     });
     // before the first answer there is no further page to read, and no page that could show a setting
     act(() => result.current.loadMore());
-    const bounds = { device_vms: 1, device_cores: 2, total_vms: 6, total_cores: 16 };
+    const bounds = { device_vms: 1, device_cores: 2, total_vms: 6, total_cores: 16, renew_hours: 12 };
     act(() => result.current.showSetting({ taskId: TASK, freePercent: 50, bounds }));
     expect(result.current.page).toBeNull();
     await waitFor(() => expect(reads).toHaveLength(1));

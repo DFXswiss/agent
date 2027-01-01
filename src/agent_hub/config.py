@@ -114,8 +114,15 @@ the per-device secrets socket that hands the hub its own key of it, both or neit
 DFX_APP_KEY = "AGENT_HUB_DFX_APP_KEY"
 """Never a setting: the start refuses it, because the key comes only from the socket (`agent_hub.dfx_app.socket_key`),
 never from the environment."""
+GIT_MIRROR_ORIGIN = "AGENT_HUB_GIT_MIRROR_ORIGIN"
+"""The origin of the Git mirror of the runner devices' network (ADR-4717, `agent_hub.gitmirror`), `https://<host>[:<port>]`
+without a path; unset, no registration is answered a ticket and no signal is sent."""
+GIT_MIRROR_REPOS = "AGENT_HUB_GIT_MIRROR_REPOS"
+"""Further repositories the Git mirror covers beside the core repositories, comma-separated `owner/name`."""
 SLOW_REQUEST_MS = "AGENT_HUB_SLOW_REQUEST_MS"
 """The bound of a slow request's line `hub.slow` and of a stalled event loop's line `hub.stall`."""
+RELAY_ORIGIN = "AGENT_HUB_RELAY_ORIGIN"
+"""The public origin of the hub's relay process (`agent_hub.relay.server`, its `AGENT_RELAY_ORIGIN`)."""
 
 TEST_PREFIX = "AGENT_HUB_TEST_"
 KNOWN_VARIABLES = frozenset(
@@ -176,7 +183,10 @@ KNOWN_VARIABLES = frozenset(
         DFX_APP_INSTALLATION_ID,
         DFX_APP_KEY,
         DFX_APP_KEY_SOCKET,
+        GIT_MIRROR_ORIGIN,
+        GIT_MIRROR_REPOS,
         SLOW_REQUEST_MS,
+        RELAY_ORIGIN,
     }
 )
 RETIRED_VARIABLES = frozenset({"AGENT_HUB_VMS_PER_WG", "AGENT_HUB_SUBAGENT_MAX_RUNNING", "AGENT_HUB_CAPACITY_MOVE"})
@@ -489,6 +499,17 @@ class LokiLogin:
 
 
 @dataclass(frozen=True)
+class GitMirror:
+    """The Git mirror of the runner devices' network (ADR-4717, `agent_hub.gitmirror`)."""
+
+    origin: str
+    """`AGENT_HUB_GIT_MIRROR_ORIGIN`: `http(s)://host[:port]` in lower case without a path."""
+    repos: frozenset[str]
+    """The covered repositories, `owner/name` in lower case: those `core_repos.json` names, those of
+    `AGENT_HUB_CORE_REPO_ALIASES` and those of `AGENT_HUB_GIT_MIRROR_REPOS`."""
+
+
+@dataclass(frozen=True)
 class HubConfig:
     """The validated configuration of one hub process."""
 
@@ -617,6 +638,13 @@ class HubConfig:
     slow_request_ms: int = DEFAULT_SLOW_REQUEST_MS
     """`AGENT_HUB_SLOW_REQUEST_MS`: the bound of a slow request's line `hub.slow` and of a stalled event loop's line
     `hub.stall` (1 to 600000 ms; default 1000)."""
+    git_mirror: GitMirror | None = None
+    """`AGENT_HUB_GIT_MIRROR_ORIGIN` and `…_REPOS`: the Git mirror the runner devices read commits from (ADR-4717);
+    None = no ticket, no signal, every read goes to GitHub."""
+
+    relay_origin: str | None = None
+    """`AGENT_HUB_RELAY_ORIGIN`: `wss://<host>` of the hub's relay process; None = the streams between two devices pass
+    over the device sockets of this process."""
 
     def signer(self) -> HubSigner:
         """The hub's response and checkpoint signer (reused `agent_core.signing.HubSigner`)."""
@@ -708,6 +736,13 @@ def _setting(environ: Mapping[str, str], name: str, default: int, maximum: int) 
     if _BYTES_RE.fullmatch(value) is None or int(value) > maximum:
         raise ConfigError(f"{name} must be an integer from 0 to {maximum}")
     return int(value)
+
+
+def _relay_origin(environ: Mapping[str, str]) -> str | None:
+    value = _value(environ, RELAY_ORIGIN)
+    if value is not None and re.fullmatch(r"(wss|ws)://[a-z0-9.-]+(:[0-9]{1,5})?", value) is None:
+        raise ConfigError(f"{RELAY_ORIGIN} must be a ws or wss origin without a path")
+    return value
 
 
 def _budget(environ: Mapping[str, str]) -> Decimal | None:
@@ -1142,6 +1177,36 @@ def _core_repo_names(path: Path) -> frozenset[str]:
     return frozenset(str(entry.repo).lower() for entry in entries if entry.repo is not None)
 
 
+_GIT_MIRROR_RE = re.compile(rf"https?://[a-z0-9.-]{{1,{MAX_HOST_NAME}}}(?::[0-9]{{1,5}})?")
+"""The form of the contract (`git_mirror.url`), which a runner takes as well: what it refuses must not start the hub."""
+
+
+def _git_mirror(
+    environ: Mapping[str, str], public: PublicOrigin, core: frozenset[str], aliases: Mapping[str, str]
+) -> GitMirror | None:
+    """The Git mirror (ADR-4717): None without an origin. The further repositories are checked either way, and they may
+    stay set without the origin, so removing the origin alone switches the reads back to GitHub. An origin without TLS
+    is accepted only on a hub that is itself reached without TLS (tests, development), as the runner accepts it. No
+    message names a value (a repository may be private)."""
+    further: set[str] = set()
+    for part in (_value(environ, GIT_MIRROR_REPOS) or "").split(","):
+        repo = part.strip()
+        if repo and _CORE_REPO_RE.fullmatch(repo) is None:
+            raise ConfigError(f"{GIT_MIRROR_REPOS} must be comma-separated owner/name")
+        further.update([repo.lower()] if repo else [])
+    origin = _value(environ, GIT_MIRROR_ORIGIN)
+    if origin is None:
+        return None
+    if _GIT_MIRROR_RE.fullmatch(origin) is None:
+        raise ConfigError(
+            f"{GIT_MIRROR_ORIGIN} must be an http(s) origin without path, query or user, its host at most"
+            f" {MAX_HOST_NAME} characters"
+        )
+    if public.origin.startswith("https://") and not origin.startswith("https://"):
+        raise ConfigError(f"{GIT_MIRROR_ORIGIN} must be https on a hub whose {PUBLIC_URL} is https")
+    return GitMirror(origin, core | frozenset(aliases.values()) | further)
+
+
 def load_config(
     environ: Mapping[str, str], *, features_path: Path = feature_file.PATH, core_repos_path: Path = core_repos.PATH
 ) -> HubConfig:
@@ -1185,6 +1250,8 @@ def load_config(
     trusted = _trusted_proxies(environ)
     features = _features(public, features_path)
     core_repos_org = parse_core_repos_org(_value(environ, CORE_REPOS_ORG))
+    core_names = _core_repo_names(core_repos_path)
+    aliases = parse_core_repo_aliases(_value(environ, CORE_REPO_ALIASES), core_names)
     api_url = _github_api_url(environ)
     # both hold: the containment of ADR-1759 section 0 (only the production hub reads real credentials) and the
     # provisioning record of ADR-1778 (only on the hub, for the organization and at the API it names)
@@ -1262,12 +1329,11 @@ def load_config(
         ),
         modes_test=_switch(environ, MODES_TEST),
         loki=_loki(environ),
+        relay_origin=_relay_origin(environ),
         features=features,
         commit=parse_commit(environ.get(COMMIT)),
         core_repos_org=core_repos_org,
-        core_repo_aliases=parse_core_repo_aliases(
-            _value(environ, CORE_REPO_ALIASES), _core_repo_names(core_repos_path)
-        ),
+        core_repo_aliases=aliases,
         # outside the production hub the settings of real DFX access are never read, also not checked (ADR-1759 s. 0);
         # on it the reader's credential also needs its provisioning record (ADR-1778)
         github_app=admitted.credentials,
@@ -1279,6 +1345,7 @@ def load_config(
         slow_request_ms=_bounded_int(
             environ, SLOW_REQUEST_MS, DEFAULT_SLOW_REQUEST_MS, _SECONDS_RE, MAX_SLOW_REQUEST_MS
         ),
+        git_mirror=_git_mirror(environ, public, core_names, aliases),
     )
 
 

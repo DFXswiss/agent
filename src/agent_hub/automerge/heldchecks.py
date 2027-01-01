@@ -84,7 +84,9 @@ class Head:
     each suite; two of one suite stay GitHub's to tell apart."""
     flows: bool = False
     """The delivery ledger proves what the reader's counts do not show (`agent_hub.automerge.mirrored`), so the workflow
-    runs are answered too. Nothing proves them for the drafts of `head_of`: GitHub is asked for their workflow runs."""
+    runs are answered too. Nothing proves them for the drafts of `head_of`: GitHub is asked for their workflow runs.
+    True does not say that these rows answered: GitHub is asked as well where they lack the time or the file of a run
+    (`_workflow_runs`), so a build notes itself who did (`hubfacts.Used.runs_mirrored`)."""
 
     def answer(self, path: str, query: Query) -> Any:
         """GitHub's answer of `path` and `query` (an item list for a paged one), None for one the rows do not answer
@@ -152,6 +154,8 @@ class Head:
         ]
 
     def _workflow_runs(self) -> list[dict[str, Any]] | None:
+        """The workflow runs of the head; None without a proof of them (`flows`) and while one lacks its time or file,
+        and then GitHub is asked."""
         if not self.flows:
             return None
         found: list[dict[str, Any]] = []

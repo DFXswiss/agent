@@ -254,6 +254,15 @@ describe('the contract', () => {
     expect(glanceOf(fixture('no-pull'))!.usage).toMatchObject({ valueMicroUsd: 1500, inputTokens: 1200 });
     expect(glanceOf({ ...fixture('no-pull'), usage: { value_micro_usd: -1 } })).toBeNull();
   });
+
+  it('tells a task that goes on by itself from one that waits for a person, also after an older hub', () => {
+    const wait = { cause: 'test_vm', since: '2026-11-21T12:05:00.000Z' };
+    expect(glanceOf(fixture('pending'))).toMatchObject({ state: 'waiting', state_word: 'pending', wait });
+    const { state_word: _word, wait: _wait, ...older } = fixture('pending');
+    expect(glanceOf(older)).toMatchObject({ state: 'waiting', state_word: 'waiting', wait: null });
+    expect(glanceOf({ ...older, state_word: 'later' })).toBeNull();
+    expect(glanceOf({ ...older, wait: { cause: 'test_vm' } })).toBeNull();
+  });
 });
 
 describe('without a glance', () => {
@@ -515,6 +524,35 @@ describe('the pull requests (the cards of their full list)', () => {
     expect(within(second!).getByTestId('glance.pull.review2')).toHaveTextContent('Review 2 without a result');
     expect(within(second!).getByTestId('glance.pull.ci')).toHaveTextContent('CI passed');
     expect(within(second!).getByTestId('glance.pull.ready')).toHaveTextContent('Ready to merge');
+  });
+
+  it.each([
+    ['en', 'Not ready to merge – Merge blockers: Open merge blockers: 2'],
+    ['de', 'Nicht bereit zum Mergen – Merge-Blocker: Offene Merge-Blocker: 2'],
+  ] as const)(
+    'names the condition that holds a pull request instead of "ready to merge", in %s',
+    async (locale, line) => {
+      const clean = { state: 'open', ci: 'success', mergeable: 'clean', merge_ready: false };
+      const hold = { kind: 'review1_blockers', found: { code: 'blockers', values: { count: 2 } } };
+      await glancePage({
+        all: true,
+        locale,
+        glance: (w, row) => base(w, row, { pulls: [{ ...DRAFT, ...clean, merge_hold: hold }], pulls_total: 1 }),
+      });
+      await cards();
+      expect(screen.getByTestId('glance.pull.hold')).toHaveTextContent(line);
+      expect(screen.queryByTestId('glance.pull.ready')).toBeNull();
+    },
+  );
+
+  it('refuses a glance whose condition is out of form', () => {
+    const answer = (hold: unknown) => {
+      const glance = fixture('pulls');
+      const [first, ...rest] = glance.pulls as Json[];
+      return { ...glance, pulls: [{ ...first, merge_hold: hold }, ...rest] };
+    };
+    expect(glanceOf(answer(null))).not.toBeNull();
+    expect(glanceOf(answer({ kind: 'all_checks' }))).toBeNull();
   });
 
   it('shows several pull requests with their stages, the open release, an unknown reason and the revert', async () => {

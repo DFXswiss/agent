@@ -58,7 +58,7 @@ from agent_runner.operations.journal import CHANNEL
 from agent_runner.orchestrator import gate
 from agent_runner.orgs.db import session as store_session
 from agent_runner.pings.send import stable_ping_id
-from agent_runner.prompts import speaker
+from agent_runner.prompts import queue, speaker
 from agent_runner.prompts.deliver import deliverer_for
 from agent_runner.prompts.wake import instruction_waits, running_vm, wake_vm
 from agent_runner.sessions import records
@@ -224,10 +224,13 @@ async def wake(context: Any, session_id: str, ref: str, actor: str | None = None
 async def _may_go_on(deliverer: Any, session_id: str, still: Callable[[], Awaitable[bool]] | None) -> bool:
     """Before the session's lock (`deliver`): with `still` the prompt goes on only while no instruction of a person
     waits (it is not handed first, the prompt waits instead), else after a waiting instruction was handed first
-    (`_instruction_first`)."""
+    (`_instruction_first`). It also waits while the platform still continues a turn the model provider refused
+    (`queue.continuation_due`)."""
+    async with deliverer.env.transaction() as conn:
+        refused = await queue.continuation_due(conn, session_id)
     if still is not None:
-        return not await instruction_waits(deliverer, session_id)
-    return await _instruction_first(deliverer, session_id)
+        return not refused and not await instruction_waits(deliverer, session_id)
+    return await _instruction_first(deliverer, session_id) and not refused
 
 
 async def deliver(
@@ -246,10 +249,13 @@ async def deliver(
     again: bool = False,
     retry: bool = False,
     registered: Callable[[AsyncConnection[Any], str], Awaitable[None]] | None = None,
+    sending: Callable[[AsyncConnection[Any]], Awaitable[None]] | None = None,
 ) -> bool:
     """The wake of a working mode with its own prompt ID, text and sender line (`wake`; the monitor's wake with the
     hits as its prompt, `agent_runner.monitor.wakes`, ADR-940 section 4); `cause` the cause of the stored platform
-    prompt (`monitor` for a monitor's notice to the hosted orchestrator, `agent_runner.notices`).
+    prompt (`monitor` for a monitor's notice to the hosted orchestrator, `agent_runner.notices`). `sending` runs in a
+    transaction of its own right before the registration goes to the guest, and never when none goes: the caller keeps
+    what the prompt holds, so a restart after the hand-over still knows it (`notices.delivery.taken`, #4699).
 
     With `still` (the hub's continuation of an early stop, `notices.delivery.IDLE_ONLY`) the prompt belongs to one turn
     end: it never goes after an instruction of a person - a waiting one is not handed first, the prompt waits instead -
@@ -290,6 +296,9 @@ async def deliver(
         goes, turn = await _with_turn(env, row, turn, bind, again=again, retry=retry)
         if not goes:
             return False
+        if sending is not None:
+            async with env.transaction() as conn:
+                await sending(conn)
         try:
             async with await env.client(row) as guest:
                 await speaker.register(

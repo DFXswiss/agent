@@ -19,7 +19,7 @@ from agent_hub.workflowruns.sender import Order, Outcome, Sender, made_of
 from agent_hub.workflowruns.target import Repository, Target
 from tests.platform.hub.merging.support import HEAD, hosted_client
 
-from .support import AGENT, APP, LEAD, SECOND, SUITE, Estate, Provider, sender
+from .support import AGENT, APP, LEAD, MAKER, REMOVED_MAKER, SECOND, SUITE, Estate, Provider, sender
 
 ACTIONS = f"/repos/{AGENT}/actions"
 
@@ -94,7 +94,7 @@ def test_a_request_waits_while_github_has_not_answered_for_its_repository(estate
     `not_installed`. A request of another repository goes on meanwhile."""
     estate.start(estate.scene.admin)
     estate.pull(7)
-    assert estate.start(estate.scene.writer, "visual-update.yml", "feature", repo=APP)[0] == 200
+    assert estate.start(estate.scene.writer, MAKER, "feature", repo=APP)[0] == 200
     provider = Provider()
     assert estate.sweep(sender(estate, provider, undecided=AGENT)) == {"waiting": 1, "sent": 1}
     assert estate.stored() == [("queued", None), ("sent", None)]
@@ -120,7 +120,7 @@ def queue(estate: Estate, count: int, *, ago: timedelta = timedelta(minutes=5), 
 def test_waiting_requests_never_hold_one_of_another_repository(estate: Estate) -> None:
     """Red before: a pass read the `LIMIT` oldest requests alone, so as many waiting ones held every newer request."""
     estate.pull(7)
-    assert estate.start(estate.scene.writer, "visual-update.yml", "feature", repo=APP)[0] == 200
+    assert estate.start(estate.scene.writer, MAKER, "feature", repo=APP)[0] == 200
     queue(estate, 3 * jobs.LIMIT)
     provider = Provider()
     # one page of the waiting repository, never all of its requests
@@ -205,7 +205,7 @@ def test_a_target_that_changed_since_the_request_is_not_sent(estate: Estate) -> 
     assert estate.sweep(sender(estate, provider)) == {"refused": 2, "sent": 1}
     assert estate.stored() == [("refused", "run_active"), ("refused", "run_changed"), ("sent", None)]
     estate.pull(7)
-    assert estate.start(estate.scene.writer, "visual-update.yml", "feature", repo=APP)[0] == 200
+    assert estate.start(estate.scene.writer, MAKER, "feature", repo=APP)[0] == 200
     desk.execute("UPDATE hub.core_repo SET unlisted_at = now() WHERE full_name = %s", APP)
     assert estate.sweep(sender(estate, provider)) == {"refused": 1}
     assert estate.stored()[-1] == ("refused", "rights_lost")
@@ -218,7 +218,7 @@ def test_a_start_whose_review_1_is_gone_is_not_sent(estate: Estate) -> None:
     estate.pull(7)
     for head, result in (("e" * 40, "no_defect"), (HEAD, "defects")):
         estate.facts(7, HEAD, "no_defect")
-        assert estate.start(estate.scene.writer, "visual-update.yml", "feature", repo=APP)[0] == 200
+        assert estate.start(estate.scene.writer, MAKER, "feature", repo=APP)[0] == 200
         estate.facts(7, head, result)
         assert estate.sweep(sender(estate, provider)) == {"refused": 1}
         assert estate.stored()[-1] == ("refused", "review1_missing")
@@ -229,7 +229,7 @@ def test_a_request_never_acts_on_another_pull_request_of_its_branch(estate: Esta
     """Pull request 7 was closed and 8, reviewed as well, opened from the same branch: the request named 7."""
     provider = Provider()
     estate.pull(7)
-    assert estate.start(estate.scene.writer, "visual-update.yml", "feature", repo=APP)[0] == 200
+    assert estate.start(estate.scene.writer, MAKER, "feature", repo=APP)[0] == 200
     estate.desk.execute("UPDATE hub.core_pull SET state = 'closed' WHERE number = 7")
     estate.pull(8)
     assert estate.sweep(sender(estate, provider)) == {"refused": 1}
@@ -261,7 +261,7 @@ def late(estate: Estate, change: Callable[[], object]) -> Provider:
 def test_a_start_whose_pull_request_moved_in_the_mirror_is_not_sent(estate: Estate, change: str, reason: str) -> None:
     provider = Provider()
     estate.pull(7)
-    assert estate.start(estate.scene.writer, "visual-update.yml", "feature", repo=APP)[0] == 200
+    assert estate.start(estate.scene.writer, MAKER, "feature", repo=APP)[0] == 200
     estate.desk.execute(change)
     assert estate.sweep(sender(estate, provider)) == {"refused": 1}
     assert estate.stored() == [("refused", reason)]
@@ -286,7 +286,7 @@ def test_the_target_is_read_once_more_after_the_claim(estate: Estate, change: st
     """The scoped client is made last before the call: what the hub learns until then still holds the write."""
     provider = late(estate, lambda: estate.desk.execute(change))
     estate.pull(7)
-    assert estate.start(estate.scene.writer, "visual-update.yml", "feature", repo=APP)[0] == 200
+    assert estate.start(estate.scene.writer, MAKER, "feature", repo=APP)[0] == 200
     assert estate.sweep(sender(estate, provider)) == {"refused": 1}
     assert estate.stored() == [("refused", reason)]
     assert (len(provider.clients), provider.calls) == (1, [])
@@ -300,7 +300,7 @@ def test_a_new_reviewed_head_after_the_claim_is_not_started_as_the_claimed_one(e
 
     provider = late(estate, moved)
     estate.pull(7)
-    assert estate.start(estate.scene.writer, "visual-update.yml", "feature", repo=APP)[0] == 200
+    assert estate.start(estate.scene.writer, MAKER, "feature", repo=APP)[0] == 200
     assert estate.sweep(sender(estate, provider)) == {"refused": 1}
     assert estate.stored() == [("refused", "not_the_head")]
     assert provider.calls == []
@@ -313,7 +313,7 @@ def test_another_pull_request_of_the_branch_after_the_claim_is_not_acted_on(esta
 
     provider = late(estate, replaced)
     estate.pull(7)
-    assert estate.start(estate.scene.writer, "visual-update.yml", "feature", repo=APP)[0] == 200
+    assert estate.start(estate.scene.writer, MAKER, "feature", repo=APP)[0] == 200
     assert estate.sweep(sender(estate, provider)) == {"refused": 1}
     assert estate.stored() == [("refused", "no_open_pull")]
     assert provider.calls == []
@@ -366,7 +366,7 @@ def test_a_newer_attempt_seen_after_the_claim_holds_the_rerun(estate: Estate, st
 def test_a_push_that_arrives_before_the_call_holds_it(estate: Estate, claimed: bool, projected: bool) -> None:
     """Red before: until the pull request itself was delivered or read, the push did not count at the claim or after
     it. Once the reader confirmed the reviewed head after the grace, it starts."""
-    writer, workflow = estate.scene.writer, "visual-update.yml"
+    writer, workflow = estate.scene.writer, MAKER
 
     class Late(Provider):
         def role(self, role: str) -> Any:
@@ -446,6 +446,31 @@ def test_a_waiting_request_for_a_removed_workflow_is_never_sent_and_stays_readab
     assert estate.stored() == [("refused", "not_permitted")]
     status, shown = estate.show(admin, made)
     assert (status, shown["workflow"], shown["state"]) == (200, SUITE, "refused"), shown
+
+
+def test_the_requests_for_the_removed_baseline_workflow_stay_readable(
+    estate: Estate, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two starts from before `REMOVED_MAKER` left the list, one sent and one waiting: the hub still shows both, the
+    first with its run, and refuses the second without a call to GitHub."""
+    admin, now = estate.scene.admin, catalog.WORKFLOWS
+    before = catalog.Workflow(REMOVED_MAKER, catalog.ARTEFACT, (catalog.PULL,), (catalog.PULL,))
+    monkeypatch.setattr(catalog, "WORKFLOWS", {**now, APP: (before, *now[APP])})
+    estate.pull(7)
+    estate.pull(8, branch="other")
+    sent = estate.start(admin, REMOVED_MAKER, "feature", repo=APP)[1]["id"]
+    assert estate.sweep(sender(estate, Provider(200, data={"workflow_run_id": 91}))) == {"sent": 1}
+    estate.run(ident=91, name=APP, file=REMOVED_MAKER, branch="feature", head=HEAD, conclusion="success")
+    waiting = estate.start(admin, REMOVED_MAKER, "other", repo=APP)[1]["id"]
+    monkeypatch.setattr(catalog, "WORKFLOWS", now)
+    provider = Provider()
+    assert estate.sweep(sender(estate, provider)) == {"refused": 1}
+    assert provider.calls == []
+    assert estate.stored() == [("sent", None), ("refused", "not_permitted")]
+    ended = {"id": 91, "attempt": 1, "status": "completed", "conclusion": "success"}
+    for made, state, run in ((sent, "sent", ended), (waiting, "refused", None)):
+        status, shown = estate.show(admin, made)
+        assert (status, shown["workflow"], shown["state"], shown["run"]) == (200, REMOVED_MAKER, state, run), shown
 
 
 def test_the_hard_deny_holds_right_before_the_call() -> None:

@@ -1,12 +1,12 @@
-"""U-HUB-stepconfirm (timing, ADR-1750 gap G1, ADR-1191): the person's step confirmation answers each call within 100 ms
-in the hub's process, on a real PostgreSQL, and so does each statement of its gate.
+"""U-HUB-stepconfirm (timing, ADR-1750 gap G1, ADR-1191): the person's step confirmation answers each call within the
+maximum in the hub's process, on a real PostgreSQL, and so does each statement of its gate.
 
 Volume: 200,000 rows of `hub.step_confirmation` of other users and agents (used, declined and expired ones), and 2,000
 rows of the measured user and agent on other targets, decided and undecided, most of them expired - the rows a long
 use leaves, since the hub never deletes one (E-66).
 
 Calls, each measured by the auto-fix timing test's timer around the hub app's whole ASGI stack (`Timer`, `Bench`,
-ADR-1191 section 2), every one of `CALLS` calls below 100 ms (section 1); what a call needs is prepared before it,
+ADR-1191 section 2), every one of `CALLS` calls below the maximum (section 1); what a call needs is prepared before it,
 outside the timer, through the owner's connection (`Bench.resets`):
 - the gate refusing a new request of a local agent (`requested`: a new row, its audit and the settled refusal);
 - the gate naming the same open request again;
@@ -18,7 +18,7 @@ outside the timer, through the owner's connection (`Bench.resets`):
 
 Statements: the gate's consumption, its lookup of the open or declined request, its insert and the person's open list,
 also searched and oldest first (`agent_hub.events.views`), each timed on a new connection, its `FIRST` first executions
-and `WARM` more, every one below 100 ms."""
+and `WARM` more, every one below the maximum."""
 
 from __future__ import annotations
 
@@ -143,7 +143,7 @@ def time_statements(hub: Any, user: UUID, agent: UUID) -> dict[str, tuple[float,
 
 
 @pytest.mark.timing
-def test_the_step_confirmation_stays_below_100_ms(
+def test_the_step_confirmation_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client

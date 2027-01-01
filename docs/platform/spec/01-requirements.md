@@ -533,7 +533,7 @@ A requirement is done only when all listed tests pass in the hermetic suite (and
   - Ref: [§6 b5](../KONZEPT.md#k-6-b5)
   - Requirement: Absolutely delay-free network synchronisation cannot be guaranteed.
   - Decision / interpretation: Expressed as a latency target: SSE p95 < 300 ms on LAN (the terminal target went with the terminal view, KONZEPT E-46).
-    The target is a percentile above 100 ms and is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).
+    The target is a percentile of a chain and no maximum: each call of the hub in it stays within the maximum of its endpoint ([E-87](../KONZEPT.md#e-87), [ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md)).
   - Comp: HUB, WEB
   - Spec: 03 §5
   - Tests: PERF-03, E2E-14
@@ -1525,7 +1525,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-49
   - Ref: [E-49](../KONZEPT.md#e-49)
   - Rule (short): An AI agent acting for a user has the same standing as that user: whatever the user may do on the platform, the agent may do in the same way and with the same effect (same rights, same checks, same attribution in audit, consumption and GitHub), also under an own identity of the agent;
-    an inequality is allowed only where a written exception names the case and the reason (WebAuthn ceremonies, the person's passkey approval of a new main orchestrator, solving a check for humans), any other is a defect.
+    there is no exception, and every inequality is a defect ([ADR-4749](../adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md), E-107).
   - Status: teils
   - Where: [ADR-056](../adr/056-delegated-agent-access.md), `agent_hub/agents/scope.py`, [agent-parity.md](../agent-parity.md); open: consumption per person for an agent with its own identity ([KONZEPT part D](../KONZEPT.md#d-offen))
 - ID: E-50
@@ -1693,8 +1693,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-73
   - Ref: [E-73](../KONZEPT.md#e-73)
   - Rule (short): The hub, not the device, chooses for every session which subscription - and in general which model access - it runs on, and decides everything that follows: the move when a subscription is used up, blocked, withdrawn or no longer released, the waits and pauses, the consequences of the quota readings and the reasons people see.
-    Among the subscriptions a session may use - its owner's own, the organization's and the operator's - the one with the highest product of the share left of its 5-hour window and of its week wins (ADR-818 amendment 2026-12-16).
-    A window a readable reading does not report counts as whole (ADR-818 amendment 2026-12-21).
+    Among the subscriptions a session may use - its owner's own, the organization's and the operator's - the rule of E-73 decides; it is defined only there.
     A runner device only carries the decision out and contains no choice, ranking, estimate or fallback order; every decision is logged centrally and visible on the session.
     The first built part of E-76 (a device decides nothing).
   - Status: gebaut
@@ -1773,7 +1772,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     with the agent programs of E-81 (ADR-1012 §7) an orchestrator session runs the first and the second program, a workgroup default combination with a model precedes the role model, and a role model applies only where the task's combination allows it
 - ID: E-83
   - Ref: [E-83](../KONZEPT.md#e-83)
-  - Rule (short): The hub itself monitors every core repository of `docs/a38.md` continuously and without a manual step, with a read-only GitHub App of its own: every change of a pull request is in its database at once, always current, and it answers how many are open and which have a merge conflict within 100 ms; no other device reads GitHub for it.
+  - Rule (short): The hub itself monitors every core repository of `docs/a38.md` continuously and without a manual step, with a read-only GitHub App of its own: every change of a pull request is in its database at once, always current, and it answers how many are open and which have a merge conflict within the maximum of the endpoint; no other device reads GitHub for it.
   - Status: offen
   - Where: [ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (design and split into pull requests)
 - ID: E-84
@@ -1807,9 +1806,9 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     Open: conditions (i) and (iv) of the licence's section 3A in the platform's terms of service
 - ID: E-87
   - Ref: [E-87](../KONZEPT.md#e-87)
-  - Rule (short): No API call of the hub takes longer than 100 ms at the hub, measured as ADR-1191 section 2 defines it, for every request of every route and every database statement behind it; work that needs longer is rebuilt, the bound is never raised, only the owner exempts a call, and a call over the bound is a bug fixed in its own pull request.
+  - Rule (short): Every endpoint of the hub has its own maximum response time, 500 ms by default, more only with a written reason; every request stays within it, measured at the hub (ADR-1191 section 2), and every database statement within the default or its endpoint's higher maximum; longer work is rebuilt, no call is exempt, and one over its maximum is a bug with a pull request of its own.
   - Status: offen
-  - Where: [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) (rule, measure, allowed rebuilds, requirements of the enforcement); the open calls and contradictions at the snapshot of ADR-1191 section 6 in [KONZEPT part D](../KONZEPT.md#d-offen)
+  - Where: [ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md) (the maximum per endpoint), [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) (measure, allowed rebuilds, requirements of the enforcement); the contradictions in [KONZEPT part D](../KONZEPT.md#d-offen)
 - ID: E-88
   - Ref: [E-88](../KONZEPT.md#e-88)
   - Rule (short): A runner device runs CI jobs, the sessions of tasks and Ubuntu VMs, plus only what these strictly need; every other activity is coordination and runs on the hub only, which decides and carries it out with its own GitHub credentials and rate-limit budget, shows every read failure with GitHub's error and the quota, and has no device fallback.
@@ -1843,14 +1842,14 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): Only the central, independent background synchronizer reads GitHub; the Agent database is the sole authoritative source of GitHub data for the whole platform, served to every client by the Agent API alone, and no step of a check, approval, execution, retry or verification triggers a GitHub read.
     Missing, stale or inconsistent facts are synchronization blockers in the database.
     All open pull requests are reassessed completely and periodically (and promptly on relevant changes) into one persisted decision with head, rule version and every blocker.
-    Only central executors write to GitHub, and the merge executor sends only the approved merge command for the exact checked head and confirms success through synchronized database facts.
+    Only central executors write to GitHub, and the merge executor sends only the approved merge command for the exact checked head and, where the base changed a file of the pull request meanwhile, the merge of the base into that head (ADR-1660 section 4), and confirms success through synchronized database facts.
   - Status: offen
   - Where: no ADR yet; the gaps in [KONZEPT part D](../KONZEPT.md#d-offen)
 - ID: E-94
   - Ref: [E-94](../KONZEPT.md#e-94)
   - Rule (short): The hub subscribes to every webhook event GitHub offers the platform without cost, accepts every delivery of them and stores each one completely, unchanged and in the clear in the Agent database, for every repository.
     Accepting and storing comes first; using the stored deliveries is a later step that never decides whether a delivery is accepted or stored.
-    Only a delivery signed for an active hook is accepted, no stored delivery is deleted, and every call stays within 100 ms.
+    Only a delivery signed for an active hook is accepted, no stored delivery is deleted, and every call stays within its maximum.
   - Status: teils
   - Where: [ADR-1937](../adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md) (concept of step 1, packages W1 to W4); the gaps in [KONZEPT part D](../KONZEPT.md#d-offen).
     W1 is built (#1964): every event accepted and stored whole and in the clear in `hub.github_delivery_raw`, the readers fed after the commit by the job `webhooks.relay`.
@@ -1917,6 +1916,22 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): Anything that alters what the user sees must appear in the open app within one second, pushed from the source to the page and never fetched by an interval; a periodic comparison may only detect lost events, and a Reload has to start a fresh comparison with the source immediately.
   - Status: offen
   - Where: `CONTRIBUTING.md` ("Hard rule: every event reaches the user in under one second, event-based"), `REVIEW.md` ("Hard rule: every event reaches the user in under one second"), `README.md`
+- ID: E-106
+  - Ref: [E-106](../KONZEPT.md#e-106)
+  - Rule (short): The state "working" of a task, a session or a subagent needs proof that a turn or an operation is running at that moment; a wait appears as a wait, with its cause and its beginning, never as work, as idle or as finished; what the platform does not know appears as unknown; and all surfaces agree.
+  - Status: teils
+  - Where: built but for a test of a runner of an older version, shown as unknown ([KONZEPT part D](../KONZEPT.md#d-offen)); [ADR-4759](../adr/4759-a-wait-has-a-state-of-its-own.md): `agent_hub.sessions.work`, `agent_hub.sessions.derive`, `agent_hub.attention.derive`; `CONTRIBUTING.md` and `REVIEW.md` ("Hard rule: a wait is never presented as work")
+- ID: E-107
+  - Ref: [E-107](../KONZEPT.md#e-107)
+  - Rule (short): An agent with full access is never refused, limited, delayed or silently ignored where its person is not; the same action has the same effect with its follow-up effects, no step goes back to the person, and no command reports success when a part was refused.
+    There are no exceptions, the agent's own signature takes the place of a gesture, and parity is measured by the effect.
+  - Status: offen
+  - Where: [ADR-4749](../adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) (rule, guards, the steps still to be opened); [agent-parity-inventory](../agent-parity-inventory/README.md); the rule texts of `CONTRIBUTING.md` and `REVIEW.md` come with pull request #4876
+- ID: E-108
+  - Ref: [E-108](../KONZEPT.md#e-108)
+  - Rule (short): The rules documents of a repository (every file in the top-level `rules/`, `CONTRIBUTING.md`, `REVIEW.md`, `AGENTS.md`) change only in a pull request that changes no file that is no rules document, and each such pull request needs an admin's release of exactly its head; there is no general release.
+  - Status: built
+  - Where: `docs/a38.md` ("Rules documents"); the hub's reasons `rules_mixed` and `rules_release` (pull request #4767)
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

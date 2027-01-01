@@ -93,6 +93,9 @@ describe('filter state', () => {
     expect(auditTarget(ORG, { ...NO_FILTERS, from: T0, to: T0 + 999 }, null)).toBe(
       `/v1/orgs/${ORG}/audit?from=${encodeURIComponent(iso(T0))}&to=${encodeURIComponent(iso(T0 + 999))}&limit=${AUDIT_PAGE}`,
     );
+    expect(auditTarget(ORG, { ...NO_FILTERS, wg: WG }, 'cursor', undefined, 'oldest')).toBe(
+      `/v1/orgs/${ORG}/audit?wg=${WG}&limit=${AUDIT_PAGE}&before=cursor&sort=oldest`,
+    );
   });
 });
 

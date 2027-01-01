@@ -10,6 +10,7 @@
 //   record are passed on as the hub answered them, the usage totals in the store's form of `taskUsageOf`), else null.
 // - `loadTaskGlance`: `GET /v1/tasks/{task}/glance`; null for `404 not_found` (an unknown task, one the user may not
 //   read, or a hub whose feature `task_glance` is off).
+import { holdOf, type MergeHold } from '../merges/tree';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
@@ -17,8 +18,11 @@ import type { AttentionRow } from '../store/slices/attention';
 import type { TaskRow } from '../store/slices/tasks';
 import { type TaskUsage, taskUsageOf } from '../store/slices/usage';
 
-export const GLANCE_STATES = ['working', 'waiting', 'done', 'failed'] as const;
+export const GLANCE_STATES = ['working', 'waiting', 'done', 'failed', 'unknown'] as const;
 export type GlanceState = (typeof GLANCE_STATES)[number];
+/** The words of `state_word` (ADR-4759): `pending` goes on by itself, of `unknown` the hub cannot tell. */
+export const GLANCE_WORDS = [...GLANCE_STATES, 'pending'] as const;
+export type GlanceWord = (typeof GLANCE_WORDS)[number];
 export const PULL_STATES = ['draft', 'open', 'merged', 'closed'] as const;
 export type PullState = (typeof PULL_STATES)[number];
 export const CI_STATES = ['success', 'failure', 'pending', 'none'] as const;
@@ -66,6 +70,12 @@ export interface GlanceStep {
   readonly type: string;
   readonly state: string;
   readonly at: string;
+}
+
+/** Why a `pending` or `unknown` task does not work, and since when. */
+export interface GlanceWait {
+  readonly cause: string;
+  readonly since: string;
 }
 
 export interface GlanceWaiting {
@@ -129,6 +139,9 @@ export interface GlancePull {
   readonly ci: CiState;
   readonly mergeable: MergeableState;
   readonly merge_ready: boolean;
+  /** What the hub's merge waits for although the reviews, the checks and the merge state are clean; a hub from before
+   *  the field sends none. */
+  readonly merge_hold?: MergeHold | null;
   readonly read_at: string;
   readonly reverted_by: GlanceRevert | null;
   readonly stages: readonly GlanceStage[];
@@ -139,6 +152,9 @@ export interface Glance {
   readonly attention: AttentionRow | null;
   readonly usage: TaskUsage;
   readonly state: GlanceState;
+  /** `state`, with a wait for no person and an unknown task told apart; that of a hub before it is `state`. */
+  readonly state_word: GlanceWord;
+  readonly wait: GlanceWait | null;
   readonly state_since: string;
   readonly last_step: GlanceStep | null;
   readonly waiting: GlanceWaiting | null;
@@ -169,6 +185,13 @@ const shaped =
   (value) =>
     isRecord(value) && Object.entries(fields).every(([name, check]) => check(value[name]));
 
+/** Also absent: a hub before the field does not send it. */
+const orAbsent =
+  (check: Check): Check =>
+  (value) =>
+    value === undefined || check(value);
+
+const isWait = shaped({ cause: isText, since: isTime });
 const isStep = shaped({ operation_id: isText, type: isText, state: isText, at: isTime });
 const isWaiting = shaped({
   reason: isText,
@@ -221,6 +244,7 @@ const isPull = shaped({
   ci: oneOf(CI_STATES),
   mergeable: oneOf(MERGEABLE_STATES),
   merge_ready: isBool,
+  merge_hold: (value) => holdOf(value) !== undefined,
   read_at: isTime,
   reverted_by: orNull(isRevert),
   stages: (value) => Array.isArray(value) && value.every(isStage),
@@ -230,6 +254,8 @@ const isGlance = shaped({
   attention: orNull(isRecord),
   usage: (value) => taskUsageOf(value) !== null,
   state: oneOf(GLANCE_STATES),
+  state_word: orAbsent(oneOf(GLANCE_WORDS)),
+  wait: orAbsent(orNull(isWait)),
   state_since: isTime,
   last_step: orNull(isStep),
   waiting: orNull(isWaiting),
@@ -244,7 +270,8 @@ export function glanceOf(value: unknown): Glance | null {
   if (!isGlance(value)) return null;
   // the wire's `task_usage` (snake_case) as the store keeps it (`TaskUsage`), the one form the client reads
   const glance = value as Record<string, unknown>;
-  return { ...glance, usage: taskUsageOf(glance.usage)! } as unknown as Glance;
+  const older = { state_word: glance.state, wait: null };
+  return { ...older, ...glance, usage: taskUsageOf(glance.usage)! } as unknown as Glance;
 }
 
 const glancePath = (task: string) => `/v1/tasks/${encodeURIComponent(task)}/glance`;

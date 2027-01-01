@@ -2,18 +2,27 @@
 
 - `measure start --org ORG [--repo <owner/name>|<alias>]`: an org admin starts a run of one repository or of every
   measured one; `joined` true names the run that was under way already.
-- `measure list --org ORG [--before RUN] [--nights-before NIGHT] [--nights-sort newest|oldest]`: the newest runs with
-  their state and the counts of their VMs and rows, and the repositories a run can be started for; `next_before` is the
-  `--before` of the next page. `nights` are the nights in which a measured repository got no run, the newest first or in
-  the order of `--nights-sort`, each with its `reason`; `next_nights_before` is the `--nights-before` of their next
-  page, which needs the same `--nights-sort` as the page before. `note` says that no run starts while the
-  organization has measured repositories and no setting.
+- `measure list --org ORG [--before RUN] [--nights-before NIGHT] [--nights-sort newest|oldest] [--given-from PLACE]`:
+  the newest runs with their state and the counts of their VMs and rows, and the repositories a run can be started for;
+  `stands` of a run that makes no progress says since when (`since`), when the hub noticed (`at`) and why as of that
+  time (`reason`), else it is null; `next_before` is the `--before` of the next page. `nights` are the nights in which a
+  measured repository got no run, the newest first or in the order of `--nights-sort`, each with its `reason`;
+  `next_nights_before` is the `--nights-before` of their next page, which needs the same `--nights-sort` as the page
+  before. `given_up` are the rows of develop that are too old soon or already (`due_at`) and that need a person: their
+  `total` and ten a page, the first that is too old first. With the `reason` `to_merge` the new result waits in the open
+  pull request `number`, to be merged by `due_at`. With `lists_refused` or `lists_not_read` no run can start, because
+  the hub refused a list of the repository or could not read its lists. With `not_placed` the run is under way, but no
+  device took its VM for an hour; the hub goes on trying. For the others the hub starts no further run after the
+  `tries`, and `reason` is that of the last one. `next_given_from` is the `--given-from` of their next page.
+  A run with neither `night` nor `started_by` renews rows before they are too old. `note` says that no run starts while
+  the organization has measured repositories and no setting.
 - `measure stop --org ORG RUN`: an org admin stops a run; the results it has stay.
 - `measure setting --org ORG --task TASK [--free PERCENT]`: an org admin names the task the VMs belong to and are billed
   to, without which no run starts, and the share of each device's VM memory they leave free for other work.
   `[--device-vms N] [--device-cores N] [--total-vms N] [--total-cores N]`: the most VMs and cores that run at the same
-  time, on one device and in all. What is not named keeps its value, the free share as well; a first setting begins
-  with 30 percent and the hub's own bounds.
+  time, on one device and in all. `[--renew-hours N]`: how many hours before a row of develop is too old the hub renews
+  it by itself. What is not named keeps its value, the free share as well; a first setting begins with 30 percent, the
+  hub's own bounds and 24 hours.
 """
 
 from __future__ import annotations
@@ -29,14 +38,15 @@ from agent_platform.hub import segment
 from agent_platform.repos import ALIAS_RE, REPO_RE
 from agent_runner.crypto.ids import is_uuid7
 
-BOUNDS = {
-    "device_vms": (1, 4, "VMs on one device"),
-    "device_cores": (1, 6, "cores of the VMs on one device"),
-    "total_vms": (1, 32, "VMs on all devices together"),
-    "total_cores": (16, 64, "cores of the VMs on all devices together"),
+NUMBERS = {
+    "device_vms": (1, 4, "the most VMs on one device at the same time"),
+    "device_cores": (1, 6, "the most cores of the VMs on one device at the same time"),
+    "total_vms": (1, 32, "the most VMs on all devices together at the same time"),
+    "total_cores": (16, 64, "the most cores of the VMs on all devices together at the same time"),
+    "renew_hours": (4, 48, "how many hours before a row of develop is too old the hub renews it"),
 }
-"""The bounds of the measuring VMs that run at the same time: the least and the largest value of each and what it
-counts. A run may need a VM of 16 cores, so fewer in all would leave its rows unmeasured."""
+"""The numbers of the setting beside the free share: the least and the largest value of each and what it says. A run may
+need a VM of 16 cores, so fewer in all would leave its rows unmeasured."""
 FREE_HELP = "percent of each device's VM memory left free, 0 to 90; kept as it is when not named, at first 30"
 NO_SETTING = (
     "No measuring run of these repositories starts, neither at night nor by hand: an organization admin has to name the"
@@ -69,19 +79,30 @@ def start(account: Account, org: str, repo: str | None) -> dict[str, Any]:
 
 
 def runs(
-    account: Account, org: str, before: str | None, nights_before: str | None, nights_sort: str | None
+    account: Account,
+    org: str,
+    before: str | None,
+    nights_before: str | None,
+    nights_sort: str | None,
+    *,
+    given_from: int | None,
 ) -> dict[str, Any]:
-    """`measure list` (module docstring). A hub from before the nights answers without them."""
+    """`measure list` (module docstring). A hub from before the nights or the renewal answers without them."""
     asked = {"before": before, "nights_before": nights_before}
     params = {name: _run(name, value) for name, value in asked.items() if value is not None}
     if nights_sort is not None:
         params["nights_sort"] = nights_sort
+    if given_from is not None:
+        if not 1 <= given_from <= 999_999:
+            raise PlatformError("invalid_argument", argument="given-from", value=str(given_from))
+        params["given_from"] = str(given_from)
     query = "?" + urlencode(params) if params else ""
     org = member_org(account, org)
-    answer = {"nights": [], **account.call("GET", f"/v1/orgs/{segment(org)}/measuring-runs{query}")}
+    absent = {"nights": [], "given_up": {"total": 0, "rows": []}}
+    answer = {**absent, **account.call("GET", f"/v1/orgs/{segment(org)}/measuring-runs{query}")}
     _rows(answer, "runs", "nights", "repositories")
-    names = ("runs", "next_before", "nights", "next_nights_before", "repositories", "setting")
-    shown = {name: answer.get(name) for name in names}
+    places = ("next_before", "next_nights_before", "next_given_from")
+    shown = {name: answer.get(name) for name in ("runs", "nights", "given_up", "repositories", "setting", *places)}
     if answer["repositories"] and answer.get("setting") is None:
         shown["note"] = NO_SETTING
     return shown
@@ -95,20 +116,20 @@ def stop(account: Account, org: str, run: str) -> dict[str, Any]:
     return {"id": answer.get("id"), "stopped": answer.get("stopped")}
 
 
-def setting(account: Account, org: str, task: str, free: int | None, bounds: dict[str, int | None]) -> dict[str, Any]:
-    """`measure setting` (module docstring); `bounds` by the names of `BOUNDS`. A number that is None is not named."""
+def setting(account: Account, org: str, task: str, free: int | None, numbers: dict[str, int | None]) -> dict[str, Any]:
+    """`measure setting` (module docstring); `numbers` by the names of `NUMBERS`. One that is None is not named."""
     task = _run("task", task)
     if free is not None and not 0 <= free <= 90:
         raise PlatformError("invalid_argument", argument="free", value=str(free))
-    named = {name: value for name, value in bounds.items() if value is not None}
+    named = {name: value for name, value in numbers.items() if value is not None}
     for name, value in named.items():
-        least, most, _what = BOUNDS[name]
+        least, most, _what = NUMBERS[name]
         if not least <= value <= most:
             raise PlatformError("invalid_argument", argument=name.replace("_", "-"), value=str(value))
     org = member_org(account, org)
     body = {"task_id": task, **({} if free is None else {"free_percent": free}), **named}
     answer = account.call("PUT", f"/v1/orgs/{segment(org)}/measuring-setting", body)
-    return {name: answer.get(name) for name in ("task_id", "free_percent", *BOUNDS)}
+    return {name: answer.get(name) for name in ("task_id", "free_percent", *NUMBERS)}
 
 
 def register(tree: Tree) -> None:
@@ -128,10 +149,12 @@ def register(tree: Tree) -> None:
     sub = tree.command(
         group,
         "list",
-        lambda account, args, context: runs(account, args.org, args.before, args.nights_before, args.nights_sort),
+        lambda account, args, context: runs(
+            account, args.org, args.before, args.nights_before, args.nights_sort, given_from=args.given_from
+        ),
         "the measuring runs with state and counts, the nights without one, and the repositories that can be measured",
         example="agent-platform measure list --org <org_id>",
-        words="messläufe messlauf stand fortschritt ergebnis nacht ohne grund measuring runs progress result night",
+        words="messläufe messlauf stand stillstand ergebnis nacht ohne grund measuring runs progress standstill night",
         then="agent-platform measure stop --org <org_id> <run_id>",
     )
     sub.add_argument("--org", required=True)
@@ -140,6 +163,7 @@ def register(tree: Tree) -> None:
         "--nights-before", help="the next_nights_before of the page before, with the same --nights-sort as that page"
     )
     sub.add_argument("--nights-sort", choices=("newest", "oldest"), help="which nights come first (default newest)")
+    sub.add_argument("--given-from", type=int, help="the next_given_from of the page before, for the rows of given_up")
     sub = tree.command(
         group,
         "stop",
@@ -156,7 +180,7 @@ def register(tree: Tree) -> None:
         group,
         "setting",
         lambda account, args, context: setting(
-            account, args.org, args.task, args.free, {name: getattr(args, name) for name in BOUNDS}
+            account, args.org, args.task, args.free, {name: getattr(args, name) for name in NUMBERS}
         ),
         "the task the VMs of the measuring runs belong to, and how much of the devices they may use (org admins)",
         writes=True,
@@ -167,9 +191,9 @@ def register(tree: Tree) -> None:
     sub.add_argument("--org", required=True)
     sub.add_argument("--task", required=True, help="a task of the organization that has a main session")
     sub.add_argument("--free", type=int, help=FREE_HELP)
-    for name, (least, most, what) in BOUNDS.items():
+    for name, (least, most, what) in NUMBERS.items():
         sub.add_argument(
             f"--{name.replace('_', '-')}",
             type=int,
-            help=f"the most {what} at the same time, {least} to {most}; kept as it is when not named",
+            help=f"{what}, {least} to {most}; kept as it is when not named",
         )

@@ -1,6 +1,6 @@
 """ADR-1191 for ADR-1316 work package P8, second slice (`agent_hub.tasks.hub_booking`): every booking a pass makes - its
 transaction with the lock of the task, the reads under it, the write of the link and of its booking, the audit row,
-the review facts of a merge and the rule of the task, with its commit - stays below 100 ms at a volume like
+the review facts of a merge and the rule of the task, with its commit - stays below the maximum at a volume like
 production's.
 
 The volume is that of `test_hub_outcomes_timing.py` (the core pull requests' timing seed, every link of the workgroup
@@ -20,7 +20,7 @@ import pytest
 
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import hub_booking, hub_outcomes
-from tests.platform.hub.automerge.reasons_timing import BOUND_SECONDS, SEEDED, prepare
+from tests.platform.hub.automerge.reasons_timing import BOUND_SECONDS, REPO, SEEDED, prepare
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_hub_outcomes_timing import ENDS, _run
@@ -51,7 +51,7 @@ def _to_book(connection: psycopg.Connection[Any], now: Any) -> list[tuple[Any, A
 
 
 @pytest.mark.timing
-def test_every_booking_of_a_pass_stays_below_100_ms(
+def test_every_booking_of_a_pass_stays_below_the_maximum(
     checkpoints: Checkpoints,
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,
@@ -59,7 +59,7 @@ def test_every_booking_of_a_pass_stays_below_100_ms(
 ) -> None:
     prepare(checkpoints, owner, monkeypatch)
     hub, scene = checkpoints.outbox.hub, checkpoints.scene
-    values = {"org": str(scene.org), "wg": str(checkpoints.outbox.desk.wg)}
+    values = {"org": str(scene.org), "wg": str(checkpoints.outbox.desk.wg), "repo": REPO}
     _run(JOIN, owner, values)
     _run(ENDS, owner, values)
     hub.clock.advance(300)

@@ -316,11 +316,79 @@ def test_a_retry_waits_for_the_commit_whose_answer_was_lost(harness: Harness) ->
 def test_only_a_refusal_for_its_form_sends_usage_again() -> None:
     used = usage_with_parts()
     plain = {name: value for name, value in used.items() if name != "parts"}
-    assert resync.as_before("usage", used, REFUSED) == plain
-    assert resync.as_before("usage", plain, REFUSED) is None  # so the answers end
-    assert resync.as_before("metrics", used, REFUSED) is None
+    assert resync.as_before("usage", used, REFUSED) == [plain]
+    assert resync.as_before("usage", plain, REFUSED) == []  # so the answers end
+    assert resync.as_before("metrics", used, REFUSED) == []
     for other in ({"status": "ok"}, {"status": "replayed"}, {"status": "rejected", "error": "forbidden"}):
-        assert resync.as_before("usage", used, other) is None
+        assert resync.as_before("usage", used, other) == []
+
+
+def combined_runtime(**bearer: Any) -> dict[str, Any]:
+    """Three measurements of unequal length and share, across a full second."""
+    return {
+        **bearer,
+        "vm_id": VM,
+        "vm_kind": "session",
+        "cpus": 2,
+        "memory_mib": 4096,
+        "disk_gib": 30,
+        "from": "2026-12-01T12:00:00.250Z",
+        "to": "2026-12-01T12:00:15.257Z",
+        "runtime_ms": 7504,
+        "ticks": [[5003, 2502], [4999, 2499], [5005, 2503]],
+    }
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["stored", "store-fails-once"])
+@pytest.mark.parametrize("session", [True, False], ids=["session", "workgroup"])
+def test_a_combined_runtime_item_refused_alone_goes_again_as_an_item_per_tick(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, session: bool, fails: bool
+) -> None:
+    """A hub that knows `needs` refuses only the item: the refusal charged nothing, so every millisecond follows once,
+    behind the items already written, and what is no longer combined is taken. (`test_push_needs`: an older hub.)"""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            env.hub.reject = lambda item: "request_invalid" if "ticks" in item["body"] else None
+            bearer = {"session_id": uuid()} if session else {"bearer_kind": "workgroup", "wg_id": uuid()}
+            sent, enqueue, tries = combined_runtime(**bearer), outbox.enqueue, list[int]()
+
+            async def failing(*args: Any) -> int:
+                tries.append(1)
+                if fails and len(tries) == 2:  # the first of the three is written, but never without the others
+                    raise psycopg.OperationalError("the store is away")
+                return await enqueue(*args)
+
+            await env.enqueue("runtime", sent)
+            await env.enqueue("metrics", METRICS)
+            monkeypatch.setattr(outbox, "enqueue", failing)
+            if fails:
+                with pytest.raises(psycopg.OperationalError):
+                    await env.sync.pusher.drain()
+                assert await position(env) == 0
+            await env.sync.pusher.drain()
+            alone = {name: value for name, value in sent.items() if name != "ticks"}
+            spans = [
+                ("2026-12-01T12:00:00.250Z", "2026-12-01T12:00:05.253Z", 2502),
+                ("2026-12-01T12:00:05.253Z", "2026-12-01T12:00:10.252Z", 2499),
+                ("2026-12-01T12:00:10.252Z", "2026-12-01T12:00:15.257Z", 2503),
+            ]
+            parts = [alone | {"from": begin, "to": end, "runtime_ms": share} for begin, end, share in spans]
+            assert [item["body"] for item in env.hub.items()] == [sent, METRICS, *parts]
+            assert (await position(env), env.sync.pusher.rejected) == (5, 1)
+            assert env.log().count("runner.sync runtime_again ") == 3
+
+    run(body)
+
+
+def test_a_runtime_item_of_one_measurement_is_never_repeated() -> None:
+    sent = combined_runtime(session_id=uuid())
+    parts = resync.as_before("runtime", sent, REFUSED)
+    assert sum(part["runtime_ms"] for part in parts) == sent["runtime_ms"]
+    assert all(resync.as_before("runtime", part, REFUSED) == [] for part in parts)
+    for other in ({"status": "ok"}, {"status": "replayed"}, {"status": "rejected", "error": "forbidden"}):
+        assert resync.as_before("runtime", sent, other) == []
 
 
 def test_states_in_log_lines_come_from_the_closed_list() -> None:

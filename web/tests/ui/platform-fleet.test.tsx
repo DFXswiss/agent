@@ -16,6 +16,7 @@ import { deviceSection, prefsCollapseLocks } from '../../src/core/calm/collapse'
 import { createI18n } from '../../src/core/i18n';
 import { VerifiedPlatformLog } from '../../src/core/log/platform';
 import { pairKey } from '../../src/core/log/state';
+import { applyFrame } from '../../src/core/net/frames';
 import { HubError } from '../../src/core/net/signedFetch';
 import { VM_STATES } from '../../src/core/platform/fleet-view';
 import { putEvents } from '../../src/core/store/slices/events';
@@ -38,6 +39,7 @@ import {
   buildingWait,
   OUTDATED_READS,
   OUTDATED_RETRY_MS,
+  REBUILT_MS,
 } from '../../src/ui/screens/platform-fleet/useFleet';
 import { Nav } from '../../src/ui/shell/Nav';
 import { orgWorld as bareWorld, type OrgWorld } from '../core/org/world';
@@ -1917,6 +1919,7 @@ describe('platform overview: one device', () => {
       limit: '100',
       group: 'agent',
       state: 'running',
+      sort: 'kind',
     });
     expect(screen.getByTestId('platform-fleet.vms.all.back')).toHaveAttribute('href', `/platform/fleet/${DEVICE}`);
     readOn('platform-fleet.vms.all.rows');
@@ -1986,6 +1989,56 @@ describe('platform overview: one device', () => {
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search organizations' }), { target: { value: 'dfx' } });
     await waitFor(() => expect(screen.getAllByTestId('platform-fleet.org-row')).toHaveLength(1));
     expect(screen.getByTestId('platform-fleet.orgs.all.back')).toHaveAttribute('href', `/platform/fleet/${DEVICE}`);
+  });
+
+  /** The pages of the VMs and the organizations of a device as the hub orders them; `knows` false: a hub of before. */
+  const orderedPages = (knows: boolean) => (_body: unknown, target: string) => {
+    const query = new URL(`https://hub.invalid${target}`).searchParams;
+    const sort = query.get('sort');
+    if (!knows && sort !== null) throw new HubError('request_invalid', 400, { pointers: ['/sort'] });
+    const none = { org_id: null, wg_id: null };
+    const vms = [vmJson('vm-00000001', none), vmJson('vm-00000002', none)];
+    const orgs = [
+      { org_id: PRIVATE, private: true, owner_id: OWNER },
+      { org_id: TEAM, private: false, owner_id: null },
+    ];
+    if (sort === 'memory') vms.reverse();
+    if (sort === 'newest') orgs.reverse();
+    return query.get('part') === 'vms'
+      ? { part: 'vms', vms, orgs: [], images: [], ci_pulls: [], next_before: null, total: 2 }
+      : { part: 'orgs', orgs, next_before: null, total: 2 };
+  };
+
+  it('orders the VMs of a device by their stored use of memory, and its organizations from both ends', async () => {
+    const w = await adminWorld();
+    w.client.on(GET, orderedPages(true));
+    const { router } = mount(w, at, `/platform/fleet/${DEVICE}/vms`);
+    const vms = () => screen.queryAllByTestId('platform-fleet.vm').map((node) => node.dataset.vm);
+    await waitFor(() => expect(vms()).toEqual(['vm-00000001', 'vm-00000002']));
+    fireEvent.change(await screen.findByTestId('platform-fleet.vms.all.sort'), { target: { value: 'memory' } });
+    await waitFor(() => expect(vms()).toEqual(['vm-00000002', 'vm-00000001']));
+    const last = () => new URL(`https://hub.invalid${w.client.of(GET).at(-1)!.target}`).searchParams;
+    expect([last().get('sort'), last().get('dir')]).toEqual(['memory', 'desc']);
+    await act(async () => router.navigate(`/platform/fleet/${DEVICE}/orgs`));
+    const sort = await screen.findByTestId('platform-fleet.orgs.all.sort');
+    expect(last().get('sort')).toBe('oldest');
+    // the private organization is named by its person
+    const named = () => screen.getAllByTestId('platform-fleet.org-row').map((row) => /grace/i.test(row.textContent!));
+    await waitFor(() => expect(named()).toEqual([true, false]));
+    fireEvent.change(sort, { target: { value: 'newest' } });
+    await waitFor(() => expect(named()).toEqual([false, true]));
+    expect(last().get('sort')).toBe('newest');
+  });
+
+  it('lists the VMs and the organizations of an older hub and offers no order then', async () => {
+    const w = await adminWorld();
+    w.client.on(GET, orderedPages(false));
+    const { router } = mount(w, at, `/platform/fleet/${DEVICE}/vms?sort=memory`);
+    expect(await screen.findAllByTestId('platform-fleet.vm')).toHaveLength(2);
+    expect(screen.queryByTestId('platform-fleet.vms.all.sort')).toBeNull();
+    await act(async () => router.navigate(`/platform/fleet/${DEVICE}/orgs`));
+    expect(await screen.findAllByTestId('platform-fleet.org-row')).toHaveLength(2);
+    expect(screen.queryByTestId('platform-fleet.orgs.all.sort')).toBeNull();
   });
 
   it('says that a device has no such VM, and names a failed read of them with its code on request', async () => {
@@ -2701,6 +2754,42 @@ describe('platform overview: an answer being built or outdated', () => {
     vi.useFakeTimers();
     return w;
   }
+
+  it('shows the waiting operations of a device, follows their frame and reads twice after a reconnect', async () => {
+    const w = await admin();
+    const waiting = (count: number, second: number) => ({
+      count,
+      oldest_seconds: count === 0 ? null : 600,
+      limit_seconds: 120,
+      at: `2026-12-31T10:06:0${String(second)}.000Z`,
+    });
+    let stored = waiting(57, 1);
+    w.client.on(GET, () => ({
+      ...answer(FRESH),
+      devices: [deviceJson({ org_ids: [], operations_waiting: stored })],
+    }));
+    mount(w, at, `/platform/fleet/${DEVICE}`);
+    await run();
+    const badge = () => screen.queryByTestId('platform-fleet.device.operations-waiting');
+    expect(badge()).toHaveTextContent(/^Operations waitingStart not reported: 57, longest wait 10 min$/);
+    const before = reads(w);
+    act(() => {
+      applyFrame(w.store, 'device_waiting', { device_id: DEVICE, operations_waiting: waiting(0, 2) }, 0);
+    });
+    expect(badge()).toBeNull();
+    expect(reads(w)).toBe(before);
+    // the first read after the reconnect may bring the answer built before it, the second one brings the new one
+    act(() => {
+      applyFrame(w.store, 'resync', { reason: 'buffer_overflow' }, 0);
+    });
+    await run();
+    expect(reads(w)).toBe(before + 1);
+    expect(badge()).toBeNull();
+    stored = waiting(8, 3);
+    await run(REBUILT_MS);
+    expect(reads(w)).toBe(before + 2);
+    expect(badge()!.dataset.count).toBe('8');
+  });
 
   it('names the wait of a 503 with Retry-After only, within 1 s and the poll', () => {
     expect(buildingWait(building(2))).toBe(2000);
@@ -4470,6 +4559,57 @@ describe('platform overview: a device that differs from the other runner devices
       for (const device of [UNKNOWN, OLDER_HUB]) expect(badge(device)).toBeNull();
       cleanup();
     }
+  });
+});
+
+describe('platform overview: what fills the disk of a device (STORAGE-NOTICE)', () => {
+  const NOTICE = {
+    held_vms: {
+      count: 3,
+      bytes: 30 * 1024 ** 3,
+      after_seconds: 86400,
+      reasons: [
+        { reason: 'subagent', count: 2, since: '2026-11-27T08:00:00.000Z' },
+        { reason: 'workspace_incomplete', count: 1, since: '2026-11-24T08:00:00.000Z' },
+      ],
+    },
+    low_disk: { need: 'start', free_bytes: 30 * 1024 ** 3, needed_bytes: 36 * 1024 ** 3 },
+  };
+
+  it('says it in short with the name in the list and names each cause on the page of the device', async () => {
+    const answer = (w: Awaited<ReturnType<typeof adminWorld>>) =>
+      fleetBody(w, {
+        devices: [
+          deviceJson({ storage_notice: NOTICE }),
+          deviceJson({ device_id: OTHER_DEVICE, storage_notice: null }),
+        ],
+        vms: [],
+      });
+    const w = await adminWorld();
+    w.client.on(GET, () => answer(w));
+    mount(w, at, '/platform/fleet/all');
+    await waitFor(() => expect(devices()).toHaveLength(2));
+    const row = (device: string) => devices().find((item) => item.dataset.device === device)!;
+    const shown = within(row(DEVICE)).getByTestId('platform-fleet.device.storage');
+    expect(within(shown).getByTestId('platform-fleet.device.storage.low')).toHaveTextContent(
+      /^Disk too full for another VM30 GiB free, 36 GiB needed$/,
+    );
+    expect(within(shown).getByTestId('platform-fleet.device.storage.held')).toHaveTextContent(
+      /^Stopped VMs held for long3 · 30 GiB$/,
+    );
+    expect(within(shown).queryAllByTestId('platform-fleet.device.storage.reason')).toHaveLength(0);
+    expect(within(row(DEVICE)).getAllByTestId('platform-fleet.device.status')).toHaveLength(1);
+    expect(within(row(OTHER_DEVICE)).queryByTestId('platform-fleet.device.storage')).toBeNull();
+    cleanup();
+
+    const page = await adminWorld();
+    page.client.on(GET, () => answer(page));
+    mount(page, at, `/platform/fleet/${DEVICE}`);
+    const causes = await screen.findAllByTestId('platform-fleet.device.storage.reason');
+    expect(causes.map((item) => item.textContent)).toEqual([
+      expect.stringMatching(/^Subagent not ended: 2 · oldest since ./),
+      expect.stringMatching(/^Unsaved work in the workspace: 1 · oldest since ./),
+    ]);
   });
 });
 

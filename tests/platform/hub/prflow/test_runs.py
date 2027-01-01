@@ -180,15 +180,15 @@ def test_a_cancellation_and_a_rerun_touch_only_the_pull_request_s_own_runs(
     going = run(1, status="in_progress", conclusion=None, workflow_file=light, **changes)
     red = run(2, conclusion="failure", workflow_file=light, **changes)
     assert runs.cancelled(pull(going, red), 7, ["pr-check.yml"]).ids == ((1,) if belongs else ())
-    assert runs.rerun(pull(going, red), 7, ["pr-check.yml"]).ids == ((2,) if belongs else ())
+    assert runs.rerun(pull(going, red), 7, ["pr-check.yml"], (1, 2)).ids == ((2,) if belongs else ())
 
 
 def test_an_unlinked_run_of_a_branch_two_pull_requests_share_belongs_to_neither() -> None:
     light = {"workflow_file": ".github/workflows/pr-check.yml"}
     red = unlinked(1, conclusion="failure", **light)
-    assert runs.rerun(pull(red, shared=True), 7, ["pr-check.yml"]).ids == ()
+    assert runs.rerun(pull(red, shared=True), 7, ["pr-check.yml"], (1, 2)).ids == ()
     linked = run(2, conclusion="failure", **light)
-    assert runs.rerun(pull(red, linked, shared=True), 7, ["pr-check.yml"]).ids == (2,)
+    assert runs.rerun(pull(red, linked, shared=True), 7, ["pr-check.yml"], (1, 2)).ids == (2,)
 
 
 @pytest.mark.parametrize("beside", ["shared", "beside"])
@@ -204,7 +204,7 @@ def test_a_cancellation_leaves_every_run_that_is_no_light_check_of_the_own_branc
     found = pull(
         run(1, **light),
         run(2, **{**light, "workflow_file": ".github/workflows/heavy-suite.yml"}),
-        run(3, **{**light, "workflow_file": ".github/workflows/visual-update.yml"}),
+        run(3, **{**light, "workflow_file": ".github/workflows/artefact.yml"}),
         run(4, **{**light, "workflow_file": None}),
         run(5, **{**light, "head_branch": "other"}),  # linked to this one, but of another branch at the commit
         run(6, **{**light, "head_repository_id": 81}),
@@ -307,8 +307,12 @@ def test_a_rerun_takes_only_red_first_attempts_of_light_workflows() -> None:
         run(6, conclusion="failure", workflow_file=None),
         run(7, status="in_progress", conclusion=None, **light),
     )
-    assert runs.rerun(found, 7, ["pr-check.yml"]).ids == (1, 2)
-    assert runs.rerun(found, 7, []).ids == ()
+    every = range(1, 8)
+    assert runs.rerun(found, 7, ["pr-check.yml"], every).ids == (1, 2)
+    assert runs.rerun(found, 7, [], every).ids == ()
+    # only those the triage of the head names, such as none that failed for an older head
+    assert runs.rerun(found, 7, ["pr-check.yml"], (2, 4)).ids == (2,)
+    assert runs.rerun(found, 7, ["pr-check.yml"], ()).ids == ()
 
 
 @pytest.mark.parametrize(

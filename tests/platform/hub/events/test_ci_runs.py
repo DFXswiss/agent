@@ -12,6 +12,7 @@ from agent_hub.contexts import ci_runs
 from agent_hub.events.store import CI_CHECK
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.events.support import Scene
+from tests.platform.hub.orders import both_orders
 from tests.platform.hub.orgs.support import Actor, new_id
 
 
@@ -48,6 +49,19 @@ def test_the_runs_of_a_task_come_newest_first_with_their_number(scene: Scene) ->
         before = {"before": page["next_before"]} if page["next_before"] else {}
     assert (seen, before) == (runs[::-1], {})
     assert get(scene.reader, other)["total"] == 1
+
+
+def test_the_runs_of_a_task_come_in_both_orders(scene: Scene) -> None:
+    """LISTS-VIEWS-TIMES: the first run first with `sort=oldest`; the checks within a run stay newest first."""
+    task, session = scene.start_session()
+    runs = sorted((follow(scene, task, session, 2) for _ in range(4)), reverse=True)
+    listed = both_orders(scene.reader.browser, path(task), "runs")
+    assert [item["run"] for item in listed] == runs
+    for item in listed:
+        seqs = [event["scope_seq"] for event in item["events"]]
+        assert (len(seqs), seqs) == (2, sorted(seqs, reverse=True))
+    oldest = get(scene.reader, task, sort="oldest", limit="1")
+    assert (oldest["total"], oldest["runs"][0]["run"]) == (4, runs[-1])
 
 
 def test_a_run_says_what_it_holds_and_where_the_older_events_begin(scene: Scene) -> None:
@@ -122,7 +136,8 @@ def test_only_a_reader_of_the_workgroup_reads_the_runs(scene: Scene) -> None:
     assert scene.reader.browser.get(path(new_id())).status_code == 404
     assert get(scene.writer, task)["total"] == 1
     bare, _session = scene.start_session()
-    assert get(scene.reader, bare) == {"runs": [], "next_before": None, "total": 0}
+    found = get(scene.reader, bare)
+    assert found == {"runs": [], "next_before": None, "total": 0, "waiting": [], "waiting_next_before": None}
 
 
 @pytest.mark.parametrize(
@@ -133,6 +148,9 @@ def test_only_a_reader_of_the_workgroup_reads_the_runs(scene: Scene) -> None:
         ({"events": "21"}, "/events"),
         ({"events": "-1"}, "/events"),
         ({"before": "17"}, "/before"),
+        ({"waiting_run": "17"}, "/waiting_run"),
+        ({"waiting_before": "17"}, "/waiting_before"),
+        ({"waiting_before": new_id()}, "/waiting_before"),  # no check of the task
     ],
 )
 def test_a_malformed_page_is_refused(scene: Scene, query: dict[str, str], pointer: str) -> None:

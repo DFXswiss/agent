@@ -2,6 +2,7 @@
 // newest sample and the first VMs on it (`part=device`), and of an opened VM the first sessions with the first work VMs
 // of each (`part=vm`), in the hub's order and with the hub's number of all of them - `vms_total` of the device,
 // `sessions_total` of a VM, `workvms_total` of a session (`overview.ts`).
+import { type HubView, readViewed } from '../lists/view';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
@@ -27,28 +28,44 @@ async function answered(context: RequestsContext, query: Query): Promise<Readonl
 const load = async (context: RequestsContext, query: Query): Promise<Entities> =>
   entitiesOf(await answered(context, query));
 
-/** One page of a list of `query` after `before`: the rows `rowsOf` takes from its entities. */
+/** One page of a list of `query` after `before` in the order of `view`: the rows `rowsOf` takes from its entities. */
 async function page<T, M>(
   context: RequestsContext,
   query: Query,
   before: string | null,
   rowsOf: (found: Entities) => { readonly rows: T[]; readonly meta?: M | undefined },
+  view?: HubView,
 ): Promise<ListPage<T, M>> {
-  const body = await answered(context, { ...query, ...(before !== null && { before }), limit: String(LIMIT) });
-  const next = body.next_before;
-  if (!(next === null || typeof next === 'string')) throw new HubError('unavailable', 200);
-  return { ...rowsOf(entitiesOf(body)), nextBefore: next, truncated: body.truncated === true, ...pageTotal(body) };
+  return readViewed(context.client, `/v1/monitoring/overview?part=${query.part}`, view, before, async (asked) => {
+    const body = await answered(context, {
+      ...query,
+      ...(asked !== null && { sort: asked.sort }),
+      ...(before !== null && { before }),
+      limit: String(LIMIT),
+    });
+    const next = body.next_before;
+    if (!(next === null || typeof next === 'string')) throw new HubError('unavailable', 200);
+    return { ...rowsOf(entitiesOf(body)), nextBefore: next, truncated: body.truncated === true, ...pageTotal(body) };
+  });
 }
 
-/** One page of the VMs on a device, the newest first, each with the number of its sessions; beside them the device. The
- *  overview of the organization holds only its most recently active sessions, so no list of a device is cut from it. */
+/** One page of the VMs on a device, the newest first or as `view` asks, each with the number of its sessions; beside
+ *  them the device. The overview of the organization holds only its most recently active sessions, so no list of a
+ *  device is cut from it. */
 export const loadDeviceVms = (
   context: RequestsContext,
   org: string,
   device: string,
   before: string | null,
+  view?: HubView,
 ): Promise<ListPage<MonitoredVm, MonitoredDevice>> =>
-  page(context, { org, part: 'device', device }, before, (found) => ({ rows: [...found.vms], meta: found.devices[0] }));
+  page(
+    context,
+    { org, part: 'device', device },
+    before,
+    (found) => ({ rows: [...found.vms], meta: found.devices[0] }),
+    view,
+  );
 
 /** A session of a VM with its work VMs. */
 export interface VmSession {
@@ -56,19 +73,26 @@ export interface VmSession {
   readonly workvms: readonly MonitoredWorkvm[];
 }
 
-/** One page of the sessions on a VM, the most recently active first. */
+/** One page of the sessions on a VM, the most recently active first or as `view` asks. */
 export const loadSessionsOfVm = (
   context: RequestsContext,
   org: string,
   vm: string,
   before: string | null,
+  view?: HubView,
 ): Promise<ListPage<VmSession>> =>
-  page(context, { org, part: 'vm', vm }, before, (found) => ({
-    rows: found.sessions.map((session) => ({
-      session,
-      workvms: found.workvms.filter((item) => item.session_id === session.session_id),
-    })),
-  }));
+  page(
+    context,
+    { org, part: 'vm', vm },
+    before,
+    (found) => ({
+      rows: found.sessions.map((session) => ({
+        session,
+        workvms: found.workvms.filter((item) => item.session_id === session.session_id),
+      })),
+    }),
+    view,
+  );
 
 /** One page of the work VMs of a session, by ID; beside them the session. */
 export const loadWorkvmsOfSession = (

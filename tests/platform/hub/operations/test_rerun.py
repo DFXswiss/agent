@@ -15,7 +15,8 @@ from typing import Any
 
 import pytest
 
-from agent_hub.http import timing
+from agent_hub.device.features import RERUN_HEAVY
+from agent_hub.http import maximum, timing
 from agent_hub.operations import rerun
 from agent_hub.operations.device_state import API
 from agent_hub.operations.rerun import RerunFacts
@@ -234,7 +235,38 @@ def test_the_list_of_another_organization_holds_nothing_here(ops: Ops) -> None:
 
 
 def test_every_reason_is_one_of_the_contract() -> None:
-    assert {reason for _named, reason in REFUSED} == set(rerun.REASONS)
+    assert {reason for _named, reason in REFUSED} | {rerun.HEAVY_WORKFLOW} == set(rerun.REASONS)
+
+
+HEAVY_RUNS = [
+    facts(repo="DFXswiss/app", own=True, event="workflow_dispatch", branch="feature/x", workflow="visual-update.yml"),
+    facts(repo="dfxswiss/APP", branch="staging", workflow="visual.yml", run_id=UNSEEN),
+    facts(repo="DFXswiss/wallet-api", own=True, event="pull_request", branch="main", workflow="wallet-api-heavy.yml"),
+    facts(repo="DFXswiss/agent", fork=True, event=None, branch=None, workflow="test.yml"),
+]
+
+
+@pytest.mark.parametrize("named", HEAVY_RUNS)
+def test_a_heavy_run_is_refused_also_of_the_task_s_own_pull_request(ops: Ops, named: dict[str, Any]) -> None:
+    """ADR-3800, amendment of 2026-12-31. A device that announced `rerun.heavy` reads the reason, an older one, whose
+    parser takes no reason it does not know, the same refusal without it; both also on a repetition."""
+    refused = {"state": "rejected", "error_code": "rights_denied"}
+    body, answer = decide(ops, named)
+    assert answer == refused
+    assert ops.register(body).json() == {**refused, "replayed": True}
+    ops.desk.execute(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", RERUN_HEAVY, ops.device.id
+    )
+    body, answer = decide(ops, named)
+    assert answer == {**refused, "rerun_target": {"refused": "heavy_workflow"}}
+    assert ops.register(body).json() == {**answer, "replayed": True}
+
+
+def test_a_light_run_of_the_task_s_own_pull_request_is_accepted(ops: Ops) -> None:
+    """The light check of the app, and one that has the name of another repository's heavy workflow."""
+    for repo, workflow in (("DFXswiss/app", "pr.yml"), ("DFXswiss/front-api", "test.yml")):
+        _body, answer = decide(ops, facts(repo=repo, own=True, workflow=workflow))
+        assert answer == {"state": "accepted"}, repo
 
 
 @pytest.mark.parametrize("case", ["uncoordinated", "unlisted", "foreign"])
@@ -352,10 +384,10 @@ def volume(ops: Ops, database: HubDatabase) -> None:
 
 
 @pytest.mark.timing
-def test_every_statement_stays_below_100_ms_in_every_run(ops: Ops, migrated_db: HubDatabase) -> None:
+def test_every_statement_stays_below_the_maximum_in_every_run(ops: Ops, migrated_db: HubDatabase) -> None:
     """ADR-1191: the whole decision at the volume of a served hub, 100 times for a coordinated repository, a branch's
-    run, a tag's and an unknown one, every single one below 100 ms; each statement of the proof goes by an index, but
-    for the few rows of the webhooks."""
+    run, a tag's and an unknown one, every single one below the maximum; each statement of the proof goes by an index,
+    but for the few rows of the webhooks."""
     seed(ops)
     delivered(ops)
     volume(ops, migrated_db)
@@ -387,7 +419,7 @@ def test_every_statement_stays_below_100_ms_in_every_run(ops: Ops, migrated_db: 
 
             over[f"decide {reason}"] = _longest(decided)
     print("ms max", {name: round(value, 2) for name, value in over.items()})
-    assert max(over.values()) < 100, over
+    assert max(over.values()) < maximum.DEFAULT_MS, over
 
 
 ROUTE = "POST /v1/device/operations"
@@ -395,7 +427,7 @@ ROUNDS = 20
 
 
 @pytest.mark.timing
-def test_every_registration_of_a_re_run_stays_below_100_ms(
+def test_every_registration_of_a_re_run_stays_below_the_maximum(
     ops: Ops, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-1191: the registration of a `github.rerun` with its facts at the volume of a served hub, `ROUNDS` times
@@ -436,8 +468,8 @@ def test_every_registration_of_a_re_run_stays_below_100_ms(
         print(f"statement ms max {kept.largest * 1000:.2f} x{kept.count}: {kept.shape.text[:150]}")
     assert found.failures == 0
     assert route.count == ROUNDS * len(cases) * 2
-    assert route.largest * 1000 < 100, route
-    assert statements[0].largest * 1000 < 100, statements[0]
+    assert route.largest < maximum.of_seconds(ROUTE), route
+    assert statements[0].largest < maximum.DEFAULT_SECONDS, statements[0]
 
 
 def _longest(call: Any) -> float:

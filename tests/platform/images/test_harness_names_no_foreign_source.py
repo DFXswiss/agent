@@ -56,7 +56,7 @@ ADVICE = (
 ALLOWED_AT = {
     SETTINGS: {MARKETPLACES: "the setting that closes the marketplaces has this name"},
     f"{HARNESS}/operations/github.workflow_dispatch.md": {
-        '"repo": "DFXswiss/app", "workflow": "visual-update.yml"': (
+        '"repo": "RealUnitCH/app", "workflow": "golden-regenerate.yaml"': (
             "the example of the operation, whose contract allows only the workflows of real repositories"
         ),
     },

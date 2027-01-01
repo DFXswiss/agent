@@ -22,6 +22,8 @@
   run a `github.rerun` names must belong to one of them, ADR-552).
 - `task_verdicts(...)`: the `review.verdict` results of the task that ran on any device of its workgroup, the same way,
   with the session and the time of their signed headers (`github.list_reviews`).
+- `registered_outcome(...)`: the outcome of one operation of the task that ran on another device, the same way
+  (`get_operation` of a session that moved devices, ADR-4685).
 - `fetch_named(...)`: a device that began the workgroup's scope at its present position (ADR-538 section 6a) keeps no
   result written before; the attested results of `task_commits`/`task_pulls` and the original of a duplicate
   (`pipeline._duplicate`) are fetched as named, by their operation.
@@ -244,6 +246,26 @@ async def _attested(
     return sorted(found, key=lambda item: (item.at, item.operation_id))
 
 
+async def registered_outcome(
+    context: Any, pool: Any, found: device_api.Registered, *, task_id: str, wg_id: str, storage_key: bytes
+) -> Outcome | None:
+    """The outcome of an operation of the task that another device ran, from exactly the result event the hub
+    registered for it (`queries.device_api.registered`): fetched when this device does not keep it yet, opened again
+    with its signature, its signed header naming the task and its body the operation. None without such an event."""
+    if found.result_event_id is None:
+        return None
+    await fetch_named(context, pool, wg_id, {found.operation_id: found.result_event_id})
+    async with store_session(pool) as conn:
+        cur = await conn.execute(
+            "SELECT author_sig, sealed FROM runner.operation_result WHERE event_id = %s AND operation_id = %s"
+            " AND wg_id = %s AND sealed->'header'->>'task' = %s",
+            (found.result_event_id, found.operation_id, wg_id, task_id),
+        )
+        stored = await cur.fetchone()
+        body = None if stored is None else await open_stored(conn, storage_key, wg_id, stored[1], str(stored[0]))
+    return None if body is None or body.get("operation_id") != found.operation_id else outcome_of(body)
+
+
 VERDICT_TYPE = "review.verdict"
 VERDICTS_READ = device_api.MAX_OPERATIONS
 """At most the newest registered verdicts of a task `task_verdicts` opens; more make its answer incomplete."""
@@ -315,6 +337,9 @@ async def fetch_named(context: Any, pool: Any, wg_id: str, operations: Mapping[s
 
 PULL_TYPE = "github.create_pull_request"
 _PULL_URL_RE = re.compile(r"^https://[^/]+/([A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100})/pull/([1-9][0-9]{0,9})$")
+PUSH_TYPE = "github.push"
+_PUSH_URL_RE = re.compile(r"https?://[^/]+/[A-Za-z0-9-]{1,39}/([A-Za-z0-9._-]{1,100})/tree/")
+"""The page of a pushed branch; the group is the repository's name without its owner (`branch_fork`)."""
 
 
 async def task_pulls(
@@ -394,3 +419,30 @@ async def commit_result(
             conn, task_id, wg_id=wg_id, storage_key=storage_key, attested=attested, types=types
         )
     return next((result for _type, result in reversed(remote) if result["commit_sha"] == sha), None)
+
+
+async def branch_fork(
+    context: Any, pool: Any, task_id: str, repo: str, branch: str, *, wg_id: str, storage_key: bytes
+) -> bool | None:
+    """The task's newest write of `branch` was made in a fork of `repo`: a fact for the hub, which decides where the
+    branch goes on (`github.branch_home`). This device's rows first (`records.branch_fork`), else the attested signed
+    results of the pushes on another device (`_attested_results`). Those name the branch and where it was pushed, not
+    the repository: the one whose name, without its owner, is that of `repo` counts, as a fork keeps it. None without
+    any, and when the hub does not answer."""
+    async with store_session(pool) as conn:
+        found = await records.branch_fork(conn, task_id, repo, branch)
+    if found is not None:
+        return found
+    types = (PUSH_TYPE,)
+    attested = await device_api.succeeded_operations(context, task_id, types)
+    await fetch_named(context, pool, wg_id, {item.operation_id: item.result_event_id for item in attested})
+    async with store_session(pool) as conn:
+        remote = await _attested_results(
+            conn, task_id, wg_id=wg_id, storage_key=storage_key, attested=attested, types=types
+        )
+    name = repo.partition("/")[2].lower()
+    for _type, result in reversed(remote):
+        match = _PUSH_URL_RE.match(str(result["url"]))
+        if result["branch"] == branch and match is not None and match.group(1).lower() == name:
+            return "fork" in result
+    return None

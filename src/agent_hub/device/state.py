@@ -103,6 +103,7 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "work_start_scope": lambda: OMIT,  # ML-18: always provided by the sessions area (`work_cap`)
     "run_vm_lifetime": lambda: OMIT,  # ADR-1849: always provided by the sessions area (`sessions.run_lifetime`)
     "transition_resets": lambda: OMIT,  # always provided by the sessions area (`sessions.device_state`)
+    "starts_ahead": lambda: OMIT,  # ADR-048: always provided by the sessions area (`sessions.device_state`)
     "test_run_files": lambda: OMIT,  # ADR-2488: always provided by the sessions area (`sessions.run_files`)
     "review2_models": lambda: OMIT,  # ADR-1882: always provided by the sessions area (`sessions.review2`)
     "review2_fallbacks": lambda: OMIT,  # ADR-1882 amendment of 2026-12-23: by the sessions area (`sessions.review2`)
@@ -128,8 +129,8 @@ LIVE_SQL = (
     " AND a.decided_at IS NULL)) ORDER BY s.created_at, s.id"
 )
 """The device's sessions that have not ended (`StateRequest.live_sessions`), by the partial index
-`session_device_open`. A child whose model access the hub still decides, right after the answer of its registration
-(`agent_hub.operations.children.create_child`, `agent_hub.models.pending`), is left out until then: its runner would
+`session_device_open`. A child whose start an open row of `hub.access_pending` still holds, as the hub before #4724 left
+one after the answer of a registration (`agent_hub.sessions.first_start`), is left out until then: its runner would
 fail a session without an access order (`access_order_missing`). The open rows of `hub.access_pending` are read once,
 and only when the device has a child that has not started (figures: `docs/platform/hub-call-inventory/V33.md`)."""
 

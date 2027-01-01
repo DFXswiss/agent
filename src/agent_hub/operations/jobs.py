@@ -1,22 +1,36 @@
-"""The expiry job of the operations area (03-api.md section 12, ADR-027 section 4 `<area>/jobs.py:JOBS`).
+"""The jobs of the operations area (03-api.md section 12, ADR-027 section 4 `<area>/jobs.py:JOBS`).
+
+`operations.waiting` counts and stores the operations of each device that wait for their start and sends each change to
+the open pages (`agent_hub.operations.waiting.run`). What changes the figures wakes it; every `INTERVAL_SECONDS` it
+looks for the operations accepted since. It is a job of its own, so a failed pass of the other one never leaves a
+backlog unseen.
 
 `operations.expire` runs every `INTERVAL_SECONDS` and ends operations that cannot finish any more:
 
 - `received` for `RECEIVED_LIMIT` (10 min after the session's request time, `created_at`) - `expired` with
   `hub_unreachable` (a registration is decided in its own transaction, so this is a safety net);
-- `accepted` for `ACCEPTED_LIMIT` (30 min after the decision) without `executing` - `expired` with `timeout`.
+- `accepted` for `ACCEPTED_LIMIT` (30 min after the decision) without `executing` - `expired` with `timeout`;
+- `executing` for longer than any work of its type takes (ADR-4685) - `expired` with `timeout`: its executor is gone or
+  never reported the end, and the task would wait for it forever. The bound is `EXECUTING_LIMIT` (4 h after the hub
+  received `executing`; the runner's longest wait, for GitHub's quota, ends within 2 h, and its attempts follow each
+  other within seconds), `TEST_LIMIT` (10 h) for a test run (`TEST_TYPES`: the runner attempts it up to four times, each
+  with at most 15 min in the queue and 90 min in its VM, beside a wait of 2 h for GitHub's quota, 9 h together), and
+  `LONG_LIMIT` (24 h) for the types that wait for a subagent, a person or an ordered machine (`LONG_TYPES`).
+  An operation of a task whose working mode has a driver of its own has no such bound, as before (`moded_sql`).
 
-Each expiry writes the operation row (`finished_at`), a transition (`by_id` NULL = the hub), releases the dedupe slot
-and the review claim (`reviews.release_ended`, ADR-1145), writes the audit row `operation.expired` (actor: the
-hub) and, after the commit, sends the `operation` frame and the signal `operation.finished`. After the expiries of a
+Each expiry wakes the task that waits for the operation (`agent_hub.notifications.steps.operation_ended`). It writes the
+operation row (`finished_at`), a transition (`by_id` NULL = the hub), releases the dedupe slot and the review claim
+(`reviews.release_ended`, ADR-1145), writes the audit row `operation.expired` (actor: the hub) and, after the commit,
+sends the `operation` frame and the signal `operation.finished`. After the expiries of a
 transaction the states of their tasks follow (`agent_hub.sessions.taskstate.settle_all`, ADR-4581: a task whose last
 running operation expired no longer works) and the attention records of their tasks are refreshed, each once and all
 in one pass (`agent_hub.attention.store.refresh_all`, ADR-076): the records depend on the state after all of them, and
 one refresh per operation held the audit lock longer than all other writes together (#3049). The task rows are taken
 under the audit lock the job holds; only a transaction without that lock can hold one (a job that tries the lock, a
 work start, a placement), each for a bounded time and none of them waiting for this job. A later
-`operation_transition` of the runner for such an operation is answered by the outbox's state rules (`expired` again
-changes nothing; any other step is refused as `rejected`).
+`operation_transition` of the runner for such an operation is answered by the outbox's state rules
+(`agent_hub.outbox.handlers_operation`): `expired` again changes nothing, the real result of one that expired with
+`timeout` replaces the expiry and wakes the task once more, and any other step is refused as `rejected`.
 
 After the expiries every pass voids each `pending` Mac booking whose creating `mac.request` ended `expired` or `failed`
 (`void_bookings`, ADR-1106: no Mac was booked), so the workgroup can book anew at once and is not blocked until the
@@ -25,17 +39,21 @@ sweep reads the state of the operations, so it is idempotent and catches up afte
 after the expiries' commit and their frames and signals, without the audit lock (`agent_hub.macbooking.outbox`
 voids the booking of a request the runner ends, in the same outbox item).
 
-Last, every pass compares the stored task states with the derivation (`settle_lagging`, ADR-4581): a task with a
-running operation whose stored `idle` or `working` disagrees with `works_sql`. The states follow a device that goes
-away or returns by the signal of that change (`agent_hub.sessions.signals`), at once; the comparison stands beside
-that path, logs every task it still finds as a defect of it and derives it again. It reads without a lock, one
-statement over the tasks with a running operation, and takes the audit lock with a try only when it found one; at
-most `BATCH` tasks per pass, the rest in the next one.
+Last, every pass compares the stored task states with the derivation (`settle_lagging`, ADR-4581, ADR-4759), of the
+tasks that work, wait or are unknown and of those with a running operation. The states follow a device or the place of
+a test by the signal of that change (`agent_hub.sessions.signals`), at once, also a device whose offline time a
+heartbeat cleared (`agent_hub.stream.presence.Heartbeat.returned`); the comparison stands beside that path, settles the
+waits whose known end passed, derives again what else it still finds and logs each such task it corrected, once and
+after its commit, as a task that path lost (`settle_lagging`). It compares the stored task state alone: a resting task
+without a running operation whose session is being woken (ADR-4685) changes only its attention record with its device,
+is not found here and follows by the signal. It reads without a lock, `PAGE` tasks per statement, and takes the audit
+lock with a try only when it found a task, once per `BATCH` tasks; a held lock leaves the rest to the next pass.
 
 The job searches for overdue operations without any lock (`_due`), served by the partial index `operation_unstarted` of
-the operations that wait for their decision or their start, and takes the global audit lock only when it found one
-(ADR-1191: every audited write of the hub waits for that lock). Under the lock it reads the found operations again by
-the same limits (`_expire`), since one may have started or ended meanwhile.
+the operations that wait for their decision or their start and by `operation_executing` of those that execute, and
+takes the global audit lock only when it found one (ADR-1191: every audited write of the hub waits for that lock).
+Under the lock it reads the found operations again by the same limits (`_expire`), since one may have started or ended
+meanwhile.
 
 It takes that lock only with a try (`audit.chain.try_audit_lock`), so the job never waits for the audit lock.
 While another transaction holds the lock, the transaction is rolled back (`AuditHeld`) and the job searches and tries
@@ -65,12 +83,13 @@ from uuid import UUID
 from agent_hub.audit.chain import AuditHeld, try_audit_lock
 from agent_hub.jobs import Job
 from agent_hub.macbooking import store as mac_store
-from agent_hub.operations import reviews
+from agent_hub.notifications import steps
+from agent_hub.operations import reviews, waiting
 from agent_hub.operations.steps import FINISHED_SIGNAL, OperationRef, add_transition, audit_step
 from agent_hub.outbox.handlers_operation import operation_row
-from agent_hub.sessions.derive import works_sql
+from agent_hub.sessions.derive import ACTIVE_TASK_SQL, CONTINUED_TASK_SQL, moded_sql
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import HUB, settle_all
+from agent_hub.sessions.taskstate import HUB, outdated, settle_all
 
 LOG = logging.getLogger("agent_hub.operations")
 METRIC = "agent_operations_expire_held_total"
@@ -89,14 +108,44 @@ BATCH = 10
 HELD = 0
 """The passes of this process that ended because the audit lock stayed held (module docstring)."""
 _lock = threading.Lock()
-CODES = {"received": "hub_unreachable", "accepted": "timeout"}
+EXECUTING_LIMIT = timedelta(hours=4)
+TEST_LIMIT = timedelta(hours=10)
+TEST_TYPES = ("test.run",)
+"""The type whose attempts together may take longer than `EXECUTING_LIMIT` (`TEST_LIMIT`; a test compares the bound with
+the runner's limits)."""
+LONG_LIMIT = timedelta(hours=24)
+LONG_TYPES = (
+    "github.request_connection",
+    "human.approval",
+    "human.question",
+    "mac.request",
+    "mail.draft",
+    "mail.send",
+    "person.request",
+    "subagent.instruct",
+    "subagent.request",
+    "telegram.send",
+)
+"""The types whose execution waits for a subagent, a person or an ordered machine (`LONG_LIMIT`)."""
+CODES = {"received": "hub_unreachable", "accepted": "timeout", "executing": "timeout"}
 OVERDUE_SQL = (
     "((state = 'received' AND created_at <= %(received)s) OR (state = 'accepted' AND decided_at <= %(accepted)s))"
 )
 """An operation is overdue (`_limits`); the states are literals, so the index `operation_unstarted` serves it."""
+LOST_SQL = (
+    "(state = 'executing' AND started_at <= %(executing)s AND (started_at <= %(long)s OR type <> ALL(%(long_types)s))"
+    " AND (started_at <= %(test)s OR type <> ALL(%(test_types)s))"
+    f" AND NOT {moded_sql('hub.operation.task_id')})"
+)
+"""An operation has been executing for too long (`_limits`); the index `operation_executing` serves it. Not one of a
+task whose working mode has a driver of its own (`moded_sql`): it stays as it was."""
 DUE_SQL = (
     f"SELECT id FROM hub.operation WHERE {OVERDUE_SQL} AND id <> ALL(%(skipped)s::uuid[])"
     " ORDER BY created_at, id LIMIT %(batch)s"
+)
+LOST_DUE_SQL = (
+    f"SELECT id FROM hub.operation WHERE {LOST_SQL} AND id <> ALL(%(skipped)s::uuid[])"
+    " ORDER BY started_at, id LIMIT %(batch)s"
 )
 
 
@@ -136,13 +185,25 @@ def void_bookings(context: Any) -> int:
 
 
 def _limits(now: datetime) -> dict[str, Any]:
-    return {"received": now - RECEIVED_LIMIT, "accepted": now - ACCEPTED_LIMIT}
+    return {
+        "received": now - RECEIVED_LIMIT,
+        "accepted": now - ACCEPTED_LIMIT,
+        "executing": now - EXECUTING_LIMIT,
+        "test": now - TEST_LIMIT,
+        "test_types": list(TEST_TYPES),
+        "long": now - LONG_LIMIT,
+        "long_types": list(LONG_TYPES),
+    }
 
 
 def _due(context: Any, now: datetime, skipped: Collection[UUID]) -> list[UUID]:
-    """The oldest `BATCH` overdue operations without those of `skipped`, read without a lock."""
+    """The oldest `BATCH` overdue operations without those of `skipped`, read without a lock: those that never started
+    first, then those that execute for too long, each found by its own partial index."""
+    values = {**_limits(now), "skipped": list(skipped)}
     with context.pool.connection() as connection:
-        rows = connection.execute(DUE_SQL, {**_limits(now), "skipped": list(skipped), "batch": BATCH}).fetchall()
+        rows = connection.execute(DUE_SQL, {**values, "batch": BATCH}).fetchall()
+        if len(rows) < BATCH:
+            rows += connection.execute(LOST_DUE_SQL, {**values, "batch": BATCH - len(rows)}).fetchall()
     return [row[0] for row in rows]
 
 
@@ -155,7 +216,7 @@ def _expire(context: Any, now: datetime, due: list[UUID]) -> set[UUID]:
         try_audit_lock(connection)
         found = connection.execute(
             "SELECT id, org_id, wg_id, task_id, session_id, device_id, type, state, github_identity, triggered_by"
-            f" FROM hub.operation WHERE id = ANY(%(due)s) AND {OVERDUE_SQL}"
+            f" FROM hub.operation WHERE id = ANY(%(due)s) AND ({OVERDUE_SQL} OR {LOST_SQL})"
             " ORDER BY created_at, id FOR UPDATE SKIP LOCKED",
             {**_limits(now), "due": due},
         ).fetchall()
@@ -170,6 +231,8 @@ def _expire(context: Any, now: datetime, due: list[UUID]) -> set[UUID]:
             reviews.release_ended(connection, ref.id, now)  # its dedupe slot and its review claim (ADR-1145)
             audit_step(connection, ref, "expired", now, actor_kind="hub", actor_id=None, error_code=code)
             effects.org_frame(ref.org_id, "operation", operation_row(connection, ref.id))
+            # no runner tells this end: the task's main session learns it from the hub (ADR-4685)
+            steps.operation_ended(connection, ref.id, now, effects, told=False)
             effects.signal(
                 FINISHED_SIGNAL,
                 operation_id=ref.id,
@@ -181,45 +244,84 @@ def _expire(context: Any, now: datetime, due: list[UUID]) -> set[UUID]:
         # each task once: its state follows its running operations, then its record is refreshed (ADR-4581)
         settle_all(connection, [row[3] for row in found], now, HUB, effects)
     effects.flush()
+    if any(row[7] == "accepted" for row in found):  # it counted as waiting until now
+        waiting.left()
     return {row[0] for row in found}
 
 
-LAGGING_SQL = (
-    "SELECT t.id FROM hub.task t WHERE t.state IN ('idle', 'working') AND t.id IN (SELECT o.task_id"
-    " FROM hub.operation o WHERE o.state IN ('accepted', 'executing'))"
-    f" AND {works_sql('t.id')} <> (t.state = 'working') ORDER BY t.id LIMIT %s"
+ACTIVE_SQL = (
+    f"SELECT x.id FROM (SELECT t.id FROM hub.task t WHERE t.state IN {ACTIVE_TASK_SQL}"
+    " UNION SELECT o.task_id FROM hub.operation o WHERE o.state IN ('accepted', 'executing')"
+    f" UNION SELECT id FROM hub.task WHERE {CONTINUED_TASK_SQL}) x"
+    " WHERE %(after)s::uuid IS NULL OR x.id > %(after)s ORDER BY x.id LIMIT %(page)s"
 )
-"""The tasks with a running operation whose stored state disagrees with the derivation (`settle_lagging`): the running
-operations are read by the partial index `operation_task_running`, whose predicate names the same literal states."""
+"""One page of the tasks whose state can go out of date without a write of theirs (`settle_lagging`): those that work,
+wait or are unknown (`task_active`), those with a running operation (`operation_task_running`) and those that stand
+still after a refusal the platform continues after, whose wait `model_retry` ends at its time (`task_model_stopped`,
+ADR-4686); the literal states are those of the partial indexes."""
+PAGE = 100
+"""The tasks one read of the comparison derives."""
+
+
+def _lagging(context: Any, now: datetime) -> dict[UUID, bool]:
+    """The tasks whose stored state differs from the derivation (`taskstate.outdated`), read in pages without a
+    lock."""
+    found: dict[UUID, bool] = {}
+    after: UUID | None = None
+    while True:
+        with context.pool.connection() as connection:
+            rows = connection.execute(ACTIVE_SQL, {"after": after, "page": PAGE}).fetchall()
+            tasks = [row[0] for row in rows]
+            if tasks:
+                found.update(outdated(connection, tasks, now))
+        if len(tasks) < PAGE:
+            return found
+        after = tasks[-1]
 
 
 def settle_lagging(context: Any) -> int:
-    """The comparison beside the event path (ADR-4581): derive again the tasks whose stored state no longer follows
-    their running operations. Whether an operation counts depends on the device of its session; the subscriber of
-    `device.presence` and `device.retired` settles those tasks when the device changes
-    (`agent_hub.sessions.signals`), so a task found here is one that path lost - a hub process that ended before the
-    work ran, or a state stored before ADR-4581 - and it is logged as a defect of that path (`LAGGING_METRIC`). At
-    most `BATCH` tasks a pass, found without a lock and settled under the audit lock, which is only tried: while
-    another transaction holds it, the pass leaves them to the next one. How many it settled."""
-    now = context.clock()
-    with context.pool.connection() as connection:
-        lagging = [row[0] for row in connection.execute(LAGGING_SQL, (BATCH,)).fetchall()]
-    if not lagging:
-        return 0
-    LOG.warning(
-        "metric %s tasks=%s: the stored state did not follow a device, the event path lost it",
-        LAGGING_METRIC,
-        ",".join(str(task) for task in lagging),
-    )
-    effects = Effects()
-    try:
-        with context.pool.connection() as connection, connection.transaction():
-            try_audit_lock(connection)
-            settle_all(connection, lagging, now, HUB, effects)
-    except AuditHeld:
-        return 0
-    effects.flush()
-    return len(lagging)
+    """The comparison beside the event path (ADR-4581, ADR-4759): derive again the tasks whose stored state no longer
+    follows their parts. A wait for GitHub or for a continued turn whose known end passed (the runner was away then)
+    has no event and is settled here without a log entry. Every other change has its writer or its signal
+    (`agent_hub.sessions.signals`): a disconnect, a connect, a retirement, a heartbeat that clears an offline time
+    left on the device row (`agent_hub.stream.presence.Heartbeat.returned`) and the place of a test. So a task
+    corrected here for anything but that passed end, also beside one, is one that path lost - a hub process that ended
+    before the work ran, a batch that failed, or a state stored before ADR-4759 -, which is a defect of that path and
+    logged as one (`LAGGING_METRIC`, ADR-4581 section 1).
+
+    The search compares the stored task state, so it does not find a resting task without a running operation whose
+    session on the device is being woken (ADR-4685): the state of such a task does not depend on the device, only its
+    attention record does (`blocked/wake_pending` or `blocked/wake_unknown`), and that record follows by the signal
+    alone (`agent_hub.sessions.signals.DEVICE_TASKS`).
+
+    Found without a lock and settled `BATCH` tasks per transaction under the audit lock, which is only tried: while
+    another transaction holds it, the pass leaves the rest to the next one and logs nothing of it. How many it
+    corrected.
+
+    Only a task this pass corrected is logged, once, after its commit and so outside the audit lock: `settle_all`
+    reads each task again under the lock of its row, so a task the subscriber settled between the search and the lock
+    is no finding, and a corrected task is not found again."""
+    lagging = _lagging(context, context.clock())
+    tasks, settled = list(lagging), 0
+    for start in range(0, len(tasks), BATCH):
+        effects = Effects()
+        try:
+            with context.pool.connection() as connection, connection.transaction():
+                try_audit_lock(connection)
+                corrected = settle_all(connection, tasks[start : start + BATCH], context.clock(), HUB, effects)
+        except AuditHeld:
+            break
+        effects.flush()
+        settled += len(corrected)
+        lost = [task for task in corrected if not lagging[task]]
+        if lost:
+            LOG.warning(
+                "metric %s tasks=%s: the stored state did not follow its parts and the event path lost it, a defect of"
+                " that path (ADR-4581 section 1)",
+                LAGGING_METRIC,
+                ",".join(str(task) for task in lost),
+            )
+    return settled
 
 
 def _held() -> None:
@@ -258,4 +360,7 @@ def expire(context: Any) -> int:
     return total
 
 
-JOBS = (Job("operations.expire", INTERVAL_SECONDS, expire, initial_delay_seconds=30.0),)
+JOBS = (
+    Job("operations.expire", INTERVAL_SECONDS, expire, initial_delay_seconds=30.0),
+    Job(waiting.JOB, INTERVAL_SECONDS, waiting.run, initial_delay_seconds=15.0, wakeable=True),
+)

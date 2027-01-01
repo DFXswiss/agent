@@ -11,7 +11,9 @@ when the branch points at exactly the resolved commit: the earlier attempt creat
 An identity that may only read the repository creates the branch in its fork (the pre-check's `fork`, HOT-33):
 `from` is resolved in the repository, the fork is created when it has none yet (`fork.ensure`), a `from` that names a
 branch is brought to the repository's state in the fork first (`fork.sync`, merge-upstream), and the branch is created
-in the fork at the repository's commit. The result names the fork (`fork`).
+in the fork at the repository's commit. The result names the fork (`fork`) and what will not run for it
+(`fork_notice`). The pre-check takes that way only while the hub names no account that writes the repository
+(`branch_home.writes_here`).
 
 A company account's GitHub App (ADR-681 section 2) creates a branch whose files below `.github/workflows/` differ from
 the default branch with a token that holds `workflows: write` (`push.app_widens_new_ref`, `ops.widened_client`).
@@ -71,7 +73,8 @@ async def create_branch(ctx: OperationContext, client: GitHubClient) -> dict[str
     target, done = repo, {"branch": branch, "sha": sha}
     routed = ctx.data.get("fork")
     if isinstance(routed, dict):
-        target = done["fork"] = (await fork.ensure(client, repo, routed))[0]
+        target = (await fork.ensure(client, repo, routed))[0]
+        done |= fork.notice(repo, target)
         if not SHA_RE.fullmatch(source):
             await fork.sync(client, target, source)
     try:

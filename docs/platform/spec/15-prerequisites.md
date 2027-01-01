@@ -754,7 +754,7 @@ packages that add them.
   - Where: session suspension, session failure (a subagent)
   - Class: `technical`
   - Why it is needed: every model access the session may use is used up for now (the provider's quota); moving from the owner's own subscription to paid DFX access without consent would spend the organization's credit against the user's voluntary choice (E-11, ADR-081 §1)
-  - Handling: the step the platform starts (E-05): the platform first passes over the used-up subscription within its cost class by itself; with nothing allowed left the task waits with its release time (`working/quota_wait` "continues at 14:05") and continues by itself;
+  - Handling: the step the platform starts (E-05): the platform first passes over the used-up subscription within its cost class by itself; with nothing allowed left the task waits with its release time (`blocked/quota_wait` "continues at 14:05") and continues by itself;
     when DFX access would be available the card `quota_choice` offers "Continue with DFX access" (the task's consent) and, to the owner, "Always" (`fallback.own_to_dfx`), also as `agent-platform task model-consent` and `settings set --fallback on`; a new subagent session fails and its parent learns it (ADR-081 §3);
     a running subagent's turn waits and is continued once its access is free (§4 point 4, `model.retry`)
   - Started by: runner (fallback, wait, continuation), web client and agent tool (card)
@@ -1020,8 +1020,11 @@ packages that add them.
 - Code: `repo_read_only`
   - Where: operation
   - Class: `third_party`
-  - Why it is needed: the connected GitHub account may only read the repository (roles read, triage) and no fork can be used: the repository does not allow forks, GitHub refused one, or the connection may not write the fork; the platform never reaches past the rights of the account (HOT-33; with a usable fork the write goes through it by itself)
-  - Handling: the step the platform starts (E-05): the answer names the account, its rights and the step: an owner of the repository gives write access or allows forks
+  - Why it is needed: the GitHub account may only read the repository (roles read, triage), and one of two things holds; the platform never reaches past the rights of an account (HOT-33).
+    Either the account was chosen for the task while another account of the task writes the repository itself: the platform does not replace a chosen account and makes no fork, for which no light check starts.
+    Or no fork can be used: the repository does not allow forks, GitHub refused one, or the connection may not write the fork; with a usable fork and no writing account the write goes through the fork by itself.
+  - Handling: the step the platform starts (E-05): in the first case the answer names the writing account, and the session repeats the operation with it as `github_identity`.
+    In the second the answer names the account, its rights and the step: an owner of the repository gives write access or allows forks
   - Started by: person at GitHub
 - Code: `request_invalid`
   - Where: request

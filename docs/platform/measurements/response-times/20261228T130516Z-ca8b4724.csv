@@ -1,4 +1,0 @@
-ca8b4724,2026-12-28T13:01:54.604Z,2.3,,GET /v1/deploy-targets/{id}
-ca8b4724,2026-12-28T13:02:23.481Z,3.3,,GET /v1/workgroups/{wg}/deploy-targets
-ca8b4724,2026-12-28T13:03:48.761Z,4.5,,POST /v1/workgroups/{wg}/deploy-targets
-ca8b4724,2026-12-28T13:03:17.424Z,4.8,,PUT /v1/deploy-targets/{id}/ask

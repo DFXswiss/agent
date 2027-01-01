@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Protocol
 
 ANSWER_SECONDS = 30
@@ -57,15 +58,20 @@ class Pinned:
     org: str = ""
     workflows: bool | None = None
     check: Callable[[], None] | None = field(default=None, compare=False, repr=False)
-    """The executor's check of a merge owner's exemption the write rests on (`executor._proof`), which the writer calls
-    right before every send of the merge write - the merge call, its send again after a `401`, the one write more with
-    `workflows` and the enqueue - after any token it fetched for it: it raises `ProofLost` when the exemption holds no
-    more, and nothing is sent (follow-up of #4526, point S4). None for a write that rests on no exemption."""
+    """The executor's check of what the write rests on (`executor._proof`): the conditions on rules documents
+    (ADR-4767), no link set `off` for a merge the hub asked for by itself (`executor.OPT_OUT`), a merge owner's
+    exemption, the word that lets Review 2 follow the merge, and the kept facts the head was assessed on. The writer
+    calls it right before every send of the merge write - the merge call, its send again after a `401`, the one write
+    more with `workflows` and the enqueue - after any token it fetched for it: it raises `ProofLost` when one of them
+    holds no more, and nothing is sent (follow-up of #4526, point S4; #4601). None only before the executor set it."""
 
 
 class ProofLost(Exception):
-    """The merge owner's exemption a write rests on no longer holds right before its send (`Pinned.check`): nothing was
-    sent; the executor assesses the request again under the rules of everybody else (`executor.OWNER_CHANGED`)."""
+    """What a write rests on no longer holds right before its send (`Pinned.check`): nothing was sent, and the executor
+    assesses the request again. The text is the reason: `executor.OWNER_CHANGED` for the merge owner's exemption (then
+    under the rules of everybody else), `executor.REVIEW_CHANGED` for the word that lets Review 2 follow the merge,
+    `FACTS_PENDING` for the kept facts of the head, or, each refusing the request instead, `executor.OPT_OUT` for a link
+    set `off` or one of `rulesrelease.REASONS`."""
 
 
 OUTSIDE = "records_outside"
@@ -99,6 +105,11 @@ FROZEN = "frozen"
 second check, and never refuses it."""
 
 
+Generation = tuple[datetime, datetime]
+"""The generation of the kept facts of a head: `built_at` and `source_read_at` of its row of `hub.core_pull_facts`,
+which every build, renewal and carry writes anew."""
+
+
 @dataclass(frozen=True)
 class Assessment:
     """The decision engine's verdict on exactly `head_sha`: `passes` only when every condition holds."""
@@ -114,6 +125,13 @@ class Assessment:
     owned: bool = False
     """The assessment found the pull request to be a merge owner's (`agent_hub.automerge.owners`), so it lifted that
     person's exemption: the executor writes it only while that authority still holds (`executor._owner_gone`)."""
+    follows: bool = False
+    """It passes without a clean Review 2, which follows the merge (ADR-1153): the executor writes it only while a
+    release or the organization's setting still says so (`executor._follow_gone`)."""
+    generation: Generation | None = field(default=None, compare=False)
+    """Which kept facts of the head the assessment judged: the executor writes the merge only while exactly they are
+    kept and still decide (`executor._facts_moved`). None for an assessment that judged no kept facts of a core pull
+    request (no fresh ones, a pull request outside the core repositories, a test double): nothing more is checked."""
 
 
 @dataclass(frozen=True)

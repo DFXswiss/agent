@@ -9,7 +9,8 @@
   between the count and the mark or still holds the queue's row when the mark comes, and the job counts the oldest
   requests and nothing while the switch `task_todos` is off;
 - every enqueue point with the switch on and off: off, no row of `hub.release_todos_due` and not one statement more;
-  on, exactly one statement more, the last of its transaction; the reader passes the switch of its job to its write.
+  on, exactly one statement more, the last of its transaction but for `QUEUED_LAST`; the reader passes the switch of
+  its job to its write.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ import pytest
 from agent_hub.features import TASK_TODOS, Switches
 from agent_hub.glance import check
 from agent_hub.glance.stages import Outcome
+from agent_hub.measuring import renewal
 from agent_hub.pulls import handoff
 from agent_hub.pulls import reader as pull_reader
 from agent_hub.pulls import store as pull_store
@@ -42,6 +44,9 @@ ON = Switches("local", frozenset({TASK_TODOS}))
 OFF = Switches("local")
 SHA = "c" * 40
 FLOW = ("develop", "staging", "main")
+QUEUED_LAST = [contained.REPO, renewal._OURS]
+"""The end of a write of a pull request that queues its repository: after the queue only the question whether the pull
+request is one of a measuring run, as the lock of the measuring setting comes last (`renewal.moved`, ADR-2852)."""
 
 
 class Counting:
@@ -372,13 +377,14 @@ def test_the_job_counts_the_oldest_requests_and_nothing_while_off(
 
 
 def test_the_job_is_registered() -> None:
-    """Beside the three jobs of the pull requests outside the core list (`outside_write`, `outside_light`,
-    `outside_merge`)."""
+    """Beside the four jobs of the pull requests outside the core list (`outside_write`, `outside_light`, and
+    `outside_merge` with the one that lets its holds follow their links)."""
     assert [(job.name, job.interval_seconds, job.run) for job in jobs.JOBS] == [
         ("records.contained", contained.PASS_SECONDS, contained.count),
         ("records.outside_write", outside_write.INTERVAL_SECONDS, outside_write.sweep),
         ("records.outside_light", outside_light.INTERVAL_SECONDS, outside_light.sweep),
         ("records.outside_merge", outside_merge.INTERVAL_SECONDS, outside_merge.sweep),
+        ("records.outside_follow", outside_merge.FOLLOW_SECONDS, outside_merge.follow),
     ]
 
 
@@ -496,7 +502,7 @@ def _delivered(connection: Any, scene: Scene, number: int, *, on: bool, **fields
             connection, repo, number, fields=_fields(number, **fields), seq=number, now=NOW, count_contained=on
         )
     queued = contained.REPO in connection.statements
-    assert not queued or connection.statements[-1] == contained.REPO
+    assert not queued or connection.statements[-2:] == QUEUED_LAST
     return queued
 
 
@@ -569,7 +575,7 @@ def _read(connection: Any, scene: Scene, number: int, *, on: bool, state: str, b
     with connection.transaction():
         pull_store.write_pull(connection, _kept_repo(scene.org, scene.repo), found, context, cause="read", now=NOW)
     queued = contained.REPO in connection.statements
-    assert not queued or connection.statements[-1] == contained.REPO
+    assert not queued or connection.statements[-2:] == QUEUED_LAST
     return queued
 
 
@@ -601,13 +607,14 @@ def test_the_reader_passes_the_switch_of_its_job_to_its_write(monkeypatch: pytes
         connection: object, repo: object, pull: object, context: pull_store.Context, **kwargs: object
     ) -> Any:
         passed.append(context.count_contained)
-        return SimpleNamespace(changed=False, pending=False)
+        return pull_store.Written(changed=False, pending=False)
 
     release = _github_pull(40, state="open", base="staging", head="develop")
     monkeypatch.setattr(pull_reader, "repository_error", lambda answer: None)
     monkeypatch.setattr(pull_reader, "pull_of", lambda answer: {})
     monkeypatch.setattr(pull_reader, "parse_pull", lambda node, **wanted: release)
     monkeypatch.setattr(pull_store, "write_pull", write_pull)
+    monkeypatch.setattr(pull_store, "seen", lambda connection, repo, number: pull_store.Seen({}, None))
     monkeypatch.setattr(pull_reader, "transaction", lambda pool: nullcontext())
     reader = pull_reader.Reader(cast(Any, _ReaderApp()))
     context = SimpleNamespace(pool=None, clock=lambda: NOW, config=SimpleNamespace(features=ON if on else OFF))

@@ -4,7 +4,9 @@
 // whose quiet link leads here: the hub's pages of these entries alone (`core/monitoring/unassigned.ts`), read on while
 // the list is scrolled, with the same rows and charts as below the open card of a device on the page "Devices"
 // (`tree.ts`, `rows.tsx`). Live: the `metrics` frames of the org's channel reach the loaded entries through the store
-// (`showEntities`); the loaded pages are read again every `POLL_MS`.
+// (`showEntities`); the loaded pages are read again every `POLL_MS`. The hub gives the newest or the oldest first
+// (`useHubView`): the VMs by their creation, then the sessions by their last activity. The search covers the IDs and
+// the names of an entry and of its opened rows; the titles are sealed, so the browser searches them.
 import '../../../core/i18n/lazy/monitoring';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
@@ -14,6 +16,7 @@ import { showEntities } from '../../../core/store/slices/monitoring';
 import { FullListPage } from '../../calm/FullListPage';
 import { Info } from '../../calm/Info';
 import { ListFailed } from '../../calm/ReadState';
+import { type AskedView, useHubView } from '../../calm/useHubView';
 import { useFreshReload } from '../../hooks/useFreshReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -21,16 +24,20 @@ import { useAppEnv } from '../../shell/context';
 import { PagedNotes } from '../members/PagedNotes';
 import { usePagedList } from '../members/usePagedList';
 import { TreeContext, TreeRowView, treeRowAttributes } from './rows';
-import { rowKey, sameRow, type TreeRow, unassignedRows } from './tree';
+import { entryTexts, rowKey, sameRow, type TreeRow, unassignedRows } from './tree';
 import { POLL_MS, useTreeData } from './view';
 
-/** The loaded pages of the unassigned entries of `org`, and their entities with the live samples (null until read). */
-function useUnassigned(org: string) {
+/** The loaded pages of the unassigned entries of `org` in the order of the page's view, and their entities with the
+ *  live samples (null until read). */
+function useUnassigned(org: string, { view, took }: AskedView) {
   const { app } = useAppEnv();
   const [turn, setTurn] = useState(0);
   useEffect(() => app.watchMonitoring(org), [app, org]);
   useFreshReload(app.store, () => setTurn((value) => value + 1), POLL_MS);
-  const read = useCallback((before: string | null) => loadUnassigned(app.tasks, org, before, LIMIT), [app, org]);
+  const read = useCallback(
+    (before: string | null) => loadUnassigned(app.tasks, org, before, LIMIT, view).then(took),
+    [app, org, view, took],
+  );
   const pages = usePagedList(read, entryKey, turn);
   const { rows } = pages;
   useEffect(() => showEntities(app.store, org, rows === null ? null : loadedEntities(rows)), [app, org, rows]);
@@ -42,10 +49,15 @@ function useUnassigned(org: string) {
 export function UnassignedScreen() {
   const { org } = useParams() as { readonly org: string };
   const { t } = useI18n();
-  const { pages, entities } = useUnassigned(org);
+  const asked = useHubView<TreeRow>();
+  const { pages, entities } = useUnassigned(org, asked);
   const { actions, input } = useTreeData(org, entities);
   const items = useMemo(() => (input === null ? [] : unassignedRows(input)), [input]);
+  const texts = useMemo(() => entryTexts(items), [items]);
   const { hasMore, loading, failed, loadMore } = pages.paging;
+  // the entities follow the rows through the store: those of another order are none of this one
+  const ready = pages.rows !== null && input !== null;
+  const { sorts } = asked.controls;
   const title = t('monitoring.unassigned.title');
   return (
     <TreeContext.Provider value={actions}>
@@ -76,12 +88,15 @@ export function UnassignedScreen() {
         Row={TreeRowView}
         same={sameRow}
         rowAttributes={treeRowAttributes}
+        text={(row) => texts.get(row.key)!}
         // a VM stands with the rows of its opened sessions, so the rows are no number of the entries; the hub's number
         // of them stands at the link that leads here
         uncounted
-        ready={input !== null}
+        {...(sorts !== undefined && { sorts })}
+        sortStays
+        ready={ready}
         empty={
-          input === null ? (
+          !ready ? (
             pages.code === null && (
               <p className="text-gray-600" role="status" data-testid="monitoring.loading">
                 {t('monitoring.loading')}

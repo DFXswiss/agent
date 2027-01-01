@@ -135,6 +135,7 @@
   "save.failed": "Konnte nicht gespeichert werden: {reason}",
   "subscriptions.link": "Die gezählten Abos und ihre Stufen",
   "subscriptions.title": "Gezählte Abos",
+  "subscriptions.sort.cost": "Höchste Kosten zuerst",
   "subscriptions.intro": "Jedes Abo, das die Organisation im Zeitraum zählt. Wähle die Stufe jedes Abos: Die Wahl wird sofort gespeichert und gilt für den ganzen Zeitraum.",
   "subscriptions.search": "Nach Adresse oder Inhaber suchen",
   "subscriptions.none": "Die Organisation zählt in diesem Zeitraum kein Abo.",

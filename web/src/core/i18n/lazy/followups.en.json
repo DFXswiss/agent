@@ -1,0 +1,11 @@
+{
+  "device-key": "The device is assigned, but it did not receive the key of your own accounts. Reason: {reason}",
+  "ask": "The instruction is sent, but your request was not recorded at {about}. Reason: {reason}",
+  "account": "Your GitHub account could not be reported to the platform. Reason: {reason}",
+  "invite-name": "The invitation exists, but the name {about} was not saved. Reason: {reason}",
+  "admit-name": "The person is a member, but the name {about} was not saved. Reason: {reason}",
+  "admit-invites": "The person is a member, but their open invitation could not be closed. Reason: {reason}",
+  "first": "{count} steps failed; the first {shown} are listed here.",
+  "again": "Try again",
+  "close": "Close"
+}

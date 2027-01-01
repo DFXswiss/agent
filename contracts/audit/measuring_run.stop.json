@@ -2,6 +2,15 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/measuring_run.stop.json",
   "title": "audit detail measuring_run.stop",
-  "description": "detail of audit rows with action measuring_run.stop: an org admin (actor_id) stopped a measuring run (target) with POST /v1/orgs/{org}/measuring-runs/{id}/stop (ADR-2852). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
-  "$ref": "../common.json#/$defs/empty"
+  "description": "detail of audit rows with action measuring_run.stop: an org admin (actor_id) stopped a measuring run (target) with POST /v1/orgs/{org}/measuring-runs/{id}/stop (ADR-2852), with an empty detail, or the hub ended a renewal by itself, because the night's run takes over its rows (reason night_began). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "reason": {
+      "type": "string",
+      "enum": [
+        "night_began"
+      ]
+    }
+  },
+  "additionalProperties": false
 }

@@ -117,6 +117,8 @@
   "size.value": "{cpus} vCPU · {memory} Arbeitsspeicher · {disk} Platte",
   "vms": "VMs dieses Geräts",
   "vms.search": "VMs suchen",
+  "vms.sort.kind": "Nach Art",
+  "vms.sort.memory": "Am meisten Arbeitsspeicher genutzt zuerst",
   "vms.group": "Gruppe",
   "vm.kind.agent": "Agenten-VM",
   "vm.kind.pool": "Reserve-VM",

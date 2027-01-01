@@ -39,6 +39,7 @@ const OUTSIDE: Readonly<Record<string, string>> = {
     'the full list of the linked pull requests of a task: "Show all {n}" of its tab "Pull requests"',
   '/o/:org/t/:task/ci': 'the full list of the runs of the checks of a task: "Show all" of its tab "CI"',
   '/o/:org/t/:task/ci/checks': 'the full list of the checks of one of these runs: "Show all" of the run',
+  '/o/:org/t/:task/ci/waiting': 'the full list of the checks of a task that wait for a device: "Show all" of its tab',
   '/o/:org/t/:task/links': 'the full list of the links of a task, below its task page: "Show all {n}" of its links',
   '/o/:org/t/:task/fields': 'the full list of the custom fields of a task, below its task page: "Show all" of them',
   '/o/:org/t/:task/labels': 'the full list of the labels of a task, below its task page: "Show all" of its labels',
@@ -185,11 +186,18 @@ const VIEWS: Readonly<Record<string, string>> = {
   HubUnknown: 'src/ui/screens/pulls/PullsHubLists.tsx',
   UnknownLink: 'src/ui/screens/pulls/PullsHubLists.tsx',
   PullOverviewScreen: 'src/ui/screens/pull-overview/routes.tsx',
+  // ADR-4679: since when and why a branch of a repository is red, on the page of that repository only; the table of the
+  // repositories names the causes in a word each
+  Lights: 'src/ui/screens/repos/RepoScreen.tsx',
   // ADR-1153 (amendment of 2026-12-26): when the hub merges, on its page of the category "Organization"
   MergeRulesScreen: 'src/ui/screens/merge-rules/routes.tsx',
   MergeRulesAllScreen: 'src/ui/screens/merge-rules/routes.tsx',
   // ADR-3800 (amendment of 2026-12-29): the release branches of the organization, on the landing page of that page only
   ReleaseBranchesCard: 'src/ui/screens/merge-rules/MergeRulesScreen.tsx',
+  // ADR-1153 (amendment of 2026-12-30): whether an admin released one pull request, or one task with its pull requests,
+  // to merge after Review 1: each on its own page only, the pull request's page and the tab "Details" of the task
+  PullMergeAfter: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
+  TaskMergeAfter: 'src/ui/task-tabs/details/DetailsTab.tsx',
   // ADR-1811: the accounts and access of the members (`screens/members/AccessParts.tsx`), on the members page only - the
   // summary above the member card and a person's details in the dialog of its row's menu, no second list
   AccessSummary: 'src/ui/screens/members/MembersScreen.tsx',
@@ -771,9 +779,12 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/screens/open-pulls/EveryOpenPull.tsx',
     'src/ui/screens/open-pulls/OpenPullsScreen.tsx',
   ],
-  // the measuring runs (ADR-2852): from the head of the repository overview, and the way back of their two list pages;
-  // the page itself builds the addresses of these lists from its own, and `parts.tsx` holds the address
+  // the measuring runs (ADR-2852): from the head of the repository overview, and the way back of their three list pages;
+  // the page itself builds the addresses of these lists from its own, and `parts.tsx` holds the address; the notice of
+  // a run that stands still opens it as well
   '/o/:org/repos/measuring': [
+    'src/ui/screens/notifications/useOpen.ts',
+    'src/ui/screens/repos/AllGivenUpScreen.tsx',
     'src/ui/screens/repos/AllMeasuringScreen.tsx',
     'src/ui/screens/repos/AllNightsScreen.tsx',
     'src/ui/screens/repos/MeasuringScreen.tsx',
@@ -929,6 +940,9 @@ const SHOWN = '/o/:org?show=';
 const LIST_ROUTES: Readonly<Record<string, string>> = {
   '/o/:org/audit': 'src/ui/screens/audit/AuditScreen.tsx',
   '/o/:org/workgroups': 'src/ui/screens/workgroups/WorkgroupsScreen.tsx',
+  // every alert rule of the platform with its state (ADR-4754)
+  '/platform/alerts': 'src/ui/screens/platform-alerts/PlatformAlertsScreen.tsx',
+  '/platform/operations/sources': 'src/ui/screens/platform-ops-sources/PlatformOpsSourcesScreen.tsx',
 };
 
 /** The sub-pages of the calm pages (ADR-796, rule E-70): the one place of a full list, or of the items of one thing,
@@ -1074,6 +1088,16 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/members',
     module: 'src/ui/screens/members/MemberAccessScreen.tsx',
   },
+  // every item of the operations page (06-web.md section 7.8). The state of a runner device stands on that page and on
+  // the platform overview, the exception to E-61 of ADR-4753: the operations page shows one line of state per item of
+  // every kind with the age of its value (an offline device: its last contact), and the line of a device links to its
+  // page `/platform/fleet/:device`, the one place of its other values. The line of a registered operations source links
+  // to `/platform/operations/sources` in the same way, the one place of its results, and the line of a firing alert to
+  // `/platform/alerts`, the one place of every rule
+  '/platform/operations/all': {
+    landing: '/platform/operations',
+    module: 'src/ui/screens/platform-operations/PlatformOperationsAllScreen.tsx',
+  },
   '/platform/invites/all': {
     landing: '/platform/invites',
     module: 'src/ui/screens/platform-invites/PlatformInvitesAllScreen.tsx',
@@ -1177,6 +1201,7 @@ const SUB_PAGES: Readonly<
   // every run of the platform's own checks and every check of one run (ADR-691): the tab "CI" shows the first ten
   '/o/:org/t/:task/ci': { landing: '/o/:org/t/:task', module: 'src/ui/screens/task/CiScreen.tsx' },
   '/o/:org/t/:task/ci/checks': { landing: '/o/:org/t/:task', module: 'src/ui/screens/task/CiScreen.tsx' },
+  '/o/:org/t/:task/ci/waiting': { landing: '/o/:org/t/:task', module: 'src/ui/screens/task/CiScreen.tsx' },
   // the action record of a session's browser: the tab "Browser" of the session shows the newest ten; its address lies
   // below the task of the session, its way back leads to that tab
   '/o/:org/t/:task/sessions/:session/record': {
@@ -1570,6 +1595,11 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/repos/measuring',
     module: 'src/ui/screens/repos/AllNightsScreen.tsx',
   },
+  // every row of develop that needs a person before it is too old (ADR-2852)
+  '/o/:org/repos/measuring/given/all': {
+    landing: '/o/:org/repos/measuring',
+    module: 'src/ui/screens/repos/AllGivenUpScreen.tsx',
+  },
   '/o/:org/repos/:owner/:name': {
     landing: '/o/:org/repos',
     module: 'src/ui/screens/repos/RepoScreen.tsx',
@@ -1578,6 +1608,11 @@ const SUB_PAGES: Readonly<
   '/o/:org/repos/:owner/:name/pulls': {
     landing: '/o/:org/repos/:owner/:name',
     module: 'src/ui/screens/repos/RepoListScreen.tsx',
+  },
+  // everything behind the red branches of one repository (ADR-4679)
+  '/o/:org/repos/:owner/:name/branches': {
+    landing: '/o/:org/repos/:owner/:name',
+    module: 'src/ui/screens/repos/BranchListScreen.tsx',
   },
   // ADR-1516 as a calm page (owner decision of 2026-12-18), below the one entry "Pull Requests" (owner decision of
   // 2026-12-19): every repository of the open pull request overview, and one repository's open pull requests

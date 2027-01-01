@@ -11,6 +11,7 @@ from typing import Any
 from agent_hub.orgs import logs
 from agent_hub.watchers import store
 from tests.platform.hub.conftest import switched_off
+from tests.platform.hub.orders import both_orders
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.support.conftest import Roots
 from tests.platform.hub.support.test_support import release
@@ -130,6 +131,26 @@ def test_the_list_is_newest_first_bounded_and_counted_by_the_hub(board: Board) -
     assert (admin.id, "manual") in open_watches(board, task)
     access(board, admin, revoked=False)
     assert watchers(reader, task)["total"] == 3
+
+
+def test_the_list_comes_in_both_orders(board: Board) -> None:
+    """LISTS-VIEWS-TIMES: who watches longest first with `sort=oldest`, never a person who does not read the task."""
+    scene = board.scene
+    task = capture(board, scene.writer)
+    for person in (scene.reader, scene.admin):
+        tick(board)
+        watch(person, task)
+    listed = both_orders(scene.reader.browser, f"/v1/tasks/{task}/watchers", "watchers")
+    assert [row["user_id"] for row in listed] == [scene.admin.id, scene.reader.id, scene.writer.id]
+    assert watchers(scene.reader, task, limit="1", sort="oldest")["total"] == 3
+    access(board, scene.admin, revoked=True)
+    oldest = watchers(scene.reader, task, sort="oldest")
+    assert [row["user_id"] for row in oldest["watchers"]] == [scene.writer.id, scene.reader.id]
+    assert (oldest["total"], oldest["next_before"]) == (2, None)
+    # the order is read after the right: a stranger learns nothing from a refused one
+    refused = scene.stranger.browser.get(f"/v1/tasks/{task}/watchers", params={"sort": "name"}, **FREE)
+    unknown = scene.stranger.browser.get(f"/v1/tasks/{new_id()}/watchers", params={"sort": "name"}, **FREE)
+    assert (refused.status_code, refused.json()) == (unknown.status_code, unknown.json())
 
 
 def test_another_person_is_added_by_whoever_writes_the_task(board: Board) -> None:

@@ -208,6 +208,54 @@
             "failed"
           ],
           "additionalProperties": false
+        },
+        "children": {
+          "description": "The user's subagents among them that wait for their first decision, without which they do not start, and the time of the oldest one's request (null while none waits).",
+          "type": "object",
+          "properties": {
+            "pending": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "oldest_requested_at": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "pending",
+            "oldest_requested_at"
+          ],
+          "additionalProperties": false
+        },
+        "all_children": {
+          "description": "For a user with a platform role: the same as children for the subagents of every person.",
+          "type": "object",
+          "properties": {
+            "pending": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "oldest_requested_at": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "pending",
+            "oldest_requested_at"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [

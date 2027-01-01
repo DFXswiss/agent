@@ -11,6 +11,9 @@ are the repository, the run's ID, whether it belongs to a pull request of the ta
 head branch and the workflow's file. The device refuses nothing by them. `decide`, in this order:
 
 - registered without `rerun_target`: it passes; a runner before ADR-3800 refuses every run but the task's own itself;
+- the workflow file ran heavy work in the CI (`workflowruns.catalog.HEAVY`): refused `heavy_workflow`, on every branch,
+  however old the run is, for its failed jobs and for every job, also for a run of the task's own (`own`): heavy work
+  never runs in the CI, not on an order either (ADR-4554);
 - `own`: it passes;
 - `fork`: refused `fork`;
 - the event `release`, `deployment` or `deployment_status` (`RELEASE_EVENTS`): refused `release_event`;
@@ -31,19 +34,25 @@ head branch and the workflow's file. The device refuses nothing by them. `decide
 A refusal is `rejected` with `CODE` before anything is forwarded, and answers its reason (`rerun_target: {refused}`,
 `answered`), whose sentence the session reads (`agent_runner.github.rerun_facts`). A repetition decides again; when the
 run would pass now (the repository left the hub's list, or a delivery arrived in between) it names no reason, and the
-stored refusal stands. At most six statements, each by an index (ADR-1191): the release branches of the organization, by
-the primary key, for a run every rule on the facts alone lets pass; then the probe of `hub.core_repo`
-(`pullpage.coordinated`) and the four of `origin`.
+stored refusal stands. The reason `heavy_workflow` is named only to a device that announced `rerun.heavy`
+(`device.features.RERUN_HEAVY`): the parser of an older runner takes no reason it does not know, so it gets the same
+refusal without a reason. That rule reads the facts alone.
+
+At most six statements, each by an index (ADR-1191): the release branches of the organization, by the primary key, for a
+run every rule on the facts alone lets pass; then the probe of `hub.core_repo` (`pullpage.coordinated`) and the four of
+`origin`.
 """
 
 from __future__ import annotations
 
+from collections.abc import Container
 from typing import Annotated, Any
 
 import psycopg
 from pydantic import Field, StringConstraints
 
 from agent_hub.auth.fields import Strict
+from agent_hub.device.features import RERUN_HEAVY
 from agent_hub.operations import pullpage
 from agent_hub.workflowruns import catalog, origin, releasebranches
 from agent_hub.workflowruns.models import RUN_ID_MAX
@@ -61,7 +70,8 @@ UNKNOWN = "unknown"
 RELEASE_BRANCH = "release_branch"
 RELEASE_WORKFLOW = "release_workflow"
 COORDINATED = "coordinated"
-REASONS = (FORK, RELEASE_EVENT, TAG, UNKNOWN, RELEASE_BRANCH, RELEASE_WORKFLOW, COORDINATED)
+HEAVY_WORKFLOW = "heavy_workflow"
+REASONS = (FORK, RELEASE_EVENT, TAG, UNKNOWN, RELEASE_BRANCH, RELEASE_WORKFLOW, COORDINATED, HEAVY_WORKFLOW)
 """Every reason of a refusal (`contracts/api/device-operations.response.json`)."""
 
 
@@ -99,8 +109,11 @@ def _by_place(connection: Connection, facts: RerunFacts, branch: str, *, org: ob
 
 def decide(connection: Connection, operation_type: str, facts: RerunFacts | None, *, org: object) -> str | None:
     """The reason of the refusal of check H4d (module docstring), None when the registration passes it."""
-    if operation_type != TYPE or facts is None or facts.own:
+    if operation_type != TYPE or facts is None:
         return None
+    heavy = catalog.heavy(facts.repo, facts.workflow)
+    if heavy or facts.own:
+        return HEAVY_WORKFLOW if heavy else None
     reason = _by_facts(facts)
     if reason is not None or facts.event is None or facts.branch is None:
         return reason or UNKNOWN
@@ -113,10 +126,13 @@ def decide(connection: Connection, operation_type: str, facts: RerunFacts | None
     return TAG if kind == origin.TAG else UNKNOWN
 
 
-def answered(reason: str | None, decision: tuple[str, str | None]) -> dict[str, Any]:
+def answered(reason: str | None, decision: tuple[str, str | None], *, features: Container[str]) -> dict[str, Any]:
     """The field of the answer of `decision` (its state and error code): `{"rerun_target": {"refused": <reason>}}` of a
-    refusal by H4d, empty for every other one and without a reason."""
-    return {FIELD: {"refused": reason}} if reason is not None and decision == ("rejected", CODE) else {}
+    refusal by H4d, empty for every other one, without a reason and for a reason the device, which announced
+    `features`, does not read (module docstring)."""
+    if reason is None or decision != ("rejected", CODE):
+        return {}
+    return {} if reason == HEAVY_WORKFLOW and RERUN_HEAVY not in features else {FIELD: {"refused": reason}}
 
 
 def replayed(
@@ -126,8 +142,9 @@ def replayed(
     decision: tuple[str, str | None],
     *,
     org: object,
+    features: Container[str],
 ) -> dict[str, Any]:
     """`answered` for a repeated registration, whose reason is decided again (module docstring)."""
     if decision != ("rejected", CODE):
         return {}
-    return answered(decide(connection, operation_type, facts, org=org), decision)
+    return answered(decide(connection, operation_type, facts, org=org), decision, features=features)

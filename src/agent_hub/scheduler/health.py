@@ -15,13 +15,25 @@ The hub counts what failed to *start* on a device - not what a session or a job 
   `extensions.known_code` replaces by `upstream_error` (for example `unavailable` when the declaration of a
   `command` could not be read from the session's workspace). All count on purpose: each time the device did not give
   the session the work VM it asked for, the code cannot tell them apart, and since a session counts once, a device
-  is excluded only when three sessions met it within the window. `workvm_unavailable` does not count: the
+  is excluded only when three sessions met it within the window. `workvm_unavailable` alone does not count: the
   runner answers it when it started nothing (work VMs not switched on, image or boundary not ready, the volume
   away), and also to a resume whose start failed while the volume of the slot homes was away or its instance could
   not be confirmed gone - then it keeps the VM stopped with its disk (`_start_stopped`, `_resume_held`) - and to a
   new VM whose start failed because the network boundary did not hold (`_boot`, #3224). All of them are a
   state of the device's setup the hub does not count; the runner's own alert `agent-runner-vm-start-failed` still
   fires on the starts that failed;
+- **placed VMs that started and never answered** (`PLACED_SQL`; the outage of 2026-12-31): sessions whose work VM or
+  test VM the hub placed on the device (`hub.work_placement`, its `target`), where the VM started (`started_at`), and
+  whose source then gave it up (`cancelled` with `GIVEN_UP`, the word of every end that is no release, no end of the
+  session or task and no restart) while a `workvm.request` or `test.run` of that session ran that failed
+  `PLACED_UNANSWERED`. The source's runner ends a start that way when the VM it was told runs does not open its task
+  volume or the start does not reach its caller (`agent_runner.workvm.manager`, `obtain`). The request's own row
+  names the session's device and a code that also stands for a start that began nothing, so the failure counted
+  nowhere: on 2026-12-31 about two of three such starts failed for hours on every device and each device showed no
+  failure. It counts for the target on purpose, as `upstream_error` does for the device of the request: the device
+  did not give the session the VM, and the rows cannot tell a device whose runner does not answer from a hub that
+  admits the stream of the first call too late. When every device fails that way, consequence 2 leaves none out, and
+  the count and its alert show the outage on each;
 - **starts without a model access because of the device** (`ACCESS_CAUSES`, task 01a29cae, the incident of
   2026-12-22): sessions that ended `failed` with `model_access_unavailable` or `combination_unavailable` before they
   ever worked, whose newest access decision on that device named no access, held no eligible subscription and excluded
@@ -84,6 +96,48 @@ fail, and tasks without a model keep going to it."""
 WORKVM_START_FAILED = "upstream_error"
 """The error code of a `workvm.request` whose VM the runner tried and failed to start, or that went wrong
 unexpectedly - an executor exception or a code outside the closed list (module docstring)."""
+PLACED_TYPES = ("workvm.request", "test.run")
+"""The operations that start a VM the hub may place on another device: the work VM and the test VM of a run."""
+PLACED_UNANSWERED = "workvm_unavailable"
+"""The error code of such an operation whose placed VM started and never reached its session (module docstring). Alone
+it counts nothing: only together with a placement that started and was given up meanwhile (`PLACED_SQL`)."""
+GIVEN_UP = "stopped"
+"""`hub.work_placement.reason` of a placement its source ended for a cause the hub's route does not name
+(`agent_hub.workplace.store.REASON_CANCEL`; `agent_runner.workvm.placed_source.CANCEL_REASONS` maps every teardown
+that is no release, no end of the session or task and no restart to it, the failed start among them)."""
+PLACED_SQL = (
+    "SELECT p.target AS device_id, p.session_id AS id FROM hub.work_placement p"
+    f" WHERE p.state = 'cancelled' AND p.reason = '{GIVEN_UP}' AND p.started_at IS NOT NULL"
+    " AND p.ended_at >= %(start_since)s AND {placements}"
+    " AND EXISTS (SELECT 1 FROM hub.operation o WHERE o.session_id = p.session_id"
+    f" AND o.type IN ({', '.join(repr(kind) for kind in PLACED_TYPES)}) AND o.state = 'failed'"
+    f" AND o.error_code = '{PLACED_UNANSWERED}' AND o.created_at <= p.started_at"
+    " AND o.created_at >= p.started_at - %(request_span)s AND o.finished_at >= p.started_at"
+    " AND o.finished_at >= p.ended_at - %(given_up_within)s)"
+)
+"""SQL of the sessions whose placed VM started on a device and was given up inside a failed start (module docstring):
+the placements of the device given up in the window (partial index `work_placement_given_up` of migration
+`20261231202800_placed_start_failures`, whose predicate is written as the same constants), each with one probe of its
+session's failed starts without an answer (partial index `operation_placed_unanswered` of migration
+`20270101001218_placed_unanswered_requests`, likewise) for one that was under way when the VM started. A VM given up
+for another cause - a larger one replaced it, its keep time passed, a test run ended - has no such operation around
+its start and does not count, and neither does a VM that started while an unrelated start of its session was failing
+and was given up long after that one had ended (`GIVEN_UP_WITHIN_SECONDS`): the source gives the VM of a failed start
+up before it answers the request. Every normal end of a placed test VM is such a row as well, and for it the probe finds
+nothing: it reads the session's failed starts of `REQUEST_SPAN_SECONDS` before the start only, inside that index, not
+the session's other operations and not its whole history."""
+REQUEST_SPAN_SECONDS = 7200
+"""How long before the start of its placed VM a request may have been made to count as the start that was given up:
+above the time a request waits for a VM and the 90 minutes a test VM lives, so no request that was under way is
+left out, and it bounds the probe of `PLACED_SQL` to the session's operations of that time."""
+GIVEN_UP_WITHIN_SECONDS = 900
+"""How long after the failed request ended its placed VM may have been given up to count: the source ends the VM before
+it answers the request (`agent_runner.workvm.manager`, `obtain`), but a hub that does not take that end - the trouble
+the count is to show - hears it again only from the source's pass once a minute (`agent_runner.workvm.tasks`), so the
+end may be stored minutes after the answer; this covers about fifteen such passes. A VM that lived on longer after the
+request had failed belongs to another start. Inside this time the rows cannot tell the two apart: a VM that started
+while an unrelated start of its session was failing and ended within it counts as well, which the threshold of
+several sessions tempers."""
 START_WINDOW_SECONDS = 1800
 """How far back start failures count: long enough for a device that keeps failing, short enough for one that was
 repaired to take work again by itself."""
@@ -141,13 +195,14 @@ FAILURES_SQL = (
     + " UNION"
     " SELECT o.device_id, o.session_id FROM hub.operation o WHERE o.type = 'workvm.request' AND o.state = 'failed'"
     f" AND o.error_code = '{WORKVM_START_FAILED}' AND o.finished_at >= %(start_since)s AND {{operations}}"
-    ") failed GROUP BY device_id ORDER BY device_id"
+    " UNION " + PLACED_SQL + ") failed GROUP BY device_id ORDER BY device_id"
 )
 """SQL of the start failures per device in the window (the partial indexes of migration
 `20261211210149_device_start_failures`, whose predicates are written as the same constants, so the planner uses them
-in every plan mode): one per session - a session whose start failed and whose work VM requests failed too, or that
-asked for a work VM several times after failed starts (the answer is `retryable`), counts once (`UNION` of device and
-session)."""
+in every plan mode; `PLACED_SQL` for the placed VMs): one per session - a session whose start failed and whose work VM
+requests failed too, or that asked for a work VM several times after failed starts (the answer is `retryable`), counts
+once (`UNION` of device and session); a session whose placed VMs were given up on several devices counts once on
+each."""
 PRESENT = "{column} IN (SELECT d.id FROM hub.device d WHERE d.state <> 'removed')"
 """The restriction of the textfile's count to devices that are not removed (their series ends with the removal)."""
 
@@ -159,6 +214,8 @@ def params(now: datetime) -> dict[str, Any]:
         "access_causes": list(ACCESS_CAUSES),
         "device_refusals": list(DEVICE_REFUSALS),
         "refused_for": RUNNER_REFUSED_TIME,
+        "request_span": timedelta(seconds=REQUEST_SPAN_SECONDS),
+        "given_up_within": timedelta(seconds=GIVEN_UP_WITHIN_SECONDS),
         "start_since": now - timedelta(seconds=START_WINDOW_SECONDS),
     }
 
@@ -169,13 +226,17 @@ def failures(connection: Connection, now: datetime, devices: Collection[str] | N
     found = params(now)
     if devices is None:
         query = FAILURES_SQL.format(
-            sessions=PRESENT.format(column="f.device_id"), operations=PRESENT.format(column="o.device_id")
+            sessions=PRESENT.format(column="f.device_id"),
+            operations=PRESENT.format(column="o.device_id"),
+            placements=PRESENT.format(column="p.target"),
         )
     else:
         if not devices:
             return {}
         query = FAILURES_SQL.format(
-            sessions="f.device_id = ANY(%(devices)s::uuid[])", operations="o.device_id = ANY(%(devices)s::uuid[])"
+            sessions="f.device_id = ANY(%(devices)s::uuid[])",
+            operations="o.device_id = ANY(%(devices)s::uuid[])",
+            placements="p.target = ANY(%(devices)s::uuid[])",
         )
         found["devices"] = sorted(devices)
     return {str(row[0]): int(row[1]) for row in connection.execute(query, found).fetchall()}

@@ -13,7 +13,13 @@ and `Mirrored.answer` answers those reads in GitHub's form, so the rules decide 
   build waits for the projector at most `hubfacts.PROJECTED_S`).
 - *The ledger shows no gap* (`gapless`): GitHub's own list of deliveries of every webhook the hub compares was compared
   within `ledger.COMPARED_SECONDS`, its last list request was answered, no import is due, and no delivery of `EVENTS`
-  is missing. A hub that compares no webhook proves nothing here.
+  is missing that names the repository of the pull request or none. GitHub's list names the repository of a delivery and
+  neither its pull request nor its commit, so a missing one holds every pull request of its repository, one that names
+  no repository holds all, and one of another repository holds none (since 2026-12-31; before, any open gap held every
+  build of the hub). With more than `ledger.MAX_MISSING` open gaps nothing is proven for any repository. A hub that
+  compares no webhook proves nothing here. A gap closes when its delivery is stored, which is before the projector
+  wrote what it says: until then the build waits as for any stored delivery, also for one stored after the build began
+  (`ARRIVING`).
 - *Two witnesses agree*: the pull reader, which asks GitHub itself, read the repository without an error and began its
   last completed reconciliation at most `RECONCILED_S` ago, and its row and the mirror's name the same state, draft,
   head and base; no delivery of the pull request is older than the reader's newest time of it by more than `SLACK_S`,
@@ -50,7 +56,7 @@ Beyond that each fact has its own condition:
   leave out - a run that ends `startup_failure` has no check run at all -, an empty list, also of statuses beside
   the hub's own, a head without any check, and the hub's own displays, the entry of the light checks among them, which
   no count holds (`derive.counts_as_check`) and a rule reads (`Mirrored._entered`). The reader is no
-  witness of these: for a head just pushed the hub fills its row from deliveries (`pulls.handoff.head_ci`). So only the
+  witness of these: for a head just pushed the hub fills its row from deliveries (`pulls.sync.head_ci`). So only the
   ledger shows a lost one, and it proves them from `BEFORE_S` before the opening, since a branch can be pushed and
   checked before its pull request, up to the newest change as for the lists, and up to the newest delivery of a check,
   a status or a workflow run of the commit. A build right after one of these therefore asks GitHub for them.
@@ -81,8 +87,10 @@ What no delivery carries stays a request: whether GitHub can merge the pull requ
 approver's permission.
 
 `Mirrored.proven_at` says until when the ledger proves the rows, `PROVEN_S` before its newest compared delivery: facts
-kept again without a build are of that time, not of now (`agent_hub.automerge.unchanged`). The statements run in the
-reader's jobs, never in a request of the Agent API (ADR-1191).
+kept again without a build are of that time, not of now (`agent_hub.automerge.unchanged`). The facts of a build keep it
+too (`hub.core_pull_facts.proven_at`): a walk of the ledger over several passes, as after a long outage, ends long after
+the newest delivery it compared, so no fixed time before the build proves that a run does not exist. The statements run
+in the reader's jobs, never in a request of the Agent API (ADR-1191).
 """
 
 from __future__ import annotations
@@ -173,16 +181,32 @@ THREADS = (
     " AND owner = %(owner)s"
 )
 _OPEN = (
-    "(SELECT g.event FROM hub.gh_delivery_gap g WHERE g.hook = h.hook AND g.closed_at IS NULL"
+    "(SELECT g.event, g.repository_id FROM hub.gh_delivery_gap g WHERE g.hook = h.hook AND g.closed_at IS NULL"
     " AND g.reason = '{reason}' ORDER BY g.delivered_at LIMIT %(most)s)"
 )
 GAPS = (
     "SELECT EXISTS (SELECT 1 FROM unnest(%(hooks)s::text[]) h(hook) CROSS JOIN LATERAL ("
     + " UNION ALL ".join(_OPEN.format(reason=reason) for reason in ledger_store.OPEN_REASONS)
-    + ") o WHERE o.event IS NULL OR o.event = ANY(%(events)s))"
+    + ") o WHERE (o.event IS NULL OR o.event = ANY(%(events)s))"
+    " AND (o.repository_id IS NULL OR o.repository_id = %(repository)s))"
 )
-"""Whether an open gap is of one of `EVENTS` or of no named event, by the partial index of each reason: the order and
-the limit keep each read on it, whatever share of the never deleted table the statistics expect to match."""
+"""Whether an open gap is of one of `EVENTS` or of no named event, and of the repository or of none GitHub's list named,
+by the partial index of each reason: the order and the limit keep each read on it, whatever share of the never deleted
+table the statistics expect to match. The limit is `ledger.MAX_MISSING`, above which `gapless` does not ask, so no gap
+is left out unseen."""
+ARRIVING = (
+    "SELECT CASE WHEN count(*) = %(ahead)s THEN max(n.seq) ELSE max(n.seq) FILTER (WHERE EXISTS (SELECT 1"
+    " FROM unnest(%(hooks)s::text[]) h(hook) JOIN hub.gh_delivery_gap g ON g.hook = h.hook"
+    " AND g.delivery_id = n.delivery_id WHERE g.repository_id IS NULL OR g.repository_id = %(repository)s)) END"
+    " FROM (SELECT w.seq, w.delivery_id FROM hub.github_delivery_raw w CROSS JOIN hub.gh_position p"
+    " WHERE p.name = 'projector' AND w.seq > p.seq ORDER BY w.seq LIMIT %(ahead)s) n"
+)
+"""The newest stored delivery that still waits for the projector and that a gap of the repository, or of no named one,
+was listed for: a lost delivery that arrived after all, by a redelivery or from GitHub's record (`deliveryledger
+.contents`). Its gap closes when it is stored, which is before its content is projected, so until then the mirror lacks
+what it says as it did while the gap was open, whatever number the build waits through (`load`). The stored deliveries
+after the projector's position by the primary key, at most `AHEAD` of them, each with one probe of the gaps' unique
+index per webhook; while `AHEAD` wait, the newest of them counts, as in `SCENE`."""
 _GIVEN_UP = (
     " SELECT 1 FROM hub.gh_delivery_gap g WHERE g.hook = h.hook AND g.closed_by IN ('settled', 'expired', 'import')"
     " AND g.repository_id {repository} AND g.event {event} AND g.delivered_at >= %(since)s"
@@ -243,7 +267,9 @@ without any of them, and whether a rebuild may have cleared them (`doubtful`), b
 run without `created_at` counts with its `as_of`. No index holds that expression, which keeps the read on the commit's
 index: for the bare `min(w.created_at)` the server may walk `gh_workflow_run_newest` through every run of the repository
 until it meets one of the head."""
-STATEMENTS = (SCENE, UNSEEN, DIGESTS, ACTED, DRAFT_EVENTS, THREADS, GAPS, LOST, KNOWN, COMMIT, HEAD_NOW, OLDEST)
+STATEMENTS = (
+    SCENE, UNSEEN, DIGESTS, ACTED, DRAFT_EVENTS, THREADS, GAPS, ARRIVING, LOST, KNOWN, COMMIT, HEAD_NOW, OLDEST,
+)  # fmt: skip
 """The statements of this module beside those of `ghmirror.sessionread` and `ghmirror.ci`, each by a key or an index of
 the pull request (`tests/platform/hub/automerge/test_mirrored_timing.py` times each)."""
 _LAST = 2**62
@@ -574,8 +600,9 @@ def _lost_since(connection: Any, repository: int, oldest: datetime) -> bool:
 def doubtful(connection: Any, repo_id: UUID, number: int, built_at: datetime) -> bool:
     """Whether a delivery of checks may have been lost that facts built at `built_at` did not see, by the rule of
     `_lost`, for whoever keeps such facts without a build (`hubfacts._carry`). It asks the ledger itself and needs no
-    proven mirror: `load` hands out nothing while any gap is open, also another repository's, or while the ledger is
-    behind, and no `doubted` head where the rows are not certain, but the ledger knows the loss all the same. Where
+    proven mirror: `load` hands out nothing while a gap of the repository or of no named one is open or while the ledger
+    did not compare every webhook in time, and no `doubted` head where the rows are not certain, but the ledger knows
+    the loss all the same. An open gap counts here as in `load`: its repository's or no named one's. Where
     nothing of the head is stored it looks back from the build. During a rebuild of the mirror the rows do not show how
     old the head is, so it is doubtful, as is a pull request the hub has no row of."""
     row = connection.execute(OLDEST, {"repo": repo_id, "number": number}).fetchone()
@@ -593,9 +620,12 @@ def _unseen(row: Sequence[Any] | None) -> str:
     return buildhours.NO_ROW if row[2] else buildhours.NOT_RECONCILED
 
 
-def gapless(connection: Any, hooks: Collection[str], now: datetime) -> list[ledger_store.Health] | None:
-    """The rows of the webhooks when GitHub's own lists of deliveries show none of `EVENTS` missing now (module
-    docstring), else None."""
+def gapless(
+    connection: Any, hooks: Collection[str], repository: int, now: datetime
+) -> list[ledger_store.Health] | None:
+    """The rows of the webhooks when GitHub's own lists of deliveries show none of `EVENTS` missing now for the
+    repository with GitHub's ID `repository` (module docstring), else None. A webhook whose list was not compared, or
+    with more open gaps than can be looked through, says nothing of any repository."""
     rows = [item for item in ledger_store.health(connection) if item.hook in hooks]
     if not hooks or len(rows) != len(hooks):
         return None
@@ -607,9 +637,26 @@ def gapless(connection: Any, hooks: Collection[str], now: datetime) -> list[ledg
         return rows
     if missing > ledger.MAX_MISSING:  # an outage of the webhook, too many to look through for their events
         return None
-    values = {"hooks": sorted(hooks), "events": list(EVENTS), "most": ledger.MAX_MISSING}
+    values = {"hooks": sorted(hooks), "events": list(EVENTS), "repository": repository, "most": ledger.MAX_MISSING}
     row = connection.execute(GAPS, values).fetchone()
     return None if row[0] else rows
+
+
+def _ahead(
+    connection: Any, row: Sequence[Any], hooks: Collection[str], now: datetime
+) -> tuple[int | None, list[ledger_store.Health] | None]:
+    """The number of the stored delivery a build of the pull request of `row` (`SCENE`) waits for, None without one,
+    and the webhooks' rows where the ledger shows no gap (`gapless`). `ARRIVING` is asked after `gapless`: a gap that
+    one saw closed has its delivery stored, so this read sees that delivery waiting or the projector beyond it. And it
+    is asked before any row of the mirror is read, so what `load` reads then is read after the projection."""
+    if row[13] is not None:
+        return int(row[13]), None
+    listed = gapless(connection, hooks, row[0], now)
+    if listed is None:
+        return None, None
+    values = {"hooks": sorted(hooks), "repository": row[0], "ahead": AHEAD}
+    arriving = connection.execute(ARRIVING, values).fetchone()[0]
+    return (None if arriving is None else int(arriving)), listed
 
 
 def _page(connection: Any, statement: str, pull: Mirrored | Sequence[Any], after: int) -> list[Any]:
@@ -643,15 +690,15 @@ def load(
     if row[12]:
         proof.nothing(buildhours.REBUILD)
         return None
-    if row[13] is not None:
+    ahead, listed = _ahead(connection, row, hooks, now)
+    if ahead is not None:
         proof.nothing(buildhours.PROJECTING)
-        return Projecting(int(row[13]))
+        return Projecting(ahead)
     github_id, repo, state, draft, sha, base, count, updated_at, checks_state, counts = row[:10]
     key = (github_id, number, repo.partition("/")[0])
     repository = Repository(github_id, row[14])
     names = {"repository": key[0], "number": number, "owner": key[2]}
     held = connection.execute(sessionread.HELD, {**names, "text": False}).fetchone()
-    listed = None if held is None else gapless(connection, hooks, now)
     if held is None or listed is None:
         proof.nothing(buildhours.NO_ROW if held is None else buildhours.GAP)
         return None

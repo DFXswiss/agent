@@ -93,9 +93,9 @@ def governs(repo: str, base: str) -> bool:
 
 
 def opens(repo: str, base: str, head: str) -> bool:
-    """The pull request is this release: the only head branch its text can name (`FIXED`), so an approval can exist.
-    Every other one into `main` stays governed (`governs`) and has nowhere to be approved."""
-    return governs(repo, base) and head == HEAD_BRANCH
+    """The pull request is this release: exactly the two branches its text can name (`FIXED`), so an approval can exist.
+    Every other one into `main`, in any case of letters, stays governed (`governs`) and has nowhere to be approved."""
+    return governs(repo, base) and (base, head) == (BRANCH, HEAD_BRANCH)
 
 
 ORIGIN = "release"

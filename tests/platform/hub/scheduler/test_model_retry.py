@@ -8,12 +8,16 @@ The credentials of both programs act alike and leave the same audit rows (owner 
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from typing import Any
 from uuid import UUID
 
 import pytest
 from psycopg.types.json import Jsonb
 
+from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
 from agent_hub.crypto.encoding import format_time
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import load
@@ -21,6 +25,7 @@ from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions import model_kinds, model_retry, recovery
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.scheduler.access_cases import (
     CASES,
@@ -485,6 +490,41 @@ def test_a_credential_that_arrived_while_the_start_ran_continues_at_once(desk: D
     else:
         assert found == [("failed", None)]
         assert _attempts(desk, first) == []
+
+
+@pytest.mark.parametrize("waits", ["the failure", "the worker"])
+def test_nobody_waits_for_the_audit_lock_behind_the_owners(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, waits: str
+) -> None:
+    """A part of an outbox push holds the audit lock when a session's failure asks for the owner's lock: while another
+    writer holds the audit lock, neither the failure nor the worker's attempt holds the owner's (`lock_owner`)."""
+    monkeypatch.setattr(scheduler_signals, "model_retry", lambda _owner: None)  # the worker never runs
+    monkeypatch.setattr(model_retry, "IN_REQUEST", 0)
+    writer = desk.scene.writer.id
+    act: Callable[[], object]
+    if waits == "the worker":
+        task, _first = _failed(desk, FIRST)
+        assert _store(desk, writer, FIRST.kind) == 0
+        act = partial(model_retry.continue_later, desk.hub.app.state.hub, UUID(writer))
+    else:
+        task, first = started(desk, FIRST)
+        [(device,)] = desk.rows("SELECT device_id::text FROM hub.session WHERE id = %s", first)
+        on = desk.scene.device if device == desk.scene.device.id else desk.scene.other_device
+        desk.walk(first, "vm_assigning", device=on)
+        desk.hub.clock.advance(1)
+        act = partial(desk.transition, first, "failed", FIRST.reason, device=on)
+    pool = desk.hub.pool
+    with ThreadPoolExecutor(1) as beside:
+        with pool.connection() as other, other.transaction():
+            other.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+            done = beside.submit(act)
+            until_waiting(pool, what=f"{waits} (for the audit lock)")
+            free = other.execute(
+                "SELECT pg_try_advisory_xact_lock(%s, hashtext(%s::text))", (model_retry.OWNER_LOCK, writer)
+            ).fetchone()
+        done.result(30)
+    assert free == (True,)
+    assert len(mains(desk, task)) == (2 if waits == "the worker" else 1)
 
 
 @pytest.mark.parametrize("release", RELEASES.values(), ids=RELEASES)

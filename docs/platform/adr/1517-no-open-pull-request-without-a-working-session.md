@@ -9,11 +9,14 @@ Amended by the ADR-1882 amendment of 2026-12-23: a head whose Review 2 names the
 Amended by the ADR-1882 second amendment of 2026-12-23: the same holds when a task of the pull request cannot start the preferred model at all, and a Review 2 due for such a pull request names the base's `review2_model` (`openpulls.store._unstartable`).
 Amended on 2026-12-27 (section 8): who a pull request waits for stands only in the hub, never as a label or a text on GitHub, and no session records a wait.
 Amended on 2026-12-28 (section 9): a head with a refused row of the test runs is told at once, with the rows and their reasons.
+Amended on 2026-12-31 (section 10): a wake names the next step, none is given for a step only a person can take or after a person's stop, two wakes per state are the limit, which the task then shows, and a device that takes no notice is shown as unknown.
+Amended on 2026-12-31 (section 11): a pull request the hub takes the base into is left alone meanwhile.
+Amended on 2027-01-01 (section 12): the guard and the status of a task follow an event or a deadline by themselves, and the pass of every minute is the safety net.
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-76](../KONZEPT.md#e-76), [E-83](../KONZEPT.md#e-83), [E-88](../KONZEPT.md#e-88), [E-89](../KONZEPT.md#e-89)
 - Deviates from DESIGN.md: no
 - Summary: The hub guarantees for every open pull request of a core repository it links to a task that a session works on it, or that the hub keeps that the pull request waits for a person (section 8).
-  An idle task is woken by the hub's notice, an ended or closed one gets a new main session from the hub, again every hour while nothing changes (section 6; before 2026-12-19 at most once per pull request and head).
+  An idle task is woken by the hub's notice, an ended or closed one gets a new main session from the hub, once more an hour later while nothing changes; then the task shows a person that the wakes changed nothing (sections 6 and 10).
   Behind the switch `open_pull_guard` (`src/agent_hub/features.json`).
   The hosted orchestrator reads which task answers for a pull request (`pr show`, `pr list`), and `task list --org` with a filter applied in the tool reads every task.
 
@@ -54,7 +57,8 @@ The owner answered the orchestrator's finding that open draft pull requests of D
   - `notice`: the newest main session of the open task has ended its turn (`idle`, `suspended`); the device hands the hub's notice to it, which starts its next turn.
   - `start`: the task is closed, or its newest main session ended, or it has none; the hub starts a new main session with the reason `platform_open_pull`, reopening a closed task as a person's prompt does, and the notice goes to that session.
   - `gave_up`: a session the hub started for this head ended again without a new head; recorded once (no second start until section 6 made it hourly), and the task's attention shows the failed session to its owner.
-- A person's stop and the close of the task do not hold the guard back: a person who no longer wants a pull request closes it.
+- The close of the task does not hold the guard back: a person who no longer wants a pull request closes it.
+  A person's stop of an open task does since section 10.
 - Each order is audited `pr.unattended {pull_id, number, step}` on the task, with the hub as actor (`pull_id` the hub's row of the pull request).
 - The device that hands the notice reports it delivered, audited `pr.unattended` with the step `delivered` and the device as actor.
 - The reason `platform_open_pull` is one of `prompts.RETRY_REASONS` (the new session takes over the prompts its predecessor did not deliver), and the conflict watch never starts a session after one the guard started.
@@ -149,9 +153,100 @@ The amendment of 2026-12-21 of [ADR-1882](1882-review-2-prefers-the-accepted-sec
 - An entry the hub could not read yet is not told: the hub reads it again.
 - The notice keeps the kind `pull`, so no runner version is raised for it.
 
+### 10. Amendment of 2026-12-31: the next step, a person's stop and the limit (#4684)
+
+Observed on 2026-12-30 and 2026-12-31 in the audit rows `pr.unattended`: a finished release was told five times although only a person may merge it, an unchanged head was told again after each answer, and a head other people moved was told once per head.
+Nobody saw that these wakes changed nothing.
+
+- **Whose**: this section holds only for the platform's own pull requests (`openpulls.store.Pull.own`): one the platform's App opened, or one opened from the confirmed GitHub account of a merge owner of the organization.
+  The merge owners are the audited setting `hub.org_merge_owner` ([ADR-695](695-auto-merge-per-task-and-pull-request.md), `automerge.owners.AUTHOR`), so no login stands in the code.
+  One of any other author, and one of an account nobody confirmed, keeps sections 1 to 9 as they were: the hourly notice with its general text, without a limit.
+- **The next step**: the guard reads who acts next from the row the hub keeps of every open pull request (`hub.core_pull_shown`, `agent_hub.openpulls.wakes`), only while that row describes the pull request as it is now.
+  The order keeps the first open step (`hub.core_pull_order.next_step`), its audit row names it, and the notice says it in words.
+  While the row is outdated the guard orders nothing, since the hub works it out again within seconds; an order then would use up a wake for a step a person has or that runs.
+  A row whose passes see it outdated for ten minutes (`GUARD_AFTER`) holds nothing back any longer: then, and without any row, the notice keeps its general text.
+- **The order of the steps** is the one of the repository's rules (`wakes.STEPS`): what needs a new head, Review 1, the light checks, the heavy runs, their rows, Review 2, Ready.
+  The heavy runs and their rows are steps of their own, read from the kept facts of exactly the head.
+  A review that is not due is named nowhere, neither here nor on the page "Pull Requests" (`pulls.shown`): none of a release, and no Review 2 where the merge rule lets it follow the merge.
+- **Only a person can take it**: the guard orders nothing; the task already shows the person's merge.
+- **It runs**: while a check, a review, an operation or the hub's own merge runs, or the next step waits for a result (the light checks, which start by themselves, the judgement of its rows, GitHub's merge state), the guard orders nothing for at most an hour; what runs longer counts as lost.
+  The age of a check run is that of its own start.
+  Every other age counts from the first pass of the guard that saw exactly this wait at this head (`hub.core_pull_wait`): another head or another awaited thing starts it anew, and so does a wait that ended and comes back.
+  A push to the base moves none of these times, although it moves the newest change of the pull request (`hub.core_pull.changed_at`).
+  It also sends a finished head back to GitHub's merge state, so that state, Ready and the merge by the hub count as one wait.
+  The task's last turn says nothing of it, so a task that rests for days is not woken for a step that began just now.
+  A pull request that was closed and opened again starts its wait anew, since no pass looked at it meanwhile.
+- **Its merge is held**: the hub keeps the condition that holds the merge of a finished head (`hub.core_pull_shown.merge_hold`).
+  One the hub meets by itself (`wakes.HUB_HOLDS`: it has yet to judge, read or assess the head again, or carries out another merge into the base) counts as running, for at most an hour as well.
+  Every other one is the session's: its notice names the condition as it is when the notice is handed.
+- **It waits**: while the main session goes on by itself at a known time (model quota, GitHub's quota, the repetition after a model error), the guard orders nothing until then.
+  A session suspended for model quota without a known end is left alone while the attention record of its task names that wait.
+- **Stopped**: after a person stopped the newest main session of an open task or interrupted its last turn, the guard orders nothing until the next turn a person starts.
+  A closed task is still taken over (section 2).
+- **The limit**: a state is the open step of a pull request since the newest input of a person to the task or since the task last pushed work of its own, whichever is later.
+  A head somebody else moved, a rebase, and a push that brings nothing but a merge of the base start no new state while the same step is open.
+  A push after a rebase is work, and so is one after a merge of the base when the task made more than the one commit of that merge since its head before.
+  Limits, from what the hub stores of a commit: a repair inside the commit of the merge does not count, and a commit the task made in another repository meanwhile does.
+  One state gets two wakes (`wakes.MAX_WAKES`), the number of ADR-1490, and all steps together six (`wakes.MAX_TOTAL`), so steps that take turns end as well; then the guard records the order `limit` once, audited `pr.unattended` with the open step.
+  Only wakes of this rule count, which are the orders that keep a step, or `unknown` where the hub knew none (`wakes.UNKNOWN`): the hourly notices from before the release have neither, and would have ended the wakes of a task at once.
+- **Shown**: while `limit` is the newest order of an open pull request of the idle task, its attention record is `blocked/pulls_unfinished` ([ADR-076](076-situation-view-and-attention-categories.md) rule 6).
+  It ends with a person's input, work the task pushed, another wake, the end of the pull request, or once no agent has the next step.
+  A closed task shows nothing, so the guard opens it again for its `limit`, without a session; when a person closes it once more, it stays closed.
+- **A silent device**: a notice the session's device did not take within an hour woke nobody, so it does not count as a wake.
+  The silence begins with the latest of the first notice the device did not take since it last took one, the end of the session's own wait and the end of its last turn.
+  That first notice may be one of an earlier head, so a head somebody else moves does not start the silence anew; the record shows only an order of the present head.
+  The notice of the present head is on offer for ten minutes (`GUARD_AFTER`) before the silence is recorded, so a device that is back takes it first.
+  The guard records it once per silence and head as the order `unheard` with that beginning (`silent_since`), audited `pr.unattended`, and the attention record is `blocked/pulls_unheard` since then: whether the agent still works is unknown.
+  The hub derives the state word `unknown` for it, never `failed`, so page, CLI and API say the same, and `diagnose` names it as a finding instead of a running task.
+  It wakes no hosted orchestrator, since none of its events says unknown; the next pass by its schedule reads the state.
+  It ends once the session works again or the notice was handed; a device that is silent again after such a turn is recorded again.
+- **Review 2 of another model** (section 7): the notice of an own pull request names first the open step that comes before Review 2 (`wakes.BEFORE_REVIEW2`), and Review 2 runs at the head that follows from it.
+  While such a step runs, this order waits as well.
+- A refused row the session was not told of (section 9) and the first order of section 7 are given beyond the limit, each once, and count as wakes.
+- **No wait as work** ([E-106](../KONZEPT.md#e-106)): the section adds no state of a task or a session.
+  The `limit` is a wait for a person.
+  Page, CLI and API read it from the one stored attention record, which holds its category, its reason, the reference to the main session and `since`, the time the record entered its category.
+  The open step and the time of the order stay on the order (`hub.core_pull_order.next_step`, `ordered_at`) and in its audit row; the record does not name them.
+  The guard asks for the open pull request and for what runs, never for the task state `idle`, so it still fires once a waiting task has a state of its own.
+- The decision needs neither the working mode `coordinator` nor the switch `pull_supervision`; rule 5 (section 5) holds unchanged.
+- The pass of every minute stays (since section 12 as the safety net), with one read by keys more per own pull request, a write of one row when its wait changed, one indexed read more for a task that may be woken and one more when a wake is due.
+- **Locks**: `hub.core_pull_wait` names its pull request without a foreign key, because the check of one locked the row of `hub.core_pull` while the guard waited for the audit lock, and the registration of a review record takes those two the other way round.
+  Every decision waits for a lock only for a moment; one left over is rolled back whole and comes first in a pass that follows soon ([ADR-4716](4716-the-mirror-runs-in-a-process-of-its-own.md) section 7).
+- Not chosen: a second supervision beside the guard, since two mechanisms would wake one state twice, and a longer pause between endless wakes, since each one still starts a model turn that changes nothing.
+
+### 11. Amendment of 2026-12-31: a pull request the hub takes the base into
+
+- The hub takes the base into a finished pull request that is only behind ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4, "The base is taken in"); no session has anything to do for it.
+- So the guard orders nothing while the base merge holds its place, or while the pull request's merge request waits with `base_taking`, `base_place`, `base_session` or `base_unread` (`merging.basetake.leads`, rule 6 of `agent_hub.openpulls.store`).
+- It orders as before once the hub does nothing more by itself: with `base_unconfirmed`, after a request that ended for the base, and after the 30 minutes of the place.
+- A refused row of the test runs (section 9) is told all the same, since no base merge repairs it.
+- The rule holds for the pull requests of every author and is asked before section 10, after the rules of section 2, so it costs no statement for the pull requests those leave alone.
+
+### 12. Amendment of 2027-01-01: the event and the deadline act, the pass is the safety net
+
+The pass of every minute was the way by which a change reached the guard and the status of a task, against rule [E-105](../KONZEPT.md#e-105): the end of a check at a resting task waited for it, and a closed pull request left the shown limit standing until the recheck.
+
+- **Events**: each is noted after its commit for the job `openpulls.step` (`agent_hub.openpulls.noted`), with the notes of the coordinator's step ([ADR-3487](3487-a-finished-pull-request-is-decided-at-once.md)), one entry in memory and no statement.
+  They are a delivery or a review record of a pull request, also its close and its merge (`pulls.told.announce`), the facts of its newest change (`automerge.hubfacts`), a stored next step that changed (`coordinator.nextstore`), and the end of a turn or an operation (`session.rested`, `operation.finished`).
+- **Deadlines**: a decision that ends with the time alone says when (`store.Step.due`), for example ten minutes after a turn or an hour after a wake, and the job comes at that time.
+- **The pass**: one read by keys says what the noted pull requests need, and a pull request whose task works needs nothing more.
+  For a resting task the pass makes the hub's decision anew, brings the status up to it (`attention.jobs.follow`), works out the next step and lets the guard decide.
+- **Facts first**: the guard waits for the facts of the newest change, whose build is an event of its own, for at most ten minutes (`GUARD_AFTER`); until then the hub may take the next step itself.
+  Every build of changed facts notes its pull request, whatever the working mode of its task.
+  A lock or a failed read at the end of the ten minutes does not start them again, and a pull request the hub builds no facts of is not waited for.
+- **Bounds**: a pass takes at most 50 pull requests and 50 tasks, and the next one follows at once with the rest.
+  A part of a pass that fails is logged and costs the other decisions nothing.
+- **The safety net**: `openpulls.sweep` and `attention.recheck` still run every minute and log a warning with the pull request or the task for what they had to correct, since an event or a deadline should have brought it.
+  The first round of a new process is none: notes and deadlines live in memory, and that round, within seconds of the start, decides every open pull request and sets the deadlines again.
+- **Without an event** stay the status of a pull request outside the core repositories and a wait whose end a runner never reported: the minute pass corrects them, and the warning names the first ones.
+  What the hub works out from several rows, such as the place in the merge queue, reaches the guard with the pass of `coordinator.next_steps` every five seconds.
+- A decision waits for a lock only for a moment; one left over comes first in a pass that follows soon ([ADR-4716](4716-the-mirror-runs-in-a-process-of-its-own.md) section 7).
+  The task is only tried; while another writer holds it, the decision alone is repeated a second later.
+- Not chosen: a shorter interval of the pass, since it stays a timer and reads every open pull request each time, and a decision inside the write that changed something, since that write would then wait for it.
+
 ## Consequences
 
-- An open pull request linked to a task stands still for at most about ten minutes plus one pass, unless the hub keeps that it waits for a person.
+- An open pull request linked to a task stands still for at most about ten minutes, unless the hub keeps that it waits for a person, a person stopped the task, a step of it runs, only a person can take its next step, or the limit of section 10 is reached and shown.
 - The hub deletes nothing (E-66): the orders stay, an overwritten row is kept by `hub.keep_row()`.
 - The release raises the runner version: its runners are released before its hub (`docs/platform/runbooks/platform-release.md` §1.2).
 - Not covered: a pull request of a repository that is no core repository, and one whose task the hub cannot read from a link or its title.

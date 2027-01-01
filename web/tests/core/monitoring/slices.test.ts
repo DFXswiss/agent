@@ -551,6 +551,37 @@ describe('audit slice', () => {
     expect(view.next).toBeNull();
   });
 
+  it('keeps each order as a view of its own and says whether the hub took it', async () => {
+    const t = setup();
+    const order = { sort: 'oldest', text: '', filters: {} } as const;
+    const key = viewKey(ORG, NO_FILTERS, undefined, 'oldest');
+    expect(key).not.toBe(viewKey(ORG, NO_FILTERS));
+    const seqs = () => auditView(t.store.getState().audit, key).rows.map((row) => row.seq);
+    t.client.on(`GET /v1/orgs/${ORG}/audit`, (_body, target) =>
+      target.includes('before=')
+        ? page([auditRow(3, T0 + 2)], null)
+        : page([auditRow(1, T0), auditRow(2, T0 + 1)], 'c'),
+    );
+    await loadAudit(t.context, ORG, NO_FILTERS, false, undefined, order);
+    await loadAudit(t.context, ORG, NO_FILTERS, true, undefined, order);
+    expect(seqs()).toEqual([1, 2, 3]);
+    expect(t.client.calls.every((call) => call.target.includes('sort=oldest'))).toBe(true);
+    expect(t.store.getState().audit.ordered).toEqual({ [ORG]: true });
+    // a hub of before (another client, so nothing of the refusal is known): its own list, and no order is offered
+    const old = setup();
+    old.client.on(`GET /v1/orgs/${ORG}/audit`, (_body, target) => {
+      if (target.includes('sort=')) throw new HubError('request_invalid', 400);
+      return page([auditRow(2, T0 + 1), auditRow(1, T0)], null);
+    });
+    await loadAudit(old.context, ORG, NO_FILTERS, false, undefined, order);
+    expect(auditView(old.store.getState().audit, key)).toMatchObject({ status: 'ready', next: null });
+    expect(old.store.getState().audit.ordered).toEqual({ [ORG]: false });
+    // a page without an order says nothing of it
+    await loadAudit(old.context, ORG, NO_FILTERS, false, 10);
+    expect(old.store.getState().audit.ordered).toEqual({ [ORG]: false });
+    expect(old.client.calls.at(-1)!.target).not.toContain('sort=');
+  });
+
   it('keeps loaded rows on a failure and drops late answers', async () => {
     const t = setup();
     t.client.on(`GET /v1/orgs/${ORG}/audit`, () => page([auditRow(2, T0)], 'c'));

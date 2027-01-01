@@ -1,5 +1,0 @@
-e78f0d1a,2026-12-29T02:18:14.752Z,16.4,,PUT /v1/device/credentials/{owner}/{kind}
-e78f0d1a,2026-12-29T02:18:52.733Z,3.5,,PUT /v1/device/model-credentials/{owner}/{kind}
-e78f0d1a,2026-12-29T02:18:58.068Z,10.1,,PUT /v1/me/credentials/{kind}
-e78f0d1a,2026-12-29T02:19:05.481Z,3.1,,PUT /v1/me/model-credentials/{kind}
-e78f0d1a,2026-12-29T02:19:11.189Z,3.7,,PUT /v1/orgs/{org}/kas

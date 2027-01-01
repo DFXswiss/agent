@@ -1,15 +1,14 @@
 """ML-20 (timing, ADR-1191 sections 2, 3 and 6, rule E-87, the owner's rule that every request and every statement
-answers within 100 ms): every request of the five routes of `agent_hub.ciplace` and every statement under them and
-under the job `ciplace.place` answers within 100 ms while another transaction holds the global audit lock
+answers within the maximum): every request of the five routes of `agent_hub.ciplace` and every statement under them and
+under the job `ciplace.place` answers within the maximum while another transaction holds the global audit lock
 (`AUDIT_LOCK`) `HOLD_SECONDS` at a time, again and again - as every writer of the audit chain does, in production up
 to 3.6 s (2026-12-18).
 
 No route takes the placement lock (`store` "Time"): `place` only stores the request, `poll` reads, `report` and
 `cancel` lock only their own row, and the routes' write log rows wait for their place in the chain instead of waiting
 for the lock (`readwait.CI_PLACEMENT_ROUTES`, migration `20261222210500_audit_wait_ci_placement`). The job runs again
-and again in a thread beside the requests and only tries the lock (`try_audit_lock`): a step that finds it held is
-rolled back and tried again, so the job places the checks in the gaps between two holds, and none of its statements
-waits.
+and again in a thread beside the requests and takes the audit lock nowhere: its steps take the placement lock alone
+(`occupancy.lock_alone`), so the job places the checks also while the audit lock is held.
 
 Measured at the hub (`agent_hub.http.timing`), each route with its own figures and every statement of the routes and
 of the job: `room`; `place` (new requests); `place` again with the same tickets; `poll` (until the job placed them);
@@ -43,7 +42,7 @@ from agent_hub.audit import readwait
 from agent_hub.audit.chain import AUDIT_LOCK, verify_chain
 from agent_hub.ciplace import jobs, store
 from agent_hub.features import CI_CHECK_ANYWHERE
-from agent_hub.http import limits, timing
+from agent_hub.http import limits, maximum, timing
 from agent_hub.scheduler import load
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.ciplace.test_routes import FULL, linked, scene
@@ -54,8 +53,8 @@ from tests.platform.hub.tasks.support import Desk
 
 __all__ = ["scene"]
 
-BOUND = 0.100
-"""ADR-1191 section 1: every request and every statement within 100 ms, each single one."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every request and every statement within the maximum, each single one."""
 CALLS = 10
 BASE = "/v1/device/ci-placements"
 JOB = "job ciplace.place"
@@ -106,7 +105,8 @@ def _figures(found: timing.Timings, measured: Measured) -> None:
             continue
         owners.add(f"POST {route.route}")
         measured.lines.append(
-            f"{route.route}: {route.count} requests, slowest {route.largest * 1000:.1f} ms, {route.over} over 100 ms"
+            f"{route.route}: {route.count} requests, slowest {route.largest * 1000:.1f} ms,"
+            f" {route.over} over the maximum"
         )
         measured.over += route.over
         measured.slowest = max(measured.slowest, route.largest * 1000)

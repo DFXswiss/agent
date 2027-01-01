@@ -75,6 +75,9 @@ session (of its newest sample) is of a workgroup the caller reads; anything else
 device and the VMs the member sees on it (`of_device`), `part=vm` with `vm` the visible sessions on that VM with their
 work VMs, at most `limit` of each session (`of_vm`), each with `total` and in the order of the whole overview.
 
+**Order of a page** (contracts/changes/LISTS-VIEWS-DEVICES.md): `sort=oldest` turns the page of the unassigned entries,
+of the VMs of a device and of the sessions of a VM round, with a cursor of its own (`Part`, `agent_hub.events.views`).
+
 **CPU state** (CPU-HEALTH, `cpu_state`): every VM and work VM of the overview carries `ok`, `tight` or `full` from its
 newest fresh sample when that measured the CPU (`cpu_state`, thresholds as constants), null without one; a work VM is
 judged on the busy share of its job limit (`cpu_job_busy_ratio`, vCPUs - 1, which its runner sends). The samples carry
@@ -111,7 +114,7 @@ from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.db.arrays import entity_array, uuid_array
 from agent_hub.errors import HubError
-from agent_hub.events import paging
+from agent_hub.events import paging, views
 from agent_hub.monitoring.rollup import (
     BUCKET_SECONDS,
     GAUGES,
@@ -124,6 +127,7 @@ from agent_hub.monitoring.rollup import (
 )
 from agent_hub.orgs.rights import wg_access
 from agent_hub.scheduler.core import CAPACITY_FIELDS
+from agent_hub.sessions.work import Meaning, served
 from agent_hub.stream.sse import readable_scopes
 from agent_hub.workgroups.read import device_window, org_devices
 
@@ -483,6 +487,10 @@ class Staleness:
 # --- visibility ---
 
 
+Listed = tuple[str, str, str, str, str | None, Meaning]
+"""A listed session: `(session_id, task_id, wg_id, state, vm_id, meaning)` (`_session_row`)."""
+
+
 @dataclass(frozen=True)
 class OrgView:
     """What one member sees of an org's monitoring (module docstring)."""
@@ -490,8 +498,8 @@ class OrgView:
     devices: list[dict[str, Any]]
     vms: list[tuple[str, str, str, str]]
     """`(vm_id, device_id, wg_id, state)`, newest first."""
-    sessions: list[tuple[str, str, str, str, str | None]]
-    """`(session_id, task_id, wg_id, state, vm_id)`, the most recently active first (at most `SESSIONS_MAX`)."""
+    sessions: list[Listed]
+    """The most recently active first (at most `SESSIONS_MAX`)."""
     sessions_total: int
     """The number of sessions shown without the cap."""
     vms_unassigned: int = 0
@@ -540,8 +548,8 @@ _UNKNOWN_DEVICE = (
 """SQL: the device of the VM `v` is no device of the org's device list, or a retired one. The one rule of the VMs that
 count as unassigned (`summary.unassigned` and the pages of `unassigned`): the cap of the device list cuts devices the
 org has, so a VM of such a device is not unassigned."""
-_SESSION_COLUMNS = "s.id, s.task_id, s.wg_id, s.state, s.vm_id, s.active_at"
-_LISTED_COLUMNS = "{t}.id, {t}.task_id, {t}.wg_id, {t}.state, {t}.vm_id, {t}.active_at"
+_SESSION_COLUMNS = "s.id, s.task_id, s.wg_id, s.state, s.vm_id, s.active_at, s.meaning"
+_LISTED_COLUMNS = "{t}.id, {t}.task_id, {t}.wg_id, {t}.state, {t}.vm_id, {t}.active_at, {t}.meaning"
 """The columns of a listed session in the derived tables of `_SESSIONS_SQL` (`{t}` the alias), named instead of `*`
 (`tests/platform/migrations/test_positions.py`: no code depends on the position of a column)."""
 _ENDED_CTE = (
@@ -577,7 +585,7 @@ _SESSIONS_SQL = (
     # (thousands of `UUID` objects less to turn into text, as the work VMs' read)
     " SELECT x.id::text, x.task_id::text, x.wg_id::text, x.state, x.vm_id,"
     " (SELECT COALESCE(sum(c.sessions), 0) FROM counted c) + (SELECT count(*) FROM ended),"
-    f" {_UNASSIGNED_COUNT}"
+    f" {_UNASSIGNED_COUNT}, x.meaning"
     f" FROM (SELECT {_LISTED_COLUMNS.format(t='p')} FROM open p UNION ALL SELECT {_LISTED_COLUMNS.format(t='q')}"
     " FROM ended q) x ORDER BY x.active_at DESC, x.id DESC LIMIT %(limit)s"
 )
@@ -716,13 +724,13 @@ def _device_json(item: Mapping[str, Any], latest: dict[str, Any] | None, is_old:
 
 
 def _session_json(
-    session: tuple[str, str, str, str, str | None],
+    session: Listed,
     samples: Mapping[str, dict[str, Any]],
     usage: Mapping[str, dict[str, Any]],
     is_old: Staleness,
 ) -> dict[str, Any]:
-    """One session `(session_id, task_id, wg_id, state, vm_id)` of the overview with its newest sample and usage."""
-    session_id, task_id, wg_id, state, vm_id = session
+    """One session of the overview with its newest sample and usage."""
+    session_id, task_id, wg_id, state, vm_id, meaning = session
     latest = samples.get(session_id)
     counted = usage.get(session_id)
     return {
@@ -730,6 +738,7 @@ def _session_json(
         "task_id": task_id,
         "wg_id": wg_id,
         "state": state,
+        "meaning": meaning,
         "vm_id": vm_id,
         "latest": latest,
         "usage": counted,
@@ -742,12 +751,12 @@ def _session_json(
 
 def _workvms_json(
     workvms: Iterable[tuple[str, str, str]],
-    sessions: Iterable[tuple[str, str, str, str, str | None]],
+    sessions: Iterable[Listed],
     samples: Mapping[str, dict[str, Any]],
     is_old: Staleness,
 ) -> list[dict[str, Any]]:
     """The work VMs `(workvm_id, device_id, session_id)` of `sessions` with their newest samples."""
-    of_session = {session_id: (task_id, wg_id) for session_id, task_id, wg_id, _, _ in sessions}
+    of_session = {session_id: (task_id, wg_id) for session_id, task_id, wg_id, *_ in sessions}
     found = []
     for workvm_id, device_id, session_id in workvms:
         latest = samples[workvm_id]  # the work VM was found by a sample within the grace
@@ -789,14 +798,13 @@ def _first_of_each(workvms: Iterable[dict[str, Any]], limit: int) -> list[dict[s
     return first
 
 
-def _session_row(row: Sequence[Any]) -> tuple[str, str, str, str, str | None]:
-    """The first five columns of a session read (`_SESSION_COLUMNS`) as text."""
-    return str(row[0]), str(row[1]), str(row[2]), str(row[3]), None if row[4] is None else str(row[4])
+def _session_row(row: Sequence[Any]) -> Listed:
+    """The first five columns of a session read (`_SESSION_COLUMNS`) as text, and its meaning from the last one."""
+    vm = None if row[4] is None else str(row[4])
+    return str(row[0]), str(row[1]), str(row[2]), str(row[3]), vm, served(row[3], row[-1])
 
 
-def _workvms_of(
-    connection: Connection, sessions: Iterable[tuple[str, str, str, str, str | None]], now: datetime
-) -> list[tuple[str, str, str]]:
+def _workvms_of(connection: Connection, sessions: Iterable[Listed], now: datetime) -> list[tuple[str, str, str]]:
     """`(workvm_id, device_id, session_id)` of the work VMs of `sessions` sampled within the grace, newest sample
     first: the newest sample of each from `hub.metric_latest` (index `metric_latest_recent`, kept by the outbox handler
     in the transaction of the samples, rule E-87) instead of every raw sample of the grace (V57); the IDs as text from
@@ -879,11 +887,11 @@ _LOOSE_VMS_SQL = (
     " SELECT t.total, p.id, p.device_id::text, p.wg_id::text, p.state, p.created_at"
     " FROM (SELECT count(*) AS total FROM loose) t LEFT JOIN LATERAL"
     " (SELECT l.id, l.device_id, l.wg_id, l.state, l.created_at FROM loose l WHERE {after}"
-    " ORDER BY l.created_at DESC, l.id DESC LIMIT %(limit)s) p ON true ORDER BY p.created_at DESC, p.id DESC"
+    " ORDER BY l.created_at {way}, l.id {way} LIMIT %(limit)s) p ON true ORDER BY p.created_at {way}, p.id {way}"
 )
-"""The listed VMs of a device that is no device of the org (`_UNKNOWN_DEVICE`), newest first: at most `limit` of
-those `{after}` the cursor, each row with the number of all of them; one row of nulls beside that number when none
-follows."""
+"""The listed VMs of a device that is no device of the org (`_UNKNOWN_DEVICE`), newest first or, with the other `{way}`,
+oldest first: at most `limit` of those `{after}` the cursor, each row with the number of all of them; one row of nulls
+beside that number when none follows."""
 
 _LOOSE_SESSIONS_SQL = (
     f"WITH {_ENDED_CTE}, {_COUNTED_CTE},"
@@ -895,23 +903,23 @@ _LOOSE_SESSIONS_SQL = (
     f" open AS (SELECT {_LISTED_COLUMNS.format(t='o')} FROM unlisted u CROSS JOIN LATERAL"
     f" (SELECT {_SESSION_COLUMNS} FROM hub.session s WHERE s.wg_id = u.wg_id AND COALESCE(s.vm_id, '') = u.vm_id"
     " AND s.ended_at IS NULL AND s.org_id = %(org)s AND {after}"
-    " ORDER BY s.active_at DESC, s.id DESC LIMIT %(limit)s) o),"
+    " ORDER BY s.active_at {way}, s.id {way} LIMIT %(limit)s) o),"
     f" loose AS (SELECT {_LISTED_COLUMNS.format(t='e')} FROM ended e WHERE NOT {_LISTED_VM.format(vm='e.vm_id')}),"
     f" page AS (SELECT {_LISTED_COLUMNS.format(t='x')} FROM (SELECT {_LISTED_COLUMNS.format(t='p')} FROM open p"
     f" UNION ALL SELECT {_LISTED_COLUMNS.format(t='s')} FROM loose s WHERE {{after}}) x"
-    " ORDER BY x.active_at DESC, x.id DESC LIMIT %(limit)s)"
+    " ORDER BY x.active_at {way}, x.id {way} LIMIT %(limit)s)"
     " SELECT p.id::text, p.task_id::text, p.wg_id::text, p.state, p.vm_id, p.active_at,"
-    " (SELECT COALESCE(sum(u.sessions), 0) FROM unlisted u) + (SELECT count(*) FROM loose)"
-    " FROM (SELECT 1) one LEFT JOIN page p ON true ORDER BY p.active_at DESC, p.id DESC"
+    " (SELECT COALESCE(sum(u.sessions), 0) FROM unlisted u) + (SELECT count(*) FROM loose), p.meaning"
+    " FROM (SELECT 1) one LEFT JOIN page p ON true ORDER BY p.active_at {way}, p.id {way}"
 )
-"""The visible sessions without a listed VM, the most recently active first: at most `limit` of those `{after}` the
-cursor, each row with the number of all of them (as `_SESSIONS_SQL` counts them); one row of nulls beside that number
-when none follows."""
+"""The visible sessions without a listed VM, the most recently active first or, with the other `{way}`, last: at most
+`limit` of those `{after}` the cursor, each row with the number of all of them (as `_SESSIONS_SQL` counts them); one row
+of nulls beside that number when none follows."""
 
 _CHILD_SESSIONS_SQL = (
     f"WITH {_ENDED_CTE}, on_vm AS (SELECT {_SESSION_COLUMNS} FROM hub.session s WHERE s.wg_id = ANY(%(vm_wgs)s::uuid[])"
     " AND s.ended_at IS NULL AND s.org_id = %(org)s AND COALESCE(s.vm_id, '') = ANY(%(vms)s))"
-    " SELECT x.id::text, x.task_id::text, x.wg_id::text, x.state, x.vm_id"
+    " SELECT x.id::text, x.task_id::text, x.wg_id::text, x.state, x.vm_id, x.meaning"
     f" FROM (SELECT {_LISTED_COLUMNS.format(t='p')} FROM on_vm p UNION ALL SELECT {_LISTED_COLUMNS.format(t='q')}"
     " FROM ended q WHERE q.vm_id = ANY(%(vms)s)) x ORDER BY x.active_at DESC, x.id DESC LIMIT %(limit)s"
 )
@@ -926,11 +934,21 @@ def entry_key(text: str) -> str | UUID:
 @dataclass(frozen=True)
 class Part:
     """One page of a part of the overview: of the unassigned entries, of the VMs on the device `of`, of the sessions on
-    the VM `of` or of the work VMs of the session `of`."""
+    the VM `of` or of the work VMs of the session `of`, in the order of `view` (`agent_hub.events.views`)."""
 
     name: str
     of: str | None
     page: paging.Window
+    view: views.View = views.PLAIN
+
+    @property
+    def way(self) -> str:
+        """SQL: the direction of the page's order."""
+        return "DESC" if self.view.sort == views.NEWEST else "ASC"
+
+    def extra(self, last: tuple[datetime, str] | None) -> dict[str, Any]:
+        """`paging.Window.extra` with a cursor of this order."""
+        return self.page.extra(None if last is None else (last[0], self.view.mark + last[1]))
 
 
 def parse_part(
@@ -941,12 +959,15 @@ def parse_part(
     device: str | None = None,
     vm: str | None = None,
     session: str | None = None,
+    sort: str | None = None,
 ) -> Part | None:
     """The part a request of the overview asks for, None for the whole overview; every other parameter belongs to its
     `part`, and `device`, `vm` and `session` name what `part` is of (`400 request_invalid` with the pointer
-    otherwise)."""
+    otherwise). `sort` is the order by the creation of the VMs and by the last activity of the sessions; the work VMs of
+    a session stand by their ID alone (`_WORKVMS_SQL`), so `part=session` has none. A cursor of the order `oldest`
+    belongs to that order and to what `part` is of."""
     named = {DEVICE_PART: device, VM_PART: vm, SESSION_PART: session}
-    for name, value in (("before", before), ("limit", limit)):
+    for name, value in (("before", before), ("limit", limit), ("sort", sort)):
         if part is None and value is not None:
             raise _invalid(f"/{name}")
     for name, value in named.items():
@@ -961,9 +982,12 @@ def parse_part(
         raise _invalid("/vm")
     if part in (DEVICE_PART, SESSION_PART) and not _is_uuid(str(of)):
         raise _invalid(f"/{part}")
+    if part == SESSION_PART and sort is not None:
+        raise _invalid("/sort")
+    view = views.view(sort).bound_to(part=part, of=of)
     count = str(paging.LIST_DEFAULT) if limit is None else limit
     try:
-        return Part(part, of, paging.window(before, count, paging.LIST_MAX, _PART_KEYS[part]))
+        return Part(part, of, paging.window(before, count, paging.LIST_MAX, view.key(_PART_KEYS[part])), view)
     except RecursionError:  # a cursor of JSON nested too deep to read
         raise _invalid("/before") from None
 
@@ -996,17 +1020,20 @@ _PART_KEYS: Mapping[str, Callable[[str], str | UUID]] = {
 """What the cursor of each part names: the ID of its last entry."""
 
 
-def _after(alias: str, order: str, at: datetime | None, key: Any, params: dict[str, Any]) -> str:
-    """SQL: the row `{alias}` follows the cursor `(at, key)` in the order `(order DESC, id DESC)`, every row without."""
+def _after(alias: str, order: str, at: datetime | None, key: Any, params: dict[str, Any], *, way: str) -> str:
+    """SQL: the row `{alias}` follows the cursor `(at, key)` in the order of `order` and the ID, both in the
+    direction `way`, every row without."""
     if at is None:
         return "true"
     params.update({"at": at, "key": key})
-    return f"({alias}.{order}, {alias}.id) < (%(at)s, %(key)s)"
+    return f"({alias}.{order}, {alias}.id) {'<' if way == 'DESC' else '>'} (%(at)s, %(key)s)"
 
 
-def unassigned(connection: Connection, org: UUID, user: UUID, now: datetime, page: paging.Window) -> dict[str, Any]:
+def unassigned(connection: Connection, org: UUID, user: UUID, now: datetime, part: Part) -> dict[str, Any]:
     """`GET /v1/monitoring/overview?part=unassigned` (module docstring): one page of the VMs of an unlisted device and
-    the sessions without a listed VM."""
+    the sessions without a listed VM. The VMs stand first in either order, for they are ordered by their creation and
+    the sessions by their last activity: two times that say nothing of each other."""
+    page, way = part.page, part.way
     at, key = page.before if page.before is not None else (None, None)
     of_session = isinstance(key, UUID)
     with connection.transaction():
@@ -1018,20 +1045,20 @@ def unassigned(connection: Connection, org: UUID, user: UUID, now: datetime, pag
         params: dict[str, Any] = {"org": org, "wgs": wgs, "grace": now - SESSION_GRACE}
         # a cursor of a session stands behind every VM: then only the number of the VMs is read
         values = {**params, "limit": 0 if of_session else page.limit + 1}
-        after = "true" if of_session else _after("l", "created_at", at, key, values)
-        found = connection.execute(_LOOSE_VMS_SQL.format(after=after), values).fetchall()
+        after = "true" if of_session else _after("l", "created_at", at, key, values, way=way)
+        found = connection.execute(_LOOSE_VMS_SQL.format(after=after, way=way), values).fetchall()
         total = int(found[0][0])
         found = [row for row in found if row[1] is not None]
         entries = [(row[5], str(row[1])) for row in found]
         vms = [(str(row[1]), str(row[2]), str(row[3]), str(row[4])) for row in found[: page.limit]]
         values = {**params, "limit": page.limit + 1 - len(entries)}
-        after = _after("s", "active_at", at, key, values) if of_session else "true"
-        rows = connection.execute(_LOOSE_SESSIONS_SQL.format(after=after), values).fetchall()
+        after = _after("s", "active_at", at, key, values, way=way) if of_session else "true"
+        rows = connection.execute(_LOOSE_SESSIONS_SQL.format(after=after, way=way), values).fetchall()
         total += int(rows[0][6])
         rows = [row for row in rows if row[0] is not None]
         entries += [(row[5], str(row[0])) for row in rows]
         loose = [_session_row(row) for row in rows[: page.limit - len(vms)]]
-        children: list[tuple[str, str, str, str, str | None]] = []
+        children: list[Listed] = []
         if vms:
             values = {
                 **params,
@@ -1061,7 +1088,7 @@ def unassigned(connection: Connection, org: UUID, user: UUID, now: datetime, pag
         "workvms": shown,
         "truncated": len(children) > CHILDREN_MAX,
         "total": total,
-        **page.extra(entries[page.limit - 1] if len(entries) > page.limit else None),
+        **part.extra(entries[page.limit - 1] if len(entries) > page.limit else None),
     }
 
 
@@ -1073,7 +1100,7 @@ _VMS_SQL = (
     " SELECT t.total, p.id, p.device_id::text, p.wg_id::text, p.state, p.created_at"
     " FROM (SELECT count(*) AS total FROM listed) t LEFT JOIN LATERAL"
     " (SELECT l.id, l.device_id, l.wg_id, l.state, l.created_at FROM listed l WHERE {after}"
-    " ORDER BY l.created_at DESC, l.id DESC LIMIT %(limit)s) p ON true ORDER BY p.created_at DESC, p.id DESC"
+    " ORDER BY l.created_at {way}, l.id {way} LIMIT %(limit)s) p ON true ORDER BY p.created_at {way}, p.id {way}"
 )
 """The listed VMs on the device `of`, as `_LOOSE_VMS_SQL` answers its own."""
 _ON_VM_SQL = (
@@ -1081,13 +1108,15 @@ _ON_VM_SQL = (
     " WHERE s.wg_id = ANY(%(wgs)s::uuid[]) AND s.ended_at IS NULL AND s.org_id = %(org)s"
     f" AND COALESCE(s.vm_id, '') = %(of)s UNION ALL SELECT {_LISTED_COLUMNS.format(t='q')} FROM ended q"
     " WHERE q.vm_id = %(of)s)"
-    " SELECT p.id::text, p.task_id::text, p.wg_id::text, p.state, p.vm_id, p.active_at, t.total"
+    " SELECT p.id::text, p.task_id::text, p.wg_id::text, p.state, p.vm_id, p.active_at, t.total,"
+    " p.meaning"
     " FROM (SELECT count(*) AS total FROM on_vm) t LEFT JOIN LATERAL"
     f" (SELECT {_LISTED_COLUMNS.format(t='s')} FROM on_vm s WHERE {{after}}"
-    " ORDER BY s.active_at DESC, s.id DESC LIMIT %(limit)s) p ON true ORDER BY p.active_at DESC, p.id DESC"
+    " ORDER BY s.active_at {way}, s.id {way} LIMIT %(limit)s) p ON true ORDER BY p.active_at {way}, p.id {way}"
 )
-"""The visible sessions on the VM `of`, the most recently active first, each row with the number of all of them; one row
-of nulls beside that number when none follows. The open ones come from the index `session_wg_vm_active`."""
+"""The visible sessions on the VM `of`, the most recently active first or, with the other `{way}`, last, each row with
+the number of all of them; one row of nulls beside that number when none follows. The open ones come from the index
+`session_wg_vm_active`."""
 _WORKVMS_SQL = (
     "WITH listed AS MATERIALIZED (SELECT l.entity_id AS id, l.device_id, l.session_id FROM hub.metric_latest l"
     " WHERE l.entity_kind = 'workvm' AND l.ts > %(grace)s AND l.session_id = %(of)s"
@@ -1118,8 +1147,8 @@ def of_device(
         )
         if not listed["devices"]:
             raise HubError("not_found")
-        after = _after("l", "created_at", at, key, params)
-        found = connection.execute(_VMS_SQL.format(after=after), params).fetchall()
+        after = _after("l", "created_at", at, key, params, way=part.way)
+        found = connection.execute(_VMS_SQL.format(after=after, way=part.way), params).fetchall()
         rows, more = paging.cut([row[1:] for row in found if row[1] is not None], part.page.limit)
         vms = [(str(row[0]), str(row[1]), str(row[2]), str(row[3])) for row in rows]
         counts = {"org": org, "wgs": params["wgs"], "grace": now - SESSION_GRACE, "vms": [vm[0] for vm in vms]}
@@ -1136,7 +1165,7 @@ def of_device(
         "workvms": [],
         "truncated": False,
         "total": total,
-        **part.page.extra((rows[-1][4], vms[-1][0]) if more else None),
+        **part.extra((rows[-1][4], vms[-1][0]) if more else None),
     }
 
 
@@ -1152,8 +1181,8 @@ def of_vm(connection: Connection, org: UUID, user: UUID, now: datetime, part: Pa
         listed = connection.execute(f"SELECT {_LISTED_VM.format(vm='%(of)s')}", params).fetchone()
         if listed is None or not listed[0]:
             raise HubError("not_found")
-        after = _after("s", "active_at", at, key, params)
-        found = connection.execute(_ON_VM_SQL.format(after=after), params).fetchall()
+        after = _after("s", "active_at", at, key, params, way=part.way)
+        found = connection.execute(_ON_VM_SQL.format(after=after, way=part.way), params).fetchall()
         rows, more = paging.cut([row for row in found if row[0] is not None], part.page.limit)
         sessions = [_session_row(row) for row in rows]
         workvms = _workvms_of(connection, sessions, now)
@@ -1169,7 +1198,7 @@ def of_vm(connection: Connection, org: UUID, user: UUID, now: datetime, part: Pa
         "workvms": _first_of_each(shown, part.page.limit),
         "truncated": False,
         "total": int(found[0][6]),
-        **part.page.extra((rows[-1][5], sessions[-1][0]) if more else None),
+        **part.extra((rows[-1][5], sessions[-1][0]) if more else None),
     }
 
 

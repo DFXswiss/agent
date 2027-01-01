@@ -38,8 +38,12 @@ Amended on 2026-12-30 ([#4536](https://github.com/DFXswiss/agent/pull/4536)): be
    The hub keeps the values of these two lists and no other content of a repository, and never the file itself.
    This is an exception to [E-67](../KONZEPT.md#e-67) by the owner's decision of 2026-12-26 („mach alles vollständig!“, on the question whether the hub may store the values of exactly these two lists).
 7. A file that is no text, or has another header, a row without a name or with one over 1,024 bytes, or more than 5,000 rows, is refused as a whole, and the rows of the last file stay.
-   It is read again only once the file changes, also after a release that would accept it, unless a migration of that release clears the mark (`20261231035700_response_times_read_again` for the lists of response times).
-   The list of response times may have the two columns `max_ms` and `max_reason` after `ignored_until`; the hub reads past them and keeps neither.
+   It is read again once the file changes, or once a hub runs that reads other columns: the mark of a refused file is its ID together with the columns of the hub that refused it (`refusal`).
+   So a list refused for its columns is read again after each release that reads other ones, also after a rollback and the way forward again, where a migration would not run a second time.
+   The mark covers the columns alone: a release that accepts a list for another reason, such as a higher bound of its rows, reads a refused one only once the file changes.
+   The migration `20261230141308_core_list_maximum` clears the marks of the lists of response times once more, so that the lists the hub holds are read again with their maxima.
+   The list of response times may have the two columns `max_ms` and `max_reason` after `ignored_until`; the hub keeps the maximum of each row and not its reason (ADR-4525).
+   A row with them below a header without them is unreadable.
 8. A failed read of the lists neither fails the reconciliation nor counts as a failed read of the repository, because no pull request rests on it.
    The next reconciliation names the files again.
 

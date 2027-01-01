@@ -21,7 +21,7 @@ import psycopg
 import pytest
 from psycopg_pool import ConnectionPool
 
-from agent_hub.automerge import hubfacts
+from agent_hub.automerge import asked, heads, hubfacts
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.dfx_app.provider import DfxAppError
@@ -222,24 +222,44 @@ def test_a_ready_that_never_left_the_hub_is_recorded_as_such_and_needs_no_compen
     orgs, _ = writers(Lifecycle(live.WriteRefused(code, unsent=True)))
     [(outcome, count)] = ready.run_pass(hub_pool, clock(), orgs).items()
     assert (outcome.startswith("refused:unsent_"), count) == (True, 1)
-    assert readying.never_left(outcome)
+    assert readying.passes(outcome)
     assert not ready.unclear(outcome)
     assert (_runs(owner), _claims(owner)) == ({key: outcome}, {key})
     assert ready.run_pass(hub_pool, clock(), orgs) == {}  # neither the same Ready again nor a draft for it
 
 
-@pytest.mark.parametrize("code", ["github_500", "github_502"])
-def test_a_ready_whose_result_is_unknown_keeps_its_compensation(
+@pytest.mark.parametrize("code", ["github_500", "github_502", "timeout", "unreachable", "invalid_answer"])
+def test_a_ready_whose_result_is_unknown_keeps_its_compensation_and_is_no_attempt(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, code: str
 ) -> None:
-    """Only what provably never left the hub is no attempt: GitHub may have carried this one out."""
+    """GitHub may have carried it out, so it is compensated; it failed for a reason that passes by itself, so it uses
+    up none of the head's attempts (red before: a timeout after the POST recorded no compensation, and each counted)."""
     repo = _seed(owner)
     key = _intent(owner, repo, "ready", clock(), mode="hub")
     orgs, _ = writers(Lifecycle(live.WriteRefused(code)))
     assert ready.run_pass(hub_pool, clock(), orgs) == {f"refused:{code}": 1}
-    assert not readying.never_left(_runs(owner)[key])
+    assert readying.passes(_runs(owner)[key])
+    assert readying.attempts(owner, repo, 7, HEAD) == 0
     kinds = owner.execute("SELECT kind FROM hub.core_pull_intent WHERE detail ->> 'unclear' = 'true'").fetchall()
     assert kinds == [("draft_hold",)]
+
+
+def test_a_ready_github_declined_for_its_rate_limit_is_no_attempt_and_needs_no_compensation(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """GitHub's own rate limit carries nothing out: named `refused:limited_<code>`, whatever the status was."""
+    repo = _seed(owner)
+    key = _intent(owner, repo, "ready", clock(), mode="hub")
+    orgs, _ = writers(Lifecycle(live.WriteRefused("github_403", declined=True)))
+    assert ready.run_pass(hub_pool, clock(), orgs) == {"refused:limited_github_403": 1}
+    assert _runs(owner) == {key: "refused:limited_github_403"}
+    assert readying.attempts(owner, repo, 7, HEAD) == 0
+    assert owner.execute("SELECT 1 FROM hub.core_pull_intent WHERE kind = 'draft_hold'").fetchall() == []
+
+
+@pytest.mark.parametrize("outcome", ["done", "stale", "failed", "refused:github_403", "refused:graphql_error"])
+def test_a_clear_end_or_one_nobody_named_is_an_attempt(outcome: str) -> None:
+    assert not readying.passes(outcome)
 
 
 def test_a_ready_waits_unclaimed_while_its_writer_waits_out_a_rate_limit(
@@ -263,22 +283,23 @@ def test_a_ready_waits_unclaimed_while_its_writer_waits_out_a_rate_limit(
 
 
 @pytest.mark.parametrize(
-    ("error", "outcome", "attempts"),
+    ("error", "outcome", "compensated"),
     [
-        (DfxAppError("throttled", unsent=True), "refused:unsent_throttled", 0),  # held by the rate guard
-        (DfxAppError("timeout"), "refused:timeout", 1),  # sent, and no answer in time
+        (DfxAppError("throttled", unsent=True), "refused:unsent_throttled", False),  # held by the rate guard
+        (DfxAppError("timeout"), "refused:timeout", True),  # sent, and no answer in time
     ],
 )
-def test_the_ready_only_writer_claims_during_a_rate_limit_and_a_timeout_gets_no_compensation(
+def test_the_ready_only_writer_claims_during_a_rate_limit_and_a_sent_timeout_is_compensated(
     hub_pool: Pool,
     owner: psycopg.Connection[Any],
     clock: FixedClock,
     *,
     error: DfxAppError,
     outcome: str,
-    attempts: int,
+    compensated: bool,
 ) -> None:
-    """It has no `paused`, unlike the full writer, so the Ready is claimed; what never left the hub is no attempt."""
+    """It has no `paused`, unlike the full writer, so the Ready is claimed; neither end is an attempt of the head, and
+    only the one GitHub may have carried out is compensated."""
     repo = _seed(owner)
     key = _intent(owner, repo, "ready", clock(), mode="hub")
     provider: Any = Provider(Client(error=error), tenant=str(ORG))
@@ -287,8 +308,9 @@ def test_the_ready_only_writer_claims_during_a_rate_limit_and_a_timeout_gets_no_
     orgs = live.OrgWriters({ORG: ready_writer.ReadyWriter(str(ORG), lambda: scope, lambda: provider)})
     assert ready.run_pass(hub_pool, clock(), orgs) == {outcome: 1}
     assert (_runs(owner), _claims(owner)) == ({key: outcome}, {key})
-    assert readying.attempts(owner, repo, 7, HEAD) == attempts
-    assert owner.execute("SELECT 1 FROM hub.core_pull_intent WHERE kind = 'draft_hold'").fetchall() == []
+    assert readying.attempts(owner, repo, 7, HEAD) == 0
+    reverts = owner.execute("SELECT 1 FROM hub.core_pull_intent WHERE kind = 'draft_hold'").fetchall()
+    assert len(reverts) == int(compensated)
 
 
 def test_deferred_intents_never_starve_a_newer_one(
@@ -433,6 +455,27 @@ def test_a_role_taken_between_the_first_look_and_the_claim_ends_the_ready(
     orgs, lifecycle = writers()
     assert ready.run_pass(hub_pool, clock(), orgs) == {"stale": 1}
     assert (_runs(owner), _claims(owner), lifecycle.written) == ({key: "stale"}, set(), [])
+
+
+def test_an_old_read_the_ready_finds_first_is_asked_for_after_its_commit(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #4556 (ADR-1153; KONZEPT E-105): the repositories whose newest read the hub's Ready found too old
+    (`heads.expire`), at its first look and at its claim, are asked for once each transaction committed."""
+    repo = _seed(owner)
+    _created(owner, repo, "admin")
+    key = _intent(owner, repo, "ready", clock(), mode="hub")
+    _origin(owner, key, "auto_merge")
+    monkeypatch.setattr(heads, "expire", lambda *_args: [repo])
+    told: list[tuple[list[UUID], bool]] = []
+
+    def repos(ids: list[UUID]) -> None:
+        told.append((list(ids), key in _claims(owner)))  # another connection: it sees what is committed alone
+
+    monkeypatch.setattr(asked, "repos", repos)
+    orgs, _lifecycle = writers()
+    assert ready.run_pass(hub_pool, clock(), orgs) == {"done": 1}
+    assert told == [([repo], False), ([repo], True)]
 
 
 # --- the compensation back to draft (`readying.revert`, Review 1 of #1939) -----------------------------------------
@@ -844,6 +887,8 @@ def _head_change(owner: psycopg.Connection[Any], repo: UUID, old: str, new: str,
         (RuntimeError("read timed out after the POST"), "race"),
         (live.WriteRefused("github_502"), "race"),
         (live.WriteRefused("github_502"), "ready_then_push"),
+        (live.WriteRefused("timeout"), "race"),
+        (live.WriteRefused("timeout"), "ready_then_push"),
         (live.WriteRefused("github_403"), None),
         (live.WriteRefused("graphql_error"), None),
         (None, "race"),  # answered 2xx without its head (Review 1 of 3879e59)
@@ -857,12 +902,12 @@ def _head_change(owner: psycopg.Connection[Any], repo: UUID, old: str, new: str,
 def test_a_ready_whose_outcome_does_not_say_whether_it_wrote_is_compensated_by_the_job(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, error: BaseException | None, later: str | None
 ) -> None:
-    """Review 1 of 72ab7f8 (ADR-1298): the job's own Ready ends `failed` or `refused:github_5xx`, after which GitHub may
-    have carried it out without naming the head. The job records a compensation of that Ready (`detail.unclear`, for
-    every pull request - no auto-merge link here). While the reader shows the readied head it waits; when the reader
-    shows a newer head out of draft by the race it is written back to draft; when the reader saw the readied head
-    leave draft before the newer head (the Ready wrote, the push came later) it is `stale`. A clear refusal (4xx,
-    `graphql_error`) records nothing."""
+    """Review 1 of 72ab7f8 (ADR-1298): the job's own Ready ends `failed` or unclear (`refused:github_5xx`,
+    `refused:timeout`), after which GitHub may have carried it out without naming the head. The job records a
+    compensation of that Ready (`detail.unclear`, for every pull request - no auto-merge link here).
+    While the reader shows the readied head it waits; when the reader shows a newer head out of draft by the race it is
+    written back to draft; when the reader saw the readied head leave draft before the newer head (the Ready wrote, the
+    push came later) it is `stale`. A clear refusal (4xx, `graphql_error`) records nothing."""
     repo = _seed(owner)
     key = _intent(owner, repo, "ready", clock(), mode="hub")
     orgs, _ = writers(Lifecycle(error, answered=None))  # no head in the answer of a write that went through
@@ -1248,13 +1293,13 @@ def test_the_claim_of_an_intent_that_ran_waits_or_has_no_pull_request(
     orgs, _ = writers()
     Fixed.found = None
     with transaction(hub_pool) as connection:
-        assert ready._claim(connection, row, clock(), orgs) == (live.DEFERRED, None)
+        assert ready._claim(connection, row, clock(), orgs, []) == (live.DEFERRED, None)
     Fixed.found = dataclasses.replace(CLEAN, review1="missing")
     with transaction(hub_pool) as connection:
-        assert ready._claim(connection, row, clock(), orgs) == ("stale", None)
+        assert ready._claim(connection, row, clock(), orgs, []) == ("stale", None)
     gone = (row[0], UUID(int=1), *row[2:])
     with transaction(hub_pool) as connection:
-        assert ready._claim(connection, gone, clock(), orgs) == (None, None)  # its key ran: left
+        assert ready._claim(connection, gone, clock(), orgs, []) == (None, None)  # its key ran: left
     assert _runs(owner) == {key: "stale"}
 
 
@@ -1277,7 +1322,7 @@ def test_an_intent_without_its_pull_request_is_stale(
     gone = (row[0], UUID(int=1), *row[2:])
     orgs, _ = writers()
     with transaction(hub_pool) as connection:
-        assert ready._claim(connection, gone, clock(), orgs) == ("stale", None)
+        assert ready._claim(connection, gone, clock(), orgs, []) == ("stale", None)
     assert _runs(owner) == {key: "stale"}
 
 
@@ -1387,7 +1432,7 @@ def test_the_claim_of_a_compensation_the_reader_is_behind_waits(monkeypatch: pyt
     connection = _Answers([(True,)], [])
     orgs, _ = writers()
     row = _unit_row(kind="draft_hold")
-    assert ready._claim(connection, row, datetime(2026, 1, 1, tzinfo=UTC), orgs) == (live.DEFERRED, None)
+    assert ready._claim(connection, row, datetime(2026, 1, 1, tzinfo=UTC), orgs, []) == (live.DEFERRED, None)
     assert len(connection.executed) == 2  # the lock and the run probe, no run row
 
 

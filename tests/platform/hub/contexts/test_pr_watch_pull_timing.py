@@ -1,6 +1,6 @@
 """ADR-1191 section 6 for ADR-1316 work package P3 (`agent_hub.contexts.watch`, "The state from the hub's reader"):
 `GET /v1/device/pr-watch`, whose assignment joins every link to its reader's row and lists the core repositories, and
-`POST /v1/device/pr-watch` with items that name their pull request, answer every single request within 100 ms at a
+`POST /v1/device/pr-watch` with items that name their pull request, answer every single request within the maximum at a
 volume like production's.
 
 The volume, the timer and the measurement are those of `tests/platform/hub/automerge/reasons_timing.py` (its module
@@ -83,7 +83,7 @@ def pulled(number: int, mark: str | None = None, **item: Any) -> dict[str, Any]:
 
 @pytest.mark.timing
 @pytest.mark.parametrize("route", ROUTES)
-def test_the_watch_with_the_readers_state_stays_below_100_ms(
+def test_the_watch_with_the_readers_state_stays_below_the_maximum(
     checkpoints: Checkpoints,
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,
@@ -169,8 +169,8 @@ the sixth prepared on the server, then generic plans."""
 def _untold_seed(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
 ) -> tuple[Any, dict[str, Any]]:
-    """The volume of `test_the_watch_with_the_readers_state_stays_below_100_ms` with every link covered (`JOIN`), the
-    reader failing for every repository, every link past the bound (`FAILING`) and about half of them untied
+    """The volume of `test_the_watch_with_the_readers_state_stays_below_the_maximum` with every link covered (`JOIN`),
+    the reader failing for every repository, every link past the bound (`FAILING`) and about half of them untied
     (`UNTIE`); the timer and the parameters."""
     timer, _routes = prepare(checkpoints, owner, monkeypatch)
     hub, scene = checkpoints.outbox.hub, checkpoints.scene
@@ -196,7 +196,7 @@ def _untold_seed(
 
 @pytest.mark.timing
 @pytest.mark.parametrize("route", UNTOLD_ROUTES)
-def test_the_untold_of_links_whose_reader_fails_stays_below_100_ms(
+def test_the_untold_of_links_whose_reader_fails_stays_below_the_maximum(
     checkpoints: Checkpoints,
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,
@@ -236,7 +236,7 @@ def test_the_untold_of_links_whose_reader_fails_stays_below_100_ms(
 
 
 @pytest.mark.timing
-def test_the_untold_statements_with_the_readers_state_stay_below_100_ms_in_a_generic_plan(
+def test_the_untold_statements_with_the_readers_state_stay_below_the_maximum_in_a_generic_plan(
     checkpoints: Checkpoints,
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,
@@ -244,7 +244,7 @@ def test_the_untold_statements_with_the_readers_state_stay_below_100_ms_in_a_gen
 ) -> None:
     """D2 of Review 2: `_UNTOLD` with the reader's state, in the scope of a page of links (`watch.untold`), of the
     job's scan over every link (`watch.untold_scan`) and of the attention's tasks (`watch.tasks_untold`, every task of
-    the workgroup's links at once), each execution on one connection below 100 ms with the hub's defaults and with
+    the workgroup's links at once), each execution on one connection below the maximum with the hub's defaults and with
     `plan_cache_mode = force_generic_plan` (a setting of that test connection alone); with the untied links of `UNTIE`
     (D2 and D3 of the post-merge Review 1 of #1968)."""
     _timer, values = _untold_seed(checkpoints, owner, monkeypatch)

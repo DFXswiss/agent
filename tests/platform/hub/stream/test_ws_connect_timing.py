@@ -15,12 +15,13 @@ from typing import Any
 
 import pytest
 
+from agent_hub.http import maximum
 from tests.platform.hub.conftest import HubDatabase, HubHarness
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.stream.support import LiveHub, signed_headers, wait_for
 
-BOUND = 0.1
-"""ADR-1191 section 1 and the proposal of section 5 for this call: the upgrade answered within 100 ms."""
+BOUND = maximum.of_seconds("GET /v1/device/ws")
+"""ADR-1191 section 1 and the proposal of section 5 for this call: the upgrade answered within the maximum."""
 TRIES = 20
 DEVICES = 2_000
 HEARTBEATS = 200
@@ -49,7 +50,7 @@ def _online(hub: HubHarness, device: object) -> bool:
 
 
 @pytest.mark.timing
-def test_the_device_socket_opens_within_100_ms_at_production_volume(
+def test_the_device_socket_opens_within_the_maximum_at_production_volume(
     hub: HubHarness, live: LiveHub, migrated_db: HubDatabase
 ) -> None:
     with hub.pool.connection() as connection, connection.transaction():
@@ -75,7 +76,7 @@ def test_the_device_socket_opens_within_100_ms_at_production_volume(
 
 
 @pytest.mark.timing
-def test_the_device_sockets_heartbeat_is_handled_within_100_ms_at_production_volume(
+def test_the_device_sockets_heartbeat_is_handled_within_the_maximum_at_production_volume(
     hub: HubHarness, live: LiveHub, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The handling of one heartbeat on the open device socket (its handler `on_heartbeat` timed whole: the record of a
@@ -88,10 +89,10 @@ def test_the_device_sockets_heartbeat_is_handled_within_100_ms_at_production_vol
     real = ws.DeviceSocket.receive_loop
 
     async def timed_loop(self: ws.DeviceSocket, window: float, on_heartbeat: Any, *rest: Any) -> None:
-        async def timed(capacity: dict[str, Any]) -> bool:
+        async def timed(*beat: Any) -> bool:
             started = time.perf_counter()
             try:
-                return bool(await on_heartbeat(capacity))
+                return bool(await on_heartbeat(*beat))
             finally:
                 found.append(time.perf_counter() - started)
 

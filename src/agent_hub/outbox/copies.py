@@ -10,6 +10,10 @@ the database. When the first push committed, the copy finds its receipts and is 
 (`agent_hub.outbox.process`, rule 0); when it failed, the copy stores the items itself. A push with other items never
 waits here, and a copy that reaches another process of the hub finds no running push: the `device_stream` row serialises
 them as before.
+
+A push whose items may take the audit lock (`agent_hub.outbox.process.audits`) waits for its turn here as well
+(`agent_hub.audit.turns`), for the same reason, and so does one that came to a refused item while another transaction
+held that lock (`_in_turn`).
 """
 
 from __future__ import annotations
@@ -19,8 +23,10 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
+from agent_hub.audit import turns
+from agent_hub.outbox.base import TurnFirst
 from agent_hub.outbox.bodies import RawItem
-from agent_hub.outbox.process import Outcome
+from agent_hub.outbox.process import Outcome, audits
 
 
 @dataclass(frozen=True, eq=False)
@@ -44,10 +50,27 @@ async def run_push(device: UUID, items: Sequence[RawItem], work: Callable[[], Ou
     key = (id(loop), device)
     while (original := _same(key, items)) is not None:
         await asyncio.wait({original.work})
-    push = _Push(items, loop.create_task(asyncio.to_thread(work)))
+    push = _Push(items, loop.create_task(_in_turn(items, work)))
     _RUNNING.setdefault(key, []).append(push)
     push.work.add_done_callback(lambda _done: _ended(key, push))  # the first callback: before any waiting copy goes on
     return await asyncio.shield(push.work)
+
+
+def announced(items: Sequence[RawItem]) -> bool:
+    """The push may take the audit lock, as its items say before it runs: it waits for its turn first."""
+    return any(audits(item) for item in items)
+
+
+async def _in_turn(items: Sequence[RawItem], work: Callable[[], Outcome]) -> Outcome:
+    """`work()` in a worker thread; while it waits for the audit lock it has a turn (`agent_hub.audit.turns`): from the
+    start when its items say that it may take the lock, else once it came to a refused item while another transaction
+    held the lock (`TurnFirst`): then `work` goes on with the part that was rolled back."""
+    if not announced(items):
+        try:
+            return await asyncio.to_thread(work)
+        except TurnFirst:
+            pass
+    return await turns.PUSHES.run(work)
 
 
 def _same(key: tuple[int, UUID], items: Sequence[RawItem]) -> _Push | None:

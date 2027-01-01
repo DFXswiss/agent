@@ -522,8 +522,8 @@ FOLD_MAX_WEIGHT = 250
 """The work one pass of `fold` takes at most, counted as budgets, held lanes, labels and session counts (`_weight`): a
 quarter of the 1,000 before. A report of production's shape weighs about 63 (12 budgets, 3 held lanes, 36 labels, 12
 session counts), so a pass takes three of them; a busier one (one report at the contract's maximum weighs 856: 64
-budgets, 192 held lanes, 400 labels, 200 session counts) is folded alone, since a pass always takes one report. The
-fold keeps up at one pass a second: ADR-1914 section 2b."""
+budgets, 192 held lanes, 400 labels, 200 session counts) is folded alone, since a pass always takes one report. The job
+repeats such passes until no report is left (`jobs.fold_due`, ADR-4716 section 5)."""
 
 
 def _kept(item: Item) -> list[Any]:
@@ -692,7 +692,7 @@ def record(connection: Any, device: UUID, items: Sequence[Item], now: datetime) 
 
 
 def fold(connection: Any) -> int:
-    """One pass of the job `github_budgets.fold` (ADR-1914 section 2b): the oldest reports not folded yet, at most
+    """One step of the job `github_budgets.fold` (ADR-1914 section 2b): the oldest reports not folded yet, at most
     `FOLD_MAX_REPORTS` and `FOLD_MAX_WEIGHT` (always at least one), each gathered as of its receipt - its words and
     counts for the hour and the changes of the limit, its breakdown for the hour, its holds for the defect signal
     (counter and audit rows, actor the reporting device) -, deleted (`FOLDED`, the owner's exception to E-66 for exactly

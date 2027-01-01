@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from itertools import pairwise
 from types import SimpleNamespace
@@ -17,11 +18,13 @@ import pytest
 from agent_hub.crypto.ids import uuid7
 from agent_hub.dfx_app.pending import PENDING, SERVES, pending_of
 from agent_hub.dfx_app.results import BRANCH
-from agent_hub.measuring import publish, rules, store, writer
+from agent_hub.http import maximum
+from agent_hub.measuring import publish, rules, store, text, writer
 from agent_hub.pulls import lists
+from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.measured import measured
-from tests.platform.hub.measuring.support import CORE, TESTS, TIMES, GitHub
+from tests.platform.hub.measuring.support import CORE, TESTS, TIMES, GitHub, prompted
 from tests.platform.hub.quiet import quiet
 
 NOW = datetime(2026, 12, 27, 1, 0, tzinfo=UTC)
@@ -46,7 +49,7 @@ def files(**results: str) -> dict[str, str]:
     """Develop's two lists, with the result of each test run and three endpoints."""
     tests = "".join(ran(name, OLD, result) + "\n" for name, result in results.items())
     times = "".join(
-        took(name, OLD, ms) + "\n" for name, ms in (("GET /a", "10.0"), ("GET /b", "20.0"), ("GET /p", "164.0"))
+        took(name, OLD, ms) + "\n" for name, ms in (("GET /a", "10.0"), ("GET /b", "20.0"), ("GET /p", "664.0"))
     )
     return {TESTS: RUNS + tests, TIMES: ENDPOINTS + times}
 
@@ -68,7 +71,7 @@ class Scene:
         )
         connection.execute(
             "INSERT INTO hub.core_list_row (org_id, repo_id, branch, list, entry, state, at, duration)"
-            " VALUES (%s, %s, 'develop', %s, 'GET /p', 'run', %s, 164)",
+            " VALUES (%s, %s, 'develop', %s, 'GET /p', 'run', %s, 664)",
             (ORG, self.repo, TIME, NOW),
         )
 
@@ -85,12 +88,18 @@ class Scene:
             (ORG, self.repo, TEST, entry, OLD, answer, until or None),
         )
 
-    def run(self, *results: tuple[store.Report, str | None, str | None], open_rows: Sequence[str] = ()) -> UUID:
+    def run(
+        self,
+        *results: tuple[store.Report, str | None, str | None],
+        open_rows: Sequence[str] = (),
+        renews: bool = False,
+    ) -> UUID:
         """A run with these results, each with the line it changed in its list, up to the wait for its pull request;
-        `open_rows` are test runs its VM did not finish."""
+        `open_rows` are test runs its VM did not finish, and `renews` a run of rows that were about to be too old."""
         self.now += timedelta(hours=1)
         rows = [(report.list, report.entry) for report, _was, _becomes in results]
         cause: dict[str, Any] = {"night": date(2026, 12, 27)} if self.now.hour == 2 else {"person": PERSON}
+        cause = {} if renews else cause
         begun = store.start(
             self.connection,
             org_id=ORG,
@@ -154,7 +163,7 @@ class Scene:
         ).fetchone()
 
     def text(self, run: UUID) -> Any:
-        """The commit of the text that is still open, and that text."""
+        """The commit of the text the run keeps until it was sent once more, and that text."""
         return self.connection.execute(
             "SELECT text_sha, open_text FROM hub.measuring_run WHERE id = %s", (run,)
         ).fetchone()
@@ -183,7 +192,7 @@ def duration(name: str, was: str, now: str, verdict: str) -> tuple[store.Report,
 
 
 KEPT = (store.Report(TIME, "GET /p", "a line", "pass", 12.0), None, None)
-SLOW = (store.Report(TIME, "GET /p", "a line", "fail", 150.0), None, None)
+SLOW = (store.Report(TIME, "GET /p", "a line", "fail", 650.0), None, None)
 
 
 def test_a_run_ends_with_its_pull_request(scene: Scene) -> None:
@@ -191,7 +200,7 @@ def test_a_run_ends_with_its_pull_request(scene: Scene) -> None:
         result("red", "fail", "pass"),
         result("green", "pass", "fail"),
         duration("GET /a", "10.0", "11.0", "pass"),
-        duration("GET /b", "20.0", "130.0", "fail"),
+        duration("GET /b", "20.0", "630.0", "fail"),
         KEPT,
         open_rows=["open"],
     )
@@ -200,17 +209,17 @@ def test_a_run_ends_with_its_pull_request(scene: Scene) -> None:
     assert scene.github.branch().files == {
         TESTS: RUNS + "\n".join([ran("red", AT, "fail"), ran("green", AT, "pass"), ran("open", OLD, "pass"), ""]),
         TIMES: ENDPOINTS
-        + "\n".join([took("GET /a", AT, "11.0"), took("GET /b", AT, "130.0"), took("GET /p", OLD, "164.0"), ""]),
+        + "\n".join([took("GET /a", AT, "11.0"), took("GET /b", AT, "630.0"), took("GET /p", OLD, "664.0"), ""]),
     }
     assert scene.github.pulls[0]["title"] == "aaaaaaaa - Nightly measuring run of develop of 2026-12-27"
     body = scene.body()
     for line in (
         "- Test runs: 1 green, 1 red",
-        "- Endpoints and pages: 1 within 100 ms, 1 over 100 ms",
+        "- Endpoints and pages: 1 within their maximum, 1 over it",
         "**From good to bad: 2**",
-        "| `GET /b` | 130.0 ms |",
+        "| `GET /b` | 630.0 ms |",
         "**Slow value kept: 1**",
-        "| `GET /p` | kept 164.0 ms, test VM 12.0 ms |",
+        "| `GET /p` | kept 664.0 ms, test VM 12.0 ms |",
         "**Not finished: 1**",
         "| `open` |",
     ):
@@ -236,24 +245,155 @@ def test_a_line_of_a_list_with_the_maxima_is_carried_with_them(scene: Scene) -> 
     assert "- Not finished: 0" in scene.body()
 
 
-def test_an_entered_response_time_counts_by_its_duration_whatever_its_verdict_says(scene: Scene) -> None:
-    scene.run(duration("GET /a", "10.0", "130.0", "pass"), duration("GET /b", "20.0", "11.0", "fail"))
+REASONED = ',900,"It waits, long."'
+
+
+@pytest.mark.parametrize(
+    ("was", "becomes", "sound"),
+    [
+        (REASONED, REASONED, True),
+        (",900,It waits.", ',"900",It waits.', False),  # the same values, but some scripts read no maximum in quotes
+        (",900,It waits.", ',900,"It waits."', False),
+        (",,", ',"",', False),
+        ("", ',"",', False),
+        (",500,", ",500,", True),
+        (REASONED, ',9000,"It waits, long."', False),
+        (REASONED, ',900,"It waits, longer."', False),
+        (REASONED, ",900,", False),
+        (REASONED, ",,", False),
+        (REASONED, "", False),  # six columns become four
+        (",,", "", False),
+        ("", "", True),  # a row without a maximum
+        ("", ",,", True),
+        (",,", ",,", True),
+        ("", ",500,", False),
+        (",,", ",500,", False),
+        (",,", REASONED, False),
+    ],
+)
+def test_a_line_that_changes_the_maximum_a_person_set_is_not_sound(was: str, becomes: str, sound: bool) -> None:
+    """The measurement is the one the VM reported in every case, and the value of production a row takes back is over
+    every maximum a sound line names here."""
+    change = store.Change(TIME, "x", took("x", OLD, "10.0") + was, took("x", AT, "11.0") + becomes)
+    assert publish.sound(change, "pass", 11.0) == sound
+    back = store.Change(TIME, "x", took("x", "0", "0") + was, took("x", REAL, "953.4") + becomes)
+    assert publish.sound(back, "pass", 20.0, None, NOW + timedelta(hours=1)) == sound
+
+
+@pytest.mark.parametrize("end", ["\r", "\n", "\r\n", "\x0b", "\x0c", "\x1c", "\x85", "\u2028", "\x00"])
+@pytest.mark.parametrize("place", ["before", "within", "after"])
+def test_a_line_with_the_end_of_a_record_in_it_brings_no_maximum(end: str, place: str) -> None:
+    """Before the row it makes an empty first record, which has no maximum to compare."""
+
+    def put(line: str) -> str:
+        return {"before": end + line, "within": line.replace(",", f",{end}", 1), "after": line + end}[place]
+
+    for was, becomes in (("", REASONED), (REASONED, ',9000,"It waits, long."'), (REASONED, REASONED)):
+        old, new = took("x", OLD, "10.0") + was, took("x", AT, "11.0") + becomes
+        for change in (store.Change(TIME, "x", put(old), put(new)), store.Change(TIME, "x", old, put(new))):
+            assert not rules.replaces(change.was, change.becomes)  # the hub does not keep it
+            assert not publish.sound(change, "pass", 11.0)  # nor take one an earlier version kept
+
+
+@pytest.mark.parametrize("becomes", ["", '"x"y,11.0,', '"x,11.0,'])
+def test_a_line_without_a_readable_record_is_not_sound(becomes: str) -> None:
+    good = took("x", OLD, "10.0")
+    assert not publish.sound(store.Change(TIME, "x", good, becomes), "pass", 11.0)
+    assert not publish.sound(store.Change(TIME, "x", becomes, good), "pass", 10.0)
+
+
+def test_a_row_the_list_does_not_take_is_not_finished_and_not_entered() -> None:
+    """A line in order whose maximum may not stand there; also one an earlier run of the pull request brought."""
+    run = publish.Run(UUID(uuid7()), ORG, ORG, CORE, "a" * 40, False, NOW, NOW)
+    rows = [
+        (TIME, name, "pass", 11.0, took(name, "0", "0"), took(name, AT, "11.0"), True, *[None] * 8)
+        for name in ("GET /in", "GET /out")
+    ]
+    said = publish.facts(run, rows, 0, {(TIME, "GET /out"), (TIME, "GET /earlier")})
+    assert (said.fast, [row.entry for row in said.unfinished]) == (1, ["GET /out", "GET /earlier"])
+    body = text.body(said, []).split("\n")
+    for line in (
+        "- Endpoints and pages: 1 within their maximum, 0 over it",
+        "**Not finished: 2**",
+        "| `GET /out` |",
+        "| `GET /earlier` |",
+    ):
+        assert line in body
+    assert not any("Newer on develop" in line for line in body)
+
+
+def test_a_new_row_with_a_higher_maximum_or_none_stays_out_and_is_not_finished(scene: Scene) -> None:
+    header = ENDPOINTS.replace("\n", ",max_ms,max_reason\n")
+    held = took("GET /a", OLD, "10.0") + ",500,"
+    folder = TIMES.removesuffix(".csv")
+    scene.github.develop({**files(), TIMES: f"{header}{held}\n", f"{folder}/README.md": "What these files are."})
+    lines = {
+        name: (took(name, "0", "0") + maximum, took(name, AT, "11.0") + maximum)
+        for name, maximum in (("GET /in", ",500,"), ("GET /none", ",,"), ("GET /out", ",501,"))
+    }
+    scene.run(*((store.Report(TIME, name, "a line", "pass", 11.0), *pair) for name, pair in lines.items()))
     assert scene.publish() == 1
-    expected = ("- Endpoints and pages: 1 within 100 ms, 1 over 100 ms", "**From good to bad: 1**")
-    assert {*expected, "| `GET /a` | 130.0 ms |"} <= set(scene.body())
+    assert scene.github.branch().files[TIMES] == f"{header}{held}\n{lines['GET /in'][1]}\n"
+    body = scene.body()
+    assert "- Endpoints and pages: 1 within their maximum, 0 over it" in body
+    assert {"**Not finished: 2**", "| `GET /none` |", "| `GET /out` |"} <= set(body)
+    assert not any("Newer on develop" in line for line in body)
+
+
+def test_a_line_that_changes_a_maximum_stays_out_and_its_row_is_not_finished(scene: Scene) -> None:
+    header = ENDPOINTS.replace("\n", ",max_ms,max_reason\n")
+    was = [took(name, OLD, "10.0") + REASONED for name in ("GET /a", "GET /b", "GET /c")]
+    kept, raised, dropped = (took(name, AT, "11.0") for name in ("GET /a", "GET /b", "GET /c"))
+    becomes = [kept + REASONED, raised + REASONED.replace("900", "9000"), dropped]
+    scene.github.develop({**files(), TIMES: header + "\n".join([*was, ""])})
+    scene.run(
+        *(
+            (store.Report(TIME, line.split(",")[0], "a line", "pass", 11.0), line, new)
+            for line, new in zip(was, becomes, strict=True)
+        )
+    )
+    assert scene.publish() == 1
+    assert scene.github.branch().files[TIMES] == header + "\n".join([becomes[0], *was[1:], ""])
+    assert {"**Not finished: 2**", "| `GET /b` |", "| `GET /c` |"} <= set(scene.body())
+
+
+def test_an_entered_response_time_counts_by_its_duration_whatever_its_verdict_says(scene: Scene) -> None:
+    scene.run(duration("GET /a", "10.0", "630.0", "pass"), duration("GET /b", "20.0", "11.0", "fail"))
+    assert scene.publish() == 1
+    expected = ("- Endpoints and pages: 1 within their maximum, 1 over it", "**From good to bad: 1**")
+    assert {*expected, "| `GET /a` | 630.0 ms |"} <= set(scene.body())
     assert not any("`GET /b`" in line for line in scene.body())
 
 
-def test_a_value_over_the_bound_that_is_faster_than_production_is_named_as_kept(scene: Scene) -> None:
+def test_a_value_over_its_maximum_that_is_faster_than_production_is_named_as_kept(scene: Scene) -> None:
     scene.run(result("red", "fail", "pass"), SLOW)
     assert scene.publish() == 1
-    assert "| `GET /p` | kept 164.0 ms, test VM 150.0 ms |" in scene.body()
+    assert "| `GET /p` | kept 664.0 ms, test VM 650.0 ms |" in scene.body()
+
+
+def test_a_value_is_judged_by_the_maximum_of_its_own_row() -> None:
+    """Of a row that names none by the default, also for an endpoint this hub has another maximum for."""
+    row = lists.Row("GET /a", lists.RUN, duration=700.0)
+    assert not publish._good(row)
+    assert publish._good(replace(row, maximum=900.0))
+    assert not publish._good(replace(row, maximum=699.9))
+    assert not publish._good(replace(row, entry="POST /v1/me/host/poll"))
+    assert publish._good(replace(row, duration=maximum.DEFAULT_MS))
+
+
+def test_a_value_within_the_maximum_of_develops_row_is_no_kept_value_of_production(scene: Scene) -> None:
+    """Develop's row of 664 ms names a maximum of 700 ms, so production was not slow and the row is not finished."""
+    scene.connection.execute("UPDATE hub.core_list_row SET maximum = 700 WHERE entry = 'GET /p'")
+    scene.run(result("red", "fail", "pass"), SLOW)
+    assert scene.publish() == 1
+    assert "**Not finished: 1**" in scene.body()
+    assert not [line for line in scene.body() if line.startswith("**Slow value kept")]
 
 
 @pytest.mark.parametrize("verdict", ["fail", "pass"])
 def test_a_value_slower_than_production_that_was_not_entered_is_not_finished(scene: Scene, verdict: str) -> None:
     """Also when the verdict beside the slower duration says otherwise."""
-    scene.run(result("red", "fail", "pass"), (store.Report(TIME, "GET /p", "a line", verdict, 170.0), None, None))
+    scene.run(result("red", "fail", "pass"), (store.Report(TIME, "GET /p", "a line", verdict, 670.0), None, None))
     assert scene.publish() == 1
     assert "**Not finished: 1**" in scene.body()
     assert not any("Slow value kept" in line for line in scene.body())
@@ -266,7 +406,7 @@ REAL = "2026-12-21T11:37:19.982Z"
 def test_a_row_that_takes_its_value_of_production_back_is_carried(scene: Scene) -> None:
     """The script gives a row nobody measured its slow value of production, and the test VM was faster (ADR-2852 point
     18): without the line the row would hold no run every night anew. The next run of the pull request keeps it."""
-    was, back = took("GET /n", "0", "0"), took("GET /n", REAL, "353.4")
+    was, back = took("GET /n", "0", "0"), took("GET /n", REAL, "653.4")
     lists_now = files()
     lists_now[TIMES] += was + "\n"
     scene.github.develop(lists_now)
@@ -276,8 +416,8 @@ def test_a_row_that_takes_its_value_of_production_back_is_carried(scene: Scene) 
     body = scene.body()
     for line in (
         "**Slow value kept: 1**",
-        "| `GET /n` | kept 353.4 ms, test VM 20.0 ms |",
-        "- Endpoints and pages: 0 within 100 ms, 0 over 100 ms",
+        "| `GET /n` | kept 653.4 ms, test VM 20.0 ms |",
+        "- Endpoints and pages: 0 within their maximum, 0 over it",
         "- Not finished: 0",
     ):
         assert line in body
@@ -289,15 +429,15 @@ def test_a_row_that_takes_its_value_of_production_back_is_carried(scene: Scene) 
 @pytest.mark.parametrize(
     ("was", "becomes", "verdict", "milliseconds", "sound"),
     [
-        (("0", "0"), (REAL, "353.4"), "pass", 20.0, True),
-        (("0", "0"), (REAL, "353.4"), "pass", None, True),
-        (("0", "0"), (REAL, "353.4"), "fail", 353.4, True),
-        (("0", "0"), (REAL, "353.4"), "fail", 360.0, False),  # the VM was slower, so its value has to stand there
-        (("0", "0"), (REAL, "353.4"), "pass", 360.0, False),  # whatever its verdict says beside the duration
-        (("0", "0"), (REAL, "353.4"), "fail", None, True),  # a VM without a duration is compared by its verdict alone
-        (("0", "0"), (REAL, "90.0"), "pass", 20.0, False),  # within the bound no value of production stays
-        (("0", "0"), (NEWER, "353.4"), "pass", 20.0, False),  # a time of the run or after it is no older value
-        ((OLD, "20.0"), (REAL, "353.4"), "pass", 20.5, False),  # a row somebody measured takes none back
+        (("0", "0"), (REAL, "653.4"), "pass", 20.0, True),
+        (("0", "0"), (REAL, "653.4"), "pass", None, True),
+        (("0", "0"), (REAL, "653.4"), "fail", 653.4, True),
+        (("0", "0"), (REAL, "653.4"), "fail", 660.0, False),  # the VM was slower, so its value has to stand there
+        (("0", "0"), (REAL, "653.4"), "pass", 660.0, False),  # whatever its verdict says beside the duration
+        (("0", "0"), (REAL, "653.4"), "fail", None, True),  # a VM without a duration is compared by its verdict alone
+        (("0", "0"), (REAL, "490.0"), "pass", 20.0, False),  # within its maximum no value of production stays
+        (("0", "0"), (NEWER, "653.4"), "pass", 20.0, False),  # a time of the run or after it is no older value
+        ((OLD, "20.0"), (REAL, "653.4"), "pass", 20.5, False),  # a row somebody measured takes none back
     ],
 )
 def test_only_an_older_slow_value_in_a_row_nobody_measured_is_one_of_production(
@@ -315,7 +455,7 @@ def test_only_an_older_slow_value_in_a_row_nobody_measured_is_one_of_production(
 def test_a_row_that_came_back_takes_its_value_whatever_run_its_line_still_holds(scene: Scene) -> None:
     """The row left the list and came back by two entries (ADR-3245 point 3): the list says that nobody measured it,
     and its line in the file still holds the run from before. Without the line the row stays due every night."""
-    was, back = took("GET /n", OLD, "20.0"), took("GET /n", REAL, "353.4")
+    was, back = took("GET /n", OLD, "20.0"), took("GET /n", REAL, "653.4")
     lists_now = files()
     lists_now[TIMES] += was + "\n"
     scene.github.develop(lists_now)
@@ -328,18 +468,18 @@ def test_a_row_that_came_back_takes_its_value_whatever_run_its_line_still_holds(
     assert scene.publish() == 1
     assert back in scene.github.branch().files[TIMES].split("\n")
     body = scene.body()
-    assert {"| `GET /n` | kept 353.4 ms, test VM 20.0 ms |", "- Not finished: 0"} <= set(body)
+    assert {"| `GET /n` | kept 653.4 ms, test VM 20.0 ms |", "- Not finished: 0"} <= set(body)
 
 
 @pytest.mark.parametrize(
     ("state", "becomes", "milliseconds", "sound"),
     [
-        ("never", (REAL, "353.4"), 20.0, True),
-        ("run", (REAL, "353.4"), 20.0, False),  # a row somebody measured takes none back
-        ("unreadable", (REAL, "353.4"), 20.0, False),
-        ("never", (REAL, "353.4"), 360.0, False),
-        ("never", (REAL, "90.0"), 20.0, False),
-        ("never", (NEWER, "353.4"), 20.0, False),
+        ("never", (REAL, "653.4"), 20.0, True),
+        ("run", (REAL, "653.4"), 20.0, False),  # a row somebody measured takes none back
+        ("unreadable", (REAL, "653.4"), 20.0, False),
+        ("never", (REAL, "653.4"), 660.0, False),
+        ("never", (REAL, "490.0"), 20.0, False),
+        ("never", (NEWER, "653.4"), 20.0, False),
         ("never", (AT, "20.0"), 20.0, True),  # the result of the run itself
     ],
 )
@@ -348,7 +488,7 @@ def test_a_row_of_develop_nobody_measured_excuses_no_other_line(
 ) -> None:
     develop = lists.Row("x", state, datetime.fromisoformat(OLD) if state == "run" else None)
     change = store.Change(TIME, "x", took("x", OLD, "20.0"), took("x", *becomes))
-    verdict = "pass" if milliseconds <= publish.BOUND_MS else "fail"
+    verdict = "pass" if milliseconds <= maximum.DEFAULT_MS else "fail"
     assert publish.sound(change, verdict, milliseconds, develop, NOW + timedelta(hours=1)) == sound
     ignored = store.Change(TIME, "x", change.was, change.becomes + SOON)  # it brings no ignore of its own
     assert not publish.sound(ignored, verdict, milliseconds, develop, NOW + timedelta(hours=1))
@@ -409,6 +549,15 @@ def test_the_refresh_keeps_the_rows_of_the_earlier_runs(scene: Scene) -> None:
     assert scene.state(run)[3] == scene.github.refs[BRANCH]
 
 
+def test_runs_of_a_few_rows_push_no_row_of_a_whole_run_out(scene: Scene) -> None:
+    scene.run(result("green", "pass", "fail"))
+    assert scene.publish() == 1
+    for _again in range(publish.RUNS + 1):
+        scene.run(result("open", "pass", "pass"), renews=True)
+        assert scene.publish() == 1
+    assert ran("green", AT, "pass") in scene.github.branch().files[TESTS]
+
+
 @pytest.mark.parametrize("stops", [f"PATCH git/refs/heads/{BRANCH}", "PATCH pulls/7"])
 def test_the_hub_knows_its_commit_wherever_it_stopped_in_a_refresh(
     scene: Scene, monkeypatch: pytest.MonkeyPatch, stops: str
@@ -448,7 +597,7 @@ def test_the_hub_knows_its_commit_wherever_it_stopped_in_a_refresh(
     assert scene.github.branch().parents == (kept, develop)
     assert scene.state(run) == ("done", None, 7, scene.github.refs[BRANCH])
     assert scene.refresh(run) == (kept, None)
-    assert scene.text(run) == (None, None)
+    assert scene.text(run) == (scene.github.refs[BRANCH], scene.github.pulls[0]["body"])
     # the hub knows its head from its own rows and asks GitHub for no commit
     assert not [step for step in scene.github.asked if step.startswith("GET git/commits/")]
 
@@ -486,11 +635,12 @@ def test_a_text_that_was_not_written_follows_when_the_conflict_is_gone(scene: Sc
     assert scene.publish() == 0
     assert (scene.github.writes, scene.github.refs[BRANCH]) == ([MOVE, MOVE, "PATCH pulls/7"], head)
     assert {"**Newer on develop: 1**", "| `red` |"} <= set(scene.body())
-    assert (scene.refresh(run)[1], scene.text(run)) == (None, (None, None))
-    scene.now += publish.AGAIN
-    scene.github.asked.clear()
-    assert scene.publish() == 0
-    assert scene.github.asked == []  # nothing is open any more
+    assert (scene.refresh(run)[1], scene.text(run)[0]) == (None, head)
+    for asked in ([MOVE, "PATCH pulls/7"], []):  # the text goes out once more, and then nothing is open any more
+        scene.now += publish.AGAIN
+        scene.github.asked.clear()
+        assert scene.publish() == 0
+        assert (scene.github.asked, scene.text(run)) == (asked, (None, None))
 
 
 def test_a_text_is_written_although_the_hub_read_only_the_earlier_head(scene: Scene) -> None:
@@ -500,11 +650,11 @@ def test_a_text_is_written_although_the_hub_read_only_the_earlier_head(scene: Sc
     scene.connection.execute(
         "UPDATE hub.core_pull SET head_sha = %s, mergeable = 'conflict', mergeable_head_sha = %s", (first, first)
     )
-    for _again in range(2):  # the second pass finds nothing to do
+    for _again in range(3):  # the second pass sends the text once more, the third one finds nothing to do
         assert scene.publish() == 0
         assert (scene.github.refs[BRANCH], scene.refresh(run)[1]) == (head, None)
         scene.now += publish.AGAIN
-    assert scene.github.writes.count("PATCH pulls/7") == 1
+    assert scene.github.writes.count("PATCH pulls/7") == 2
     assert "**Newer on develop: 1**" in scene.body()
 
 
@@ -541,14 +691,14 @@ def test_an_open_text_is_finished_while_github_answers_no_read(
     assert scene.publish() == 0
     assert scene.github.asked == [MOVE, "PATCH pulls/7"]
     assert (scene.github.refs[BRANCH], scene.github.pulls[0]["body"]) == (kept, said)
-    assert (scene.refresh(run)[1], scene.text(run)) == (None, (None, None))
+    assert (scene.refresh(run)[1], scene.text(run)) == (None, (kept, said))
 
 
 @pytest.mark.parametrize("step", [MOVE, "PATCH pulls/7"])
 def test_an_open_text_says_what_its_commit_holds_whatever_develop_says_since(scene: Scene, step: str) -> None:
     """The commit gives a row nobody measured its value of production back. Somebody measures it before the text is
     written, so develop's list no longer lets that line through; the commit has it all the same."""
-    was, back = took("GET /n", "0", "0"), took("GET /n", REAL, "353.4")
+    was, back = took("GET /n", "0", "0"), took("GET /n", REAL, "653.4")
     lists_now = files(red="pass")
     lists_now[TIMES] += was + "\n"
     scene.github.develop(lists_now)
@@ -574,7 +724,7 @@ def test_an_open_text_says_what_its_commit_holds_whatever_develop_says_since(sce
     scene.now += publish.AGAIN
     assert scene.publish() == 0
     assert (scene.github.refs[BRANCH], scene.github.pulls[0]["body"]) == (kept, said)
-    for line in ("| `GET /n` | kept 353.4 ms, test VM 20.0 ms |", "**Newer on develop: 1**", "- Not finished: 0"):
+    for line in ("| `GET /n` | kept 653.4 ms, test VM 20.0 ms |", "**Newer on develop: 1**", "- Not finished: 0"):
         assert line in scene.body()
 
 
@@ -666,6 +816,7 @@ def test_the_provider_refuses_a_refresh_that_is_no_longer_open_when_it_asks(
         ({}, "UPDATE hub.core_pull SET head_sha = repeat('f', 40)"),  # a commit of somebody else is the head
         ({}, "UPDATE hub.measuring_run SET text_base = NULL, text_sha = NULL, open_text = NULL"),  # it is finished
         ({}, "UPDATE hub.measuring_run SET text_sha = follows_sha"),  # the text is another commit's
+        ({}, "UPDATE hub.measuring_run SET text_again_at = '2027-01-10'"),  # it goes out once more, but not yet
     ],
 )
 def test_only_the_refresh_the_hub_recorded_is_pending(scene: Scene, changed: dict[str, Any], change: str) -> None:
@@ -698,19 +849,23 @@ def test_a_refresh_is_pending_as_long_as_the_job_looks_for_it(scene: Scene) -> N
     assert row is not None
     for left, open_ in ((timedelta(seconds=1), True), (timedelta(0), False)):
         scene.now = row[0] + SERVES - left
-        found = scene.connection.execute(publish._CONFLICTS, (scene.now - SERVES,)).fetchall()
+        asked = (scene.now, scene.now - SERVES, scene.now)
+        found = scene.connection.execute(publish._CONFLICTS, asked).fetchall()
         assert (len(found) == 1, scene.github.pending(str(ORG), CORE, kept, 7)) == (open_, open_)
 
 
-def overtaken(scene: Scene, monkeypatch: pytest.MonkeyPatch, name: str, step: str = "") -> list[str]:
-    """Another whole pass runs once, right before the stand-in's `name` (and `step`) of the first one: develop moved on,
-    and the synchronization read the head there is, in conflict. Returns the text and the commit the other one left."""
+def overtaken(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, name: str, step: str = "", moved: dict[str, str] | None = None
+) -> list[str]:
+    """Another whole pass runs once, right before the stand-in's `name` (and `step`) of the first one: develop moved on
+    to the files `moved`, and the synchronization read the head there is, in conflict. Returns the text and the commit
+    the other one left."""
     github, held, left = scene.github, getattr(scene.github, name), list[str]()
 
     def first(*args: Any, **sent: Any) -> Any:
         if not left and (not step or f"{args[0]} {args[1].removeprefix(f'/repos/{CORE}/')}" == step):
             left.append("")  # the other pass runs through
-            github.develop({**github.commits[github.refs["develop"]].files, "README.md": "moved on"})
+            github.develop({**github.commits[github.refs["develop"]].files, **(moved or {"README.md": "moved on"})})
             scene.pull()
             seen = github.seen
             publish.ASKED.clear()
@@ -762,8 +917,74 @@ def test_a_pass_that_was_overtaken_writes_no_text_over_that_of_the_newer_one(
     assert scene.publish() == 0
     assert "not_refreshed=recovery_refused" in caplog.text
     assert (scene.github.writes, scene.body()) == ([], left[0].split("\n"))
-    assert (scene.state(run)[3], scene.text(run)) == (left[1], (None, None))
+    assert (scene.state(run)[3], scene.text(run)) == (left[1], (left[1], left[0]))
     assert scene.github.refs[BRANCH] == left[1]
+
+
+@pytest.mark.parametrize("dies", [False, True])
+def test_an_older_text_that_arrives_last_is_replaced_by_the_newest_one(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, dies: bool
+) -> None:
+    """The overtaken pass asked the record right before the other one, so its request leaves and arrives after the
+    newest text was taken; also when it ends there and never learns of it. The pull request is clean, and still the hub
+    writes the newest text again, once, and reads nothing at GitHub for it."""
+    run = scene.run(result("red", "fail", "pass"), result("green", "pass", "fail"), result("open", "fail", "pass"))
+    assert scene.publish() == 1
+    scene.renewed()
+    scene.pull()
+    lines = [ran("red", NEWER, "pass"), ran("green", NEWER, "fail"), ran("open", OLD, "pass"), ""]
+    with monkeypatch.context() as patched:
+        left = overtaken(scene, patched, "_answer", "PATCH pulls/7", {TESTS: RUNS + "\n".join(lines)})
+        told = store.told
+
+        def dying(*args: Any) -> None:
+            if args[2] != left[1]:  # what the overtaken pass would keep of its own commit
+                raise RuntimeError("the hub stops")
+            told(*args)
+
+        if dies:
+            patched.setattr(store, "told", lambda *args: dying(*args) if len(left) == 2 else told(*args))
+        assert scene.publish() == 0
+    assert "**Newer on develop: 2**" in left[0]
+    assert "**Newer on develop: 1**" in scene.body()  # the older text arrived last
+    assert (scene.state(run)[3], scene.github.refs[BRANCH], scene.text(run)) == (left[1], left[1], (left[1], left[0]))
+    scene.pull("clean")
+    scene.now += publish.AGAIN - timedelta(seconds=1)
+    scene.github.asked.clear()
+    assert scene.publish() == 0
+    assert scene.github.asked == []  # a request of the overtaken pass could still be under way
+    for asked in ([MOVE, "PATCH pulls/7"], []):
+        scene.now += publish.AGAIN
+        scene.github.asked.clear()
+        assert scene.publish() == 0
+        assert (scene.github.asked, scene.github.pulls[0]["body"]) == (asked, left[0])
+        assert (scene.text(run), scene.github.refs[BRANCH]) == ((None, None), left[1])
+
+
+def test_the_text_of_a_new_run_goes_out_once_more_as_well(scene: Scene) -> None:
+    """A refresh of the run before may have its text under way while the new run writes the same pull request."""
+    run = scene.run(result("red", "fail", "pass"))
+    assert scene.publish() == 1
+    said = scene.github.pulls[0]["body"]
+    assert scene.text(run) == (scene.github.refs[BRANCH], said)
+    scene.github.pulls[0]["body"] = "the text of an older pass"
+    scene.pull("clean")
+    for asked in ([MOVE, "PATCH pulls/7"], []):
+        scene.now += publish.AGAIN
+        scene.github.asked.clear()
+        assert scene.publish() == 0
+        assert (scene.github.asked, scene.github.pulls[0]["body"]) == (asked, said)
+        assert scene.text(run) == (None, None)
+
+
+def test_a_second_pass_with_the_same_text_does_not_end_the_wait(scene: Scene) -> None:
+    """Two passes finish the same refresh: the text of the second one is taken before the time to send it once more."""
+    run = scene.run(result("red", "fail", "pass"))
+    assert scene.publish() == 1
+    commit, kept = scene.state(run)[3], scene.text(run)
+    for now, left in ((scene.now, kept), (scene.now + publish.AGAIN, (None, None))):
+        store.told(scene.connection, run, commit, now, now + publish.AGAIN)
+        assert scene.text(run) == left
 
 
 def test_a_commit_of_somebody_else_the_hub_read_is_never_written_over(scene: Scene) -> None:
@@ -807,6 +1028,7 @@ def test_a_refresh_that_broke_off_keeps_its_commit_and_waits_for_the_next_look(s
     assert scene.publish() == 0
     assert (len(scene.github.asked), scene.github.refs[BRANCH]) == (asked, first)
     scene.now += timedelta(seconds=1)
+    store.told(scene.connection, run, first, scene.now, scene.now)  # the first text went out once more already
     scene.github.refused["PATCH pulls/7"] = 502  # after the branch moved
     assert scene.publish() == 0
     assert scene.github.refs[BRANCH] != first
@@ -895,6 +1117,23 @@ def test_a_run_that_changed_nothing_opens_no_pull_request(scene: Scene) -> None:
     assert scene.github.pulls == []
 
 
+@pytest.mark.parametrize(("ends", "state"), [(result("red", "fail", "pass"), "done"), (KEPT, "failed")])
+def test_the_end_of_a_run_that_stands_still_reaches_the_page(
+    scene: Scene, published: MemoryPublisher, ends: tuple[store.Report, str | None, str | None], state: str
+) -> None:
+    """With its pull request and without one: the job sends the event after its commit (`measuring.signals`)."""
+    run = scene.run(ends)
+    scene.connection.execute(
+        "UPDATE hub.measuring_run SET stands_since = %s, stands_at = %s, stands_why = 'not_published' WHERE id = %s",
+        (scene.now, scene.now, run),
+    )
+    with prompted(scene.context):
+        assert scene.publish() == 1
+    assert scene.state(run)[0] == state
+    sent = [(str(item.audience.id), item.data) for item in published.items() if item.frame == "pulls"]
+    assert sent == [(str(ORG), {"org_id": str(ORG), "measuring": True})]
+
+
 def test_a_repository_the_hub_knows_by_its_alias_alone_is_named(scene: Scene) -> None:
     run = scene.run(result("red", "fail", "pass"))
     scene.connection.execute(
@@ -907,12 +1146,10 @@ def test_a_repository_the_hub_knows_by_its_alias_alone_is_named(scene: Scene) ->
 
 
 def test_a_line_the_hub_cannot_read_is_never_called_worse() -> None:
-    assert publish.parsed(TEST, "one\ntwo") is None
-    assert publish.parsed(TEST, '"open') is None
     run = publish.Run(UUID(uuid7()), ORG, ORG, CORE, "a" * 40, False, NOW, NOW)
     rows = [
-        (TEST, "x", "fail", None, '"open', '"open', True, *[None] * 7),
-        (TIME, "y", "fail", 130.0, '"open', '"open', True, *[None] * 7),
+        (TEST, "x", "fail", None, '"open', '"open', True, *[None] * 8),
+        (TIME, "y", "fail", 630.0, '"open', '"open', True, *[None] * 8),
     ]
     said = publish.facts(run, rows, 0)
     assert ([*said.red, *said.slow, *said.worse], [row.entry for row in said.unfinished]) == ([], ["x", "y"])
@@ -955,15 +1192,15 @@ def test_a_measured_row_whose_entering_vm_was_given_up_says_why(scene: Scene, re
         (TEST, "x", "pass", None, ran("x", OLD, "pass"), ran("other", AT, "pass")),
         (TEST, "x", "fail", None, ran("x", OLD, "pass"), ran("x", AT, "pass")),
         (TEST, "x", "pass", None, ran("x", OLD, "pass"), ran("x", "0", "pass")),
-        (TIME, "x", "fail", 130.0, took("x", OLD, "20.0"), took("x", AT, "13.0")),
+        (TIME, "x", "fail", 630.0, took("x", OLD, "20.0"), took("x", AT, "13.0")),
         (TIME, "x", "fail", None, took("x", OLD, "20.0"), took("x", AT, "13.0")),
-        (TIME, "x", "pass", None, took("x", OLD, "20.0"), took("x", AT, "130.0")),
+        (TIME, "x", "pass", None, took("x", OLD, "20.0"), took("x", AT, "630.0")),
         (TEST, "x", "fail", None, ran("x", OLD, "pass"), ran("x", AT, "fail") + SOON),
         (TEST, "x", "fail", None, ran("x", OLD, "fail") + SOON, ran("x", AT, "fail") + LATER),
         (TEST, "x", "fail", None, ran("x", OLD, "fail") + SOON, ran("x", AT, "fail")),
         (TEST, "x", "pass", None, ran("x", OLD, "fail") + SOON, ran("x", AT, "pass") + SOON),
-        (TIME, "x", "fail", 130.0, took("x", OLD, "120.0"), took("x", AT, "130.0") + SOON),
-        (TIME, "x", "fail", 130.0, took("x", OLD, "120.0"), took("x", AT, "130.0") + "soon"),
+        (TIME, "x", "fail", 630.0, took("x", OLD, "620.0"), took("x", AT, "630.0") + SOON),
+        (TIME, "x", "fail", 630.0, took("x", OLD, "620.0"), took("x", AT, "630.0") + "soon"),
     ],
 )
 def test_a_line_that_is_not_the_row_its_vm_reported_is_not_finished(scene: Scene, change: tuple[Any, ...]) -> None:
@@ -982,10 +1219,10 @@ def test_a_line_that_is_not_the_row_its_vm_reported_is_not_finished(scene: Scene
     [
         (store.Change(TEST, "x", ran("x", OLD, "fail") + SOON, ran("x", AT, "pass")), "pass", None),
         (store.Change(TEST, "x", ran("x", OLD, "fail") + SOON, ran("x", AT, "fail") + SOON), "fail", None),
-        (store.Change(TIME, "x", took("x", OLD, "120.0") + SOON, took("x", AT, "13.0")), "pass", 13.0),
-        (store.Change(TIME, "x", took("x", OLD, "120.0") + SOON, took("x", AT, "130.0") + SOON), "fail", 130.0),
-        (store.Change(TIME, "x", took("x", OLD, "120.0"), took("x", AT, "130.0")), "fail", None),
-        (store.Change(TIME, "x", took("x", OLD, "120.0"), took("x", AT, "13.0")), "pass", None),
+        (store.Change(TIME, "x", took("x", OLD, "620.0") + SOON, took("x", AT, "13.0")), "pass", 13.0),
+        (store.Change(TIME, "x", took("x", OLD, "620.0") + SOON, took("x", AT, "630.0") + SOON), "fail", 630.0),
+        (store.Change(TIME, "x", took("x", OLD, "620.0"), took("x", AT, "630.0")), "fail", None),
+        (store.Change(TIME, "x", took("x", OLD, "620.0"), took("x", AT, "13.0")), "pass", None),
     ],
 )
 def test_a_good_result_ends_the_ignore_of_its_row_and_any_other_keeps_it(
@@ -1086,26 +1323,27 @@ def test_a_row_was_before_the_run_what_the_list_said_with_its_entries() -> None:
             held,
             None,
             False,
+            None,
         )
 
     def time(name: str, line: str, held: float) -> tuple[Any, ...]:
-        lines = took(name, OLD, line), took(name, AT, "130.0")
-        return TIME, name, "fail", 130.0, *lines, True, None, "run", earlier, held, None, None, False
+        lines = took(name, OLD, line), took(name, AT, "630.0")
+        return TIME, name, "fail", 630.0, *lines, True, None, "run", earlier, held, None, None, False, None
 
     rows = [
         test("passed in an entry", "fail", "pass", earlier),
         test("failed in an entry", "pass", "fail", earlier),
         test("the list has this run", "pass", "fail", NOW),
         test("the list has a newer run", "fail", "pass", later),
-        time("GET /fast", "150.0", 20.0),
-        time("GET /slow", "20.0", 150.0),
+        time("GET /fast", "650.0", 20.0),
+        time("GET /slow", "20.0", 650.0),
     ]
     worse = [row.entry for row in publish.facts(run, rows, 0).worse]
     assert worse == ["passed in an entry", "the list has this run", "GET /fast"]
 
 
 def test_the_largest_night_is_written_within_the_bound_of_a_statement(scene: Scene) -> None:
-    """All the rows the run may enter in one VM; a statement over 100 ms fails every hub test."""
+    """All the rows the run may enter in one VM; a statement over its maximum fails every hub test."""
     names = [f"run {number}" for number in range(rules.MAX_ROWS)]
     scene.github.develop(files(**dict.fromkeys(names, "pass")))
     run = scene.run(*(result(name, "pass", "pass") for name in names))
@@ -1148,7 +1386,7 @@ def test_the_look_for_conflicts_finds_the_newest_run_among_thousands(scene: Scen
     quiet(migrated_db, "hub.measuring_run", "hub.core_pull", "hub.measuring_job")
     for _ in range(10):
         started = time.perf_counter()
-        found = scene.connection.execute(publish._CONFLICTS, (NOW - SERVES,)).fetchall()
+        found = scene.connection.execute(publish._CONFLICTS, (NOW, NOW - SERVES, NOW)).fetchall()
         measured("measuring.conflicts", time.perf_counter() - started, "6,000 runs")
         assert len(found) == len(repos)
         assert {(row[2], row[6]) for row in found} == {(repo, NOW - timedelta(minutes=20)) for repo in repos}
@@ -1159,7 +1397,7 @@ def test_the_look_for_conflicts_finds_the_newest_run_among_thousands(scene: Scen
     )
     for _ in range(10):
         started = time.perf_counter()
-        row = scene.connection.execute(PENDING, (ORG, CORE, "a" * 40, 7, NOW - SERVES)).fetchone()
+        row = scene.connection.execute(PENDING, (ORG, CORE, "a" * 40, 7, NOW - SERVES, NOW)).fetchone()
         measured("measuring.pending", time.perf_counter() - started, "6,000 runs")
         assert row == (1,)
     newest, commits = found[0][0], ["a" * 40, *(f"{number:040x}" for number in range(10))]

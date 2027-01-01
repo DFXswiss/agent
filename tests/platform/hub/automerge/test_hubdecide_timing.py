@@ -1,6 +1,6 @@
 """U-HUB-automerge (timing, ADR-695 section 10 point 9, ADR-1191): the statements the hub's own decision of finished
-links adds run within 100 ms on every call in the hub's process, the first cold call after the seed included, on a real
-PostgreSQL, over the volume of the core pull requests' own timing test
+links adds run within the maximum on every call in the hub's process, the first cold call after the seed included, on a
+real PostgreSQL, over the volume of the core pull requests' own timing test
 (`tests/platform/hub/pulls/routes/test_pulls_read_timing.py`: 50 repositories with 1,000 open pull requests each,
 500,000 changes, about 303,000 task links of 2,000 tasks), with kept facts for every pull request, a quarter of them
 finished by the reader's rows (12,500, far more than are ever open), and an involvement and a link for every task link.
@@ -11,17 +11,18 @@ A pass reads in three kinds of call (`hubdecide.decide_finished`), and each is t
 statement after its cursor (`hubdecide._scan` with one window; a sweep makes up to `WINDOWS_PER_SWEEP` such calls, each
 within the bound), the live attempts it asks (`hubdecide._asked_live`, `LIVE_LIMIT` of them) and the due pull requests
 it reads by name with their links and live attempts (`hubdecide._candidates`: its statements of the pull requests,
-`_LINKS_OF` and `_LIVE_OF`). Every call the test makes is timed and held to 100 ms, the first one of each state
+`_LINKS_OF` and `_LIVE_OF`). Every call the test makes is timed and held to the maximum, the first one of each state
 included, and the test checks the answer of that first call (`measure`; Review 2 of #4209 at 75dffb98, finding 3:
 several first calls were made outside the measured time). The states: every finished pull request, the pull requests of
 one build, every link of a finished pull request holding a handed attempt whose request is open
-(`hubdecide._ENDED_ATTEMPT`) with `LIVE_LIMIT` live attempts asked, 1,000 of a member, 50 and no finished pull request
+(`hubdecide._ENDED_ATTEMPT`) with `LIVE_LIMIT` live attempts asked, every such link stopped by the hub at an older and
+at the present head (`merging.requests.HEAD_MOVED`), 1,000 of a member, 50 and no finished pull request
 among the 50,000 open ones (the usual state, served by the partial index `core_pull_finished`, migration
 `20261222215219_core_pull_finished`), with the switch `hub_self_merge` the same for the finished drafts
 (`hubdecide._FINISHED_DRAFTS`, `core_pull_finished_draft`) and the pull requests whose Review 2 follows the merge
 (`hubdecide._REVIEWED_ONCE`, `core_pull_review1_clean`), and every window of two rounds past thousands of finished pull
 requests without fresh facts or without a task link (`unqualified_ahead`, Review 1 of #4209). Every hub statement of the
-test, the first cold one included, is held to 100 ms by `tests/platform/hub/statement_budget.py`; the maximum, 99th
+test, the first cold one included, is held to the maximum by `tests/platform/hub/statement_budget.py`; the maximum, 99th
 percentile and median are printed only as an aid for reports. The rest of the decision is the report's own
 (`store.prefetch`, `store.decide`), whose statements the report route's timing tests measure
 (`test_merge_orders_timing.py`)."""
@@ -82,6 +83,17 @@ WHERE ct.org_id = %(org)s AND ct.number %% 4 = 0
 """
 """Every link of a finished pull request holds an attempt handed to the executor whose request is still open (none is
 written, as for a request that waits): `_LINKS_OF` probes each for its ended request (`hubdecide._ENDED_ATTEMPT`)."""
+STOPPED = """
+INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, reason, head_key, facts_key, refusals, restarted, classed,
+  head_sha, updated_at)
+SELECT DISTINCT l.wg_id, l.epoch, l.tag, 'stopped', 'stopped', repeat('A', 43), repeat('A', 43), 3, false, false,
+  %(head)s, now()
+FROM hub.core_pull_task ct JOIN hub.pr_involvement i ON i.id = ct.id
+JOIN hub.pr_link l ON l.wg_id = i.wg_id AND l.epoch = i.epoch AND l.tag = i.tag
+WHERE ct.org_id = %(org)s AND ct.number %% 4 = 0
+"""
+"""The hub stopped every link of a finished pull request at the head `head`: `_LINKS_OF` probes the pull request of each
+for another head (`merging.requests.HEAD_MOVED`)."""
 
 
 def values_of(now: datetime) -> dict[str, Any]:
@@ -187,6 +199,32 @@ def merging(
         hubdecide.WAITING.clear()
         owner.execute("DELETE FROM hub.auto_merge_state WHERE wg_id = %s", (str(scene_.wg),))
         quiet(database, "hub.auto_merge_state")
+
+
+def stopped(
+    owner: psycopg.Connection[Any],
+    hub: Any,
+    now: datetime,
+    scene_: Any,
+    *,
+    database: HubDatabase,
+    measured: dict[str, list[float]],
+) -> None:
+    """Every link of a finished pull request was stopped by the hub (`STOPPED`): at an older head than the seed's, which
+    `_LINKS_OF` answers like one without a state, then at the present head, of which it finds none."""
+    for state, head, found in (("an older", "f" * 40, hubdecide.DECIDE_PER_PASS), ("the present", "b" * 40, 0)):
+        owner.execute(STOPPED, {"org": str(scene_.org), "head": head})
+        quiet(database, "hub.auto_merge_state")
+        try:
+            with hub.pool.connection() as connection:
+                name = f"every link of a finished pull request stopped at {state} head"
+                read = read_in(connection, now, measured, name)
+                assert read.examined
+                assert len(read.found) == found
+        finally:
+            hubdecide.WAITING.clear()
+            owner.execute("DELETE FROM hub.auto_merge_state WHERE wg_id = %s", (str(scene_.wg),))
+            quiet(database, "hub.auto_merge_state")
 
 
 def links_of_values(owner: psycopg.Connection[Any], now: datetime) -> dict[str, Any]:
@@ -493,7 +531,7 @@ def unqualified_ahead(
 
 
 @pytest.mark.timing
-def test_the_statement_of_the_hubs_decision_stays_below_100_ms(
+def test_the_statement_of_the_hubs_decision_stays_below_the_maximum(
     checkpoints: Checkpoints,
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,
@@ -522,6 +560,7 @@ def test_the_statement_of_the_hubs_decision_stays_below_100_ms(
         print("ms the first cold window", round(measured[f"{name}: a window"][0] * 1000, 1))
         assert read_in(connection, now, measured, "the pull requests of one build", pulls).found
     merging(owner, hub, now, scene_, database=migrated_db, measured=measured)
+    stopped(owner, hub, now, scene_, database=migrated_db, measured=measured)
     of_a_member(owner, hub, now, scene_, database=migrated_db, measured=measured)
     # the usual state of production: few or no finished pull requests among many open ones (Review 2 of #2083 at
     # aa7aca36: without the partial index `core_pull_finished` the statement read every open pull request then)
@@ -592,11 +631,11 @@ def full_list(now: datetime) -> None:
 
 
 @pytest.mark.timing
-def test_the_work_on_the_waiting_list_stays_below_100_ms(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_work_on_the_waiting_list_stays_below_the_maximum(monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 1 of #4209 at ac436270, finding 4d: what a pass, a build and a writer do on the full waiting list
     (`WAITING_MAX` entries) under `_WAITING_LOCK` - put a sweep's 500 finds in past the bound (`_enter`, `_bounded`),
     take the due ones (`_taken`), settle `SCAN_LIMIT` pull requests (`_settle`), wake a workgroup and every pull request
-    (`again`) - each call within 100 ms, the first one included. Memory only: no statement."""
+    (`again`) - each call within the maximum, the first one included. Memory only: no statement."""
     monkeypatch.setattr(hubdecide, "wake", lambda _job: None)
     now = datetime(2026, 12, 29, 10, 0, tzinfo=UTC)
     measured: dict[str, list[float]] = {}

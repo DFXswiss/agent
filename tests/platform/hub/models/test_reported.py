@@ -29,7 +29,16 @@ from agent_hub.sessions import taskstate
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import LATER, _current, _decide, _file, _further, _log, _session
+from tests.platform.hub.models.test_access import (
+    LATER,
+    _candidates,
+    _current,
+    _decide,
+    _file,
+    _further,
+    _log,
+    _session,
+)
 from tests.platform.hub.models.test_choice import _record
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
 from tests.platform.hub.orgs.support import Actor
@@ -72,23 +81,32 @@ def unbound() -> Iterator[None]:
 @pytest.fixture
 def watch(monkeypatch: pytest.MonkeyPatch) -> Watch:
     seen = Watch()
-    leave, lock = handlers._again, taskstate.lock_task
+    leave, lock, lock_all = handlers._again, taskstate.lock_task, taskstate.lock_tasks
 
     def again(pushed: Any, trigger: str, sessions: Sequence[UUID]) -> None:
         row = pushed.connection.execute(HELD, (AUDIT_LOCK,)).fetchone()
         seen.pushed.append(bool(row[0]))
         leave(pushed, trigger, sessions)
 
-    def lock_task(connection: Any, task_id: Any) -> Any:
+    def note(connection: Any, tasks: Sequence[Any]) -> None:
         audit, transaction = connection.execute(HELD, (AUDIT_LOCK,)).fetchone()
-        # a row this transaction holds already is locked again for its content only: nobody can be waited for
-        if (transaction, str(task_id)) not in seen.known:
-            seen.known.add((transaction, str(task_id)))
-            seen.locked.append((str(task_id), bool(audit)))
+        for task in sorted(str(task_id) for task_id in tasks):
+            # a row this transaction holds already is locked again for its content only: nobody can be waited for
+            if (transaction, task) not in seen.known:
+                seen.known.add((transaction, task))
+                seen.locked.append((task, bool(audit)))
+
+    def lock_task(connection: Any, task_id: Any) -> Any:
+        note(connection, [task_id])
         return lock(connection, task_id)
+
+    def lock_rows(connection: Any, tasks: Sequence[UUID]) -> Any:
+        note(connection, tasks)
+        return lock_all(connection, tasks)
 
     monkeypatch.setattr(handlers, "_again", again)
     monkeypatch.setattr(access, "lock_task", lock_task)
+    monkeypatch.setattr(access, "lock_rows", lock_rows)
     return seen
 
 
@@ -103,6 +121,21 @@ def _placed(keys: Keys, device: Actor | None = None) -> tuple[str, Order]:
     order = _decide(keys, session, _now(keys), applied=True)
     assert order is not None
     return session, order
+
+
+def _two_on_one(keys: Keys) -> tuple[str, str, str, str]:
+    """Two sessions of two tasks on one subscription, and a further free one: the sessions, the subscription they run
+    on and the other one. The choice (KONZEPT E-73) gives the second session the first subscription too only while that
+    has more free quota with one session counted than the other one with none."""
+    writer = keys.bill.scene.writer.id
+    first, second = _further(keys, writer, 20), _further(keys, writer, 65)
+    one, _order = _placed(keys)
+    other, _order = _placed(keys)
+    compared = _candidates(keys, other)
+    figures = [(compared[key]["free"], compared[key]["placements"], compared[key]["rank"]) for key in (first, second)]
+    assert figures == [(80, 1, 40), (35, 0, 35)]
+    assert (_current(keys, one)[3], _current(keys, other)[3]) == (first, first)
+    return one, other, first, second
 
 
 def _task(keys: Keys, session: str) -> str:
@@ -169,23 +202,19 @@ def test_two_facts_of_one_push_lock_their_task_rows_after_the_push(keys: Keys, w
     of the first fact would hold the lock of the audit chain while the second fact waited for a task row. After the
     commit each session of a fact is decided in a transaction of its own (`agent_hub.models.pending.decide`), which
     takes the audit lock right before its task row (`taskstate.lock_tasks_sent`)."""
-    writer = keys.bill.scene.writer.id
-    first, second = _further(keys, writer, 20), _further(keys, writer, 25)
-    one, _order = _placed(keys)
-    other, _order = _placed(keys)
-    assert (_current(keys, one)[3], _current(keys, other)[3]) == (first, first)
+    one, other, _first, second = _two_on_one(keys)
     refusal = ("access_refused", {"session_id": other, "seq": 1, "reason": "sealed_use"})
     assert _report(keys, keys.device, _observation(keys, one, "403"), refusal) == [("ok", None)] * 2
     # both leave the blocked subscription with the observation; the refusal finds the new order and keeps it
     assert (_current(keys, one)[:4], _current(keys, other)[:4]) == ((2, "subscription", SHARED, second),) * 2
     assert [row[1] for row in _log(keys, other)] == ["start", "observation"]
     assert watch.pushed == [True, True]
-    # the observation locked both task rows, the refusal the row of its session again - each session's decision in a
-    # transaction of its own after the push (`pending.decide`): its task lock finds the audit chain's lock free and
-    # takes it right before the row (`taskstate.lock_tasks_sent`), so no task row is locked after the audit lock
+    # the observation locked both task rows - each session's decision in a transaction of its own after the push
+    # (`pending.decide`): its task lock finds the audit chain's lock free and takes it right before the row
+    # (`taskstate.lock_tasks_sent`), so no task row is locked after the audit lock. The refusal changes no order any
+    # more: its session is looked at without a lock
     tasks = sorted([_task(keys, one), _task(keys, other)])
-    assert sorted(watch.locked[:2]) == [(tasks[0], False), (tasks[1], False)]
-    assert watch.locked[2:] == [(_task(keys, other), False)]
+    assert sorted(watch.locked) == [(tasks[0], False), (tasks[1], False)]
     assert watch.late() == []
 
 
@@ -236,10 +265,7 @@ def test_a_decision_that_fails_after_the_push_keeps_the_fact_and_the_other_decis
     """The push is committed before the hub decides again: a decision that fails never turns the stored fact into an
     error of the push, and the decisions of the other sessions are still made."""
     writer = keys.bill.scene.writer.id
-    first, second = _further(keys, writer, 20), _further(keys, writer, 25)
-    one, _order = _placed(keys)
-    other, _order = _placed(keys)
-    assert (_current(keys, one)[3], _current(keys, other)[3]) == (first, first)
+    one, other, first, second = _two_on_one(keys)
     real, fails = access.decide_again, ["the hub's own state"]
 
     def decide_again(connection: Any, sessions: Sequence[UUID], now: datetime, **options: Any) -> list[UUID]:

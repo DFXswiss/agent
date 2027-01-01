@@ -22,8 +22,9 @@ One run measures one endpoint and depends on no other run:
 - Its last line of standard output is the hub's own line of the measurement. A test VM keeps no file, so the checkout
   that commits the row takes that line: `python3 scripts/response_times.py` reads it from standard input.
 
-A value over 100 ms is entered and named. When the deciding test fails, for example because its bound is broken, the
-value is entered as well, since the answer was real; no other test is tried in its place. Every test that failed on the
+A value over the maximum of its row is entered and named. When the deciding test fails, for example because its bound is
+broken, the value is entered as well, since the answer was real; no other test is tried in its
+place. Every test that failed on the
 way is named and the run ends with 1, so none hides it. Exit code: 0 measured, 1 measured and a test failed, 2 not
 measured, with the reason; the file is unchanged then. `--dry-run` only names the tests. The scenes of `VOLUME` are
 never among the tests of one endpoint: they need the machine alone and run only as follows.
@@ -36,14 +37,14 @@ every route they answered with success with the slowest of its requests, never t
 `update`). Like `--keep-production`, a row of a production value over the bound stays unless the scene was slower.
 Each value over the bound goes into `volume-values.csv` beside the list, and each route measured within it leaves
 that file, so the small database of a later single measurement replaces a slow row of the scenes only after a time
-(`--keep-production`, `update` with `volume`). Being a measuring run, a scene fails for every statement over 100 ms,
-of a request or of a job (`tests/platform/hub/statement_budget.py`, `JUDGES`), and for every request, statement, step
-of a job or lock hold that its own report names over its bound (`tests/platform/hub/volume/overrun.py`); the run then
-ends with 1 and names each of them, after the rows were entered. Standard output ends with the line of each route's
-slowest request, with the time of its newest request in front and the mark `scene=volume` behind (`slowest`), which
-`python3 scripts/response_times.py --keep-production` enters in a checkout that keeps no file of the run as the same
-row and the same value of `volume-values.csv`, as the run's own checkout does. A scene builds millions of rows:
-run it only where the repository's rules let a run have the machine alone (CONTRIBUTING.md, the test marked `volume`).
+(`--keep-production`, `update` with `volume`). Being a measuring run, a scene fails for every statement over its
+maximum, of a request or of a job (`tests/platform/hub/statement_budget.py`, `JUDGES`), and for every request,
+statement, step of a job or lock hold that its own report names over its bound (`tests/platform/hub/volume/overrun.py`);
+the run then ends with 1 and names each of them, after the rows were entered. Standard output ends with the line of each
+route's slowest request, with the time of its newest request in front and the mark `scene=volume` behind (`slowest`),
+which `python3 scripts/response_times.py --keep-production` enters in a checkout that keeps no file of the run as the
+same row and the same value of `volume-values.csv`, as the run's own checkout does. A scene builds millions of rows: run
+it only where the repository's rules let a run have the machine alone (CONTRIBUTING.md, the test marked `volume`).
 """
 
 from __future__ import annotations
@@ -75,7 +76,6 @@ POSTGRES = "AGENT_HUB_TEST_POSTGRES"
 RECORDER = "response_times_recorder"
 WORK = "docs/platform/measurements/measured-work.csv"
 """Where the measured work is named, beside the response-time file (`scripts/response_times.py`, `WORK_FILE`)."""
-BOUND_MS = 100.0
 SEGMENT = "x"
 """What stands for a value a test puts into a path."""
 Named = ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
@@ -297,7 +297,8 @@ def measure(endpoint: str, tests: Sequence[str], file: Path) -> int:
             replaced, added, *_ = times.update(file, [line], [endpoint])
             if not replaced + added:
                 raise Unmeasured("the file already holds a measurement as new: is the clock of this machine right?")
-            over = f", over {BOUND_MS:.0f} ms" if float(row.duration_ms) > BOUND_MS else ""
+            judged = times.limited(row, times.file_rows(file).get(endpoint))
+            over = "" if times.within(judged) else f", over its maximum of {judged.maximum:g} ms"
             print(f"{endpoint}: {row.duration_ms} ms{over}, measured {times.written(row.measured_at)} in {test}")
             print(line)
             return failed
@@ -331,7 +332,8 @@ def slowest(lines: Sequence[str]) -> list[str]:
 
 def measure_volume(scenes: Sequence[str], file: Path) -> int:
     """Run the scenes as one measuring run and enter the slowest request of every route they answered (module
-    docstring); 0, or 1 when a scene failed, which a request, a statement or a step of a job over 100 ms does there."""
+    docstring); 0, or 1 when a scene failed, which a request, a statement or a step of a job over its maximum does
+    there."""
     with server() as postgres, times.scratch("response-time-log-") as directory:
         log = Path(directory, "volume.log")
         code = run_test(scenes, postgres, log, VOLUME_OPTIONS)
@@ -343,7 +345,7 @@ def measure_volume(scenes: Sequence[str], file: Path) -> int:
     for name in foreign:
         print(f"left out, no route of the hub: {name}", file=sys.stderr)
     for text in over:
-        print(f"over {BOUND_MS:.0f} ms: {text}", file=sys.stderr)
+        print(f"over {text}", file=sys.stderr)
     if code:
         print(f"the scenes failed (pytest ended with {code}): their output names why and each overrun", file=sys.stderr)
     print("\n".join(slowest(lines)))

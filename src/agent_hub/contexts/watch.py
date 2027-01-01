@@ -173,18 +173,18 @@ itself. It decides centrally **who** watches what and keeps the result:
   error or failure), the item carries `pull` with the **hub's** state of the link (`_derived`: `merged` or `closed`,
   `checking` while GitHub's merge state is not computed for the current head and base, else `conflict` or `clean`),
   the branches, the head, the base tip of a conflict and whether the title and text are due to be judged again
-  (`text_due`: the reader's head, base, base tip or GitHub's `updated_at` moved since the mark the last judgement was
-  made under, `text_mark` on the watch row). The device decides none of it: it reports that state, and reads GitHub only
-  for what the hub asks it to - the title and text while `text_due` (P7; an older runner also its keeper's merge for a
-  conflict's files, which ADR-1316 P9a removed: a newer one tells a conflict with no read), whose judgement it reports
-  with the mark (`Item.text_mark`). While the switch `rounds_from_hub` or `pr_outcomes_book` is on (ADR-2032) the
-  assignment reads three more columns of the rows it joins already (`_ASSIGNED_ENDS`), and while the reader's row is at
-  most `pulls.device_pull.FRESH_S` old (ADR-1490's `GREATEST(read_at, reconciled_at)`) `pull` names `ended_at`
-  (GitHub's `merged_at` of a merge, else null) and `served_until` (that time plus `FRESH_S`), which the device's outcome
-  round takes instead of its own read until then (`_pull_state`). While `pr_outcomes_book` is on, `pull` also names
-  `covered` and `covered_ended_at` (GitHub's time of a merge whatever the row's age, of a close only from a current
-  row, `_covered`): the hub books the outcome of the link itself (`agent_hub.tasks.hub_booking`), and the device
-  reads nothing of it at GitHub. A current row also names the hub's own judgement of a due title and text
+  (`text_due`: the reader's head, base, GitHub's recorded base or its `updated_at` moved since the mark the last
+  judgement was made under, `text_mark` on the watch row). The device decides none of it: it reports that state, and
+  reads GitHub only for what the hub asks it to - the title and text while `text_due` (P7; an older runner also its
+  keeper's merge for a conflict's files, which ADR-1316 P9a removed: a newer one tells a conflict with no read), whose
+  judgement it reports with the mark (`Item.text_mark`). While the switch `rounds_from_hub` or `pr_outcomes_book` is
+  on (ADR-2032) the assignment reads three more columns of the rows it joins already (`_ASSIGNED_ENDS`), and
+  while the reader's row is at most `pulls.device_pull.FRESH_S` old (ADR-1490's `GREATEST(read_at, reconciled_at)`)
+  `pull` names `ended_at` (GitHub's `merged_at` of a merge, else null) and `served_until` (that time plus `FRESH_S`),
+  which the device's outcome round takes instead of its own read until then (`_pull_state`). While `pr_outcomes_book` is
+  on, `pull` also names `covered` and `covered_ended_at` (GitHub's time of a merge whatever the row's age, of a close
+  only from a current row, `_covered`): the hub books the link's outcome itself (`agent_hub.tasks.hub_booking`), and
+  the device reads nothing of it at GitHub. A current row also names the hub's own judgement of a due title and text
   (`agent_hub.contexts.watch_text`): `text_kept` where the facts of auto-merge say that they keep the rule, which the
   device reports under the mark with no read, `text_due` false while the hub's build of those facts is outstanding, and
   `changed_files`, the reader's count for the head. Both off, the statement and the item are those of before. Every item
@@ -446,10 +446,17 @@ outcome comparison of ADR-1316 P8 (`agent_hub.tasks.hub_outcomes`), so it covers
 reader's state for, with no second copy of the conditions."""
 PULL_COLUMNS = (
     "cr.full_name, cp.number, cp.state, cp.head, cp.head_sha, cp.base, cp.mergeable, cp.mergeable_head_sha,"
-    " cp.mergeable_base_sha, cp.mergeable_current, cp.updated_at, w.text_mark"
+    " coalesce((SELECT b.head_sha FROM hub.core_branch b WHERE b.repo_id = cp.repo_id AND b.name = cp.base"
+    " AND b.unlisted_at IS NULL), cp.mergeable_base_sha), cp.mergeable_current, cp.updated_at, w.text_mark,"
+    " cp.mergeable_base_sha"
 )
 """The columns of `_PULL_STATE` an assignment item's `pull` is made of (`_pull_state`), in this order: the reader's row
-and the mark of the last judgement of the title and text (`text_mark`)."""
+and the mark of the last judgement of the title and text (`text_mark`). The base tip is the head the hub keeps of the
+listed base branch (one probe of the unique key of `hub.core_branch`): the base GitHub records with its answer
+(`mergeable_base_sha`) does not follow the branch, so a conflict told for it would hide the next one of the same head.
+It stands in only for a base the hub lists no branch of (ADR-3826, #4601). The last column is that recorded base, for
+`text_mark` alone: under the listed tip each push to a base would make the title and text of every open pull request
+into it due again."""
 END_COLUMNS = "cp.merged_at, cp.closed_at, GREATEST(cp.read_at, cr.reconciled_at)"
 """The three columns the assignment reads after `PULL_COLUMNS` only while the switch `rounds_from_hub` or
 `pr_outcomes_book` is on (`_ASSIGNED_ENDS`, ADR-2032): GitHub's time of a merge and of a close, and how current the
@@ -614,15 +621,15 @@ def _derived(
 
 def text_mark(head_sha: str, base: str, updated: datetime, base_sha: str | None) -> str:
     """What a judgement of the title and text of a pull request the hub's reader keeps depends on, as the hub sees it:
-    the head, the base branch, GitHub's `updated_at` (an edit of the title or text moves it), the base tip (a rule
-    changed on the base) and the version of the check itself (`hubfacts.TEXT_VERSION`), as one SHA-256 in hex (module
-    docstring, "The state from the hub's reader")."""
+    the head, the base branch, GitHub's `updated_at` (an edit of the title or text moves it), the base GitHub recorded
+    with its answer (`base_sha`; it does not move with each push to the branch) and the version of the check itself
+    (`hubfacts.TEXT_VERSION`), as one SHA-256 in hex (module docstring, "The state from the hub's reader")."""
     seen = "\n".join((head_sha, base, format_time(updated), base_sha or "", hubfacts.TEXT_VERSION))
     return hashlib.sha256(seen.encode()).hexdigest()
 
 
 def _pull_state(row: Sequence[Any], *, now: datetime | None = None, covered: bool = False) -> dict[str, Any] | None:
-    """`pull` of an assignment item (`PULL_COLUMNS`, the last twelve columns of `row`), None while the hub keeps no
+    """`pull` of an assignment item (`PULL_COLUMNS`, the last 13 columns of `row`), None while the hub keeps no
     current state of a pull request its records tie to the link (module docstring, "The state from the hub's reader"):
     the hub's own state of the link (`_derived`), the branches, the head, the base tip of a conflict, and whether the
     title and text are due to be judged again (`text_due`: the reader's state moved since the mark of the last
@@ -640,14 +647,14 @@ def _pull_state(row: Sequence[Any], *, now: datetime | None = None, covered: boo
     if now is not None:
         row = row[: -watch_text.WIDTH]
     ends = row[-3:] if now is not None else (None, None, None)
-    columns = row[-15:-3] if now is not None else row[-12:]
+    *columns, recorded = row[-16:-3] if now is not None else row[-13:]
     repo, number, state, head, head_sha, base, mergeable, merge_head, merge_base, current, updated, kept = columns
     if repo is None or number is None:
         return None
     derived = _derived(
         state, mergeable, head_sha=head_sha, merge_head=merge_head, merge_base=merge_base, current=bool(current)
     )
-    mark = text_mark(head_sha, base, updated, merge_base)
+    mark = text_mark(head_sha, base, updated, recorded)
     found: dict[str, Any] = {
         "repo": repo,
         "number": number,
@@ -1891,7 +1898,8 @@ FRAME = "pr_watch"
 """The live frame of a link whose kept state or `untold` a report or the job `contexts.pr_watch_untold` changed, or
 whose watch row the job `contexts.pr_watch_outcomes` wrote from the hub's reader (`reader_frames`) (module docstring,
 "Live"; contracts/changes/PR-LIST-OPEN.md, ADR-608): `{wg_id, epoch, tag, watch, untold}`, only to the readers of the
-link's workgroup."""
+link's workgroup. The job `contexts.link_states` sends it with `fork: true` for a link whose row says so since its pass
+(contracts/changes/PR-LINK-FORK.md)."""
 
 
 def _shown_anew(previous: tuple[Any, ...] | None, item: Item, now: datetime) -> bool:
@@ -1923,16 +1931,19 @@ def link_frames(
     *,
     now: datetime,
     shown: Mapping[tuple[int, str], Any],
+    fork: bool = False,
 ) -> None:
     """The `pr_watch` frame `{wg_id, epoch, tag, watch, untold}` of each link `(epoch, tag)` of the workgroup, in the
     order of `links`, with its `watch` as the list serves it and its `untold` (`shown`, null for a link it does not
     name: within the bound), sent after the commit (`effects`): a client sets or clears both from it, so the line never
     mixes a new state with an old reason. One read for all of them (`watches`), never one per link: a member's request
     sends 50 of them while it holds the audit lock and the names lock (`agent_hub.pulls.linked.named_by_member`), and
-    every writer that waits for one of them waits for each read (ADR-1191 section 2)."""
+    every writer that waits for one of them waits for each read (ADR-1191 section 2). With `fork` each frame says that
+    the pull request is from a fork; without it a frame says nothing of that, and a client keeps what it knows."""
     kept = watches(connection, wg_id, list(links), now=now)
     for epoch, tag in links:
-        _send(effects, org_id, (str(wg_id), epoch, tag), kept.get((epoch, tag)), shown.get((epoch, tag)))
+        link = (str(wg_id), epoch, tag)
+        _send(effects, org_id, link, kept.get((epoch, tag)), shown.get((epoch, tag)), fork=fork)
 
 
 READER_ENDED_MAX = 200
@@ -2006,10 +2017,14 @@ def reader_frames(connection: Connection, settled: Settled, *, now: datetime, ef
             _send(effects, org_id, (wg_id, epoch, tag), kept.get((epoch, tag)), None)
 
 
-def _send(effects: Effects, org_id: UUID, link: tuple[str, int, str], kept: Any, shown: Any) -> None:
+def _send(
+    effects: Effects, org_id: UUID, link: tuple[str, int, str], kept: Any, shown: Any, *, fork: bool = False
+) -> None:
     """Queue the `pr_watch` frame of the link with its `watch` (`kept`) and `untold` (`shown`) (`link_frames`)."""
     wg_id, epoch, tag = link
     data = {"wg_id": wg_id, "epoch": epoch, "tag": tag, "watch": kept, "untold": shown}
+    if fork:
+        data["fork"] = True
     effects.org_frame(org_id, FRAME, data, wg_id=wg_id)
 
 
@@ -2104,12 +2119,17 @@ def report(
     online_seconds: int,
     effects: Effects,
     counted: list[str] | None = None,
+    acted: list[tuple[tuple[UUID, int], list[str]]] | None = None,
+    renamed: set[tuple[UUID, UUID]] | None = None,
     core_org: str | None = None,
 ) -> dict[str, Any]:
     """`POST /v1/device/pr-watch` in one transaction (module docstring, "Report"); `{items}` in the order asked. A new
     conflict, a session told and a session started are audited `pr.conflict`, an order or outcome of auto-merge
-    `pr.auto_merge` (its events are appended to `counted`, which the caller counts after the commit); a report that
-    only confirms or refreshes a state is the device's metadata and audits nothing (`unchanged`). The pull request an
+    `pr.auto_merge` (its events are appended to `counted`, which the caller counts after the commit, and to `acted`
+    with the core pull request of the link, for the coordinator's next step after it); a report that
+    only confirms or refreshes a state is the device's metadata and audits nothing (`unchanged`). `renamed` gets the
+    organization and workgroup of each link whose auto-merge says something new, also without an event, for the wake
+    after the commit (`agent_hub.contexts.linkstates.wake_to_tell`). The pull request an
     item of a link of the core organization `core_org` names is kept with its watch (`_named`, module docstring "The
     state from the hub's reader")."""
     locked = _lock(connection, view, device, items, now)
@@ -2173,7 +2193,11 @@ def report(
             audited = audited or bool(events) or bool(merged)
             if counted is not None:
                 counted.extend(merged)
+            if acted is not None and merged and (core := prefetched.kept.get(key)) is not None:
+                acted.append(((core.repo_id, core.number), merged))
     _frames(connection, framed, before, now=now, online=online_seconds, effects=effects)
+    if renamed is not None:
+        renamed |= prefetched.renamed
     if not audited:
         unchanged()
     return {"items": answers}

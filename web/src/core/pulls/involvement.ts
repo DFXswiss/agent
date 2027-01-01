@@ -520,8 +520,8 @@ export async function involvementOf(
 
 /**
  * Records that the person asked `task` to work on `ref` (`POST /v1/workgroups/{wg}/pr-involvement`, role `asked`,
- * under the workgroup's current epoch with the origin `user:<me>`); whether the hub took it – a refusal (an older
- * hub, no key, no right) is never thrown, the instruction went out already.
+ * under the workgroup's current epoch with the origin `user:<me>`). A refusal is thrown; `id` is the row's own, so an
+ * attempt repeated after a lost answer names the same row.
  */
 export async function recordAsk(
   context: TasksContext,
@@ -529,24 +529,20 @@ export async function recordAsk(
   wg: string,
   task: string,
   ref: PullRef,
-): Promise<boolean> {
-  try {
-    const [epoch, key] = await currentKey(context, org, wg);
-    const tag = await prLinkTag(await prLinkKey(key), ref.repo, ref.number);
-    const sealed = await sealPrLink(await prLinkBodyKey(key), {
-      wgId: wg,
-      epoch,
-      tag,
-      taskId: task,
-      origin: `user:${context.store.getState().me.userId}`,
-      repo: ref.repo,
-      number: ref.number,
-    });
-    await context.client.request('POST', `/v1/workgroups/${encodeURIComponent(wg)}/pr-involvement`, {
-      body: { id: uuid7(), epoch, tag, sealed, task_id: task, role: 'asked' },
-    });
-    return true;
-  } catch {
-    return false;
-  }
+  id: string = uuid7(),
+): Promise<void> {
+  const [epoch, key] = await currentKey(context, org, wg);
+  const tag = await prLinkTag(await prLinkKey(key), ref.repo, ref.number);
+  const sealed = await sealPrLink(await prLinkBodyKey(key), {
+    wgId: wg,
+    epoch,
+    tag,
+    taskId: task,
+    origin: `user:${context.store.getState().me.userId}`,
+    repo: ref.repo,
+    number: ref.number,
+  });
+  await context.client.request('POST', `/v1/workgroups/${encodeURIComponent(wg)}/pr-involvement`, {
+    body: { id, epoch, tag, sealed, task_id: task, role: 'asked' },
+  });
 }
