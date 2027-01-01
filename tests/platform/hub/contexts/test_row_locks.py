@@ -105,7 +105,8 @@ SEEN: dict[tuple[str, str], str] = {
     ("workplan/store.py", 'target = find(connection, to, " FOR UPDATE")'): "sprint",
 }
 """Lock clauses whose table the scan cannot see in their statement - a lock passed to a helper or put after a table
-named at run time - each with the table the helper reads; any other clause without a table fails the scan, so a new form is looked at once."""
+named at run time - each with the table the helper reads; any other clause without a table fails the scan, so a new
+form is looked at once."""
 STRENGTHS: dict[tuple[str, str], str] = {
     ("contexts/watch.py", 'f"SELECT 1 FROM hub.task WHERE id = %s FOR {strength} SKIP LOCKED", (task_id,)'): (
         "`NO KEY UPDATE` or `KEY SHARE` by the flag `write` (`test_the_watch_tries_only_the_weak_locks`)"
