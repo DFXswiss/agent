@@ -46,7 +46,9 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    `wg_id`, `owner_id`, `category`, `reason`, `seq`, `task_state`; sent after the commit, the notifications area
    subscribes) - not for a row created late for an older task (`since` before `now`), which describes a known state, and
    not for a wait that ends by itself within minutes (`derive.QUIET_WAITS`): nobody has to act on it.
-   A record that begins to wait until a time sends the signal `attention.timed` (`TIMED`).
+   A record that begins to wait until a time sends the signal `attention.timed` (`TIMED`), and one of an idle task that
+   leaves such a quiet wait, or an unread result after it, for a rest, also one with an open pull request, sends
+   `attention.rested` (`RESTED`).
    A `need` that starts sends that signal with the need as its `reason`, and the person of the step, who was told when
    the step was recorded, gets no second one. A reason of `derive.UNPROVEN` sends none: the turn that ended was told
    already, and time alone or a device that reports nothing makes it (ADR-4681 section 8);
@@ -78,12 +80,14 @@ from agent_hub.attention.derive import (
     CLOSED,
     CONFIRMATION_ASKED,
     DONE,
+    ENDED_EARLY,
     HUB_UNKNOWN,
     IDLE,
     MODEL_REFUSED,
     NO_AGENT_STEP,
     OCCASIONS,
     PENDING,
+    PULL_LACKS,
     PULLS_UNFINISHED,
     PULLS_UNHEARD,
     QUESTION_TYPES,
@@ -92,6 +96,7 @@ from agent_hub.attention.derive import (
     QUOTA_WAIT,
     REFUSED_STATES,
     RESTING,
+    RESULT_UNREAD,
     RUNNING_OPERATION_STATES,
     SUCCEEDED,
     UNKNOWN,
@@ -145,6 +150,15 @@ TIMED = "attention.timed"
 """The signal of a record that waits until a time from now on and that no write of its task ends (`model_retry`),
 without identifiers: the record is derived again when that time has passed
 (`agent_hub.attention.signals.follow_times`)."""
+RESTED = "attention.rested"
+"""The signal (`task_id`) of an idle task whose wait ended without a turn: `task.idle` was held back while it waited
+(`derive.QUIET_WAITS`), its state does not change, and so no `task.state` says that it rests now
+(`agent_hub.notifications.rules.task_rule`)."""
+_HELD_BACK = QUIET_WAITS | {RESULT_UNREAD}
+"""The records `RESTED` starts from: an unread result may follow the wait for its wake."""
+_RESTS_NOW = (RESTING - {ENDED_EARLY, RESULT_UNREAD}) | {(DONE, reason) for reason in PULL_LACKS}
+"""The records `RESTED` names: the task rests, also with an open pull request (`done/pull_*`), as after a turn that ends
+without a wait. An occasion (`blocked/ended_early`, `needs_decision/merge`) tells itself."""
 ROW_FIELDS = (
     "task_id",
     "category",
@@ -266,9 +280,16 @@ escalation never takes its place, and neither does a row of the other kind."""
 _RETRYING = f"(t.{RETRYING_TASK_SQL.replace(' AND ', ' AND t.')})"
 """SQL over a row `t` of `hub.task`: it waits for nothing but the continuation of a refused turn, and its record is
 the one of a task that stands still (`_standing`)."""
-_WORKS = "state = 'working' AND meaning ->> 'kind' = 'work'"
-"""SQL over a `hub.session` row: its turn runs, as `agent_hub.sessions.work` decided it from every part of its task
-(`hub.session.meaning`). One without a stored meaning is not known to work."""
+_WORKS = (
+    "{row}.state = 'working' AND {row}.meaning ->> 'kind' = 'work' AND NOT COALESCE("
+    "(SELECT v.offline_since IS NOT NULL OR v.retired_at IS NOT NULL FROM hub.device v WHERE v.id = {row}.device_id),"
+    " false)"
+)
+"""SQL over a `hub.session` row `{row}`: its turn runs, as `agent_hub.sessions.work` decided it from every part of its
+task (`hub.session.meaning`). One without a stored meaning is not known to work. Neither is one whose device is offline
+or retired, whatever its stored meaning says: the writer of a derivation skips the meaning of a session another
+transaction holds (`agent_hub.sessions.taskstate`), and `work` would stay on a session whose device went silent
+meanwhile. The device is read by its primary key, inside the statement of the inputs."""
 _INPUTS = (
     "SELECT t.state, t.state_reason, t.state_at, m.id, m.state, m.state_reason, m.wait_until, m.dfx_choice,"
     " t.model_consent, t.org_id,"
@@ -373,8 +394,8 @@ _INPUTS = (
     " COALESCE(bool_or(depth > 0 AND state = 'working'), false) AS subagent_working,"
     " count(*) FILTER (WHERE depth > 0) AS subagents_total,"
     # the subagents that work now (ADR-4759): what the derivation of the task stored of each of them, not the waits the
-    # task shows, which are bounded; the GitHub quota holds an operation, not the turn
-    f" count(*) FILTER (WHERE depth > 0 AND {_WORKS}) AS subagents_active,"
+    # task shows, which are bounded, and none on a silent device; the GitHub quota holds an operation, not the turn
+    f" count(*) FILTER (WHERE depth > 0 AND {_WORKS.format(row='session')}) AS subagents_active,"
     # the earliest continuation of a turn a model error ended that is to come or starting (FIX-02 amendment 2026-12-11)
     f" {retry_until_sql('%(now)s')} AS retry_until,"
     # a subagent rests with a refused login, which the runner continues (`continuation_expected`); the row keeps the
@@ -619,7 +640,7 @@ def _standing(row: tuple[Any, ...]) -> tuple[Any, ...]:
 
 _CLOSED_INPUTS = (
     "SELECT t.id, t.state, t.state_reason, t.state_at, count(s.id) FILTER (WHERE s.depth > 0),"
-    f" count(s.id) FILTER (WHERE s.depth > 0 AND s.{_WORKS.replace(' AND ', ' AND s.')})"
+    f" count(s.id) FILTER (WHERE s.depth > 0 AND {_WORKS.format(row='s')})"
     " FROM hub.task t LEFT JOIN hub.session s ON s.task_id = t.id WHERE t.id = ANY(%b::uuid[]) GROUP BY t.id"
 )
 """Of each task what the record of a closed one needs: its state, its last state change and the counters of its
@@ -1089,6 +1110,9 @@ def refresh_all(
         timed = (stored.category, stored.reason) == (BLOCKED, MODEL_RETRY)
         if timed and stored.wait_until is not None and stored.wait_until != current.wait_until:
             effects.signal(TIMED)
+        held_back = not new and (current.category, current.reason) in _HELD_BACK
+        if held_back and read.inputs.task_state == "idle" and (stored.category, stored.reason) in _RESTS_NOW:
+            effects.signal(RESTED, task_id=task_id)
         # A row created late for an older task (before the backfill reached it) describes a known state: no signal.
         fresh = not new or stored.since >= now
         event = events.kind_of(stored.category, stored.reason)

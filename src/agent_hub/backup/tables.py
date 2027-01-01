@@ -1018,6 +1018,11 @@ EXCLUDED: Mapping[str, str] = {
         "which repositories of the overview setting have a current count (migration 20261229140500_pull_figures),"
         " derived: the restored hub's job coordinator.next_steps works it out again within seconds"
     ),
+    "core_repo_worked": (
+        "when a pass last worked out every open pull request of a core repository (migration"
+        " 20270101172000_core_repo_worked), derived: the restored hub's job coordinator.next_steps writes it again"
+        " within seconds"
+    ),
     "core_pull_figure": (
         "the figures of the page Pull Requests (migration 20261229140500_pull_figures), derived: the restored hub's job"
         " coordinator.next_steps counts them again within seconds"

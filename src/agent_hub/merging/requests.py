@@ -946,21 +946,42 @@ on a link's setting row (`hub.pr_link_auto_merge.repo_id`, `number`; `hub.pr_lin
 `20261222193551_pr_link_auto_merge_pull`, which repeats this statement)."""
 
 
-def off_at(alias: str, repo: str, number: str) -> str:
-    """Whether a link set `off` and not `merged` holds the core pull request `repo` `number` (SQL expressions): a
-    setting row `off` that keeps this pull request as its link's (`NEWEST_ROW`, kept on the row by the database), one
-    probe of the partial index `pr_link_auto_merge_off` and the primary key of `hub.pr_link` per link of the pull
-    request set `off` - never the set of every link held `off` in the hub nor every involvement row of the pull
-    request (Review 2 of #2085 at 982bf3ce). A merged pull request is final and holds nothing any more, while a
-    link's `closed` may be stale - a pull request closed and reopened keeps it until the device reads it again, or for
-    ever without a device (Review 1 of #2085 at e06df2f9) - so it still holds. A row keeps its pull request when newer
-    involvement rows without a task link push the task link out of `NEWEST_ROWS`: the `off` holds on. `alias`
-    prefixes the aliases."""
-    a = alias
+def settings_of(repo: str, number: str) -> str:
+    """The setting rows (`wg_id`, `epoch`, `tag`, `setting`, `conditions`) of every link of the core pull request `repo`
+    `number` (SQL expressions), as a row source that needs an alias: those that keep it as their link's (`NEWEST_ROW`,
+    kept on the row by the database), and those that keep none while the link's watch row names it and the link's task
+    worked on it - the second half of `TIE`, so a link known by its watch row alone counts for its pull request here as
+    it does in what it shows (follow-up of #5191). The watch row is read and not kept on the setting row: whichever of
+    the two is written first, the next statement sees both. One range of `pr_link_auto_merge_off` or
+    `pr_link_auto_merge_by_pull` and one of `pr_link_watch_pull`, then only unique keys and `core_pull_task_pull`."""
     return (
-        f"EXISTS (SELECT 1 FROM hub.pr_link_auto_merge {a}s JOIN hub.pr_link {a}l ON {a}l.wg_id = {a}s.wg_id"
+        "(SELECT sk.wg_id, sk.epoch, sk.tag, sk.setting, sk.conditions FROM hub.pr_link_auto_merge sk"
+        f" WHERE sk.repo_id = {repo} AND sk.number = {number}"
+        " UNION ALL SELECT sn.wg_id, sn.epoch, sn.tag, sn.setting, sn.conditions FROM hub.pr_link_watch sw"
+        " JOIN hub.pr_link_auto_merge sn ON sn.wg_id = sw.wg_id AND sn.epoch = sw.epoch AND sn.tag = sw.tag"
+        " AND sn.repo_id IS NULL"
+        " JOIN hub.pr_link sl ON sl.wg_id = sw.wg_id AND sl.epoch = sw.epoch AND sl.tag = sw.tag"
+        f" WHERE sw.repo_id = {repo} AND sw.number = {number} AND EXISTS (SELECT 1 FROM hub.core_pull_task se"
+        " WHERE se.repo_id = sw.repo_id AND se.number = sw.number AND se.task_id = sl.task_id))"
+    )
+
+
+def off_at(alias: str, repo: str, number: str, *, watched: bool = True) -> str:
+    """Whether a link set `off` and not `merged` holds the core pull request `repo` `number` (SQL expressions): a
+    setting row `off` of one of its links (`settings_of`), found by the pull request - never the set of every link held
+    `off` in the hub nor every involvement row of the pull request (Review 2 of #2085 at 982bf3ce). A merged pull
+    request is final and holds nothing any more, while a link's `closed` may be stale - a pull request closed and
+    reopened keeps it until the device reads it again, or for ever without a device (Review 1 of #2085 at e06df2f9) - so
+    it still holds. A row keeps its pull request when newer involvement rows without a task link push the task link out
+    of `NEWEST_ROWS`: the `off` holds on. `alias` prefixes the aliases; without `watched` only the rows that keep the
+    pull request count, one probe of `pr_link_auto_merge_off`."""
+    a = alias
+    rows = settings_of(repo, number) if watched else "hub.pr_link_auto_merge"
+    kept = "" if watched else f"{a}s.repo_id = {repo} AND {a}s.number = {number} AND "
+    return (
+        f"EXISTS (SELECT 1 FROM {rows} {a}s JOIN hub.pr_link {a}l ON {a}l.wg_id = {a}s.wg_id"
         f" AND {a}l.epoch = {a}s.epoch AND {a}l.tag = {a}s.tag AND {a}l.outcome IS DISTINCT FROM 'merged'"
-        f" WHERE {a}s.repo_id = {repo} AND {a}s.number = {number} AND {a}s.setting = 'off')"
+        f" WHERE {kept}{a}s.setting = 'off')"
     )
 
 
@@ -1005,11 +1026,13 @@ _NAMED_OFF = (
 """A link named as the pull request `p` is set `off`."""
 _TIED_OFF = (
     "EXISTS (SELECT 1 FROM hub.core_repo tr WHERE tr.org_id = p.org_id AND tr.full_name = p.repo AND "
-    + off_at("t", "tr.id", "p.number")
+    + off_at("t", "tr.id", "p.number", watched=False)
     + ")"
 )
 """A link tied to exactly the pull request `p` from when the organization listed the repository is set `off`, with or
-without a name: what `PULL_OFF` asks of the core pull request of that name right before the executor's write."""
+without a name: what `PULL_OFF` asks of the core pull request of that name right before the executor's write. A link
+tied by its watch row alone is left to `TIED_LINKS` (`_MARKED_OFF`), which finds it by its tie as well: the second
+search here, asked of every held row, only makes a pass over many of them dear."""
 _TIE_OF = NEWEST_ROW.format(alias="t", wg="g.wg_id", epoch="g.epoch", tag="g.tag")
 """`{newest}` of the ties of `agent_hub.pulls.held`."""
 TIE = held.TIE.format().replace("{newest}", _TIE_OF)
@@ -1188,17 +1211,17 @@ COORDINATOR_HOLD = (
     " EXISTS (SELECT 1 FROM hub.auto_merge_release s JOIN hub.credential k ON k.id = s.identity_id"
     " JOIN hub.github_enablement g ON g.identity_id = k.id AND g.wg_id = s.wg_id"
     " WHERE s.wg_id = %(wg)s AND k.kind = 'github' AND k.owner_kind = 'org' AND k.owner_id = r.org_id),"
-    " EXISTS (SELECT 1 FROM hub.pr_link_auto_merge a JOIN hub.pr_link l ON l.wg_id = a.wg_id AND l.epoch = a.epoch"
+    " EXISTS (SELECT 1 FROM hub.core_repo o CROSS JOIN LATERAL " + settings_of("o.id", "%(number)s") + " a"
+    " JOIN hub.pr_link l ON l.wg_id = a.wg_id AND l.epoch = a.epoch"
     " AND l.tag = a.tag AND l.outcome IS DISTINCT FROM 'merged'"
-    " WHERE a.repo_id IN (SELECT o.id FROM hub.core_repo o WHERE o.org_id = r.org_id AND o.full_name = r.full_name)"
-    " AND a.number = %(number)s"
+    " WHERE o.org_id = r.org_id AND o.full_name = r.full_name"
     " AND (COALESCE((a.conditions ->> 'github_approvals')::integer, 0) > 0"
     " OR COALESCE((a.conditions ->> 'quiet_minutes')::integer, 0) > 0"
     " OR COALESCE(a.conditions -> 'checks', '[]'::jsonb) <> '[]'::jsonb))"
     " FROM hub.core_repo r"
     " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
 )
-"""What `coordinator_hold` judges, in one statement by the keys of the pull request (`pr_link_auto_merge_by_pull`):
+"""What `coordinator_hold` judges, in one statement by the keys of the pull request (`settings_of`):
 whether the workgroup has a link of it that auto-merge would still take (`OPEN_LINK`), whether the workgroup has its
 merge account (as `agent_hub.automerge.store.Link.account`), and whether a link of it that is not `merged` has
 conditions of its own - of every session, task and workgroup, as an opt-out holds for the pull request (`off_at`). The
@@ -1208,17 +1231,17 @@ count in every row of the name, as `PULL_OFF` takes an opt-out: a link tagged be
 
 
 CONDITIONS = (
-    "EXISTS (SELECT 1 FROM hub.pr_link_auto_merge a JOIN hub.pr_link l ON l.wg_id = a.wg_id AND l.epoch = a.epoch"
+    "EXISTS (SELECT 1 FROM hub.core_repo o CROSS JOIN LATERAL " + settings_of("o.id", "{number}") + " a"
+    " JOIN hub.pr_link l ON l.wg_id = a.wg_id AND l.epoch = a.epoch"
     " AND l.tag = a.tag AND l.outcome IS DISTINCT FROM 'merged'"
-    " WHERE a.repo_id IN (SELECT o.id FROM hub.core_repo o WHERE o.org_id = r.org_id AND o.full_name = r.full_name)"
-    " AND a.number = {number}"
+    " WHERE o.org_id = r.org_id AND o.full_name = r.full_name"
     " AND (COALESCE((a.conditions ->> 'github_approvals')::integer, 0) > 0"
     " OR COALESCE((a.conditions ->> 'quiet_minutes')::integer, 0) > 0"
     " OR COALESCE(a.conditions -> 'checks', '[]'::jsonb) <> '[]'::jsonb))"
 )
 """Whether a link of the core pull request `{number}` of the repository `r` that is not `merged` has conditions of its
 own - required approvals, a quiet time or named checks - of every session, task and workgroup, also of a task that was
-closed since: the probe of `COORDINATOR_HOLD`, by `pr_link_auto_merge_by_pull`."""
+closed since: the probe of `COORDINATOR_HOLD` (`settings_of`)."""
 OWNER_HOLD = (
     f"SELECT EXISTS (SELECT 1 FROM {OPEN_LINK.format(repo='r.id', number='%(number)s')}),"
     " EXISTS (SELECT 1 FROM hub.auto_merge_release s JOIN hub.credential k ON k.id = s.identity_id"

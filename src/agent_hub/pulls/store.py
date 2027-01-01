@@ -1042,10 +1042,10 @@ def runs(
 class Written:
     """What `write_pull` did: whether a value of the row changed, whether the merge state waits for GitHub, which still
     computes it, whether the base of the open pull request moved while GitHub was asked, so that the answer has to be
-    asked again, at once and whatever it said (`overtaken`), whether the pull request is new, ended or open again
-    (`moved`), and the CI it stored (None when it wrote nothing); and whether a delivery wrote the row after the read
-    began, so the read wrote nothing and must be read again (`refused`), or a check waits for the next read (`waits`,
-    `_write_checks`)."""
+    asked again, at once and whatever it said (`overtaken`), whether the pull request is new, ended or open again or
+    has a new title that names a task (`moved`), and the CI it stored (None when it wrote nothing); and whether a
+    delivery wrote the row after the read began, so the read wrote nothing and must be read again (`refused`), or a
+    check waits for the next read (`waits`, `_write_checks`)."""
 
     changed: bool
     pending: bool
@@ -1470,11 +1470,14 @@ def write_pull(
         # last: it holds the row of the setting
         renewal.moved(connection, repo.org_id, repo.id, pull.number, now, effects=announced)
     answered = before is None or any(before[name] != values[name] for name in _COLUMNS if name not in _BUMPS)
+    another_state = before is None or before["state"] != pull.state
+    # a title that names a task may tie a link of it to the pull request (`held.TIE`)
+    moved_links = another_state or linked is not None
     return Written(
         answered or checks or reviews,
         mergeable_unanswered(pull),
         overtaken=moved and pull.state == "open",
-        moved=before is None or before["state"] != pull.state,
+        moved=moved_links,
         ci=ci,
         waits=waits,
     )
