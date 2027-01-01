@@ -33,7 +33,9 @@ hub's moved-target rule the ``idle`` record names the rule's version as ``moved_
 (``agent_guest.moved_target``, ADR-1316 D-5); the text itself is neither journaled nor kept. For a main session
 started with the hub's early-stop rule whose text the moved-target rule did not match, the ``idle`` record names
 ``early_stop {rule, cause}`` when the text ends the turn early while the last instruction of a person asked for work
-(``agent_guest.early_stop``, pull request #2194); again only the rule's version and the kind, never the text.
+(``agent_guest.early_stop``, pull request #2194); again only the rule's version and the kind, never the text. When the
+rule was applied and found nothing, the record names its version as ``early_stop_checked`` (#4681); a record with
+neither says that nobody checked the turn.
 """
 
 from __future__ import annotations
@@ -160,10 +162,12 @@ def mark_idle(
     moved_target: int | None = None,
     *,
     early: dict[str, Any] | None = None,
+    checked: int | None = None,
 ) -> bool:
     """``working`` -> ``idle`` (journal and cache in one transaction, with the ``stop_error`` of a failed turn, the
-    version of the moved-target rule its final text matched, ``moved_target``, and the early stop it ended with,
-    ``early_stop``); ``False`` when the session was not working."""
+    version of the moved-target rule its final text matched, ``moved_target``, the early stop it ended with,
+    ``early_stop``, and the version of the early-stop rule that found none, ``early_stop_checked``); ``False`` when the
+    session was not working."""
     at = iso_ms(context.journal.clock.now())
     with context.journal.transaction() as db:
         session = context.state.session(session_id)
@@ -183,6 +187,8 @@ def mark_idle(
             body["moved_target"] = moved_target
         if early is not None:
             body["early_stop"] = early
+        if checked is not None:
+            body["early_stop_checked"] = checked
         context.journal.insert(db, "session.state", body, session_id)
     return True
 
@@ -223,7 +229,8 @@ def turn_ended(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
     # matched gets that answer alone (ADR-497); only another one can be an early stop
     meta = sessions.manager(context)._meta(session_id)
     matched, early = turn_rules.turn_ended(context, meta, session_id, final_text)
-    ended = mark_idle(context, session_id, claude_session_id, stop_error, matched, early=early)
+    checked = turn_rules.checked(context, meta, session_id, final_text, (matched, early))
+    ended = mark_idle(context, session_id, claude_session_id, stop_error, matched, early=early, checked=checked)
     if ended and not failed and _subagent(context, session_id):
         _subagent_stopped(context, session_id, subagent_stop_handlers())
     return {"state": _live(context, session_id)}

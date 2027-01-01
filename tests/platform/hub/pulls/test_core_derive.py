@@ -154,6 +154,40 @@ def test_the_hub_s_own_statuses_are_no_check(name: str) -> None:
     assert (found.pull_class, found.merge_ready) == ("waiting", False)
 
 
+def run(github_id: int, conclusion: str | None, workflow: str = "", name: str = "test") -> derive.CheckRow:
+    return derive.CheckRow("check_run", workflow, name, github_id, conclusion)
+
+
+@pytest.mark.parametrize(
+    ("ci", "rows", "newest"),
+    [
+        # a failed run and its re-run that passed; the highest run counts where several supersede it
+        ("failure", [run(1, "failure", "CI"), run(9, "success")], 9),
+        ("pending", [run(1, None, "CI"), run(9, "success")], 9),
+        ("failure", [run(1, "failure"), run(8, "success", "CI"), run(9, "success", "Nightly")], 9),
+        ("failure", [run(1, "failure", "CI"), run(9, "success"), run(10, "success", "Nightly")], 9),
+        # two failures, each superseded; and one of them superseded by none
+        ("failure", [run(1, "failure", "CI"), run(3, "failure", "Nightly"), run(9, "success")], 9),
+        ("failure", [run(1, "failure", "CI"), run(9, "success"), run(2, "failure", name="lint")], None),
+        # a re-run that failed gives the red CI itself
+        ("failure", [run(1, "success", "CI"), run(9, "failure")], None),
+        ("failure", [run(1, "failure", "CI"), run(9, "failure")], None),
+        # runs of one name in two named workflows supersede each other never, nor does one that contradicts itself
+        ("failure", [run(1, "failure", "CI"), run(9, "success", "Nightly")], None),
+        ("failure", [run(1, "failure", derive.apart(1)), run(9, "success")], None),
+        # no row gives the state (`Stored.miscounted`)
+        ("failure", [run(1, None, "CI"), run(9, "success")], None),
+        ("failure", [], None),
+    ],
+)
+def test_the_newest_run_that_supersedes_what_stands_behind_the_ci(
+    ci: str, rows: list[derive.CheckRow], newest: int | None
+) -> None:
+    """Review 2 of #4599: the order of the rows says nothing."""
+    assert derive.newest_superseding(ci, rows) == newest
+    assert derive.newest_superseding(ci, rows[::-1]) == newest
+
+
 def test_the_status_of_a_heavy_check_is_no_check() -> None:
     """ADR-4552: only a status of a context the base's definition names heavy; any other one and a check run count."""
     heavy = frozenset({"agent/coverage"})

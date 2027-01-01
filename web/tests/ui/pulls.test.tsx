@@ -18,7 +18,7 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { type PullRef, pullKey } from '../../src/core/pulls/address';
 import { fixConflictsInstruction } from '../../src/core/pulls/instruction';
 import type { PullState } from '../../src/core/pulls/checks';
-import { END_REREAD_MS, type LinkQuery } from '../../src/core/pulls/queries';
+import type { LinkQuery } from '../../src/core/pulls/queries';
 import { HUB_CODES } from '../../src/core/pulls/hubState';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import pullsDe from '../../src/core/i18n/lazy/pulls.de.json';
@@ -1410,6 +1410,10 @@ describe('situation view line', () => {
   });
 });
 
+/** The hub's frame that the lists and figures of a workgroup's links answer something else than before. */
+const storedFrame = (t: TaskWorld, wg = t.wg) =>
+  act(() => void applyFrame(t.store, 'pr_links', { org_id: t.org, wg_id: wg }, 0));
+
 describe('an end the live channel brings to a row held as open', () => {
   const TASK_PATH = '/o/:org/t/:task';
   const VIEWS = {
@@ -1464,27 +1468,22 @@ describe('an end the live channel brings to a row held as open', () => {
     };
   }
 
-  /** Runs `step` and lets the time of the reread pass. */
-  async function afterReread(step: () => void) {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    step();
-    await act(async () => void (await vi.advanceTimersByTimeAsync(END_REREAD_MS)));
-    vi.useRealTimers();
-  }
-
   it.each(
     (Object.keys(VIEWS) as View[]).flatMap((view) =>
       (['merged', 'closed'] as const).map((end) => [end, view] as const),
     ),
-  )('shows %s at once in %s and reads the list again for the stored state', async (end, view) => {
+  )('shows %s at once in %s and reads the list again once the hub stored it', async (end, view) => {
     const { t, state, reads, end: sendEnd, stored } = await shown(view);
     const before = reads();
-    await afterReread(() => {
-      sendEnd(end, { state: 'ended', state_reason: end });
-      expect(state()).toBe(end);
-      expect(stored()).toBe('open');
-      expect(reads()).toBe(before);
-    });
+    sendEnd(end, { state: 'ended', state_reason: end });
+    expect(state()).toBe(end);
+    expect(stored()).toBe('open');
+    expect(reads()).toBe(before);
+    // the read begins with the frame, and one of another workgroup begins none
+    storedFrame(t, OTHER);
+    expect(reads()).toBe(before);
+    storedFrame(t);
+    await waitFor(() => expect(reads()).toBe(before + 1));
     await waitFor(() => expect(stored()).toBe('ended'));
     expect(state()).toBe(end);
     expect(reads()).toBe(before + 1);
@@ -1492,14 +1491,125 @@ describe('an end the live channel brings to a row held as open', () => {
     expect(hubReads(t)).toHaveLength(0);
   });
 
+  it.each(Object.keys(VIEWS) as View[])('reads %s again after a new connection of the live channel', async (view) => {
+    const { t, reads, end, stored } = await shown(view);
+    const before = reads();
+    end('merged', { state: 'ended', state_reason: 'merged' });
+    act(() => t.store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })));
+    await waitFor(() => expect(stored()).toBe('ended'));
+    expect(reads()).toBe(before + 1);
+  });
+
   it('shows a row loaded afterwards as open with the kept end as open', async () => {
-    const { state, end } = await shown('the workgroup’s list');
-    await afterReread(() => {
-      end('closed', {});
-      expect(state()).toBe('closed');
-    });
+    const { t, state, end } = await shown('the workgroup’s list');
+    end('closed', {});
+    expect(state()).toBe('closed');
+    storedFrame(t);
     await waitFor(() => expect(state()).toBe('open'));
   });
+
+  it('offers no "Check again" for a link of an unknown state, also after the frame of its end', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const lost = { state: 'unknown', state_reason: 'not_core', opened_at: null };
+    const row = { ...(await sealedRow(t, { task: TASK, ref: A })), ...lost };
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [row], next_cursor: null }));
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
+    await waitFor(() => expect(item(A)).toHaveAttribute('data-state', 'unknown'));
+    const watch = { state: 'closed', checked_at: ENDED_AT, conflict_since: null, told_at: null, current: true };
+    act(() => void applyFrame(t.store, 'pr_watch', { wg_id: t.wg, epoch: row.epoch, tag: row.tag, watch }, 0));
+    expect(item(A)).toHaveAttribute('data-state', 'closed');
+    expect(within(item(A)).queryByTestId('pulls.actions.more')).toBeNull();
+    expect(within(item(A)).queryByTestId('pulls.recheck')).toBeNull();
+  });
+});
+
+describe('an end that arrives while the first list is read', () => {
+  /** After the check the row was answered with (`ENDED_AT`). */
+  const LATER = '2026-12-05T09:00:00.000Z';
+
+  /** A tab whose reads of the list wait for the test, while the hub's own row of the pull request says merged. */
+  async function opened(current: boolean) {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const kept = (value: string, at: string) => ({
+      state: value,
+      checked_at: at,
+      conflict_since: null,
+      told_at: null,
+      current: value === 'merged' || current,
+    });
+    const held = { state: 'open', state_reason: null, opened_at: ENDED_AT, opened_known: true };
+    const open = { ...(await sealedRow(t, { task: TASK, ref: A })), ...held, watch: kept('clean', ENDED_AT) };
+    const ended = { ...open, state: 'ended', state_reason: 'merged', watch: kept('merged', LATER) };
+    const answers: ((rows: readonly unknown[]) => Promise<void>)[] = [];
+    t.client.on(
+      `GET /v1/workgroups/${t.wg}/pr-links`,
+      () =>
+        new Promise((resolve) => {
+          // the rows are opened before the list takes them over
+          answers.push(async (rows) => {
+            const { links } = t.store.getState().pulls;
+            resolve({ items: rows, next_cursor: null });
+            await waitFor(() => expect(t.store.getState().pulls.links).not.toBe(links));
+          });
+        }),
+    );
+    const repo = { repo: A.repo, read_error: null, reader: { state: 'ok' } };
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/summary`, () => ({ repos: [repo] }));
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/Org/App/7`, () => ({
+      ...{ repo: A.repo, number: A.number, title: 'Title', author: 'someone', state: 'merged', draft: false },
+      ...{ base: 'main', head: 'feature', head_sha: SHA, mergeable: null, mergeable_current: false },
+      updated_at: LATER,
+    }));
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
+    await waitFor(() => expect(answers).toHaveLength(1));
+    return {
+      t,
+      open,
+      ended,
+      answers,
+      merge: () => {
+        const frame = { wg_id: t.wg, epoch: open.epoch, tag: open.tag, watch: ended.watch };
+        act(() => void applyFrame(t.store, 'pr_watch', frame, 0));
+      },
+    };
+  }
+
+  // two tabs of one person: the frame reaches one before the answer of its list, the other after it
+  it.each(['before', 'after'])('shows the merge in a tab whose frame arrives %s the answer', async (arrives) => {
+    const { t, open, ended, answers, merge } = await opened(true);
+    if (arrives === 'before') merge();
+    // the hub answered before it knew the merge
+    await answers[0]!([open]);
+    if (arrives === 'after') merge();
+    // a row stands as the hub answered it; the frame of the commit that stored the merge brings the next one
+    expect(item(A)).toHaveAttribute('data-state', arrives === 'after' ? 'merged' : 'open');
+    storedFrame(t);
+    await waitFor(() => expect(answers).toHaveLength(2));
+    await answers[1]!([ended]);
+    expect(item(A)).toHaveAttribute('data-state', 'merged');
+    expect(answers).toHaveLength(2);
+  });
+
+  it.each([false, true])(
+    'reads the list again once for a read that says merged (stored by then: %s)',
+    async (stored) => {
+      // no frame reached this tab
+      const { t, open, ended, answers } = await opened(false);
+      await answers[0]!([open]);
+      // the row reads the pull request by itself, and its answer is not what the hub stored of the link
+      await waitFor(() => expect(answers).toHaveLength(2));
+      await answers[1]!([stored ? ended : open]);
+      expect(item(A)).toHaveAttribute('data-state', stored ? 'merged' : 'open');
+      // the same answer once more is no news: the hub stays at what it stored
+      menu(item(A));
+      fireEvent.click(screen.getByTestId('pulls.recheck'));
+      await waitFor(() => expect(hubReads(t)).toHaveLength(2));
+      await act(() => new Promise((done) => setTimeout(done, 20)));
+      expect(answers).toHaveLength(2);
+    },
+  );
 });
 
 const TOOK_PART = 'GET /v1/me/pr-involvement';

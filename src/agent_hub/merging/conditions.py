@@ -6,6 +6,7 @@ It reads the hub's own tables only, in at most five statements, each by a key or
 
 - `PULL`: the reader's row of the pull request, its kept facts, the stored decision with the outcome of every rule
   (`hub.core_pull_decision.rules`) and the view the background stored for this page with its time (`shown_rules`),
+  each with the admin's release it was taken with (`tree.stored`), the view
   with the entries of its reviews (`tree.reviewed`), the draft flag, the hub's newest start of its light checks, the
   organization's freeze and the job or wait of the coordinator that leads it for a task of the workgroup; no row,
   `404 not_found`, unless a task of the workgroup is linked to it (as `agent_hub.merging.requests.PULL`);
@@ -239,7 +240,9 @@ def source(connection: Connection, wg: UUID, repo: str, number: int, now: dateti
     green, approvals = known and bool(row[3]), int(row[4]) if known else 0
     of_head = [[check.kind, check.name, check.status, check.conclusion]
                for check, one in zip(found, rows, strict=True) if one[9] == head]  # fmt: skip
-    fresh_row = (head, built_head, facts, failure, built_at, source_at, changed_at, reader, read_error, read_failure)
+    # facts of another base count as none here as well
+    seen = facts if of_now else None
+    fresh_row = (head, built_head, seen, failure, built_at, source_at, changed_at, reader, read_error, read_failure)
     held = constraints.fact_states((*fresh_row, checks_read, of_head), head, green, approvals, now, repo=repo)
     head_at = facts.get("head_at") if isinstance(facts, dict) and built_head == head else None  # of the commit alone
     counted = current.get("approvals")

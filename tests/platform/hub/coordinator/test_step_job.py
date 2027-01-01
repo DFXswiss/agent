@@ -4,7 +4,9 @@ what an event notes, one decision per task and pass, the reads and locks of a st
 from __future__ import annotations
 
 import math
+import threading
 from collections import Counter
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
@@ -35,6 +37,7 @@ def _fresh(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(jobs, "_waiting", {})
     monkeypatch.setattr(jobs, "_alarm", [math.inf])
     monkeypatch.setattr(jobs, "_unread", [0])
+    monkeypatch.setattr(jobs, "_retry", [-math.inf])
     monkeypatch.setattr(passes, "PASSES", passes.Passes())
 
 
@@ -127,7 +130,7 @@ def test_every_build_of_a_push_reaches_a_step_within_a_second(
             _built(repo, number)
             continue
         due.remove(earliest := min(due))
-        clock[0] = max(clock[0], earliest + 1e-6)  # a timer never ends early
+        clock[0] = max(clock[0], earliest)
         before = len(steps)
         jobs.step_noted(_context(ops, now))
         if len(steps) > before:
@@ -162,7 +165,7 @@ def test_an_event_during_the_rest_and_the_retry_of_a_step_is_decided_within_a_se
             _built(repo, base.NUMBER)
             continue
         due.remove(earliest := min(due))
-        clock[0] = max(clock[0], earliest + 1e-6)  # a timer never ends early
+        clock[0] = max(clock[0], earliest + 1e-6)  # here no timer ends early; those that do have a test below
         before = len(steps)
         if clock[0] >= rested and "held" not in ways:
             with transaction(ops.hub.pool) as other:
@@ -194,6 +197,8 @@ def test_a_failed_read_of_the_tasks_loses_no_note(ops: Ops, monkeypatch: pytest.
     other, other_session = base._on(ops)
     base._session(ops, other_session, "idle")
     steps, again, woken = _steps(monkeypatch), cast(list[float], []), cast(list[float], [])
+    clock = [100.0]
+    monkeypatch.setattr(jobs, "_monotonic", lambda: clock[0])
     monkeypatch.setattr(jobs, "wake", lambda _name, after=0.0: again.append(after))
     monkeypatch.setattr(noted, "wake", lambda _name, after=0.0: woken.append(after))
 
@@ -204,13 +209,47 @@ def test_a_failed_read_of_the_tasks_loses_no_note(ops: Ops, monkeypatch: pytest.
     jobs._waiting[UUID(other)] = 0.0  # one an earlier pass left
     with monkeypatch.context() as patched:
         patched.setattr(jobs, "transaction", broken)
-        assert [jobs.step_noted(_context(ops, now)) for _ in range(2)] == [0, 0]
+        for _ in range(2):
+            assert jobs.step_noted(_context(ops, now)) == 0
+            clock[0] = jobs._retry[0]
     assert again == [jobs.HELD_S, 2 * jobs.HELD_S]
     _built(repo, base.NUMBER)
     assert woken == [noted.SETTLE_S] * 2  # a new note waits for no retry
     jobs.step_noted(_context(ops, now))
     assert {found[0] for found in steps} == {task, other}
     assert jobs._unread == [0]
+
+
+def test_the_failed_reads_of_an_outage_share_one_retry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """New notes wake further passes during an outage. Red before: each of them set a retry of its own, so the timers
+    piled up."""
+    clock, again = [100.0], cast(list[float], [])
+    context: Any = SimpleNamespace(pool=None)
+
+    def broken(*_args: Any, **_named: Any) -> None:
+        raise psycopg.OperationalError("no connection")
+
+    monkeypatch.setattr(jobs, "transaction", broken)
+    monkeypatch.setattr(jobs, "_monotonic", lambda: clock[0])
+    monkeypatch.setattr(jobs, "wake", lambda _name, after=0.0: again.append(after))
+
+    def read() -> None:
+        noted.note_task(UUID(int=1))
+        assert jobs.step_noted(context) == 0
+
+    for passed in (0.0, 0.05, 0.1, 0.15):
+        clock[0] = 100.0 + passed
+        read()
+    assert again == [jobs.HELD_S]
+    clock[0] = math.nextafter(jobs._retry[0], 0.0)  # the retry itself, a rounding step early: it sets the next one
+    read()
+    read()
+    assert again == [jobs.HELD_S, 2 * jobs.HELD_S]
+    # a read in between worked, so the next failure waits the short time again: the later retry does not stand for it
+    jobs._unread[0] = 0
+    read()
+    assert again == [jobs.HELD_S, 2 * jobs.HELD_S, jobs.HELD_S]
+    assert set(noted.NOTED.take()[1]) == {UUID(int=1)}  # no note is lost
 
 
 def test_a_task_just_decided_waits_and_is_not_forgotten(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -273,6 +312,33 @@ def test_a_task_another_transaction_holds_is_tried_again_only_when_it_is_due(
     clock[0] = due[2]
     assert jobs.step_noted(_context(ops, now)) == 1
     assert [at for found, at in tried if found == task] == due
+
+
+@pytest.mark.parametrize("early", [0.0, 0.0015], ids=["one float step", "the rounding of the event loop"])
+def test_an_early_wake_leaves_no_task_without_its_step(ops: Ops, monkeypatch: pytest.MonkeyPatch, early: float) -> None:
+    """The wake for a held task and the one for a task just decided each come before their time: one float step, or as
+    far as a loop that counts whole milliseconds rounds. Red before: the pass took nothing and asked for no further
+    wake, so the task waited for another event or the interval of the job."""
+    now = base._now(ops)
+    task, _session, _repo = _task(ops)
+    steps, clock, woken = _steps(monkeypatch), [100.0], cast(list[float], [])
+    monkeypatch.setattr(jobs, "_monotonic", lambda: clock[0])
+    monkeypatch.setattr(jobs, "wake", lambda _name, after=0.0: woken.append(after))
+    noted.note_task(UUID(task))
+    with transaction(ops.hub.pool) as holder:
+        holder.execute("SELECT 1 FROM hub.task_mode WHERE task_id = %s FOR UPDATE", (task,))
+        jobs.step_noted(_context(ops, now))
+    assert (len(steps), len(woken)) == (0, 1)
+    clock[0] = math.nextafter(jobs._waiting[UUID(task)] - early, 0.0)
+    jobs.step_noted(_context(ops, now))
+    assert (len(steps), len(woken)) == (1, 1)
+    noted.note_task(UUID(task))
+    jobs.step_noted(_context(ops, now))
+    assert (len(steps), len(woken)) == (1, 2)  # it rests after its decision
+    clock[0] = math.nextafter(jobs._waiting[UUID(task)] - early, 0.0)
+    jobs.step_noted(_context(ops, now))
+    assert (len(steps), len(woken)) == (2, 2)
+    assert (jobs._waiting, jobs._alarm) == ({}, [math.inf])
 
 
 def test_only_completed_decisions_of_a_task_are_counted(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -372,6 +438,38 @@ def test_at_the_bound_no_note_put_back_drops_a_fresh_one(monkeypatch: pytest.Mon
     note(third)
     note(fourth)
     assert kept.take()[queue] == [second, third, fourth]
+
+
+class _Overtaken:
+    """A lock whose first taker is overtaken: `meanwhile` runs whole, under the same lock, before it gets the lock."""
+
+    def __init__(self, meanwhile: Callable[[], None]) -> None:
+        self._lock = threading.Lock()
+        self._meanwhile = [meanwhile]
+
+    def __enter__(self) -> None:
+        while self._meanwhile:
+            self._meanwhile.pop()()
+        self._lock.acquire()
+
+    def __exit__(self, *_raised: object) -> None:
+        self._lock.release()
+
+
+@pytest.mark.parametrize("queue", [0, 1], ids=["pull requests", "tasks"])
+def test_a_note_made_while_others_are_put_back_is_not_lost(queue: int) -> None:
+    """Review 2 of #4822: a pass puts its notes back between the begin of a new note and its lock. Red before: the new
+    note went into the dictionary `back` had just replaced, and its task waited for the sweep."""
+    kept = noted.Noted()
+    ids = [UUID(int=number) for number in (1, 2)]
+    items: list[Any] = [(found, 7) for found in ids] if queue == 0 else [*ids]
+    note = cast(Any, (kept.pull, kept.task)[queue])
+    older, newer = items
+    note(older)
+    taken = kept.take()
+    kept._lock = cast(Any, _Overtaken(lambda: kept.back(*taken)))
+    assert note(newer)  # still the first note since the pass: it wakes the job
+    assert kept.take()[queue] == [older, newer]
 
 
 def test_every_task_of_a_pass_is_decided_at_its_own_time(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
