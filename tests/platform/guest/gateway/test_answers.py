@@ -259,7 +259,7 @@ def answered(program: str, gateway: Any, upstream: Any) -> tuple[Any, Any]:
     relayed: Any = SimpleNamespace(
         checked=SimpleNamespace(model=PROGRAM_MODEL), raw=b"{}", control=gateway.control, session_id=SESSION_ID
     )
-    journal = relay_gateway._journal(relayed, credential, upstream)
+    journal = relay_gateway._journal(gateway, relayed, credential, upstream)
     return relay_gateway._Metered(upstream, upstream, meter, journal, slot), meter
 
 
