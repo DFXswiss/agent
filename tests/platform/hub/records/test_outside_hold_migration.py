@@ -26,6 +26,10 @@ JUDGES_AGAIN = "20270101062000_pull_record_pull_judged_again.sql"
 BUILT = datetime(2026, 11, 20, 9, 0, tzinfo=UTC)
 ORG, WG, TASK = uuid7(), uuid7(), uuid7()
 HEAD = "d" * 40
+TASK_ROW = (
+    "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+    " VALUES (%s, %s, %s, %s, 'idle', %s, %s, %s)"
+)
 ROW = (
     "INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, task_id, head_at, created_at,"
     " updated_at, state, facts, read_at, merge_head, merge_base, merge_facts, merge_failure, merge_built_at)"
@@ -72,11 +76,7 @@ def _seeded(hub_db: HubDatabase) -> tuple[UUID, UUID]:
     build = {"built": HEAD, "base": "develop", "facts": "{}", "failure": "held:rules_release", "built_at": BUILT}
     none = dict.fromkeys(build)
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
-        writer.execute(
-            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
-            " VALUES (%s, %s, %s, %s, 'idle', %s, %s, %s)",
-            (TASK, ORG, WG, uuid7(), BUILT, BUILT, BUILT),
-        )
+        writer.execute(TASK_ROW, (TASK, ORG, WG, uuid7(), BUILT, BUILT, BUILT))
         writer.execute(ROW, {**row, **build, "id": held, "number": 3})
         writer.execute(ROW, {**row, **none, "id": never, "number": 4})
         for reason, at in (
@@ -124,6 +124,7 @@ def test_the_combined_verdicts_of_earlier_holds_are_taken_back(hub_db: HubDataba
     build = {"built": HEAD, "base": "develop", "facts": "{}", "built_at": BUILT}
     built, hub, refused, closed = (uuid7() for _ in range(4))
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
+        writer.execute(TASK_ROW, (TASK, ORG, WG, uuid7(), BUILT, BUILT, BUILT))
         for number, pull in enumerate((built, hub, refused, closed), start=3):
             failure = None if pull == refused else "held:pr_text"
             writer.execute(ROW, {**row, **build, "failure": failure, "id": pull, "number": number})

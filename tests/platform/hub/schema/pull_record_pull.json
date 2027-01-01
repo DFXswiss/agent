@@ -66,7 +66,7 @@
     "(hold_moved_at) WHERE (hold_moved_at IS NOT NULL)",
     "(org_id, id) WHERE ((state = 'open'::text) AND (merge_failure = 'held:opt_out'::text))",
     "(org_id, id) WHERE ((hold IS NOT NULL) AND ((merge_by = 'hub'::text) OR (refused_by = 'hub'::text)))",
-    "(org_id, id) WHERE ((hold IS NOT NULL) AND (CASE WHEN (hold = ANY (ARRAY['held:ready_refused'::text, 'held:light_refused'::text])) THEN refused_by ELSE merge_by END IS NULL))",
+    "(org_id, id) WHERE ((hold IS NOT NULL) AND (\nCASE\n    WHEN (hold = ANY (ARRAY['held:ready_refused'::text, 'held:light_refused'::text])) THEN refused_by\n    ELSE merge_by\nEND IS NULL))",
     "(org_id, id) WHERE ((state = 'open'::text) AND (merge_failure = 'held:not_admin'::text))"
   ],
   "defaults": [

@@ -52,9 +52,7 @@ FOLLOW: LiteralString = (
 (`requests.OUTSIDE_OFF`, `admins.OUTSIDE`, `owners.OUTSIDE`). One range of `pull_record_pull_hub_merges`: a row a person
 merges for another reason never changes, so it is not read. A hidden hold follows once a write shows it again, which
 wakes the job (`outside_hold.announced`). What is beyond `FOLLOW_ROWS` follows in the next transaction of `settle`."""
-_ADMITTED: LiteralString = (
-    f"p.org_id = %(org)s AND p.state = 'open' AND p.merge_failure = 'held:not_admin' AND {_OURS}"
-)
+_ADMITTED: LiteralString = f"p.org_id = %(org)s AND p.state = 'open' AND p.merge_failure = 'held:not_admin' AND {_OURS}"
 ADMIT: LiteralString = (
     "WITH free AS MATERIALIZED (SELECT p.id FROM hub.pull_record_pull p WHERE " + _ADMITTED + requests.ENDS
 )
@@ -119,5 +117,5 @@ def settle(pool: Any, org: UUID) -> Settled:
         if all(len(rows) < requests.RELEASE_ROWS for rows in released) and len(other) < FOLLOW_ROWS:
             break
     with transaction(pool) as connection:
-        left = bool(connection.execute(LEFT, {"org": org}).fetchone()[0])
-    return Settled(ended, followed, left)
+        [(left,)] = connection.execute(LEFT, {"org": org}).fetchall()
+    return Settled(ended, followed, bool(left))

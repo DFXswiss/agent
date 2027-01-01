@@ -26,7 +26,8 @@ link per pull request and `UNNAMED` unnamed links of the task every row belongs 
 unnamed links alone holds every held row, and the whole request of a setting that takes back `FAN` - 1 other links;
 and who can merge the held rows (`outside_follow.FOLLOW`, #4956) with the whole setting and the whole append of a role
 that change it, and the other statements of the job `records.outside_follow` (#4999: `outside_follow.ADMIT`, `LEFT`,
-`outside_merge.AGAIN` and `JUDGED`), and the whole registrations of a Ready and of a review record that end a hold (`outside_hold.MOVED`).
+`outside_merge.AGAIN` and `JUDGED`), and the whole registrations of a Ready and of a review record that end a hold
+(`outside_hold.MOVED`).
 Every request and every statement must hold the bound, no percentile
 (ADR-1191 section 2); the test prints the figures of the hub call inventory. Marked `timing`: it runs only in a
 measuring run."""
@@ -838,11 +839,7 @@ def test_who_can_merge_many_held_pull_requests_follows_below_100_ms(
         assert owner.execute(who).fetchall() == moved
         owner.execute(back)
         owner.execute(setting, ("inherit", wg, epoch, tag_))
-    with ops.hub.pool.connection() as connection:
-        lines = connection.execute("EXPLAIN " + outside_follow.FOLLOW, follow).fetchall()
-    plan = "\n".join(str(row[0]) for row in lines)
-    assert "Seq Scan on pull_record_pull" not in plan, plan
-    assert "pull_record_pull_hub_merges" in plan, plan
+    _by_its_index(ops)
     _judged_again(ops, owner, took)
     _roles(ops, owner, monkeypatch, task, took)
     _admitted(ops, owner, task, took)
@@ -850,6 +847,15 @@ def test_who_can_merge_many_held_pull_requests_follows_below_100_ms(
     # Review 2 of #4956: a pass that changes nothing reads every row, so it may be the slower one
     slowest = max(max(times) for case, times in took.items() if case.startswith("who can merge follows")) / 1000
     measured_work("outside_hold.follow", slowest, f"the slower of no row and {outside_follow.FOLLOW_ROWS} at once")
+
+
+def _by_its_index(ops: Ops) -> None:
+    """`outside_follow.FOLLOW` reads the held rows by their index, never by a walk of the table."""
+    with ops.hub.pool.connection() as connection:
+        lines = connection.execute("EXPLAIN " + outside_follow.FOLLOW, {"org": ops.desk.org}).fetchall()
+    plan = "\n".join(str(row[0]) for row in lines)
+    assert "Seq Scan on pull_record_pull" not in plan, plan
+    assert "pull_record_pull_hub_merges" in plan, plan
 
 
 def _judged_again(ops: Ops, owner: psycopg.Connection[Any], took: dict[str, list[float]]) -> None:
@@ -865,6 +871,7 @@ def _judged_again(ops: Ops, owner: psycopg.Connection[Any], took: dict[str, list
             for row_id, repo, number, hold in rows:
                 merger, ms = _timed(partial(outside_merge.merger_at, connection, ops.desk.org, repo, number, hold))
                 took.setdefault("judge again, one row", []).append(ms)
+                assert merger is not None
                 kept = {"id": row_id, "who": merger[1], "person": merger[2]}
                 _cursor, ms = _timed(partial(connection.execute, outside_merge.JUDGED, kept))
                 took.setdefault("judge again, one write", []).append(ms)

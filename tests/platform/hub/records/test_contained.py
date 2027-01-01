@@ -372,13 +372,14 @@ def test_the_job_counts_the_oldest_requests_and_nothing_while_off(
 
 
 def test_the_job_is_registered() -> None:
-    """Beside the three jobs of the pull requests outside the core list (`outside_write`, `outside_light`,
+    """Beside the four jobs of the pull requests outside the core list (`outside_write`, `outside_light` and the two of
     `outside_merge`)."""
     assert [(job.name, job.interval_seconds, job.run) for job in jobs.JOBS] == [
         ("records.contained", contained.PASS_SECONDS, contained.count),
         ("records.outside_write", outside_write.INTERVAL_SECONDS, outside_write.sweep),
         ("records.outside_light", outside_light.INTERVAL_SECONDS, outside_light.sweep),
         ("records.outside_merge", outside_merge.INTERVAL_SECONDS, outside_merge.sweep),
+        ("records.outside_follow", outside_merge.FOLLOW_SECONDS, outside_merge.follow),
     ]
 
 
@@ -601,7 +602,7 @@ def test_the_reader_passes_the_switch_of_its_job_to_its_write(monkeypatch: pytes
         connection: object, repo: object, pull: object, context: pull_store.Context, **kwargs: object
     ) -> Any:
         passed.append(context.count_contained)
-        return SimpleNamespace(changed=False, pending=False)
+        return SimpleNamespace(changed=False, pending=False, refused=False)
 
     release = _github_pull(40, state="open", base="staging", head="develop")
     monkeypatch.setattr(pull_reader, "repository_error", lambda answer: None)

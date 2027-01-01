@@ -11,8 +11,9 @@ and its job in `agent_hub.records.outside_merge`) on a real PostgreSQL, the find
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
@@ -20,6 +21,7 @@ import pytest
 
 from agent_hub import github_access
 from agent_hub.automerge import hubfacts
+from agent_hub.jobs import wakes
 from agent_hub.operations import limits
 from agent_hub.records import outside_follow, outside_hold, outside_merge
 from tests.platform.hub.contexts.support import Checkpoints
@@ -74,18 +76,38 @@ def retried(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     return asked_for
 
 
+@dataclass
+class Follower:
+    """The job `records.outside_follow`: a call is one pass of it."""
+
+    ops: Ops
+    retried: list[float]
+    caplog: pytest.LogCaptureFixture
+
+    def __call__(self) -> int:
+        return outside_merge.follow(context(self.ops, ON))
+
+    def lost(self) -> list[logging.LogRecord]:
+        """The lines that name a lost event."""
+        return [record for record in self.caplog.records if LOST in record.getMessage()]
+
+
 @pytest.fixture
-def job(ops: Ops, retried: list[float], monkeypatch: pytest.MonkeyPatch) -> Callable[[], int]:
-    """One pass of the job `records.outside_follow` of a process that ran one before."""
+def new_process(
+    ops: Ops, retried: list[float], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> Follower:
+    """The job of a process that ran no pass yet."""
     monkeypatch.setattr(github_access, "scope_for", lambda _config: Installation(ops.desk.org))
     monkeypatch.setattr(outside_merge, "WATCH", outside_merge._Watch())
+    return Follower(ops, retried, caplog)
 
-    def once() -> int:
-        return outside_merge.follow(context(ops, ON))
 
-    once()
-    assert retried == []
-    return once
+@pytest.fixture
+def job(new_process: Follower) -> Follower:
+    """The job of a process that ran one pass before."""
+    new_process()
+    assert new_process.retried == []
+    return new_process
 
 
 @contextmanager
@@ -112,12 +134,8 @@ def becomes(ops: Ops, role: str) -> None:
     assert answer.status_code == 200, answer.text
 
 
-def lost(caplog: pytest.LogCaptureFixture) -> int:
-    return sum(LOST in record.getMessage() for record in caplog.records)
-
-
 @pytest.mark.parametrize(
-    ("facts", "first", "then", "before", "after"),
+    "case",
     [
         (guardless(wording=False), "inherit", "off", ("pr_text", "hub"), ("pr_text", "person")),
         (guardless(wording=False), "off", "inherit", ("pr_text", "person"), ("pr_text", "hub")),
@@ -126,19 +144,11 @@ def lost(caplog: pytest.LogCaptureFixture) -> int:
     ids=["off", "inherit", "end"],
 )
 def test_a_setting_reaches_a_row_another_transaction_held(
-    ops: Ops,
-    job: Callable[[], int],
-    retried: list[float],
-    frames_sent: list[str],
-    caplog: pytest.LogCaptureFixture,
-    facts: Any,
-    first: str,
-    then: str,
-    before: tuple[str, str],
-    after: tuple[str, str] | None,
+    ops: Ops, job: Follower, frames_sent: list[str], case: tuple[Any, str, str, Any, Any]
 ) -> None:
     """Review 2 of #4956, its first merge blocker: the statements pass over such a row, and the writer woke nobody
     because nothing had moved, so the page named the wrong one until the timed pass."""
+    facts, first, then, before, after = case
     ready(ops, facts)
     set_to(ops, created_link(ops), first)
     merged(ops)
@@ -146,23 +156,21 @@ def test_a_setting_reaches_a_row_another_transaction_held(
     assert shown(ops) == before
     frames_sent.clear()
     with row_held(ops):
-        woken = outside_merge.job_wakes(outside_hold.FOLLOW_JOB)
+        woken = wakes(outside_hold.FOLLOW_JOB)
         sets(ops, then)
-        assert outside_merge.job_wakes(outside_hold.FOLLOW_JOB) > woken
+        assert wakes(outside_hold.FOLLOW_JOB) > woken
         for _try in range(len(outside_merge.RETRIES) + 1):
             job()
         assert (shown(ops), frames_sent) == (before, [])
-    assert retried == [*outside_merge.RETRIES, outside_merge.RETRIES[-1]]
+    assert job.retried == [*outside_merge.RETRIES, outside_merge.RETRIES[-1]]
     job()
     assert (shown(ops), frames_sent) == (after, [str(ops.desk.org)])
-    assert len(retried) == len(outside_merge.RETRIES) + 1  # nothing is left
+    assert len(job.retried) == len(outside_merge.RETRIES) + 1  # nothing is left
     job()
-    assert lost(caplog) == 0
+    assert job.lost() == []
 
 
-def test_a_role_reaches_a_row_another_transaction_held(
-    ops: Ops, job: Callable[[], int], retried: list[float], frames_sent: list[str], caplog: pytest.LogCaptureFixture
-) -> None:
+def test_a_role_reaches_a_row_another_transaction_held(ops: Ops, job: Follower, frames_sent: list[str]) -> None:
     kept(ops, admin=False)
     read(ops, READ)
     built(ops, guardless(wording=False))
@@ -172,16 +180,14 @@ def test_a_role_reaches_a_row_another_transaction_held(
     with row_held(ops):
         becomes(ops, "admin")
         job()
-        assert (shown(ops), retried) == (("pr_text", "person"), [outside_merge.RETRIES[0]])
+        assert (shown(ops), job.retried) == (("pr_text", "person"), [outside_merge.RETRIES[0]])
     job()
     assert (shown(ops), frames_sent) == (("pr_text", "hub"), [str(ops.desk.org)])
     job()
-    assert lost(caplog) == 0
+    assert job.lost() == []
 
 
-def test_the_pass_after_a_retry_begins_with_the_shortest_wait_again(
-    ops: Ops, job: Callable[[], int], retried: list[float]
-) -> None:
+def test_the_pass_after_a_retry_begins_with_the_shortest_wait_again(ops: Ops, job: Follower) -> None:
     ready(ops, guardless(wording=False))
     merged(ops)
     for setting in ("off", "inherit"):
@@ -189,13 +195,11 @@ def test_the_pass_after_a_retry_begins_with_the_shortest_wait_again(
             sets(ops, setting)
             job()
         job()
-    assert retried == [outside_merge.RETRIES[0]] * 2
+    assert job.retried == [outside_merge.RETRIES[0]] * 2
 
 
 @pytest.mark.parametrize("hold", ["pr_text", "opt_out"])
-def test_what_only_the_timed_pass_corrects_is_logged_once(
-    ops: Ops, job: Callable[[], int], caplog: pytest.LogCaptureFixture, hold: str
-) -> None:
+def test_what_only_the_timed_pass_corrects_is_logged_once(ops: Ops, job: Follower, hold: str) -> None:
     """Review 2 of #4956, its second merge blocker: such a correction was made in silence, so a lost event could not be
     found. It is judged when the next pass begins, since a change may commit right before its wake."""
     ready(ops, guardless(wording=hold != "pr_text"))
@@ -206,21 +210,17 @@ def test_what_only_the_timed_pass_corrects_is_logged_once(
     set_to(ops, created_link(ops), "off" if hold == "pr_text" else "inherit")  # nobody is woken
     job()
     assert shown(ops) == (("pr_text", "person") if hold == "pr_text" else None)
-    assert lost(caplog) == 0
+    assert job.lost() == []
     job()
     [(row,)] = ops.desk.rows("SELECT id FROM hub.pull_record_pull")
-    assert [record.getMessage() for record in caplog.records if LOST in record.getMessage()] == [
-        outside_merge.LOST % row
-    ]
-    assert {record.levelno for record in caplog.records if LOST in record.getMessage()} == {logging.WARNING}
+    [line] = job.lost()
+    assert (line.levelno, line.getMessage()) == (logging.WARNING, outside_merge.LOST % row)
     job()
-    assert lost(caplog) == 1
+    assert len(job.lost()) == 1
 
 
 @pytest.mark.parametrize("wake", ["before", "after"])
-def test_a_correction_with_its_wake_is_no_lost_event(
-    ops: Ops, job: Callable[[], int], caplog: pytest.LogCaptureFixture, wake: str
-) -> None:
+def test_a_correction_with_its_wake_is_no_lost_event(ops: Ops, job: Follower, wake: str) -> None:
     """Also when the wake comes right after the pass that already read the committed change."""
     ready(ops, guardless(wording=False))
     merged(ops)
@@ -235,27 +235,24 @@ def test_a_correction_with_its_wake_is_no_lost_event(
     assert shown(ops) == ("pr_text", "person")
     job()
     job()
-    assert lost(caplog) == 0
+    assert job.lost() == []
 
 
-def test_the_first_pass_of_a_process_logs_nothing(
-    ops: Ops, retried: list[float], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_the_first_pass_of_a_process_logs_nothing(ops: Ops, new_process: Follower) -> None:
     """What changed while no process listened is no defect of the event path."""
     ready(ops, guardless(wording=False))
     merged(ops)
     set_to(ops, created_link(ops), "off")
-    monkeypatch.setattr(github_access, "scope_for", lambda _config: Installation(ops.desk.org))
-    monkeypatch.setattr(outside_merge, "WATCH", outside_merge._Watch())
+    outside_merge.WATCH.seen = wakes(outside_hold.FOLLOW_JOB)  # as no wake came since the process began
     for _pass in range(2):
-        outside_merge.follow(context(ops, ON))
+        new_process()
     assert shown(ops) == ("pr_text", "person")
-    assert (lost(caplog), retried) == (0, [])
+    assert (new_process.lost(), new_process.retried) == ([], [])
 
 
 @pytest.mark.parametrize("checks", ["success", "pending"])
 def test_the_hold_for_the_role_ends_with_the_role(
-    ops: Ops, job: Callable[[], int], frames_sent: list[str], builder_off: None, checks: str
+    ops: Ops, job: Follower, frames_sent: list[str], builder_off: None, checks: str
 ) -> None:
     """Review 1 of #4788, opened again by Review 2 of #4956: the promotion of the creator left `held:not_admin` and its
     `person` until a build, which a pull request that is not ready never gets."""
@@ -287,7 +284,7 @@ def builder_off(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(hubfacts, "build", refused)
 
 
-def test_the_hold_for_the_role_stays_while_the_person_is_no_admin(ops: Ops, job: Callable[[], int]) -> None:
+def test_the_hold_for_the_role_stays_while_the_person_is_no_admin(ops: Ops, job: Follower) -> None:
     task, _session = kept(ops, admin=False)
     read(ops, READ)
     built(ops)
@@ -301,7 +298,7 @@ def test_the_hold_for_the_role_stays_while_the_person_is_no_admin(ops: Ops, job:
 
 
 @pytest.mark.parametrize(
-    ("facts", "off", "expected"),
+    "case",
     [
         (guardless(wording=False), False, ("pr_text", "hub")),
         (guardless(wording=False), True, ("pr_text", "person")),
@@ -310,10 +307,11 @@ def test_the_hold_for_the_role_stays_while_the_person_is_no_admin(ops: Ops, job:
     ids=["hub", "off", "fork"],
 )
 def test_a_hold_without_its_judgement_is_judged_again_without_a_build(
-    ops: Ops, job: Callable[[], int], builder_off: None, facts: Any, off: bool, expected: tuple[str, str]
+    ops: Ops, job: Follower, builder_off: None, case: tuple[Any, bool, tuple[str, str]]
 ) -> None:
     """Review 2 of #4956: the holds from before `by_person` kept the answer of their time (migration
     `20270101062000_pull_record_pull_judged_again` takes it back)."""
+    facts, off, expected = case
     ready(ops, facts)
     merged(ops)
     set_to(ops, created_link(ops), "off" if off else "inherit")
@@ -329,7 +327,7 @@ def test_a_hold_without_its_judgement_is_judged_again_without_a_build(
         assert shown(ops) == ("pr_text", "hub")
 
 
-def test_every_hold_without_its_judgement_is_judged_in_one_pass(ops: Ops, job: Callable[[], int]) -> None:
+def test_every_hold_without_its_judgement_is_judged_in_one_pass(ops: Ops, job: Follower) -> None:
     ready(ops, guardless(wording=False))
     merged(ops)
     more = 2 * outside_merge.AGAIN_ROWS + 1
@@ -345,7 +343,7 @@ def test_every_hold_without_its_judgement_is_judged_in_one_pass(ops: Ops, job: C
     ]
 
 
-def test_a_build_is_still_asked_for_after_its_hold_for_the_role_ended_late(ops: Ops, job: Callable[[], int]) -> None:
+def test_a_build_is_still_asked_for_after_its_hold_for_the_role_ended_late(ops: Ops, job: Follower) -> None:
     """An ended hold whose build is too old is due for a build again, as before."""
     kept(ops, admin=False)
     read(ops, READ)
