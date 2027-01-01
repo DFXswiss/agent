@@ -236,12 +236,11 @@ def test_a_head_that_is_no_proven_release_keeps_the_rule_of_the_review_1(
 
 def _kept(checkpoints: Checkpoints, number: int, facts: str, *, head: str = HEAD, failure: str | None = None) -> None:
     """The kept facts of pull request `number`, built at `head`; `failure` for a later build of it that failed."""
-    desk = checkpoints.outbox.desk
-    desk.execute("DELETE FROM hub.core_pull_facts WHERE repo_id = %s AND number = %s", repo_id(checkpoints), number)
-    desk.execute(
+    checkpoints.outbox.desk.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
         " source_read_at, failure) SELECT p.repo_id, p.number, p.org_id, %s, p.base, %s::jsonb, true, now(), now(), %s"
-        " FROM hub.core_pull p WHERE p.repo_id = %s AND p.number = %s",
+        " FROM hub.core_pull p WHERE p.repo_id = %s AND p.number = %s ON CONFLICT (repo_id, number) DO UPDATE"
+        " SET head_sha = EXCLUDED.head_sha, facts = EXCLUDED.facts, failure = EXCLUDED.failure",
         head,
         facts,
         failure,

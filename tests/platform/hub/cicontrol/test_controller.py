@@ -903,11 +903,11 @@ def test_a_definition_github_does_not_give_leaves_the_heads_as_they_are(scene: S
 
 def _kept(scene: Scene, facts: str, head: str = HEAD) -> None:
     """The kept facts of the pull request, built at `head`."""
-    scene.desk.execute("DELETE FROM hub.core_pull_facts WHERE repo_id = %s AND number = %s", scene.repo, NUMBER)
     scene.desk.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
         " source_read_at) SELECT repo_id, number, org_id, %s, base, %s::jsonb, true, now(), now()"
-        " FROM hub.core_pull WHERE repo_id = %s AND number = %s",
+        " FROM hub.core_pull WHERE repo_id = %s AND number = %s ON CONFLICT (repo_id, number) DO UPDATE"
+        " SET head_sha = EXCLUDED.head_sha, facts = EXCLUDED.facts",
         head,
         facts,
         scene.repo,
