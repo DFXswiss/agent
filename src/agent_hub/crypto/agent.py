@@ -467,7 +467,7 @@ def public_keys(pub: object) -> dict[str, str]:
     return _public(b64u_decode(value["kem"], RAW_KEY_BYTES), b64u_decode(value["sig"], RAW_KEY_BYTES))
 
 
-def cert_text(
+def cert_text(  # noqa: PLR0917 - the fields of one certificate
     agent_id: str, pub: object, user_id: str, gen: object, version: int = CERT_VERSION, access: object = None
 ) -> bytes:
     """The text of the delegation certificate of `version` (`header_invalid` for malformed IDs, keys or generation

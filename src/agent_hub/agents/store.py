@@ -50,7 +50,7 @@ from uuid import UUID
 import psycopg
 import psycopg.errors
 
-from agent_hub.agents import fullaccess, hosted, orchestrator, proof
+from agent_hub.agents import fullaccess, hosted, orchestrator, proofend
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto import agent as agent_format
@@ -854,8 +854,9 @@ def revoke(connection: Connection, user: UUID, agent_id: UUID, now: datetime, *,
     (`REVOKED_REASONS`); False when it was revoked already (no change). The sealed identity or anchor is deleted.
 
     What the agent has open ends in the same transaction (ADR-4880): its challenges and its approvals nobody acted on
-    are void (`proof.void`), and from the commit on no device is served a request the agent signed
-    (`agent_hub.requests.store.serves`). The stored renewal of its access goes too (`agents.renewal`). The audit lock comes before the row (`fullaccess`, **Locks**)."""
+    are void (`proofend.void`), and from the commit on no device is served a request the agent signed
+    (`agent_hub.requests.store.serves`). The stored renewal of its access goes too (`agents.renewal`). The audit lock
+    comes before the row (`fullaccess`, **Locks**)."""
     fullaccess.lock_audit(connection)
     row = connection.execute(
         "SELECT state FROM hub.agent WHERE id = %s AND user_id = %s FOR UPDATE", (agent_id, user)
@@ -873,7 +874,7 @@ def revoke(connection: Connection, user: UUID, agent_id: UUID, now: datetime, *,
         " fresh_sig = NULL WHERE id = %s",
         (now, reason, agent_id),
     )
-    proof.void(connection, agent_id, now)
+    proofend.void(connection, agent_id, now)
     _audit(connection, "agent.revoke", user, agent_id, now, remote=False)
     return True
 
