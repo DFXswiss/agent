@@ -456,8 +456,26 @@ HELPERS = (
     "class TestShared:\n    def test_lost(self): ...\n"
     "class TestChild(TestShared): ...\n"
     "class TestDouble:\n    def answer(self): ...\n"
+    "test_words = ['a']\n"
+    "class Loop(Loop):\n    def answer(self): ...\n"
 )
 """A file of the tests that is no test file itself."""
+CASES = (
+    "import unittest\nimport unittest as plain\nfrom unittest import TestCase as Plain\n"
+    "if LINUX:\n    def test_low(): ...\n"
+    "try:\n    class TestLow:\n        def test_lost(self): ...\nexcept OSError: ...\n"
+    "test_made = make()\n"
+    "test_typed: object = make()\n"
+    "class Shared(unittest.TestCase):\n    def test_lost(self): ...\n"
+    "class Next(Shared): ...\n"
+    "class Renamed(Plain):\n    def test_lost(self): ...\n"
+    "class Module(plain.IsolatedAsyncioTestCase):\n    def test_lost(self): ...\n"
+    "class Third(other.ThirdCase): ...\n"
+    "Again = Next\n"
+    "class Empty(unittest.TestCase):\n    def answer(self): ...\n"
+    "class Mixin:\n    def test_lost(self): ...\n"
+)
+"""One whose tests do not stand in its body or are collected under every name; the last two are none."""
 
 
 @pytest.mark.parametrize(
@@ -480,9 +498,39 @@ def test_a_test_imported_from_another_file_turns_the_check_red(repository: Repos
 
 
 @pytest.mark.parametrize(
+    "names",
+    [
+        *("test_low", "TestLow", "test_made", "test_typed", "Shared", "Shared as Base", "Next", "Renamed", "Module"),
+        *("Third", "Again", "Mixin as TestMixin", "*"),
+    ],
+)
+def test_a_test_another_file_hides_turns_the_check_red(repository: Repository, names: str) -> None:
+    repository.write("tests/cases.py", CASES)
+    repository.write("tests/test_a.py", f"{FILES['tests/test_a.py']}from cases import {names}\n")
+    assert list(repository.verdict(1)["reasons"]["source"]["first"]) == ["tests/test_a.py"]
+
+
+def test_everything_of_a_file_brings_its_cases_but_no_private_one(repository: Repository) -> None:
+    repository.write("tests/test_a.py", f"{FILES['tests/test_a.py']}from cases import *\n")
+    for name, code in (("_Shared", 0), ("Shared", 1)):
+        source = f"from unittest import TestCase\nclass {name}(TestCase):\n    def test_lost(self): ...\n"
+        repository.write("tests/cases.py", source)
+        repository.verdict(code)
+
+
+@pytest.mark.parametrize("names", ["Empty", "Empty as TestEmpty", "Mixin", "test_low as low", "plain as test_plain"])
+def test_an_import_of_a_name_that_is_no_test_changes_nothing(repository: Repository, names: str) -> None:
+    repository.write("tests/cases.py", CASES)
+    repository.write("tests/test_a.py", f"{FILES['tests/test_a.py']}from cases import {names}\n")
+    assert repository.verdict(0)["verdict"] == "passed"
+
+
+@pytest.mark.parametrize(
     "line",
     [
         "from shared import TestDouble",
+        "from shared import test_words",
+        "from shared import check, Loop",
         "from shared import check, TestShared as Shared",
         "from tests import test_light",
         "from starlette.testclient import TestClient",

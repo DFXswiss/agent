@@ -47,8 +47,9 @@ a test, so the check says so then, but a run that skips it stays unnoticed.
 A file with a form of a test this module knows of and does not follow is named as unreadable, never passed over:
 
 - pytest: a test inside of an `if` or `try`, a name `test*` or `Test*` assigned from something else than a plain value,
-  a test imported from another file of the tests, and a class with tests that has a base from another file or under
-  another name, also a base of its base.
+  a test imported from another file of the tests (also one that stands there below an `if` or `try` or is assigned,
+  and a subclass of `TestCase` of any name), and a class with tests that has a base from another file or under another
+  name, also a base of its base.
 - Vitest and Playwright: `it` or `test` used as a value (in a list, a condition, a bracket, an argument, a
   destructuring), bound with `.bind`, called as a member of another object or under another name, a namespace import or
   an `import()` of the runner, `mergeTests`, `.each` on the next line, a skipped test with a computed title, and a test
@@ -60,6 +61,7 @@ from __future__ import annotations
 import argparse
 import ast
 import contextlib
+import functools
 import json
 import multiprocessing
 import re
@@ -603,12 +605,15 @@ def certain_bases(body: Sequence[ast.stmt], classes: Mapping[str, ast.ClassDef],
                 raise SourceError(f"line {node.lineno}: the class {node.name} may inherit tests of {base}")
 
 
-def statements(body: Iterable[ast.stmt]) -> Iterator[ast.stmt]:
-    """Every statement that runs when the module is imported, so none inside of a function."""
+def statements(body: Iterable[ast.stmt], classes: bool = True) -> Iterator[ast.stmt]:
+    """Every statement that runs when the module is imported, so none inside of a function; without `classes` none
+    inside of a class either."""
     for node in body:
         yield node
-        if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-            yield from statements(blocks(node))
+        if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) or (
+            classes and isinstance(node, ast.ClassDef)
+        ):
+            yield from statements(blocks(node), classes)
 
 
 def module_file(root: Path, file: str, node: ast.ImportFrom) -> Path | None:
@@ -624,14 +629,66 @@ def module_file(root: Path, file: str, node: ast.ImportFrom) -> Path | None:
     return None
 
 
-def holds_test(module: Path, name: str) -> bool:
-    """Whether pytest collects what a test file imports as `name` from the file `module`; `*` stands for everything."""
-    for node in ast.parse(module.read_text(encoding="utf-8")).body:
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
-            named = node.name == name or (name == "*" and node.name.startswith(("test", "Test")))
-            if named and (not isinstance(node, ast.ClassDef) or any(functions(node.body)) or node.bases):
-                return True
-    return False
+class Offered(NamedTuple):
+    """The names of a module that pytest collects where a test file imports them."""
+
+    named: frozenset[str]
+    """Under a name with `test` or `Test` in front: functions, classes with tests, and names assigned from something
+    else than a plain value."""
+    cases: frozenset[str]
+    """Under every name: subclasses of `TestCase` with tests."""
+
+    def collected(self, name: str, shown: str) -> bool:
+        """Whether pytest collects what is imported as `name` and called `shown` there; `*` stands for everything."""
+        if name == "*":
+            return any(item.startswith(("test", "Test")) for item in self.named) or any(
+                not item.startswith("_") for item in self.cases
+            )
+        return name in self.cases or (name in self.named and shown.startswith(("test", "Test")))
+
+
+def unittest_names(nodes: Iterable[ast.stmt]) -> set[str]:
+    """How a module may write the classes of `UNITTEST`, also under a name it imports them as."""
+    found = {*UNITTEST, *(f"unittest.{name}" for name in UNITTEST)}
+    for node in nodes:
+        if isinstance(node, ast.ImportFrom) and node.module == "unittest":
+            found.update(alias.asname for alias in node.names if alias.name in UNITTEST and alias.asname)
+        elif isinstance(node, ast.Import):
+            modules = [alias.asname for alias in node.names if alias.name == "unittest" and alias.asname]
+            found.update(f"{module}.{name}" for module in modules for name in UNITTEST)
+    return found
+
+
+@functools.cache
+def offered(source: str) -> Offered:
+    """What the module `source` offers, whether it stands in its body or below an `if`, a `try`, a `with` or a loop.
+    A class with a base from a third file counts as one with tests, and as a `TestCase` when that base is called so."""
+    nodes = list(statements(ast.parse(source).body, classes=False))
+    classes = {node.name: node for node in nodes if isinstance(node, ast.ClassDef)}
+    plain_cases = unittest_names(nodes)
+    named = {node.name for node in nodes if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)}
+    cases: set[str] = set()
+    for name in classes:
+        family = [name]
+        outside: set[str] = set()
+        for member in family:  # it grows by the bases of this file
+            for base in map(ast.unparse, classes[member].bases):
+                if base not in classes:
+                    outside.add(base)
+                elif base not in family:
+                    family.append(base)
+        unseen = outside - plain_cases - {"object"}
+        if unseen or any(any(functions(classes[member].body)) for member in family):
+            named.add(name)
+            if outside & plain_cases or any(re.search("Test|Case", base) for base in unseen):
+                cases.add(name)
+    for node in nodes:
+        if isinstance(node, ast.Assign | ast.AnnAssign):
+            names = {name for name, _node, plain in assigned([node]) if not plain}
+            named |= names
+            if isinstance(node.value, ast.Name) and node.value.id in cases:
+                cases |= names
+    return Offered(frozenset(named), frozenset(cases))
 
 
 def certain_imports(body: Iterable[ast.stmt], file: str, root: Path) -> None:
@@ -640,11 +697,12 @@ def certain_imports(body: Iterable[ast.stmt], file: str, root: Path) -> None:
     for node in statements(body):
         if not isinstance(node, ast.ImportFrom):
             continue
+        module = module_file(root, file, node)
+        if module is None:
+            continue
+        found = offered(module.read_text(encoding="utf-8"))
         for alias in node.names:
-            if not (alias.name == "*" or (alias.asname or alias.name).startswith(("test", "Test"))):
-                continue
-            module = module_file(root, file, node)
-            if module is not None and holds_test(module, alias.name):
+            if found.collected(alias.name, alias.asname or alias.name):
                 raise SourceError(f"line {node.lineno}: a test imported from another file ({alias.name})")
 
 
