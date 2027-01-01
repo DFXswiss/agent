@@ -18,7 +18,7 @@
     ["kind", ["all", "feature", "release"]],
     ["name", ["open", "state", "next", "repo", "no_task", "person", "known"]]
   ],
-  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
     "columns": [
       "the figures of the page Pull Requests per responsible person over every workgroup a reader reads (ADR-1516",
