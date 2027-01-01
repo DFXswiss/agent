@@ -1525,8 +1525,9 @@ def test_a_counted_pass_looks_no_newer_than_it_is(
 
 @pytest.mark.parametrize(("first", "last"), [("pull", "branch"), ("branch", "pull"), ("pull", "pull")])
 def test_an_old_pass_no_read_counted_hides_no_failure(writer: Connection, first: str, last: str) -> None:
-    """Review 2 of #5177: both answers leave out the old pass 41 without a workflow. The read that asked at 5 gave it the
-    time 7 of the delivery of 39, as if it were as new, and it hid the failed 40 that a read names which asked at 6."""
+    """Review 2 of #5177: both answers leave out the old pass 41 without a workflow. The read that asked at 5 gave it
+    the time 7 of the delivery of 39, as if it were as new, and it hid the failed 40 that a read names which asked at
+    6."""
     repo = branch_too(writer)
     stored_check(writer, repo, ("", "build", "success", 41))
     stored_check(writer, repo, ("CI", "build", "success", 39))

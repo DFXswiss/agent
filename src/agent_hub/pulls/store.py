@@ -534,10 +534,7 @@ def _outrun(
         for run, (workflow, name) in keys.items()
         if not workflow.startswith(derive.APART)
         and any(
-            run < row[6]
-            and name == row[3]
-            and row[2] in ("", workflow)
-            and not _beside(held.get(run), row, now)
+            run < row[6] and name == row[3] and row[2] in ("", workflow) and not _beside(held.get(run), row, now)
             for row in written
         )
     }
