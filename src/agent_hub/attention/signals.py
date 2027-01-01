@@ -65,8 +65,9 @@ WAITING_OF_DEVICE = (
 )
 """The same of every organization the device is or was a member of: a retirement may end its memberships first."""
 TIMED_REASONS = [MODEL_RETRY[1]]
-"""The waits whose time is read when the record is derived, so nothing is written when it passes. Every other wait with a
-time is a part of the task (ADR-4759): its end moves the task's state (`agent_hub.operations.jobs.settle_lagging`)."""
+"""The waits whose time is read when the record is derived, so nothing is written when it passes. Every other wait with
+a time is a part of the task (ADR-4759): its end moves the task's state
+(`agent_hub.operations.jobs.settle_lagging`)."""
 TIMES_PASSED = "SELECT task_id FROM hub.task_attention WHERE reason = ANY(%(timed)s) AND wait_until <= %(now)s"
 """The waits whose time has passed."""
 NEXT_TIME = "SELECT min(wait_until) FROM hub.task_attention WHERE reason = ANY(%(timed)s) AND wait_until > %(now)s"

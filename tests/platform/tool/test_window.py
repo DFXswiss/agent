@@ -1366,6 +1366,13 @@ def test_log_says_every_situation_in_words(tool: Tool, hub: HubFake, account: Us
          " by itself."),
         ({"state": "idle"}, {"task_id": task, "category": "blocked", "reason": "model_retry", "hub_next": "unknown"},
          diagnose.REASONS["task_unknown"]),
+        ({"state": "pending", "state_reason": "github_wait", "state_at": "2026-12-02T10:00:00.000Z"},
+         {"task_id": task, "category": "pending", "reason": "github_wait", "hub_next": "continues"},
+         "Nothing of the task works now: it waits (github_wait) since 2026-12-02T10:00:00.000Z and goes on by itself."),
+        ({"state": "pending"},
+         {"task_id": task, "category": "pending", "reason": "github_wait", "hub_next": "unknown"},
+         "Nothing of the task works now: it waits (github_wait) since 2026-12-02T10:00:00.000Z. Whether it goes on is"
+         " unknown: the computer it depends on does not answer."),
         # a resting task may go on by itself, and what nobody knows is said as such (ADR-4783)
         ({"state": "idle"}, {"task_id": task, "category": "done", "reason": "idle", "hub_next": "continues"},
          diagnose.REASONS["task_continues"]),

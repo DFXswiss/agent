@@ -896,6 +896,10 @@ STATES = {
 }
 WORKS = "The session works."
 PENDING = "Nothing of the task works now: it waits ({reason}) since {since} and goes on by itself."
+PENDING_UNKNOWN = (
+    "Nothing of the task works now: it waits ({reason}) since {since}. Whether it goes on is unknown: the computer it"
+    " depends on does not answer."
+)
 WAITS = "The session waits for an answer of a person (in its window, the browser or `agent-platform task answer`)."
 PULL_LACKS = {
     "pull_late_silent": "the hub is late with the review of its pull request and names no reason",
@@ -1035,7 +1039,8 @@ def situation(answer: dict[str, Any], access: str | None = None) -> str:  # noqa
     if resume_stuck(answer, now):
         return f"The session's resume is stuck: {REASONS['session_resume_stuck']}"
     if state == "pending":
-        return PENDING.format(reason=row.get("state_reason") or "unknown cause", since=row.get("state_at"))
+        words = PENDING_UNKNOWN if hub_next(answer) == "unknown" else PENDING
+        return words.format(reason=row.get("state_reason") or "unknown cause", since=row.get("state_at"))
     # a resting task may go on by itself, and what nobody knows is said as such (KONZEPT E-106, ADR-4783)
     stands = {"continues": "task_continues", "unknown": "task_unknown"}.get(str(hub_next(answer)))
     return REASONS[stands] if stands is not None and state == "idle" else STATES.get(str(state), WORKS)
