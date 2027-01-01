@@ -142,6 +142,11 @@ export const FORM = '3';
  *  `open-all` without a person, where both forms mean the same. */
 export const FORM_WG = '2';
 
+/** The query of `open-counts`, and of the address of the page of the repositories, that asks for the repositories
+ *  without a current count alone (`agent_hub.pulls.routes.SHOW_COUNTS`). */
+export const SHOW_KEY = 'show';
+export const SHOW_UNCOUNTED = 'uncounted';
+
 /** Sets the person a read counts for, in every workgroup the reader reads (ADR-1516 section 16). `form` says that this
  *  client means exactly that: a hub from before refuses it, and no figure of one workgroup stands under the filter. */
 export function setPerson(query: URLSearchParams, person: string | null): void {
@@ -177,18 +182,22 @@ export async function readFor(
 /** The open pull requests of the setting's repositories (module comment); with `person` (a user ID, `NOBODY` or
  *  `HIDDEN`) only those of that bar, in every workgroup the reader reads (ADR-1516 sections 6 and 16); with `age`
  *  (`24h`, `3d`, `7d`, the feature `pulls_age_filter`) only those older than it (ADR-1516 section 11); with `limit` only
- *  the first repositories of the setting, while every figure stays that of all of them (ADR-1516 section 12). */
+ *  the first repositories of the setting, while every figure stays that of all of them (ADR-1516 section 12); with
+ *  `uncounted` the hub names only the repositories without a current count, exactly the ones its figure `uncounted`
+ *  counts (contracts/changes/PULLS-UNCOUNTED-REPOS.md): the hub selects them, the client filters none. */
 export async function loadOpenCounts(
   context: TasksContext,
   org: string,
   person: string | null = null,
   age: string | null = null,
   limit: number | null = null,
+  uncounted = false,
 ): Promise<OpenCounts> {
   const params = new URLSearchParams();
   setPerson(params, person);
   if (age !== null) params.set('age', age);
   if (limit !== null) params.set('limit', String(limit));
+  if (uncounted) params.set(SHOW_KEY, SHOW_UNCOUNTED);
   const query = params.size === 0 ? '' : `?${params.toString()}`;
   const body = await readFor(context, `${path(org)}/pulls/open-counts${query}`, person, 'counted_at');
   if (!isRecord(body)) invalid();

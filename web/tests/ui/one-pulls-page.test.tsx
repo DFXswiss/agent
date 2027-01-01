@@ -760,8 +760,11 @@ describe('the states of the overview', () => {
     mount(t, ROUTES, `/o/${t.org}/pulls`);
     expect(await screen.findByTestId('pulls.one.uncounted')).toHaveAttribute('data-count', '1');
     expect(screen.getByTestId('pulls.one.uncounted')).toHaveTextContent('Their pull requests are in no figure');
-    // the hub has no list of exactly these repositories
-    expect(within(screen.getByTestId('pulls.one.uncounted')).queryByRole('link')).toBeNull();
+    // the sentence is the link to exactly these repositories, which the hub names, with the choices of the page
+    const uncounted = screen.getByTestId('pulls.one.uncounted');
+    expect(uncounted.tagName).toBe('A');
+    expect(pathOf(uncounted.getAttribute('href'))).toBe(`/o/${t.org}/pulls/repos`);
+    expect(paramsOf(uncounted.getAttribute('href'))).toEqual({ person: 'mine', show: 'uncounted' });
     // the repositories the hub cannot read are in no figure either: their number, and the way to their names
     expect(screen.getByTestId('open-pulls.unreadable')).toHaveAttribute('data-total', '1');
     expect(pathOf(screen.getByTestId('open-pulls.unreadable.link').getAttribute('href'))).toBe(
@@ -1508,6 +1511,54 @@ describe('the repositories of the setting (switch on)', () => {
     mount(t, ROUTES, `/o/${t.org}/pulls/repos?wg=${one}`);
     await waitFor(() => expect(screen.getByTestId('open-pulls.all.total')).toHaveAttribute('data-total', '1234'));
     expect(countReads(t).at(-1)).toEqual({});
+  });
+
+  it('shows exactly the repositories without a current count that the hub names, as many as its figure', async () => {
+    const t = await taskWorld();
+    await scene(t);
+    switches(t, true);
+    // the hub selects: asked for them it names two of five, whose number is its figure; asked for all it names every
+    // one, of which three more have no count (the ones that stand there for the platform's own pull requests alone)
+    const every = ['a', 'b', 'c', 'd', 'e'].map((name) => ({ repo: `example-org/${name}`, open: null }));
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, (_body: unknown, target: string) => ({
+      repos: queryIn(target).get('show') === 'uncounted' ? [every[1], every[3]] : every,
+      total: 9,
+      uncounted: 2,
+      figures: FIGURES,
+      people: [],
+      counted_at: COUNTED_AT,
+      unreadable_total: 1,
+      unreadable: [{ name: 'other-org/closed', reason: 'forbidden' }],
+      pending_total: 1,
+      pending: [{ name: 'other-org/later', reason: 'not_read_yet' }],
+    }));
+    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?person=all`);
+    fireEvent.click(await screen.findByTestId('pulls.one.uncounted'));
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Repositories without a current count'),
+    );
+    expect(router.state.location.pathname).toBe(`/o/${t.org}/pulls/repos`);
+    await waitFor(() => expect(screen.getAllByTestId('open-pulls.all.row').length).toBeGreaterThan(0));
+    // the read names what the page wants, and the rows are the hub's, neither more nor fewer than its figure
+    expect(countReads(t).at(-1)).toEqual({ show: 'uncounted' });
+    const rows = screen.getAllByTestId('open-pulls.all.row');
+    expect(rows.map((row) => within(row).getByTestId('open-pulls.all.name').textContent)).toEqual([
+      'Repository: b',
+      'Repository: d',
+    ]);
+    expect(screen.getByTestId('open-pulls.all.uncounted')).toHaveAttribute('data-count', String(rows.length));
+    // no row of a repository outside the figure, and no total of the pull requests of other repositories
+    expect(screen.queryByTestId('open-pulls.all.unreadable')).toBeNull();
+    expect(screen.queryByTestId('open-pulls.all.pending')).toBeNull();
+    expect(screen.queryByTestId('open-pulls.all.total')).toBeNull();
+    // the way to every repository keeps the choices and drops the selection
+    const all = screen.getByTestId('open-pulls.all.every');
+    expect(pathOf(all.getAttribute('href'))).toBe(`/o/${t.org}/pulls/repos`);
+    expect(paramsOf(all.getAttribute('href'))).toEqual({ person: 'all' });
+    fireEvent.click(all);
+    await waitFor(() => expect(screen.getAllByTestId('open-pulls.all.row')).toHaveLength(7));
+    expect(countReads(t).at(-1)).toEqual({});
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('All repositories with their open pull requests');
   });
 });
 

@@ -145,6 +145,8 @@
   "open.figure.total": "Offene Pull Requests",
   "open.figure.uncounted": "Repositories ohne aktuelle Zahl",
   "open.all.title": "Alle Repositories mit ihren offenen Pull Requests",
+  "open.uncounted.title": "Repositories ohne aktuelle Zahl",
+  "open.uncounted.every": "Alle Repositories anzeigen",
   "open.history.title": "Offene Pull Requests im Verlauf",
   "open.history.series": "Offene Pull Requests",
   "open.history.intro": "Wie viele Pull Requests zu jeder Zeit offen waren, in den Repositories, die die Zahlen dieser Seite zählen. Der Hub nimmt seit dem Einschalten dieses Diagramms alle 30 Minuten einen Stand auf; einen Verlauf von davor gibt es nicht. Ein Zeitfenster ohne vollständige Zählung ist eine Lücke, nie eine Null. Wo sich die Zahl der gezählten Repositories ändert, ist das Zeitfenster markiert; die Zahlen davor bleiben, wie sie aufgenommen wurden.",

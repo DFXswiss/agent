@@ -12,8 +12,8 @@
 // 4. the main chart, a bar per responsible person (`PersonBars`), which add up to that total;
 // 5. what holds them (`states`), who acts next (`next`), and their kind with those without a responsible task
 //    (`CountCard`), each card with the chosen age; below them the way to the repositories the hub counts (the
-//    setting's, the core ones and every other of a GitHub owner with an active webhook), and how many of them are in no
-//    figure (`Unreadable`);
+//    setting's, the core ones and every other of a GitHub owner with an active webhook), how many of them have no
+//    current count, as the link to exactly these (the hub names them), and how many are in no figure (`Unreadable`);
 // 6. the pull requests linked to tasks of the chosen workgroup (`Linked`), with the tabs of the workgroups: a different
 //    set, the only one with auto-merge, notices and obligations, and the ones whose state the hub does not know, with
 //    the reasons; its figures are read again whenever the hub stored a change of them (`useLinkQuery`). Those of no
@@ -71,6 +71,7 @@ import {
   Empty,
   type OpenCountsRead,
   PersonBar,
+  uncountedReposPath,
   Unreadable,
   useOpenCounts,
   usePersonLabel,
@@ -589,11 +590,16 @@ function Figures({
         >
           {t('pulls.one.repos')}
         </Link>
-        {/* no link: the hub has no list of exactly these repositories, and the client filters none */}
+        {/* the link to exactly these repositories: the hub names them (`show=uncounted`), the client filters none */}
         {counts !== null && counts.uncounted > 0 && (
-          <p className="min-w-0 text-yellow-800" data-testid="pulls.one.uncounted" data-count={counts.uncounted}>
+          <Link
+            className="inline-flex min-h-11 min-w-0 items-center text-yellow-800 underline md:min-h-6"
+            to={uncountedReposPath(addressWith(allReposPath(org), choices))}
+            data-testid="pulls.one.uncounted"
+            data-count={counts.uncounted}
+          >
             {t('pulls.one.uncounted', { count: formatNumber(counts.uncounted, locale) })}
-          </p>
+          </Link>
         )}
         {counts !== null && <Unreadable counts={counts} to={addressWith(allReposPath(org), choices)} />}
       </div>
