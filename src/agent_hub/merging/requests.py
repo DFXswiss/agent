@@ -115,6 +115,7 @@ REASON_TEXTS: dict[str, str] = {
     "link_conditions": "A link of the pull request has conditions of its own, which auto-merge judges.",
     "link_opened": "A task link of the pull request is open again; auto-merge of that link decides it.",
     "owner_changed": "The merge owner's exemption no longer holds; the hub assesses the head again.",
+    "review_rule_changed": "Review 2 no longer follows the merge; the hub assesses the head again.",
     "pull_unknown": "The hub no longer keeps the pull request linked to the workgroup.",
     "not_open": "The pull request is not open.",
     "base_mismatch": "The base of the pull request changed.",
