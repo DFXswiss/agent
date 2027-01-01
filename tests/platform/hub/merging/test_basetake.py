@@ -23,6 +23,7 @@ from agent_hub.automerge import basestate
 from agent_hub.automerge.rules import checks as check_rules
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import basetake, basewait, executor, policy, requests, signals
+from agent_hub.merging.github_writer import SCOPE_UNKNOWN, WriterError
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.merging.support import (
     Engine,
@@ -1482,6 +1483,123 @@ def test_a_merge_that_waits_for_its_writer_is_no_wait_for_the_base(world_: World
     basewait.waits()
     world_.step(basetake.HELD_SECONDS + STEP)
     assert _ended(world_, ident) == ("queued", basetake.UNSENT)
+
+
+def test_a_merge_the_rule_no_longer_covers_is_no_wait_for_the_base(world_: World) -> None:
+    """The author changed while the request waited: its own merge write then waits for a writer, and nothing ends it,
+    also where the rule covers the pull request again."""
+    ident = _waiting(world_, basetake.UNREAD)
+    set_pull(world_.checkpoints, 1, author="dev-one")
+    world_.writer.answer, world_.writer.during = executor.UNWRITTEN, None
+    world_.step(executor.RECHECK_SECONDS + 1)
+    assert _ended(world_, ident) == ("queued", basetake.UNSENT)
+    assert world_.desk.rows("SELECT base_since FROM hub.merge_request WHERE id = %s", ident) == [(None,)]
+    set_pull(world_.checkpoints, 1, author=AUTHOR)
+    _freeze(world_)
+    basewait.waits()
+    world_.step(basetake.HELD_SECONDS + STEP)
+    assert _ended(world_, ident) == ("queued", basetake.UNSENT)
+
+
+@pytest.mark.parametrize("built", [True, False], ids=["built anew", "never built again"])
+def test_a_state_that_became_old_only_just_now_ends_no_claimed_request(world_: World, *, built: bool) -> None:
+    """The request waited for longer than it may, but not for this read; one that stays old ends it all the same."""
+    ident = _waiting(world_, basetake.BUSY)
+    _freeze(world_)
+    world_.desk.execute("UPDATE hub.operation SET state = 'succeeded' WHERE type = 'github.push'")
+    world_.step(basetake.HELD_SECONDS + STEP)
+    assert _ended(world_, ident) == ("queued", basetake.BUSY)
+    _freeze(world_, frozen=False)
+    world_.push("other.py")
+    world_.step(build=False)
+    assert _ended(world_, ident) == ("queued", policy.FACTS_PENDING)
+    world_.step(STEP if built else basetake.HELD_SECONDS, build=built)
+    assert _ended(world_, ident) == (("queued", basetake.TAKING) if built else ("refused", basetake.UNKNOWN))
+
+
+def test_a_wait_for_a_session_whose_state_names_no_common_file_is_not_ended(world_: World) -> None:
+    """The base changed back during the freeze, so the work on the branch holds nothing back any more."""
+    ident = _waiting(world_, basetake.BUSY)
+    _freeze(world_)
+    _taken_back(world_)
+    world_.step(basetake.HELD_SECONDS + STEP)
+    assert _ended(world_, ident) == ("queued", basetake.BUSY)
+    _freeze(world_, frozen=False)
+    world_.step()
+    assert _ended(world_, ident) == ("merged", None)
+
+
+@pytest.mark.parametrize("held", ["frozen", "no writer"])
+def test_an_unsent_call_on_an_old_state_ends_as_every_old_state_does(world_: World, held: str) -> None:
+    ident = _waiting(world_, basetake.UNSENT)
+    _hold(world_, held)
+    world_.push("other.py")
+    world_.step(basetake.HELD_SECONDS, build=False)
+    assert _ended(world_, ident) == ("refused", basetake.UNKNOWN)
+
+
+def test_an_unsent_call_whose_state_became_old_just_now_waits_for_the_next_build(world_: World) -> None:
+    ident = _waiting(world_, basetake.UNSENT)
+    _freeze(world_)
+    world_.step(basetake.HELD_SECONDS / 2)
+    world_.push("other.py")
+    world_.step(basetake.HELD_SECONDS / 2, build=False)
+    assert _ended(world_, ident) == ("queued", basetake.UNSENT)
+    world_.step()
+    assert _ended(world_, ident) == ("refused", basetake.NOT_SENT)
+
+
+def _unclear_merge(world: World) -> tuple[str, str]:
+    """GitHub merged the first of two with the same file, and the hub has neither the answer nor the event: the first
+    one's request, and the second one's, asked for only now on facts from before that merge."""
+    world.reader_sees = False
+    world.writer.answer = "unclear"
+    world.open(1, "a.py")
+    world.open(2, "a.py")
+    first = world.request(1)
+    world.step()
+    assert _ended(world, first) == ("queued", executor.UNCLEAR)
+    set_pull(world.checkpoints, 1, state="open")
+    world.writer.answer = "merged"
+    return first, world.request(2)
+
+
+def _waits_for_the_next_build(world: World, second: str) -> None:
+    """Nothing merges on the facts from before the unclear merge, and the next build finds the common file."""
+    world.step(build=False)
+    assert _ended(world, second) == ("queued", policy.FACTS_PENDING)
+    world.step()
+    assert _ended(world, second) == ("queued", basetake.TAKING)
+    assert len(world.writer.calls) == 1
+
+
+def test_an_unclear_merge_counts_after_its_retry_found_no_writer(
+    world_: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The retry did not even read GitHub: which repositories the writer reaches was not known then."""
+
+    def unknown(_request: Any) -> str | None:
+        raise WriterError(SCOPE_UNKNOWN)
+
+    monkeypatch.setattr(world_.writer, "merged_at", unknown)
+    first, second = _unclear_merge(world_)
+    world_.desk.execute("UPDATE hub.merge_request SET looked_at = %s WHERE id = %s", world_.hub.clock(), second)
+    world_.step(executor.RECHECK_SECONDS, build=False)
+    assert state(world_.checkpoints, first)[:3] == ("queued", basetake.UNSENT, 1)
+    _waits_for_the_next_build(world_, second)
+
+
+def test_an_unclear_merge_counts_after_a_persons_request_took_its_place(world_: World) -> None:
+    first, second = _unclear_merge(world_)
+    writer = world_.checkpoints.scene.writer
+    assert grant(world_.checkpoints, writer.id)[0] == 200
+    status, body = ask(world_.checkpoints, writer, 1, head_sha=world_.pulls[1].head)
+    assert status == 200, body
+    assert _ended(world_, first) == ("cancelled", "superseded")
+    assert state(world_.checkpoints, str(body["id"]))[:3] == ("queued", None, 1)
+    world_.writer.done = "c" * 40  # what the executor reads at GitHub before it writes for the person
+    _waits_for_the_next_build(world_, second)
+    assert _ended(world_, str(body["id"])) == ("merged", None)
 
 
 def test_a_wait_that_ran_out_ends_only_once_no_request_of_its_base_runs(world_: World) -> None:

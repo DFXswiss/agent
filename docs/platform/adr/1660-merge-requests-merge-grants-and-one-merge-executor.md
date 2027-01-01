@@ -385,6 +385,7 @@ What existed before this decision:
   A state that does not read is never taken for an answer: the request waits and shows it.
   A state older than the hub's newest merge into the base, or than the tip the reader saw, is read again first.
   So is one older than a merge into the base whose answer was lost, since GitHub may have made it and its push event may be late.
+  Such a merge still counts when its retry went back without a writer, and when a person's request took the place of its request.
   The mark for the new read is set in a transaction of its own, so the row of a pull request is never locked before the audit lock.
 - **The call**: `PUT /repos/{r}/pulls/{n}/update-branch` with the judged head as `expected_head_sha`, through the operation `pull.base` ([ADR-1759](1759-one-github-app-for-dfx-agent.md) section 3).
   GitHub makes and signs the merge commit with the parents head and base tip, so [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md) carries the clean reviews over.
@@ -420,9 +421,10 @@ What existed before this decision:
 - **No wait without an end**: a state that does not read, other work on the branch and a call GitHub does not take hold a request for 30 minutes at most (`base_since`), and a call without a new head for 30 minutes from its order (`taken_at`), whether the hub keeps a row of the base branch or only the facts of the head say where it is.
   Then it ends with its reason, the same head and base tip are never tried again, and the guard of open pull requests may tell a session.
   These ends also come during a freeze and while the writer is unavailable, when no pass claims the request (`executor._settle_overdue`); what it waited for and no longer does leaves it queued.
-  A state that is older than the base and was read 30 minutes ago or earlier counts as one that does not read, also where the request waits for a call to be sent.
+  A state that is older than the base counts as one that does not read once it was itself read 30 minutes ago or earlier, in every pass and for every wait; one that became old only just now is read again first.
+  A request whose newest facts name no common file any more is not ended either.
   A call whose answer was lost ends there after its 30 minutes also where the base moved meanwhile, since no pass can order the next one.
-  A wait that is over leaves no mark: once the base holds the request no more, `base_since` is empty again.
+  A wait that is over leaves no mark: once the base holds the request no more, or the rule no longer covers its pull request, `base_since` is empty again.
 - **Nobody waits for one that waits**: after a request that only waits here the same pass takes the next one of the base, six at most.
 - **It goes on at once**: the end of an operation or of a conflict order, new facts of a head and a place that becomes free begin the executor's next pass while a request waits (`merging.basewait`, in memory).
   Without a waiting request nothing begins: each pass asks the database whether one still waits, and stops asking when none does.
