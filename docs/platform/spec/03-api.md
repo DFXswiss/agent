@@ -805,7 +805,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Right: wg:read
   - Request → Response: `{tasks, since, until}` → `{state, asked_at, computed_at, figures}`: the figures of the pull request process of 1 to 50 tasks of the workgroup in a period of at most 62 days, with the working mode `coordinator` or without it ([coordinator-figures.md](../coordinator-figures.md)).
     The request computes nothing: it shows the newest answer to the same question while that is no older than five minutes, else it stores the question and answers `computing` with `figures` null; the job `coordinator.figures` computes it, and the same request again shows it.
-    A task of another workgroup is `404 not_found`, a period that is empty, reversed or longer `400 request_invalid`; at most 10 questions of a workgroup wait at a time (`429 rate_limited`).
+    A task of another workgroup is `404 not_found`, a period that is empty, reversed or longer `400 request_invalid`; at most 10 questions of a workgroup wait at a time, and one is stored at a time (`429 rate_limited`, at once).
     `hub.github_waits` counts the whole hub, so only a caller with `platform:admin` sees it, read at each answer and never stored with the figures; everybody else gets it as `withheld`
 - Endpoint: `GET /v1/workgroups/{wg}/hub-leads` / `PUT …/hub-leads` **(ADR-1417, addendum "Whether the hub leads is a setting of the workgroup")**
   - Right: wg:read / org:admin
@@ -1185,7 +1185,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `counts.waiting` holds only the links the hub can act on: a pull request of a coordinated repository it reads, the workgroup's auto-merge on with a usable merge account, and a stored reason other than `not_tied`, `not_core` and `not_read_yet`.
     `total` of a task's list without `state` is its row of `hub.pr_link_task_total`, read only for a task of the workgroup of the path: another task answers without rows and without `total`, as one that does not exist.
     `total` is absent for `kept` together with `auto`, for a task's list with `state`, for a task no pass has counted yet and for the list of every link.
-    A change of a link that has not ended shows after the next pass of the job, at most some seconds later, and so does a closed pull request that was opened again; what else changes of an ended link follows with the job's walk (1,000 links a pass).
+    A change of a link that has not ended shows after the next pass of the job, which the events of `contracts/changes/PULLS-LINKS-FRAME.md`, "What begins a pass", begin at once and its interval of 10 s for every other input, and so does a closed pull request that was opened again; what else changes of an ended link follows with the job's walk (1,000 links a pass).
     A member's change of a link (made, removed, its person, marked same, named, its auto-merge setting) and the outcomes a device reports store the states they touch and the figures before they are answered, for about 10 links a request and every reported end of a whole pull request, and for about 10 links a report of those reopened or closed beside one that goes on: the next request shows them;
     the pass such a request wakes works out the links beyond that share, and all of them where another writer of the figures was busy
 - Endpoint: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee` **(PR-AGE-RESPONSIBLE)**
@@ -4891,6 +4891,12 @@ row a reader does not see.
     `runner_commit` of a device: the release commit its runner named on its last connection (header `Agent-Runner-Commit`, §6.2), null while it named none.
     `feature_difference` of a device (rule E-78, contracts/changes/FEATURE-DIFFERENCE.md, `agent_hub.device.parity`): `{extra,missing}`, the features by which it differs from the common ones, those more than half of the listed active platform devices announced; null for a device that does not differ or is not compared (an organization's device, one that is not active, one that never connected).
     While any device names a difference, the runner devices are not interchangeable; no placement reads it.
+    `storage_notice` of a device (contracts/changes/STORAGE-NOTICE.md, `agent_hub.vmswitch.held`): `{held_vms,low_disk}`, null for a device with neither.
+    `held_vms` names the stopped outdated VMs a cause of ADR-093 §1 has held for longer than `after_seconds` (one day): `count`, their `bytes` by their newest samples, and per cause the VMs and the oldest `since`.
+    `low_disk` `{need,free_bytes,needed_bytes}` names a disk whose room beside its reserve is below the larger of two needs, by the rules of the placements (ADR-2928).
+    `need` is the one not met: `start`, one more VM start, or `build`, the build of the next image where a start still fits; a build counts with the whole disk of its VM of the default size, at least the clone base the device reports.
+    `build` is named only for a device the hub places image builds on: a platform device that announced `vm.image_build`, while the switch `central_images` is on; on every other device the start alone decides, and `agent-runner doctor` judges the room of a golden the device builds by itself.
+    The notice is computed with the stored answer, is no `status` and no reason of one, and deletes nothing.
     Every read is bounded (ADR-086 §2).
     Assignments (contracts/changes/FLEET-ASSIGNMENT.md): a work, CI or test VM names its session's `task_id` (an ID) and its `assignment`; an agent or pool VM names neither.
     The `assignment` holds `role` as its runner reported it, `image` (the index of the work image's name in the answer's `images`), `activity` (`starting`, `executing`, `idle`, or `unknown` without a fresh sample and report within 60 s), `reported_at` (null when it is the time of the VM's newest sample) and `ci` (the check's name and ID while the report is fresh).
@@ -4973,6 +4979,8 @@ row a reader does not see.
     the runner passes such a model to no guest without the change - a required model fails the start visibly, a role model as well because the hub binds it with the session's first order, and only an unbound preference is left out - and refuses a start of that program on a credential access without the field (`decision_missing model_guest_changes`).
     The release that brings `model_guest_changes` ships with the former `claude-opus-5-5` in `first_program_defaults.opus`; `claude-opus-5-6` becomes it with a later change, once every runner device is updated (decision 9, rollout amendment of 2026-12-23).
     Since the rollout was carried out on 2026-12-24 (#2367) `first_program_defaults.opus` is `claude-opus-5-6`.
+    `decisions` also names `vm_held_warn_s`, the same for every device: after how many seconds a hold of a stopped outdated VM is named (`agent_hub.vmswitch.held`, no statement);
+    only `agent-runner doctor` reads it (`stopped_vms`), and nothing on the device acts on it (`contracts/changes/STORAGE-NOTICE.md`).
     A device takes a workgroup only when its stored class offers the workgroup's session VM size (12 cores only M6, 16 only M5), and a device without a class takes none.
     While the hub switch `vm_classes` is on (`src/agent_hub/features.json`, ADR-1085 D12), an M5 device moreover takes work only of the workgroups of the organization that owns it; while it is off, as before the classes, of every workgroup assigned to it.
     Such a device is passed over by the scheduler, and an operator's choice of it is `403 placement_forbidden` (§4.6.2); a platform device of class M5 takes none.
@@ -6585,6 +6593,9 @@ A refused client waits the
     The job `contexts.pr_watch_outcomes` sends it as well, after its commit, for each closed task's link whose watch row it wrote from the hub's reader (`watch.reader_ended`, ADR-608 amendment of 2026-12-22), with `untold` null.
     The job `contexts.link_states` sends it with `fork: true` for each link whose stored row says since its pass that the pull request is from a fork (contracts/changes/PR-LINK-FORK.md);
     the build of the facts of such a pull request wakes that job, and a frame without `fork` says nothing of it.
+- Frame: `pr_links`
+  - Data: `{org_id, wg_id}`: the hub stored another state, list membership, figure, kept watch state or `untold` of the workgroup's linked pull requests, not merely newer times of them (contracts/changes/PULLS-LINKS-FRAME.md);
+    sent after that commit by the job `contexts.link_states`, by a member's change of a link and by a device's report; only to readers of the workgroup; content-free, the client reads the lists and figures it shows again
 - Frame: `direct_message`
   - Data: `{org, id, with}` – a new direct message of the conversation with `with` (ADR-1050 C6), to the sender's and the recipient's user channel; content-free, the client reads the conversation again
 - Frame: `ci_waits`
@@ -6730,6 +6741,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `requested_at`: the hub's time and identity of the request, new for every new request after `busy`, after its timeout or after the session's next start), each `requested_at` answered once with `session_release` (05-runner.md §6.7);
     `sessions[].parent_elsewhere:true` with `child_prompts:[{operation_id,params_event_id,triggered_by}]` – a child the hub placed on this device for a parent on another device and its instructions the device has neither accepted nor refused yet, while their operation is `accepted` or `executing` (the `subagent.request` and the routed `subagent.instruct` operations;
     the device starts it although it did not ask for it; listed once the hub decided its model access, right after the answer of its registration, §8.3), and with it `jobs:true` – the hub keeps a job of this child reported running (`jobs` of its `session_transition`; the device reports again while that differs from its own work VM jobs);
+    `sessions[].parent_rests:true` (ADR-093 addendum PR-4761) – the parent of this `suspended` child and every ancestor rest and nobody is about to instruct it (05-runner.md §3.6 step 0): its device may end it before its outdated VM moves, also when the parent has no session on that device; left out otherwise;
     `remote_children:[{session_id,parent_session_id,state?,accepted?,refused?,setting_failure?}]` – children of this device's sessions placed on another device (until an hour after their end) with their state at the hub, the `subagent.instruct` operations the child's device accepted and those it refused for good (`refused:[{operation_id,code}]`, the device fails the operation with `code`),
     each while the parent's device has not completed the operation, and for a child that failed at its start because no model access serves the model it took from its owner's setting for subagents `setting_failure:{model_id,reason}` (ADR-1032 §3: the device fails the `subagent.request` with the sentence that names the setting, §8.3);
     `failovers[].cut:true` – the session repeats a turn the device of `from_session` cut for a move: the accepted row of the cut prompt is reopened (also on the same device) and the restore waits for the final checkpoint of `from_session`.
@@ -7681,6 +7693,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `kind` `pull` (ADR-1517): `delivered` sets the order's `delivered_at` and `delivered_by` once and its `refused` to the marks in `covers`, in any state of the session (it starts its turn with the prompt), audited `pr.unattended` with the step `delivered`; `held` and `refused` change nothing.
     An order that is not of the session and device, or whose session is no longer its open task's newest main session, is `404`, `covers` that does not begin with `id` `400`; a repeat of a delivered one answers `delivered`.
     A prompt of which no job is a current job of a session the device runs is `404`, `covers` without `id` `400`; a job of `covers` that is no longer current changes nothing beside the others; while another transaction holds the mode's row longer than 50 ms `503 unavailable` with `Retry-After: 1`.
+    The same `503` answers a `delivered` that names a job whose state the hub cannot read (ADR-1417, addendum "One failing pull request stops no other"): what it says of the other jobs is kept already, and the device sends the whole report again.
     The current jobs of a task are those of its newest and of every other open pull request of it (ADR-1417, addendum "Every open pull request").
     `kind` `supervision` (ADR-1490 §3): `delivered` records the wake's delivery once (audit `task.supervision {event, reason, pulls}` by the device); `held` and `refused` change nothing.
     A wake that is not one of the session's on the device is `404`, `covers` other than the wake alone `400`; while another transaction holds the task's row longer than 50 ms `503 unavailable` with `Retry-After: 1`.
@@ -7808,6 +7821,18 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     With `operation=<id>` (switch `hub_pull_facts`) a kept answer carries `facts` instead of `pull`, without the merge state as a condition; its `ended_at` is GitHub's time of the merge or close, null while the pull request is open or when the hub keeps none (ADR-2032 S11, the device's outcome round).
     A malformed owner, name or number is `404 not_found`, a missing or malformed `session` `400 request_invalid`.
     Read audit `read.device.core_pull`
+- Endpoint: `GET /v1/device/core-writer/{owner}/{name}?session=<id>&act=<act>` **(HOT-33, addendum of 2026-12-31)**
+  - Right: device:wg
+  - Request → Response: `act` `branch` (with `branch` a commit or push to it, without it a new branch), `pull` (`branch` is the head) or `change` (`number`), and the device's facts → `{writer:{identity,login,installed}}` or `{writer:null,reason}`.
+    The facts: `fork=1` or `here=1` (the task wrote the branch last in a fork or in the repository), `chosen=1`, `login` (the acting account), `opened` (the record the task opened the pull request with) and `passed` (the record named last, whose App may not write the repository).
+    The company account that writes the repository in place of the acting account, which may only read it (`agent_hub.pulls.device_writer`): a GitHub App enabled for the session's workgroup, or for `change` exactly the App that opened the pull request.
+    `installed` true: the platform's own App, whose installation reaches the repository as the hub keeps it; false: the hub keeps no such answer, so the device looks with that App and asks again with `passed` when it may not write.
+    `reason` `session` (another device's or an unknown session), `fork` (the branch is in a fork and stays there), `chosen` (a pull request of a chosen account from a branch of the repository), `author` (no account of the workgroup opened the pull request), `no_writer` or `unknown`; the acting account then goes on as before.
+    `unknown`: nobody is known to have written the head of a new pull request in the repository, or a commit or push goes to the head of an open pull request of the acting account outside the core repositories.
+    After `unknown` the device looks for the head in the repository and asks again with `here=1` when it is there.
+    One statement of indexed reads from the database, no request to GitHub (E-93); the device carries the answer out and decides nothing (`agent_runner.github.branch_home`, E-76).
+    A malformed owner or name is `404 not_found`, anything else malformed or missing `400 request_invalid` with its pointer.
+    Read audit `read.device.core_writer`
 - Endpoint: `GET /v1/device/github-mirror/{owner}/{name}/pulls/{number}?session=<id>&operation=<id>` **(ADR-2032 S9b, #3054)**
   - Right: device:wg
   - Request → Response: `session` (the device's session) and `operation` (the operation of it that reads) → `{kept:true,as_of,pull:{number,title,body,state,draft,html_url,changed_files,head:{ref,sha},base:{ref,sha},mergeable,ci}}` or `{kept:false,reason}`.
@@ -9844,10 +9869,10 @@ as it is); the new branch starts at the repository's commit.
 the fork (`head` = `<fork owner>:<head>`) when the identity may not push and its fork holds the head.
 The session
 always names the repository; the results of these four types carry `fork` when a fork was used.
-The fork is the last way (HOT-33, addendum of 2026-12-31): while another identity the task owner may act with signs and may write the repository itself, these four types act with that one, and the branch and the pull request are in the repository (`github.branch_home`).
+The fork is the last way (HOT-33, addendum of 2026-12-31): the runner first asks the hub for the company account that writes the repository (`GET /v1/device/core-writer/{owner}/{name}`), these four types act with the one it names, and the branch and the pull request are in the repository (`github.branch_home`).
 An identity chosen explicitly or by a default is not replaced: the operation is `repo_read_only` and names the other one.
-Only a branch the task already has in its fork goes on there.
-A pull request that identity opened is also changed and closed with it (`github.update_pull_request`, and `state` of `github.update_issue`), since GitHub refuses that to another account that may only read the repository.
+Only a branch the task already has in its fork goes on there, which the hub decides as well.
+A pull request a GitHub App of the workgroup opened is also changed and closed with that App (`github.update_pull_request`, and `state` of `github.update_issue`), since GitHub refuses that to another account that may only read the repository.
 The results of `github.create_branch` and `github.create_pull_request` with `fork` also carry `fork_notice` (at most 1024 characters): that the hub starts no light checks for the branch, so its heavy runs stay refused and the hub does not merge it, and what helps.
 When no fork can be
 used - the repository does not allow forks and the identity has none, GitHub refuses to create one, or the

@@ -546,6 +546,40 @@
       ],
       "additionalProperties": false
     },
+    "data_pr_links": {
+      "type": "object",
+      "description": "the stored states, lists or figures of the workgroup's linked pull requests changed (PULLS-LINKS-FRAME); content-free, the client reads the lists and figures it shows again",
+      "properties": {
+        "org_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "wg_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        }
+      },
+      "required": [
+        "org_id",
+        "wg_id"
+      ],
+      "additionalProperties": false
+    },
+    "frame_pr_links": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "pr_links"
+        },
+        "data": {
+          "$ref": "#/$defs/data_pr_links"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ],
+      "additionalProperties": false
+    },
     "data_direct_message": {
       "type": "object",
       "description": "a new direct message of the conversation with `with` in `org` (ADR-1050 C6); content-free, the client reads the conversation again",
@@ -640,6 +674,9 @@
         },
         {
           "$ref": "#/$defs/frame_pr_watch"
+        },
+        {
+          "$ref": "#/$defs/frame_pr_links"
         },
         {
           "$ref": "#/$defs/frame_direct_message"

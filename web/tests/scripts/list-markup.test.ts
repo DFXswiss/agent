@@ -279,6 +279,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the reads of the opened VMs, which render nothing; the rows are the WindowedList of the page',
   },
+  'src/ui/screens/devices/StorageWarning.tsx': {
+    count: 1,
+    reason:
+      'the causes that hold stopped VMs on one device: the closed set of eight reasons of the contract (STORAGE-NOTICE, ' +
+      '`vm_upgrade_hold`), each named once with its number of VMs',
+  },
   'src/ui/browser/BrowserTab.tsx': {
     count: 1,
     reason: 'the three bandwidth choices (closed list)',

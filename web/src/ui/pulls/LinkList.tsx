@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useMemo } from 'react';
 import { autoFixOn } from '../../core/work/features';
 import { loadLinks } from '../../core/pulls/links';
-import { watchList } from '../../core/pulls/queries';
+import { watchQuery } from '../../core/pulls/queries';
 import { type LinkList as LinkListState, linkList, listKey, type PullLink, storedTotal } from '../../core/pulls/state';
 import type { StoreState } from '../../core/store/store';
 import { useStore } from '../hooks/useStore';
@@ -74,12 +74,12 @@ export function useLinks(org: string, wg: string, task: string | null, read = tr
   useEffect(() => {
     if (read) reload();
   }, [reload, read, fixOn]);
-  // the live channel brings an end without the link's stored state: the list is read again for it
+  // the hub stored a change of the workgroup's links: the list is read again for it
   useEffect(() => {
     if (!read) return undefined;
     const options = { autoFix: true, again: true };
-    return watchList(app.store, key, key, () => loadLinks(app.tasks, org, wg, task, false, options));
-  }, [app, org, wg, task, read, key]);
+    return watchQuery(app.store, wg, () => loadLinks(app.tasks, org, wg, task, false, options), true);
+  }, [app, org, wg, task, read]);
   return { list, items, more, reload };
 }
 

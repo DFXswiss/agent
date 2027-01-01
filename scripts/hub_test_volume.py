@@ -633,6 +633,9 @@ NEVER_SEEDED = {
     "list:billing.prices": (
         "a price list in force switches the billing of the whole volume hub on, so the data set holds none"
     ),
+    "list:platform.ops-sources": (
+        "an operations source is an address outside the hub that it probes (ADR-4755), so the volume hub registers none"
+    ),
 }
 """Covered ids the data set never contains, with the reason (listed in `web/e2e/volume/gaps.ts` `UNSEEDABLE`)."""
 
