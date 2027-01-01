@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from agent_hub.http import timing
-from agent_hub.outbox import routes
+from agent_hub.outbox import process, routes
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.outbox.support import Outbox
@@ -47,11 +47,10 @@ def alert(outbox: Outbox, origin_seq: int) -> Any:
 def runs(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
     """Whether each run of a part by the route was one without savepoints (`bare`)."""
     found: list[bool] = []
-    process = routes.process
 
     def noted(*args: Any, **named: Any) -> Any:
         found.append(named["bare"])
-        return process(*args, **named)
+        return process.process(*args, **named)
 
     monkeypatch.setattr(routes, "process", noted)
     return found
