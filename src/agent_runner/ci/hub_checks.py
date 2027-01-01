@@ -8,8 +8,8 @@ gets its states and the masked failure tail as events `ci.check` of the session,
 check a CI controller on a device ordered.
 
 An order also names the merge base of the head with its base branch (`base`: the commit and its link). The VM unpacks it
-beside the head, and the command finds it by `AGENT_CI_BASE_DIR` and `AGENT_CI_BASE_SHA` (`area.Base`). A hub before this
-field sends none, and the command runs without these two.
+beside the head, and the command finds it by `AGENT_CI_BASE_DIR` and `AGENT_CI_BASE_SHA` (`area.Base`). A hub before
+this field sends none, and the command runs without these two.
 
 An order whose link the hub has not fetched yet waits. A device without work VMs, or whose VM was refused before it
 existed, gives the check back (`refused`) and the hub takes another device.

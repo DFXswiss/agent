@@ -1545,8 +1545,8 @@ class Area:
         controller's device (`_run`: a fresh CI VM of the owner, the same unpacking, command, environment, limits and
         end states), its VM placed by the hub - except that its CI VM downloads the head from `url` itself
         (`FETCH_SCRIPT`): nothing is downloaded or kept on this host. Answers the record at once; its task runs to the
-        check's end. `order`: the hub's placement, by which a restarted runner finds the check again (`take_up`). `base`:
-        the merge base of the head, which the VM downloads into `BASE_DIR`."""
+        check's end. `order`: the hub's placement, by which a restarted runner finds the check again (`take_up`).
+        `base`: the merge base of the head, which the VM downloads into `BASE_DIR`."""
         found = Check(
             "ck-" + secrets.token_hex(6),
             key,
