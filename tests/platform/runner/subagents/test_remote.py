@@ -1325,7 +1325,7 @@ def test_a_child_placed_here_starts_with_its_listed_request_and_answers_its_acce
         }
         assert [(item["operation_id"], item["step"]) for item in await routed(found)] == [(request, "accepted")]
         assert any(f"remote started child_session_id={child}" in line for line in found.lines)
-        # listed again before the hub saw the acceptance: answered again, never started twice
+        # listed again before the hub saw the acceptance: that answer is under way, and it is never started twice
         event = (await env.rows("SELECT event_id::text FROM runner.child_params WHERE operation_id = %s", request))[0][
             0
         ]
@@ -1333,7 +1333,7 @@ def test_a_child_placed_here_starts_with_its_listed_request_and_answers_its_acce
         await found.controller.reconcile(placed_state(found, child, prompts, "working"), Book())
         await asyncio.wait([found.controller.remote.placing[child]])
         assert len([1 for name, _v in found.guest.calls if name == "create_session"]) == 1
-        assert [(item["operation_id"], item["step"]) for item in await routed(found)] == [(request, "accepted")] * 2
+        assert [(item["operation_id"], item["step"]) for item in await routed(found)] == [(request, "accepted")]
         # nothing listed for a running child: nothing to hand over
         done = found.controller.remote.placing[child]
         await found.controller.reconcile(placed_state(found, child, [], "idle"), Book())
@@ -1642,6 +1642,65 @@ def test_a_hand_over_is_retried_only_when_it_may_succeed_and_refused_for_good_ot
         assert answered[1:] == [(op, "refused", "not_found"), (later, "refused", "not_found")]
         for item in await routed(found):
             assert SCHEMAS.errors("outbox/child_prompt.json", item) == []
+
+    run(rig, body)
+
+
+def test_an_answer_is_written_once_while_the_hub_does_not_have_it(rig: Rig) -> None:
+    """The hub lists an instruction until the answer arrived. Red before: every device state until then wrote the answer
+    again, so the outbox of a device with a backlog grew by the answers themselves."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events, child, request = await placed_here(found)
+        await found.state(child, "prompt_delivering")
+        await found.state(child, "prompt_accepted", prompt_id=request)
+        await turn_ends(found, child)
+        await settle_turn(found)
+        remote_ = found.controller.remote
+        taken, missing = uuid7(), uuid7()
+        [(first,)] = await env.rows("SELECT event_id::text FROM runner.child_params WHERE operation_id = %s", request)
+        event = await events.params(
+            taken, "subagent.instruct", {"session_id": child, "prompt": "x"}, parent=ELSEWHERE_PARENT
+        )
+        prompts: list[dict[str, Any]] = [
+            {"operation_id": request, "params_event_id": first, "triggered_by": OWNER},
+            {"operation_id": missing, "params_event_id": uuid7(), "triggered_by": None},
+            {"operation_id": taken, "params_event_id": event, "triggered_by": None},
+        ]
+        wanted = placed_state(found, child, prompts, "idle")
+
+        async def reconciled() -> list[tuple[str, str]]:
+            await found.controller.reconcile(wanted, Book())
+            await asyncio.wait([remote_.placing[child]])
+            return [(item["operation_id"], item["step"]) for item in await routed(found)]
+
+        async def acknowledged() -> None:
+            async with env.pool.connection() as conn, conn.transaction():
+                await outbox.set_state(conn, outbox.PUSHED, str(await outbox.head(conn)))
+
+        # the start answered the request: nothing is written again while that answer is under way
+        assert await reconciled() == [(request, "accepted")]
+        await pull(env)
+        await reconciled()
+        found.env.clock.now += remote.PARAMS_WAIT_S
+        answers = [(request, "accepted"), (missing, "refused"), (taken, "accepted")]
+        assert await reconciled() == answers
+        for _state in range(3):
+            assert await reconciled() == answers
+        assert [entry[1] for entry in guest(found).registered()] == [taken]
+        # the hub has the answers and lists the request all the same: it is answered again, once
+        await acknowledged()
+        prompts[:] = prompts[:1]
+        wanted = placed_state(found, child, prompts, "idle")
+        assert await reconciled() == [*answers, (request, "accepted")]
+        assert await reconciled() == [*answers, (request, "accepted")]
+        # what the hub no longer lists is forgotten
+        assert set(remote_.answered) == {request}
+        # a hub that takes no such item gets none, and nothing counts as answered
+        state(found, moving=False)
+        await remote_._answer(taken, child, remote.ACCEPTED)
+        assert taken not in remote_.answered
 
     run(rig, body)
 
