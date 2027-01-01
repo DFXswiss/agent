@@ -19,7 +19,8 @@ from agent_hub.redrepair.case import Connection
 
 AUDIT = "org.repair_owner"
 _REPO: LiteralString = (
-    "SELECT id, full_name FROM hub.core_repo WHERE org_id = %s AND lower(full_name) = lower(%s) AND unlisted_at IS NULL"
+    "SELECT id, full_name FROM hub.core_repo WHERE org_id = %s AND lower(full_name) = lower(%s)"
+    " AND unlisted_at IS NULL AND coordinated"
 )
 _OWNER: LiteralString = "SELECT owner_id, wg_id FROM hub.core_branch_repair_owner WHERE repo_id = %s"
 _PUT: LiteralString = (
