@@ -127,7 +127,8 @@ def admin_params() -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class HubDatabase:
-    """A fresh database of one test with its own owner and writer roles."""
+    """A fresh database of one test with its owner and writer roles: its own (`own_database`) or those of the process's
+    shared template (`template_copy`)."""
 
     admin_params: dict[str, Any] = field(repr=False)
     name: str
@@ -539,11 +540,15 @@ def make_template(params: dict[str, Any]) -> tuple[HubDatabase, MigratedTemplate
 _TEMPLATES: dict[str, MigratedTemplate] = {}
 
 
-def migrated_template(params: dict[str, Any]) -> MigratedTemplate:
+def migrated_template(params: dict[str, Any], *, shared: bool = False) -> MigratedTemplate:
     """The migrated template of this test process on the server of `params` (each xdist worker has its own, so no
     other session reads it while it is copied), made on first use and dropped when the process ends. A function, not
-    a fixture: the conftests that reuse `migrated_db` by importing it need nothing more."""
-    key = json.dumps(params, sort_keys=True, default=str)
+    a fixture: the conftests that reuse `migrated_db` by importing it need nothing more.
+
+    `shared` names the template whose roles its copies keep (`template_copy`), a second one beside the template of
+    `copy_template`: REASSIGN OWNED and DROP OWNED also reach the databases of a role on the whole server, so a
+    `copy_template` from the shared one would take every living copy from its owner and its writer."""
+    key = json.dumps([params, shared], sort_keys=True, default=str)
     found = _TEMPLATES.get(key)
     if found is None:
         database, found = make_template(params)
@@ -595,25 +600,21 @@ def copy_template(database: HubDatabase, template: MigratedTemplate) -> None:
 def template_copy() -> Iterator[HubDatabase]:
     """A database of its own that is a copy of the process's migrated template, with the template's two roles: its
     objects and privileges are theirs already, so nothing is handed over (`copy_template` does that for other roles,
-    which cost as much as the copy itself). Dropped at the end; the roles stay for the next test of the process, so a
-    test that changes a role puts it back."""
-    template = migrated_template(admin_params())
+    which cost as much as the copy itself). Dropped at the end, also when making it failed, over a connection of its
+    own; the roles stay for the next test of the process, so a test that changes a role puts it back."""
+    template = migrated_template(admin_params(), shared=True)
     database = dataclasses.replace(template.database, name=f"t_hub_{secrets.token_hex(6)}")
     name, owner, writer = map(sql.Identifier, (database.name, database.owner_role, database.writer_role))
-    with psycopg.connect(**database.admin_params, autocommit=True) as admin:
-        admin.execute(
-            sql.SQL("CREATE DATABASE {} TEMPLATE {} OWNER {}").format(name, sql.Identifier(template.name), owner)
-        )
-        try:
+    try:
+        with psycopg.connect(**database.admin_params, autocommit=True) as admin:
+            admin.execute(
+                sql.SQL("CREATE DATABASE {} TEMPLATE {} OWNER {}").format(name, sql.Identifier(template.name), owner)
+            )
             admin.execute(
                 sql.SQL("REVOKE ALL ON DATABASE {0} FROM PUBLIC; GRANT CONNECT ON DATABASE {0} TO {1}").format(
                     name, writer
                 )
             )
-        except BaseException:
-            drop_database(admin, database.name, ())
-            raise
-    try:
         yield database
     finally:
         with psycopg.connect(**database.admin_params, autocommit=True) as admin:

@@ -5715,7 +5715,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
       This concerns, among others, credential records, subscriptions with their readings, mailboxes, GitHub identities, agent profiles, links of tasks, links of pull requests, push subscriptions and an unfinished registration.
       Records that are a user's own text and no secret - personal rules and the `orchestrator_*` records - stay there as a whole, sealed.
       No API answers with these rows, but the export of an organization carries those that belong to it, its workgroups, tasks and sessions, its users and its devices.
-      The copies of a withdrawn unfinished registration are in no export of an organization when the user was never a member: the withdrawal takes the user from the invitation, so the rows stay in the hub alone.
+      The copies selected by the user (`sel_kind` `user`) of a withdrawn unfinished registration are in no export of an organization when the user was never a member: the withdrawal takes the user from the invitation, so these rows stay in the hub alone.
+      The history of the invitation itself keeps the former `registered_user` and `registered_at` and is exported: with its organization, or with every organization for an invitation of the platform.
       That withdrawal (`agent_hub.auth.jobs.USER_ROWS`) names neither `hub.vault_item` nor `hub.central_credential`.
       A personal item of the vault would stay live with its `ct`, and a model credential would stop the withdrawal, because it refers to `hub.principal`; whether an unfinished account can have such a row is not checked.
     - **Moved into an archive `hub.<table>_removed`:** the classes `checkpoint-oversized`, `checkpoint-oversized-idle` and `log-stored` of `agent-hub storage-cleanup`, which the operator applies by hand, delete live objects.

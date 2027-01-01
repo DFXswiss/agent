@@ -101,6 +101,7 @@ What exists and what this concept builds on:
   [Pull request records](../pull-request-records.md#the-hub-acts-outside-the-core-repositories) say how its links are found and which `off` a person's `inherit` takes back there.
   The setting row keeps its link's core pull request (`repo_id`, `number`, migration `20261222193551_pr_link_auto_merge_pull`), kept current by the database at every new task link, so the check is one index probe of the pull request.
   A link that only its watch row and its task tie to the pull request keeps none there; the check finds its setting through the watch row (index `pr_link_watch_pull`, migration `20270101174000_pr_link_watch_pull`), so its `off` and its conditions hold as well, and a person's `inherit` or `on` takes that `off` back.
+  A link the hub's records tie to no pull request and whose name says this one holds it too (#5367, `agent_hub.merging.requests.off_at`); a tie goes before a name, so a link tied to another pull request is that one's.
 - **Workgroup switch:** a workgroup setting `auto_merge_enabled` stops every auto-merge of the workgroup at once; task
   and pull request settings stay as they are.
 - The setting is a record of the platform, not a GitHub label: anyone with triage rights sets a label, also the

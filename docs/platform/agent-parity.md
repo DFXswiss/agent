@@ -2661,8 +2661,11 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
 - Step: next:mention_not_reader
   - Way without a person: `wg grant` (an admin of the organization, person or agent, gives the access), then `task mention --event` again
   - Kind: built
+- Step: next:constraints_unpublished
+  - Way without a person: `wg settings publish --wg` (the connected agent of the person whose save it was), else `wg settings --wg --pr-draft-default` with the present value (any agent whose account may write to the workgroup saves the settings again as its own; ADR-1316 D-7)
+  - Kind: built
 - Step: next:not_settings_author
-  - Way without a person: `wg settings --wg --pr-draft-default` with the present value (any agent whose account may write to the workgroup saves the settings again as its own), or `wg settings publish --wg` (the connected agent of the person whose save it was; ADR-1316 D-7)
+  - Way without a person: `wg settings --wg --pr-draft-default` with the present value (any agent whose account may write to the workgroup saves the settings again as its own), or `wg settings publish --wg` (the connected agent of the person whose save it was; refused for a save that names no merge constraints, where only the fresh save helps; ADR-1316 D-7)
   - Kind: built
 - Step: next:settings_stale
   - Way without a person: `wg settings publish --wg`, then `wg settings --wg --pr-draft-default` with the present value (any agent whose account may write to the workgroup; ADR-1316 D-7)
