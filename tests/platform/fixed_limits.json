@@ -1937,6 +1937,10 @@
    "MAX_VALIDITY": "time",
    "PULL_MAX": "integer"
   },
+  "src/agent_hub/release/totals.py": {
+   "MARKS_MAX": "page",
+   "PERSONS_MAX": "page"
+  },
   "src/agent_hub/release/trust.py": {
    "MAX_BYTES": "size"
   },

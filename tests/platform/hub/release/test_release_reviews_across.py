@@ -312,14 +312,14 @@ class Counted:
         return getattr(self.connection, name)
 
 
-def statements(page: Page, **query: Any) -> int:
+def statements(page: Page, actor: Any = None, **query: Any) -> int:
     context = page.desk.hub.app.state.hub
     asked = {"repo": REPO, "number": NUMBER, **query}
     with context.pool.connection() as connection:
         counted = Counted(connection)
         review_page.across(
             cast(Any, counted),
-            UUID(page.writer.id),
+            UUID((actor or page.writer).id),
             page=review_page.Page(),
             now=context.clock(),
             switches=context.config.features,
@@ -342,3 +342,18 @@ def test_the_number_of_statements_does_not_grow_with_the_organizations(page: Pag
     page.desk.execute("UPDATE hub.core_pull SET state = 'closed' WHERE org_id <> %s", page.desk.org)
     assert one == statements(page) <= 5
     assert statements(page, number=NUMBER + 1) == 1
+
+
+def test_the_number_of_statements_does_not_grow_with_the_workgroups_the_person_may_not_read(page: Page) -> None:
+    """Red on the old state: two more for each."""
+    scene, desk = page.desk.scene, page.desk
+    member = scene.world.user()
+    scene.world.join(scene.draft, member)
+    page.start()
+    page.start(SECURITY)
+    one = statements(page, member)
+    hidden = new_id()
+    desk.execute("INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, false, 1)", hidden, desk.org)
+    desk.execute("UPDATE hub.release_review_run SET wg_id = %s WHERE type = %s", hidden, SECURITY)
+    assert one == statements(page, member) <= 5
+    assert [review["task"] for review in ask(page, member)["reviews"][0]["reviews"]] == [None, None]

@@ -423,9 +423,9 @@ def across(
     none at all answers empty lists.
 
     The rights are those of `view`: only organizations the person is a member of, and a task and a record only where
-    they read its workgroup. At most five statements however many organizations and workgroups there are (one more per
-    workgroup of a review the person's own access does not open, `rights.readable_wgs`): the organizations, the
-    reviews, their running tasks, the workgroups that may be read, and the grants."""
+    they read its workgroup. At most five statements however many organizations and workgroups there are: the
+    organizations, the reviews, their running tasks, the workgroups that may be read, and the grants; a sixth only
+    records the first access of a support person (`rights.readable_wgs`)."""
     asks = {"person": user, "repo": repo, "number": number, "limit": page.limit + 1}
     rows: Sequence[Any] = []
     total: int | None = 0
