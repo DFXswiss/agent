@@ -63,14 +63,15 @@ SNAPSHOT_WAIT_SECONDS = 0.1
 RESERVE_BYTES = 10 * 1024**3
 """What must stay free beside the largest possible copy."""
 DEFAULT_LOCK_TIMEOUT_MS = 200
-"""A request waits behind a lock this command asks for no longer than this, so an attempt that fails keeps it short of the
+"""A request waits behind a lock this command asks for no longer than this: an attempt that fails stays below the
 500 ms an endpoint may take (ADR-1191)."""
 DEFAULT_ATTEMPTS = 60
 DEFAULT_PAUSE_MS = 20
 RETRY_SECONDS = 1.0
 
 UNSUPPORTED = """
-SELECT 'foreign key' FROM pg_constraint WHERE contype = 'f' AND (conrelid = %(t)s::regclass OR confrelid = %(t)s::regclass)
+SELECT 'foreign key' FROM pg_constraint WHERE contype = 'f'
+  AND (conrelid = %(t)s::regclass OR confrelid = %(t)s::regclass)
 UNION SELECT 'view' FROM pg_depend d JOIN pg_rewrite r ON r.oid = d.objid WHERE d.classid = 'pg_rewrite'::regclass
   AND d.refobjid = %(t)s::regclass
 UNION SELECT 'policy' FROM pg_policy WHERE polrelid = %(t)s::regclass
@@ -82,19 +83,22 @@ UNION SELECT 'invalid index' FROM pg_index WHERE indrelid = %(t)s::regclass AND 
 UNION SELECT 'table option' FROM pg_class WHERE oid = %(t)s::regclass AND (relkind <> 'r' OR relpersistence <> 'p'
   OR relreplident <> 'd' OR relrowsecurity OR reltablespace <> 0)
 UNION SELECT 'column option' FROM pg_attribute WHERE attrelid = %(t)s::regclass AND attnum > 0 AND NOT attisdropped
-  AND (attidentity <> '' OR attgenerated <> '' OR attacl IS NOT NULL OR attoptions IS NOT NULL
-    OR COALESCE(attstattarget, -1) <> -1)
+  AND (attidentity <> '' OR attgenerated <> '' OR attacl IS NOT NULL OR COALESCE(attstattarget, -1) <> -1
+    OR EXISTS (SELECT 1 FROM unnest(attoptions) o WHERE starts_with(o, 'n_distinct')))
 """
+"""What a column option is: those a person can set. Some servers stamp every column with one of their own."""
 
 DESCRIBE = """
-SELECT 'column ' || row_number() OVER (ORDER BY attnum) || ' ' || attname || ' ' || format_type(atttypid, atttypmod) || ' ' || attnotnull || ' '
-    || attstorage || ' ' || attcompression || ' ' || COALESCE(pg_get_expr(d.adbin, d.adrelid), '')
+SELECT concat_ws(' ', 'column', row_number() OVER (ORDER BY attnum), attname, format_type(atttypid, atttypmod),
+    attnotnull, attstorage, attcompression, pg_get_expr(d.adbin, d.adrelid))
   FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
   WHERE attrelid = %(t)s::text::regclass AND attnum > 0 AND NOT attisdropped
-UNION ALL SELECT 'constraint ' || conname || ' ' || pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = %(t)s::text::regclass
-UNION ALL SELECT 'index ' || replace(pg_get_indexdef(indexrelid), ' ON ' || %(t)s::text || ' ', ' ON ') || ' ' || indisvalid
+UNION ALL SELECT 'constraint ' || conname || ' ' || pg_get_constraintdef(oid) FROM pg_constraint
+  WHERE conrelid = %(t)s::text::regclass
+UNION ALL SELECT 'index ' || replace(pg_get_indexdef(indexrelid), ' ON ' || %(t)s::text || ' ', ' ON ')
   FROM pg_index WHERE indrelid = %(t)s::text::regclass
-UNION ALL SELECT 'trigger ' || tgenabled || ' ' || replace(pg_get_triggerdef(oid), ' ON ' || %(t)s::text || ' ', ' ON ')
+UNION ALL SELECT 'trigger ' || tgenabled::text || ' '
+    || replace(pg_get_triggerdef(oid), ' ON ' || %(t)s::text || ' ', ' ON ')
   FROM pg_trigger WHERE tgrelid = %(t)s::text::regclass AND NOT tgisinternal AND tgname <> %(capture)s::text
 UNION ALL SELECT 'right ' || grantee || ' ' || privilege_type || ' ' || is_grantable
   FROM pg_class c, aclexplode(c.relacl) WHERE c.oid = %(t)s::text::regclass
@@ -164,9 +168,14 @@ def _exists(connection: Connection, schema: str) -> bool:
 
 
 def describe(connection: Connection, schema: str) -> list[str]:
-    """Columns, constraints, indexes, triggers, rights and options of the table `event` of `schema`, without its name."""
+    """What the table `event` of `schema` is made of (`DESCRIBE`), without the name of the schema."""
     rows = connection.execute(DESCRIBE.encode(), {"t": f"{schema}.event", "capture": CAPTURE}).fetchall()
     return [str(row[0]) for row in rows]
+
+
+def _same(live: list[str], new: list[str]) -> None:
+    if live != new:
+        raise SwapError(f"the copy is not built like hub.event: {sorted(set(live) ^ set(new))}")
 
 
 def _columns(connection: Connection) -> list[str]:
@@ -211,7 +220,8 @@ def _prepare(run: Swap) -> None:
         " WHERE c.oid = 'hub.event'::regclass ORDER BY 1, 2"
     ).fetchall()
     like = sql.SQL(
-        "CREATE TABLE {} (LIKE hub.event INCLUDING DEFAULTS INCLUDING CONSTRAINTS INCLUDING STORAGE INCLUDING COMPRESSION)"
+        "CREATE TABLE {} (LIKE hub.event INCLUDING DEFAULTS INCLUDING CONSTRAINTS INCLUDING STORAGE"
+        " INCLUDING COMPRESSION)"
     ).format(_table(NEW))
     if options:
         pairs = [
@@ -237,7 +247,8 @@ def _prepare(run: Swap) -> None:
             ).format(schema=new),
             sql.SQL("REVOKE ALL ON FUNCTION {}.note() FROM PUBLIC").format(new),
             sql.SQL(
-                "CREATE TRIGGER {} AFTER INSERT OR UPDATE OR DELETE ON hub.event FOR EACH ROW EXECUTE FUNCTION {}.note()"
+                "CREATE TRIGGER {} AFTER INSERT OR UPDATE OR DELETE ON hub.event FOR EACH ROW"
+                " EXECUTE FUNCTION {}.note()"
             ).format(sql.Identifier(CAPTURE), new),
             sql.SQL("ALTER TABLE hub.event ENABLE ALWAYS TRIGGER {}").format(sql.Identifier(CAPTURE)),
         ],
@@ -315,7 +326,8 @@ def _apply(run: Swap, columns: list[str]) -> int:
     with connection.transaction():
         keys = connection.execute(
             sql.SQL(
-                "DELETE FROM {log} WHERE ctid = ANY (ARRAY(SELECT ctid FROM {log} LIMIT %s)) RETURNING scope_id, scope_seq"
+                "DELETE FROM {log} WHERE ctid = ANY (ARRAY(SELECT ctid FROM {log} LIMIT %s))"
+                " RETURNING scope_id, scope_seq"
             ).format(log=sql.Identifier(NEW, "log")),
             (run.settings.keys,),
         ).fetchall()
@@ -353,9 +365,9 @@ def _catch_up(run: Swap, columns: list[str]) -> int:
 
 def _check(run: Swap, columns: list[str]) -> int:
     """Compare the two tables row by row (module docstring, step 6); the number of rows compared."""
-    logged = sql.SQL("NOT EXISTS (SELECT 1 FROM {} l WHERE l.scope_id = a.scope_id AND l.scope_seq = a.scope_seq)").format(
-        sql.Identifier(NEW, "log")
-    )
+    logged = sql.SQL(
+        "NOT EXISTS (SELECT 1 FROM {} l WHERE l.scope_id = a.scope_id AND l.scope_seq = a.scope_seq)"
+    ).format(sql.Identifier(NEW, "log"))
     query = sql.SQL(
         "SELECT count(*), count(*) FILTER (WHERE (b.scope_id IS NULL OR {differs}) AND {logged}) FROM {one} a"
         " LEFT JOIN {two} b ON b.scope_id = a.scope_id AND b.scope_seq = a.scope_seq"
@@ -385,7 +397,8 @@ def copy(run: Swap, free_bytes: int | None) -> list[str]:
             raise SwapError(f"an earlier run left the schema {schema}: run storage-swap {way} first")
     found = run.worker.execute(UNSUPPORTED.encode(), {"t": "hub.event"}).fetchall()
     if found:
-        raise SwapError(f"hub.event has what this command does not carry over: {', '.join(sorted(r[0] for r in found))}")
+        names = ", ".join(sorted(row[0] for row in found))
+        raise SwapError(f"hub.event has what this command does not carry over: {names}")
     size = int(_one(run.worker, "SELECT pg_total_relation_size('hub.event')"))
     run.emit("start", bytes=size, free=free_bytes)
     if free_bytes is not None and free_bytes < size + RESERVE_BYTES:
@@ -438,9 +451,7 @@ def _exchange(run: Swap, columns: list[str]) -> tuple[float, float]:
             pass
         _await_snapshots(run)
         _triggers(holder)
-        live, new = describe(holder, LIVE), describe(holder, NEW)
-        if live != new:
-            raise SwapError(f"the copy is not built like hub.event: {sorted(set(live) ^ set(new))}")
+        _same(describe(holder, LIVE), describe(holder, NEW))
         holder.execute("LOCK TABLE hub.event IN ACCESS EXCLUSIVE MODE")
         reads = time.monotonic()
         for statement in (

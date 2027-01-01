@@ -9,9 +9,10 @@
 - `agent-hub storage-swap [--abort | --drop-old] [--pause-ms N] [--lock-timeout-ms N] [--attempts N]`: rewrite
   `hub.event` beside the running hub and exchange the two with a short lock (`agent_hub.storage.swap`), as the owner.
 
-Exit codes: 0 done, 1 `storage-swap` changed nothing (the line on stderr says why), `storage-reclaim` skipped a table or `storage-cleanup --apply` a class (its lock timed out; run
-it again), 2 configuration error (the message names the variable, never its value; also `--apply` without `--class`),
-3 the database cannot be reached within `CONNECT_TIMEOUT_SECONDS`.
+Exit codes: 0 done, 1 `storage-swap` changed nothing (the line on stderr says why), `storage-reclaim` skipped a table or
+`storage-cleanup --apply` a class (its lock timed out; run it again), 2 configuration error (the message names the
+variable, never its value; also `--apply` without `--class`), 3 the database cannot be reached within
+`CONNECT_TIMEOUT_SECONDS`.
 """
 
 from __future__ import annotations

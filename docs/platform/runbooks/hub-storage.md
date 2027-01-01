@@ -321,6 +321,28 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
   code - nothing to do, the next `VACUUM` of the database makes up for it.
 - Why not `pg_repack`: ADR-111 §1.
 
+### The event table without the long lock
+
+```sh
+AGENT_HUB_OWNER_DATABASE=… agent-hub storage-swap              # copy, check and exchange hub.event beside the running hub
+AGENT_HUB_OWNER_DATABASE=… agent-hub storage-swap --drop-old   # remove the exchanged table: only now the space is free
+AGENT_HUB_OWNER_DATABASE=… agent-hub storage-swap --abort      # remove what an interrupted run left
+```
+
+- It writes the same fresh copy as `VACUUM FULL`, but the hub reads and appends meanwhile (`agent_hub.storage.swap`).
+  No event is left out: the copy holds every row of `hub.event`.
+- The table is locked twice for a moment: when the run begins, to note every later change, and for the exchange.
+  A lock that is not granted within `--lock-timeout-ms` (default 200) is given up and asked for again a second later, up to `--attempts` times (default 60).
+- Before the exchange every row of the copy is compared with its row in `hub.event`; a difference ends the run and leaves `hub.event` as it was.
+- **Room:** up to the size of `hub.event` with its indexes, until `--drop-old`.
+  With `AGENT_HUB_DATA_VOLUME_DIR` set the command refuses to start unless that and 10 GiB are free.
+- **Start it after the nightly backup and run `--drop-old` before the next one**: a dump of the whole database holds the second copy too.
+  A backup that runs during the exchange holds a lock on `hub.event`, so the command gives up after its attempts.
+- Exit 1 names the reason on stderr and has changed nothing; the copy is removed again.
+  After a lost connection or a killed process the copy and its trigger stay, and every event is noted in the log until `--abort`.
+- The output is one JSON line per step; `swapped` names how long the appends and the reads waited, in seconds.
+- After `swapped` the old table is only a second copy: new events are in `hub.event` alone, so never move it back.
+
 ## 5. The growth alert
 
 - `AGENT_HUB_TEXTFILE_DIR=<the node_exporter textfile directory>`: the job `storage.textfile` writes `agent_hub.prom`

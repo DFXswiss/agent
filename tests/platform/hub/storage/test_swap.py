@@ -1,5 +1,6 @@
-"""U-HUB-storage (swap): `hub.event` is rewritten beside the running hub and exchanged with a short lock, no event is lost
-or changed, and a run that cannot finish leaves the table as it was (`agent_hub.storage.swap`, ADR-111 section 1)."""
+"""U-HUB-storage (swap): `hub.event` is rewritten beside the running hub and exchanged with a short lock. No event is
+lost or changed, and a run that cannot finish leaves the table as it was (`agent_hub.storage.swap`, ADR-111 section 1).
+"""
 
 from __future__ import annotations
 
@@ -170,7 +171,12 @@ def test_a_busy_table_is_left_alone(
         with run_of(migrated_db, sleep, pages=1, lock_timeout_ms=50, attempts=2) as run:
             # the reader goes before the cleanup, which needs the lock as well
             clean = swap.abort
-            monkeypatch.setattr(swap, "abort", lambda run: (reader.rollback(), clean(run)))
+
+            def abort(run: swap.Swap) -> None:
+                reader.rollback()
+                clean(run)
+
+            monkeypatch.setattr(swap, "abort", abort)
             with pytest.raises(swap.Busy):
                 swap.swap(run)
     assert [line["attempt"] for line in lines(run) if line["step"] == "busy"] == [1, 2]
@@ -179,7 +185,10 @@ def test_a_busy_table_is_left_alone(
 
 @pytest.mark.parametrize(
     "damage",
-    ["DELETE FROM event_swap_new.event WHERE scope_seq = 2", "UPDATE event_swap_new.event SET ct = 'x' WHERE scope_seq = 2"],
+    [
+        "DELETE FROM event_swap_new.event WHERE scope_seq = 2",
+        "UPDATE event_swap_new.event SET ct = 'x' WHERE scope_seq = 2",
+    ],
 )
 def test_a_copy_that_differs_is_never_exchanged(store: Store, migrated_db: HubDatabase, damage: str) -> None:
     filled(store, 5)
@@ -196,7 +205,9 @@ def test_a_copy_that_is_built_otherwise_is_never_exchanged(store: Store, migrate
     before = rows(store)
     with run_of(migrated_db) as run:
         # the last pause is the one of the check, when the indexes are there
-        run.sleep = lambda _seconds: None if run.worker.execute("DROP INDEX IF EXISTS event_swap_new.event_task") else None
+        run.sleep = lambda _seconds: (
+            None if run.worker.execute("DROP INDEX IF EXISTS event_swap_new.event_task") else None
+        )
         with pytest.raises(swap.SwapError, match="event_task"):
             swap.swap(run)
     untouched(store, migrated_db, before)
