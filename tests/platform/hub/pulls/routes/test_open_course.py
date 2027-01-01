@@ -1,20 +1,20 @@
 """U-HUB-open-course (ADR-1516 section 17, contracts/changes/PULLS-COURSE.md): the course of the open pull requests over
 time, `GET /v1/orgs/{org}/pulls/open-history` with `form=3`.
 
-Checked here against a count over the invented pull requests (`Story.expected`), which knows neither the stored times
-nor the stored lines: every point of every combination of person (the caller, everyone, another one, `none` and
-`hidden`), age and period, for two callers who read different workgroups; the last point is the total of `open-counts`
-for the same filter. A repository that begins to count, or stops, changes the whole past and leaves no step, and until
-its past is known the answer is `building` without a point."""
+Checked here against two other counts, one over the invented pull requests (`Story.expected`), which knows neither the
+stored times nor the stored lines, and one over the stored times, tasks and repositories (`Stored`): every point of
+every combination of person (the caller, everyone, another one, `none` and `hidden`), age and period, for two callers
+who read different workgroups; the last point is the total of `open-counts` for the same filter. A repository that
+begins to count, or stops, changes the whole past and leaves no step, and until its past is known the answer is
+`building` without a point."""
 
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timedelta
-from functools import partial
 from itertools import pairwise
 from typing import Any
 from uuid import UUID
@@ -23,7 +23,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub.coordinator import nextstore
-from agent_hub.http import limits
+from agent_hub.http import limits, timing
 from agent_hub.pulls import course, frames, history, lives, persons, shown, signals
 from agent_hub.pulls.covered import store as covered_store
 from agent_hub.pulls.covered.reader import Budget
@@ -32,7 +32,17 @@ from agent_hub.sessions.taskstate import LINKS_SIGNAL
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.github_double import FakeRepo
 from tests.platform.hub.pulls.routes.bars_support import bar as ask
-from tests.platform.hub.pulls.routes.course_support import CORE, COVERED, FREE, HOURS, LATER, Past, Story, tell
+from tests.platform.hub.pulls.routes.course_support import (
+    CORE,
+    COVERED,
+    FREE,
+    HOURS,
+    LATER,
+    Past,
+    Stored,
+    Story,
+    tell,
+)
 from tests.platform.hub.pulls.routes.covered_support import CoveredSeed
 from tests.platform.hub.pulls.routes.test_pull_overview import count, put
 
@@ -67,7 +77,9 @@ def points(answer: Json) -> list[tuple[datetime, int]]:
     return [(datetime.fromisoformat(point["at"]), point["open"]) for point in answer["points"]]
 
 
-def check(story: Story, actor: Any, who: str | None, days: int, *, age: str | None, wgs: list[str]) -> None:
+def check(
+    story: Story, actor: Any, who: str | None, days: int, *, age: str | None, wgs: list[str], stored: Stored
+) -> None:
     """The answer, point for point."""
     said = (who, days, age)
     answer = read(story, actor, who, days, age)
@@ -80,21 +92,22 @@ def check(story: Story, actor: Any, who: str | None, days: int, *, age: str | No
     assert all(later - at == SLOT for (at, _), (later, _) in pairwise(before)), said
     assert timedelta() < last[0] - before[-1][0] <= SLOT, said
     assert [(at, value) for at, value in before if value != story.expected(at, person, age, wgs)] == [], said
+    assert [(at, value) for at, value in before if value != stored.count(at, person, age, wgs)] == [], said
     total = ask(story.desk, "open-counts", actor, person=person, age=age)["total"]
     assert last == (datetime.fromisoformat(answer["counted_at"]), total), said
-    assert total == story.expected(last[0], person, age, wgs), said
+    assert total == story.expected(last[0], person, age, wgs) == stored.count(last[0], person, age, wgs), said
 
 
 def check_all(story: Story, *actors: Any) -> None:
     """Every combination of person, age and period for each of these callers."""
-    scene = story.desk.scene
+    scene, stored = story.desk.scene, Stored(story)
     for actor in actors:
         wgs = reads(story, actor)
         [other] = {str(scene.writer.id), str(scene.admin.id)} - {str(actor.id)}
         for who in (None, history.MINE, other, persons.NOBODY, persons.HIDDEN):
             for age in HOURS:
                 for days in history.DAYS:
-                    check(story, actor, who, days, age=age, wgs=wgs)
+                    check(story, actor, who, days, age=age, wgs=wgs, stored=stored)
 
 
 def test_every_point_of_every_filter_is_the_count_of_the_pull_requests_open_then(story: Story) -> None:
@@ -176,7 +189,7 @@ def test_a_finished_read_counts_at_once_also_after_a_count_while_github_was_aske
 
 
 def test_another_person_of_a_task_whose_pull_requests_all_ended_counts_with_the_event(
-    story: Story, caplog: pytest.LogCaptureFixture
+    story: Story, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """No figure of the page names these pull requests, so the signal of the task begins the count."""
     scene = story.desk.scene
@@ -196,29 +209,254 @@ def test_another_person_of_a_task_whose_pull_requests_all_ended_counts_with_the_
     assert course.run_job(story.context) == 0
     story.later(course.COUNT_SECONDS)
     assert course.run_job(story.context) == 1
+    assert "event lost" not in caplog.text  # the event may still be on its way
+    monkeypatch.setattr(course, "TELL_SECONDS", 0.0)
+    course.run_job(story.context)
     assert "event lost: the course of organization" in caplog.text
 
 
-@pytest.mark.parametrize("job", ["course", "reader"])
-def test_the_course_and_the_reader_take_the_rows_in_one_order(
-    story: Story, caplog: pytest.LogCaptureFixture, job: str
+def lost(caplog: pytest.LogCaptureFixture) -> set[str]:
+    """The sources of which the log names a lost event."""
+    return {source for source in course.SOURCES if f"changed without an event of {source}" in caplog.text}
+
+
+@pytest.mark.parametrize(
+    "told",
+    [(), (frames.PAGE,), (course.TASK,), (frames.READ,), (frames.PAGE, course.TASK)],
+    ids=["none", "page", "task", "read", "both"],
+)
+def test_a_change_a_pass_finds_by_itself_is_a_lost_event_unless_one_of_its_source_still_comes(
+    story: Story, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, told: tuple[str, ...]
 ) -> None:
-    """Whoever holds the row of a repository may write its pull requests: the other job waits before it holds one."""
+    """The bars and the ended pull requests name another person, and the wakes for both are missing: the pass counts it
+    all the same, and says which one is missing, whatever another source told meanwhile."""
+    scene, tell_it = story.desk.scene, frames.tell
+    wg, writer, admin = str(scene.wg), str(scene.writer.id), str(scene.admin.id)
+    story.complete()
+    monkeypatch.setattr(frames, "tell", lambda *_asked: None)
+    task = story.tasks[wg, writer]
+    story.assign(task, admin)
+    count(story.desk)
+    assert course.run_job(story.context) == 1
+    assert "event lost" not in caplog.text
+    for source in told:
+        if source == course.TASK:
+            course.ask(UUID(task))
+        else:
+            tell_it([UUID(str(story.seed.org))], source)
+    course.run_job(story.context)
+    monkeypatch.setattr(course, "TELL_SECONDS", 0.0)
+    course.run_job(story.context)
+    assert lost(caplog) == {frames.PAGE, course.TASK} - set(told)
+
+
+def test_a_lost_event_is_named_also_where_a_new_slot_begins_with_its_change(
+    story: Story, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The time alone changes every line then, and the pass still sees that an ended pull request is another one's."""
+    scene = story.desk.scene
+    wg, reader, admin = str(scene.wg), str(scene.reader.id), str(scene.admin.id)
+    story.add(CORE, (200,), (100,), whose=(wg, reader))
+    story.add(COVERED, (150,), (50,), whose=(wg, reader), kept=False)
+    story.complete()
+    monkeypatch.setattr(course, "TELL_SECONDS", 0.0)
+    story.later(history.SLOT_SECONDS)
+    assert story.count() == 1
+    course.run_job(story.context)
+    assert "event lost" not in caplog.text  # a new slot alone is nobody's event
+    story.later(history.SLOT_SECONDS)
+    story.assign(story.tasks[wg, reader], admin)
+    assert story.count() == 1
+    course.run_job(story.context)
+    assert lost(caplog) == {course.TASK}
+
+
+@pytest.mark.parametrize("access", ["the same", "another one"])
+def test_a_workgroup_that_leaves_the_window_hides_no_changed_access(
+    story: Story, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, access: str
+) -> None:
+    """Its last pull request ended as long ago as the window is, which is the time's doing and nobody's event. An access
+    to another workgroup that changed with it and was not told is one."""
+    scene = story.desk.scene
+    leaving, reader = story.seed.id(), str(scene.reader.id)
+    add = "INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%(id)s, %(org)s, false, 0)"
+    story.seed.run(add, {"id": leaving, "org": story.seed.org})
+    grant = (
+        "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq, inherited)"
+        " VALUES (%(wg)s, %(user)s, 'read', 0, true)"
+    )
+    story.seed.run(grant, {"wg": leaving, "user": str(scene.admin.id)})
+    window = max(history.DAYS) * 24
+    story.add(CORE, (window + 10,), (window - 1,), whose=(leaving, str(scene.writer.id)), kept=False)
+    story.complete()
+    wgs = "SELECT wgs::text[] FROM hub.pull_course"
+    assert leaving in story.desk.fleet.rows(wgs)[0][0]
+    monkeypatch.setattr(course, "TELL_SECONDS", 0.0)
+    monkeypatch.setattr(frames, "tell", lambda *_asked: None)
+    if access == "another one":
+        revoke = "UPDATE hub.wg_access SET revoked_seq = granted_seq + 1 WHERE wg_id = %(wg)s AND user_id = %(user)s"
+        story.seed.run(revoke, {"wg": str(scene.wg), "user": reader})
+    story.later(2 * 3600)
+    assert story.count() == 1
+    assert leaving not in story.desk.fleet.rows(wgs)[0][0]
+    course.run_job(story.context)
+    assert lost(caplog) == ({frames.PAGE} if access == "another one" else set())
+
+
+@pytest.mark.parametrize("held", ["the organization", "a row, by a hub of the release before"])
+@pytest.mark.parametrize("job", ["course", "reader"])
+def test_the_course_and_the_reader_wait_for_each_other_in_no_statement(
+    story: Story, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, job: str, held: str
+) -> None:
+    """A count holds its rows for seconds: whoever meets it gives its transaction back and tries again."""
     story.complete()
     story.later(60)
     story.change(ended_of(story, CORE), opened=True)
+    story.later(history.SLOT_SECONDS)  # a slot holds the reopened one
     count(story.desk)
     story.due(CORE)
-    repo = story.repos[CORE]
-    blocked = "SELECT count(*) FROM pg_locks l WHERE NOT l.granted AND pg_backend_pid() = ANY(pg_blocking_pids(l.pid))"
+    org, tried, take = UUID(str(story.seed.org)), list[int](), lives.lock
+
+    def lock(connection: Any, org_id: UUID) -> None:
+        tried.append(1)
+        take(connection, org_id)
+
+    figures = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", figures)
+    monkeypatch.setattr(lives, "WAIT_SECONDS", 0.01)
     with story.desk.hub.pool.connection() as other, ThreadPoolExecutor(1) as threads:
         with other.transaction():
-            other.execute(lives.HOLD, (repo,))
-            running = threads.submit(story.read if job == "reader" else partial(course.run_job, story.context))
-            wait_until(lambda: other.execute(blocked).fetchone() != (0,))
-            other.execute("UPDATE hub.pull_life SET stored_at = stored_at WHERE repo_id = %s", (repo,))
-        running.result(30)
+            if held == "the organization":
+                take(other, org)
+            else:
+                other.execute(lives.HOLD, (story.repos[CORE],))
+            monkeypatch.setattr(lives, "lock", lock)
+            if job == "course":
+                assert course.run_job(story.context) == 0
+                running = None
+            else:
+                running = threads.submit(timing.owned("job", lives.JOB, story.read))
+                wait_until(lambda: len(tried) >= 3)
+        assert running is None or running.result(30) == 1
+    assert course.run_job(story.context) == 1
     assert "failed" not in caplog.text
+    kept = [one.largest for one in figures.snapshot().statements if one.owner == f"job {lives.JOB}"]
+    assert bool(kept) is (job == "reader")
+    assert all(largest < 0.5 for largest in kept)
+    check_all(story, story.desk.scene.writer)
+
+
+def test_a_read_whose_organization_is_held_all_the_time_stays_due(
+    story: Story, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    story.count()
+    monkeypatch.setattr(lives, "WAIT_SECONDS", 0.0)
+    monkeypatch.setattr(lives, "STORE_TRIES", 2)
+    with story.desk.hub.pool.connection() as other, other.transaction():
+        lives.lock(other, UUID(str(story.seed.org)))
+        assert story.read() == 0
+        monkeypatch.setattr(Budget, "admits", lambda *_asked: False)
+        assert story.read() == 0
+    assert "waits: its organization is being counted" in caplog.text
+    assert set(story.desk.fleet.rows("SELECT failure, read_at FROM hub.pull_life_repo")) == {(None, None)}
+    monkeypatch.undo()
+    assert story.read() == 2
+
+
+def test_an_end_the_hub_s_row_still_names_after_github_named_the_reopening_ends_nothing(story: Story) -> None:
+    """GitHub is read before the hub heard of the reopening: its row names the end before it."""
+    story.complete()
+    story.later(600)
+    ended = ended_of(story, CORE)
+    after = story.change(ended, opened=True)
+    row = {"repo": story.repos[CORE], "number": after.number, "at": ended.closed[-1], "now": after.updated}
+    where = " WHERE repo_id = %(repo)s AND number = %(number)s"
+    story.seed.run("UPDATE hub.core_pull SET state = 'closed', closed_at = %(at)s, updated_at = %(at)s" + where, row)
+    story.due(CORE)
+    assert story.read() == 1
+    course.run_job(story.context)
+    kept = "SELECT opened, closed FROM hub.pull_life WHERE repo_id = %s AND number = %s"
+    [(opened, closed)] = story.desk.fleet.rows(kept, row["repo"], after.number)
+    assert (tuple(opened), tuple(closed)) == (after.opened, after.closed)
+    story.seed.run("UPDATE hub.core_pull SET state = 'open', closed_at = NULL, updated_at = %(now)s" + where, row)
+    story.count()
+    check_all(story, story.desk.scene.writer)
+
+
+def test_the_course_ends_at_the_total_s_own_time_also_across_a_slot(story: Story) -> None:
+    """The total is counted before a slot begins and the course after it: no point is newer than the total."""
+    story.complete()
+    before = read(story)["counted_at"]
+    story.later(history.SLOT_SECONDS)
+    course.run_job(story.context)
+    assert read(story)["counted_at"] == before
+    check_all(story, story.desk.scene.writer)
+    story.count()
+    assert read(story)["counted_at"] != before
+    check_all(story, story.desk.scene.writer)
+    # a hub of the release before counted a newer slot than the total is of
+    story.seed.run("UPDATE hub.pull_course SET ends_at = ends_at + interval '30 minutes'", {})
+    assert (read(story)["state"], read(story)["points"]) == ("building", [])
+    story.count()
+    check_all(story, story.desk.scene.writer)
+
+
+def test_the_last_point_has_the_time_of_its_total_while_a_repository_is_behind(
+    story: Story, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The core repository keeps its count, and the total follows the other one: the last complete check stays named
+    beside the figures, and the line ends at the time the total is of."""
+    story.complete()
+    before = ask(story.desk, "open-counts")["counted_at"]
+    monkeypatch.setattr(shown, "_whole", lambda *_asked, **_more: False)
+    monkeypatch.setattr(shown, "STALE_SECONDS", 2 * history.SLOT_SECONDS)
+    story.later(history.SLOT_SECONDS)
+    story.add(COVERED, (-0.25,), whose=(str(story.desk.scene.wg), str(story.desk.scene.writer.id)))
+    story.count()
+    assert ask(story.desk, "open-counts")["counted_at"] == before
+    assert datetime.fromisoformat(read(story)["counted_at"]) - datetime.fromisoformat(before) == SLOT
+    check_all(story, story.desk.scene.writer)
+
+
+def test_the_pass_that_moves_the_total_into_another_slot_begins_its_count(
+    story: Story, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Until the slot of the total is counted there is no line, so none has a hole before its last point."""
+    story.complete()
+    woken: list[str] = []
+    monkeypatch.setattr(nextstore, "wake", woken.append)
+    count(story.desk)
+    assert woken == []
+    story.later(history.SLOT_SECONDS)
+    count(story.desk)
+    assert woken == [frames.COURSE]
+    assert (read(story)["state"], read(story)["points"]) == ("building", [])
+    course.run_job(story.context)
+    check_all(story, story.desk.scene.writer)
+
+
+def test_a_slot_that_begins_after_the_settlement_is_counted_with_the_next_pass(
+    story: Story, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The total is of the slot its settlement was in, not of the one the pass ended in: the pass that moves it begins
+    the count."""
+    story.complete()
+    woken: list[str] = []
+    monkeypatch.setattr(nextstore, "wake", woken.append)
+    settle = nextstore._settle
+
+    def late(*asked: Any) -> None:
+        settle(*asked)
+        story.later(history.SLOT_SECONDS)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(nextstore, "_settle", late)
+        count(story.desk)
+    assert (woken, read(story)["state"]) == ([], "ready")
+    count(story.desk)
+    assert (woken, read(story)["state"]) == ([frames.COURSE], "building")
+    course.run_job(story.context)
+    check_all(story, story.desk.scene.writer)
 
 
 def wait_until(reached: Callable[[], bool]) -> None:
@@ -266,6 +504,41 @@ def test_a_past_github_does_not_answer_for_is_said_with_its_time(story: Story, s
     assert story.read() == 1
     story.count()
     assert (read(story)["state"], read(story)["failed_since"]) == ("ready", None)
+
+
+@pytest.mark.parametrize("cause", ["failed", "held"])
+def test_what_keeps_a_refresh_away_is_said_beside_the_line_until_one_succeeds(
+    story: Story, sent: list[list[Any]], monkeypatch: pytest.MonkeyPatch, cause: str
+) -> None:
+    """KONZEPT E-101 point 3: the past is known and shown, and its newest read did not succeed."""
+    story.complete()
+    story.later(60)
+    story.count()
+    for name in (CORE, COVERED):
+        story.due(name)
+    other = {"failed": "held", "held": "failed"}[cause]
+    assert (read(story)["state"], read(story)[f"{cause}_since"]) == ("ready", None)
+    admits, first = Budget.admits, story.desk.hub.clock()
+    if cause == "failed":
+        story.github.errors |= {CORE: "FORBIDDEN", COVERED: "FORBIDDEN"}
+    else:
+        monkeypatch.setattr(Budget, "admits", lambda *_asked: False)
+    for _again in range(2):
+        sent.clear()
+        assert story.read() == 0
+        answer = read(story)
+        assert (answer["state"], answer[f"{other}_since"]) == ("ready", None)
+        assert len(answer["points"]) > 1
+        assert timedelta() <= first - datetime.fromisoformat(answer[f"{cause}_since"]) < timedelta(milliseconds=1)
+        assert bool(sent) is (cause == "failed" or _again == 0)
+        story.later(lives.RETRY.total_seconds())
+        story.count()
+    story.github.errors.clear()
+    monkeypatch.setattr(Budget, "admits", admits)
+    sent.clear()
+    assert story.read() == 2
+    assert sent == [[str(story.seed.org)]] * 2  # the pages are told, though their line is the same
+    assert (read(story)["state"], read(story)[f"{cause}_since"]) == ("ready", None)
 
 
 @pytest.mark.parametrize("within", [False, True])
@@ -408,7 +681,7 @@ def test_a_changed_access_shows_no_line_of_the_access_before(story: Story) -> No
     assert story.count() == 1
     wgs = reads(story, reader)
     for who in (writer, persons.HIDDEN):
-        check(story, reader, who, 30, age=None, wgs=wgs)
+        check(story, reader, who, 30, age=None, wgs=wgs, stored=Stored(story))
     # the lines of an access nobody has any more go with it
     assert len(story.desk.fleet.rows(kept)) == len(before) + 1
     grant = "UPDATE hub.wg_access SET revoked_seq = NULL WHERE wg_id = %(wg)s AND user_id = %(user)s"
@@ -421,7 +694,7 @@ def test_a_course_that_stands_still_or_was_never_counted_is_no_line(story: Story
     assert read(story)["state"] == "building"
     story.complete()
     assert read(story)["state"] == "ready"
-    story.later((course.LATE + 2 * SLOT).total_seconds())
+    story.later((3 * SLOT).total_seconds())
     count(desk)
     assert (read(story)["state"], read(story)["points"]) == ("building", [])
     story.count()
@@ -465,8 +738,29 @@ def test_a_page_without_a_repository_and_a_refused_query(desk: Desk) -> None:
 @pytest.fixture
 def sent(monkeypatch: pytest.MonkeyPatch) -> list[list[UUID]]:
     found: list[list[UUID]] = []
-    monkeypatch.setattr(frames, "send", lambda orgs: found.append(list(orgs)))
+
+    def send(orgs: Iterable[UUID]) -> None:
+        found.append(list(orgs))
+
+    monkeypatch.setattr(frames, "send", send)
     return found
+
+
+def test_a_changed_count_tells_the_course_whatever_the_frame_answers(
+    sent: list[list[UUID]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5221. Red before: the organizations told were those `send` answered, so a `send` without an answer
+    ended the writer's pass with a `TypeError`. Here they come from an iterator, as text and twice."""
+    woken: list[str] = []
+    monkeypatch.setattr(frames, "wake", woken.append)
+    frames.take()
+    org = UUID(int=5221)
+    named: list[UUID | str] = [org, str(org)]
+    frames.counted(iter(named))
+    assert sent == [named]
+    assert set(frames.take()) == {(org, frames.PAGE)}
+    frames.counted([])
+    assert (woken, frames.take()) == ([frames.COURSE], {})
 
 
 def test_a_pass_tells_the_pages_only_of_another_course(story: Story, sent: list[list[UUID]]) -> None:
@@ -478,14 +772,14 @@ def test_a_pass_tells_the_pages_only_of_another_course(story: Story, sent: list[
     assert course.run_job(story.context) == 0  # counted again, and nothing is another
     assert sent == [[], []]
     story.later(history.SLOT_SECONDS)
-    assert course.run_job(story.context) == 1  # the next slot
+    assert story.count() == 1  # the next slot
     assert sent[-1] == [org]
 
 
 def test_an_event_begins_each_pass_and_not_only_the_interval(story: Story, monkeypatch: pytest.MonkeyPatch) -> None:
     """KONZEPT E-105: what the page counts, the past the course lacks and the read of it each wake the next job."""
     woken: list[str] = []
-    for module in (course, frames, lives):
+    for module in (course, frames):
         monkeypatch.setattr(module, "wake", woken.append)
     story.add(CORE, (2,))
     count(story.desk)
@@ -520,8 +814,9 @@ def test_an_event_begins_each_pass_and_not_only_the_interval(story: Story, monke
 def test_a_pass_leaves_the_course_to_the_hub_that_counts_it(story: Story) -> None:
     story.complete()
     story.later(history.SLOT_SECONDS)
+    count(story.desk)
     with story.desk.hub.pool.connection() as other, other.transaction():
-        course.lock(other, UUID(str(story.seed.org)))
+        lives.lock(other, UUID(str(story.seed.org)))
         assert course.run_job(story.context) == 0
     assert course.run_job(story.context) == 1
 

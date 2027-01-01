@@ -375,7 +375,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - they have no defaults: an address that names no person and no age shows every entry, so a link of the one page names both choices
   - Right: wg:read
 - Route: `/o/:org/repos/:owner/:name/branches`
-  - Screen: every red check, row of the lists and pull request in question behind the red branches of one repository, with search, two orders and the filters branch, cause and kind (§5.5b, ADR-4679)
+  - Screen: every red check, row of the lists and pull request in question behind the red branches of one repository, with search, two orders and the filters branch, cause and kind, and above them the repair of each cause (§5.5b, ADR-4679, ADR-4983)
   - Right: org:member
 - Route: `/o/:org/repos`, `/o/:org/repos/all`, `/o/:org/repos/:owner/:name` and `/o/:org/repos/:owner/:name/pulls`
   - Screen: the central repository overview: the core repositories with the hub's figures, every one, one repository with its first five pull requests and the user's own ignore list, and every pull request of it (§5.5b, ADR-1035 section 7, ADR-1137 sections 7 and 9)
@@ -412,13 +412,15 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - the filter "Responsible person" also offers the pull requests without a responsible person (`?person=none`) and those of a workgroup the user does not read (`?person=hidden`), on this page and on the lists of the counted repositories
     - total: one figure of the set filter directly below the filters, whose label names the person and the age
     - main chart: one bar per responsible person with the number at the bar, the largest first (`people` of `open-counts`, `PersonBars.tsx`); the bars add up to the total, and a bar is the link to the list of exactly its pull requests, with the filter set to its person
-    - the course over time stands below the bars and lower than they are (ADR-1516 section 17, `OpenPullHistory.tsx`): every point counts what the total counts, for the set person and age, and the last point is the total; its period (24 hours, 7 or 30 days, `?history=`) is its own choice
+    - the course over time stands below the bars and lower than they are (ADR-1516 section 17, `OpenPullHistory.tsx`): every point counts what the total counts, for the set person and age, and the last point is the total; its period (24 hours, 7 or 30 days, `?history=`) is its own choice;
+      the total and the course are read together and change on the page at the same moment (`openView.ts`), and a check at GitHub that fails or is held is said beside the line with its time
     - with a person chosen one sentence beside it says that each pull request counts for the person responsible for it today, also in the past; while the hub counts the past anew the page says so and draws no line
     - workgroup: the tabs stand at the linked ones, which alone depend on a workgroup; a person counts over every workgroup the user reads
     - unknown workgroup: for a `wg` of the address that the organization's log does not show as one the user reads, also a malformed one, no request names it, and the page says that the workgroup was not found and falls back to no other
     - the counted repositories are those of the setting, the core repositories and every other repository of a GitHub owner with an active webhook into the hub (ADR-4518), and each further one with an open pull request the platform created, for those pull requests alone (ADR-4675)
     - figures of the counted repositories: one answer of `GET /v1/orgs/{org}/pulls/open-counts` (`limit=1`, with a chosen person also `form=3`, without one no form) for the set filter holds the total, the bars and the cards "What holds them" (each state), "Who acts next" (each actor) and "Kind and task" (feature, release, without a responsible task while no person is chosen)
-    - below the cards the link to `/o/:org/pulls/repos`, without the number of repositories, which follows neither filter; the repositories without a current read are named with their number, because their pull requests are in no figure; that number is no link, because the hub has no list of exactly these repositories
+    - below the cards the link to `/o/:org/pulls/repos`, without the number of repositories, which follows neither filter; the repositories without a current read are named with their number, because their pull requests are in no figure
+    - that sentence is the link to `/o/:org/pulls/repos?show=uncounted`, which shows exactly these repositories as the hub names them (`show=uncounted` of `open-counts`), as many as the number, with the way to all repositories; the page selects none itself
     - below it the sentence on the repositories the hub cannot read and the one on those it has not read completely yet, each with the link to the table that names them (`Unreadable`)
     - the link stands only for an admin of the organization, whom the hub names them (`unreadable`, `pending`); the table lists each after the counted ones with its reason: `archived`, `not_installed`, `forbidden`, and for one not read completely yet `not_read_yet`, `read_failing` or `budget_pause`
     - a setting without a repository shows its sentence in place of these figures, with the link to the list of the release pull requests
@@ -3351,6 +3353,7 @@ The task list links here
 - The card "Agent" holds the task's main agent with "Rename" (§4.0a, without its handle: the number is the head's), the hub's state line of §4.0 (`task.state`), where its main session runs and the agent combination (ADR-1027) with the card of a session that waits for or failed with `combination_unavailable`;
   below the state line, for an open task no agent works on, the record's `since` (`task.details.agent.since`: the beginning of the reason it names), since when nothing of it has run where that is earlier (`task.details.agent.stands`, the record's `stands_since`) and what the hub does next (`task.details.agent.next`, `hub_next`, ADR-4783);
   while `hub_next` is `unknown` (a silent device) that second line says since when no work is known and that it is unknown whether anything runs, never "Nothing has run" and never "Running for";
+  while it is `nothing`, the (i) beside the last line (`task.details.agent.next.info`) says when the hub closes the task;
   the model, the handling, the main session as a link with its short ID, its state and the subagents at work, the monitor, the GitHub account (ADR-078), the rights profile (ADR-094) and the working modes (ADR-098, quiet rows, no chips), each a part of the one card with its title and its own actions.
   What the GitHub account means (a company account, a private organization) stands behind the (i) of its title, never in a sentence below it; why an analysis task keeps its profile is a state and stands below it.
 - The card "Labels" shows the first ten of the task's labels with their count ("No labels yet." without one); with more, "Show all", without a number since the labels are sealed, leads to the list page `/o/:org/t/:task/labels` (`LabelsScreen.tsx`, the windowed list `task.labels`) with a search over the names;
@@ -4029,12 +4032,18 @@ where the hub names one) with the filters class, author and "without task", whic
 The filter `counted` (`counted_as`) lists exactly the pull requests a count of the overview page of the GitHub owner
 counts (§5.6c), the ones the user ignores included; the switches for release and ignored ones are not shown with it,
 nor is the number of open ones in the facts, which leaves the ignored ones out.
-A red branch names its causes in a word each below its ring in the table, and the page of the repository has the card "State of the branches" ([ADR-4679](../adr/4679-the-hub-names-a-red-branch-with-its-cause.md)).
+A red branch names its causes in a word each below its ring in the table, with since when it is red, and the page of the repository has the card "State of the branches" ([ADR-4679](../adr/4679-the-hub-names-a-red-branch-with-its-cause.md)).
 The card shows each branch the hub judged with its state and since when, and for a red one each cause with its reason, the first red commit, the last commit without it and the pull requests in question.
 Where the hub does not know a commit or the pull requests, or no commit brought the cause, the card says so.
+Each cause also says where its repair stands ([ADR-4983](../adr/4983-the-hub-orders-the-repair-of-a-red-branch.md)): its state with the reason, since when, the attempt, and the links to the task, the measuring runs and the pull request.
+An ordered repair whose session still waits for its start after ten minutes says so as its reason, and a measuring run whose new results wait in its open pull request says that it waits for the merge.
+The table names that state in a few words behind the cause, and the list page shows the same line per cause above its rows.
 Each branch shows one state everywhere, the hub's last verdict, so a red branch stays red while a new commit is still being checked; only a branch without a verdict shows the checks of its newest commit.
 The card names at most ten red checks, rows and pull requests of each cause.
 With more, "Show all {n}" with the hub's number leads to the list page `/o/:org/repos/:owner/:name/branches`, narrowed to that branch, cause and kind; it reads the summary of this one repository with `evidence=all`.
+Above its list that page names each red branch of the chosen filters with since when it is red and each of its causes with its reason and since when, whether or not a check, a row or a pull request stands behind it.
+A branch without a verdict whose newest commit failed stands there as well, with that state and without a time or a cause.
+Where a red branch of the chosen filters has none of the three, the list says that it is red without one; it never reads as if nothing were red, nor as if a green branch were.
 Where the hub counts more rows than it keeps by name, the list page says how many it names.
 When a filter changes, the rows of the filter before go at once: the list says that it reads until the hub answered.
 The author is typed by name, because the page reads only a part of the pull requests and so cannot offer every author to choose from.
@@ -4141,10 +4150,15 @@ A run of the hub between the nights says that it renews values soon too old, and
   Over a stored end only a merge does so, over "closed": a stored merge is final (contracts/changes/PULLS-LINK-STATES.md).
   It is a value the hub stored and sent, no derivation of the client: the frame carries no stored state, and only an end the row was loaded with is no newer than the stored state beside it.
   Every list and figure of a workgroup's links on the screen is read again at the live frame `pr_links` (contracts/changes/PULLS-LINKS-FRAME.md), which the hub sends once it stored what they answer now, and after every new connection of the live channel (`core/pulls/queries.ts` `watchQuery`).
-  The first read begins with the frame, one list after the other and as many pages as each holds; what arrives while it runs is one more read after it, and no timer has a part in it.
+  The first read begins with the frame, at most four lists at the same time in the order they came onto the screen (`READS_AT_ONCE`) and as many pages as each holds; what arrives while it runs is one more read after it, and no timer has a part in it.
+  So the last list of a view with one list per line follows after the longest reads, not after the sum of all: twelve lists whose reads take 100 ms each are all read after 300 ms instead of 1,200 ms (`web/tests/core/pulls/queries.test.ts`).
+  A list that left the screen while the ones before it were read is not read, and none is after a sign-out; both are looked at again right before each read begins.
   A row of a list always stands as the hub answered it, also over a frame `pr_watch` that arrived before or during its read: that frame leaves before the hub stored what it says and may arrive late, so it decides no order against a row.
+  Lists share their rows, and each list keeps only its own newest read: among the reads of different lists the one that began later decides a shared row, so a slow first read of one list never puts an older answer over the row a later read of another list brought (`core/pulls/state.ts` `listPage`).
   Among themselves the frames `pr_watch` of a link are ordered by the kept state they describe: one whose `checked_at` is before that of the kept state the link holds is dropped whole, so a late close never shows a pull request that was opened again as closed; a frame without a kept state names no time and is taken (`core/store/slices/pulls.ts` `applyWatch`).
   What the hub stores after that answer, another kept state or another reason of an untold conflict included, is followed by a frame `pr_links` after its commit, and the read it begins shows it.
+  The one exception is a newer time of the same facts, for which the hub sends no frame `pr_links` (contracts/changes/PULLS-LINKS-FRAME.md): `checked_at`, `told_at` and `text` of the watch, `since` of `untold`, and the times, the points left and GitHub's message of its `read`.
+  A row read before such a commit keeps its older time until the list is read again for another reason.
   A read of a pull request that says something else than the stored state of its link has the lists of the workgroup read again once, and the label stays the stored one until they answer (`core/pulls/status.ts`).
   A link of an unknown state offers no "Check again": the hub has no row to answer with, and its stored state stays.
   A link whose address does not open shows the stored state and its reason as well, without a link to GitHub.
@@ -4474,6 +4488,7 @@ A run of the hub between the nights says that it renews values soon too old, and
   The hub stores only the code, also when it could not read the fact at GitHub, so the words of `draft_hold`, `guard`, `checks`, `migrations`, `changes_requested`, `pr_text`, `protected_path` and `merge_method` name both cases.
   `waits_for` and `earlier_open` name what the pull request waits for (ADR-695, addendum of 2026-12-25), `no_change_yet` that its head changes no file (addendum of 2026-12-29).
   `rules_mixed` says that rules documents change together with other files or that the files are not known, `rules_release` that the release of an admin of the repository for exactly this head is missing (ADR-4767); the decision tree shows both facts, names a kept release also where it stands in for an admin's pull request (`rules_released` at `by_admin`), and no page gives the release yet.
+  Auto-merge itself names a head whose files the hub does not know `files_unread`.
   A pull request of no admin (`not_admin`) is no blocker of the stored decision, whose verdict is then `person`; the card of its link names the reason.
   A merge owner's pull request (ADR-695, addendum of 2026-12-28) has neither `not_admin` nor `protected_path`; the decision tree names the fact `from_owner` (`merge.tree.found.from_owner`) and a merge request the hub ordered for one without a link the origin `owner` (`merge.origin.owner`).
   The merge owners themselves have no web page yet: they are read and set with `GET`/`PUT /v1/orgs/{org}/merge-owners` and `agent-platform repo merge-owner`.
@@ -4723,6 +4738,7 @@ A run of the hub between the nights says that it renews values soon too old, and
   It is pushed to the installed app with the variant `no_access` ("No subscription of your organization is usable right now.", `sw.js`).
 - `workgroup.merge_constraints` (ADR-1316 D-7, to the admins of the organization, at most once per workgroup, settings event and cause): the hub cannot merge for workgroup X because the merge rules of its newest settings were not published (`stale`) or two publications differ (`disputed`), opening the settings of the workgroup, where the page offers the repair.
 - `measuring.standstill` (ADR-2852, to the assignee, else the owner, of the task the measuring runs belong to, once per standstill): "A measuring run of X makes no progress – its page says since when and why", opening the page of the measuring runs; not pushed.
+- `measuring.standstill_over` (ADR-2852, to whoever was told of that standstill, once): "The standstill of a measuring run of X is over – its page shows how it goes on", opening the same page; not pushed.
 - `branch.red` and `branch.green` (ADR-4979, to the admins of the organization and the people responsible for the pull requests in question, each once per red phase): "develop of o/r is red – cause: Code" and "develop of o/r is green again – cause was: Code", opening `/o/:org/repos/:owner/:name/branches`; not pushed.
   Without a readable detail they read "A branch of X is red" and "A branch of X is green again".
 
@@ -5362,7 +5378,8 @@ The hub sends no alert, and the page says so behind its "(i)".
 - The time of the evaluation stands once above the list: that of the oldest row, because one pass evaluates all rules and the rule about the connections is also judged between two of them.
 - From the `stale_at` of its row on a state is shown as not known, in the neutral tone, with the last one it had; the page needs no answer of the hub for that.
   The evaluation as a whole counts as out of date with the oldest row, so the fresh state of a device stays readable beside rules that were not evaluated yet.
-- The frame `platform_alerts` reports every evaluation: the page reads the list again when it names a change, and otherwise only moves the time of the evaluation.
+- The frame `platform_alerts` reports every evaluation of all rules, and one of the rule about the connections alone when it changed the list or renewed a row that had ended; one that did neither stores nothing, so the page shows each state as long as the hub does.
+  The page reads the list again when the frame names a change, and otherwise only moves the time of the evaluation.
   It asks for nothing by an interval ([E-105](../KONZEPT.md#e-105)).
 - When the list cannot be read, the page shows no row and says why.
 - Without the right the page is the neutral "not available" page, asks for nothing and has no entry in the navigation.
@@ -5390,7 +5407,7 @@ The page shows at a glance what works and what does not: one row per item the hu
   They show a dash while the hub holds no current count, and the page never counts itself.
 - **The ten worst items** follow, red first, and "Show all {n}" leads to the full list `/platform/operations/all` (`FullListPage`, list `platform-operations`).
   The full list stands by kind, or with the worst first (`?sort=`); both orders are the hub's.
-  It has a search, which the hub makes among all its items (`POST /v1/platform/operations/search`): by name, and by the kinds, states and alert rules whose words on the page hold the text.
+  It has a search, which the hub makes among all its items (`POST /v1/platform/operations/search`): by name, by the number the page shows beside equal names, and by the kinds, states and alert rules whose words on the page hold the text.
   An older hub does not know it; the page then shows the whole list and offers no search.
   The hub answers at most 500 items; beyond them the page says that it shows the first 500 of all items, with the hub's number of them while that is current.
 - **A row** names the item, its kind, its state in words, its colour as a badge with a word, and the age of the value.
@@ -8242,6 +8259,7 @@ A **list page** is a sub-page whose single purpose is one list.
     The rights profiles stand by name, which is how a person looks for one.
     The outdated VMs have one order because a VM can have several holds or none, so there is no one stored time to order it by.
     The work VMs of a session stand by ID, because the hub stores the time of their newest sample and none of their creation.
+    The checks of a task that wait for a device stand in the order of the queue, because a person asks there which of them comes next.
     A list without a search has no text to search: the security activity, the audit, the passkeys, the push devices and the access of a member show times, words of the client and IDs, and the audit has filters.
     Exception: the page a release is approved on (`release-sign`) and its steps have no search and no sort, because a person signs or confirms a list seen as a whole, in the order of the release text; a filtered list would hide what is signed.
 - #: C5
@@ -8353,7 +8371,15 @@ On a list page the window moves by itself while scrolling: near either end of th
 rows at the other end are dropped, so the number of rows in the document stays bounded.
 In a capped table the rows at the edges of its frame stand for the ends, also after the table was ordered anew or a row that was kept for its focus is gone.
 The heads of the task list order all loaded tasks, not only the rows of the window: the window moves in that order within its bound, every loaded task can be reached, and a new order is shown from its first row on.
-The tasks of a further page come in anywhere in that order: the last row shown stays where it is, and the focus that waits at the end goes to the first new task, also when that one stands above.
+The tasks of a further page come in anywhere in that order.
+In every list one rule holds the place when the rows change, by a page, a live row, a row that moves or goes, or a filter: the window is computed from the topmost row in view, by its key, and that row keeps its place on the screen.
+Only when that row is gone, or itself moved elsewhere among the others, the nearest one that stayed takes over: the next one below, else the one above.
+The topmost row is the one that begins highest on the screen in the box the rows scroll in, in whatever column it stands, and the window and the scroll offset go by the same one.
+A row that stands whatever page is loaded, such as the header of a session in the chat, is never that row: older lines come in below it, and while nothing else is in view nothing is held.
+A reader at the newest end stays at that end instead, and a new order, a jump to the newest rows and the first rows of an empty list start anew.
+The focus that waits at the end is a state of its own: it ends with the answer to the page it asked for, at the first row of that page, also when that one stands above, or with the failure of the read.
+The rows of a page are the ones behind the last known row in the order the hub sent them, whatever order or groups the list shows; a live row is no answer, and neither is a known task that comes into a further group.
+After a pause, another read or a page without a row to show it asks again, and while the reader is away from the end it moves nothing and goes on when they are back.
 In every list a page that brings no row behind the last loaded one is followed by the next one while the reader stays at the end: the first five at once, then one per second.
 When the window reaches the loaded end and the hub has more, the list reads the hub's next page by its cursor, one page
 at a time and only while the person scrolls on, never all pages in a loop.

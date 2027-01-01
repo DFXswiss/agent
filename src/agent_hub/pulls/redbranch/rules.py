@@ -651,6 +651,18 @@ def judge(facts: Facts, now: datetime) -> Verdict | None:
     return None if isinstance(found, Wait) else found
 
 
+def timeout(facts: Facts) -> datetime | None:
+    """When the open runs of the head have all been open too long, which ends the wait for them (`decide`); None without
+    an open run."""
+    head = _Judge(facts, facts.seen_at)
+    return max(head.starts) + head.rule.stuck if head.starts else None
+
+
+def waited(facts: Facts, at: datetime) -> bool:
+    """Whether the head waited for the time `at` alone (`Wait.until`)."""
+    return decide(facts, at - timedelta(microseconds=1)) == Wait(at)
+
+
 def has(facts: Facts, kind: str, names: frozenset[str], before_lists: bool) -> bool | None:
     """Whether an earlier head has a defect that a later one showed (`_Judge.has`)."""
     return _Judge(facts, facts.seen_at).has(kind, names, before_lists)

@@ -642,21 +642,59 @@ async def turn_end_of(conn: AsyncConnection[Any], child_id: str, instruction_id:
 
 
 _TURN_STORED = (
-    "SELECT 1 FROM runner.ping p JOIN runner.subagent_instruction i ON i.operation_id = %(instruction)s"
-    " AND i.child_session_id = %(child)s AND i.ended_at IS NOT NULL"
-    " WHERE p.id = %(ping)s AND p.session_id = %(parent)s"
+    "SELECT 1 FROM runner.subagent_instruction i JOIN runner.ping p ON p.session_id = %(parent)s AND (p.id = %(ping)s"
+    " OR (p.kind = %(kind)s AND p.ref = %(child)s AND p.hub_id = p.id AND p.created_at >= i.ended_at))"
+    " WHERE i.operation_id = %(instruction)s AND i.child_session_id = %(child)s AND i.ended_at IS NOT NULL LIMIT 1"
 )
-"""The ping of a turn this device closed is kept for the parent, both rows by their primary key."""
+"""A ping that tells a turn this device closed is kept for the parent: the turn's own one, by its ID, or the one the hub
+listed for that end before this device handled it, stored after the turn's end with the hub's ID as its own
+(`pings.same_end.told`)."""
 
 
 async def _turn_stored(conn: AsyncConnection[Any], child: RemoteChild, instruction_id: str, turn_ping: str) -> bool:
-    """Whether the ping of the child's turn `instruction_id` is stored for its parent (`runner.ping`, `pings.send`):
+    """Whether a ping of the child's turn `instruction_id` is stored for its parent (`runner.ping`, `pings.send`):
     the parent has it or gets it with the next flush, whatever became of the call that stored it - it may have failed
-    after the store, and a former daemon may have made it. Only a turn this device closed counts (`tick` closes a turn
-    and then pings it): the end of a child whose turn was still open carries that turn's ID itself, so its own stored
-    ping is no ping of the turn."""
-    given = {"instruction": instruction_id, "child": child.session_id, "ping": turn_ping, "parent": child.parent_id}
+    after the store, and a former daemon may have made it. The hub's listed ping of that end counts like the turn's
+    own: `notify` made no second one for it then (`pings.same_end.told`), so no row has the turn's ID, and it would
+    drop the end under that ID in the same way. Only a turn this device closed counts (`tick` closes a turn and then
+    pings it): the end of a child whose turn was still open carries that turn's ID itself, so its own stored ping is
+    no ping of the turn."""
+    given = {
+        "instruction": instruction_id,
+        "child": child.session_id,
+        "ping": turn_ping,
+        "parent": child.parent_id,
+        "kind": FinishedPing.kind,
+    }
     return await (await conn.execute(_TURN_STORED, given)).fetchone() is not None
+
+
+_KEEP_END = "UPDATE runner.remote_child SET end_ping = %s, end_release = %s WHERE session_id = %s AND end_ping IS NULL"
+"""The ID the end of a remote child is told with and whether it is told as a release, kept before the ping is sent
+(`Remote._ping`)."""
+_KEEP_STOP = "UPDATE runner.remote_child SET stop_asked = true WHERE session_id = %s"
+"""The parent's own `subagent.stop` of a remote child (`Remote.stop`)."""
+
+
+async def _end_told(conn: AsyncConnection[Any], child_id: str) -> tuple[str | None, bool | None, bool]:
+    """The ID the end of the remote child was told with before (None: not yet), whether it was told as a release
+    (None: not yet, or kept by a runner that did not keep it), and whether its parent asked for its stop. All are kept
+    in the child's row, since the choice of that ID must not change with a restart of the daemon: a repeated end is
+    dropped only under the same ID, and a stop the parent asked for is never told as a release."""
+    cursor = await conn.execute(
+        "SELECT end_ping::text, end_release, stop_asked FROM runner.remote_child WHERE session_id = %s", (child_id,)
+    )
+    row = await cursor.fetchone()
+    return (None, None, False) if row is None else (row[0], row[1], bool(row[2]))
+
+
+async def _instructions_of(conn: AsyncConnection[Any], child_id: str) -> list[str]:
+    """The IDs of every instruction this device recorded for the child, handed over or not: an end kept without its
+    release flag is a release when its ID is the release ID of one of them (`Remote._ping`)."""
+    cursor = await conn.execute(
+        "SELECT operation_id::text FROM runner.subagent_instruction WHERE child_session_id = %s", (child_id,)
+    )
+    return [str(row[0]) for row in await cursor.fetchall()]
 
 
 # -- the controller's part --------------------------------------------------------------------------------------------
@@ -701,7 +739,8 @@ class Remote:
         after a restart in between, the end of a child seen `suspended` before it is told by the stored ping of its
         last turn alone, and `view` answers `stopped` all the same."""
         self.asked: set[str] = set()
-        """The children a `subagent.stop` of their parent ends (`stop`)."""
+        """The children a `subagent.stop` of their parent ends (`stop`); kept in the child's row as well
+        (`remote_child.stop_asked`), for the daemon that tells the end after a restart."""
         self.restored = False
         """Whether `tick` took up the end pings of the children that ended before this daemon started (`_restore`)."""
         self.done: set[str] = set()
@@ -909,6 +948,8 @@ class Remote:
             raise OperationFailed("not_found", message=NOT_CHILD)
         await self._require_move()
         self.asked.add(child.session_id)
+        async with self.env.transaction() as conn:
+            await conn.execute(_KEEP_STOP, (child.session_id,))
         await self._route(ctx.operation.id, child.session_id, ROUTED)
         while (found := await self._current(child.session_id)).state not in ENDING:
             if await self._here(child.session_id) is not None:
@@ -1025,9 +1066,15 @@ class Remote:
         for child_id, (ended_child, instruction_id) in list(self.closing.items()):
             if not self._end_settled(ended_child):
                 continue
-            del self.closing[child_id]
             self.line(f"end_settled child_session_id={child_id} state={ended_child.state}")
-            await self._ping(ended_child, f"{child_id}:end", instruction_id)
+            try:
+                await self._ping(ended_child, f"{child_id}:end", instruction_id)
+            except Exception as exc:
+                # the store did not answer, so nothing was told and the end is not marked as pinged: it stays in
+                # `closing`, and the next tick tells it; the ends of the other children go on
+                self.line(f"end_ping_failed child_session_id={child_id} error={type(exc).__name__}")
+                continue
+            self.closing.pop(child_id, None)
 
     async def _restore(self, conn: AsyncConnection[Any]) -> list[tuple[RemoteChild, str]]:
         """The end pings that a former daemon may not have sent: `reconcile` recorded the end in the store, but
@@ -1107,35 +1154,55 @@ class Remote:
         """`subagent.finished` to a parent that has not ended, once per daemon and `key` (a turn, or the end), with the
         stable ping ID of `instruction_id` (`turns.ping_id`; None: the ID per child, `controller.ping_id`), as for a
         local child. The end of a child its device ended for a VM move has an ID of its own and never wakes the
-        suspended parent (`released`)."""
+        suspended parent (`released`). The ID an end is first told with is kept in the child's row before the ping goes
+        out, with whether it is a release (`remote_child.end_ping`, `end_release`), and every later ping of that end
+        sends both as kept, also by a later daemon (`_restore`): so a repeat is dropped as one, and an end told under
+        its last turn's ID is not told again as a release once that ping is stored. A store that fails before that ID
+        is kept raises, with the key not marked as pinged: `tick` leaves the end in `closing` and tries it again."""
         from agent_runner.subagents.controller import ping_id as child_ping_id  # noqa: PLC0415 - imports this module
         from agent_runner.subagents.turns import ping_id, released_ping_id  # noqa: PLC0415 - turns uses this module
 
         if self.c.notify is None or key in self.pinged:
             return
         found = child_ping_id(child.session_id) if instruction_id is None else ping_id(child.session_id, instruction_id)
-        told = False
+        own = released_ping_id(child.session_id, instruction_id or child.session_id)
+        end = key == f"{child.session_id}:end"
+        told, chosen, release, asked = False, None, None, child.session_id in self.asked
         async with store_session(self.env.db) as conn:
             parent = await records.get(conn, child.parent_id)
+            if end:
+                chosen, release, stopped = await _end_told(conn, child.session_id)
+                asked = asked or stopped
+                if chosen is not None and release is None:
+                    # kept by a runner that did not keep the release with it: the ID of a release is made of the child
+                    # or of one of its instructions, not only of the newest one handed over now
+                    made_of = [child.session_id, *await _instructions_of(conn, child.session_id)]
+                    release = chosen in {released_ping_id(child.session_id, one) for one in made_of}
             # the hub's list is read in snapshots: one may show the child `idle` and the next one `stopped`,
             # `suspended` never seen. Its last turn's ping was sent then (`told`), so the end with that turn's ID would
             # be dropped as a repeat and the parent would never learn of the end: it is a release as well. A turn's
             # ping that failed before it was stored told nothing: the end keeps that turn's ID then and wakes the
             # parent, as the first ping with it
-            if instruction_id is not None and key == f"{child.session_id}:end":
+            if end and chosen is None and instruction_id is not None:
                 turn = f"{child.session_id}:{instruction_id}"
                 told = turn in self.told or await _turn_stored(conn, child, instruction_id, found)
         if parent is None or parent.state in FINAL:
             return
+        if chosen is not None:
+            # the end was told before, by this daemon or a former one: the kept ID itself again, as a release or not
+            # as it was kept, whatever the memory, the stored pings and the instructions say now - the end's own ping
+            # may be the one stored under its last turn's ID, and an instruction marked as handed over since would
+            # give another ID. An end kept before the release was kept with it is one when it has the ID of a release
+            found, moved = chosen, bool(release)
+        else:
+            moved = end and child.state == "stopped" and not asked and (child.session_id in self.released or told)
+            if moved:
+                found = own
+        if end and chosen is None:
+            async with self.env.transaction() as conn:
+                await conn.execute(_KEEP_END, (found, moved, child.session_id))
+        # only now: a write above that failed leaves the key unpinged, and `tick` keeps the end pending for it
         self.pinged.add(key)
-        moved = (
-            key == f"{child.session_id}:end"
-            and child.state == "stopped"
-            and child.session_id not in self.asked
-            and (child.session_id in self.released or told)
-        )
-        if moved:
-            found = released_ping_id(child.session_id, instruction_id or child.session_id)
         try:
             ping = FinishedPing(child.parent_id, child.session_id, found, wake=not moved)
             await self.c.notify(self.env.context, ping)

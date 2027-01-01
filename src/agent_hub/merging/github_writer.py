@@ -470,15 +470,21 @@ class AppWriter:
             if errors:
                 return None  # the repository itself is not found
             raise WriterError("invalid_answer")
-        pull = repository.get("pullRequest")
+        if "pullRequest" not in repository:  # left out is no null: the answer tells nothing (Review 2 of #5251)
+            raise WriterError("invalid_answer")
+        pull = repository["pullRequest"]
         if pull is None:
             return None
         ident = pull.get("id") if isinstance(pull, dict) else None
-        if not isinstance(ident, str) or not ident:
+        if not isinstance(ident, str) or not ident or "mergeQueueEntry" not in pull:
             raise WriterError("invalid_answer")
-        entry = pull.get("mergeQueueEntry")
+        entry = pull["mergeQueueEntry"]
+        if entry is None:
+            return ident, None
         queued = entry.get("id") if isinstance(entry, dict) else None
-        return ident, queued if isinstance(queued, str) and queued else None
+        if not isinstance(queued, str) or not queued:  # an entry without its ID is no "not in the queue"
+            raise WriterError("invalid_answer")
+        return ident, queued
 
     def queued(self, request: Pinned) -> bool:
         """Whether the pull request waits in its base's merge queue; `WriterError` when GitHub does not tell."""
@@ -488,11 +494,11 @@ class AppWriter:
 
     def dequeue(self, request: Pinned) -> str | None:
         """Take the pull request out of its base's merge queue: `REMOVED` when this call took it out, `GONE` when it no
-        longer waits there without that (its queue may have merged it, or dropped it before; also when GitHub erred on
-        the removal or answered it without naming that entry, `_removed`, and it is out), None when it is not known to
-        be out (the executor then keeps the request alive) - also while the scope is not known. A request outside a
-        known scope raises `WriterError` `not_found`: the hub cannot take it out, and the executor settles it
-        (`executor._out_of_queue`)."""
+        longer waits there without that (its queue may have merged it, or dropped it before), None when it is not known
+        to be out - also when GitHub erred on the removal or answered it without naming that entry (`_removed`), and
+        while the scope is not known. The executor then keeps the request enqueued; nothing is read again for that
+        answer (KONZEPT E-93). A request outside a known scope raises `WriterError` `not_found`: the hub cannot take it
+        out, and the executor settles it (`executor._out_of_queue`)."""
         try:
             self._scoped(request)
         except WriterError as refused:
@@ -504,12 +510,9 @@ class AppWriter:
             if pull is None or pull[1] is None:
                 return GONE
             done = self._graphql(_DEQUEUE, {"id": pull[0]}, request, WRITE)  # it changes no file: no `workflows`
-            if _removed(done, pull[1]):
-                return REMOVED
-            again = self._pull(request)
         except WriterError:
             return None
-        return GONE if again is None or again[1] is None else None
+        return REMOVED if _removed(done, pull[1]) else None
 
     # --- the write -------------------------------------------------------------------------------------------------
 
@@ -773,7 +776,7 @@ def enqueue_class(done: Mapping[str, Any]) -> str:
 def _removed(done: Mapping[str, Any], entry: str | None) -> bool:
     """Whether GitHub's answer to the dequeue mutation says that it took out exactly `entry`, the queue entry read right
     before: no error (`errors` absent, null or an empty list) and `data.dequeuePullRequest.mergeQueueEntry.id` names it.
-    Any other answer, also one without errors, proves nothing: `AppWriter.dequeue` then reads the pull request again."""
+    Any other answer, also one without errors, proves nothing: the request stays enqueued (`AppWriter.dequeue`)."""
     if done.get("errors") not in (None, []):
         return False
     data = done.get("data")

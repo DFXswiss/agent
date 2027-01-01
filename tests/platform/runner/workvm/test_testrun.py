@@ -23,7 +23,6 @@ from agent_runner.crypto.encoding import format_time
 from agent_runner.github import snapshot
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.operations.extensions import OperationContext, OperationFailed
-from agent_runner.store.migrate import migrate
 from agent_runner.workvm import jobs, records, shell, test_rule, testrun
 from agent_runner.workvm import testrun as testrun_module
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
@@ -40,9 +39,8 @@ ACTOR = "0193000a-0000-7000-8000-0000000000f3"
 
 
 @pytest.fixture
-def world(runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
-    assert migrate(runner_dsn).status == "applied"
-    created = World(dsn=runner_dsn, tmp=tmp_path)
+def world(migrated_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
+    created = World(dsn=migrated_dsn, tmp=tmp_path)
     created.workspace = {"repos/o/r/test_calc.py": b"assert 1 + 1 == 2\n"}
 
     async def guest_for(env: Any, local: Any) -> Any:

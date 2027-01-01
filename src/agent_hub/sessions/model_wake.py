@@ -5,12 +5,13 @@ names the time (`session_wait`, `session.retry_wait_until`). A session it does n
 overload up after three tries, a runner lost its note of the turn, a login the provider refused - stood still until a
 person wrote. The hub continues such a session itself, by the same schedule.
 
-- **Which** (`_STOPS`): an open task that is `idle` for a reason of `REASONS`, whose newest main session rests and ended
-  its last turn that way, `GRACE` after the hub received the stop and after the runner's named time passed: until then
-  the continuation is the runner's. Never one that waits for an access or is held by the urgency rule (each continues by
-  itself), nor one a person stopped or interrupted (`failover.held`). A refused login goes on only once an access of the
-  session may work again (`agent_hub.models.refused_login.renewed`). A stop for want of credit waits for a person. A
-  task in the working mode `coordinator` is left to its mode.
+- **Which** (`_STOPS`): an open task that is `idle` for a reason of `REASONS` or waits for nothing but a continuation
+  (`derive.stands_still`), whose newest main session rests and ended its last turn that way, `GRACE` after the hub
+  received the stop and after the runner's named time passed: until then the continuation is the runner's. Never one
+  that waits for an access or is held by the urgency rule (each continues by itself), nor one a person stopped or
+  interrupted (`failover.held`). A refused login goes on only once an access of the session may work again
+  (`agent_hub.models.refused_login.renewed`). A stop for want of credit waits for a person. A task in the working mode
+  `coordinator` is left to its mode.
 - **When** (`plan`): the refusals since the last answered or person's turn are one chain (`chain`); its length is the
   attempt whose wait `refusals.wait` names, with the session's own part of the spread. The first continuation of the hub
   waits as the third of the runner, which had its tries before; a login that was renewed is tried at once, but
@@ -33,11 +34,17 @@ login was refused is continued by its runner alone; `on_refused` tells the perso
 never stood still for it. Each stop is decided in a transaction of its own under its task's lock.
 
 **The tasks that wait for a login** are looked at in one circle of the process (`_Look`), `LOGIN_PAGE_LIMIT` tasks per
-pass (`_look`). `on_access` is the event path of a renewed login: after the changes of the accesses were decided, the
-notification worker goes round once, however many events came (`signals.queue_last`), and page after page lets the
-decisions that came meanwhile go first. A change that falls into an open circle adds one further circle after it.
+pass (`_look`). `on_access` is the event path of a renewed login: after the decisions that waited at the change, the
+notification worker goes round once for all events until then (`signals.queue_last`), and page after page lets the
+decisions that came meanwhile go first. Later decisions never put the look off, however many keep coming: an event
+behind them gets a look of its own after them. A change that falls into an open circle adds one further circle after it.
 `logins` is the safety net, a job of its own every `LOGIN_JOB_SECONDS`: it goes on with an open circle or begins one,
 and is woken again until the circle is closed. A restart of the hub loses the position alone: the job begins anew.
+
+The worker and the job may look at the same time, and either may fail or stop in the middle. What is open changes only
+when a pass succeeded (`_passed`): a change stays noted (`_Look.again`) until the first page of a circle that began
+after it was looked at, and the position moves only for the pass that began at it. A pass that fails therefore leaves
+both as they were and wakes the job for them (`_failed`).
 
 No step waits long for a lock, neither in the jobs nor on the event path (`agent_hub.jobs.turns`, ADR-4716 section 7):
 one that finds a lock held longer is rolled back, and the job is woken after a second to do it first.
@@ -65,7 +72,15 @@ from agent_hub.models import limits, refusals, refused_login
 from agent_hub.notifications import signals as worker
 from agent_hub.notifications.rules import publish_rows
 from agent_hub.sessions import failover, prompts
-from agent_hub.sessions.derive import MODEL_STOP_REASONS, MODEL_STOPS, RETRY_STARTS_S
+from agent_hub.sessions.derive import (
+    ACTIVE_TASK_SQL,
+    CONTINUED_TASK_SQL,
+    MODEL_STOP_REASONS,
+    MODEL_STOPS,
+    RETRY_STARTS_S,
+    RETRYING_TASK_SQL,
+    stands_still,
+)
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, Actor, TaskRow, audit, lock_task, refresh_task
 
@@ -77,7 +92,7 @@ NOTICE_HINT = "notice_now"
 """The content-free hint to the device that is to hand a notice now (`agent_hub.notices.routes.NOTICE_HINT`)."""
 LOGIN = refused_login.REASON
 REASONS = tuple(sorted(MODEL_STOP_REASONS - {MODEL_STOPS["billing_error"]}))
-"""The reasons of an idle task the hub continues; every one but the want of credit."""
+"""The classes of a stop the hub continues after; every one but the want of credit."""
 TIMED = tuple(reason for reason in REASONS if reason != LOGIN)
 """The reasons time alone ends, which `run` decides; a refused login ends with an event (`on_access`, `logins`)."""
 BOUNDS = {MODEL_STOPS[error]: bound for error, bound in refusals.BOUNDS.items()}
@@ -110,13 +125,16 @@ LOGIN_PAGE_LIMIT = 25
 """The tasks that wait for a login one pass looks at: each may take two transactions of its own."""
 HISTORY_PAGE_LIMIT = 500
 """The transitions of a session one statement reads of its chain (`_history`), which ends at `refusals.LONGEST`."""
-_REASON_LIST = ", ".join(f"'{reason}'" for reason in REASONS)
 _STOP_LIST = ", ".join(f"'{reason}'" for reason in sorted(MODEL_STOP_REASONS))
 STOPPED_SQL = (
-    f"SELECT t.id, t.state_reason FROM hub.task t WHERE t.state = 'idle' AND t.state_reason IN ({_REASON_LIST})"
-    " AND t.state_reason = ANY(%s) AND t.id > %s ORDER BY t.id LIMIT %s"
+    f"SELECT x.id FROM ((SELECT id FROM hub.task WHERE {CONTINUED_TASK_SQL} AND state_reason = ANY(%(reasons)s)"
+    " AND id > %(after)s ORDER BY id LIMIT %(page)s)"
+    f" UNION ALL (SELECT id FROM hub.task WHERE state IN {ACTIVE_TASK_SQL} AND {RETRYING_TASK_SQL}"
+    " AND id > %(after)s ORDER BY id LIMIT %(page)s)) x ORDER BY x.id LIMIT %(page)s"
 )
-"""One page of the tasks that stand still, from the partial index `task_model_stopped`, whose predicate it names."""
+"""One page of the tasks that stand still: those that rest with the reason of their stop, from the partial index
+`task_model_stopped`, and those that wait for nothing but a continuation, from `task_active`; each arm names the
+predicate of its index. A task of the second arm does not name the class of its stop, `_STOPS` reads it."""
 _STOPS = (
     "SELECT m.task_id, m.id, x.seq, x.reason, x.received_at FROM unnest(%(tasks)s::uuid[]) k(id)"
     " CROSS JOIN LATERAL (SELECT s.* FROM hub.session s WHERE s.task_id = k.id AND s.depth = 0"
@@ -369,7 +387,8 @@ def plan(connection: Connection, task_id: UUID, now: datetime, effects: Effects)
     """Decide the stop of one task in the caller's transaction, read again under the task's lock; the step written, None
     when the hub has nothing to continue."""
     task = lock_task(connection, task_id)
-    found = [] if task is None or task.state != "idle" else stops(connection, [task_id], REASONS, now)
+    standing = task is not None and stands_still(task.state, task.state_reason)
+    found = [] if not standing else stops(connection, [task_id], REASONS, now)
     if task is None or not found or not ready(connection, found[0], now):
         return None
     stop = found[0]
@@ -465,8 +484,9 @@ def _page(
 ) -> tuple[UUID, list[UUID], dict[UUID, Stop]]:
     """One page of at most `limit` tasks that stand still for one of `reasons` after the task `after`: the last task
     read (`_FIRST` after the last page), the tasks and, by task, their stops of the reasons `decided`. It only reads."""
+    values = {"reasons": list(reasons), "after": after, "page": limit}
     with transaction(context.pool) as connection:
-        tasks = connection.execute(STOPPED_SQL, (list(reasons), after, limit)).fetchall()
+        tasks = connection.execute(STOPPED_SQL, values).fetchall()
         found = stops(connection, [row[0] for row in tasks], decided, now) if tasks else []
     last = tasks[-1][0] if len(tasks) == limit else _FIRST
     return last, [row[0] for row in tasks], {stop.task: stop for stop in found}
@@ -531,10 +551,27 @@ class _Look:
     after: UUID = _FIRST
     """The last task an open circle looked at; `_FIRST` while none is open."""
     again: bool = False
-    """An access changed after the open circle began: another one follows it."""
+    """An access changed, and no circle that began after it has its first page behind it: another one follows."""
+    changes: int = 0
+    """How many changes were noted: a pass that began before the newest one does not settle it."""
+    moves: int = 0
+    """How often the position moved: of two passes from one page the first one moves it, also when a later circle came
+    back to that page meanwhile."""
+    pause: float = turns.AGAIN_S
+    """The pause before the job repeats a failed pass: it doubles with each failure in a row up to the job's interval,
+    so a lasting failure is no load."""
 
 
 _LOOK_LOCK = threading.Lock()
+
+
+@dataclass(frozen=True)
+class _Begun:
+    """What a pass found when it began (`_Look`)."""
+
+    after: UUID
+    changes: int
+    moves: int
 
 
 def run(context: Any) -> dict[str, int]:
@@ -580,15 +617,48 @@ def _close(context: Any, wait_ms: int) -> None:
 
 
 def _look(context: Any) -> tuple[dict[str, int], bool]:
-    """One pass of the circle: at its beginning the notices of the logins that work again end (the step `_FIRST`), then
-    `LOGIN_PAGE_LIMIT` tasks that wait for a login, and the notices of refused subagents a lock left over. The number of
-    steps written by step, and whether the caller has to go on. A pass that a lock cut short stays at its page, and
-    the job goes on with it: it is woken for what was left over (`LOGINS`)."""
-    now = context.clock()
+    """One pass of the circle (`_look_at`). The number of steps written by step, and whether the caller has to go on.
+    Nothing of the circle changes before the pass succeeded, so one that fails or is stopped loses neither a change nor
+    the page (module docstring)."""
     with _LOOK_LOCK:
-        start = _Look.after
-        if start == _FIRST:
-            _Look.again = False  # the circle that begins now sees every change until here
+        begun = _Begun(_Look.after, _Look.changes, _Look.moves)
+    try:
+        steps, after = _look_at(context, begun.after)
+    except BaseException:
+        _failed()
+        raise
+    return _counted(steps), _passed(begun, after)
+
+
+def _passed(begun: _Begun, after: UUID | None) -> bool:
+    """A pass succeeded up to the task `after`, None when a lock cut it short: whether its caller has to go on. The
+    position moves unless another pass from the same page moved it first. The first page of a circle settles the changes
+    noted before the pass began: every later page of that circle is read after them as well."""
+    with _LOOK_LOCK:
+        _Look.pause = turns.AGAIN_S
+        if after is not None and _Look.moves == begun.moves:
+            _Look.after, _Look.moves = after, begun.moves + 1
+            if begun.after == _FIRST and _Look.changes == begun.changes:
+                _Look.again = False
+        return after is not None and (_Look.after != _FIRST or _Look.again)
+
+
+def _failed() -> None:
+    """A pass failed or was stopped: while a circle is open or a change waits for one the job repeats it soon, whoever
+    made it. Else it was a look of the safety net alone, which the job's interval repeats."""
+    with _LOOK_LOCK:
+        if _Look.after == _FIRST and not _Look.again:
+            return
+        pause, _Look.pause = _Look.pause, min(_Look.pause * 2, LOGIN_JOB_SECONDS)
+    wake_job(LOGIN_JOB, after=pause)
+
+
+def _look_at(context: Any, start: UUID) -> tuple[list[str | None], UUID | None]:
+    """The page after the task `start`: at the beginning of a circle the notices of the logins that work again end (the
+    step `_FIRST`), then `LOGIN_PAGE_LIMIT` tasks that wait for a login, and the notices of refused subagents a lock
+    left over. The steps written, and the last task of the page (`_page`). A pass that a lock cut short has none: it
+    stays at its page, and the job goes on with it, woken for what was left over (`LOGINS`)."""
+    now = context.clock()
     after, tasks, found = _page(context, (LOGIN,), start, now, decided=(LOGIN,), limit=LOGIN_PAGE_LIMIT)
     steps: list[str | None] = []
     with LOGINS.round() as pass_:
@@ -601,11 +671,7 @@ def _look(context: Any) -> tuple[dict[str, int], bool]:
                 if task in found:
                     steps.append(_decide(context, found[task], now, wait_ms))
     _tell_children(context, CHILDREN.left())
-    with _LOOK_LOCK:
-        if not pass_.cut and _Look.after == start:  # else the other path went on from the same page meanwhile
-            _Look.after = after
-        more = not pass_.cut and (_Look.after != _FIRST or _Look.again)
-    return _counted(steps), more
+    return steps, None if pass_.cut else after
 
 
 def logins(context: Any) -> dict[str, int]:
@@ -618,22 +684,32 @@ def logins(context: Any) -> dict[str, int]:
 
 
 def after_access(context: Any) -> None:
-    """After the accesses were decided again, on the notification worker: a circle that is open began before, so
-    another one follows it."""
+    """After the accesses were decided again, on the notification worker: the change is noted, because a circle that is
+    open began before it, and the event makes its first pass itself, whatever the job does at this moment."""
     with _LOOK_LOCK:
         _Look.again = True
-    go_on(context)
+        _Look.changes += 1
+    _look_on(context)
 
 
 def go_on(context: Any) -> None:
-    """One pass of the circle on the notification worker, and the next one behind what was queued meanwhile."""
+    """A further pass of the circle on the notification worker; none when the circle is closed already and every change
+    is settled, as the job may have left it."""
+    with _LOOK_LOCK:
+        if _Look.after == _FIRST and not _Look.again:
+            return
+    _look_on(context)
+
+
+def _look_on(context: Any) -> None:
+    """One pass on the notification worker, and the next one behind what was queued meanwhile."""
     if _look(context)[1]:
         worker.queue_last(go_on, worker.DECISIONS)
 
 
 def on_access(_name: str, _ids: Mapping[str, Any]) -> None:
-    """`access.pending` (`agent_hub.models.signals`): once for all events whose look has not begun, after the worker
-    decided the open rows (`pending.on_pending`), the last of their drains included."""
+    """`access.pending` (`agent_hub.models.signals`): a look after the worker decided the rows that are open now
+    (`pending.on_pending`), one for all events until it begins; events behind later decisions share the next one."""
     worker.queue_last(after_access, worker.DECISIONS)
 
 

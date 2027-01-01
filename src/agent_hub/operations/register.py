@@ -628,6 +628,9 @@ class Outcome:
     effects: Effects = field(default_factory=Effects)
     notices: list[Notification] = field(default_factory=list)
     """Notification rows the registration wrote (a milestone's transition, ADR-1049), published after the commit."""
+    ended_merges: list[UUID] = field(default_factory=list)
+    """The hub's merge requests that gave way to a `github.merge` (`merge_requests.for_task`), noted for the
+    coordinator after the commit (`merge_requests.note_ended`)."""
 
 
 CAPTURE = "capture"
@@ -2297,7 +2300,7 @@ def _answer_work(
     if decided.accepted:
         # ADR-1259 section 3: the tag of the task's pull request the hub matched, which the device carries out
         outcome.body.update(dispatch.answer(decided.dispatched))
-        outcome.body.update(_merge_answer(connection, request, task, now=now))
+        outcome.body.update(_merge_answer(connection, request, task, now=now, ended=outcome.ended_merges))
         # H3e (WP-29b): the hub's own writer marks the draft ready (`agent_hub.prflow.ready`); the device writes nothing
         if readying.record(connection, decided.readied, decided.operation, now):
             outcome.body.update(readying.answer(request.type, request.ready_target))
@@ -2365,19 +2368,20 @@ def _merge_target(request: RegistrationRequest) -> merge_requests.Target | None:
 
 
 def _merge_answer(
-    connection: Connection, request: RegistrationRequest, task: TaskRow, *, now: datetime
+    connection: Connection, request: RegistrationRequest, task: TaskRow, *, now: datetime, ended: list[UUID]
 ) -> dict[str, Any]:
     """H3d (module docstring, ADR-1905): an accepted `github.merge` asks the hub's merge request of the task owner - the
     person the session acts for (`_asker`, KONZEPT E-72) - for exactly its `merge_target` of the session's own task,
     with the operation's ID as the request's idempotency key, pins the answer with the operation
     (`merge_requests.for_task`) and answers it as `merge_request`: the request, or its refusal `{error, reason?}`.
     Empty for every other type. The device executes nothing of it: its executor returns this answer
-    (`agent_runner.github.merge_answer`)."""
+    (`agent_runner.github.merge_answer`). `ended`: `Outcome.ended_merges`."""
     target = _merge_target(request)
     if target is None:
         return {}
+    operation = UUID(request.operation_id)
     answer = merge_requests.for_task(
-        connection, _asker(task), task.wg_id, task.id, target, operation=UUID(request.operation_id), now=now
+        connection, _asker(task), task.wg_id, task.id, target, operation=operation, now=now, ended=ended
     )
     return {MERGE_ANSWER: answer}
 

@@ -246,7 +246,7 @@ def test_after_the_fix_a_refused_private_repository_gets_its_fresh_facts_and_cou
         """What `open-counts` answers after the end of a pass of the job `coordinator.next_steps`."""
         with writer.transaction():
             pulls = [row[0] for row in writer.execute("SELECT id FROM hub.core_pull WHERE state = 'open'").fetchall()]
-            _changed, worked = nextstore.keep(writer, pulls, scene.clock(), records=False)
+            _changed, worked, _levels = nextstore.keep(writer, pulls, scene.clock(), records=False)
             shown.settle(writer, UUID(ORG), scene.clock(), worked=worked)
             answer = overview.counts(writer, UUID(ORG))
         return {name: answer[name] for name in ("repos", "total", "uncounted")}

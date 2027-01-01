@@ -200,10 +200,31 @@ The first of these that holds keeps the task open and is the reason of its recor
   The hold ends with a report that covers the number (`attaches`), which the runner sends only after the terminal is gone and the workspace was checked again.
   So clean reports that wait in the outbox of the device, a short terminal and a restart of the runner close nothing.
   A time limit for the hold was not chosen, since a person may think longer than any limit.
+- The device grants the terminal only once the hub holds the task: it joins the tunnel first, and the hub's answer names the stored number (header `Agent-Terminal-Held`).
+  Without that answer nobody gets the terminal: the hub is of an older release (`flow_unavailable`), or it cannot be reached (`upstream_unreachable`).
+  The window names the reason and tries again by itself.
+- Nothing else counts as the proof, since each other sign can be there while the hold is not:
+  - a hub with `contexts.api` 4 from before this header stores the number, but forgets a session that never worked as soon as a report covers its terminal;
+  - an acknowledged report may have been rejected, because the outbox of the device moves on behind a rejected item as well;
+  - an open task in the device state is open only at that moment.
+- A hub that closes no task by itself (`contexts.api` below 3) is refused like every older one.
+  The device cannot tell it apart safely: the number it read may be old, and a hub updated later knows nothing of the terminal and would leave out a session that never worked, with the files the person left.
+- The release brings the hub before the runners, so the refusal appears only beside a hub that was set back, and ends with its update.
+- A stored hold changes what the record says, so the join announces it (`terminal.held`) and the record and its frame follow after the commit, outside the request ([ADR-4783](4783-a-task-says-why-it-stands-still.md) section 6).
+  The report that ends the hold derives the record itself.
+- Git holds a file only with its content, its execute bit and its type: a tracked file whose execute bit changed, or that became a link, is unsaved like one whose content changed (`files_unsaved`).
+  The runner keeps the executable files of the commit a directory stands on and sends them with the export.
+  Where the modes cannot be compared - a guest without `CONTEXT-TREE-MODES`, a directory imported without git's modes, or a commit recorded before the runner kept them - equal contents prove nothing, and the rest is `unknown` (`files_unknown`).
+  This holds for the checkpoint and for the refused export alike, and only for the rest: a switch of the VM is not held by unknown modes.
 - A session without a repository has nothing in git to compare: an empty workspace counts as saved, and files it left count as unsaved.
   Such a task closes when it left none, and names the reason otherwise.
-- A task whose main sessions never worked has no files and needs no proof.
-- The booking of the agent's own report at the end of its turn stays as it is: the agent named the end while its session still ran, and no checkpoint of that rest can exist yet.
+- A task whose main sessions never worked and never had a terminal has no files and needs no proof.
+  A terminal changes that: its person may leave files in a session that never worked, so the session counts until a report that covers the terminal says that git holds them all.
+  After that report it counts no more, so it hides no unsaved files of an earlier session.
+- The booking of the agent's own report at the end of its turn needs no proof: the agent named the end while its session still ran, and no checkpoint of that rest can exist yet.
+  Only the transition that ends the reporting turn itself is that booking (`working` to `idle`, and not a turn that was cut).
+  Every later refresh of the task asks for the proof, whatever caused it: a suspension of the resting session, the end of an operation or of a subagent, or the end of a wait for a pull request.
+  The hub looks again right after the device's report of the rest, so a clean task closes without waiting for the next pass.
 - An older runner sends no report, so none of these closes happens on its device until it is updated; the runner sends the report only to a hub that takes it (`contexts.api` 3).
   A runner whose report names no `attaches` proves nothing either: its tasks stay `files_unknown`.
   A hub with `contexts.api` 3 holds no task for a terminal, so an updated runner tells it `unknown` instead of `git`, and reports the rest again once the hub names 4.
@@ -258,8 +279,9 @@ For every row a person can close the task at once, and the close by the hub foll
   This holds for an operation of an ended session too; there is no limit for `executing` in the mode `coordinator`.
 - The hub gives up a wake after 22 minutes while the device is online and after one hour while it is offline, at most about 90 minutes when it changes.
   There is no limit while the session holds its prompts on purpose (credit, budget, model quota).
-- The device cannot say whether files are saved when its runner or guest is older, when its guest lacks the export route, when neither the conversation nor the workspace can be read, or when the VM is gone before it answered.
-- "Every later close" are the three rules of section 8; the booking of the agent's own report at the end of its turn asks none of these questions.
+- The device cannot say whether files are saved when its runner or guest is older, when its guest lacks the export route, when neither the conversation nor the workspace can be read, when the file modes of a repository cannot be compared, or when the VM is gone before it answered.
+  The modes are known again after the next `github.checkout` on an updated device.
+- "Every later close" are the three rules of section 8; the booking of the agent's own report by the transition that ends its turn asks none of these questions, and every later booking of it asks all of them.
 - The rows with no limit are meant so: the hub has no proof there, and a guess could lose work or answer for a person.
 
 ## Consequences

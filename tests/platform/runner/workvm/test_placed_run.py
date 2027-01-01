@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import uuid
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -33,14 +32,12 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
-from agent_cli.pg import create_database, drop_database
 from agent_runner.crypto import ids
 from agent_runner.github import snapshot
 from agent_runner.operations.extensions import OperationContext
 from agent_runner.runplace import stream
 from agent_runner.runplace.source import Keys, Source
 from agent_runner.runplace.target import Target
-from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_pool
 from agent_runner.vm.lima import EXIT_TIMEOUT
 from agent_runner.workvm import jobs, manager
@@ -48,6 +45,7 @@ from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.testrun import Store
 from agent_runner.workvm.testrun import TestRuns as Runs
 
+from ..storecopy import store_copy
 from .kit import START, World, session
 
 OP = "0193000a-0000-7000-8000-0000000000f1"
@@ -281,28 +279,27 @@ CLIENT = None
 
 
 @pytest.fixture
-def scene(runner_pg_admin: str, runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
-    second = "t_run_" + uuid.uuid4().hex[:12]
-    second_dsn = create_database(runner_pg_admin, second)
-    devices = {}
-    for device_id, dsn in ((DEVICE_A, runner_dsn), (DEVICE_B, second_dsn)):
-        assert migrate(dsn).status == "applied"
-        home = tmp_path / device_id
-        home.mkdir()
-        world = World(dsn=dsn, tmp=home)
-        devices[device_id] = Device(device_id, world)
-    a = devices[DEVICE_A].world
-    a.workspace = dict(WORKSPACE)
-    a.executable = set(EXECUTABLE)
-    for device in devices.values():
-        device.world.scripts["pytest -q"] = (PYTEST_PASS, "exited", 0)
+def scene(
+    runner_pg_admin: str, runner_template: str, migrated_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Any:
+    with store_copy(runner_pg_admin, runner_template) as second_dsn:
+        devices = {}
+        for device_id, dsn in ((DEVICE_A, migrated_dsn), (DEVICE_B, second_dsn)):
+            home = tmp_path / device_id
+            home.mkdir()
+            world = World(dsn=dsn, tmp=home)
+            devices[device_id] = Device(device_id, world)
+        a = devices[DEVICE_A].world
+        a.workspace = dict(WORKSPACE)
+        a.executable = set(EXECUTABLE)
+        for device in devices.values():
+            device.world.scripts["pytest -q"] = (PYTEST_PASS, "exited", 0)
 
-    async def guest_for(env: Any, local: Any) -> Any:
-        return a.guest()
+        async def guest_for(env: Any, local: Any) -> Any:
+            return a.guest()
 
-    monkeypatch.setattr(snapshot, "guest_for", guest_for)
-    yield devices
-    drop_database(runner_pg_admin, second)
+        monkeypatch.setattr(snapshot, "guest_for", guest_for)
+        yield devices
 
 
 def ctx(operation: str = OP, params: Mapping[str, Any] | None = None) -> OperationContext:

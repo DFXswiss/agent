@@ -297,6 +297,46 @@ def test_the_summary_names_the_first_ten_of_each_list_of_a_red_branch(desk: Desk
         assert (unknown["pulls"], unknown["pulls_total"]) == (None, None)
 
 
+def test_the_summary_shows_the_repair_of_each_open_cause_and_who_owns_new_ones(desk: Desk, seed: Seed) -> None:
+    """ADR-4983: the stored repair of each open cause, None before the hub decided, and the owner an admin set; none of
+    another organization."""
+    now, org, other = seed.now, desk.scene.org, seed.id()
+    shown = {}
+    for owner_org, name in ((org, "dfxswiss/agent"), (other, "dfxswiss/elsewhere")):
+        repo = seed.repo(name, org=owner_org, reader="ok", reconcile_seconds=60)
+        branch, red = seed.id(), seed.id()
+        seed.branch(repo, "develop", id=branch, org_id=owner_org, head_sha=SHA_B, light_state="red", light_since=now)
+        phase = {"id": red, "org_id": owner_org, "branch_id": branch, "since": now, "head_sha": SHA_B}
+        seed.insert("core_branch_red", {**phase, "checks": ["types"]})
+        cause = {"org_id": owner_org, "red_id": red, "since": now, "entries": "[]", "entries_total": 0, "unjudged": 0}
+        for kind, reason in (("code", "failed_check"), ("unclear", "passed_before")):
+            shown[name, kind] = seed.id()
+            row = {**cause, "id": shown[name, kind], "kind": kind, "reason": reason, "pulls_unnamed": 0}
+            seed.insert("core_branch_red_cause", row)
+        seed.insert(
+            "core_branch_repair",
+            {
+                "id": seed.id(),
+                "org_id": owner_org,
+                "repo_id": repo,
+                "cause_id": shown[name, "code"],
+                "state": "waiting",
+                "reason": "no_owner",
+                "head_sha": SHA_B,
+                "since": now,
+            },
+        )
+        owner = {"owner_id": desk.scene.admin.id, "set_by": desk.scene.admin.id, "set_at": now}
+        seed.insert("core_branch_repair_owner", {"repo_id": repo, "org_id": owner_org, "wg_id": desk.scene.wg, **owner})
+    (found,) = get(desk, "/summary")["repos"]
+    at = "2026-11-21T12:00:00.123Z"
+    assert found["repair_owner"] == {"owner_id": str(desk.scene.admin.id), "wg_id": str(desk.scene.wg), "set_at": at}
+    causes = {one["kind"]: one["repair"] for one in found["branches"][0]["light"]["red"]["causes"]}
+    nothing = {"task": None, "run_id": None, "pull": None, "shares": None}
+    repair = {"state": "waiting", "reason": "no_owner", "since": at, "attempt": 0, "attempts": 3, **nothing}
+    assert causes == {"code": repair, "unclear": None}
+
+
 def test_a_repository_is_blocked_by_the_verdict_on_its_branch(desk: Desk, seed: Seed) -> None:
     """ADR-4679: one state per branch. The CI of a branch counts only while the hub has no verdict on it. Red on the old
     state: the CI alone counted, so `blocked` said the opposite of `light`."""
@@ -312,6 +352,17 @@ def test_a_repository_is_blocked_by_the_verdict_on_its_branch(desk: Desk, seed: 
     body = get(desk, "/summary", limit="1")
     assert (body["blocked"], body["blocked_repos"]) == (2, ["dfxswiss/red", "dfxswiss/none"])
     assert [repo["blocked"] for repo in get(desk, "/summary")["repos"]] == [False, True, True, False]
+
+
+def test_the_summary_answers_blocked_as_it_is_stored(desk: Desk, seed: Seed) -> None:
+    """KONZEPT E-101: the request reads the figure and works nothing out. Red on the old state: each request judged the
+    branches again."""
+    repo = seed.repo("dfxswiss/agent", reader="ok", reconcile_seconds=60)
+    seed.branch(repo, "develop", head_sha=SHA_A, ci="failure", light_state="red", light_since=seed.now)
+    for stored in (False, True):
+        seed.run("UPDATE hub.core_repo SET blocked = %(stored)s WHERE id = %(repo)s", {"stored": stored, "repo": repo})
+        body = get(desk, "/summary")
+        assert (body["repos"][0]["blocked"], body["blocked"]) == (stored, int(stored))
 
 
 def test_the_branches_and_their_verdicts_are_one_state(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch) -> None:

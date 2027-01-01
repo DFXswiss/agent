@@ -2659,6 +2659,7 @@ async def _check_facts(
     state of the rows of the heavy runs, by the run that judged them where the head owes that (`heavyrows`,
     `verified_rows` the organization's setting), `checks.LIGHT_ALONE` while it is not green,
     `leftovers.KEY`, the heavy checks of the base, where there are any (`_heavy`),
+    `checks.WORKFLOW_RED`, whether something holds `checks` red for good, where the lists of checks read,
     and `checks.RUNNING` while a check has no result; with `triage` (module docstring, "Triage") also `triage`, the
     view of the red checks the coordinator and the planner decide on
     (`agent_hub.coordinator.checks.triage`), when the lists of the head and the merge commit read."""
@@ -2733,12 +2734,17 @@ async def _check_facts(
         alone = {
             **checks.light_alone(*both, verdicts, left.ignored, required, leave_out=verdicts | {MIGRATIONS}, rows=rows),
             **checks.running(workflows, runs, *both, verdicts=verdicts | {MIGRATIONS}, ignored=left.ignored),
+            **checks.workflow_red(workflows, names, runs, both[0], verdicts=verdicts, ignored=left.ignored),
         }
-        details = {
-            "not_started": [] if runs is None else check_details.not_started(config, workflows, runs, *both),
-            "helpers": check_details.helpers(both[0], left.ignored or frozenset()),
-            **await coordinator_checks.ended_outside(read, repo, both[0], verdicts),
-        }
+        details = check_details.with_workflows(
+            {
+                "not_started": [] if runs is None else check_details.not_started(config, workflows, runs, *both),
+                "helpers": check_details.helpers(both[0], left.ignored or frozenset()),
+                **await coordinator_checks.ended_outside(read, repo, both[0], verdicts),
+            },
+            own_runs,
+            both[0],
+        )
     facts: dict[str, Any] = {
         check_details.KEY: details,
         "checks": checks_fact,
@@ -5678,6 +5684,7 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
         checks.LIGHT_ALONE,
         checks.ROWS,
         checks.RUNNING,
+        checks.WORKFLOW_RED,
         GITHUB_MERGE,
         holds.AFTER_PULLS,
         mergerules.KEY,
@@ -5730,5 +5737,7 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
             "rows_open": rows != "success",  # Ready's alone, so no part of the key
             "rows_unread": rows == "pending",  # shown only, so no part of the key
             "light_open": light_open(found.facts),  # shown only, so no part of the key
+            "checks_running": found.facts.get(checks.RUNNING) is True,  # the tell's alone, so no part of the key
+            "workflow_red": found.facts.get(checks.WORKFLOW_RED),  # the tell's alone, so no part of the key
         }
     )

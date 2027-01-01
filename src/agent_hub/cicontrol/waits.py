@@ -31,27 +31,40 @@ FRAME = "ci_waits"
 WAITING_PAGE = 10
 """The checks of one page; the answer says where the next one goes on."""
 
-_FROM = (
-    " FROM hub.ci_placement p JOIN hub.ci_check c ON c.id = p.check_id JOIN hub.ci_head h ON h.id = c.head_id"
-    " JOIN hub.core_repo r ON r.id = h.repo_id WHERE h.task_id = %(task)s AND h.wg_id = %(wg)s"
+_PLACE = (
+    "SELECT p.priority, p.created_at FROM hub.ci_placement p JOIN hub.ci_check c ON c.id = p.check_id"
+    " JOIN hub.ci_head h ON h.id = c.head_id WHERE p.id = %(before)s AND h.task_id = %(task)s AND h.wg_id = %(wg)s"
 )
-_PLACE = f"SELECT p.priority, p.created_at{_FROM} AND p.id = %(before)s"
-"""Where the check a page goes on behind stands in the queue, also once it has a device."""
-_PAGE = (
-    "WITH own AS MATERIALIZED (SELECT p.id, h.id::text AS run, r.full_name, h.number, h.head_sha, c.name, p.cpus,"
-    f" p.created_at, p.waits, p.priority{_FROM}"
-    # the predicates of `ci_head_open_task`, `ci_check_open` and `ci_placement_check` named as they stand
-    " AND h.state = 'open' AND c.state IN ('queued', 'running') AND p.check_id IS NOT NULL AND p.state = 'requested'"
-    " AND (%(run)s::uuid IS NULL OR h.id = %(run)s::uuid))"
-    " SELECT id, run, full_name, number, head_sha, name, cpus, created_at, waits FROM own"
-    " WHERE %(before)s::uuid IS NULL"
-    " OR (priority, created_at, id) > (%(priority)s::integer, %(asked_at)s::timestamptz, %(before)s::uuid)"
-    " ORDER BY priority, created_at, id LIMIT %(count)s"
+"""Where the check a page goes on behind stands in the queue, also once it has a device or is over. Its head says whose
+it is: a placement that had ended before migration `20270101185500_ci_placement_task` names no task itself."""
+_COLUMNS = "SELECT p.id, p.check_id, p.priority, p.created_at, p.cpus, p.waits FROM"
+_OF_TASK = f"{_COLUMNS} hub.ci_placement p WHERE p.task_id = %(task)s AND p.wg_id = %(wg)s AND p.state = 'requested'"
+_OF_RUN = (
+    f"{_COLUMNS} hub.ci_head h JOIN hub.ci_check c ON c.head_id = h.id JOIN hub.ci_placement p ON p.check_id = c.id"
+    " WHERE h.id = %(run)s AND h.task_id = %(task)s AND h.wg_id = %(wg)s"
+    # the predicates of `ci_check_open` and `ci_placement_check` named as they stand
+    " AND c.state IN ('queued', 'running') AND p.check_id IS NOT NULL AND p.state = 'requested'"
 )
-"""The way goes from the open heads of the task over their open checks to the placement of each, so it reads the checks
-of this task alone, however long the queue of the hub is. Its own step (`MATERIALIZED`), since the order and the limit
-would else let the planner walk the whole queue (`ci_placement_open`), to its end for a task without a waiting check. A
-check that waits has an open head: the end of a head ends its placements (`store.end_head`)."""
+_BEHIND = " AND (p.priority, p.created_at, p.id) > (%(priority)s::smallint, %(asked_at)s::timestamptz, %(before)s)"
+
+
+def _page(rows: str) -> str:
+    return (
+        f"WITH page AS MATERIALIZED ({rows} ORDER BY p.priority, p.created_at, p.id LIMIT %(count)s)"
+        " SELECT page.id, h.id::text, r.full_name, h.number, h.head_sha, c.name, page.cpus, page.created_at, page.waits"
+        " FROM page JOIN hub.ci_check c ON c.id = page.check_id JOIN hub.ci_head h ON h.id = c.head_id"
+        " JOIN hub.core_repo r ON r.id = h.repo_id ORDER BY page.priority, page.created_at, page.id"
+    )
+
+
+_FIRST, _NEXT = _page(_OF_TASK), _page(_OF_TASK + _BEHIND)
+"""A page begins at its place in `ci_placement_waiting`, the waiting checks of the task in the order of the queue, and
+reads its own rows alone: neither the queue of the hub nor the other checks of the task make it longer
+(`tests/platform/hub/contexts/test_lists_timing.py`). Each page is a statement of its own, since a condition that only
+may hold (`before IS NULL OR …`) cannot be the start in an index. A check that waits has an open head: the end of a head
+ends its placements (`store.end_head`)."""
+_RUN_FIRST, _RUN_NEXT = _page(_OF_RUN), _page(_OF_RUN + _BEHIND)
+"""The checks of one run are found by their head, and there are as few as its definition has."""
 _TASKS = (
     "SELECT DISTINCT org_id, wg_id, task_id FROM hub.ci_head WHERE id IN (SELECT unnest(%(heads)s::uuid[])"
     " UNION ALL SELECT c.head_id FROM hub.ci_placement p JOIN hub.ci_check c ON c.id = p.check_id"
@@ -71,14 +84,16 @@ class Asked:
 def of_task(connection: psycopg.Connection[Any], task: UUID, wg: UUID, asked: Asked) -> dict[str, Any]:
     """One page of the checks of the task that wait for a device, in the order of the queue. It names no number of them
     all: none is stored, and a request counts nothing for a page (KONZEPT E-101)."""
-    given = {"task": task, "wg": wg, "run": asked.run, "before": asked.before, "count": WAITING_PAGE + 1}
-    place: tuple[Any, ...] = (None, None)
+    given: dict[str, Any] = {"task": task, "wg": wg, "run": asked.run, "count": WAITING_PAGE + 1}
+    statement = _FIRST if asked.run is None else _RUN_FIRST
     if asked.before is not None:
+        given["before"] = asked.before
         found = connection.execute(_PLACE, given).fetchone()
         if found is None:
             raise HubError("request_invalid", detail={"pointers": ["/waiting_before"]})
-        place = found
-    rows = connection.execute(_PAGE, {**given, "priority": place[0], "asked_at": place[1]}).fetchall()
+        given |= {"priority": found[0], "asked_at": found[1]}
+        statement = _NEXT if asked.run is None else _RUN_NEXT
+    rows = connection.execute(statement, given).fetchall()
     page = rows[:WAITING_PAGE]
     return {
         "waiting": [_waiting(row) for row in page],

@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub import signals
 from agent_hub.features import PLACED_TEST_RUNS, WORK_VM_ONE_CORE_ALL, Switches
 from agent_hub.jobs.runner import Job
 from agent_hub.runplace import jobs
@@ -101,6 +102,31 @@ def test_the_job_ends_every_live_run_once_the_switch_is_off(scene: Moves) -> Non
         "SELECT count(*) FROM hub.run_placement WHERE state IN ('placed', 'accepted', 'running')"
     ) == [(0,)]
     assert jobs.switched_off(_context(scene, OFF)) == 0
+
+
+def test_the_job_names_the_task_of_each_attempt_it_ended_after_the_commit(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The state of such a task follows the signal, never the comparison 30 seconds later (KONZEPT E-105)."""
+    runs = _runs(scene)
+    live = "SELECT count(*) FROM hub.run_placement WHERE task_id = %s AND state IN ('placed', 'accepted', 'running')"
+    sent: list[tuple[str, str]] = []
+
+    def noted(name: str, **ids: Any) -> int:
+        assert scene.desk.rows(live, ids["task_id"]) == [(0,)]  # another connection sees the end: it is committed
+        sent.append((name, str(ids["task_id"])))
+        return 0
+
+    monkeypatch.setattr(signals, "emit", noted)
+    assert jobs.switched_off(_context(scene, ON)) == 0
+    assert sent == []
+    jobs.switched_off(_context(scene, OFF))
+    ended = "SELECT task_id::text FROM hub.session WHERE id = ANY(%s::uuid[]) ORDER BY task_id"
+    tasks = [row[0] for row in scene.desk.rows(ended, [runs["running"], runs["placed"]])]
+    assert sent == [("run.placement", task) for task in tasks]
+    sent.clear()
+    jobs.switched_off(_context(scene, OFF))
+    assert sent == []
 
 
 def test_a_ticket_another_transaction_holds_is_skipped_and_ended_by_a_later_pass(scene: Moves) -> None:

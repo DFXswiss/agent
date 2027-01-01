@@ -14,13 +14,13 @@ their pull request, as in production: the planner's estimate of a workgroup's li
 Measured, each call asserted below the maximum (ADR-1191 section 1): the facts of a batch of open links
 (`contexts.linkstates._facts_sql`, a statement of the job `contexts.link_states`; the open list reads the rows it
 stores) and what the rows show of their auto-merge (`store.views`), the links of a report of 50 links (`store.links`,
-`_LINKS`
-with `PULL_OFF`), the executor's check before its write and the opt-out of `github.merge`
-(`merging.requests.PULL_OFF`, `OPT_OUT`), the take-back of a person's `inherit` (`store._TAKE_BACK`, rolled back
-after each call), and a new involvement row with its task link of a link with a setting row, whose trigger
-`core_pull_task_link_pull` keeps the row's pull request (rolled back after each call). Every hub statement of the
-test is held to the maximum by `tests/platform/hub/statement_budget.py` as well. The maximum, 99th percentile and median
-of each are printed only as an aid for reports."""
+`_LINKS` with `PULL_OFF`), the executor's check before its write and the opt-out of `github.merge`
+(`merging.requests.PULL_OFF`, `OPT_OUT`), the take-back of a person's `inherit` (`store._TAKE_BACK` and
+`store._TAKE_BACK_NAMED`, each rolled back after each call), and a new involvement row with its task link of a link with
+a setting row, whose trigger `core_pull_task_link_pull` keeps the row's pull request (rolled back after each call).
+Every link with a task link has the name of its pull request as well (#5367). Every hub statement of the test is held to
+the maximum by `tests/platform/hub/statement_budget.py` as well. The maximum, 99th percentile and median of each are
+printed only as an aid for reports."""
 
 from __future__ import annotations
 
@@ -63,6 +63,7 @@ CALLS, WARM = 200, 20
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 SEEDED = (
     "hub.pr_link",
+    "hub.pr_link_pull",
     "hub.pr_link_watch",
     "hub.pr_link_auto_merge",
     "hub.pr_involvement",
@@ -108,6 +109,13 @@ def seed(checkpoints: Checkpoints, owner: psycopg.Connection[Any]) -> int:
         "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at)"
         " SELECT wg_id, epoch, tag, COALESCE(outcome, 'clean'), now(), now() FROM hub.pr_link WHERE wg_id = %s",
         (wg,),
+    )
+    # every watch row names the pull request of its link, as the devices report it, also of the links without task links
+    # (`UNMAPPED_EVERY`): those are known by their watch row alone (`merging.requests.settings_of`)
+    owner.execute(
+        f"UPDATE hub.pr_link_watch w SET repo_id = %s, number = 1 + s.i / {2 * OPEN_EVERY} FROM generate_series(1, %s)"
+        f" s(i) WHERE w.wg_id = %s AND w.epoch = 1 AND w.tag = {TAG.format(i='s.i')}",
+        (repo, LINKS, wg),
     )
     # every link with its involvement rows, the rows a device writes for each succeeded operation
     owner.execute(
@@ -155,6 +163,14 @@ def seed(checkpoints: Checkpoints, owner: psycopg.Connection[Any]) -> int:
         "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
         " SELECT wg_id, epoch, tag, 'off', '{}', %s, now() FROM hub.pr_link WHERE outcome IS NOT NULL AND wg_id <> %s",
         (scene.writer.id, wg),
+    )
+    # every link with a task link also has the name its device gave it, so the search by the name (`requests.off_at`)
+    # meets them all: those of other workgroups are some hundred `off` of one pull request, most of them `merged`
+    owner.execute(
+        "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_at)"
+        " SELECT n.wg_id, n.epoch, n.tag, %s, %s, n.number, 'device', now() FROM (SELECT DISTINCT v.wg_id, v.epoch,"
+        " v.tag, ct.number FROM hub.core_pull_task ct JOIN hub.pr_involvement v ON v.id = ct.id) n",
+        (org, REPO),
     )
     # the open links of other workgroups held `off` without task links (`HELD_UNMAPPED`)
     owner.execute(
@@ -257,17 +273,18 @@ def test_holding_an_off_for_the_pull_request_stays_below_the_maximum(
 
         measured["the opt-out of github.merge"] = timed(opt_out)
 
-        def take_back() -> Any:
+        def take_back(statement: Any) -> Any:
             wg, epoch, tag = keys[next(found) % len(keys)]
             with connection.transaction():
                 connection.execute(
-                    store._TAKE_BACK,
+                    statement,
                     {"setting": "inherit", "user": scene.writer.id, "now": datetime.now(UTC), "wg": wg,
                      "epoch": epoch, "tag": tag},
                 ).fetchall()  # fmt: skip
                 raise psycopg.Rollback  # each call measures the same rows
 
-        measured["the take-back of a person's inherit"] = timed(take_back)
+        measured["the take-back of a person's inherit"] = timed(lambda: take_back(store._TAKE_BACK))
+        measured["the take-back by the names and ties"] = timed(lambda: take_back(store._TAKE_BACK_NAMED))
         held_keys = [
             (str(wg), int(epoch), str(tag))
             for wg, epoch, tag in desk.rows(

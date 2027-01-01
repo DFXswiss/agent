@@ -298,31 +298,36 @@ def test_the_looks_at_the_objects_share_the_bound_of_a_missing_commit(
 def test_a_look_after_the_fetch_that_runs_out_of_the_bound_is_a_miss_and_the_next_request_a_hit(
     upstream: Upstream, made: Store, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review 2 of #5173: the fetch brought the commit, but the look after it used the bound up. The request is a miss
-    and the miss is remembered; the commit is here all the same, so the next request finds it without a fetch."""
+    """Reviews of #5173 and #5232: the fetch brought the commit but used the bound up, so the look after it starts no
+    call at all. The request is a miss and the miss is remembered; the commit is here all the same, so the next request
+    finds it without a fetch. No real timing decides: the fetch runs to its end, however long, and ends after the
+    bound."""
     first = upstream.create()
     assert made.sync(REPO, "start")
     late = upstream.branch("main", {"README.md": "late\n"}, first)
-    made.settings = replace(made.settings, miss_fetch_seconds=2)
+    made.settings = replace(made.settings, miss_fetch_seconds=5)
     run = made.git.run
     looks: list[float] = []
+    fetches: list[float] = []
 
-    def looked(args: Any, *, timeout: float, **more: Any) -> Done:
+    def ran(args: Any, *, timeout: float, **more: Any) -> Done:
         if "cat-file" in args:
             looks.append(timeout)
-            if len(looks) == 2:  # the look after the fetch: as a call its time limit ended
-                time.sleep(timeout)
-                return Done(None, b"", b"")
-        return run(args, timeout=timeout, **more)
+        if "fetch" not in args:
+            return run(args, timeout=timeout, **more)
+        fetches.append(timeout)
+        begun = time.monotonic()
+        done = run(args, timeout=store.FETCH_SECONDS, **more)  # it succeeds, and ends after the bound of the request
+        time.sleep(max(timeout - (time.monotonic() - begun), 0) + 0.1)
+        return done
 
-    monkeypatch.setattr(made.git, "run", looked)
+    monkeypatch.setattr(made.git, "run", ran)
     assert made.ensure(REPO, [late]) == "miss"
-    assert len(looks) == 2
-    assert 0 < looks[1] <= 2
+    assert (len(looks), len(fetches)) == (1, 1)  # no look after the fetch: nothing was left of the bound
     assert made.metrics.value("gitmirror_sync_total", repo=REPO, trigger="miss", result="failed") == 1
     assert (REPO, late) in made._absent
     assert made.ensure(REPO, [late]) == "hit"  # the look finds it: the remembered miss only spares a fetch
-    assert len(looks) == 3
+    assert (len(looks), len(fetches)) == (2, 1)
     assert made.metrics.value("gitmirror_sync_total", repo=REPO, trigger="miss", result="failed") == 1
     assert made.metrics.value("gitmirror_sync_total", repo=REPO, trigger="miss", result="ok") == 0
 

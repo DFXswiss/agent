@@ -36,6 +36,7 @@ CHECK_FACTS = (
     check_details.KEY,
     checks.LIFECYCLE_OPEN,
     checks.RUNNING,
+    checks.WORKFLOW_RED,
     checks.LIGHT_ALONE,
     checks.ROWS,
     hubfacts.EVIDENCE_CHECK,
