@@ -389,8 +389,9 @@ def follow(
     *,
     now: datetime,
 ) -> Past:
-    """Every pull request of the repositories `page` counts as a whole (`whole`) that was open at some time since `since`, after what the hub's own rows say of them
-    was stored (`merged`). `read` is the time of the newest read of each repository (`note`).
+    """Every pull request of the repositories `page` counts as a whole (`whole`) that was open at some time since
+    `since`, after what the hub's own rows say of them was stored (`merged`). `read` is the time of the newest read of
+    each repository (`note`).
 
     One GitHub answered as open that the hub does not keep as open or ended since is left out: it is in no figure of the
     page either. Of any other repository the pull requests the platform created count (`CREATED`), from the hub's own
