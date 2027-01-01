@@ -82,13 +82,23 @@ CAPACITY = {
     "pool_ready": 4,
 }
 UNDELIVERED = timedelta(minutes=15)
-"""How long a job nobody got yet counts as what its pull request waits for: the hub's own bound of a delivery."""
+"""How long a job nobody got yet counts as what its pull request waits for, from its offer on (`offered`): the hub's own
+bound of a delivery."""
 WORKED = frozenset({machine.REVIEW_RUNNING, machine.FIX_RUNNING, machine.WORK_RUNNING, machine.TURN_OPEN})
 """The hub's reasons that say somebody works on the pull request."""
 TURNS = frozenset({machine.TURN_OPEN, machine.PARKED, machine.SESSION_BUSY})
 """The hub's reasons that say a turn of the main session runs; the last two stand on a job no session got yet."""
 IDLE = " (nobody works on it)"
 """Behind a reason of `WORKED` or `TURNS` while no actor does."""
+OF_DEVICES = frozenset({machine.SESSION_OFFLINE, machine.SESSION_PAUSED, machine.SESSION_UPDATING, machine.NO_DEVICE})
+"""The hub's reasons that say something of the main session's device or of all devices, which the trial knows itself
+(`Crew.confirmed`)."""
+WRONG = " (the trial's devices say otherwise)"
+"""Behind a reason of `OF_DEVICES` that is not true: it names nothing the pull request waits for, so the wait counts as
+one without a named reason (`Work.sampled`)."""
+JUST_BACK = 15 * 60.0
+"""The seconds after its return in which a device still counts as offline for a job nobody took: the hub's own rule
+(`agent_hub.coordinator.machine.TAKE_HOLDS`, `agent_hub.coordinator.untaken`)."""
 CHECKED = frozenset({machine.CHECKS_PENDING, machine.RERUN_PENDING})
 """The hub's reasons that say a run of the head is on its way."""
 NO_RUN = " (no run of its head is open)"
@@ -289,6 +299,7 @@ class Work:
 
     def sampled(self, now: float, reason: str | None, *, idle: bool) -> None:
         """From `now` on it waits for `reason`; `idle` when nobody does the work that names, and nothing explains it.
+        A reason that is not true (`WRONG`) is shown as the hub named it and judged like none.
         What was seen before lasted until now: a look follows every change (`Crew.look`), so each stretch has its real
         begin and its real end."""
         if self.last is not None and self.last[1] is not None:
@@ -298,7 +309,7 @@ class Work:
         self.last = (now, reason)
         self._stretch("idle", now, lasts=idle, counts=other)
         self._stretch("missed", now, lasts=idle and reason == ENDED_CHECKS)
-        self._stretch("unnamed", now, lasts=reason is None)
+        self._stretch("unnamed", now, lasts=reason is None or reason.endswith(WRONG))
 
     def _stretch(self, name: str, now: float, *, lasts: bool, counts: bool = True) -> None:
         begun = self.since.get(name)
@@ -485,6 +496,8 @@ class Crew:
         self.drawn: Counter[str] = Counter()
         self.lost: set[str] = set()
         """The devices without a connection."""
+        self.back: dict[str, float] = {}
+        """When each device that was away came back last, in virtual seconds."""
         self.reporting: set[tuple[str, str]] = set()
         """The session and the ID of each job whose delivery the hub asked to report again (`_report`)."""
         self.refusals: list[tuple[float, str]] = []
@@ -590,6 +603,8 @@ class Crew:
         self.process.desk.online(device, CAPACITY)
         self.process.desk.execute("UPDATE hub.device SET offline_since = NULL WHERE id = %s", device.id)
         self.lost.discard(device.id)
+        self.back[device.id] = self.driver.clock.elapsed()
+        self.look_at(self.back[device.id] + JUST_BACK)
         ended = "SELECT id::text FROM hub.session WHERE device_id = %s AND state IN ('stopped', 'failed')"
         for (ident,) in self.process.rows(ended, device.id):
             if ident in self.sessions:
@@ -1426,7 +1441,7 @@ class Crew:
             work.seen = work.seen or number in states
             found = states.get(number) or unread.get(work.task)
             if found is not None and found.order is not None and found.order.delivered_at is None:
-                self.look_at((found.order.at - START + UNDELIVERED).total_seconds())
+                self.look_at((offered(found.order) - START + UNDELIVERED).total_seconds())
             reason = self.reason(found, work)
             idle = self.idles(work, reason, None if found is None else found.head)
             work.sampled(now, reason, idle=idle)
@@ -1541,7 +1556,21 @@ class Crew:
                 return f"{found}{IDLE}"
         if named in CHECKED and found != named and not self._runs(work):
             return f"{found}{NO_RUN}"
+        if named in OF_DEVICES and found != named and not self.confirmed(named, main):
+            return f"{found}{WRONG}"
         return found
+
+    def confirmed(self, named: str, main: Session | None) -> bool:
+        """Whether the trial's own devices confirm the reason `named` of `OF_DEVICES`. The session is offline while its
+        device is away and for `JUST_BACK` after that. No device can take the next session only while every one is away,
+        since each reports free places all the time (`CAPACITY`). No session of a trial is paused and no device gets a
+        new runner, so those two are never true; a disturbance that brings one about must say so here."""
+        if named == machine.NO_DEVICE:
+            return all(device.id in self.lost for device in self.devices)
+        if named != machine.SESSION_OFFLINE or main is None:
+            return False
+        back = self.back.get(main.device.id)
+        return main.device.id in self.lost or (back is not None and self.driver.clock.elapsed() - back < JUST_BACK)
 
 
 def states_of(value: Mapping[str, Any]) -> list[machine.State]:
@@ -1552,10 +1581,17 @@ def states_of(value: Mapping[str, Any]) -> list[machine.State]:
     return [state for state in map(failing.readable, kept) if state is not None]
 
 
+def offered(order: machine.Order) -> datetime:
+    """Since when a session could get the job: since its order, or since the end of the turn it waited for
+    (`machine.Order.offered`), from which the hub counts its delivery anew (ADR-4700 point 6)."""
+    return order.offered or order.at
+
+
 def reason_of(state: machine.State | None, work: Work, now: datetime) -> str | None:
     """What a pull request waits for: work an actor really does, the hub's named reason, or a job on its way for at most
-    `UNDELIVERED`, after that what the hub says on the job itself (`machine.Order.parked`, `machine.Order.held`), as its
-    list of pull requests shows it; None without any. `silent` is the hub's word for having no reason, so it is none."""
+    `UNDELIVERED` after its offer, then what the hub says on the job itself (`machine.Order.parked`,
+    `machine.Order.held`), as its list of pull requests shows it; None without any. `silent` is the hub's word
+    for having no reason, so it is none."""
     for kind, count in work.busy.items():
         if count > 0:
             return f"work: {kind}"
@@ -1566,7 +1602,7 @@ def reason_of(state: machine.State | None, work: Work, now: datetime) -> str | N
         return f"wait: {named}"
     if order is None or order.delivered_at is not None:
         return None
-    if now - order.at <= UNDELIVERED:
+    if now - offered(order) <= UNDELIVERED:
         return f"job: {order.kind} (undelivered)"
     waits = machine.PARKED if order.parked else order.held
     return None if waits is None else f"wait: {waits}"
