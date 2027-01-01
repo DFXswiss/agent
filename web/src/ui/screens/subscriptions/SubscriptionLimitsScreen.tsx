@@ -1,6 +1,7 @@
 // The page "Refusals and limits" of one own subscription (SUB-LIMITS; calm pages ADR-796):
 // `/subscriptions/limits/:subscription`, a sub-page of "My subscriptions" reached from the subscription on its full
-// list. Every limit the hub made of the subscription, the newest first, in the shared sub-page shell:
+// list. Every limit the hub made of the subscription, the newest or the oldest first as the hub orders them
+// (`useHubView`), in the shared sub-page shell:
 // what it was (refused, used up, held back, model not in the plan, refused by the device) and when, the answer that
 // made it (the status; the provider's own text is not stored), the model, the record version and the reason where there
 // is one, until when, what ended it and when, and the session with its task (a link where the user reads its workgroup)
@@ -19,6 +20,7 @@ import { NameWithId } from '../../calm/NameWithId';
 import { StateLabel } from '../../calm/StateLabel';
 import { TimeLabel } from '../../calm/TimeLabel';
 import type { Tone } from '../../calm/tone';
+import { type AskedView, useHubView } from '../../calm/useHubView';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
 import type { RowProps } from '../../lists/WindowedList';
@@ -164,7 +166,7 @@ function TaskPart({ limit }: { readonly limit: Limit }) {
 }
 
 interface LimitsState {
-  /** The loaded limits, newest first; null until the first page is read. */
+  /** The loaded limits in the hub's order; null until the first page is read. */
   readonly limits: readonly Limit[] | null;
   readonly hasMore: boolean;
   readonly loading: boolean;
@@ -175,12 +177,17 @@ interface LimitsState {
 
 /** The limits of the subscription `id`: the first page when the page opens (and again on "Reload"), the next ones as
  *  the list is scrolled. The page mounts this anew for every subscription it shows (`key` of `Limits`), so one mount
- *  reads one subscription; within it every read has a number that only grows ("Reload" starts the next one), and every
- *  answer - a page or a failure - of a read that is no longer current is dropped and changes nothing. */
-function useLimits(id: string): LimitsState {
+ *  reads one subscription; within it every read has a number that only grows ("Reload" and another order start the next
+ *  one), and every answer - a page or a failure - of a read that is no longer current is dropped and changes nothing. */
+function useLimits(id: string, { view, took }: AskedView): LimitsState {
   const { app } = useAppEnv();
   // the number of the current read: it only grows, so a read's number never comes back within one mount
   const [read, setRead] = useState(0);
+  const [asked, setAsked] = useState(view);
+  if (asked !== view) {
+    setAsked(view);
+    setRead(read + 1);
+  }
   const currentRead = useRef(read);
   useLayoutEffect(() => {
     currentRead.current = read;
@@ -195,14 +202,14 @@ function useLimits(id: string): LimitsState {
   const [loadingRead, setLoadingRead] = useState<number | null>(null);
   useEffect(() => {
     let live = true;
-    loadLimits(app.tasks, id, null).then(
-      (page) => live && setFound({ read, limits: page.limits, next: page.nextCursor }),
+    loadLimits(app.tasks, id, null, view).then(
+      (page) => live && setFound({ read, limits: took(page).limits, next: page.nextCursor }),
       (failure: unknown) => live && setError({ read, code: requestErrorCode(failure) }),
     );
     return () => {
       live = false;
     };
-  }, [app, id, read]);
+  }, [app, id, read, view, took]);
   const current = found !== null && found.read === read ? found : null;
   const next = current?.next ?? null;
   // called by the end of the list only, while the hub has a further page and none loads; a
@@ -210,11 +217,12 @@ function useLimits(id: string): LimitsState {
   // dropped, a failure as much as a page
   const loadMore = useCallback(() => {
     setLoadingRead(read);
-    loadLimits(app.tasks, id, next).then(
+    loadLimits(app.tasks, id, next, view).then(
       (page) => {
         if (currentRead.current !== read) return;
+        const further = took(page).limits;
         // a further page is asked for only once a page of this read is there
-        setFound((before) => ({ read, limits: [...before!.limits, ...page.limits], next: page.nextCursor }));
+        setFound((before) => ({ read, limits: [...before!.limits, ...further], next: page.nextCursor }));
         setError(null);
         setLoadingRead(null);
       },
@@ -224,7 +232,7 @@ function useLimits(id: string): LimitsState {
         setLoadingRead(null);
       },
     );
-  }, [app, id, read, next]);
+  }, [app, id, read, next, view, took]);
   const reload = useCallback(() => setRead((value) => value + 1), []);
   return {
     limits: current?.limits ?? null,
@@ -258,7 +266,8 @@ const matchesLimit = (item: LimitItem, values: Readonly<Record<string, string>>)
 
 function Limits({ id }: { readonly id: string }) {
   const { t, fullName } = useTexts();
-  const state = useLimits(id);
+  const hub = useHubView<LimitItem>();
+  const state = useLimits(id, hub);
   const subs = useSubscriptions();
   const now = useNow(true, TICK_MS);
   const row = subs.rows?.find((found) => found.key === id) ?? null;
@@ -307,6 +316,8 @@ function Limits({ id }: { readonly id: string }) {
       localSearch
       filters={filters}
       matches={matchesLimit}
+      {...(hub.controls.sorts !== undefined && { sorts: hub.controls.sorts })}
+      sortStays
       ready={state.limits !== null}
       maxRows={LIMITS_MAX_ROWS}
       hasMore={state.hasMore}

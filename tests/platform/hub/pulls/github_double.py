@@ -124,6 +124,19 @@ class FakePull:
     contexts: list[dict[str, Any]] = field(default_factory=list)
     comments: list[dict[str, Any]] = field(default_factory=list)
     changed_files: int = 1
+    events: list[tuple[str, str]] = field(default_factory=list)
+    """The events that closed, merged and reopened it: GitHub's type and the time."""
+
+    def lived(self) -> dict[str, Any]:
+        return {
+            "number": self.number,
+            "title": self.title,
+            "state": self.state,
+            "createdAt": self.created,
+            "updatedAt": self.updated,
+            "closedAt": self.closed_at,
+            "timelineItems": {"nodes": [{"__typename": kind, "createdAt": at} for kind, at in self.events]},
+        }
 
     def listed(self) -> dict[str, Any]:
         return {
@@ -280,7 +293,7 @@ class GitHub:
                 },
             )
         repo = self.repos[full_name]
-        answers = {"reconcile": self._reconcile, "pull": self._pull, "lists": self._lists}
+        answers = {"reconcile": self._reconcile, "pull": self._pull, "lists": self._lists, "lives": self._lives}
         data = answers[operation](repo, variables)
         if data is None:
             return httpx.Response(
@@ -390,17 +403,27 @@ class GitHub:
             if name.startswith(("list", "production"))
         }
 
-    @staticmethod
-    def _ref(branch: FakeBranch | None) -> dict[str, Any] | None:
+    def _ref(self, branch: FakeBranch | None) -> dict[str, Any] | None:
+        """A listed branch with the first page of its head's contexts."""
         if branch is None or branch.head_sha is None:
             return None
         rollup = None
         if branch.rollup is not None:
+            nodes, info = _page(branch.contexts, None, self.page)
             rollup = {
                 "state": branch.rollup,
-                "contexts": {"pageInfo": {"hasNextPage": False}, "nodes": branch.contexts},
+                "contexts": {"pageInfo": {"hasNextPage": info["hasNextPage"]}, "nodes": nodes},
             }
         return {"target": {"oid": branch.head_sha, "statusCheckRollup": rollup}}
+
+    def _lives(self, repo: FakeRepo, variables: dict[str, Any]) -> dict[str, Any]:
+        """The pull requests in every state, the one changed last first, with their events."""
+        latest = sorted(repo.pulls.values(), key=lambda pull: pull.updated, reverse=True)
+        nodes, info = _page(latest, variables.get("cursor"), self.page)
+        return {
+            "databaseId": repo.github_id,
+            "pullRequests": {"pageInfo": info, "nodes": [pull.lived() for pull in nodes]},
+        }
 
     def _pull(self, repo: FakeRepo, variables: dict[str, Any]) -> dict[str, Any] | None:
         pull = repo.pulls.get(variables["number"])

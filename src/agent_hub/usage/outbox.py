@@ -96,7 +96,9 @@ owner's primary record - needs before it can be measured again. It is kept, or a
 (`agent_hub.subscriptions.need.store`; a new blocker notifies the owner after the commit); a refused reading without one
 gets the hub's own need `unreadable` (`need.refused`). An item with the need `login_incomplete` that is not about the
 stored record (`need.counts`) changes nothing at all: no reading, no failure and no need. A reading that worked ends
-that need whatever its time, for both programs, also one without `subscription_id`.
+that need whatever its time, for both programs, also one without `subscription_id`. After the commit the signal
+`subscription.reported` (`REPORTED`) says whose subscriptions a stored report was about, so the number of the waiting
+ones is counted again at once (`agent_hub.health.signals`).
 
 Without `subscription_id`, either form may carry `limited` (KOR-50, ADR-081 section 6): the latest observed limit of
 the owner's subscription, kept in `hub.quota_limit` (a newer observation replaces an older one, never the reverse). A
@@ -109,8 +111,10 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from uuid import UUID
 
+from agent_hub import signals
 from agent_hub.central import runs
 from agent_hub.costs import record as cost_record
 from agent_hub.costs.periods import hour_of
@@ -170,6 +174,10 @@ UPSERT_LIMIT = (
 RELEASE_LIMIT = (
     "UPDATE hub.quota_limit SET until = %s WHERE owner_id = %s AND at < %s AND (until IS NULL OR until > %s)"
 )
+REPORTED = "subscription.reported"
+"""The internal signal of an accepted `quota` item, after the commit of its push: what the subscriptions of `owner_id`
+need (`hub.subscription_need`), their readings or their failures were stored, changed or cleared
+(`agent_hub.health.signals`). The job `subscriptions.outcomes` sends it for the failures it names."""
 PLATFORM = "platform"
 PROVIDER_COST = "provider"
 
@@ -297,6 +305,7 @@ def _gave_none(item: ItemContext, body: QuotaBody, subscription: UUID | None, fe
     record = subscription or outcomes.primary(item.connection, owner, kind)
     if record is not None and body.failure is not None:
         outcomes.fail(item.connection, record=record, owner=owner, cause=body.failure, at=fetched, device=item.device)
+        item.after.append(partial(_tell, owner))  # a first outcome lists the record, with a need stored before
     elif record is not None:
         outcomes.ended(item.connection, record=record, owner=owner, kind=kind, at=fetched)
     return body.failure is not None
@@ -412,6 +421,11 @@ def _program_reading(item: ItemContext, body: QuotaBody, family: str, subscripti
     history.record_program_reading(item.connection, owner, family, subscription)
 
 
+def _tell(owner: UUID) -> None:
+    """Announce the stored report (`REPORTED`), after the commit."""
+    signals.emit(REPORTED, owner_id=owner)
+
+
 def handle_quota(item: ItemContext, body: QuotaBody) -> None:
     """Store the windows of the owner when this device polls them (module docstring)."""
     if binding.family_ignored(body.family):
@@ -444,6 +458,7 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
     ):
         item.dropped = True  # the stored reading, limit and need stay as they are, for the next handler too
         return
+    item.after.append(partial(_tell, UUID(body.owner_id)))
     if body.family is not None:
         if body.account_ref is not None:
             _name_account(item, body, subscription, fetched, kind=kind_of(body.family))

@@ -6,6 +6,8 @@ A `Lane` runs one job alone: `begin` lets its passes run, one after another with
 `halt` ends that after the running pass.
 A pass that fails is logged and the next one runs after the interval, as in the job runner.
 A lane never runs two passes at once, also when `begin` follows a `halt` before the running pass ended.
+After the last pass before a halt the lane calls the job's `on_halt` on the same thread, so what the job keeps between
+its passes does not outlast its duty.
 """
 
 from __future__ import annotations
@@ -52,10 +54,13 @@ class Lane:
         return 0.0 if since is None else max(0.0, self._timer() - since)
 
     def begin(self) -> None:
-        """Let the passes run from now on; the first one begins at once, or right after the pass that still runs."""
+        """Let the passes run from now on; the first one begins at once, or right after the pass that still runs. The
+        job hears of it before (`Job.on_duty`): another process may have run it since this one's last pass."""
         with self._changed:
             if self._ended:
                 return
+            if not self._on and self.job.on_duty is not None:
+                self.job.on_duty()
             self._on = True
             if self._thread is None:
                 self._thread = threading.Thread(target=self._run, name=THREAD_PREFIX + self.job.name, daemon=True)
@@ -93,9 +98,22 @@ class Lane:
 
     def _next(self) -> bool:
         """Wait until a pass may begin and mark it as running; False once the lane was stopped."""
-        with self._changed:
-            self._changed.wait_for(lambda: self._on or self._ended)
-            if self._ended:
-                return False
-            self._since = self._timer()
-            return True
+        while True:
+            with self._changed:
+                if self._on:
+                    self._since = self._timer()
+                    return True
+            self._halted()  # without the lock: it may ask the database
+            with self._changed:
+                self._changed.wait_for(lambda: self._on or self._ended)
+                if self._ended:
+                    return False
+
+    def _halted(self) -> None:
+        """No pass may begin now: the job gives back what it keeps between its passes."""
+        if self.job.on_halt is None:
+            return
+        try:
+            self.job.on_halt()
+        except Exception:
+            LOG.error("job %s failed at its halt", self.job.name, exc_info=True)

@@ -1,11 +1,11 @@
-"""The records of a pull request answer within 100 ms (the owner's rule for every Agent API endpoint, ADR-1191 section
-6; docs/platform/pull-request-records.md, "The Agent API"): `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` with its
-counts and records at the head, every page of `.../records` and `/v1/orgs/{org}/records/{record}/findings`, on a scene
-of 5 coordinated repositories of 400 pull requests each, every pull request with 18 records over 3 heads (both review
-runs at each head, four other kinds at the two newer ones, the local CI record with 12 jobs, the visual review record
-with its clear facts of #2353, and the release record of each type at the two newer ones, #2351), and one busy pull
-request with 300 heads of 2 review records of 50 findings each and 2 notices each and the release record of each type
-at its head (1,202 records, 30,000 findings).
+"""The records of a pull request answer within the maximum (the owner's rule for every Agent API endpoint, ADR-1191
+section 6; docs/platform/pull-request-records.md, "The Agent API"): `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`
+with its counts and records at the head, every page of `.../records` and `/v1/orgs/{org}/records/{record}/findings`, on
+a scene of 5 coordinated repositories of 400 pull requests each, every pull request with 18 records over 3 heads (both
+review runs at each head, four other kinds at the two newer ones, the local CI record with 12 jobs, the visual review
+record with its clear facts of #2353, and the release record of each type at the two newer ones, #2351), and one busy
+pull request with 300 heads of 2 review records of 50 findings each and 2 notices each and the release record of each
+type at its head (1,202 records, 30,000 findings).
 
 Measured, `ROUNDS` times each: the pull request of 20 pull requests and of the busy one, every page of the records of
 the busy one and of 5 others, each with its total, the first pages of 10 of every head and of the earlier heads
@@ -24,14 +24,14 @@ from typing import Any
 import psycopg
 import pytest
 
-from agent_hub.http import limits, timing
+from agent_hub.http import limits, maximum, timing
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.quiet import quiet
 
 REPOS, PULLS, HEADS, BUSY_HEADS = 5, 400, 3, 300
 ROUNDS = 3
-BOUND_MS = 100.0
+BOUND_MS = maximum.DEFAULT_MS
 ROUTES = (
     "GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}",
     "GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records",
@@ -131,7 +131,7 @@ def pages_of_ten(
     timed: Callable[..., tuple[dict[str, Any], float]], pulls: list[str], findings: list[str]
 ) -> list[float]:
     """The milliseconds of the first pages of 10: the records of every head and of the earlier heads of `pulls`, the
-    busy one first, and the findings by class of each path of `findings`."""
+    busy one first, the newest and the oldest first, and the findings by class of each path of `findings`."""
     took: list[float] = []
     for pull in pulls:
         whole, ms = timed(f"{pull}/records", limit="10")
@@ -139,6 +139,11 @@ def pages_of_ten(
         assert (len(whole["records"]), len(earlier["records"])) == (10, 10)
         assert earlier["total"] == ((BUSY_HEADS - 1) * 4 if pull == pulls[0] else 10)
         took += [ms, earlier_ms]
+        for params in ({}, {"heads": "earlier"}):  # the oldest first, and the page after it
+            turned, turned_ms = timed(f"{pull}/records", limit="10", sort="oldest", **params)
+            took.append(turned_ms)
+            if turned["next"] is not None:
+                took.append(timed(f"{pull}/records", limit="10", sort="oldest", before=turned["next"], **params)[1])
     for path in findings:
         answer, ms = timed(path, limit="10", order="class")
         assert (len(answer["findings"]), answer["total"]) == (10, 50)
@@ -147,7 +152,7 @@ def pages_of_ten(
 
 
 @pytest.mark.timing
-def test_every_request_of_the_records_of_a_pull_request_stays_below_100_ms(
+def test_every_request_of_the_records_of_a_pull_request_stays_below_the_maximum(
     desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setitem(limits.PER_MINUTE, "session", 100_000)

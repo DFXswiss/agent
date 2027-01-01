@@ -2,10 +2,16 @@
 read; twin of the web client's pages `web/src/core/repos/` and `web/src/ui/screens/repos/`).
 
 - `repo overview --org ORG`: every core repository of the organization with its open pull requests, as the hub keeps
-  them in the clear (ADR-1137): `GET /v1/orgs/{org}/pulls/summary` (per repository the counts, the CI of its listed
-  branches, `blocked`, its newest read and the reader's state `ok`, `throttled` with `reset_at` or `not_configured`)
-  and `GET /v1/orgs/{org}/pulls` (every page after `next`, at most `PULL_PAGES`; `more` when it stopped before the
+  them in the clear (ADR-1137): `GET /v1/orgs/{org}/pulls/summary?evidence=all` (per repository the counts, its listed
+  branches, `blocked` - a red `develop` or `staging` -, its newest read and the reader's state `ok`, `throttled` with
+  `reset_at` or `not_configured`). A branch's state is the hub's verdict `light`: `state`, `since` and in `red` the
+  causes with every check, row, the first red commit and the pull requests in question (ADR-4679); while `light` is
+  null its `ci`, the last CI of its newest commit, stands for it. Then
+  `GET /v1/orgs/{org}/pulls` (every page after `next`, at most `PULL_PAGES`; `more` when it stopped before the
   end). No GitHub token and no key is needed: the hub counts (KONZEPT E-58), the tool prints.
+  `merge_ready` and the class `merge_ready` hold only while the hub's own merge decision lets the pull request merge;
+  `merge_hold` names the condition that holds one whose reviews, checks and merge state are clean (`kind` and what was
+  `found`, the words of the merge conditions), null for every other (ADR-1869 section 7).
   `--repo <owner/name>` or `--repo <alias>` (repeatable) only those repositories; `--summary` one object per repository
   without its pull requests; `--fields a,b,...` only these fields of each pull request (`PULL_FIELDS`); `--class`
   (repeatable) only pull requests of these classes, `--author` only those of an author (without case), `--no-task`
@@ -79,6 +85,7 @@ PULL_FIELDS = (
     "ci",
     "review",
     "merge_ready",
+    "merge_hold",
     "ignored",
     "updated_at",
     "url",
@@ -173,6 +180,7 @@ def pull_of(item: object) -> dict[str, Any]:
         "ci": item.get("ci"),
         "review": REVIEWS.get(str(item.get("review_decision")), "none"),
         "merge_ready": item.get("merge_ready"),
+        "merge_hold": item.get("merge_hold"),
         "ignored": item.get("ignored"),
         "updated_at": item["updated_at"],
         "url": f"https://github.com/{item['repo']}/pull/{item['number']}",
@@ -299,7 +307,7 @@ def overview(account: Account, args: Any) -> dict[str, Any]:
     if args.since is not None:
         return changes(account, org, _since(args.since), wanted)
     fields = _fields(args.fields)
-    answer = account.call("GET", f"/v1/orgs/{segment(org)}/pulls/summary")
+    answer = account.call("GET", f"/v1/orgs/{segment(org)}/pulls/summary?evidence=all")
     rows = answer.get("repos")
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         raise unverified("response_invalid")
@@ -570,9 +578,9 @@ def register(tree: Tree) -> None:
         group,
         "overview",
         _overview,
-        "every core repository with its open pull requests, counts and CI of develop, staging and main, from the hub",
+        "every core repository with its open pull requests, counts and why develop, staging or main is red",
         example="agent-platform repo overview --org <org_id> [--summary] [--repo <owner/name>] [--since <time>]",
-        words="overview repositories repos pull requests prs übersicht offene konflikte ci rot core orchestrator",
+        words="overview repositories repos pull requests prs übersicht offene konflikte ci rot ursache cause branch",
         then="agent-platform repo ignore list --org <org_id>",
     )
     sub.add_argument("--org", required=True)

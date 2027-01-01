@@ -207,13 +207,21 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
       ? null
       : agent === null && current && setup?.automatic === true
         ? automaticModels(models.list)
-        : familyModels(models.list, agent === null ? FIRST_FAMILY : agent.provider_family);
+        : familyModels(models.list, agent === null ? FIRST_FAMILY : agent.provider_family, agent?.access_kind);
   // only a model the list of this organization offers for choice goes with the task; else the default (a model chosen
   // in another organization that this one lists without an access is not kept)
   const chosenModel =
     modelList !== null && modelList.models.some((item) => item.modelId === wanted && selectable(item))
       ? wanted
       : DEFAULT_MODEL;
+  // a model the person chose is never dropped without a word: where it cannot go with the task - the agent setup
+  // arrived after the choice and its agent does not run the model, the organization changed, the list is not read - the
+  // form says so and holds the start until the person chooses again (a model, or the default)
+  const lostModel = model !== null && model !== DEFAULT_MODEL && chosenModel !== model ? model : null;
+  const lostLabel =
+    lostModel === null || models.status !== 'ready'
+      ? lostModel
+      : (models.list.models.find((item) => item.modelId === lostModel)?.label ?? lostModel);
   const directory = useDirectory(org, false);
   const prepared = useRef<PreparedTask | null>(null);
   // behind the (i) of the model, for its default entry: what the hub applies to what is sent (ADR-1012 sections 4 and 7) - no
@@ -256,7 +264,10 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
   const attachments = useAttachments();
   // a captured task takes no files: they go with a prompt
   const filesInTodo = todo && attachments.items.length > 0;
-  const disabled = sending || !online || !sendable(text) || filesInTodo || orderTodosProblem(sentTodos) !== null;
+  // a captured task takes no model, so a lost one holds only an agent's start
+  const modelHeld = !todo && lostModel !== null;
+  const disabled =
+    sending || !online || !sendable(text) || filesInTodo || modelHeld || orderTodosProblem(sentTodos) !== null;
   const handlers = attachHandlers(attachments, sending);
   const mention = mentionsGithub(text);
   const offerGithub = githubStatus !== 'connected' && (github || (mention && githubStatus !== 'unknown'));
@@ -512,6 +523,20 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
                   testId="composer.model"
                 />
               </InfoField>
+            )}
+            {lostLabel !== null && (
+              <div className="flex flex-col items-start gap-2" role="alert" data-testid="composer.model.lost">
+                <p className="text-sm text-red-900">{t('model.task.lost', { model: lostLabel })}</p>
+                <button
+                  type="button"
+                  className="min-h-11 rounded border border-gray-400 px-4 text-sm"
+                  onClick={() => setModel(null)}
+                  disabled={sending}
+                  data-testid="composer.model.lost.default"
+                >
+                  {t('model.task.lost.default')}
+                </button>
+              </div>
             )}
             <ModeChoice value={modes} onChange={setModes} disabled={sending} />
           </>

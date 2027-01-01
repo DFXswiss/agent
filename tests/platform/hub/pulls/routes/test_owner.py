@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.http import maximum
 from agent_hub.pulls import lists, metrics, owner, read
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
@@ -19,7 +20,7 @@ from tests.platform.hub.pulls.routes.test_pulls_read import _count
 
 Json = dict[str, Any]
 HOUR, DAY = timedelta(hours=1), timedelta(days=1)
-REFUSED = lists.refusal(lists.TESTS, SHA_B)
+REFUSED = lists.mark(SHA_B)
 SCRIPTS = Path(__file__).resolve().parents[5] / "scripts"
 
 
@@ -64,7 +65,7 @@ def held(seed: Seed, repo_id: str, name: str = lists.TESTS, branch: str = "devel
         "path": f"docs/{name}.csv",
         "seen_sha": SHA_A,
         "seen_at": seed.now,
-        "blob_sha": SHA_A,
+        "blob_sha": lists.mark(SHA_A),
         "written_at": seed.now,
         **values,
     }
@@ -76,9 +77,17 @@ def entry(seed: Seed, repo_id: str, name: str, kind: str = lists.TESTS, branch: 
     one."""
     seed.run(
         "INSERT INTO hub.core_list (repo_id, org_id, branch, list, path, seen_sha, seen_at, blob_sha, written_at)"
-        " VALUES (%(repo)s, %(org)s, %(branch)s, %(list)s, 'docs/list.csv', %(sha)s, %(now)s, %(sha)s, %(now)s)"
+        " VALUES (%(repo)s, %(org)s, %(branch)s, %(list)s, 'docs/list.csv', %(sha)s, %(now)s, %(mark)s, %(now)s)"
         " ON CONFLICT DO NOTHING",
-        {"repo": repo_id, "org": seed.org, "branch": branch, "list": kind, "sha": SHA_A, "now": seed.now},
+        {
+            "repo": repo_id,
+            "org": seed.org,
+            "branch": branch,
+            "list": kind,
+            "sha": SHA_A,
+            "mark": lists.mark(SHA_A),
+            "now": seed.now,
+        },
     )
     row = {
         "repo_id": repo_id,
@@ -183,6 +192,7 @@ def test_each_open_pull_request_counts_once_by_the_first_state_that_holds(desk: 
     seed.pull(one, 6, draft=True)
     seed.pull(one, 7, head="develop", base="staging", counted=False, release=True)
     seed.pull(one, 8, state="closed", closed_at=seed.now)
+    seed.judge(one)
     found = get(desk)
     assert found["repos"][0]["pulls"] == {
         "open": 6,
@@ -270,9 +280,9 @@ def test_a_row_is_judged_as_the_checks_of_the_lists_judge_it(desk: Desk, seed: S
     entry(seed, one, "ignored too far", ignored_until=now + 30 * DAY + HOUR)
     entry(seed, one, "ignored badly", ignored_unreadable=True)
     entry(seed, one, "gone", result="fail", gone_at=now)
-    entry(seed, one, "GET /slow", lists.TIMES, duration=100.1)
-    entry(seed, one, "GET /bound", lists.TIMES, duration=100.0)
-    entry(seed, one, "GET /slow ignored", lists.TIMES, duration=500.0, ignored_until=now + DAY)
+    entry(seed, one, "GET /slow", lists.TIMES, duration=500.1)
+    entry(seed, one, "GET /bound", lists.TIMES, duration=500.0)
+    entry(seed, one, "GET /slow ignored", lists.TIMES, duration=900.0, ignored_until=now + DAY)
     entry(seed, one, "GET /72 hours", lists.TIMES, at=now - 72 * HOUR)  # due only once it is older, unlike a run
     entry(seed, one, "GET /older", lists.TIMES, at=now - 72 * HOUR - timedelta(seconds=1))
     held_lists = get(desk)["repos"][0]["lists"]["develop"]
@@ -326,7 +336,26 @@ def test_the_limits_are_those_of_the_checks_of_the_lists(monkeypatch: pytest.Mon
     assert heavy_tests.load(SCRIPTS.parent).max_age_hours * HOUR == owner.MAX_AGE
     assert response_times_check.MAX_AGE_HOURS * HOUR == owner.MAX_AGE
     assert response_times.IGNORE_DAYS * DAY == owner.IGNORE_AHEAD
-    assert response_times.BOUND_MS == owner.BOUND_MS
+
+
+def test_a_row_is_slow_over_the_maximum_it_names_and_one_that_names_none_over_the_default(
+    desk: Desk, seed: Seed
+) -> None:
+    """Also an endpoint this hub has another maximum for: the row is that of another repository."""
+    one, default = repo(seed), maximum.DEFAULT_MS
+    held(seed, one, lists.TIMES)
+    cases = {
+        "GET /waits": (900.0, 900.0, False),
+        "GET /waits longer": (900.0, 900.1, True),
+        "GET /strict": (50.0, 50.1, True),
+        "GET /none": (None, default, False),
+        "GET /none slow": (None, default + 0.1, True),
+        "POST /v1/me/host/poll": (None, default + 0.1, True),
+    }
+    for name, (limit, duration, _slow) in cases.items():
+        entry(seed, one, name, lists.TIMES, duration=duration, maximum=limit)
+    rows = {row["entry"]: row["slow"] for row in get(desk, "/entries")["entries"]}
+    assert rows == {name: slow for name, (_limit, _duration, slow) in cases.items()}
 
 
 @pytest.mark.parametrize(
@@ -338,8 +367,9 @@ def test_the_limits_are_those_of_the_checks_of_the_lists(monkeypatch: pytest.Mon
         ({"seen_sha": SHA_B}, "waiting", True),
         ({"blob_sha": None, "written_at": None}, "waiting", False),
         ({"seen_sha": SHA_B, "refused_sha": REFUSED, "refused": "unreadable"}, "refused", True),
-        # refused by a hub that knew other columns: this one reads it once more
+        # refused, or taken over, by a hub of other rules: this one reads it once more
         ({"seen_sha": SHA_B, "refused_sha": SHA_B, "refused": "unreadable"}, "waiting", True),
+        ({"blob_sha": SHA_A}, "waiting", True),
         ({"seen_sha": None}, "gone", True),
         ({"failed_at": 0}, "failed", True),
         (
@@ -348,7 +378,19 @@ def test_the_limits_are_those_of_the_checks_of_the_lists(monkeypatch: pytest.Mon
             False,
         ),
     ],
-    ids=["unread", "none", "current", "waiting", "first", "refused", "other hub", "gone", "failed", "never answered"],
+    ids=[
+        "unread",
+        "none",
+        "current",
+        "waiting",
+        "first",
+        "refused",
+        "refused by another hub",
+        "read by another hub",
+        "gone",
+        "failed",
+        "never answered",
+    ],
 )
 def test_a_list_says_what_the_hub_holds_of_it(
     desk: Desk, seed: Seed, file: dict[str, Any] | None, state: str, counted: bool
@@ -496,7 +538,7 @@ def test_the_lists_on_staging_hold_a_release_into_main(desk: Desk, seed: Seed) -
         {"kind": "entries", "list": lists.TESTS, "red": 1, "due": 2, "never": 1, "invalid": 0},
         {"kind": "list", "list": lists.TIMES, "state": "waiting"},
     ]
-    seed.run("UPDATE hub.core_list SET seen_sha = blob_sha", {})
+    seed.run("UPDATE hub.core_list SET seen_sha = %(sha)s", {"sha": SHA_A})
     assert holds(desk)[1:] == [{"kind": "entries", "list": lists.TIMES, "red": 0, "due": 0, "never": 0, "invalid": 1}]
 
 
@@ -727,7 +769,7 @@ def test_the_table_says_how_the_read_of_the_markers_stands(
         ({}, {"read_failure": "forbidden", "read_failure_at": 0}, ("failed", 0)),
         ({"seen_sha": SHA_B}, {}, ("waiting", 0)),
         (
-            {"seen_sha": SHA_B, "refused_sha": lists.refusal(lists.TIMES, SHA_B), "refused": "unreadable"},
+            {"seen_sha": SHA_B, "refused_sha": REFUSED, "refused": "unreadable"},
             {},
             ("failed", 0),
         ),
@@ -870,7 +912,7 @@ def rows(seed: Seed) -> datetime:
     entry(seed, one, "soon", at=now - 65 * HOUR)
     entry(seed, one, "ignored", ignored_until=now + 2 * HOUR)
     entry(seed, one, "badly", ignored_unreadable=True)
-    entry(seed, two, "GET /slow", lists.TIMES, duration=140.0)
+    entry(seed, two, "GET /slow", lists.TIMES, duration=640.0)
     entry(seed, one, "staged", branch="staging")
     return now
 

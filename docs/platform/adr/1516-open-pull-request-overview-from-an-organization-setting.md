@@ -16,6 +16,8 @@ Amended 2026-12-29 by the owner's order of a correct overview (section 13): ever
 Amended 2026-12-29 by the owner's order of a correct and tidy page (section 15): `/o/:org/pulls` is an overview of figures without a single pull request, and the list pages have one row design, one vocabulary and the totals the hub stored.
 Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): the setting still says which repositories the hub reads and lists, but every list, count, total and chart shows and counts only the repositories its reader reaches; admins see all of them.
 Amended 2026-12-29 by the owner's order of a correct overview (section 14): a linked pull request is open only while the hub holds it as open, and its state, age and figures are stored.
+Amended 2026-12-31 by the owner's order of one filter for the whole page (section 16): a bar per responsible person takes the place of the chart over time and of the figures by age, and a person counts over every workgroup the reader reads.
+Amended 2026-12-31 (section 17): the chart over time comes back below the bars, with a past rebuilt from the times GitHub names, so that every point counts what the set filter and the total count.
 
 - [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-83](../KONZEPT.md#e-83), [E-88](../KONZEPT.md#e-88), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
@@ -155,9 +157,12 @@ This section is the owner's decision of 2026-12-19; the semantics were decided b
 ### 8. The open pull requests over time
 
 The owner's order of 2026-12-19 adds a line chart at the very top of the Pull Requests page: how many pull requests were open at each time.
+Superseded 2026-12-31 by section 17: the chart is counted from the times of the pull requests, not from snapshots.
+What follows here about the figures holds only for a client that asks without `form=3`; with `pulls_one_page` off the chart keeps its place at the top of the page.
 
 - The figure is an absolute stock: the count of section 3 at that time, never creations, merges, throughput or net changes.
 - The hub holds no reliable history of that stock: it reads a repository only from its listing on, so a pull request closed before that is unknown, and `hub.core_pull` keeps only the newest `closed_at`, so the closed spans of a reopened pull request are lost.
+  Superseded 2026-12-31 by section 17: GitHub names both, the pull requests closed before the listing and every closing and reopening.
 - So the history starts at the activation and is never rebuilt: the job `pulls.open_history` (`agent_hub.pulls.history`) writes at most one snapshot per organization and slot of 30 minutes into the append-only `hub.core_pull_open_snapshot`.
 - One transaction of REPEATABLE READ reads the counts with the function of `GET /v1/orgs/{org}/pulls/open-counts`, so a complete snapshot equals the page's total at the same database state.
 - A snapshot is complete when the setting names a repository and every count is current; otherwise it is partial, written only in the last minutes of its slot, so a later pass of the slot may still find every count.
@@ -240,7 +245,8 @@ Amended 2026-12-26: on the page each of the two lists has at most ten entries, a
 - The feature pull requests and the release pull requests (the stored fact `release`: the head branch is `develop` or `staging`) are two lists with a total each; the release list stands below the feature list under its own heading, and every release pull request says that a person merges it.
 - Each row names the repository and number with the link to the pull request on GitHub, the title, the author, the responsible task and person or "no task", the age, the last change, the state, what blocks it and who acts next.
   Since [ADR-3368](3368-every-open-pull-request-shows-its-next-step.md) it also names the next step, who has it, since when and until when, or that nothing works on it.
-- The state is the first that holds, in this order of precedence: draft, conflict (GitHub's merge state), red (the CI of the head failed), review_defects, review_missing, waiting (both reviews hold, the checks of the head or GitHub's merge state are not through yet) and ready (the stored `merge_ready` of ADR-1137 section 5).
+- The state is the first that holds, in this order of precedence: draft, conflict (GitHub's merge state), red (the CI of the head failed), review_defects, review_missing, waiting (both reviews hold, the checks of the head, GitHub's merge state or a condition of the hub's merge are not through yet) and ready (`merge_ready` of ADR-1137 section 5).
+  Since #4602 the row names the condition of the hub's merge in `merge_hold` ([ADR-1869](1869-e93-agent-db-authority-implementation.md) section 7).
   Section 13 brought this order and split the former state "review missing" in two; it replaces the order this section had, where ready stood before the reviews.
 - No author is waived Review 2 for waiting or ready, as no merge waives it (ADR-1153; the one-review waiver of `one_review_authors` held here until #2451).
 - What blocks it is every stored fact that keeps it from its merge, not only the first: draft, conflict, a merge state GitHub has not computed for the head, checks red, running or missing, each review missing or with defects, "superseded" and, for a release pull request, the person's merge.
@@ -274,6 +280,7 @@ The web client shows and sends the age only while `pulls_one_page` is on as well
 - The chart counts at each slot the pull requests that were open and older than the chosen age at that time, never today's old ones projected back.
 - The snapshots of section 8 therefore count, from the very rows the job reads for each complete snapshot, the open pull requests older than 24 hours, 3 days and 7 days, in total and per responsible person and workgroup (migration `20261222132551_core_pull_open_history_age`), whatever the switch, so the figures exist once it is switched on.
 - A snapshot written before the migration holds no such figure: its point is `absent`, the chart shows a gap there and one sentence says since when the figures exist, never a zero and never an estimate.
+  Superseded 2026-12-31 by section 17 for the one page: the age at a past time follows from the creation, so every slot has its figure.
 - Every read stays one bounded statement or the reads of section 8; the figures of the 100 ms bound are in [hub-call-inventory.md](../hub-call-inventory.md).
 - The list of every open pull request of section 10 (#2021) follows the age filter as well, with the same definition of age: its rows and the total of each list are those older than the chosen age, at the hub.
 - Its own filter "Age" (older than 24 hours, 7 days or 30 days) leaves its filter bar while the switch is on, so the page has one age filter and no two that contradict each other.
@@ -388,7 +395,7 @@ So without `form` a chosen person is `409 client_outdated` in all four reads, an
 The other way round, the present client asks a hub from before only for what that hub means the same by; a person's figures of one workgroup and either state of a review it cannot answer, and the read fails instead of showing a wider list.
 The filter `state=review` of a kept address stays and means both states, with a stored figure.
 
-The chart:
+The chart (superseded 2026-12-31 by section 17 for the one page):
 
 - A snapshot is append-only, so it copies no stored figure: those are up to a pass older than its moment, and keep the last facts of a pull request that cannot be worked out.
   The job counts the open pull requests of the setting itself, with the workgroup and person of their responsible tasks and their ages at that moment, in one snapshot of the database and 500 per statement.
@@ -467,8 +474,14 @@ It replaces what sections 9 and 11 say about how the workgroup's links, their fi
 - A total exists only where a figure with exactly the list's filters is stored, also one for the list of each task; in every other list the field `total` is absent, never null.
   The list of a task and its total read the same stored watching task, so they change together.
 - The lists by state have the order of the organization's list, newest first by GitHub's opening.
+- Every commit that changed a stored list or figure is followed by the live frame `pr_links` of the workgroup, so a client needs no timer of its own to learn of it ([E-105](../KONZEPT.md#e-105)).
+  The events `contracts/changes/PULLS-LINKS-FRAME.md` names begin a pass at once, among them a member's change of a link, another person or the end of its task, a task asked to work on it, the workgroups a company account of GitHub is enabled for, a merge obligation, an outcome, a report of a watch, an auto-merge decision, a merge order, and a pull request GitHub opened or ended.
+  Every other input of a link's stored row follows at the next pass of the job's interval, such as what time alone changes, a repository that is listed or no longer listed or whose reader fails or works again, what a failed pass left, and the main session and the device presence behind the reason of `untold`, which change too often to begin a pass.
+  A change on a link that is stored as ended follows in the walk over the ended links.
 - There is no new feature switch.
 
+Rejected: the frame `pulls` of the organization for this: every reader of the organization would then read the figures of the repositories again for each change of a link, and a client could not tell which workgroup changed.
+Rejected: the stored state inside the frame `pr_watch`: it leaves before the states are stored and says nothing of the lists a link enters or leaves, nor of the figures.
 Rejected: marks set by triggers on every input table, as `hub.core_pull.responsible_task` has them.
 The state of a link follows from more than ten tables, among them the watch and the auto-merge state that devices write all the time; a pass over the links that go on reads less and cannot miss an input.
 Rejected: a migration that works the states out: it would hold its locks for as long as the pass runs, so it writes no link's row, and the job `contexts.link_states_fill` makes and fills them.
@@ -492,10 +505,13 @@ The page `/o/:org/pulls` is an overview:
 - The figures of the linked ones: open, auto-merge waiting, not told or not read, merged with reviews or fixes pending, state unknown, and the responsible people while no person is chosen.
   "With a conflict" is not repeated there, because the state "Conflict" stands above, and neither is an age.
 - With a person chosen every figure counts within one workgroup, as the hub counts a person; the workgroup tabs then stand above all of them, else above the linked ones, which alone depend on the workgroup.
+- The figures of the linked ones and every list of them on the screen are read again at the frame `pr_links` of the workgroup (section 14) and after a reconnect; the page reads them on no interval.
+- A workgroup of the address goes out with a person only once the organization's log confirms it, on the overview, on the way from a former address and on the list of every open pull request; an unknown one is said to be not found, and none takes its place.
 - What acts on a list stands on that list: "Link a pull request" on the open linked ones, the entry of the production release on the release pull requests.
 - An address with a filter, an order or a search of a former list on the page leads to that list page, and one with the fragment of a former section shows the part that took its place.
   Where it names choices of several lists, the list it opens offers a link to each other one with its choices.
 - It may be higher than C2 allows on the desktop only: measured on 2026-12-30 it is 1 157 px high there and 2 047 px on the phone, and with the card of the four reasons of an unknown state up to 1 430 px and 2 332 px.
+  The heights of the page with the bars and the course below them stand in section 17.
 
 The list pages:
 
@@ -516,6 +532,117 @@ The list pages:
 - This replaces, while the one page is on, what sections 5, 6 and 9 say about the page of one repository: a repository leads to `/o/:org/pulls/open?orepo=<owner>/<name>`, and its former page `/o/:org/pulls/repos/:owner/:name` leads there too with its person, age, workgroup, order and search text: two lists of the same pull requests with different rows would be one view in two places (E-61).
 - The words are "Pull Requests" and "pull requests" in German and English, never "PRs".
 
+### 16. A bar per responsible person, and one filter for the whole page
+
+The owner's order of 2026-12-31, in the words of this ADR: the main chart of `/o/:org/pulls` shows who is responsible for how many open pull requests, and nothing on the page shows a figure of another filter than the one set at its top.
+It replaces what sections 8, 9, 11, 13 and 15 say about the chart, the figures by age and a person's workgroup on that page and on its list pages; the interface is `contracts/changes/PULLS-PERSON-BARS.md`.
+
+The page:
+
+- Below the filters stands one total, the open pull requests of the set filter, and below it a bar per responsible person, the largest first, each with its number.
+  The bars add up to the total; each is a link to the list of its pull requests, on which the filter names that person.
+- The filter keeps its defaults, "Mine" and "> 24h" (section 9), and holds for the chart like for everything else: an address without a person opens it with the reader's own bar alone, and "All" shows everybody's.
+- Every person with at least one such pull request has a bar, so the bars are the one figure of the page without a limit of ten: they are one chart, not a list, and a cut would make their sum another number than the total.
+- A pull request without a responsible task has no responsible person: these are the bar "Without a responsible person".
+  Those whose task lies in a workgroup the reader does not read are the bar "In a workgroup you cannot read", which names no person and no workgroup (section 6).
+  Both are values of the filter "Responsible person", `none` and `hidden`.
+- The four figures by age side by side are gone: they showed three ages the filter had not chosen.
+  Only the filter chooses the age.
+- The number of the repositories is gone, because it follows neither the person nor the age; the link to their list stays.
+  The number of repositories without a current read, those the hub does not read and those it has not read yet stay: they are no figure of pull requests and say what is missing in every one.
+- The chart over time leaves the page until its past counts what the filter says; until then the pages with `pulls_one_page` off alone show it.
+  Superseded 2026-12-31 by section 17: its past counts the filter now, and it stands below the bars.
+- A figure of the linked pull requests counts the ones linked to tasks of the chosen workgroup, for the person and the age of the filter.
+  With `none` or `hidden` chosen there can be none, and one sentence says so in place of the figures.
+- A test of the page holds every read against the set filter and fails for a figure of another one (`web/tests/ui/pulls-one-filter.test.tsx`).
+
+A person's figures:
+
+- With `form=3` a chosen person counts over every workgroup the caller reads, in `open-counts`, `open-list` and `open-all` alike.
+  A person in one workgroup alone could not add up to the total, and the click on a bar would have shown another number.
+  The workgroup tabs above the figures and on the list of every open pull request are gone with it; they stay at the linked ones, which belong to one workgroup.
+- `hub.core_pull_person_figure` holds these figures per reach: the workgroups a member reads, of those with a counted pull request.
+  Members who read the same ones share one, and there are as many as different accesses to workgroups with open pull requests, not as many as members or sets of all workgroups.
+- The job counts them from the rows with the other figures in one transaction, so the bars, the total, the figures and the lists are one state of the database.
+- A request works out the caller's reach from their access at that moment and reads the stored figures of exactly that reach.
+  The commit of an entry of the membership log wakes the job `coordinator.readers` ([E-105](../KONZEPT.md#e-105)): it counts the figures for the present access from the stored rows and sends the frame `pulls`, so the page has them well within a second.
+  Until that commit the page shows "–" for a set of workgroups nobody read before, never the figures of the access before.
+  The pass of `coordinator.next_steps` every five seconds counts them too and is the safety net only: a change of access it finds without the entry's signal it logs as a lost event.
+- A figure that fell to nothing and the figures of a set nobody reads any more are removed, so the table holds the present figures alone.
+- `form=2` keeps the meaning of section 13 for a page that was open during the deployment, and so does `open-history`.
+
+There is no feature switch.
+
+### 17. The open pull requests over time, counted for exactly the set filter
+
+Amendment of 2026-12-31: the chart over time shows at every point what the filters and the total of the page count, and stands below the bars and smaller than they are.
+It replaces section 8, the chart of sections 11 and 13 and the last sentence of section 16 for the page `/o/:org/pulls`; the interface is `contracts/changes/PULLS-COURSE.md`.
+
+What was wrong: a snapshot counted the repositories that counted at its time, so the line jumped wherever a repository began or ceased to count.
+A person's line counted one workgroup, an age had no figure before its migration, and the newest point was up to a slot older than the total beside it.
+
+The rules:
+
+- Every point counts the repositories the page counts now, for the person and the age of the filter, feature and release pull requests alike.
+- A pull request counts at a time from its opening up to, and not at, its end; it is older than an age when GitHub opened it longer before that time.
+- The last point is the stored total of the page for the same filter, read in one snapshot of the database with the points, so both are one number.
+- **The responsible person.**
+  The hub does not know who was responsible at a past time for a pull request it did not keep then.
+  So a pull request counts at every time for the person responsible for it today, and one sentence beside the chart says so.
+  One without a responsible task counts as "Without a responsible person", one whose task the reader cannot read as "In a workgroup you cannot read", as in the bars.
+  One rule for every point keeps the line free of a step at the day the hub began to keep persons, and lets the lines of all persons add up to the line of everybody.
+- **A reopened pull request.**
+  GitHub names every closing and every reopening, so it counts as open exactly in its open spans and not in the closed ones between.
+  This removes the ground on which this ADR rejected a rebuilt history.
+  Until GitHub has been asked again after a reopening, it is open again from the last change of the hub's own row; that read follows within the next passes.
+
+What is stored (migration `20261231104300_pull_course`), all of it derived (class `3c` of the data model):
+
+- `hub.pull_life`: per pull request its creation, its openings and its ends, and the responsible task where the hub keeps no row of its own; `hub.pull_life_repo`: per repository when it was read and when it last counted.
+- `hub.pull_course`: per organization the set of repositories its lines count, the reaches (section 16) and the last slot; `hub.pull_course_line`: one line of 1,440 slots of 30 minutes per reach, person and age.
+
+The job `pulls.lives` asks GitHub, as part of the central synchronizer ([KONZEPT E-93](../KONZEPT.md#e-93)):
+
+- It reads the pull requests of a counted repository that changed within 31 days: whatever ended within the longest window of 30 days changed within it, and an open one nobody touched since stands in the hub's own rows.
+- A read is one request per 100 pull requests, one point of GitHub's budget each, and beside core repositories it stops below the floor of the covered reader (2,000 remaining points).
+  For about 77 repositories that is an estimated 100 to 150 requests once and again each day, of 5,000 points an hour.
+- A repository is read when it counts for the first time, daily, after a reopening, and before its past is shown again when it did not count for more than 15 minutes.
+- Every other opening and end follows from the hub's own rows without a request to GitHub.
+- A read that fails is tried again after five minutes.
+  While a past the chart waits for is not known because of it, the answer names since when (`failed_since`) and the page says so.
+- A read the budget holds stays due and goes on by itself.
+  The hub keeps since when it is held; while the chart waits for that past, the answer names this time (`held_since`) and the page names the cause with it.
+- **Another repository under the name.**
+  The read asks by name and keeps GitHub's ID of the repository it got.
+  An answer for another repository than the hub's row names is refused; once the row names another one, the past is not known, and the next read deletes the former times and starts anew.
+
+The job `pulls.course` counts the lines from these times:
+
+- It counts anew when the slot, the repositories, a read, a reach, a counted pull request or its responsible person changed, or something about a task, and stores all lines with the set they count in one transaction.
+  It deletes the lines nothing counts for any more.
+- The event begins its pass ([E-105](../KONZEPT.md#e-105)): the commit of `coordinator.next_steps` or `coordinator.readers` that changed what the page counts, the signal `task.links`, for a task whose pull requests all ended, and each finished read of `pulls.lives`.
+  It wakes that read in turn as soon as it lacks the past of a repository or a reopening needs GitHub's exact time.
+  A look every five seconds and a count every 60 seconds are the safety net only; a line only the latter finds changed is logged as a lost event.
+- **A changed set.**
+  The answer compares the stored set with the one the total counts.
+  While they differ, a repository's past is not read yet, the reader's reach is not counted yet or the job stands still, the answer is `building` without a point.
+  The page says then that the past is being counted anew, and shows no line; the next count has the past of the new set, so no step appears.
+- **What the platform created elsewhere** ([ADR-4675](4675-the-hub-keeps-the-state-of-every-pull-request-the-platform-created.md)).
+  In a repository the page does not count as a whole, these pull requests alone count, at every time from their creation to their end, from the hub's own rows and without a request of `pulls.lives`.
+  One that had ended before the hub kept such rows is unknown to it and in no point.
+- A request reads one stored line by its key and the stored total, and adds up nothing ([KONZEPT E-101](../KONZEPT.md#e-101)).
+
+The page:
+
+- The chart stands below the bars, 140 px high, as wide as its card and drawn by the shared chart ([ADR-3670](3670-every-chart-spans-its-card.md), [ADR-3757](3757-every-chart-fills-the-full-width.md)).
+  It is the compact card of the start page: below 861 px the drawing is 64 px high with its newest value beside it, and "Data table" is out of sight until it has the keyboard focus, so the page keeps the height of calm rule C2 on a phone: 2 526 px there and 1 742 px on the desktop, measured on 2027-01-01.
+- It has the choice of its period (24 hours, 7 or 30 days) and no other filter of its own.
+- With `pulls_one_page` off the same chart stands at the top of the former landing page (section 8), without an age.
+- The notes on gaps, on since when the hub counts and on how many repositories count from a day on are gone, because none of it exists any more.
+- With `form=2` or without `form` the read answers as before, for a page that was open during the deployment; the job `pulls.open_history` and its tables stay (E-66).
+
+There is no feature switch.
+
 ## Rejected alternatives
 
 - The first ten entries of each list on the overview (sections 9 to 12 until 2026-12-29): the same pull request stood in up to three lists of the page, each with a count of its own beside the figures.
@@ -529,10 +656,19 @@ The list pages:
 - A column of GitHub's count on the repositories page instead of a page of its own: that page lists the core repositories of `core_repos.json`, not the setting's, and a second count of open pull requests beside its "Open" would be two figures of one name on one page.
 - The sum of the counts computed in the web client: the page computes no figure (E-58), so the hub answers it.
 - A history rebuilt from `created_at`, `closed_at` and the change feed: it would miss every pull request closed before the listing and count a reopened one as open across its closed spans.
+  Superseded 2026-12-31 by section 17: the history is rebuilt from GitHub's own times, which name the pull requests closed before the listing and every closing and reopening.
 - Gaps filled by the neighbours or drawn as zero: a figure the hub never counted would look like a count.
 - The age filter's chart from today's old pull requests projected back, or the slots before the migration estimated from `created_at`: a pull request closed since would be missing and the figure would not be the one of that time.
+  Superseded 2026-12-31 by section 17: the ones closed since are read from GitHub, and the age at a time follows from the creation, so nothing is estimated.
+- The person who was responsible at each past time, where the snapshots hold one (section 17): they hold it only since their job runs and only for the repositories of that time, so the line would change its rule in the middle.
+- A past without a responsible person for what ended before the hub kept it (section 17): a person's line would begin near zero and seem to rise.
+- The old line up to the day a repository began to count, with a note of the step (section 17): the points before it would count another set than the filter.
+- The old line while the past of a changed set is counted (section 17): it would end at another number than the total beside it.
 - A second figure "Older than 24 h" beside the age filter: the owner's order replaces it with the filter.
 - Figures per set of workgroups a caller reads (section 13): there are as many sets as members, and a sum over them in the request is what E-101 forbids.
+  Superseded 2026-12-31 by section 16: only the workgroups with an open pull request make a set, members who read the same ones share it, and the job adds it up.
+- The bars of one workgroup, chosen by the tabs (section 16): they would add up to a part of the total, and pull requests without a task would be in none.
+- The names of the persons of workgroups the reader does not read, so that no bar "In a workgroup you cannot read" is needed (section 16): it would tell of the work in a workgroup its members alone read.
 - A total for every combination of filters (section 13): the number of figures multiplies with each filter, and a list needs no total to go on.
 - A version row that every writer of the figures raises, instead of the lock around the transaction (section 13): it needs a write of the setting's row with every page, and a proof for each statement that two writers meet there.
 - Figures kept by triggers at each write (section 13): the age class and the currency of a read change with time alone, and a trigger would add its work to every webhook.
@@ -540,5 +676,6 @@ The list pages:
 ## Consequences
 
 - The reader reads every additional repository of the core organization's setting: about 3 GraphQL points per page of 100 open pull requests each minute, beside the budget of ADR-1137 section 3.
+- The chart over time (section 17) adds about one point per 100 pull requests a counted repository changed within 31 days, once a day.
 - An additional repository the App is not installed on shows a dash; the read error stays on its row.
 - Setting the DFX organization's list is an admin's step at `/o/:org/settings/pull-overview` after the release that carries this change.

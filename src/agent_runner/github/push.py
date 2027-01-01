@@ -32,8 +32,10 @@ enough to read for any pull request, so a session checks the verification of its
 
 An identity that may only read the repository pushes to its fork (HOT-33, the pre-check's `fork`; the fork is created
 at execution when there is none yet, `fork.ensure`): the same steps run against the fork, `url` is the fork's and the
-result names it (`fork`). A merge commit made in the repository itself never goes to a fork (`_merge_here`, #2596): the
-pre-check runs once more with the identity that writes the repository, else it is `repo_read_only`.
+result names it (`fork`) - only while the hub names no account that writes the repository instead, as for a branch
+that is in the fork already (`_here`, `branch_home.writes_here`). A merge commit made in the repository itself never
+goes to a fork (`_merge_here`, #2596): the pre-check runs once more with the identity that writes the repository, else
+it is `repo_read_only`.
 
 The result also names `head_repo_id`, GitHub's immutable ID of the repository the branch moved in (the fork's, else
 the repository's), as the pre-check's `GET /repos/{r}`, the search for the fork or its creation answered it; absent
@@ -55,7 +57,7 @@ from urllib.parse import quote
 
 from agent_runner import bulkio
 from agent_runner.contexts import gittree
-from agent_runner.github import access, app, fork, gitdata, gitsend, identity, merge_prep, objects, ops
+from agent_runner.github import access, app, branch_home, fork, gitdata, gitsend, identity, merge_prep, objects, ops
 from agent_runner.github.client import GitHubClient, GitHubError, refused_here
 from agent_runner.operations import results
 from agent_runner.operations.extensions import OperationContext, OperationFailed, PrecheckRequest, PrecheckResult
@@ -80,9 +82,7 @@ RENAMED = ("filename", "previous_filename")
 async def check(request: PrecheckRequest) -> PrecheckResult:
     repo = str(request.params["repo"])
     async with access.client(request) as github:
-        info, routed = await access.writable(
-            github, repo, first=lambda found: _merge_here(request, github, repo, found)
-        )
+        info, routed = await access.writable(github, repo, first=lambda found: _here(request, github, repo, found))
         url = ops.text(info.get("html_url"), ops.URL_RE)
         workflows = github.company_app is not None and await _workflows(github, repo, request.params, info)
     data: dict[str, Any] = {"html_url": url} if routed is None else {"html_url": url, "fork": routed}
@@ -91,6 +91,15 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
         if ops.kept_id(info):
             data["repo_id_kept"] = True  # from the response cache: the result's `head_repo_id_kept`
     return PrecheckResult(data={**data, "workflows": True} if workflows else data)
+
+
+async def _here(request: PrecheckRequest, github: GitHubClient, repo: str, info: dict[str, Any]) -> None:
+    """Whether the push belongs in the repository itself, before its way through a fork is looked for: a merge commit
+    made there (`_merge_here`), and every branch for which the hub names an account that writes the repository
+    (`branch_home.writes_here`)."""
+    await _merge_here(request, github, repo, info)
+    branch, sha = str(request.params["branch"]), str(request.params["commit_sha"])
+    await branch_home.writes_here(request, github, repo, info, branch=branch, commit=sha)
 
 
 async def _merge_here(request: PrecheckRequest, github: GitHubClient, repo: str, info: Mapping[str, Any]) -> None:
@@ -419,7 +428,7 @@ async def push(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
         result["head_repo_id"] = moved  # the repository the branch moved in, device-only (`records.DEVICE_ONLY`)
         if kept:
             result["head_repo_id_kept"] = True  # from the response cache, device-only as well
-    return result if forked is None else {**result, "fork": forked}
+    return result if forked is None else {**result, "fork": forked, "fork_of": str(ctx.params["repo"])}
 
 
 BOUNDARIES_MAX = 4

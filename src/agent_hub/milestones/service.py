@@ -394,7 +394,7 @@ PrCounts = dict[UUID, dict[str, int]]
 def kept_counts(connection: Connection, ids: list[UUID]) -> PrCounts:
     """The pull requests of the milestones counted by the state the database keeps in `hub.milestone_pr.state`
     (migration `20261226105659_milestone_pr_state`), never read row by row with their links, so 500 milestones of 100
-    pull requests stay within 100 ms (ADR-1191)."""
+    pull requests stay within the maximum (ADR-1191)."""
     prs: PrCounts = {milestone: {} for milestone in ids}
     for milestone, state, count in connection.execute(_PR_COUNTS, (ids,)).fetchall():
         prs[milestone][state] = count

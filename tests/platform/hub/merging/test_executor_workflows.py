@@ -60,7 +60,8 @@ def queued(checkpoints: Checkpoints, number: int, engine: Engine) -> str:
 
 
 def kept(checkpoints: Checkpoints, number: int, facts: dict[str, Any], head: str = HEAD, base: str = "develop") -> None:
-    """The hub's kept facts of pull request `number`, built at `head` against `base`."""
+    """The hub's kept facts of pull request `number`, built at `head` against `base`; it changes no rules document
+    unless `facts` say so (ADR-4767)."""
     desk = checkpoints.outbox.desk
     desk.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
@@ -70,7 +71,7 @@ def kept(checkpoints: Checkpoints, number: int, facts: dict[str, Any], head: str
         desk.org,
         head,
         base,
-        Jsonb(facts),
+        Jsonb({"rules_files": "none"} | facts),
     )
 
 
@@ -471,7 +472,7 @@ def test_the_dequeue_carries_no_fact(checkpoints: Checkpoints) -> None:
     class Queue(Scoped):
         out: list[bool | None] = field(default_factory=list)
 
-        def dequeue(self, request: Pinned) -> bool:
+        def dequeue(self, request: Pinned) -> str | None:
             self.out.append(request.workflows)
             return super().dequeue(request)
 

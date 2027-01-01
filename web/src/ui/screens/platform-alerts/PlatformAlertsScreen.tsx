@@ -1,0 +1,198 @@
+// The alert rules of the platform with their states (`/platform/alerts`, 06-web.md section 7.6a, ADR-4754): one list
+// page (calm pages, ADR-796 C4) in the hub's order, the most urgent first, with a search, a filter by state and further
+// orders. A row is a rule, or one thing of it that is not in order: its name, what it is about, its state in words with
+// the ring of its tone, how long ago that began (the exact time on demand), and for a rule without data the reason in
+// words. The time of the evaluation stands once, above the list. "In order" is green only while the evaluation of its row
+// counts: from the end the hub names on, a state is shown as not known, in grey, with the last one it had. Read by
+// `useAlerts`, kept current by the live channel. Only for platform admins, whose right the hub's route asks for: for
+// anyone else the neutral "not available" page, and nothing is asked for.
+import '../../../core/i18n/lazy/platform-alerts';
+import { useCallback, useMemo } from 'react';
+import { type Alert, ALERT_STATES, alertKey } from '../../../core/platform/alerts';
+import type { FilterDef } from '../../calm/FilterBar';
+import { FullListPage, type SortDef } from '../../calm/FullListPage';
+import { Info } from '../../calm/Info';
+import { NameWithId } from '../../calm/NameWithId';
+import { asGiven, byText } from '../../calm/orders';
+import { ReadState } from '../../calm/ReadState';
+import { StateLabel } from '../../calm/StateLabel';
+import { TimeSentence } from '../../calm/TimeSentence';
+import type { Tone } from '../../calm/tone';
+import { useI18n } from '../../i18n';
+import type { RowProps } from '../../lists/WindowedList';
+import { NotAvailable } from '../errors/pages';
+import { usePlatformAdmin } from '../platform-fleet/usePlatformAdmin';
+import { type Judged, useAlerts } from './data';
+import { ruleName, subject } from './words';
+
+type T = ReturnType<typeof useI18n>['t'];
+
+/** What the page shows apart from the other labels: the ID of a VM, handed out by its copy control alone. */
+const APART: readonly string[] = ['vm'];
+
+const NONE: readonly Judged[] = [];
+
+const lastWord = (t: T, { state, critical }: Alert): string =>
+  state === 'firing'
+    ? t(critical ? 'platform-alerts.state.critical' : 'platform-alerts.state.warning')
+    : t(`platform-alerts.state.${state}`);
+
+const stateWord = (t: T, { alert, stale }: Judged): string =>
+  stale ? t('platform-alerts.state.unknown', { state: lastWord(t, alert) }) : lastWord(t, alert);
+
+function toneOf({ alert: { state, critical }, stale }: Judged): Tone {
+  if (stale || state === 'no_data') return 'neutral';
+  if (state === 'ok') return 'good';
+  return state === 'firing' && critical ? 'bad' : 'warn';
+}
+
+function AlertRow({ item }: RowProps<Judged>) {
+  const { t } = useI18n();
+  const { alert, stale } = item;
+  const about = subject(t, alert, APART);
+  return (
+    <div
+      className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm"
+      data-testid="platform-alerts.row"
+      data-rule={alert.rule}
+    >
+      <div className="flex min-w-0 flex-1 basis-60 flex-col">
+        <span className="min-w-0 font-medium text-gray-900 [overflow-wrap:anywhere]" data-testid="platform-alerts.name">
+          {ruleName(t, alert)}
+        </span>
+        {about !== '' && (
+          <span className="min-w-0 text-gray-600 [overflow-wrap:anywhere]" data-testid="platform-alerts.about">
+            {about}
+          </span>
+        )}
+        {alert.labels.vm !== undefined && (
+          <span className="min-w-0 text-gray-600">
+            <NameWithId name={t('platform-alerts.label.vm')} id={alert.labels.vm} testId="platform-alerts.vm" />
+          </span>
+        )}
+        {alert.reason !== null && (
+          <span className="min-w-0 text-gray-600" data-testid="platform-alerts.reason">
+            {t(`platform-alerts.reason.${alert.reason}`)}
+          </span>
+        )}
+      </div>
+      <div className="flex min-w-0 flex-col gap-y-1 sm:items-end">
+        <StateLabel
+          label={stateWord(t, item)}
+          tone={toneOf(item)}
+          code={stale ? 'stale' : alert.state}
+          testId="platform-alerts.state"
+          wrap
+        />
+        <span className="text-gray-600" data-testid="platform-alerts.since">
+          <TimeSentence
+            text={(time) => t('platform-alerts.since', { time })}
+            at={alert.since}
+            variant="relative"
+            testId="platform-alerts.since.time"
+          />
+        </span>
+      </div>
+    </div>
+  );
+}
+
+const keyOf = (item: Judged): string => alertKey(item.alert);
+const matches = (item: Judged, values: Readonly<Record<string, string>>): boolean =>
+  values.state === '' || values.state === item.alert.state;
+
+/** When the hub evaluated the rules, or since when it no longer does. */
+function EvaluatedAt({ at, stale }: { readonly at: number; readonly stale: boolean }) {
+  const { t } = useI18n();
+  return (
+    <p
+      className="text-sm text-gray-600"
+      role={stale ? 'status' : undefined}
+      data-testid="platform-alerts.evaluated"
+      data-stale={stale}
+    >
+      <TimeSentence
+        text={(time) => t(stale ? 'platform-alerts.outdated' : 'platform-alerts.evaluated', { time })}
+        at={at}
+        variant={stale ? 'exact' : 'relative'}
+        testId="platform-alerts.evaluated.time"
+      />
+    </p>
+  );
+}
+
+export function PlatformAlertsScreen() {
+  const { t, locale } = useI18n();
+  const admin = usePlatformAdmin();
+  const { alerts, evaluated, stale, error, reload } = useAlerts(admin === true);
+  const text = useCallback(
+    (item: Judged) =>
+      // a pasted ID of a VM finds its row, though the page does not show it
+      [ruleName(t, item.alert), subject(t, item.alert), stateWord(t, item)].join(' '),
+    [t],
+  );
+  const filters = useMemo<readonly FilterDef[]>(
+    () => [
+      {
+        key: 'state',
+        label: t('platform-alerts.filter.state'),
+        options: ALERT_STATES.map((state) => ({ value: state, label: t(`platform-alerts.state.${state}`) })),
+      },
+    ],
+    [t],
+  );
+  const sorts = useMemo<readonly SortDef<Judged>[]>(
+    () => [
+      // the hub's order
+      { id: 'urgent', label: t('platform-alerts.sort.urgent'), compare: asGiven },
+      { id: 'since', label: t('platform-alerts.sort.since'), compare: (a, b) => b.alert.since - a.alert.since },
+      {
+        id: 'name',
+        label: t('calm.list.sort.name'),
+        compare: byText((item: Judged) => ruleName(t, item.alert), locale),
+      },
+    ],
+    [t, locale],
+  );
+  if (admin === false) return <NotAvailable testId="platform-alerts.forbidden" />;
+  const title = t('platform-alerts.title');
+  return (
+    <FullListPage<Judged>
+      title={title}
+      info={
+        <Info topic={title} testId="platform-alerts.info">
+          {t('platform-alerts.info.what')}
+          {t('platform-alerts.info.no-data')}
+          {t('platform-alerts.info.stale')}
+        </Info>
+      }
+      testId="platform-alerts"
+      {...(evaluated !== null && { intro: <EvaluatedAt at={evaluated.evaluatedAt} stale={stale} /> })}
+      searchLabel={t('platform-alerts.search')}
+      listId="platform.alerts"
+      items={alerts ?? NONE}
+      getKey={keyOf}
+      Row={AlertRow}
+      text={text}
+      filters={filters}
+      matches={matches}
+      sorts={sorts}
+      uncounted
+      ready={alerts !== null}
+      empty={
+        alerts === null ? (
+          <ReadState
+            read={{ answer: alerts, error, reload }}
+            failed="platform-alerts.failed"
+            loading="platform-alerts.loading"
+            testId="platform-alerts"
+          />
+        ) : (
+          <p className="text-sm text-gray-600" data-testid="platform-alerts.empty">
+            {t('platform-alerts.empty')}
+          </p>
+        )
+      }
+    />
+  );
+}

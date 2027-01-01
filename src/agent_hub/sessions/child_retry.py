@@ -136,7 +136,7 @@ from agent_hub.device.features import (
     outdated_devices,
 )
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT
-from agent_hub.models import access
+from agent_hub.models import access, occasions
 from agent_hub.operations import placement
 from agent_hub.scheduler import load, sessionvms, settings
 from agent_hub.scheduler.core import Candidate
@@ -1071,27 +1071,43 @@ def _announce(
 
 
 BEGIN_SQL = (
-    "SELECT s.state, s.device_id, EXISTS (SELECT 1 FROM hub.session_access a WHERE a.session_id = s.id)"
-    " FROM hub.session s WHERE s.id = %s"
+    "SELECT s.state, s.device_id, EXISTS (SELECT 1 FROM hub.session_access a WHERE a.session_id = s.id),"
+    " p.device_id FROM hub.session s JOIN hub.session p ON p.id = s.parent_session_id WHERE s.id = %s"
 )
-"""The state and device of a child whose start was left for after its registration's answer, and whether the hub has
-decided its access meanwhile (`begin`)."""
+"""The state and device of a placed child, whether the hub has decided its access, and its parent's device (`begin`)."""
+CLOSE_SQL = (
+    "UPDATE hub.access_pending SET decided_at = %s"
+    " WHERE occasion = 'session' AND subject = %s AND trigger = 'child' AND decided_at IS NULL"
+)
+"""Close the row that held a child's start (`begin`), by the primary key."""
 
 
-def begin(connection: Connection, session_id: UUID, now: datetime, effects: Effects) -> None:
-    """What the registration of a `subagent.request` left for right after its answer (ADR-1191 section 4,
-    `agent_hub.operations.children.create_child`) for a first child placed on another device than its parent's: the hub
-    decides its model access and announces it (`_announce`). Called by the notification worker and its job
-    (`agent_hub.models.pending.decide`), whose open row keeps the child out of its device's state until this
-    transaction commits (`agent_hub.device.state.LIVE_SQL`), so no device starts a child without its order. The task
-    row is locked first, after the global audit lock (`lock_task`), as every writer of the task's sessions does, so the
-    state read here holds until the commit. A child that is stopped or ended meanwhile gets no decision: nothing starts
-    it. An order another decision recorded meanwhile (its device connected anew, `access.adopt`) stays."""
+class Undecided(Exception):
+    """The hub could make no access decision for a placed child: its start stays missing (`begin`)."""
+
+
+def begin(connection: Connection, session_id: UUID, now: datetime, effects: Effects) -> bool:
+    """Start a placed child whose start is missing (`agent_hub.sessions.first_start`): the hub decides its model access
+    and announces it (`_announce`); whether it did. The task row is locked first, after the global audit lock
+    (`lock_task`), as every writer of the task's sessions does, so what is read here holds until the commit: of two
+    callers the second finds the order and no open row and changes nothing, so a child gets one decision and one
+    start order. A row of `hub.access_pending` that held the start is closed in the same transaction: until it commits
+    the state of the child's device leaves the child out (`agent_hub.device.state.LIVE_SQL`), and `Undecided` keeps it
+    open, so no device starts a child without its order. A child that is stopped or ended meanwhile gets no decision:
+    nothing starts it. An order another decision recorded meanwhile (its device connected anew, `access.adopt`)
+    stays, and only the announcement follows. The parent's device reads its state again: until now it may have listed
+    the child with the reason `access_pending` (`agent_hub.operations.remote.listing`)."""
     [(task_id,)] = connection.execute("SELECT task_id FROM hub.session WHERE id = %s", (session_id,)).fetchall()
     task = cast(TaskRow, lock_task(connection, task_id))
-    [(state, device, decided)] = connection.execute(BEGIN_SQL, (session_id,)).fetchall()
-    if state != "requested" or device is None:
-        return
+    [(state, device, decided, parent)] = connection.execute(BEGIN_SQL, (session_id,)).fetchall()
+    held = connection.execute(CLOSE_SQL, (now, str(session_id))).rowcount > 0
+    if state != "requested" or device is None or (decided and not held):
+        return False
     if not decided:
-        access.decide_placed(connection, session_id, now, trigger=access.CHILD, effects=effects)
+        occasions.end_stored(connection, task.owner_id, now)  # as the registration of a child does
+        if access.decide_placed(connection, session_id, now, trigger=access.CHILD, effects=effects) is None:
+            raise Undecided
+    if parent is not None:
+        effects.hint(parent, RECONCILE_HINT, {})
     _announce(connection, task, session_id, UUID(str(device)), now=now, effects=effects)
+    return True

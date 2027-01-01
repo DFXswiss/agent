@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from agent_hub.device.features import RERUN_HEAVY
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.operations import rerun
 from agent_hub.operations.device_state import API
 from agent_hub.operations.rerun import RerunFacts
@@ -384,10 +384,10 @@ def volume(ops: Ops, database: HubDatabase) -> None:
 
 
 @pytest.mark.timing
-def test_every_statement_stays_below_100_ms_in_every_run(ops: Ops, migrated_db: HubDatabase) -> None:
+def test_every_statement_stays_below_the_maximum_in_every_run(ops: Ops, migrated_db: HubDatabase) -> None:
     """ADR-1191: the whole decision at the volume of a served hub, 100 times for a coordinated repository, a branch's
-    run, a tag's and an unknown one, every single one below 100 ms; each statement of the proof goes by an index, but
-    for the few rows of the webhooks."""
+    run, a tag's and an unknown one, every single one below the maximum; each statement of the proof goes by an index,
+    but for the few rows of the webhooks."""
     seed(ops)
     delivered(ops)
     volume(ops, migrated_db)
@@ -419,7 +419,7 @@ def test_every_statement_stays_below_100_ms_in_every_run(ops: Ops, migrated_db: 
 
             over[f"decide {reason}"] = _longest(decided)
     print("ms max", {name: round(value, 2) for name, value in over.items()})
-    assert max(over.values()) < 100, over
+    assert max(over.values()) < maximum.DEFAULT_MS, over
 
 
 ROUTE = "POST /v1/device/operations"
@@ -427,7 +427,7 @@ ROUNDS = 20
 
 
 @pytest.mark.timing
-def test_every_registration_of_a_re_run_stays_below_100_ms(
+def test_every_registration_of_a_re_run_stays_below_the_maximum(
     ops: Ops, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-1191: the registration of a `github.rerun` with its facts at the volume of a served hub, `ROUNDS` times
@@ -468,8 +468,8 @@ def test_every_registration_of_a_re_run_stays_below_100_ms(
         print(f"statement ms max {kept.largest * 1000:.2f} x{kept.count}: {kept.shape.text[:150]}")
     assert found.failures == 0
     assert route.count == ROUNDS * len(cases) * 2
-    assert route.largest * 1000 < 100, route
-    assert statements[0].largest * 1000 < 100, statements[0]
+    assert route.largest < maximum.of_seconds(ROUTE), route
+    assert statements[0].largest < maximum.DEFAULT_SECONDS, statements[0]
 
 
 def _longest(call: Any) -> float:

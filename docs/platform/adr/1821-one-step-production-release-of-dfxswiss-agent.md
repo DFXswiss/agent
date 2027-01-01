@@ -18,6 +18,8 @@ Since the correction of 2026-12-21 of [ADR-758](758-three-environments-each-foll
 For the target `agent-core/agent-hub` only, it also amends [ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md) sections 3.3 and 3.4 (a second proposal text, `dfx-agent-release-v1`, parsed as section 3 below says), section 3.7 step 4 (the device proposes it before the merge, while `main` has not moved) and section 4 (the optional `release` mark of the target's sealed record).
 Builds on [ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md) (approval passkeys and their SSHSIG form), [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) (merge requests, release grants, one executor) and [ADR-1688](1688-the-merge-executor-decides-with-the-merge-assessment.md) (the executor's assessment).
 Every route answers within 100 ms at the hub ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)); every GitHub read and write runs outside every request.
+Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): sections 2, 4, 5, 13 and 16 are superseded where they keep the approval of a release, its key or its canary for the person against their own agent with full access; who merges into `main` stays a working rule.
+Until the pull request that opens it lands, the code still behaves as described here, which is a known defect listed there (section 4, B1, B2 and B5).
 
 - [KONZEPT](../KONZEPT.md): [E-11](../KONZEPT.md#e-11), [E-50](../KONZEPT.md#e-50), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -128,8 +130,9 @@ nonce 9f1c2a7e5b3d4c6a8e0f1a2b3c4d5e6f
 
 - The valid approval creates, in the same transaction, the one merge request of ADR-1660 for exactly the request's pull request, base and head, pinned to the request (origin `release`).
 - One merge has one record, owned by one request; the rollout under a later valid text of the same pull request and head, once every text that ordered that merge expired, refers to the record without owning it (`merge_owner` false, hub migration `20261230120000_release_request_refers`, ADR-1660 note 14), so a recorded merge can always be rolled out under a valid approval.
-  One valid approval allows exactly one rollout, whatever text asks: a text refers to the record only while no other text ordered with it, owner or referring, is still valid (`approvals._HOLDING`, follow-up of #4464).
+  One valid approval allows exactly one rollout, whatever text asks: a text refers to the record only while no other text ordered with it or with another record of the same merge, owner or referring, is still valid (`approvals._HOLDING`, follow-up of #4464, Review 2 of #4614).
   The trigger `release_request_one_rollout` (hub migration `20261230215000_release_request_one_rollout`) refuses the same write of a hub that still reads the owner alone: the previous hub code during a rolling start or after a way back to it.
+  Since migration `20261231094851_release_request_one_rollout_every_record` the trigger judges the texts of every record of the merge, and also the write that makes a text the owner of a record (Reviews of #4730).
   A text holds the rollout by its time alone (`not_after`): it blocks every other text until then also when its approval key was retired or left the allowlist meanwhile, at most `text.MAX_VALIDITY` (24 hours) after the text was issued, since neither `_HOLDING` nor the trigger reads the key (Review 2 of the follow-up of #4464, finding 3).
 - The ordinary route `POST /v1/workgroups/{wg}/merge-requests` refuses every request into `main` of `dfxswiss/agent` (`403 forbidden`, reason `release_approval_required`), whoever asks and whatever grant they hold: a grant alone never orders this merge.
 - No automatic path reaches `main` (ADR-1660 section 1 already refuses it).
@@ -444,6 +447,8 @@ A person may release with checks that did not pass where a GitHub admin could me
 - For the release pull request alone the hub keeps GitHub's two answers on the merge apart: whether there is a conflict (`mergeable`) and its word (`mergeable_state`).
   The page, the approval route and the executor name the true reason (`agent_hub.release.merge_word`); auto-merge and every other pull request still ask for `clean`.
   - The checks of a workflow the trusted lifecycle ignores (`ignored_workflows`) hold nothing, because the merge leaves them out: the build of the facts keeps the IDs of their runs and check suites (`ignored_checks`), and the page, the exception and the executor leave exactly those out.
+    Of a workflow the base branch no longer has, only its skipped check runs are left out, and only while the hub's own row of the run says skipped as well ([ADR-695](695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-31).
+    Its check suite is never left out, so a failed one still holds the release.
     A check whose name GitHub requires is never left out, and a run newer than that build counts until the next one.
   - `clean` and `unstable` hold nothing: `unstable` says that a check GitHub does not require did not pass, and the checks are judged as above.
   - A conflict is `not_mergeable`; no computed answer or a word the hub does not know is `github_unclear`; a head GitHub wants brought up to date with `main` is `github_behind`.

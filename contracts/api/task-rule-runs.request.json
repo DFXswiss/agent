@@ -2,14 +2,23 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/task-rule-runs.request.json",
   "title": "GET /v1/tasks/{task}/rule-runs request",
-  "description": "Query of GET /v1/tasks/{task}/rule-runs: before (a run ID) and limit (1-200, default 50).",
+  "description": "Query of GET /v1/tasks/{task}/rule-runs: before (the place the page goes on behind), limit (1-200, default 50) and sort.",
   "type": "object",
   "properties": {
     "before": {
-      "$ref": "../common.json#/$defs/q_before"
+      "$ref": "../common.json#/$defs/q_before",
+      "description": "the next_before of the page before: newest first the ID of its last run, with sort oldest the cursor of that order"
     },
     "limit": {
       "$ref": "../common.json#/$defs/q_limit_list"
+    },
+    "sort": {
+      "type": "string",
+      "enum": [
+        "newest",
+        "oldest"
+      ],
+      "description": "the order by the ID of the run, which begins with its time: newest first (the order without it) or the other way round (LISTS-VIEWS-TIMES); before then belongs to this order (any other 400 request_invalid, pointer /before)"
     }
   },
   "additionalProperties": false

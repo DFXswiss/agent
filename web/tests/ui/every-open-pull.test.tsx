@@ -17,9 +17,10 @@ import {
   STATES,
   WORK_ACTORS,
   WORK_KINDS,
+  WORK_REPEATS,
   WORK_STEPS,
 } from '../../src/core/repos/openAll';
-import { FORM } from '../../src/core/repos/openCounts';
+import { FORM, FORM_WG } from '../../src/core/repos/openCounts';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 
@@ -86,7 +87,7 @@ function serve(t: TaskWorld, pulls: readonly unknown[]): URLSearchParams[] {
   t.client.on(`GET /v1/orgs/${t.org}/pulls/open-all`, (_body: unknown, target: string) => {
     const query = new URL(target, 'https://hub.example').searchParams;
     // every read asks for the present form of the answer; the tests name the rest of the query
-    expect(query.get('form')).toBe(FORM);
+    expect(query.get('form')).toBe(query.has('person') ? FORM : FORM_WG);
     query.delete('form');
     asked.push(query);
     return { total: pulls.length, uncounted: 0, pulls, more: false, next: null };
@@ -169,6 +170,24 @@ describe('the row of an open pull request', () => {
     expect(first).not.toHaveTextContent('Release into');
   });
 
+  it.each([
+    ['en', 'Not ready to merge – Unchanged commit: New commit, not judged yet'],
+    ['de', 'Nicht bereit zum Mergen – Unveränderter Commit: Neuer Commit, noch nicht beurteilt'],
+  ] as const)('names the condition of the merge that holds a waiting one, in %s', async (locale, line) => {
+    const t = await taskWorld();
+    switches(t);
+    const hold = { kind: 'same_commit', found: { code: 'new_commit', values: {} } };
+    serve(t, [
+      row(1, { state: 'waiting', blockers: [], next: 'hub', merge_hold: hold }),
+      row(2, { state: 'ready', blockers: [], next: 'merge', merge_hold: null }),
+    ]);
+    mount(t, ROUTES, `/o/${t.org}/pulls/open`, locale);
+    const [held, ready] = (await rowsOf(2)) as [HTMLElement, HTMLElement];
+    expect(within(held).getByTestId('pulls.every.state')).toHaveAttribute('data-state', 'waiting');
+    expect(within(held).getByTestId('pulls.every.hold')).toHaveTextContent(line);
+    expect(within(ready).queryByTestId('pulls.every.hold')).toBeNull();
+  });
+
   it('shows the next step, who has it and its times, and says plainly that nothing works on a pull request', async () => {
     const t = await taskWorld();
     switches(t);
@@ -179,7 +198,7 @@ describe('the row of an open pull request', () => {
       work('running', 'fix_review', { by: { kind: 'session', id: TASK }, until: earlier, overdue: true }),
       work('owner', 'merge', { by: { kind: 'owner', id: null } }),
       work('idle', 'fix_review', { since: earlier, until: later }),
-      work('idle', 'unknown', { unknown: 'fork_head' }),
+      work('idle', 'unknown', { unknown: 'word_without_text' }),
       work('hidden', null),
       null,
     ];
@@ -221,10 +240,10 @@ describe('the row of an open pull request', () => {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
     fireEvent.click(within(unknown).getByRole('button', { name: 'Copy the code of the step' }));
     fireEvent.click(within(runs).getByRole('button', { name: 'Copy the ID of A review' }));
-    await waitFor(() => expect(writeText.mock.calls).toEqual([['fork_head'], [TASK]]));
+    await waitFor(() => expect(writeText.mock.calls).toEqual([['word_without_text'], [TASK]]));
     expect(await within(unknown).findByText('Code copied')).toBeInTheDocument();
     for (const one of rows) {
-      expect(one).not.toHaveTextContent('fork_head');
+      expect(one).not.toHaveTextContent('word_without_text');
       expect(one).not.toHaveTextContent(TASK);
     }
     for (const none of [owner, idle, hidden]) {
@@ -237,6 +256,39 @@ describe('the row of an open pull request', () => {
     );
   });
 
+  it('shows the place of a pull request that waits for its turn, and none beside another step', async () => {
+    const t = await taskWorld();
+    switches(t);
+    const by = { kind: 'hub', id: null };
+    serve(t, [
+      row(1, { work: work('waiting', 'unknown', { unknown: 'heavy_queue', by, place: 2 }) }),
+      row(2, { work: work('waiting', 'unknown', { unknown: 'base_red', by }) }),
+    ]);
+    mount(t, ROUTES, `/o/${t.org}/pulls/open`);
+    const [queued, red] = (await rowsOf(2)) as [HTMLElement, HTMLElement];
+    expect(within(queued).getByTestId('pulls.every.work.step')).toHaveAttribute('data-step', 'heavy_queue');
+    expect(within(queued).getByTestId('pulls.every.work.place')).toHaveTextContent('Place 2 in the queue');
+    expect(within(red).getByTestId('pulls.every.work.step')).toHaveAttribute('data-step', 'base_red');
+    expect(within(red).queryByTestId('pulls.every.work.place')).toBeNull();
+  });
+
+  // red before: a pull request that never converges looked like every other one (ADR-4718)
+  it('names what repeats without an end with its count, and nothing where nothing does', async () => {
+    const t = await taskWorld();
+    switches(t);
+    serve(t, [
+      row(1, { work: work('waiting', 'rounds_pause', { repeats: { reason: 'many_rounds', count: 12 } }) }),
+      row(2, { work: work('idle', 'fix_review', { repeats: { reason: 'job_again', count: 3 } }) }),
+      row(3),
+    ]);
+    mount(t, ROUTES, `/o/${t.org}/pulls/open`);
+    const [rounds, again, none] = (await rowsOf(3)) as [HTMLElement, HTMLElement, HTMLElement];
+    expect(within(rounds).getByTestId('pulls.every.work.repeats')).toHaveTextContent('12 rounds so far');
+    expect(within(rounds).getByTestId('pulls.every.work.step')).toHaveTextContent('A pause before the next Review 1');
+    expect(within(again).getByTestId('pulls.every.work.repeats')).toHaveTextContent('Same job came again 3 times');
+    expect(within(none).queryByTestId('pulls.every.work.repeats')).toBeNull();
+  });
+
   it('has a text for every state, blocker, step and actor in every language', async () => {
     const [en, de] = await Promise.all([
       import('../../src/core/i18n/lazy/pulls.en.json'),
@@ -245,6 +297,7 @@ describe('the row of an open pull request', () => {
     const keys = [
       ...[...STATES, REVIEW].map((state) => `every.state.${state}`),
       ...WORK_STEPS.map((step) => `every.work.step.${step}`),
+      ...WORK_REPEATS.map((reason) => `every.work.repeats.${reason}`),
       ...WORK_ACTORS.map((by) => `every.work.by.${by}`),
       ...WORK_KINDS.map((kind) => `every.work.kind.${kind}`),
       ...BLOCKERS.map((blocker) => `every.blocker.${blocker}`),
@@ -374,7 +427,6 @@ describe('the parts of the list', () => {
   it('builds the hub query from the address and gives every state a tone', () => {
     expect(queryOf({}, 'newest', null, 'feature')).toEqual({
       kind: 'feature',
-      wg: null,
       repo: '',
       state: '',
       next: '',
@@ -382,12 +434,7 @@ describe('the parts of the list', () => {
       sort: 'newest',
       person: null,
     });
-    // the workgroup of the address goes along; `openAllQuery` names it only with a person
-    expect(queryOf({ onext: 'hub' }, 'newest', OTHER, 'all', undefined, 'a-wg')).toMatchObject({
-      next: 'hub',
-      wg: 'a-wg',
-      person: OTHER,
-    });
+    expect(queryOf({ onext: 'hub' }, 'newest', OTHER, 'all')).toMatchObject({ next: 'hub', person: OTHER });
     // a value of an older link the hub knows no more is never asked for: the hub refuses it
     expect(queryOf({ ostate: 'merged', onext: 'nobody' }, 'newest', null, 'all')).toMatchObject({
       state: '',

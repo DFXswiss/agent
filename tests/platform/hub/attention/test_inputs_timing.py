@@ -1,12 +1,12 @@
 """U-HUB-attention (timing, ADR-1191 sections 2 and 6): the read of the attention inputs (`agent_hub.attention.store.
-read_inputs_all`, which every refresh of a task's record runs) answers within 100 ms in every single run beside
+read_inputs_all`, which every refresh of a task's record runs) answers within the maximum in every single run beside
 `ROWS` links and `ROWS` operations of another task, and its statement reads neither table by a sequential scan.
 
 On develop 57db10d its statement took 120.2 ms in the volume test of #1939, which seeds 1,000,000 links of one other
 task: the task is a parameter of the correlated lookups, so the planner estimated every link to be the task's, expected
 the first match at once and scanned all 1,000,000 links for a task that had none. Where a few tasks hold most links or
 operations - an orchestrating task links hundreds of pull requests - the estimate is the same. The lookups now ask for
-one row in the order of a partial index that leads with the task (`_LINK_OPEN`, `_RUNNING`, `_NEWEST_WORKING`), so the
+one row in the order of a partial index that leads with the task (`LINK_OPEN`, `_RUNNING`, `_NEWEST_WORKING`), so the
 plan reads at most one index entry whatever the statistics say: measured with the planner's custom plan and with its
 generic plan (`plan_cache_mode = force_generic_plan`, as a statement prepared by the pool may run).
 
@@ -27,13 +27,14 @@ import pytest
 from psycopg_pool import ConnectionPool
 
 from agent_hub.attention import pulls, store
+from agent_hub.http import maximum
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.quiet import quiet
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
-BOUND = 0.1
-"""ADR-1191 section 1: every call within 100 ms, each single one."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every call within the maximum, each single one."""
 TRIES = 20
 ROWS = 1_000_000
 """Links and operations of the other task: the volume of #1939's test that found the overrun."""
@@ -143,7 +144,7 @@ def test_the_attention_inputs_read_no_other_tasks_links_or_operations(
 ) -> None:
     measured, other = seeded
     now = datetime.now(UTC)
-    query = store._INPUTS_ALL.format(person=store.person_input("t.id"))
+    query, _params = store._inputs_query([measured], now)
     figures: dict[str, float] = {}
     with hub_pool.connection() as connection:
         connection.autocommit = True

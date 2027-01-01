@@ -10,6 +10,7 @@ Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, wo
 - Deviates from DESIGN.md: no
 - Summary: Workgroup VMs move to the current golden by themselves: once every session on an outdated VM is a paused main session with a complete checkpoint the new VM is made ready and only then the old one deleted; the sessions are restored there at their next prompt; holds are visible with since-time; a member with administration rights can ask for it now (command and button)
   Since the addendum of 2026-12-22 the new VM is left stopped, and a VM without paused sessions gets none.
+  Since the addendum PR-4761 the hub says whether a parent on another device rests, and `vm-pool` notices a stopped VM whose instance is gone.
 
 Implements [Idee 40](../KONZEPT.md#k-idee-40) (the original session with its full context continues, also on another
 VM), [Idee 39](../KONZEPT.md#k-idee-39) (a VM is kept while sessions use it), [Idee 38](../KONZEPT.md#k-idee-38)
@@ -590,6 +591,7 @@ the VM (HOT-38 point 1), which the children prevented.
    works, is idle on another VM, waits for a prompt or a platform continuation, or is unknown to the store hold the
    VM as before, and the switch neither pauses, starts nor stops the VM for them (section 2, step 1): the parent may
    instruct it any moment.
+   Changed by the addendum PR-4761: a parent unknown to the store holds the VM only until the hub says that it rests.
 6. **The bound.**
    The subagent holds of a resting task end in the next pass of task `vm-pool` (60 s) after its
    sessions rest, nested children included.
@@ -724,3 +726,66 @@ On one device the switch ran every 95 seconds until `capacity_exhausted`, and mo
 - A switch never leaves more running VMs, or more memory and disk promised to running VMs, than it found.
 - The first resume of a paused session after a switch waits for the boot of the stopped successor, as a resume on a stopped VM always does.
 - Tests (`tests/platform/runner/vm/test_golden_switch_capacity.py`): outdated VMs without sessions (one stopped, one running) leave no running VM and no promised memory or disk behind, and a VM with paused sessions leaves a stopped successor that its session's resume restarts.
+
+## Addendum PR-4761 (2026-12-31): the hub says whether a parent on another device rests
+
+### Finding
+On a device most stopped, outdated workgroup VMs were held by `subagent` alone, and each of them kept a retired golden on the disk.
+Their children were `suspended`, and their parents had no session row on the device: since [ADR-631](631-a-task-moves-off-a-device-short-of-room.md) section 7 a child may run on another device than its parent.
+The addendum PR-540 judges a child by its parent's row, so `judge` never took such a child for a resting one, and `Turns._rests` kept it.
+Nothing but the end of the task ended that hold.
+A second gap kept rows for longer: the health probe reads running VMs only, so a stopped VM whose Lima instance was deleted by hand stayed in the store, with its golden, until the next restart of the runner.
+
+### Decision
+1. **The hub decides, the device carries it out** (rule E-76).
+   The device state names a `suspended` child with `parent_rests` while its parent and every ancestor rest (`agent_hub.operations.resting`).
+   The device has no threshold and no age rule of its own for it.
+2. **What rests.**
+   An ancestor rests when it is `suspended`, `stopping`, `stopped` or `failed`, or when the hub has no such session any more.
+   Above an ancestor that ends or ended nothing is asked, since everything below it ends with it.
+3. **What keeps the child.**
+   Each reason of the addendum PR-540 has its counterpart at the hub, and the hub adds two only it knows:
+
+   | The device sees | The hub reads |
+   |---|---|
+   | a prompt waits to resume the parent | the pending prompts of a main session, an open routed instruction of a child |
+   | a retryable model error, continued later | `retry_wait_until` |
+   | a credit or model pause that cut a turn | the pause's reason and the transition before it |
+   | nothing | the ancestor's device failed within a turn |
+   | nothing | an instruction the ancestor gave is `accepted` or `executing` |
+
+   The hub cannot read whether a pause cut a turn, so it takes one for a cut when the session was `working` before it, had ended its turn on a model error, or was `idle` for less than 60 seconds.
+   A wrong guess there only keeps the child for longer.
+   The same reasons keep the child when they are its own: a turn of the child that is continued later would be lost with it.
+   They have no time limit, so a parent that is unknown never releases a VM by itself.
+   The device reads its own store for them too (`kept_parents`), now also for the child itself.
+4. **What the device still checks** right before the end: an instruction listed for the child or being handed over, its newest instruction's turn, the child's lock, a person's terminal, and every ancestor it knows itself.
+   It reads the newest device state again for this, under the child's lock, not the one the switch judged by.
+   A parent that resumes in between takes the word back with the next device state, and its instruction does so from its acceptance on, before it is routed.
+   What is left is the time a device state needs to arrive: an instruction accepted in it finds the child ended and fails `not_found`, and the parent still reads the last result.
+   So the parent learns it, and no instruction is lost silently.
+5. **The end is the one of the addendum PR-540** (`Turns.release`), with nothing new for the parent to handle.
+   The hub lists the child `stopped` to the parent's device, which sends the parent a `subagent.finished` notice of its own for this end, without waking it.
+   That device cannot tell this end from another end of a `suspended` child its parent did not ask for, so each of them gets such a notice.
+   `get_subagent_result` answers `stopped` with the last result, and a later instruction is refused `not_found`.
+   After a restart of the parent's runner between the end and its notice, the notice repeats the ID of the last turn's; the result reads the same.
+6. **The bound.**
+   The hold ends with the next device state after the hub's decision (30 s) plus one pass of task `vm-pool` (60 s).
+   The clean-up removes the golden once two of its passes (10 min apart) found it unused.
+   A device that cannot reach the hub acts on the hub's last word: an instruction given meanwhile then fails `not_found` as in point 4.
+7. **Missing instances.**
+   Task `vm-pool` compares its stopped workgroup VMs with one listing of Lima per pass and treats a missing one as the addendum HOT-38 does (`VmManager.missing_pass`).
+   A listing that failed, or that names no instance of any VM or golden the store knows, deletes nothing.
+   A VM somebody works on waits for the next pass.
+   A VM set aside after a failed restart is treated alike, because without its instance there is nothing left to analyse.
+8. `workspace_incomplete` holds as before: work that git does not hold is never deleted by itself.
+
+### Consequences
+- An older runner reads past the field, and an older hub sends none: the child then holds its VM as before.
+  So `parent_rests` alone lets the hub and the runners be released in either order.
+  The storage notice of the same pull request asks for the hub first (`contracts/changes/STORAGE-NOTICE.md`): a newer runner beside an older hub reports `decision_missing` for `vm_held_warn_s` once.
+- For a device with a suspended child the device state decides `parent_rests` in one statement for all of them, by primary keys and partial indexes.
+  It also reads the pending prompts of the `suspended` main sessions among their ancestors that the device does not run, when there are any.
+  A device without a suspended child runs none of this.
+- The conversation and the workspace of such a child are lost with its VM, as the addendum PR-540 accepts.
+- Tests: `tests/platform/hub/operations/test_parent_rests.py` (the hub's decision with every reason), `tests/platform/runner/subagents/test_vm_release.py` and `test_remote.py` (the end, what the parent learns, and one pass that retires the VM and its golden), `tests/platform/runner/vm/test_golden_switch.py` and `test_vm_replace.py` (the switch and the missing instances).

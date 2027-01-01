@@ -12,6 +12,7 @@ for a link no device reports (a `github.merge_base` row), so the pull request st
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -32,6 +33,7 @@ from tests.platform.hub.contexts.test_pr_outcomes import item as outcome
 from tests.platform.hub.contexts.test_pr_outcomes import report as outcomes
 from tests.platform.hub.contexts.test_pr_watch import checkpoints_wg, item, report, watched
 from tests.platform.hub.contexts.test_pr_watch_outcomes import context_of
+from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
 
 pytestmark = without_auto_fix
@@ -59,7 +61,7 @@ def working(checkpoints: Checkpoints, task: str, session: str) -> None:
 
 def candidates(checkpoints: Checkpoints) -> list[UUID]:
     with transaction(checkpoints.outbox.hub.pool) as connection:
-        return completion.pulls_ended(connection)
+        return completion.pulls_ended(connection, checkpoints.outbox.hub.clock())
 
 
 def closed_by_system(checkpoints: Checkpoints, task: str) -> bool:
@@ -92,6 +94,53 @@ def test_the_last_pull_request_merged_while_the_agent_worked_closes_once_it_is_i
     assert caplog.messages == ["contexts.pulls_done completed=1"]
     assert jobs.pulls_done(context) == 0  # closed once
     assert candidates(checkpoints) == []
+
+
+def next_step(checkpoints: Checkpoints, task: str) -> str | None:
+    """The stored next step of the hub (ADR-4783)."""
+    [(found,)] = checkpoints.outbox.desk.rows("SELECT hub_next FROM hub.task_attention WHERE task_id = %s", task)
+    return None if found is None else str(found)
+
+
+def test_a_resting_task_the_hub_is_about_to_book_never_says_that_nothing_happens(checkpoints: Checkpoints) -> None:
+    """ADR-4783: between the end of the agent's turn and the pass of the job the record says that the task goes on by
+    itself; with a pull request that is still open it does not."""
+    context = context_of(checkpoints)
+    task, session = checkpoints.outbox.session()
+    settle(checkpoints, task, session)
+    assert next_step(checkpoints, task) == "nothing"  # no pull request: the hub books nothing
+    working(checkpoints, task, session)
+    assert device_link(checkpoints, session)[0] == 200
+    settle(checkpoints, task, session)
+    assert next_step(checkpoints, task) == "watches_pull"
+    working(checkpoints, task, session)
+    assert outcomes(checkpoints, outcome(session))[0] == 200
+    settle(checkpoints, task, session)
+    assert (next_step(checkpoints, task), candidates(checkpoints)) == ("continues", [UUID(task)])
+    assert jobs.pulls_done(context) == 1
+    assert next_step(checkpoints, task) is None
+
+
+def test_a_task_that_only_waits_for_a_continuation_is_not_finished(checkpoints: Checkpoints) -> None:
+    """ADR-4783: a wait that ends by itself stands in `blocked`, and the turn after it still belongs to the task, so
+    the rule books the task only once the wait is over."""
+    context = context_of(checkpoints)
+    task, session = checkpoints.outbox.session()
+    assert device_link(checkpoints, session)[0] == 200
+    assert outcomes(checkpoints, outcome(session)) == (200, {"items": [answer(TAG, task, "open", "agent")]})
+    desk, hub = checkpoints.outbox.desk, checkpoints.outbox.hub
+    until = hub.clock() + timedelta(minutes=5)
+    desk.execute("UPDATE hub.session SET retry_wait_until = %s WHERE id = %s", until, session)
+    settle(checkpoints, task, session)
+    found = desk.rows("SELECT category, reason FROM hub.task_attention WHERE task_id = %s", task)
+    assert [tuple(row) for row in found] == [("blocked", "model_retry")]
+    assert candidates(checkpoints) == []
+    assert jobs.pulls_done(context) == 0
+    assert outcomes(checkpoints, outcome(session)) == (200, {"items": [answer(TAG, task, "open", "agent")]})
+    desk.execute("UPDATE hub.session SET retry_wait_until = NULL WHERE id = %s", session)
+    settle(checkpoints, task, session)
+    assert jobs.pulls_done(context) == 1
+    assert closed_by_system(checkpoints, task)
 
 
 def test_a_task_whose_first_pull_request_merged_early_closes_after_the_second(checkpoints: Checkpoints) -> None:
@@ -218,6 +267,61 @@ def test_what_keeps_a_task_out_of_the_reconciliation(checkpoints: Checkpoints) -
     assert found["state"] == "idle"
 
 
+def test_a_due_continuation_of_a_refused_turn_keeps_the_task_open(checkpoints: Checkpoints) -> None:
+    """ADR-4686: the model provider refused the last turn and the platform continues it at a known time. The record is
+    `blocked/model_retry`, one of the overview's "No agent", but neither the device's report of the last pull request
+    nor the job books the task: that would stop the session before its next try. Once no try is due, the job books
+    it."""
+    context, desk = context_of(checkpoints), checkpoints.outbox.desk
+    task, session = checkpoints.outbox.session()
+    assert device_link(checkpoints, session)[0] == 200
+    due = checkpoints.outbox.hub.clock() + timedelta(minutes=10)
+    desk.execute("UPDATE hub.session SET retry_wait_until = %s WHERE id = %s", due, session)
+    desk.execute("UPDATE hub.task SET state_reason = 'model_rate_limit' WHERE id = %s", task)
+    settle(checkpoints, task, session)
+    record = "SELECT category, reason FROM hub.task_attention WHERE task_id = %s"
+    assert desk.rows(record, task) == [("blocked", "model_retry")]
+    assert outcomes(checkpoints, outcome(session)) == (200, {"items": [answer(TAG, task, "open", "agent")]})
+    assert desk.rows(record, task) == [("blocked", "model_retry")]
+    assert candidates(checkpoints) == []
+    assert jobs.pulls_done(context) == 0
+    assert desk.rows("SELECT state FROM hub.session WHERE id = %s", session) == [("idle",)]
+    desk.execute("UPDATE hub.session SET retry_wait_until = NULL WHERE id = %s", session)
+    desk.execute("UPDATE hub.task SET state_reason = NULL WHERE id = %s", task)
+    settle(checkpoints, task, session)
+    assert candidates(checkpoints) == [UUID(task)]
+    assert jobs.pulls_done(context) == 1
+    assert closed_by_system(checkpoints, task)
+
+
+def test_a_task_whose_agent_is_being_woken_is_not_closed(checkpoints: Checkpoints) -> None:
+    """KONZEPT E-106: a step of the task ended and the hub is waking its agent for it. The task rests, but it is not
+    finished: the rule waits until the agent worked for that step, and closes it then."""
+    context = context_of(checkpoints)
+    desk = checkpoints.outbox.desk
+    task, session = checkpoints.outbox.session()
+    assert device_link(checkpoints, session)[0] == 200
+    assert outcomes(checkpoints, outcome(session)) == (200, {"items": [answer(TAG, task, "open", "agent")]})
+    now = desk.hub.clock()
+    desk.execute(
+        "INSERT INTO hub.session_ping (id, session_id, kind, level, ref, created_at, attempts, next_at)"
+        " VALUES (%s, %s, 'operation.finished', NULL, %s, %s, 1, %s)",
+        new_id(),
+        session,
+        new_id(),
+        now + timedelta(seconds=1),  # after the session's last turn began
+        now + timedelta(minutes=2),
+    )
+    settle(checkpoints, task, session)
+    assert desk.rows("SELECT reason FROM hub.task_attention WHERE task_id = %s", task) == [("wake_pending",)]
+    assert candidates(checkpoints) == []
+    assert jobs.pulls_done(context) == 0
+    desk.execute("UPDATE hub.session_ping SET delivered_at = %s, next_at = NULL WHERE session_id = %s", now, session)
+    settle(checkpoints, task, session)
+    assert jobs.pulls_done(context) == 1
+    assert closed_by_system(checkpoints, task)
+
+
 DONE_TASKS = """
 CREATE TEMP TABLE done_task AS SELECT gen_random_uuid() AS id FROM generate_series(1, 500);
 INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)
@@ -246,12 +350,7 @@ def test_the_reconciliation_reads_the_transitions_of_its_candidates_alone(
     scene = checkpoints.scene
     for step in DONE_TASKS.split(";\n"):
         owner.execute(step, {"org": scene.org, "wg": scene.wg, "person": scene.writer.id})
-    parameters = {
-        "final": list(completion.FINAL_OUTCOMES),
-        "running": list(completion.RUNNING),
-        "calm": list(completion.NO_AGENT),
-        "limit": completion.RECONCILE_MAX,
-    }
+    parameters = completion.ended_params(checkpoints.outbox.hub.clock())
     for statement in (completion._ENDED_TODOS, completion._ENDED):
         row = owner.execute("EXPLAIN (FORMAT JSON) " + statement, parameters).fetchone()
         assert row is not None

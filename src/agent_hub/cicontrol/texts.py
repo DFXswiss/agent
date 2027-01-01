@@ -55,13 +55,19 @@ def stamped(digest: str, text: str) -> str:
     return stamp + shorten(text, DESCRIPTION_MAX - len(stamp))
 
 
+def conclusion(state: str) -> str:
+    """The conclusion of a check run that ended with `state`. `error` ends as `cancelled`: it is no result of the
+    check."""
+    return CANCELLED if state == "error" else state
+
+
 def phase(context: str, state: str, description: str, before: str | None) -> tuple[str, str | None]:
     """Status and conclusion of the check run that says `state` and `description` (`agent_runner.ci.github.run_phase`
-    and `AppGitHub._phase`). `error` ends as `cancelled`: it is no result of the check. The aggregate of a head whose
-    checks began stays `in_progress` (`before`) between two of them."""
+    and `AppGitHub._phase`). The aggregate of a head whose checks began stays `in_progress` (`before`) between two of
+    them."""
     text = STAMP.sub("", description, count=1)
     if state != "pending":
-        return COMPLETED, CANCELLED if state == "error" else state
+        return COMPLETED, conclusion(state)
     between = context == AGGREGATE and before == IN_PROGRESS and BETWEEN.match(text) is not None
     return IN_PROGRESS if between or RUNNING.match(text) else QUEUED, None
 
@@ -110,60 +116,21 @@ def ended(state: str, reason: str | None, duration_ms: int, counts: Mapping[str,
     return f"{text}: {', '.join(shown)}" if shown else text
 
 
-POINTS = {
-    "offline": "offline",
-    "paused": "closed for new work",
-    "outside": "not open to VMs of this workgroup",
-    "organization": "not assigned to this workgroup itself",
-    "version": "runner too old",
-    "credit": "not available to this organization now",
-    "refused": "refused a VM",
-    "feature": "does not run the hub's checks",
-    "size": "offers no VM of this size",
-    "cpu": "not enough free CPU",
-    "memory": "not enough free memory",
-    "disk": "not enough free disk",
-}
-"""What keeps a device from taking a check, by the word the job keeps (`agent_hub.ciplace.store`, `waits`)."""
-DEVICES_MAX = 800
-"""The longest list of devices of a check run, whose whole text holds `display.TEXT_MAX`."""
-
-
 def _at(time: datetime) -> str:
     return f"{time.astimezone(UTC):%H:%M} UTC"
 
 
-def _short(device: str) -> str:
-    """The ID of a device as the page shows enough of it to tell two apart. No name: a check run is public, and the name
-    of an older runner may be that of its host."""
-    return f"{device[:8]}…{device[-4:]}"
-
-
 def waiting(cpus: int, asked_at: datetime, waits: Mapping[str, Any] | None) -> str:
-    """Why a check waits for a device. Only a judgement of the devices (`room`) says that none has room."""
+    """Why a check waits for a device. Only a judgement of the devices (`room`) says that none has room. A check run is
+    public, so it says nothing about the devices themselves: no ID, no number of them and no reason of a single one
+    (CONTRIBUTING.md, "Which machines exist is data of the hub"). `queue` and `busy` share their words: a check may
+    change between the two with every round, and each change of the words is a write to GitHub."""
     why = None if waits is None else waits.get("why")
     if waits is not None and why == "room":
         judged = _at(datetime.fromisoformat(waits["since"]))
-        said = f"no room for a {cpus}-core CI VM on any of {len(waits['devices'])} devices at {judged}"
-    elif why == "queue":
-        said = "behind an earlier check of the queue"
-    elif why == "busy":
-        said = "no device judged now: other placements of the hub went first"
+        said = f"no device had room for a {cpus}-core CI VM at {judged}"
+    elif why in ("queue", "busy"):
+        said = "not judged now: earlier checks or other work of the hub went first"
     else:
         said = "in the queue for the next round of placements"
     return f"{said}; waits since {_at(asked_at)}"
-
-
-def devices(waits: Mapping[str, Any] | None) -> str:
-    """One line for each device the job judged, with what keeps it from taking the check; empty without a judgement.
-    What does not fit is counted, never left out silently."""
-    if waits is None or waits.get("why") != "room":
-        return ""
-    lines = [f"- {_short(device)}: {POINTS.get(point, point)}" for device, point in sorted(waits["devices"].items())]
-    found: list[str] = []
-    for index, line in enumerate(lines):
-        more = f"- and {len(lines) - index} more"
-        if len("\n".join([*found, line, more])) > DEVICES_MAX:
-            return "\n".join([*found, more])
-        found.append(line)
-    return "\n".join(found)

@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| PUT | `/v1/device/contexts/{object}/chunks/{index}` | device | plain | open, section 5; violation [V-PR3201](../V-PR3201.md) |
+| PUT | `/v1/device/contexts/{object}/chunks/{index}` | device | plain | violation [V-PR5135](../V-PR5135.md) |

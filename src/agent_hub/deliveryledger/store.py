@@ -3,26 +3,35 @@
 
 Every statement reads or writes by key, by the unique `(hook, delivery_id)`, through a partial index of the open gaps
 that starts with `hook`, or by a range of the primary key of `hub.github_delivery_raw`, so it reads only the hook's own
-gaps; every one that changes gaps changes at most `BATCH` of them, so each stays within 100 ms whatever the tables hold
-(ADR-1191; the job's statements are timed as the job's, `agent_hub.http.timing`;
+gaps; every one that changes gaps changes at most `BATCH` of them, so each stays within its maximum whatever the tables
+hold (ADR-1191; the job's statements are timed as the job's, `agent_hub.http.timing`;
 `tests/platform/hub/monitoring/test_delivery_ledger_timing.py` asserts each plan). The open gaps per hook and reason are
 counted on the hook's row as they open and close (`open_failed`, `open_signature`, `open_unstored`), so no reader counts
 them.
 
 - `claim`: the lease of one hook until `until` for the pass `holder`, its row made on first use; None while another
-  pass holds it. `hold`, at the start of every later transaction of the pass, locks the row and answers whether the pass
+  pass holds it, and when one ended too recently (`rested`). `hold`, at the start of every later transaction of the
+  pass, locks the row and answers whether the pass
   still holds it, so no write of a pass whose lease ran out lands (`ledger.LeaseLost`). `release` ends it.
-- `stored_of`: which of the listed delivery IDs `hub.github_delivery_raw` holds (its unique index).
+- `stored_of`: which of the listed delivery IDs `hub.github_delivery_raw` holds (its unique index), each with the hook
+  whose signature verified it and its arrival.
+- `signing_of`, `set_signing`: which hook of the hub signed the webhook, and when (`signing`), on the hook's row.
 - `open_gaps`: append the listed deliveries the hub does not hold, a settled refusal closed at once, with the attempt a
   redelivery names; a `failed` or `unstored` gap is due for its redelivery at once (`ask_at`), a `signature` gap not
-  yet; the reasons of the rows that were new.
+  yet; the reasons of the rows that were new. A refusal `owner` of a delivery the mirror may read (`OURS`) and keeps
+  something of (not `UNREAD`) closes at once as a loss instead, `expired` with the reason `failed` (`LOST`).
   A new `signature` gap clears the hook's `armed_through` in the same statement, so the next arm
   makes it due through an accepted delivery the hook already knows (a delivery GitHub lists late,
   sent before the arm's accepted delivery).
+- `settle_listed`: close as `settled` the open gaps whose delivery the route refused for good in a later attempt
+  (`SETTLED`), with that refusal's reason, which the table's CHECK asks of `settled`; it returns the reasons they had
+  while open, by which the hook's counts move, and how each closed: one refused `owner` whose repository the mirror
+  holds, or that names none, closes `expired` with the reason it had and stays a loss (`OURS`).
 - `close_stored`: close as `stored` the open gaps whose delivery arrived, reading the stored deliveries after the hook's
   cursor `stored_seq` in the order they arrived, with the listing and the arrival of each one that was asked for;
   `set_stored` moves the cursor.
-- The redelivery's statements (S1c) are `agent_hub.deliveryledger.askstore`'s.
+- The statements of the redelivery (S1c) and of the read of a lost delivery's content are
+  `agent_hub.deliveryledger.askstore`'s.
 - `close_expired`, `close_for_import`, `close_signature_for_import`: close what GitHub no longer lists or what an import
   replaces.
 - `save_walk`, `end_walk`, `import_done`, `failed`, `count_open`: the hook's row.
@@ -37,6 +46,9 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
+from psycopg.types.json import Jsonb
+
+from agent_hub.deliveryledger import signing
 from agent_hub.deliveryledger.listing import Attempt
 
 BATCH = 50
@@ -104,17 +116,29 @@ CLAIM = (
     "INSERT INTO hub.gh_hook_health AS h (hook, kind, created_at, updated_at, lease_until, lease_holder)"
     " VALUES (%(hook)s, %(kind)s, %(now)s, %(now)s, %(until)s, %(holder)s)"
     " ON CONFLICT (hook) DO UPDATE SET lease_until = EXCLUDED.lease_until, lease_holder = EXCLUDED.lease_holder,"
-    " updated_at = EXCLUDED.updated_at WHERE h.lease_until IS NULL OR h.lease_until <= %(now)s"
+    " updated_at = EXCLUDED.updated_at WHERE (h.lease_until IS NULL OR h.lease_until <= %(now)s)"
+    " AND (%(rested)s::timestamptz IS NULL OR h.updated_at NOT BETWEEN %(rested)s::timestamptz AND %(now)s)"
     " RETURNING compared_through, compared_at, swept_through, walk_cursor, walk_top_at, walk_started_at, walk_missing,"
     " walk_floor, walk_sweep, walk_accepted_at, stored_seq, open_signature, import_since, import_until, import_before,"
     " first_floor, accepted_at, ask_hold_until, ask_holds, address_state, address_at, armed_through"
 )
 
 
-def claim(connection: Any, hook: str, kind: str, *, holder: UUID, until: datetime, now: datetime) -> Claimed | None:
-    """Take the hook's lease for the pass `holder` until `until` (module docstring)."""
+def claim(
+    connection: Any,
+    hook: str,
+    kind: str,
+    *,
+    holder: UUID,
+    until: datetime,
+    now: datetime,
+    rested: datetime | None = None,
+) -> Claimed | None:
+    """Take the hook's lease for the pass `holder` until `until` (module docstring); with `rested` only when no pass of
+    any process wrote the hook's row since then (its end does, `release`). A row written later than `now`, by a clock
+    set back since, counts as rested, so no clock keeps a hook from being compared."""
     row = connection.execute(
-        CLAIM, {"hook": hook, "kind": kind, "now": now, "until": until, "holder": holder}
+        CLAIM, {"hook": hook, "kind": kind, "now": now, "until": until, "holder": holder, "rested": rested}
     ).fetchone()
     if row is None:
         return None
@@ -161,36 +185,83 @@ def release(connection: Any, hook: str, holder: UUID, now: datetime) -> None:
     )
 
 
-def stored_of(connection: Any, delivery_ids: Sequence[str]) -> frozenset[str]:
-    """The listed delivery IDs that `hub.github_delivery_raw` holds."""
+STORED_OF = (
+    "SELECT delivery_id, CASE WHEN headers ? 'x-hub-signature-256' THEN hook_id END, received_at"
+    " FROM hub.github_delivery_raw WHERE delivery_id = ANY(%s)"
+)
+
+
+def stored_of(connection: Any, delivery_ids: Sequence[str]) -> dict[str, tuple[UUID, datetime] | None]:
+    """The listed delivery IDs that `hub.github_delivery_raw` holds, each with the hub's hook whose signature verified
+    it and its arrival; None for one the ledger took in from GitHub's record, which no signature verified (`contents`).
+    The route stores nothing without a verified signature and `contents` leaves the signature out, so the hub itself
+    decides whether a row has one; what a stored header says is never read."""
     if not delivery_ids:
-        return frozenset()
-    rows = connection.execute(
-        "SELECT delivery_id FROM hub.github_delivery_raw WHERE delivery_id = ANY(%s)", (list(delivery_ids),)
-    ).fetchall()
-    return frozenset(str(row[0]) for row in rows)
+        return {}
+    rows = connection.execute(STORED_OF, (list(delivery_ids),)).fetchall()
+    return {str(row[0]): None if row[1] is None else (UUID(str(row[1])), row[2]) for row in rows}
 
 
+SIGNING = "SELECT signing FROM hub.gh_hook_health WHERE hook = %s"
+SET_SIGNING = "UPDATE hub.gh_hook_health SET signing = %s, updated_at = %s WHERE hook = %s"
+
+
+def signing_of(connection: Any, hook: str) -> list[signing.Run]:
+    """Which hook of the hub signed the webhook `hook`, and when (`signing`)."""
+    row = connection.execute(SIGNING, (hook,)).fetchone()
+    return [] if row is None else signing.loaded(row[0])
+
+
+def set_signing(connection: Any, hook: str, runs: Sequence[signing.Run], now: datetime) -> None:
+    """Keep `runs` (`signing.merged`) on the hook's row, which the pass holds (`hold`)."""
+    connection.execute(SET_SIGNING, (Jsonb(signing.dumped(runs)), now, hook))
+
+
+OURS = "({repository} IS NULL OR EXISTS (SELECT 1 FROM hub.gh_repo m WHERE m.id = {repository}))"
+"""Whether a delivery of the repository with GitHub's ID `repository` (an SQL expression) may be one the hub reads: the
+mirror holds the repository, by its primary key - a delivery of it was stored before -, or GitHub's list named none, so
+nobody knows whose it is. A refusal `owner` of such a delivery says nothing of whose it is (`open_gaps`,
+`settle_listed`)."""
+UNREAD = ("check_suite", "workflow_job")
+"""The events of which the mirror keeps nothing and for which no reader of losses asks (`agent_hub.ghmirror.checks`
+skips both; every reader names its events: `ghmirror.losses.CHECK_EVENTS`, `ghmirror.sessionread.PULL_EVENTS`,
+`automerge.mirrored.EVENTS`). A delivery of one that the route refused says nothing any reader misses, so the refusal
+settles it as before (`open_gaps`): GitHub sends a `check_suite` `requested` to every App that may write checks, whether
+it subscribed or not, hundreds a day."""
+LOST = "lost"
+"""What `open_gaps` answers in place of a reason for a gap it closed at once as a loss (`OPEN_GAPS`): it was never
+open, so it moves no open count and is no missing delivery of a walk."""
 OPEN_GAPS = (
-    "WITH i AS (INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, action, http_status, reason,"
-    " delivered_at, listed_at, closed_at, closed_by, attempt_id, ask_at, repository_id)"
-    " SELECT %(hook)s, d, e, ac, s, re, da, %(now)s,"
-    " CASE WHEN re IN ('request', 'owner', 'size') THEN %(now)s::timestamptz END,"
-    " CASE WHEN re IN ('request', 'owner', 'size') THEN 'settled' END, at,"
-    " CASE WHEN re IN ('failed', 'unstored') THEN %(now)s::timestamptz END, rp"
-    " FROM unnest(%(ids)s::text[], %(events)s::text[], %(actions)s::text[], %(codes)s::integer[],"
+    "WITH t AS (SELECT u.*, u.re = 'owner' AND (u.e IS NULL OR u.e <> ALL(%(unread)s::text[])) AND "
+    + OURS.format(repository="u.rp")
+    + " AS ours FROM unnest(%(ids)s::text[], %(events)s::text[], %(actions)s::text[], %(codes)s::integer[],"
     " %(reasons)s::text[], %(ats)s::timestamptz[], %(attempts)s::bigint[], %(repositories)s::bigint[])"
-    " AS t(d, e, ac, s, re, da, at, rp)"
-    " ON CONFLICT (hook, delivery_id) DO NOTHING RETURNING reason),"
+    " AS u(d, e, ac, s, re, da, at, rp)),"
+    " i AS (INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, action, http_status, reason,"
+    " delivered_at, listed_at, closed_at, closed_by, attempt_id, ask_at, repository_id)"
+    " SELECT %(hook)s, d, e, ac, s, CASE WHEN ours THEN 'failed' ELSE re END, da, %(now)s,"
+    " CASE WHEN re IN ('request', 'owner', 'size') THEN %(now)s::timestamptz END,"
+    " CASE WHEN ours THEN 'expired' WHEN re IN ('request', 'owner', 'size') THEN 'settled' END, at,"
+    " CASE WHEN re IN ('failed', 'unstored') THEN %(now)s::timestamptz END, rp FROM t"
+    " ON CONFLICT (hook, delivery_id) DO NOTHING RETURNING reason, closed_by),"
     " a AS (UPDATE hub.gh_hook_health SET armed_through = NULL"
     " WHERE hook = %(hook)s AND armed_through IS NOT NULL"
     " AND EXISTS (SELECT 1 FROM i WHERE reason = 'signature'))"
-    " SELECT reason FROM i"
+    " SELECT CASE WHEN closed_by = 'expired' THEN '" + LOST + "' ELSE reason END FROM i"
 )
 
 
 def open_gaps(connection: Any, hook: str, gaps: Iterable[tuple[Attempt, str]], now: datetime) -> list[str]:
-    """Append `(attempt, reason)` for each listed delivery the hub does not hold (module docstring)."""
+    """Append `(attempt, reason)` for each listed delivery the hub does not hold (module docstring); the reasons of the
+    rows that were new, `LOST` for one closed at once as a loss.
+
+    A delivery first seen as refused `owner` is closed at once. Where the mirror holds its repository, or GitHub's list
+    named none (`OURS`), the refusal says nothing of whose it is, as in `settle_listed`: the gap closes `expired` with
+    the reason `failed`, the one a delivery the route did not take has while it is lost, so every reader of losses
+    counts it (`ghmirror.losses` leaves the reason `owner` out), one without a repository for every repository. The
+    answer `403` stays in `http_status`. As `owner` a lost failed check would be hidden behind a newer pass of its name.
+    A delivery of an event of `UNREAD` settles as `owner` all the same, and so does one that names a repository the
+    mirror does not hold."""
     found = list(gaps)
     if not found:
         return []
@@ -199,6 +270,7 @@ def open_gaps(connection: Any, hook: str, gaps: Iterable[tuple[Attempt, str]], n
         {
             "hook": hook,
             "now": now,
+            "unread": list(UNREAD),
             "ids": [a.delivery_id for a, _ in found],
             "events": [a.event for a, _ in found],
             "actions": [a.action for a, _ in found],
@@ -210,6 +282,52 @@ def open_gaps(connection: Any, hook: str, gaps: Iterable[tuple[Attempt, str]], n
         },
     ).fetchall()
     return [str(row[0]) for row in rows]
+
+
+SETTLE_LISTED = (
+    "WITH o AS (SELECT g.id, g.reason AS was, t.re, t.re = 'owner' AND "
+    + OURS.format(repository="g.repository_id")
+    + " AS ours FROM unnest(%(ids)s::text[], %(reasons)s::text[],"
+    " %(attempts)s::bigint[], %(ats)s::timestamptz[]) AS t(d, re, at, da)"
+    " JOIN hub.gh_delivery_gap g ON g.hook = %(hook)s AND g.delivery_id = t.d"
+    # one probe of the unique index per listed refusal: the limit keeps the planner from reading the table whole
+    " LEFT JOIN LATERAL (SELECT true AS held FROM hub.github_delivery_raw r WHERE r.delivery_id = t.d LIMIT 1) h"
+    " ON true"
+    " WHERE g.closed_at IS NULL AND t.at IS DISTINCT FROM g.attempt_id AND t.da >= g.delivered_at"
+    " AND h.held IS NULL)"
+    " UPDATE hub.gh_delivery_gap g SET reason = CASE WHEN o.ours THEN g.reason ELSE o.re END, closed_at = %(now)s,"
+    " closed_by = CASE WHEN o.ours THEN 'expired' ELSE 'settled' END FROM o"
+    " WHERE g.id = o.id AND g.closed_at IS NULL RETURNING o.was, g.closed_by"
+)
+
+
+def settle_listed(connection: Any, hook: str, attempts: Iterable[Attempt], now: datetime) -> list[tuple[str, str]]:
+    """Close as `settled`, with the reason of the refusal, the open gaps of the hook whose delivery the route refused
+    for good in one of the listed `attempts` after the one the gap opened with (module docstring); the reason each gap
+    had while it was open, and how it closed. A delivery the hub stored meanwhile is `close_stored`'s.
+
+    A refusal `owner` of a delivery of a repository the mirror holds, or of none GitHub's list named (`OURS`), settles
+    nothing: the hub reads that repository or may read it, so the refusal came from a binding that was missing then or
+    from a hook that did not speak for it, and the delivery is lost like any other. Its gap closes `expired` with the
+    reason it had, so every reader of losses counts it, one without a repository for every repository
+    (`ghmirror.losses` leaves the reason `owner` out); as `owner` a lost failed check would be hidden behind a newer
+    pass of its name. Only a gap that names a repository the mirror does not hold settles as `owner`."""
+    refused: dict[str, Attempt] = {}
+    for attempt in attempts:  # newest first: a delivery keeps its newest refusal
+        if attempt.status_code in SETTLED:
+            refused.setdefault(attempt.delivery_id, attempt)
+    if not refused:
+        return []
+    found = list(refused.values())
+    params = {
+        "hook": hook,
+        "now": now,
+        "ids": [a.delivery_id for a in found],
+        "reasons": [SETTLED[a.status_code] for a in found],
+        "attempts": [a.id for a in found],
+        "ats": [a.delivered_at for a in found],
+    }
+    return [(str(row[0]), str(row[1])) for row in connection.execute(SETTLE_LISTED, params).fetchall()]
 
 
 CLOSE_STORED = (

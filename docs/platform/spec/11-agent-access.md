@@ -200,7 +200,7 @@ implementations check them.
     sets `session.orchestrator_at`, audit `session.orchestrator`, hint `session.orchestrator {session_id}` to the device.
     While the session has a live pairing (open, confirmed or active) the answer is unchanged and nobody is hinted
 - Endpoint: `GET /v1/sessions/{id}/orchestrator`
-  - Auth / right: browser session of the task owner (`owner`)
+  - Auth / right: browser session of the task owner or the owner's agent with full access (`owner`); the agent of a session, a device or another reader `403 forbidden`, a session the user cannot read `404 not_found`
   - Request → Response: → `{session_id,device_id,available,reason,requested_at,pairing}` with `pairing` = null or `{pairing_id,pub:{kem,sig},fp,device_sig,state:"open"|"confirmed"|"active",expires_at,handover}` (the newest live pairing of the session; `handover`: the handover is stored); read resource `session.orchestrator`
 - Endpoint: `POST /v1/device/orchestrator-pairings`
   - Auth / right: device of the session (`device:session`)
@@ -453,20 +453,31 @@ classes `browser` and `agent` (and on anonymous routes), with the user's rights 
 query.
 Equality is the default for routes added later; rule [E-49](../KONZEPT.md#e-49) makes it binding for rights and
 attribution too, also for an agent with its own identity (§5.6).
-Exceptions (one list, each with its reason; only what needs
-the user's authenticator): `POST /v1/passkeys/register/begin`, `POST /v1/passkeys/register/finish` (creating a
+
+**Never less than the person** ([E-107](../KONZEPT.md#e-107), [ADR-4749](../adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md)).
+An agent with full access is never refused, limited, delayed or silently ignored where its user is not, and being an agent is never by itself a reason for another result.
+The same action has the same effect, also in what the hub accepts, keeps and applies afterwards.
+No command sends the user to the web page for something it was asked to do, and none reports success when a part of its effect was refused.
+There are no exceptions.
+The agent has exactly its user's rights and never more; a revoked or replaced agent has none, and a session without full access keeps its limits.
+Where a step is a WebAuthn gesture, the hub and any device that verifies the approval accept the agent's own signature instead, made with its key under full access; nobody copies a passkey, imitates a gesture or records an agent's act as the user's own gesture.
+**What this specification still keeps for the person describes the built state, not a permission**: here, in the sections 4, 5, 8, 11 and 11a and in every other specification such a step is a defect, listed with the group that opens it in ADR-4749 section 4.
+
+The routes the gate still refuses to every agent (`EXCEPTIONS`, one list; each a defect to be opened, ADR-4749 A4, A6, A10, B1 and D1): `POST /v1/passkeys/register/begin`, `POST /v1/passkeys/register/finish` (creating a
 passkey is a WebAuthn `create()` ceremony; the agent tool opens the settings page in the user's browser instead),
 `POST /v1/me/recovery/begin` (starts a WebAuthn assertion; an agent replaces the recovery code with
 `PUT /v1/me/bundles/recovery` and its signed request as the proof).
 The client end of a VNC tunnel
 (`GET /v1/vnc/{request}`) is admitted and decided by its handler: the key that acts as the signer of the request holds it, so an agent with its own identity holds the screens it asked for itself for its user (ADR-106 section 3b).
-Every other key of the user is closed before anything is relayed unless it presents the person's unused one-time pass to that one screen (ADR-106 section 3a), and an agent paired to a platform session, also the hosted orchestrator's, gets none (`human_only`).
-`POST /v1/vnc/{request}/passes` (the pass for the helper on the person's computer, ADR-106 section 3a) is refused to an agent like every other exception of this list.
-A person's own act on GitHub ([ADR-3726](../adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md), [ADR-3819](../adr/3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md)) is never an agent's own.
+Every other key of the user is closed before anything is relayed unless it presents the person's unused one-time pass to that one screen (ADR-106 section 3a), and an agent paired to a platform session, also the hosted orchestrator's, gets none (`human_only`); for the person's own agents, the hosted orchestrator included, both are defects to be opened (ADR-4749 D2 and D3).
+`POST /v1/vnc/{request}/passes` (the pass for the helper on the person's computer, ADR-106 section 3a) is refused to an agent like every other route of this list.
+A person's own act on GitHub ([ADR-3726](../adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md), [ADR-3819](../adr/3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md)) is not an agent's own yet, a defect to be opened (ADR-4749 C1).
 An agent of the person asks for one (`POST /v1/orgs/{org}/person-acts` with `request` null, an entry of `ORCHESTRATOR_EXCEPTIONS`), the person confirms exactly it, and their browser signs the device request `github.person_act`; without that confirmation the hub answers `403 forbidden` (`human_only`).
 `POST /v1/orgs/{org}/person-pulls`, `GET /v1/orgs/{org}/person-acts/{act}` and `PUT /v1/me/github-account` are admitted to the person's own agents.
 An agent's name of an account proves nothing: for a repository the hub does not keep, GitHub names the account to the central executor before anything is read or shown.
 The three that change something refuse an agent paired to a session (`mode_needs_instruction`).
+The release of a pull request that changes rules documents ([ADR-4767](../adr/4767-rules-documents-change-alone-and-with-an-admins-release.md), `POST /v1/orgs/{org}/pulls/{owner}/{name}/{number}/rules-release`) the person's own agents pass on: a local agent and the hosted orchestrator with `pr release-rules`, the hosted orchestrator also with the operation `github.release_rules`.
+The hub checks itself that the person whose agent it is is an admin of that repository on GitHub, and refuses an agent that acts as a session (`mode_needs_instruction`).
 `POST /v1/me/agents` is admitted and decided by
 its handler (KOR-62): an agent of an account with a passkey gets `403 forbidden` (the concept requires the person's
 passkey approval of every new orchestrator, idea 34, ADR-056 §4a and E-49; the agent tool's `pair` opens the pairing
@@ -482,7 +493,7 @@ passkey removal, identity bundles, the recovery code, listing and revoking agent
 The orchestrator acts only through these controlled interfaces (the agent tool and the API, signed with its own key,
 checked and audited by the hub); there is no side path around checks and audit (ADR-056 §4).
 
-With ADR-563 §10.5 (AUTH-07) the exceptions read: the WebAuthn ceremonies need an authenticator (a property of the
+With ADR-563 §10.5 (AUTH-07), superseded by E-107 for an agent with full access, these refusals read: the WebAuthn ceremonies need an authenticator (a property of the
 passkey method; the tool opens the browser), and `POST /v1/me/agents` needs a fresh proof of a sign-in method of the
 account, which a delegated agent key never is – the same rule for every account, without a check on passkeys.
 An
@@ -491,7 +502,7 @@ session.
 
 **Local agents and the hosted orchestrator** ([E-91](../KONZEPT.md#e-91), [ADR-1750](../adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md)).
 For the same user, every platform action is available alike to a locally connected agent, whatever program runs it, and to the hosted orchestrator (§11a), with the same capabilities, scope, approval requirements and results.
-The connection origin alone never grants or denies a platform action, and the exceptions above bind both sides alike.
+The connection origin alone never grants or denies a platform action, and the refusals above, as long as they are built, bind both sides alike.
 Where this specification still keeps a step from one side (§11a, ADR-1528 sections 2 to 4), that is an implementation gap of ADR-1750 section 4, not an exception.
 
 **Several orchestrators of one user** (ADR-2807, `agent_hub.orchestration`, `contracts/changes/ORCHESTRATOR-CLAIM.md`).
@@ -502,6 +513,7 @@ The write's own transaction judges the lead once more under the audit lock, so a
 A note about a pull request (`pull.note`, ADR-2925) is none of these writes: it is a finding for the responsible task, changes nothing of the pull request and is accepted while another one leads it.
 A pull request's own lead decides, without one that of its task.
 The person in the web, an agent without a name and an ordinary session are never held back by a lead.
+That a named agent is held back where its user is not is a defect to be opened (ADR-4749 D13).
 What the hub does not see it cannot refuse: a write a local agent makes at GitHub with its own login, the sealed parameters of a GitHub operation of the hosted orchestrator's session, and the sealed text of a prompt.
 There the agent's rules hold: it asks `mission lead list --pr <owner>/<name>#<n>` first.
 
@@ -521,6 +533,7 @@ A used-up model quota, credit or cost bound stops the passes: `mission passes sh
 An event stays open meanwhile and goes with the first pass afterwards.
 
 **The person's step confirmation** (ADR-1750 gap G1, feature `step_confirmation` of `src/agent_hub/features.json`).
+It is the built state and superseded by E-107: the groups A to C of ADR-4749 open each of these steps to the agent's own signature.
 While the switch is on, an active agent of an account with a passkey - a local agent and the hosted orchestrator alike - takes a step of `agents.scope.ORCHESTRATOR_EXCEPTIONS` and the trust entry of an organization only with the person's single-use confirmation of exactly that request.
 These steps are removing a passkey or an approval key, confirming or revoking agents, a key bundle, the rotation of the credential key, the owner's confirmations and their settings, making a session a main orchestrator with its handover, and an act of the person on GitHub (ADR-3819).
 The first request is refused `403 confirmation_required` with `{confirmation_id, expires_at}`; the person confirms it in the web client with a fresh passkey assertion (`POST /v1/me/step-confirmations/{confirmation_id}/confirm`, which no agent calls) or declines it; the agent's identical request (method, path with query, SHA-256 of the body) within five minutes is admitted once.
@@ -558,6 +571,13 @@ deletes both files.
 Every command prints exactly one JSON object on stdout: `{"ok":true,…}` or
 `{"ok":false,"error":"<code>","next":"<what to do>"}`; exit code 0 or 1; a top-level handler turns every unexpected
 failure into `{"ok":false,"error":"internal"}` without a traceback.
+No command answers `ok: true` when a part of its effect was refused (`agent_platform/refusals.py`).
+A command that goes on after a refusal keeps every field of what was done and answers `ok: false` with `partly_refused`, or with `not_done` when the act asked for did not happen.
+Its list `refused` holds one entry `{step, error, next}` per missing step, with `hub_error`, `status` and `reason` where the hub sent them and the place (`org_id`, `wg_id`, `task_id`).
+A write the hub refused and no code of the command names becomes an entry by itself, with its method and path as the step.
+What an answer shows but could not read stands the same way in `not_read` and leaves `ok: true`.
+An act that waits by design (a merge request in the queue, a Ready handed to its session, a page opened for a person) is `ok: true` and names the state it reached, never the end.
+`tests/platform/tool/test_refusal_guard.py` holds the writing commands to this, `tests/platform/tool/test_refusal_sources.py` the source and the list of the commands.
 No output, log or error ever contains a token,
 key, claim or the secret of an invitation, except the one field `invite_link` of `org invite`, which is marked
 `"secret_fields":["invite_link"]` and meant only for the invitee (and of `register --remote`, meant only for the
@@ -642,6 +662,7 @@ source, the hub's registered routes and the tool's parser of the same checkout a
 section or route of the web client has no row, when a route the browser calls has no `done` row (or only `n/a` and
 `pending` rows with their reason), when a `done` row names a command the tool lacks, or when a command has no example
 in the agent guide.
+A command counts only with the same effect as the action in the web client (E-107); the guards of [ADR-4749](../adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 3 prove the effect, this test proves only that the command exists.
 `agent-platform api <METHOD> <path> [--body <json>|-]` sends any signed request and prints the
 verified answer; it is a fallback, not the way for any action of the web client.
 One row per command group (the
@@ -768,7 +789,7 @@ commands and options as `agent-platform <group> --help` lists them):
     an automatic login of the second program is sent with `extended`, also `program login --mode automatic`, so a check for humans waits for the person (`verify` with `next`);
     No subscription is stored without its account's address (ADR-1892 §6e): every write that creates, uploads, moves or newly releases a record brings it sealed for the owner (`address`) and for the organizations whose members see the record (`addresses`).
     No record exists before its login completed: `add` and `add-many` send `claude.login` or `program.login` with everything the record is to hold (`name`, `note`, `mailbox`), and the device stores it with the address the login itself names; a login that fails leaves nothing behind.
-    The use of `--org` (`orgs`) is set once the login is done (`use` in the result); while it still runs, or when that write failed (`use_failed` with its error), `then` names the command that sets it (`subscriptions use --id … --org …`).
+    The use of `--org` (`orgs`) is set once the login is done (`use` in the result); while it still runs, or when that write failed (`use_failed` with its error, and `partly_refused` with the step `use`), `then` names the command that sets it (`subscriptions use --id … --org …`).
     `use` of a record from before whose account nobody names is `invalid_argument` `address_unknown` (a login stores it), and a transfer's item of such a record fails with `address_unknown`.
     A required organization whose current member key the caller does not hold is `hub_refused` `address_key_missing` with its `org_id`, and the hub's refusal of a write without an address is `hub_refused` `address_required`; each has its own next step.
     `claude login` in the mode `manual` and `credentials set-subscription` with a token that names no address need `--email` the same way.
@@ -929,7 +950,8 @@ commands and options as `agent-platform <group> --help` lists them):
     Names of the organization (`agent_platform/orgname.py`, twin of `web/src/core/org/orgname.ts`): `create` names the default workgroup like the organization, the private organization of `register` and its default workgroup are "Privat <display name>";
     `rename` (admins) writes a new `org.profile` and, in the same request, a `wg.profile` naming the default workgroup alike while its name still follows the organization's (the old org name, "Default" or "Standard"; a name chosen on purpose stays);
     `org show` by an admin writes the names of the default workgroup and the private organization once (a default workgroup still called "Default"/"Standard" is named like the organization;
-    for the founder only – its signing key is the log's `founder` – a private organization still called "Private"/"Privat" or "Privat <an earlier own name>" is named "Privat <own name>", with its default workgroup while that still follows) and returns `org_names` (`renamed`, `kept`, `not_admin`, `no_key`, `failed`; the view never fails on it)
+    for the founder only – its signing key is the log's `founder` – a private organization still called "Private"/"Privat" or "Privat <an earlier own name>" is named "Privat <own name>", with its default workgroup while that still follows) and returns `org_names` (`renamed`, `kept`, `not_admin`, `no_key`, `failed`;
+    the view is answered whole all the same, and a write that failed stands in `refused` with the step `org_names`)
 - Command: `org unique-name --org [--set NAME | --clear]` (ADR-2813)
   - Effect: the organization's unique name in its links (`agent_platform.orguniquename`): without an option its entry of `GET /v1/me` as `unique_name`, `former_names` and `address`; `--set` and `--clear` (admins) send `PUT /v1/orgs/{org}/unique-name` and answer the state after it.
     The hub decides the form and who may hold a name: `params_invalid` at `/unique_name` is `invalid_argument` `unique_name_invalid`, `409 conflict` is `hub_refused` with `reason` `name_taken` or `names_limit`, `403` is `not_admin`; a hub from before the names is `hub_outdated` with nothing sent.
@@ -942,6 +964,10 @@ commands and options as `agent-platform <group> --help` lists them):
     `--auto` names `placement: "automatic"`, KONZEPT E-58), grants (`ungrant` acts on the explicit access only), the workgroup settings, the release of production logs and the record of the workgroup's log queries (`GET`/`PUT /v1/workgroups/{wg}/logs`, ADR-775; switching needs an admin of the organization) and allowed repositories
 - Command: `repo merge-owner list --org <id>`, `repo merge-owner set --org <id> --person <person_id> --merges on|off`
   - Effect: the persons whose finished pull requests the hub merges at once (`GET`/`PUT /v1/orgs/{org}/merge-owners`, ADR-695 addendum of 2026-12-28) with `counts`; `set` only by an admin, never from a session (`mode_needs_instruction`); a `--person` that is no UUIDv7 is `invalid_argument` before anything is sent
+- Command: `pr merge-after --pr <pull> [review1|inherit] [--org <id>]`, `task merge-after --task <id> [review1|inherit]`
+  - Effect: whether an admin released one pull request, or one task with every pull request of it, to merge after Review 1 (`GET`/`PUT …/merge-release`, ADR-1153 amendment of 2026-12-30): shown without a value, set with one;
+    only an admin sets it, never a session (`mode_needs_instruction`), and a pull request that takes no release is `hub_refused` with `merge_release_not_core`, `merge_release_release_pull` or `merge_release_release_base`;
+    `pr show` carries the answer as `merge_release` with one line `merge_release_line`; a failed read is `merge_release_error` with its code, stands in `not_read` and never fails the command
 - Command: `task create --id <task_id>`, `task capture --id <task_id>`
   - Effect: the task ID the creation uses (a UUIDv7, checked before anything is written; without it a new one): a failed `task create` names the `task_id` it sent, a failed `task capture` when the task may exist all the same (`hub.may_have_taken_effect`) or was captured before a later step failed,
     and the same command again with `--id` never creates a second task (a failed `task capture --new-topic` also names the `topic_id` it wrote or may have, and its repetition takes `--topic <topic_id>` instead of `--new-topic`, after `topic create --topic <topic_id>` with its name, so no second topic arises) - the hub refuses a new sealing under a known ID (`409 id_conflict`),
@@ -1169,7 +1195,7 @@ commands and options as `agent-platform <group> --help` lists them):
     the categories `applescript` and `browser` join `host allow`.
     The agent of a platform session (a hosted orchestrator or hosted session) never switches, polls, answers or releases (`403 personal_agent_only`): only the user's personal agent tool is the bridge.
     Errors: `invalid_argument` (reasons `wg`, `task`, `category`, `minutes`), `state_damaged` (`host.json`).
-    The hub's long poll `POST /v1/me/host/poll` (held up to 20 s) is an open call under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6)
+    The hub's long poll `POST /v1/me/host/poll` (held up to 20 s) has a higher maximum with that reason ([E-87](../KONZEPT.md#e-87), [ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md))
 - Command: `diagnose [--task <id>]`
   - Effect: why a task does not start: device, assignment, model access, credentials (incl. expiry; the subscription logins of every provider, a finding only while none of them can be used; an expired one can be used only when a device renews it: an `oauth_login` with its refresh token), last transition, with `reason` and `next` from fixed lists;
     the logins are judged over every own record, listed or not: one with a valid login that serves a session (as the one of the own sessions or by its use) leaves no finding, a login whose record is only measured is `claude_unused` or `openai_unused`, whose `next` is `subscriptions use` and whose `subscription_ids` name the records, also those the list leaves out;
@@ -1184,8 +1210,20 @@ commands and options as `agent-platform <group> --help` lists them):
     a wait or hold the task's attention record names with the reason `quota_wait`, `quota_choice`, `urgency_hold` or `credit_empty` and the session as `ref_id` - the hub's `wait_until`, which the session rows do not carry -,
     or the task's `urgency_hold` naming the session,
     which the hub marks `session_held` after five minutes and never hands to a next attempt) and the other reasons are no finding -,
-    and `session_resume_stuck` while one of its sessions has been `resuming` for more than ten minutes, also when no prompt waits (ADR-1495 section 7, addendum of 2026-12-26), else `task_running`;
-    the reason `model_quota_exhausted` alone holds nothing: it stays on a `suspended` session after the hub lifted its wait (2026-12-19)
+    and `session_resume_stuck` while one of its sessions has been `resuming` for more than ten minutes, also when no prompt waits (ADR-1495 section 7, addendum of 2026-12-26);
+    a task whose turn the model provider refused is `task_continues` with the `retry_at` of the next try, or `task_needs_person` when nothing continues it, each with the `cause` (the reason of the stop, null when unknown; `model_access_unavailable` while a subagent waits for an access that does not exist) and never healthy (ADR-4686);
+    then the task's attention record decides, each finding with the record's `since`:
+    `task_waking` for `wake_pending`, `task_wake_unknown` for `wake_unknown` and `task_wake_undelivered` for `wake_undelivered`, the last two not healthy (ADR-4685),
+    `task_confirmation` for `confirmation`, not healthy: a send of the task waits until a person confirms it (ADR-4759),
+    and its own name for `pulls_unheard` (its computer is silent, so the state of its agent is unknown) and `pulls_unfinished` (the platform's wakes changed nothing), both not healthy (ADR-1517 section 10),
+    and likewise its own name for every reason why the hub cannot prove the end of a resting task, none healthy (ADR-4681 section 9):
+    `ended_early`, `end_unchecked`, `result_unread`, `pull_missing`, `terminal_open`, `files_unsaved` and `files_unknown`;
+    else the state of the task decides (ADR-4759): `task_running`, `task_pending` and `task_starting` with the `waits`, `device_silent` or `test_unreported`, of which only the first is healthy;
+    a resting task is named by what the hub does next with it (`hub_next`, ADR-4783): `task_idle`, healthy, for `nothing` and from an older hub, else `task_continues`, `task_needs_person`, `task_merges`, `task_watches_pull` or `task_unknown`, none healthy;
+    a task that works or waits is `task_needs_person` as well while its record asks a person, and `task_unknown` while the device its wait depends on is silent;
+    the reason `model_quota_exhausted` alone holds nothing: it stays on a `suspended` session after the hub lifted its wait (2026-12-19);
+    a task that neither failed nor is closed nor names the reason it waits for is `session_start_undecided`, before any other finding of it, while one of its sessions has been `requested` for more than 30 seconds although an online device has it, or while its main session has no device and names no reason;
+    `access_decisions_late` (check `access`, also without `--task`) while `access_decisions` of `GET /v1/me` names a decision open for more than 60 seconds that has not failed: the platform is late with the live sessions' subscriptions, no start waits for it (ADR-818 section 6)
 - Command: `models [--org]`, `task model --task --model <model_id|default>`, `task create|start --model`, `window new --model` (ADR-641)
   - Effect: the task's model: `models` prints the hub's one list (`GET /v1/orgs/{org}/models`; without `--org` the only organization, else `org_ambiguous`): the default of the settings, every model of the list with label, `model_id`, its `provider_family` as the hub names it (null when the hub names none or a malformed one;
     ADR-1027 §4), `retires`, context window, output limit, list prices and per access (`subscription`, `operator`, `api_key`, `platform`) whether it offers the model now and why not (`not_offered`, `no_access`, `quota_used_up` with `until`, `not_preferred` when the access preference does not use that access, `dfx_setting` when the fallback settings bar that DFX access, each also as a sentence;
@@ -1283,7 +1321,7 @@ commands and options as `agent-platform <group> --help` lists them):
     the read is `GET /v1/orgs/{org}/pulls/auto-fix?pull=<owner>/<name>#<n>` (`#` as `%23`, 1 to 50 times, `org:member`), whose items name each pull request in lower case in the order asked;
     every opened link then carries its pull request's `auto_fix` (`setting`, `effective`, `state`, `reason`, `last_ordered_at`, `order`, `step`), `auto_fix_line` and `auto_fix_step`, null for one the hub's central state does not hold, for a locked link and while the feature is off;
     `show` carries the same three fields for the pull request itself;
-    an `auto_fix` of another form is null and counted as `auto_fix_unverified`, an answer that names other pull requests is `response_invalid`, and a read that fails is `auto_fix_error` with its code and never fails the command;
+    an `auto_fix` of another form is null and counted as `auto_fix_unverified`, an answer that names other pull requests is `response_invalid`, and a read that fails is `auto_fix_error` with its code and stands in `not_read`, which leaves `ok: true`;
     `auto_fix_step` is the step that unblocks a blocked state, `{reason, text, url}`: the reason of the hub's `step {reason, url}` (else of the state), the tool's fixed text of that reason and the hub's link in the clear as it is (for a fork the GitHub App's install link);
     no read names anything to the hub for the hub to read GitHub, because the hub reads GitHub itself;
     `auto-fix` names the pull request in each organization of its links (`pulls`, each `{org_id, pull, auto_fix, auto_fix_line, auto_fix_step}`, with the found `links`): without a setting by the read, with `on` or `off` by `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix {setting}`;
@@ -1345,6 +1383,8 @@ The answer of `task wait` is the newest output of a main session, never a subage
 A task that waits after a turn is waited for until its main session's final message of that turn (an output whose `stop_reason` does not hand the turn on to a tool) reached the hub, at most 300 seconds.
 When that message did not arrive in time, `timed_out` is true.
 `task wait` names `agent_state`, `agent_reason` (the record's `reason`: for `pull` what the pull request lacks) and `next_action` of the task's attention record, as `task show` does.
+Both also name `agent_since` (the record's `since`), `stands_since` (since when nothing of the task has worked), `wait_until` and `hub_next` (what the hub does next, ADR-4783) as the hub sends them, null from an older hub.
+`task show`, `task list --state` and `status --attention` also carry `pulls_unfinished` true of a failed task whose wakes for an open pull request are used up, and `diagnose` names it after `task_failed` (ADR-1517 section 10).
 A task that no longer works (`idle`, `waiting`, `failed`, `closed`) and whose record waits for a person's answer (`next_action` `answer` or `approve`: an open question or approval, ADR-076 addendum 2026-12-14) has settled at once and is not held for the final message of its turn.
 Its queue is read as for every waiting task: a prompt still in it holds the wait, and `prompt_pending` is true when the time runs out first.
 While the task still works with such an open question (its agent works on in a turn the platform started), `task wait` waits as for every task and names the two fields once the task settled.
@@ -1372,7 +1412,7 @@ the user may send and the `CK` check; after it, catch-up wrapping of every org; 
 `claude watch` run both.
 A scope whose rotation is still owed is never sealed under (`rotation_pending`).
 The result
-names what was done under `upkeep` (only when something was done or failed).
+names what was done under `upkeep` (only when something was done or failed), and a step that failed also stands in `refused` (`partly_refused`).
 In the `CK` check an org whose log does
 not verify entitles nobody; an org whose log the hub refuses makes the check wait (`reason: org_log_unavailable`); a
 loss a rotation handled is kept in `state.json` (`handled_losses`) and not rotated for again, like the browser's
@@ -1382,7 +1422,7 @@ or an active agent of the user wrapped to the tool's agent, never under one only
 of the user's orgs does not verify, an epoch above that bound makes the rotation wait (`reason: cred_epoch_unjudged`).
 A
 retry of `pair --wait` that finds the pairing gone after a claim was sent is `pairing_failed` with
-`reason: claim_lost` (the user disconnects that agent in the settings).
+`reason: claim_lost` (another agent of the account revokes that one with `agents revoke --id`, or the user disconnects it in the settings).
 
 Notification (hub, `agents/notify.py`): every account-changing action of an agent – passkey removed, recovery code
 replaced, identity-bundle slot replaced, agent revoked, role or access changed or member removed, credential
@@ -1519,7 +1559,7 @@ so a client part that holds it is `not_evaluable` (03-api.md §4.6).
 
 Codes (closed list in `agent_platform/errors.py`): `not_paired`, `agent_revoked`, `hub_unreachable`, `hub_timeout`, `hub_refused`,
 `pairing_timeout`, `pairing_failed`, `claude_login_missing`, `claude_login_expired`, `claude_cli_missing`,
-`setup_token_failed`, `no_org`, `no_device`, `not_admin`, `invalid_argument`, `state_damaged`, `internal`, `no_write_access`, `not_inviter`,
+`setup_token_failed`, `no_org`, `no_device`, `not_admin`, `partly_refused`, `not_done`, `invalid_argument`, `state_damaged`, `internal`, `no_write_access`, `not_inviter`,
 `device_request_failed`, `hub_too_old`, `pairing_pending`, `no_pending_pairing`, `pairing_busy`, `already_paired` (ADR-082 §9.14), `last_admin`, `not_found`, `credentials_blocked`,
 `rotation_pending`, `community_key_missing`, `not_own_account` (KOR-62), `mac_unsupported`, `release_unavailable`,
 `admin_cancelled`, `install_failed`, `device_installed`, `not_installed` (KOR-59), `github_login_missing` (KOR-65),
@@ -1530,7 +1570,8 @@ Codes (closed list in `agent_platform/errors.py`): `not_paired`, `agent_revoked`
 --app-id`), `telegram_refused`, `telegram_unreachable` (ADR-904 S2b, `vault telegram`), `sign_in_failed` (ADR-904 S2c,
 `mailbox signin`), `vm_size_invalid` (ADR-1085, org create, wg create and wg placement with --session-vm-cpus: a
 size that is not on offer, with the fixed sentence of the package catalogue and the reason), `deploy_refused`,
-`signing_failed` (ADR-849 §7, `deploy sign`).
+`signing_failed` (ADR-849 §7, `deploy sign`), `constraints_unpublished` (ADR-1316 D-7, a save of the workgroup settings
+whose merge constraints are not published, and `wg settings publish`).
 Every fixed text that names a step with a person has a row in the table "Without a person" of
 `docs/platform/agent-parity.md` with the way without one (`tests/platform/test_without_person.py`).
 
@@ -1575,7 +1616,7 @@ in with another one; `claude service install` syncs once first and installs noth
   - Protection: fragment fingerprint against key swaps; `r` never reaches the hub, so it cannot open `bundle_ct` even with its own key in a phishing link and cannot give the agent a forged identity; the tool verifies logs, wraps and the platform log itself (§8.3)
   - Residual risk: hub serves malicious JavaScript (as `04-crypto.md` §9); withholding data; forged agent rows in the list (labels are not signed)
 - Attacker: Agent (stolen, prompt-injected or careless) pairs an agent of its own
-  - Protection: an agent cannot confirm a pairing **with its agent key**: `POST /v1/me/agents` is not open to agents (§6) and needs the pairing-tagged passkey session.
+  - Protection, the built state and to be opened (ADR-4749 A1; its section 8 names what the opening has to solve): an agent cannot confirm a pairing **with its agent key**: `POST /v1/me/agents` is not open to agents (§6) and needs the pairing-tagged passkey session.
     Several orchestrators at once are allowed (ADR-432); each needs its own approval, has its own keys and certificate and is listed with kind, place and last use, with "Disconnect" per entry
   - Residual risk: under equal rights an agent can replace the recovery code (`PUT /v1/me/bundles/recovery`, signed request, no assertion), run the anonymous recovery with a software authenticator to register a passkey of its own, sign in pairing-tagged with it and confirm a pairing – so a stolen agent key can add agents.
     Countered only by visibility: notifications `recovery_replaced` and `recovery_finished` (passkey added), the passkey list, the agent list, the account audit, "Disconnect all agents" and `runbooks/agent-account-takeover.md`.
@@ -1602,7 +1643,7 @@ in with another one; `claude service install` syncs once first and installs noth
     a record whose author was revoked is `unverifiable` and never used: a GitHub operation that needs it fails at once with the reason and the one step that repairs it (connect the account again), never stays pending, and a commit is never pushed unsigned when the account has a signing key; the web and the tool show the record with reason and step
   - Residual risk: until an admin connects the account again the organization works without it; adding a further orchestrator never causes this (it revokes nobody)
 - Attacker: Many active orchestrators (ADR-432)
-  - Protection: every one is a full delegation of its person (as one was); each has its own keys, certificate and approval: a pairing still needs the person (the passkey gesture, or for the hosted orchestrator the person's browser session, §11a); the list shows all of them; revocation is per agent and leaves the others untouched
+  - Protection: every one is a full delegation of its person (as one was); each has its own keys, certificate and approval: a pairing still needs the person (the passkey gesture, or for the hosted orchestrator the person's browser session, §11a; to be opened, ADR-4749 A1 and A3); the list shows all of them; revocation is per agent and leaves the others untouched
   - Residual risk: there is no upper limit on the number of orchestrators (owner's order); the surface grows with the number of agents a person keeps, and the person decides how many
 - Attacker: An orchestrator of the person closes the task of the hosted orchestrator (ADR-320, ADR-432, ADR-763)
   - Protection: closing a task is a write every agent of the person may make (ADR-056 §4, ADR-1528); the end of the session revokes that hosted orchestrator's agent (`session_ended`, §11.5), and the audit names the agent that acted
@@ -1652,7 +1693,7 @@ in with another one; `claude service install` syncs once first and installs noth
     In such an account several agents may hold the account's identity (the registering agent holds it by design, ADR-082 §7); revoking one of them ends its access at the hub but does not take back its copy of the identity: the remedy is the recovery with the code, which moves the account to the recovering agent and revokes the others, and a rotation of the identity once it exists (roadmap).
     Same class as the row "stolen agent key" for persons, without a person to notice
 - Attacker: Agent of a person's account tries the passkey-free paths
-  - Protection: `POST /v1/me/agents` by an agent and `recovery/finish` with `agent` are refused for an account with a passkey (`403 forbidden`); the last passkey of an account cannot be removed (`last_passkey`), so an agent cannot turn a person's account into one without a passkey
+  - Protection, the built state and to be opened (ADR-4749 A1 and A6): `POST /v1/me/agents` by an agent and `recovery/finish` with `agent` are refused for an account with a passkey (`403 forbidden`); the last passkey of an account cannot be removed (`last_passkey`), so an agent cannot turn a person's account into one without a passkey
   - Residual risk: –
 
 ## 10. Tests
@@ -1660,8 +1701,7 @@ The end-to-end scenarios of the agent access are E2E-49 and E2E-50 (`07-testing.
 are other scenarios).
 Everything else below is part of this package.
 
-Hub: resolver, route parity (every registered user route admits an active agent, the exception list exactly the
-WebAuthn ceremonies and `POST /v1/me/agents`), an agent cannot confirm a pairing, a second pairing leaves the first
+Hub: resolver, route parity (every registered user route admits an active agent, the refused routes exactly `EXCEPTIONS` of §6 until they are opened), the same effect as the person for every writing route (ADR-4749 section 3), an agent cannot confirm a pairing (until A1 is opened), a second pairing leaves the first
 active (two `confirmed`/`active` rows, also under concurrent confirmations; an agent entry without `alongside`
 refused with `client_outdated`, an `alongside` batch refused with `peer_outdated` while a device lacks
 `log.agents_alongside`, ADR-432), notifications of account-changing agent actions, per-source limit, pairing life cycle, gesture

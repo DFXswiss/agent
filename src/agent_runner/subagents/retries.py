@@ -30,7 +30,11 @@ its `operation_id` and the `reason` it waits. This area follows the chain:
   take it). A hub without the field (an older one) decides nothing: the end counts at once;
 - `explained`: the answer of a failed child, and of a child that waits for capacity, carries `reason` (`{code,
   detail?}`) and `cause` for a guest with the contract change `SUBAGENT-RETRY` (`guest_features.SUBAGENT_RETRY`); an
-  older guest gets its answer as before (it would refuse the fields).
+  older guest gets its answer as before (it would refuse the fields);
+- `turn_refused`: a child whose last turn the model provider refused, while the platform still continues it, is answered
+  `idle` with the `cause` of its wait (ADR-4686), and so is a child without a model access;
+- `rests_elsewhere`: the same for a child on another device, from the `wait` the hub lists for it; without one it is
+  answered `unknown`, never `working`.
 """
 
 from __future__ import annotations
@@ -41,7 +45,8 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from agent_runner.sessions.records import LocalSession
+from agent_runner.model.orders import Order
+from agent_runner.sessions.records import LocalSession, time_text
 from agent_runner.subagents import guest_features
 
 FEATURE = "subagent.retry"
@@ -63,6 +68,15 @@ CAUSE_WAITING_DEVICE = (
 )
 """A child that waits since its registration for another reason than capacity (rule E-92, contracts/changes/E-92-V5.md):
 the hub's typed reason, never a device without room it did not have."""
+UNDECIDED = "access_pending"
+"""The reason of a child that has its device and waits for the hub's decision of its model access
+(`agent_hub.models.pending.UNDECIDED`, contracts/changes/SUBAGENT-START-WAITING.md)."""
+CAUSE_WAITING_ACCESS = (
+    "The subagent has its device; the hub has not decided its model access yet ({code}). It starts by itself once that"
+    " is decided."
+)
+CAUSE_STARTING = "Another device starts this subagent and has not reported the start yet."
+"""A child placed on another device for which the hub names no reason to wait."""
 CAUSE_WAITING_STALLED = (
     "The subagent did not start in time on its device ({code}); the platform starts it on another device as soon as one"
     " has room."
@@ -77,6 +91,48 @@ CAUSE_UNDECIDED = (
 CAUSE_FAILED = "The subagent failed ({code}{detail})."
 CAUSE_FAILED_CAPACITY = "The subagent could not start: the device had no {what} for it ({code}{detail})."
 CAUSE_ALONE = " No other device of the workgroup can take it, so the platform does not try it again."
+RESTING = frozenset({"idle", "suspended"})
+"""The states of a live child between two turns."""
+STARTS_S = 60.0
+"""How long after its time a next try still counts as starting (the hub's `derive.RETRY_STARTS_S`)."""
+LOGIN = "authentication_failed"
+CAUSE_REFUSED = (
+    "The model provider refused the subagent's last request ({code}), so it waits since {since}; the platform continues"
+    " its turn at about {due}. Its instructions stay in the queue."
+)
+CAUSE_LOGIN = (
+    "The model provider refused the subagent's sign-in ({code}), so it waits since {since} until a person signs in"
+    " again; the platform then continues its turn by itself. Its instructions stay in the queue."
+)
+CAUSE_MISSING = (
+    "No model access serves the subagent ({code}) since {since}: its credential is gone or its sign-in was refused, and"
+    " no other access is allowed for it. The platform goes on with it by itself once an access serves it again. Its"
+    " instructions stay in the queue."
+)
+CAUSE_USED_UP = (
+    "Every model access the subagent may use is used up ({code}) since {since}; the platform hands it its next"
+    " instruction once one is free again. Its instructions stay in the queue."
+)
+CAUSE_REFUSED_OPEN = (
+    "The model provider refused the subagent's last request ({code}), so it waits since {since}; no time of its next"
+    " try is known. Its instructions stay in the queue."
+)
+CAUSE_LISTED = "The subagent waits since {since} ({code}). Its instructions stay in the queue."
+"""A wait the hub names for another reason than those this runner has a sentence for."""
+CAUSE_UNNAMED = (
+    "The hub lists the subagent as {state} on another device and names nothing it waits for, so it is not known whether"
+    " its instruction runs: the instruction or its result may be on the way, or the hub or the subagent's device is"
+    " too old to name a wait."
+)
+LISTED_CAUSES = {
+    "model_authentication_failed": CAUSE_LOGIN,
+    "model_access_unavailable": CAUSE_MISSING,
+    "model_quota_exhausted": CAUSE_USED_UP,
+}
+LISTED_REFUSALS = frozenset({"model_rate_limit", "model_overloaded", "model_server_error"})
+"""The reasons of `wait` in `remote_children` that a time of the next try may follow (`until`)."""
+WAIT_FIELD = "wait"
+UNKNOWN = "unknown"
 WHAT = {"disk": "disk space", "memory": "memory", "turn": "room while requests of another kind went first"}
 
 
@@ -171,13 +227,15 @@ def cause_of(code: str, detail: str | None, *, waiting: bool, single: bool = Fal
     """`cause` of an answer: one English sentence, two for a refused child no other device can take (`single`); for a
     refused child the hub has not decided about yet (`undecided`) one that promises no retry. For a child that waits
     the sentence is chosen only from the code the hub sent: `capacity_exhausted` (`REASON`) the one of a device without
-    room, `stalled` the one of a start that did not end, any other code the one that names it
-    (`CAUSE_WAITING_DEVICE`)."""
+    room, `stalled` the one of a start that did not end, `access_pending` (`UNDECIDED`) the one of an open access
+    decision, any other code the one that names it (`CAUSE_WAITING_DEVICE`)."""
     what = WHAT.get(detail or "", "room")
     if code == STALLED and (undecided or waiting):
         return (CAUSE_UNDECIDED_STALLED if undecided else CAUSE_WAITING_STALLED).format(code=code)
     if undecided:
         return CAUSE_UNDECIDED.format(what=what, code=code if not detail else f"{code}, {detail}")
+    if waiting and code == UNDECIDED:
+        return CAUSE_WAITING_ACCESS.format(code=code)
     if waiting and code != REASON:
         return CAUSE_WAITING_DEVICE.format(code=code)
     if waiting:
@@ -206,6 +264,86 @@ async def explained(
     out["reason"] = reason_of(code, detail)
     out["cause"] = cause_of(code, detail, waiting=waiting, single=single, undecided=undecided)
     return out
+
+
+async def turn_refused(
+    conn: Any, caller: LocalSession, answer: Mapping[str, Any], child: LocalSession, order: Order | None, *, now: float
+) -> dict[str, Any]:
+    """`answer` about a live child between two turns: when the model provider refused its last one and the platform
+    still continues it (`model.retry`), the child waits and does not work, so the answer says `idle` and names what it
+    waits for since when (ADR-4686, KONZEPT E-106). It has no `final_text`: the instruction is not done. The same for
+    a suspended child whose next instruction waits because its access order `order` names no access
+    (`turns.Turns._hand_over`), and a child whose order waits for an access that does not exist waits for that one, not
+    for a next try. The time of the next try is the one the hub hears too (`model.retry`): the end of a hold behind the
+    answer of another session once the turn's own time came, and none once that passed `STARTS_S` before `now`, as the
+    hub names none to a parent on another device then (`agent_hub.sessions.child_wait.wait_of`)."""
+    cursor = await conn.execute(
+        "SELECT stop_error, failed_at, GREATEST(due_at, held_until) FROM runner.turn_retry WHERE session_id = %s"
+        " AND continued_at IS NULL",
+        (child.id,),
+    )
+    row = await cursor.fetchone()
+    if row is not None and row[2].timestamp() + STARTS_S <= now:
+        row = (*row[:2], None)
+    unserved = order is not None and order.unserved
+    if row is None and not (unserved and child.state == "suspended"):
+        return dict(answer)
+    out = {**answer, "state": "idle"}
+    if await guest_features.current_guest(conn, caller.vm_id, guest_features.SUBAGENT_RETRY):
+        cause = _waits_for(row, order if unserved else None)
+        if cause is not None:
+            out["cause"] = cause
+    return out
+
+
+def _waits_for(row: Any, order: Order | None) -> str | None:
+    """What a child between two turns waits for (`turn_refused`): `row` its refused turn (error, failure, next try or
+    None), `order` its order when that names no access; None when an older hub names no beginning of a wait without a
+    refused turn."""
+    refused = None if row is None else time_text(row[1].timestamp())
+    began = refused if order is None or order.since is None else time_text(order.since)
+    if row is not None and row[0] == LOGIN:
+        return CAUSE_LOGIN.format(code=row[0], since=refused)
+    if order is not None and began is not None and order.missing:
+        return CAUSE_MISSING.format(code=order.reason, since=began)
+    if row is not None and row[2] is None:
+        return CAUSE_REFUSED_OPEN.format(code=row[0], since=refused)
+    if row is not None:
+        return CAUSE_REFUSED.format(code=row[0], since=refused, due=time_text(row[2].timestamp()))
+    return None if order is None or began is None else CAUSE_USED_UP.format(code=order.reason, since=began)
+
+
+async def rests_elsewhere(
+    conn: Any, caller: LocalSession, answer: Mapping[str, Any], state: str, entry: Mapping[str, Any]
+) -> dict[str, Any]:
+    """`answer` about a child on another device that rests in `state` at the hub while its instruction is open
+    (ADR-4686, KONZEPT E-106): `idle` with the cause and the beginning of the `wait` the hub lists in its `entry`.
+    Without one - an older hub, a child whose runner reports no refusal, or an instruction still on its way - nothing
+    here tells whether the instruction runs, so the state is `unknown`; a guest that does not know that state reads the
+    hub's one."""
+    named = listed_cause(entry.get(WAIT_FIELD))
+    if named is not None:
+        out = {**answer, "state": "idle"}
+    else:
+        knows = await guest_features.current_guest(conn, caller.vm_id, guest_features.SUBAGENT_WAITS)
+        out = {**answer, "state": UNKNOWN if knows else state}
+    if await guest_features.current_guest(conn, caller.vm_id, guest_features.SUBAGENT_RETRY):
+        out["cause"] = CAUSE_UNNAMED.format(state=state) if named is None else named
+    return out
+
+
+def listed_cause(wait: object) -> str | None:
+    """The sentence of a `wait` the hub lists for a child elsewhere; None without one this runner can read."""
+    if not isinstance(wait, Mapping):
+        return None
+    reason, since, until = wait.get("reason"), wait.get("since"), wait.get("until")
+    if not isinstance(reason, str) or not isinstance(since, str):
+        return None
+    if reason not in LISTED_REFUSALS:
+        return LISTED_CAUSES.get(reason, CAUSE_LISTED).format(code=reason, since=since)
+    if isinstance(until, str):
+        return CAUSE_REFUSED.format(code=reason, since=since, due=until)
+    return CAUSE_REFUSED_OPEN.format(code=reason, since=since)
 
 
 async def root_of(conn: AsyncConnection[Any], child_id: str) -> str:

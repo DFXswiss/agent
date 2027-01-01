@@ -9,6 +9,7 @@ import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
 import type { Locale } from '../../../src/core/i18n';
 import { FilterPanel, FilterToggle, useFilterCard } from '../../../src/ui/calm/FilterCard';
+import { Info } from '../../../src/ui/calm/Info';
 import { PageHead } from '../../../src/ui/calm/Page';
 import { PICKER_LIMIT } from '../../../src/ui/lists/Picker';
 import { PickerSelect } from '../../../src/ui/lists/PickerSelect';
@@ -88,6 +89,49 @@ describe('the filter card', () => {
     expect(screen.getByTestId('head.title').nextElementSibling).toBe(screen.getByTestId('head.tools'));
     expect(screen.getByTestId('head').className).toBe('flex min-w-0 flex-wrap items-center gap-4 md:-mb-2');
     expect(screen.getByTestId('head.tools')).not.toHaveClass('filter-head-tools');
+  });
+
+  it("marks the place of the heading's (i), whose whole target stays clear of the button, only beside a button", () => {
+    const info = (
+      <Info topic="Page" testId="info">
+        Text
+      </Info>
+    );
+    const lead = () => screen.getByTestId('info').parentElement!;
+    mount(<PageHead title="Page" info={info} filter={<button type="button" data-testid="filter" />} testId="head" />);
+    // a direct child of the marked place, 44 px wide and high: what the rule of the stylesheet takes hold of
+    expect(lead()).toHaveClass('filter-head-lead');
+    expect(lead().nextElementSibling).toBe(screen.getByTestId('filter'));
+    expect(screen.getByTestId('info').tagName).toBe('BUTTON');
+    expect(screen.getByTestId('info')).toHaveClass('h-11', 'w-11', 'shrink-0', '-mr-3');
+    // its 12 px beside the line go to the heading there, and no longer towards the button
+    const styles = readFileSync(join(import.meta.dirname, '../../../src/index.css'), 'utf8');
+    expect(styles).toMatch(/\.filter-head \.filter-head-lead > button \{\s+margin-left: -12px;\s+margin-right: 0;/);
+    cleanup();
+    mount(<PageHead title="Page" info={info} testId="head" />);
+    expect(lead().className).toBe('mr-auto flex min-w-0 items-center gap-x-1');
+  });
+
+  it('opens and closes a card whose search field does not take the focus, which stays on the button', () => {
+    function Bare() {
+      const card = useFilterCard(0);
+      return (
+        <>
+          <FilterToggle card={card} testId="probe" />
+          <FilterPanel card={card} testId="probe">
+            <input data-testid="field" />
+          </FilterPanel>
+        </>
+      );
+    }
+    mount(<Bare />);
+    toggle().focus();
+    fireEvent.click(toggle());
+    expect(screen.getByTestId('field')).toBeVisible();
+    expect(toggle()).toHaveFocus();
+    fireEvent.click(toggle());
+    expect(panel()).toBeEmptyDOMElement();
+    expect(toggle()).toHaveFocus();
   });
 
   it('opens with a click and gives the search the focus; a second click closes it and takes the focus back', () => {

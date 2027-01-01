@@ -28,6 +28,7 @@ from agent_hub.coordinator import carry, scope
 from agent_hub.coordinator.machine import Found
 from agent_hub.device import features as device_features
 from agent_hub.errors import HubError
+from agent_hub.evaluation import decide
 from agent_hub.features import Switches
 from agent_hub.operations import register, review_records, reviews
 from agent_hub.operations.device_state import API
@@ -101,11 +102,12 @@ def seed(ops: Ops, task: str | None, *, head: str = HEAD, listed: bool = True) -
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
         " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, 7,"
         " 'Invented change', 'dev-one', true, 'open', 'develop', 'feature', %s, now(), now(), 'draft', true, false,"
-        " false, now(), 'reconcile')",
+        " false, %s, 'reconcile')",
         new_id(),
         ops.desk.org,
         repo,
         head,
+        ops.hub.clock(),  # a later read by the hub's clock writes the row again (ADR-4716)
     )
     if task is not None:
         ops.desk.execute(
@@ -642,13 +644,17 @@ def test_a_record_puts_its_pull_request_into_the_readers_queue_after_its_commit(
 
 def test_the_signal_of_a_record_queues_the_pull_request_and_nothing_more(monkeypatch: pytest.MonkeyPatch) -> None:
     """`pulls.signals.on_recorded`, as `agent_hub.signals` delivers it: the key of the pull request with the reason
-    `review` into the dirty queue (`handoff.enqueue`), in memory, no statement; the signal is the area's subscriber."""
+    `review` into the dirty queue (`handoff.enqueue`) and once to the next pass of the stored decisions
+    (`decide.again`, KONZEPT E-101), in memory, no statement; the signal is the area's subscriber."""
     waiting = DirtyQueue()
     monkeypatch.setattr(handoff, "QUEUE", waiting)
+    named: list[tuple[UUID, int]] = []
+    monkeypatch.setattr(decide, "again", lambda repo_id, number: named.append((repo_id, number)))
     repo = UUID(str(uuid7()))
     pull_signals.on_recorded(pull_signals.RECORDED, {"repo_id": repo, "number": 7})
     pull_signals.on_recorded(pull_signals.RECORDED, {"repo_id": repo, "number": 7})  # coalesced into one read
     assert waiting.take() == [Item(Key.pull(repo, 7), frozenset({"review"}))]
+    assert named == [(repo, 7)] * 2
     assert dict(pull_signals.SUBSCRIBERS) == {pull_signals.RECORDED: [pull_signals.on_recorded]}
 
 
@@ -1168,7 +1174,7 @@ def test_a_repository_the_hub_does_not_coordinate_or_no_longer_lists_keeps_the_c
 def test_the_recorded_pull_statement_reads_by_keys(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any]
 ) -> None:
-    """`reviews.RECORDED_PULL` (ADR-1191: every statement under an endpoint within 100 ms): with scans off it finds
+    """`reviews.RECORDED_PULL` (ADR-1191: every statement under an endpoint within the maximum): with scans off it finds
     the watch by its primary key and the repository by its key - no sequential scan, no sort."""
     scene = make_scene(writer)
     watch(owner, scene, KEPT, scene.repo)

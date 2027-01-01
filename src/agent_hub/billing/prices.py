@@ -16,7 +16,10 @@ A price list is configuration (a JSON document the operator adds as a new versio
   size name. A list with both forms (a key of the one next to `per_hour`) or with neither is invalid.
 - `in_force(connection, at)` is the version with the greatest `valid_from` at or before `at` (ties: the highest
   version), None before the first version: then nothing is charged and nothing is blocked.
-- `token_charge` and `runtime_charge` price one booking in micro-USD, rounded once, half-even, with exact decimals:
+- `priced(versions, ticks, now)` splits the ticks of a runtime item (`agent_hub.billing.ticks`) at every `valid_from`
+  inside its interval: each part is priced by the version in force while it ran.
+- `token_charge` and `runtime_charge` price one request and one tick in micro-USD, rounded, half-even, with exact
+  decimals; `ticks_charge` adds the rounded amounts of several ticks up, what separate items of them cost:
   token prices are USD per million tokens (= micro-USD per token) times the factor of the DFX access kind; runtime
   prices are USD per VM hour (micro-USD = runtime_ms x hourly price / 3.6), the hourly price of a Lima VM under the
   package form being packages x `per_package_hour`.
@@ -29,7 +32,8 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Mapping
+from collections import Counter
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_EVEN, Decimal
@@ -39,6 +43,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from agent_hub import vm_size
+from agent_hub.billing.ticks import Tick
 from agent_hub.db.kept import Read, rows
 
 Connection = psycopg.Connection[Any]
@@ -329,6 +334,12 @@ def runtime_charge(prices: PriceList, held: Held, runtime_ms: int) -> int:
     return _micro(Decimal(runtime_ms) * hourly_price(prices, held) / _HOUR_MS)
 
 
+def ticks_charge(charge: Callable[[int], int], runtimes: Iterable[int]) -> int:
+    """micro-USD of several ticks: `charge` of the milliseconds of each, added up. Most ticks of an item have the same
+    length, so each length is priced once."""
+    return sum(charge(runtime_ms) * count for runtime_ms, count in Counter(runtimes).items())
+
+
 def customer_prices(prices: PriceList) -> dict[str, Any]:
     """The prices an organization pays under the list (`price_list.customer` of `GET /v1/orgs/{org}/billing`): per
     model of the list, in the order of its document, USD per million input and output tokens times the factor of the
@@ -385,6 +396,40 @@ def between_sent(connection: Connection, start: datetime, end: datetime) -> Call
     for a statement that goes out in a pipeline."""
     asked = connection.execute(BETWEEN, {"start": start, "end": end})
     return lambda: [_version(row) for row in asked.fetchall()]
+
+
+@dataclass(frozen=True)
+class Priced:
+    """The part of a runtime item with one version in force: until when it was, and the ticks that ran meanwhile."""
+
+    end: datetime
+    version: Version
+    ticks: list[Tick]
+
+
+def priced(versions: Sequence[Version], ticks: Sequence[Tick], now: datetime) -> list[Priced]:
+    """The ticks of an item, one after the other without a gap, in parts of one version each, oldest first: a tick
+    within which a version begins is split by the exact length of each part, as the market prices split it
+    (`agent_hub.consumption.prices.spread`). `versions` are those of `between_sent` for a span that covers the item up
+    to `now`. A part without a version in force is left out, it is free, and so is one too short for a millisecond. The
+    device's clock may run ahead of the hub's: a version that begins after `now` prices nothing yet."""
+    from agent_hub.consumption import prices as market  # noqa: PLC0415 - its imports lead back to this module
+
+    end = ticks[-1].end
+    begun = [version for version in versions if version.valid_from <= min(end, now)]
+    known = {"runtime": [(number, version.valid_from) for number, version in enumerate(begun, 1)]}
+    periods = market.in_force(known, "runtime", ticks[0].begin, end)
+    return [
+        Priced(until, begun[number - 1], ran)
+        for (number, _begin, until), ran in zip(periods, market.spread(ticks, periods), strict=True)
+        if number and ran
+    ]
+
+
+def priced_alone(connection: Connection, ticks: Sequence[Tick], now: datetime) -> list[Priced]:
+    """`priced` for an item that reads its versions itself."""
+    until = min(ticks[-1].end, now)
+    return priced(between_sent(connection, min(ticks[0].begin, until), until)(), ticks, now)
 
 
 def stored(connection: Connection, version: int, at: datetime) -> Version | None:

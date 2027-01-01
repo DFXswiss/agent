@@ -22,7 +22,7 @@ from agent_runner.billing import pause as credit
 from agent_runner.credentials import acting
 from agent_runner.errors import RunnerError
 from agent_runner.modes import drivers, state
-from agent_runner.pings import note, op_finished, subagent_finished, wake
+from agent_runner.pings import note, op_finished, same_end, subagent_finished, wake
 from agent_runner.pings.send import stable_ping_id
 from agent_runner.prompts import speaker
 from agent_runner.prompts import wake as prompts_wake
@@ -188,6 +188,34 @@ def test_the_texts_the_line_and_the_ask_class() -> None:
     assert wake.wake_id(PING) == stable_ping_id(wake.KIND, PING) != stable_ping_id(drivers.WAKE_KIND, PING)
     classes = json.loads((ROOT / "contracts" / "ops" / "classes.json").read_text(encoding="utf-8"))
     assert {name for name, found in classes["types"].items() if found == "ask"} == note.ASK
+
+
+def test_wakes_wait_behind_the_continuation_of_a_refused_turn(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, held: set[str]
+) -> None:
+    """Two pings while the platform still continues a turn the model provider refused (`model.retry`): neither starts a
+    turn, which the provider would refuse as well; once the continuation went, one of them wakes the session."""
+
+    async def body(pool: AsyncConnectionPool[Any], env: Env, deliverer: Deliverer) -> None:
+        await _main(pool)
+        await _ping(pool)
+        await _ping(pool, OTHER_PING, ref=OTHER_REF)
+        async with pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO runner.turn_retry (session_id, stop_error, failed_at, due_at)"
+                " VALUES (%s, 'rate_limit', now(), now() + interval '10 minutes')",
+                (MAIN,),
+            )
+        assert not await wake.expect(None, MAIN, PING, note.SUBAGENT, CHILD)
+        assert await wake.run_once(None) == 0
+        assert env.prompts == []
+        assert await _wait_rows(pool) == 0
+        async with pool.connection() as conn:
+            await conn.execute("UPDATE runner.turn_retry SET continued_at = now()")
+        assert await wake.run_once(None) == 1
+        assert len(env.prompts) == 1
+
+    _run(store_dsn, monkeypatch, body)
 
 
 def test_a_ping_wakes_an_idle_main_session(store_dsn: str, monkeypatch: pytest.MonkeyPatch, held: set[str]) -> None:
@@ -445,6 +473,31 @@ def test_the_reconcile_run_hands_over_what_waited(
     _run(store_dsn, monkeypatch, body)
 
 
+def test_several_ends_that_wait_together_are_one_prompt(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, held: set[str]
+) -> None:
+    """The ends of several steps the hub listed (ADR-4685) while the session worked start no prompt; once it rests one
+    prompt goes out, and its first hook shows the session every ping, so no second one follows."""
+    refs = {PING: REF, OTHER_PING: OTHER_REF, "0193000c-0000-7000-8000-0000000000a6": CHILD}
+
+    async def body(pool: AsyncConnectionPool[Any], env: Env, _deliverer: Deliverer) -> None:
+        await _main(pool, "working")
+        for ping_id, ref in refs.items():
+            await _ping(pool, ping_id, kind=note.OPERATION, ref=ref)
+        assert await wake.run_once(None) == 0
+        assert env.prompts == []  # a working session gets no prompt
+        async with pool.connection() as conn:
+            await records.update(conn, MAIN, state="idle")
+        assert await wake.run_once(None) == 1
+        async with pool.connection() as conn:
+            await acting.prompt_accepted(conn, MAIN, env.prompts[0][1])
+            await conn.execute("UPDATE runner.ping SET delivered_at = now() WHERE session_id = %s", (MAIN,))
+        assert await wake.run_once(None) == 0
+        assert len(env.prompts) == 1
+
+    _run(store_dsn, monkeypatch, body)
+
+
 def test_a_restarted_runner_wakes_from_the_stored_ping_alone(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, held: set[str]
 ) -> None:
@@ -488,6 +541,7 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...]]:
     for module in (subagent_finished, op_finished):
         monkeypatch.setattr(module, "send_ping", send_ping)
     monkeypatch.setattr(wake, "expect", expect)
+    monkeypatch.setattr(same_end, "pinger_for", lambda _context: None)  # its own suite: `test_same_end.py`
     return found
 
 

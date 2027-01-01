@@ -18,8 +18,9 @@ never written, logged or passed on):
 - the installation of a repository: the record's `installations` entry of the repository's owner (case-insensitive
   login), else `GET /repos/{owner}/{name}/installation` with the JWT; its granted `permissions` come with that answer,
   or from `GET /app/installations/{id}` for a listed installation. A repository the App is not installed on
-  (`404`) is `NotInstalled`, which the executors answer `repo_not_accessible` with the next step "install the App on
-  the repository" (`ops`). Both are kept for `INSTALLATION_TTL_S`.
+  (`404` of `GET /repos/{owner}/{name}/installation`, `AppTokens.located`, and nothing else) is `NotInstalled`, which
+  the executors answer `repo_not_accessible` with the next step "install the App on the repository" (`ops`). Both are
+  kept for `INSTALLATION_TTL_S`.
 - the token per **(installation, repository, permission set)**: `POST /app/installations/{id}/access_tokens` with
   `repositories: [<name>]` and `permissions` - the permissions the operation's type needs (`wanted`, ADR-681 section 2)
   narrowed to what the installation grants (`narrowed`: a level the installation lacks is left out, so GitHub's own
@@ -28,7 +29,12 @@ never written, logged or passed on):
   refusals of a mint are told apart (`refusal`): the installation is gone or does not reach the repository (`404`, or
   `422` "... not accessible to the parent installation") or does not grant the permissions (`422` "... not granted to
   this installation"); either drops the kept installation and permissions (`AppTokens.forget`) and the mint is tried
-  once more with fresh ones. A listed installation GitHub answers `404` for is `NotInstalled` as well.
+  once more with fresh ones. Neither the first refusal nor a `404` of a listed installation says that the App is not
+  installed: the record may name an outdated installation, and GitHub refuses the former name of a renamed repository
+  the same way. So GitHub is asked for the repository's installation first (`AppTokens.located`, on a failure path
+  only): another installation is used, a redirect is a renamed repository (`GitHubError.moved`, `reach.renamed`), any
+  other failure is passed on, and an installation GitHub names but mints no token for is a failure of the moment
+  (`contradicted`). A `404` of the repository itself after the mint is asked about the same way (`ops.app_client`).
 - a use without a repository takes the first installation of the record, else the first of `GET /app/installations`,
   with `metadata: read` alone and no repository narrowing (`GET /installation/repositories` needs no other
   permission); `github.list_repositories` reads every installation
@@ -491,19 +497,25 @@ class AppTokens:
 
     async def installation(self, jwt: GitHubClient, app: App, repo: str, now: float) -> tuple[int, dict[str, Any]]:
         """The installation of a repository and its granted permissions (module docstring)."""
-        owner = repo.split("/", 1)[0]
-        listed = app.installation_of(owner)
+        cached = self.repos.get((app.app_id, repo.lower()))
+        if cached is not None and cached[2] > now:
+            return cached[0], cached[1]
+        listed = app.installation_of(repo.split("/", 1)[0])
         if listed is not None:
             try:
                 return listed, await self._granted(jwt, app, listed, now)
             except GitHubError as error:
-                if error.kind == "not_found":  # the record names an installation that is gone (uninstalled)
-                    raise NotInstalled(repo, app.slug) from None
-                raise
+                if error.kind != "not_found":
+                    raise
+            # the installation the record names is gone: GitHub says whether another one took its place
+        return await self.located(jwt, app, repo, now)
+
+    async def located(self, jwt: GitHubClient, app: App, repo: str, now: float) -> tuple[int, dict[str, Any]]:
+        """The installation GitHub itself names for `repo` and its permissions, both kept: the only source of
+        `NotInstalled` of these tokens (GitHub's `404`); beside them only `ops.write_client`, which reads nothing at
+        GitHub, raises it. Any other failure is passed on, also the redirect of a renamed repository
+        (`GitHubError.moved`)."""
         key = (app.app_id, repo.lower())
-        cached = self.repos.get(key)
-        if cached is not None and cached[2] > now:
-            return cached[0], cached[1]
         try:
             answer = await jwt.request("GET", f"/repos/{repo}/installation")
         except GitHubError as error:
@@ -562,8 +574,10 @@ class AppTokens:
 
         A refusal of the mint for a repository (`refusal`: the installation is gone or no longer reaches the
         repository, or no longer grants the permissions read from it) drops the kept installation and permissions of
-        the repository (`forget`) and tries once more with fresh ones; refused again, the repository is `NotInstalled`
-        - or GitHub's refusal of the permissions is passed on."""
+        the repository (`forget`) and tries once more with fresh ones. A refusal of the repository first asks GitHub
+        for its installation (`located`): only GitHub's own `404` there is `NotInstalled`, a renamed repository and a
+        failed read are passed on. Refused again, GitHub's refusal of the permissions is passed on, and a repository
+        GitHub names an installation for but mints no token for is a contradiction of the moment (`contradicted`)."""
         again = False
         while True:  # at most twice: the second attempt returns or raises
             if scope.repo is None:
@@ -590,12 +604,14 @@ class AppTokens:
                     if scope.repo is None or kind is None:
                         raise
                     self.forget(app, number, scope.repo)
+                    if kind == REFUSED_REPOSITORY:
+                        await self.located(jwt, app, scope.repo, now)
                     if not again:
                         again = True
                         continue
                     if kind == REFUSED_PERMISSIONS:
                         raise
-                    raise NotInstalled(scope.repo, app.slug) from None
+                    raise contradicted(error) from None
                 self.tokens[key] = (token, until)
                 return Grant(number, token, until, permissions, shared, missing)
 
@@ -632,6 +648,13 @@ def refusal(error: GitHubError) -> str | None:
     if error.kind == "unprocessable" and NOT_GRANTED in message:
         return REFUSED_PERMISSIONS
     return None
+
+
+def contradicted(error: GitHubError) -> GitHubError:
+    """The failure of a mint GitHub refused for the repository, or of a read of the repository it answered `404`
+    (`ops.app_client`), although it names an installation that covers it: one of the two answers is outdated, so it is
+    a failed read of the moment (retryable), never `NotInstalled`."""
+    return GitHubError("invalid_response", status=error.status, retryable=True, message=error.message, call=error.call)
 
 
 def _installation(answer: GitHubResponse) -> tuple[int, dict[str, Any]]:

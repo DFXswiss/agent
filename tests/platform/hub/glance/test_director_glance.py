@@ -8,6 +8,7 @@ import importlib.util
 import sys
 import threading
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -15,9 +16,12 @@ from typing import Any
 
 import httpx
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.pulls.decisions import EARLIER, UNJUDGED, settle
+from tests.platform.hub.seeding import storing
 from tests.platform.hub.tasks.support import frames
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -92,6 +96,28 @@ def test_each_scenario_shows_its_pull_requests_and_stages(ops: Ops, origin: str,
     assert pulls[reverted]["reverted_by"] is not None
     assert len(_glance(ops, task)["pulls"]) == 1 + 3 + 4
     assert frames(published, "task")
+
+
+def test_a_pull_request_the_hub_holds_names_the_condition_instead_of_ready(ops: Ops, origin: str) -> None:
+    """ADR-1869 section 7: the glance follows the hub's stored merge decision, not the row alone."""
+    task, _session = ops.session()
+    [_draft, ready, _closed] = _seed(origin, task, scenario="several").json()["numbers"]
+
+    def shown() -> tuple[bool, Any]:
+        pull = next(p for p in _glance(ops, task)["pulls"] if p["number"] == ready)
+        return pull["merge_ready"], pull["merge_hold"]
+
+    assert shown() == (True, None)
+    held = "UPDATE hub.core_pull_decision SET verdict = 'wait', blockers = '{checks}', rules = %s WHERE number = %s"
+    with storing(ops.hub.pool) as connection:
+        connection.execute(held, (Jsonb({"hold": EARLIER}), ready))
+        settle(connection, datetime.now(UTC))
+    assert shown() == (False, EARLIER)
+    with storing(ops.hub.pool) as connection:
+        # the hub may delete no row (E-66): from here on the decision is one of another pull request
+        connection.execute("UPDATE hub.core_pull_decision SET number = number + 1000 WHERE number = %s", (ready,))
+        settle(connection, datetime.now(UTC))
+    assert shown() == (False, UNJUDGED)
 
 
 def test_the_scenario_many_gives_more_pull_requests_than_the_head_shows(ops: Ops, origin: str) -> None:

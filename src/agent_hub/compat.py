@@ -26,7 +26,8 @@ field it also fails when the hub accepts that registration from a device that an
   keeps the check's own code (H3b: `params_invalid`), never `CODE`;
 - `OUTDATED`: the hub cannot judge an operation of `types` without it and letting it pass would be unsafe, so such a
   registration without it is `rejected` with `CODE` (`label_ci`, ADR-983; `merge_release`, the release merge of the
-  ADR-695 addendum of 2026-12-14);
+  ADR-695 addendum of 2026-12-14); so is a `label_ci` without its `person` (ADR-1517 section 8), whose refusal names
+  no missing field, since the registration names `label_ci` itself (`missing`);
 - `WITH_TYPE`: the runner names it since the change that brought the operation types that carry it; an older runner
   does not know those types and refuses them itself (its contracts), so a registration without it is a defect of the
   runner (`params_invalid`);
@@ -125,6 +126,8 @@ FACTS: dict[str, Fact] = {
     "pull_page": Fact(OPTIONAL, "PR-2279"),
     # ADR-2032 S9: without it the hub's mirror answers the operation nothing and the device reads GitHub as before
     "mirror_target": Fact(OPTIONAL, "ADR-2032"),
+    # ADR-4717: without it the hub answers no ticket for the Git mirror and the device reads GitHub as before
+    "git_mirror": Fact(OPTIONAL, "ADR-4717"),
     # ADR-3800: a runner without it refuses every run but those of the task's own pull requests itself
     "rerun_target": Fact(OPTIONAL, "ADR-3800"),
     # ADR-4487: without it the program of a Review 1 is the one of the session of the task that pushed last
@@ -148,6 +151,8 @@ FACTS: dict[str, Fact] = {
     "plain_comment": Fact(OPTIONAL, "ADR-2925"),
     # ADR-889, addendum of 2026-12-29: `ci.rerun` carries it
     "ci_rerun": Fact(WITH_TYPE, "ADR-889"),
+    # ADR-4767: `github.release_rules` carries it
+    "rules_release": Fact(WITH_TYPE, "ADR-4767"),
 }
 """The register of the module docstring, by field name; `error_code` names the runner's own refusal and comes exactly
 with `local_check: "rejected"` (the contract's `oneOf`). The `types` equal the modules' own (`labels.LABEL_TYPES`,

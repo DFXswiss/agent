@@ -522,8 +522,9 @@ def behind(draft: Readied) -> None:
     draft.scene.execute("UPDATE hub.gh_hook_health SET compared_at = NULL")
 
 
-def foreign_gap(draft: Readied) -> None:
-    gap(draft.scene, "issue_comment", repository=checks.REPO_ID + 1)
+def unplaced_gap(draft: Readied) -> None:
+    """An open gap that names no repository holds every one; one of another repository holds this one no more."""
+    gap(draft.scene, "issue_comment", repository=None)
 
 
 def not_reconciled(draft: Readied) -> None:
@@ -539,7 +540,7 @@ def uncertain(draft: Readied) -> None:
 
 UNLOADED: dict[str, Callable[[Readied], object]] = {
     "the ledger is behind": behind,
-    "a comment of another repository is missing": foreign_gap,
+    "a comment of no named repository is missing": unplaced_gap,
     "the reader did not reconcile": not_reconciled,
 }
 """States in which the build gets no mirror, each for a reason that says nothing of the head's checks."""
@@ -1090,12 +1091,15 @@ def test_only_news_of_a_coordinators_pull_request_is_a_step(
     monkeypatch: pytest.MonkeyPatch, coordinated: bool, changed: bool, repaired: bool, steps: int
 ) -> None:
     stepped: list[Any] = []
+    guarded: list[Any] = []
     monkeypatch.setattr(noted, "note_pull", stepped.append)
+    monkeypatch.setattr("agent_hub.openpulls.noted.note_pulls", guarded.extend)
     repo = UUID(int=3)
     pull = SimpleNamespace(coordinated=coordinated, changed=changed, repo_id=repo, number=7)
     job: Any = SimpleNamespace(pull=pull)
     hubfacts._step(job, repaired=repaired)
     assert stepped == [(repo, 7)] * steps
+    assert guarded == [(repo, 7)] * (changed or repaired)  # the guard waits for the facts in every mode
 
 
 @pytest.mark.parametrize("told", [True, False], ids=["event", "reader"])

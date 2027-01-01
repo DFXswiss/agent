@@ -1,4 +1,4 @@
-"""Check H3f for a release record of `POST /v1/device/operations` answers within 100 ms in every single call (the
+"""Check H3f for a release record of `POST /v1/device/operations` answers within the maximum in every single call (the
 owner's rule for every Agent API endpoint, ADR-1191 section 6; docs/platform/pull-request-records.md, kind `release`).
 
 Every registration of a `github.comment` asks what its task was started to review (`review_runs.of_task`, primary
@@ -31,7 +31,7 @@ import psycopg
 import pytest
 
 from agent_hub.features import Switches
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_release_records import (
@@ -52,7 +52,7 @@ from tests.platform.hub.quiet import quiet
 REPOS, PULLS, LINKS, HEADS = 5, 1000, 3, 3
 BUSY_HEADS, BUSY_LINKS, REVIEWS = 300, 200, 20_000
 ROUNDS = 20
-BOUND_MS = 100.0
+BOUND_MS = maximum.of_ms("POST /v1/device/operations")
 ROUTE = "POST /v1/device/operations"
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 HEAD = "lpad(to_hex(h), 40, '0')"
@@ -121,7 +121,7 @@ def _seed(owner: psycopg.Connection[Any], ops: Ops) -> Any:
 
 @pytest.mark.timing
 @pytest.mark.parametrize("switches", [IN_ADDITION, None], ids=["records-in-addition", "records-decide"])
-def test_every_registration_of_a_release_record_stays_below_100_ms(
+def test_every_registration_of_a_release_record_stays_below_the_maximum(
     ops: Ops,
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,

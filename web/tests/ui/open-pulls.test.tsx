@@ -685,6 +685,12 @@ describe('the fallback read of "Open pull requests"', () => {
       document.dispatchEvent(new Event('visibilitychange'));
     });
   const focus = () => act(() => void window.dispatchEvent(new Event('focus')));
+  /** One turn of the fallback interval of every read of the page: the counts and their course have one each. */
+  const ticksOf = (intervals: { readonly mock: { readonly calls: readonly (readonly unknown[])[] } }) => {
+    const ticks = intervals.mock.calls.filter(([, ms]) => ms === FALLBACK_MS).map(([tick]) => tick as () => void);
+    expect(ticks.length).toBeGreaterThan(0);
+    return () => ticks.forEach((tick) => tick());
+  };
   /** Lets every read that started answer and every follow-up start, so a count after it is exact. */
   const settle = () =>
     act(async () => {
@@ -699,14 +705,13 @@ describe('the fallback read of "Open pull requests"', () => {
     mount(t, PAGES, `/o/${t.org}/pulls`);
     await waitFor(() => expect(screen.getAllByTestId('open-pulls.table.row')).toHaveLength(3));
     expect(state.reads).toBe(1);
-    const tick = intervals.mock.calls.find(([, ms]) => ms === FALLBACK_MS)?.[0] as (() => void) | undefined;
-    expect(tick).toBeDefined();
-    act(() => tick!());
+    const tick = ticksOf(intervals);
+    act(() => tick());
     await settle();
     expect(state.reads).toBe(2);
     // hidden: neither the interval, the change nor a focus reads
     visibility('hidden');
-    act(() => tick!());
+    act(() => tick());
     focus();
     await settle();
     expect(state.reads).toBe(2);
@@ -740,8 +745,8 @@ describe('the fallback read of "Open pull requests"', () => {
     });
     mount(t, PAGES, `/o/${t.org}/pulls`);
     await waitFor(() => expect(release).not.toBeNull());
-    const tick = intervals.mock.calls.find(([, ms]) => ms === FALLBACK_MS)?.[0] as (() => void) | undefined;
-    act(() => tick!());
+    const tick = ticksOf(intervals);
+    act(() => tick());
     focus();
     visibility('visible');
     expect(calls).toBe(1);
@@ -1463,13 +1468,13 @@ describe('the filter by responsible person', () => {
     });
     const { router } = mount(t, PAGES, `/o/${t.org}/pulls/repos/example-org/app?person=${ada}`);
     await waitFor(() => expect(screen.getAllByTestId('open-pulls.repo.row')).toHaveLength(50));
-    expect(reads).toEqual([`repo=example-org%2Fapp&person=${ada}&form=2`]);
+    expect(reads).toEqual([`repo=example-org%2Fapp&person=${ada}&form=3`]);
     expect(screen.getByRole('combobox', { name: 'Responsible person' })).toHaveValue(ada);
     expect(screen.getByTestId('open-pulls.repo.back')).toHaveAttribute('href', `/o/${t.org}/pulls?person=${ada}`);
     readOn('open-pulls.repo.rows');
     await waitFor(() => expect(screen.getByTestId('open-pulls.repo.rows')).toHaveAttribute('data-total', '51'));
     expect(router.state.location.search).toBe(`?person=${ada}&pages=2`);
-    expect(reads.at(-1)).toBe(`repo=example-org%2Fapp&after=11&person=${ada}&form=2`);
+    expect(reads.at(-1)).toBe(`repo=example-org%2Fapp&after=11&person=${ada}&form=3`);
     // "All" through the shell's filter bar: the same pages, read without a person
     fireEvent.change(screen.getByRole('combobox', { name: 'Responsible person' }), { target: { value: '' } });
     await waitFor(() => expect(reads.at(-1)).toBe('repo=example-org%2Fapp&after=11'));

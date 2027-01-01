@@ -643,6 +643,12 @@
         },
         "bytes": {
           "$ref": "../common.json#/$defs/count"
+        },
+        "source": {
+          "$ref": "#/$defs/commit_source"
+        },
+        "mirror_fallback": {
+          "$ref": "#/$defs/mirror_fallback"
         }
       },
       "required": [
@@ -676,6 +682,12 @@
         },
         "bytes": {
           "$ref": "../common.json#/$defs/count"
+        },
+        "source": {
+          "$ref": "#/$defs/commit_source"
+        },
+        "mirror_fallback": {
+          "$ref": "#/$defs/mirror_fallback"
         }
       },
       "required": [
@@ -686,6 +698,26 @@
         "bytes"
       ],
       "additionalProperties": false
+    },
+    "commit_source": {
+      "type": "string",
+      "enum": [
+        "mirror",
+        "github"
+      ],
+      "description": "where the operation read whole commits (ADR-4717): mirror when the Git mirror of the local network gave all of them, else github; absent when it read none and in results of older runners"
+    },
+    "mirror_fallback": {
+      "type": "string",
+      "enum": [
+        "unreachable",
+        "slow",
+        "refused",
+        "miss",
+        "busy",
+        "invalid"
+      ],
+      "description": "why the Git mirror did not give a commit GitHub then gave (ADR-4717); absent when the mirror was not asked or gave every commit"
     },
     "result_github_get_pull_request": {
       "type": "object",
@@ -905,6 +937,12 @@
       ],
       "additionalProperties": false
     },
+    "fork_notice": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "description": "HOT-33 addendum of 2026-12-31: only with fork: what the platform does not run for a pull request from a fork and what helps; absent from runners before it"
+    },
     "result_github_create_branch": {
       "type": "object",
       "properties": {
@@ -916,7 +954,10 @@
         },
         "fork": {
           "$ref": "#/$defs/repo",
-          "description": "the fork of the acting identity the branch was created in (HOT-33: the identity may not write the repository); absent when it was created in the repository itself"
+          "description": "the fork of the acting identity the branch was created in (HOT-33: no account the task may use writes the repository); absent when it was created in the repository itself"
+        },
+        "fork_notice": {
+          "$ref": "#/$defs/fork_notice"
         }
       },
       "required": [
@@ -972,6 +1013,10 @@
         "fork": {
           "$ref": "#/$defs/repo",
           "description": "the fork of the acting identity the branch was pushed to (HOT-33); absent for the repository itself"
+        },
+        "fork_of": {
+          "$ref": "#/$defs/repo",
+          "description": "with fork: the repository the operation named, which the fork's branch belongs to (HOT-33 addendum of 2026-12-31, point 12); absent from runners before it"
         },
         "commits": {
           "type": "array",
@@ -1137,6 +1182,9 @@
         "fork": {
           "$ref": "#/$defs/repo",
           "description": "the fork of the acting identity the head branch is in (HOT-33: head <fork owner>:<head>); absent when the head is a branch of the repository itself"
+        },
+        "fork_notice": {
+          "$ref": "#/$defs/fork_notice"
         }
       },
       "required": [
@@ -2529,6 +2577,9 @@
         },
         {
           "$ref": "#/$defs/result_ci_rerun"
+        },
+        {
+          "$ref": "#/$defs/result_github_release_rules"
         },
         {
           "$ref": "#/$defs/result_github_list_identities"
@@ -4821,6 +4872,12 @@
         },
         "bytes": {
           "$ref": "../common.json#/$defs/count"
+        },
+        "source": {
+          "$ref": "#/$defs/commit_source"
+        },
+        "mirror_fallback": {
+          "$ref": "#/$defs/mirror_fallback"
         }
       },
       "required": [
@@ -9326,6 +9383,48 @@
           "$ref": "#/$defs/result"
         }
       ]
+    },
+    "params_github_release_rules": {
+      "type": "object",
+      "description": "github.release_rules (ADR-4767): the person whose hosted orchestrator asks releases one pull request that changes rules documents, at exactly this head; the hub accepts it only from an admin of the repository on GitHub, and a new head ends it",
+      "properties": {
+        "repo": {
+          "$ref": "#/$defs/repo"
+        },
+        "number": {
+          "$ref": "#/$defs/number"
+        },
+        "head_sha": {
+          "$ref": "#/$defs/sha"
+        }
+      },
+      "required": [
+        "repo",
+        "number",
+        "head_sha"
+      ],
+      "additionalProperties": false
+    },
+    "result_github_release_rules": {
+      "type": "object",
+      "description": "the release the hub keeps for the pull request, the head it counts for and when it was given; it lifts rules_release, not_admin and not_eligible for that head and no other condition of the merge",
+      "properties": {
+        "number": {
+          "$ref": "#/$defs/number"
+        },
+        "head_sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "released_at": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "number",
+        "head_sha",
+        "released_at"
+      ],
+      "additionalProperties": false
     },
     "ci_rerun_checks": {
       "type": "array",

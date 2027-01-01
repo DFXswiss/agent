@@ -55,6 +55,14 @@ prints the figures (`pytest -s`). Every single run of a statement, with either p
 stays below `BOUND_S`, never a percentile. The other reads as a whole and the route, taken at the hub (`HubTime`), are
 printed and not asserted (the registration route's own deferral, `test_dispatch_volume.py`).
 `AGENT_HUB_READY_VOLUME_ROWS` sets `LARGE.rows`.
+
+A second marked test measures the reads of a head's own history after a long outage of GitHub (follow-up of #4697):
+Readies that failed for a reason that passes by itself are no attempt, so nothing bounds them by `MAX_ATTEMPTS`, only
+the growing wait between them (`plan.unsent_wait`). Beside the rows of `LARGE` a report of `REPORT_LINKS` heads has a
+day of such Readies each (`DAY_FAILED`, 52) and one of them a week (`WEEK_FAILED`, 340), 2,888 in all
+(`seeded_outage`). Its slowest call goes to `tests/platform/hub/measured.py` as the piece of work
+`readying.long_outage`, which the row `WORK readying.long_outage` of the response-time list judges at its maximum
+(ADR-3753).
 """
 
 from __future__ import annotations
@@ -80,9 +88,11 @@ from agent_hub.device.features import features_and_version, features_of
 from agent_hub.operations import readying
 from agent_hub.prflow import facts as prflow_facts
 from agent_hub.prflow import live
+from agent_hub.prflow import plan as prflow_plan
 from agent_hub.prflow import ready as ready_job
 from agent_hub.prflow import store as pull_store
 from tests.platform.hub.conftest import HubDatabase, admin_params
+from tests.platform.hub.measured import measured as measured_work
 from tests.platform.hub.operations import test_dispatch_volume as dispatch_volume
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_dispatch_volume import BOUND_S, HubTime, figures, timed
@@ -737,3 +747,96 @@ def test_the_hubs_ready_holds_the_bound_at_production_volume(
         assert not over, f"over {BOUND_S * 1000:.0f} ms at {LARGE.rows} rows: {', '.join(over)}"
     finally:
         monkeypatch.undo()  # the writers of the organizations as before
+
+
+def failed_in(span: timedelta) -> int:
+    """The hub Readies one head gets within `span` while each fails for a reason that passes by itself: the first at
+    once, each further one once the wait after the failures before it ended (`plan.unsent_wait`)."""
+    count, at = 1, prflow_plan.unsent_wait(1)
+    while at <= span:
+        count += 1
+        at += prflow_plan.unsent_wait(count)
+    return count
+
+
+DAY_FAILED = failed_in(timedelta(days=1))
+"""The failed Readies of each head of the report but the first (52)."""
+WEEK_FAILED = failed_in(timedelta(days=7))
+"""The failed Readies of the report's first head (340)."""
+OUTAGE = "refused:github_502"
+"""The outcome of each of them, one that passes by itself (`readying.passes`)."""
+
+
+@pytest.fixture
+def seeded_outage(ops: Ops, seeded_large: tuple[str, str, UUID, str], migrated_db: HubDatabase) -> list[readying.Head]:
+    """The heads of a report after a long outage of GitHub (module docstring): `REPORT_LINKS` other pull requests of
+    the seed (`feed`), all drafts, whose hub Readies failed one every 30 minutes back from 35 minutes ago, so the wait
+    after the newest one ended and the report reads the attempts of every head as well (`readying.Looks.failed`)."""
+    _task, _session, repo, _wg = seeded_large
+    numbers = [1000 + n for n in range(1, REPORT_LINKS + 1)]
+    heads = [hashlib.md5(f"ph-{n}".encode()).hexdigest() + "abcdefab" for n in range(1, REPORT_LINKS + 1)]
+    counts = [WEEK_FAILED] + [DAY_FAILED] * (REPORT_LINKS - 1)
+    key = "md5('out-key-' || k.number || '-' || a) || md5('out-key2-' || k.number || '-' || a)"
+    failures = "unnest(%s::int[], %s::text[], %s::int[]) AS k(number, head, n) CROSS JOIN generate_series(1, k.n) AS a"
+    now = ops.hub.clock()
+    with fixture_setup("seeded_outage"):
+        ops.desk.execute("UPDATE hub.core_pull SET draft = true WHERE repo_id = %s AND number = ANY(%s)", repo, numbers)
+        ops.desk.execute(
+            "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail,"
+            " recorded_at) SELECT md5('out-' || k.number || '-' || a)::uuid, %s, %s, k.number, k.head, 'ready',"
+            f" {key}, 'hub', '{{}}'::jsonb, %s::timestamptz - make_interval(mins => 30 * a + 5) FROM {failures}",
+            ops.desk.org, repo, now, numbers, heads, counts,
+        )  # fmt: skip
+        ops.desk.execute(
+            "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at)"
+            f" SELECT md5('out-run-' || k.number || '-' || a || o)::uuid, %s, {key}, o,"
+            f" %s::timestamptz - make_interval(mins => 30 * a + 5) FROM {failures}"
+            " CROSS JOIN unnest(ARRAY['claimed', %s]) AS o",
+            ops.desk.org, now, numbers, heads, counts, OUTAGE,
+        )  # fmt: skip
+        quiet(migrated_db, "hub.core_pull", "hub.core_pull_intent", "hub.core_pull_intent_run")
+    return [(repo, number, head) for number, head in zip(numbers, heads, strict=True)]
+
+
+@pytest.mark.timing
+def test_a_report_after_a_long_outage_is_measured(
+    ops: Ops, seeded_outage: list[readying.Head], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The statements that read every hub Ready of a head (`readying.NEWEST`, `COUNTS`, `COUNT`, `DRAFTED_AGAIN`), each
+    with the plan for its values and with its generic plan, and a report's look at all its heads as a whole
+    (`readying.Looks`: `failed` and `attempts`), over the history of `seeded_outage`."""
+    monkeypatch.setattr(dispatch_volume, "ROWS", LARGE.rows)  # the printed figures name this module's volume
+    now = ops.hub.clock()
+    repo, number, head = seeded_outage[0]
+    arrays = [list(column) for column in zip(*seeded_outage, strict=True)]
+    statements: dict[str, tuple[str, Any]] = {
+        "NEWEST": (readying.NEWEST, arrays),
+        "COUNTS": (readying.COUNTS, arrays),
+        "COUNT": (readying.COUNT, (repo, number, head)),
+        "DRAFTED_AGAIN": (readying.DRAFTED_AGAIN, {"repo": repo, "number": number, "head": head}),
+    }
+
+    def told(connection: Any) -> None:
+        looks = readying.Looks(heads=list(seeded_outage))
+        for one in seeded_outage:
+            assert looks.failed(connection, one, now) == OUTAGE
+            assert looks.attempts(connection, one) == 0  # none counts against the head (`MAX_ATTEMPTS`)
+
+    slowest: dict[str, float] = {}
+    with ops.hub.pool.connection() as connection:
+        passed = {row[1]: row[7] for row in connection.execute(readying.NEWEST, arrays)}
+        assert passed == {one[1]: WEEK_FAILED if one[1] == number else DAY_FAILED for one in seeded_outage}
+        assert connection.execute(readying.COUNT, (repo, number, head)).fetchone() == (WEEK_FAILED, WEEK_FAILED)
+        for mode in PLANS:
+            connection.execute(f"SET plan_cache_mode = {mode}")
+            try:
+                for name, (statement, params) in statements.items():
+                    print(f"{mode}, plan of {name}:\n{plan(connection, mode, statement, params)}")
+                    run = functools.partial(connection.execute, statement, params, prepare=True)
+                    slowest[f"{name}, {mode}"] = figures(f"long outage, {name}, {mode}", timed(run))["max_ms"]
+            finally:
+                connection.execute("RESET plan_cache_mode")
+        whole = f"readying.Looks, {REPORT_LINKS} heads after a long outage"
+        slowest[whole] = figures(whole, timed(functools.partial(told, connection)))["max_ms"]
+    for name, milliseconds in slowest.items():
+        measured_work("readying.long_outage", milliseconds / 1000, name)

@@ -35,7 +35,9 @@ Since rule [E-66](../KONZEPT.md#e-66) (the hub does not delete, `02-data-model.m
   restored hub counts the device as offline until it connects again; without the workgroups its last pull drained,
   `inbox_drained`, and without what its heartbeats named of its sessions, `reported_states` and `worked_at`, live and in
   its kept rows, as a platform device serves other orgs' workgroups and sessions and these columns are
-  read only while a connection lasts) and the newest VM start queue
+  read only while a connection lasts; also without the figure of its waiting operations, `operations_waiting`, which
+  counts those of every org and is read for an offline device as well: the job `operations.waiting` of the restored hub
+  counts it anew from the operations restored there) and the newest VM start queue
   (`device_vm_queue`) only of the devices the organization owns, with only the entries that name its own tasks;
 - the anonymous UI health counters (`ui_health_daily` and `ui_health_slot`, hub-wide, complete in every export);
 - the kept rows of `row_history` selected like the live rows they were (the org, its workgroups, users, devices,
@@ -245,8 +247,8 @@ append-only sources; `--check` only compares (exit 1 on differences).
 Use it after a suspected projection bug; it
 never changes source rows.
 While the hub keeps running, its one transaction holds an EXCLUSIVE lock on every table that is not append-only, also with `--check`, so every request that writes to one of these tables waits until it ends (`agent_hub.backup.rebuild`).
-The one exception are the tables of `rebuild.NOT_PROJECTED` (`hub.audit_count_closed`, `hub.audit_count_cursor`, `hub.audit_count_open`, `hub.audit_piece_window`, `hub.audit_prefix_count`, `hub.audit_read_wait`, `hub.gh_delivery_gap`,
-`hub.github_held_total`, `hub.github_quota_identity`, `hub.list_total`, `hub.list_total_due`, `hub.model_name`, `hub.operation_count`, `hub.operation_count_delta`, `hub.pr_link_figure`, `hub.pr_link_state`, `hub.pr_link_task_total`,
+The one exception are the tables of `rebuild.NOT_PROJECTED` (`hub.alert_input`, `hub.alert_state`, `hub.audit_count_closed`, `hub.audit_count_cursor`, `hub.audit_count_open`, `hub.audit_piece_window`, `hub.audit_prefix_count`, `hub.audit_read_wait`, `hub.gh_delivery_gap`,
+`hub.github_held_total`, `hub.github_quota_identity`, `hub.list_total`, `hub.list_total_due`, `hub.model_name`, `hub.operation_count`, `hub.operation_count_delta`, `hub.ops_item`, `hub.pr_link_figure`, `hub.pr_link_state`, `hub.pr_link_task_total`,
 `hub.session_figure`, `hub.session_figure_delta`, `hub.session_open_count`, `hub.session_open_delta`, `hub.subscription_overview` and `hub.task_figure`): no rebuilder derives, deletes or writes them, so the rebuild neither locks nor compares them.
 The figures `hub.pr_link_figure` have no foreign key to `hub.wg` for that reason: the rebuild deletes and writes the rows of `hub.wg` again, and the figures stay as they are.
 A read that stores its waiting first row and the read log's sweep do not wait for it, and the hub's writer, which may lock none of the others, still runs the rebuild.
@@ -269,7 +271,7 @@ Progress: `agent_hub_github_mirror_rebuild` names the state (`requested`, `clear
 `agent_hub_github_mirror_lag_seconds` (and the route's `lag_seconds`) jumps at the same moment to the age of the oldest stored delivery and falls with the replay, back to 0 at its end; `agent_hub_github_mirror_differences` keeps its values from before the rebuild until the replay ended.
 The alert rule `agent-hub-mirror-projector-late` reads the lag; it is held while `agent_hub_github_mirror_rebuild` names a state other than `none`, so a rebuild raises no alarm.
 Duration, measured on a work VM with 1 core and PostgreSQL 16 with fsync on (#2110, three runs): a replayed delivery of the sizes GitHub sends (pull requests 25 KB, comments 12 KB) 0.58 to 0.67 ms on average as one step with its commit, slowest 3.3 ms; the clearing of the timing volume (about 400,000 rows) 204 steps, slowest 4.2 ms, about 400 ms in all, while another transaction holds a snapshot.
-For 160,000 stored deliveries that is about 107 s of steps; the job takes at most 500 steps a pass and one pass a second, so the rebuild ends after about six minutes, and every step stays within 100 ms.
+For 160,000 stored deliveries that is about 107 s of steps; the job takes at most 500 steps a pass and one pass a second, so the rebuild ends after about six minutes, and every step stays within the default maximum of a statement.
 
 ## 5. Runner store wipe
 

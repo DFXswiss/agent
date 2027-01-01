@@ -10,7 +10,9 @@ import pytest
 from psycopg_pool import PoolTimeout
 
 from agent_core.record.connection import parse_connection_string
+from agent_hub.db import holders
 from agent_hub.db import pool as pool_module
+from agent_hub.db.advisory import unlock
 from agent_hub.db.opener import Opener
 from agent_hub.db.pool import GENERAL_POOL_MAX, HubPool, left_unchanged, open_pool, single, transaction
 from agent_hub.http import timing
@@ -158,6 +160,33 @@ def test_a_failed_single_statement_is_reset_and_a_broken_connection_replaced(
             connection.execute("SELECT pg_terminate_backend(pg_backend_pid())")
         with single(pool) as connection:
             assert connection.execute("SELECT 1").fetchone() == (1,)
+    finally:
+        pool.close()
+
+
+def test_a_connection_closed_while_it_is_lent_is_replaced_and_its_holder_forgotten(migrated_db: HubDatabase) -> None:
+    """`advisory.unlock` closes the connection when the unlock answers false: the return raises nothing, the pool opens
+    another one in its place, and the work no longer counts as the holder of the ended backend (`holders`)."""
+    pool = open_pool(parse_connection_string(migrated_db.writer_url), min_size=2, max_size=2, timeout=5)
+    assert isinstance(pool, HubPool)
+    try:
+        for _ in range(2):  # as often as the pool has places: a lost one each time would leave none
+            with timing.attributed("test.job"), pool.connection() as connection:
+                backend = connection.info.backend_pid
+                holder = holders.holding(backend)
+                assert holder is not None
+                assert holder.name == "job test.job"
+                assert not unlock(connection, "SELECT pg_advisory_unlock(%s)", (4724,), key=4724, owner="test.job")
+                assert connection.closed
+            assert holders.holding(backend) is None
+        until = time.monotonic() + 10
+        while pool.get_stats()["pool_available"] < 2 and time.monotonic() < until:
+            time.sleep(0.01)
+        assert pool.get_stats()["pool_available"] == 2
+        with pool.connection() as first, pool.connection() as second:
+            assert first.execute("SELECT 1").fetchone() == second.execute("SELECT 1").fetchone() == (1,)
+        with pool.lane(10) as connections:
+            assert len(connections) == 2
     finally:
         pool.close()
 

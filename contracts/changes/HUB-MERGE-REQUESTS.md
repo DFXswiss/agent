@@ -21,18 +21,54 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
 - It shows one line of state: the hub merges once every condition holds, the merge waits in its queue, runs, happened (with `merged_at`), or ended at this head with its reason and what happens next.
 - It shows the conditions of the merge as the tree of the hub (below) while the pull request is open: how many of the points hold and which do not, one segment per point, and every point with what lies under it.
 - The approval of a person is a condition only of a release into `main`: for DFXswiss/agent the card points to the production release of the page (ADR-1821), for another repository a person with write access, or an admin of the organization while the workgroup is not archived, approves the shown head there, which sends `POST /v1/workgroups/{wg}/merge-requests` for exactly that target.
-- It reads the pull request, its tree and the list of the workgroup again every 30 seconds while the pull request is open, no merge waits or runs and the page is visible.
+- It reads the pull request, its tree and the list of the workgroup again at once on each live frame `pulls` of the organization, after a reconnect of the live stream and when the page becomes visible again (KONZEPT E-105), one read at a time.
+  Every 30 seconds while the pull request is open, no merge waits or runs and the page is visible it reads them once more, only as the net for a lost frame.
 
 ## The tree of the merge conditions
 
 - `GET /v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions` (`wg:read`, switch `merge_requests`) answers every condition of the hub's merge of the pull request at its current head: at most three levels, at most ten entries per level.
 - The points of the first level follow the stage: a pull request into `develop`, a release into `staging` or `main`, or a direct change of `main`.
 - An entry has a `state`: `met`, `open`, `running`, `unknown` or `not_needed`; a group is met only when everything under it is met or not needed, and `found` of a group says how many entries are.
-- The state of a rule is the outcome the hub's stored decision of exactly this head kept (`hub.core_pull_decision.rules`, ADR-1869); without such a decision `judged` is false and no rule is met.
-- What the hub's own rows hold comes from them as they are now, also without such a decision: whether the pull request is open and a draft, its base, the conflict, the reviews, the merge blockers and the checks.
-- What only the kept facts hold comes, while the decision has no fresh ones, from the newest facts of exactly this head (`hub.core_pull_decision.shown_rules`): the entry has `refreshing` true, keeps its finding, and is `running` where the outcome would be met or not needed, so an outdated value never stands as a met condition.
-  `facts_built_at` is the time of these facts (null: the hub never read any of this head) and `facts_outdated` says that they are too old to decide on.
-- `unknown` with `never_read` stays for what the hub never read for this head; facts of another head or base are never shown.
+- The state of a rule is the outcome the hub's stored decision of exactly this head and base kept (`hub.core_pull_decision.rules`, ADR-1869); without such a decision `judged` is false and no rule is met.
+- What the hub's own rows hold comes from them as they are now, also without such a decision: whether the pull request is open and a draft, its base, the conflict, the merge blockers and the checks.
+- What was judged or built for another base counts for nothing, as what is of another head: a pull request moved to another base shows neither the stage and the rules of the decision before nor its view, its approvals, its merge commit's checks or a merge request into the old base, only what the hub's own rows and the name of the new base answer, until a decision on facts built for the new base.
+  A decision made meanwhile on the facts of the old base, also fresh ones, stores a view without a time of facts, so the page shows nothing of them; that decision itself and the merge are unchanged by it.
+- What only the kept facts hold comes from one view the hub's background stored with its decision (`hub.core_pull_decision.shown_rules`, KONZEPT E-101): the outcomes on the newest facts of exactly this head and base, and the flag that the hub reads these facts again.
+  With that flag the entry has `refreshing` true, keeps its finding, and is `running` where the outcome would be met or not needed, so an outdated value never stands as a met condition; the approvals say how many these facts counted (`approvals_read`) and are not judged.
+  `facts_built_at` is the stored time of these facts (null: the hub never read any of this head for this base) and `facts_outdated` the stored flag; the client always shows this time.
+  The background turns the flag when the facts can no longer decide, for every open pull request and not only when the job decides it again: when they reach 600 s, and when a change of the pull request or its checks, a failed build or a repository that cannot be read outdates them.
+  It begins at most 0.25 s after that, or right after a pass that still runs; after a lost wake or a restart of the hub, within 60 s.
+  Until then the answer may still call these facts current, while the merge itself refuses them at once.
+  The flag turns off with the next decision on newer facts, or on the same ones once their repository can be read again.
+  Every event that changes what the view would say names its pull request to the job after its commit, and the job decides it at once: a build of its facts that was kept or failed, a change of it or its checks, a review record, its end and its reopening.
+  When what is shown changed, the hub sends the live frame `pulls` of the organization after the commit, so an open page reads the change in under one second after the event (KONZEPT E-105); a decision that says the same sends nothing.
+  An event that concerns every pull request of a repository turns the flags of all its views in batches of 100, each told at once; the decisions follow one after the other, each told within 0.25 s of its own.
+- Stored with the view and only read by the request: the outcome and word of every rule, each check the passed rule of all checks excused (its kind, GitHub ID, status and conclusion with the finding shown), the number of approvals and, with the flag, the entries of the workgroup's green checks and approvals.
+  For these the request compares no age and no time; it finds an excused check by these four values, so one that changed since shows its own state.
+  The view names every excused check, without a bound.
+- Stored with the view as well, each as its state and finding: Review 1, Review 2, the reviews of a release as one entry of both together, and the merge blockers of a review that is missing.
+  The background takes them from the review columns of the head while the switch `records_decide` is on, with the time it read them, which is the `read_at` of these entries.
+  A new review record begins the job's next pass at once with its pull request, so the entries follow within that pass; a record of a pull request that is not open any more changes these entries of its kept view alone.
+  Before the first decision of a head the entries of its reviews are `unknown` with `never_read`.
+  When a pull request ends, the background stores its view with the flag, so one opened again at the same head shows nothing old as current before its next decision, and the rules of an ended decision count for no open pull request; one that is not open shows the view from before the last reading.
+  That such a pull request shows its last state says the stored `state` of the answer (`closed` or `merged`), with the time of the facts; the client says so beside this time.
+  The request gives each stored outcome its `state` and finding by a fixed table, for example `running` for a rule that failed with the word `pending`.
+  Without a stored view of this head and base the request takes the decision's own rules where that judged fresh facts, excuses no check, and the approvals a link asks for are `unknown`.
+- Put together by the request from the hub's rows of now, and by nothing stored:
+  - the groups with their state and how many entries hold, `done`, how many checks passed of those that count, the order of the checks, and which entries stand for more than ten;
+  - the stage by the name of the base alone, while neither the view nor the decision of this head names one;
+  - whether the pull request is open, a draft and in conflict, the merge blockers its review records name, and the state of each check that is not excused;
+  - whether the pull request or a check of GitHub's merge commit changed after the decision, which takes a passed rule on the checks or the conflict back to `facts_waiting`;
+  - the workgroup's constraints by the executor's own check, which also asks whether the facts are fresh; its answer on the green checks and approvals counts only while the view is not read again;
+  - a link's extra conditions: its approvals, the stored number against the setting of now, its named checks and the minutes left of its quiet time;
+  - why a required check has not started, how long a check runs and usually takes, and what a person's merge order lifts;
+  - the entries of the hub itself: the freeze, the fresh facts, the commit and the policy of the decision, the assessor, the queue of the base, the last merge request, the approval and what the coordinator does.
+- The client works out no state and shows `done` as the hub counted it.
+  It names at most four points that are not done and says how many more there are, picks the finding that holds a group, and marks a row whose state differs from the answer before.
+- `refreshing` of a group is always false: its own flag would have to be worked out in the request.
+- For a head the hub has no facts of, the view holds what the names of the branches and the hub's approval policy answer alone: whether the head branch may be released into the base, and that the base asks for no reviews.
+  Which bases a repository allows for its other pull requests stands in its trusted configuration, which comes with the facts, so that stays `unknown`.
+- `unknown` with `never_read` stays for what the hub never read for this head and base; facts of another head or base are never shown.
 - The fields `refreshing`, `facts_built_at` and `facts_outdated` are additive; a client that does not know them shows such an entry as `running`.
 - While the pull request or one of its checks changed after that decision, a passed rule that rests on the checks (all checks, the guard, the release gate, the migrations) is `running` with `facts_waiting`, and so is the conflict until GitHub's answer for the current base is known; a conflict the hub's row names for the current base is `open`.
 - A failed rule of the conflict is `unknown` with `conflict_unjudged` unless GitHub's answer for the current base is a conflict.
@@ -70,6 +106,7 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
 - One request is taken from the list, since ADR-1660 has no route of one request.
 - Its decision history is the audit the hub writes for every transition: `GET /v1/orgs/{org}/audit?action=pr.merge_request&wg={wg}&target={request}&from={created_at}&limit=200`, filtered by the hub to the request, followed along `next_before` for at most 5 pages, the rows whose `target_id` is the request, oldest first.
 - A row after a refusal of GitHub also names `github_status` and `github_cause` (`contracts/audit/pr.merge_request.json`, ADR-1660 section 4); a client that does not know them reads the row as before.
+- A row about the hub's merge of the base into the pull request also names `head_sha`, `base_tip` and `base_round` (ADR-1660 section 4, "The base is taken in"); a client that does not know them reads the row as before.
 - When the 5 pages do not reach the end, the clients say that older transitions are not shown (`history_cut`).
 - A reader the audit refuses (`forbidden`, `not_found`) still sees the request, and the clients say that the person may not read the history; a failed read is said as such, the web client with a retry.
 - Every route the clients call is one the hub registers with #1660 (`tests/platform/test_agent_parity.py`).
@@ -98,10 +135,17 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
   - Before a request is taken: `no_grant`, `stale_head`, `base_mismatch`, `not_open`, `frozen`, `duplicate`, `idempotency_mismatch`.
   - Before the write: `rights_lost`, `grant_revoked`, `switch_off`, `order_ended`, `opt_out`, `task_closed` (only for the origin `coordinator`), `no_merge_account` and `link_conditions` (only for the origins `coordinator` and `owner`), `link_opened` (only for the origin `owner`), `pull_unknown`, `policy_changed`, `assessment_unavailable`, `assessment_failed`, `cancelled`.
     The workgroup's own criteria refusing exactly the head (ADR-1316 D-7): `branch_protected`, `checks_not_green`, `approvals_missing`.
-  - While it waits or fails: `lease_expired`, `enqueued` (it waits in its base's merge queue), `owner_changed`, `writer_unavailable` (the credential provider gave no GitHub token, so nothing was written), `read_failed` (GitHub gave no answer whether it merged), `unclear`, `github_refused`, `merge_unconfirmed`, `merge_unconfirmed_workflows`, `attempts_exhausted`.
+  - While it waits or fails: `lease_expired`, `enqueued` (it waits in its base's merge queue), `owner_changed`, `review_rule_changed`, `writer_unavailable` (the credential provider gave no GitHub token, so nothing was written), `read_failed` (GitHub gave no answer whether it merged), `unclear`, `github_refused`, `merge_unconfirmed`, `merge_unconfirmed_workflows`, `attempts_exhausted`.
     A request waits without a reason while the hub has no writer (ADR-1660 section 7).
     `superseded`: a cancel stopped the request while it waited with `merge_unconfirmed` or `merge_unconfirmed_workflows`, and the merge a person's own account writes ended it `cancelled` and took its place (ADR-1660 section 4).
+    It also ends every `queued` request of the hub when a person asks for the merge, except one in GitHub's merge queue and one that waits with `merge_unconfirmed` or `merge_unconfirmed_workflows`.
+    Such an end refuses nothing about the head: the hub may ask again once the person's request ended without the merge.
+    The hub takes the base in first (ADR-1660 section 4, "The base is taken in"), only for its own automatic requests.
+    While it waits, `queued`: `base_taking` (the base is merged into this head), `base_place` (another pull request with a common file goes first), `base_session` (a session or a conflict order works on the branch), `base_unread` (what the base changed did not read) and `base_unconfirmed` (no new head came within 10 minutes).
+    Its ends, `refused`: `base_rounds` (three base merges in a row), `base_unwritable` (the hub cannot write the branch), `base_unverified` (GitHub did not verify the merge commit) and `base_refused` (GitHub refused, for example for a conflict).
+    After 30 minutes of waiting, also `refused`: `base_unknown` (what the base changed did not read), `base_occupied` (a session or a conflict order still worked on the branch), `base_unsent` (the call was not sent or GitHub did not take it) and `base_lost` (the call may have been made, and no new head came).
     `owner_changed`: a merge owner's exemption its assessment lifted no longer holds, so the request goes back to `queued` and is assessed again (ADR-695, addendum of 2026-12-29).
+    `review_rule_changed`: it was assessed to merge before its Review 2, and no release and no setting says so any more; likewise (ADR-1153, amendment of 2026-12-30).
     `merge_unconfirmed` and `merge_unconfirmed_workflows`: GitHub refused after an earlier write or out of the merge queue, so the merge may have gone through.
     The request waits up to 10 minutes for the hub's synced facts (KONZEPT E-93), also while the organization is frozen or no writer is available, then ends `merged`, or `failed` with `merge_unconfirmed`, never `refused`; after `failed` auto-merge may ask again with a new request.
     A cancel only marks such a request: it still ends `merged` where the facts show the merge within the 10 minutes, and `cancelled` with the reason `cancelled` instead of `failed` without them.

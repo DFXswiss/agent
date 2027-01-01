@@ -21,7 +21,7 @@ from agent_hub.agents import acceptance, review2_fallback
 from agent_hub.automerge.rules import policy
 from agent_hub.crypto.ids import uuid7
 from agent_hub.notices import pull
-from agent_hub.openpulls import jobs, store
+from agent_hub.openpulls import jobs, store, wakes
 from agent_hub.pulls import a38_reviews
 from agent_hub.pulls import reader as pulls_reader
 from agent_hub.pulls import store as pulls_store
@@ -32,6 +32,7 @@ from tests.platform.hub.openpulls.test_openpulls import (
     LATER,
     NEXT_HEAD,
     NUMBER,
+    _delivered,
     _main_sessions,
     _notices,
     _now,
@@ -41,6 +42,7 @@ from tests.platform.hub.openpulls.test_openpulls import (
     _steps,
 )
 from tests.platform.hub.openpulls.test_openpulls import _sweep as _sweep_with
+from tests.platform.hub.openpulls.test_wakes import AGAIN, APP, Scene, _kinds, _opened_by, _shown
 from tests.platform.hub.operations.support import Ops
 
 SERVED = "dfxswiss/invented-core"
@@ -214,6 +216,69 @@ def test_an_idle_task_told_before_is_told_at_once_of_the_new_review2(ops: Ops) -
     assert _steps(ops, task) == ["notice", "delivered", "notice", "delivered", "notice"]
     ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s", NEXT_HEAD, repo)
     assert _due(ops, repo) is None  # the new head has no Review 2 of another model
+
+
+def _own_with_another_model(ops: Ops) -> Scene:
+    """An idle task with an own pull request whose Review 2 names another model than the decided one. It is a review
+    record, and the guard runs with the test hub's own switches (`_sweep_with`): the list of the notices judges an own
+    order again with them, so both must count the same Review 2."""
+    now = _now(ops)
+    task, session = ops.session()
+    repo = _opened_by(ops, _pull(ops, task, role=None, name=SERVED), APP)
+    _session(ops, session, "idle", now)
+    _review2(ops, repo, now, model=OTHER, author=APP, record=True)
+    return Scene(task, session, repo, now)
+
+
+def test_the_first_order_of_a_new_review2_counts_as_a_wake(ops: Ops) -> None:
+    """ADR-1517 section 10: of an own pull request the order keeps the open step, so it is one of the wakes of that
+    state. Red before: it named no step, and the session got one wake more than the limit allows."""
+    scene = _own_with_another_model(ops)
+    repo, session = scene.repo, scene.session
+    _shown(ops, scene, "draft")
+    at = scene.ended + LATER
+    for _ in range(wakes.MAX_WAKES):
+        assert _sweep_with(ops, at) == {"notice": 1}
+        _delivered(ops, session, at)
+        at += AGAIN
+    assert _sweep_with(ops, at) == {"limit": 1}
+    assert _kinds(ops, scene) == [("notice", "review2_missing")] * wakes.MAX_WAKES + [("limit", "review2_missing")]
+    assert [row[3] for row in _orders(ops, repo)] == [PREFERRED] * wakes.MAX_WAKES + [None]
+
+
+def test_what_comes_before_the_new_review2_is_named_first(ops: Ops) -> None:
+    """Red before: the notice left the open step out and ordered Review 2 for a head with a red check."""
+    scene = _own_with_another_model(ops)
+    _shown(ops, scene, "draft", "checks_red")
+    assert _sweep_with(ops, scene.ended + LATER) == {"notice": 1}
+    [notice] = _notices(ops)
+    assert notice["text"] == pull.text(
+        "notice", SERVED, NUMBER, HEAD, PREFERRED, records=True, recorded=True, next_step="checks_red"
+    )
+    assert _kinds(ops, scene) == [("notice", "checks_red")]
+    assert [row[3] for row in _orders(ops, scene.repo)] == [PREFERRED]
+
+
+def test_a_check_that_runs_holds_the_order_of_the_new_review2(ops: Ops) -> None:
+    """Red before: the session was sent to Review 2 while the light checks of the head ran."""
+    scene = _own_with_another_model(ops)
+    _shown(ops, scene, "draft", "checks_running", actor="ci", kind="running")
+    assert _sweep_with(ops, scene.ended + LATER) == {"left": 1}
+    _shown(ops, scene, "draft")  # they passed
+    assert _sweep_with(ops, scene.ended + LATER) == {"notice": 1}
+    assert _kinds(ops, scene) == [("notice", "review2_missing")]
+
+
+def test_a_queued_merge_holds_the_first_order_of_the_new_review2(ops: Ops) -> None:
+    """Red before: this order asked only for a step that runs before Review 2, so it woke the session while the merge
+    waited in the queue, which refuses the head and then leaves the step to the session."""
+    scene = _own_with_another_model(ops)
+    _shown(ops, scene, actor="merge", kind="waiting")
+    assert _sweep_with(ops, scene.ended + LATER) == {"left": 1}
+    assert _kinds(ops, scene) == []
+    _shown(ops, scene)  # the queue let it go
+    assert _sweep_with(ops, scene.ended + LATER) == {"notice": 1}
+    assert _kinds(ops, scene) == [("notice", "review2_missing")]
 
 
 def test_an_ended_task_gets_a_new_session_for_the_new_review2(ops: Ops) -> None:
@@ -466,6 +531,8 @@ def test_the_reader_keeps_a_review2_with_merge_blockers_only_with_the_switch(ops
     now = _now(ops)
     task, _session_id = ops.session()
     repo = _pull(ops, task, name=SERVED)
+    # the stored read is of the test's clock too: a read older than the row's writes nothing (ADR-4716)
+    ops.desk.execute("UPDATE hub.core_pull SET read_at = %s WHERE repo_id = %s", now, repo)
     _read_pull(ops, repo, 5151, "blockers-second-two", now, classes=classes)
     query = "SELECT run, result, defects, blocks_merge FROM hub.core_review WHERE comment_id = %s"
     assert ops.desk.rows(query, 5151) == ([(2, "defects", 2, True)] if classes else [(2, "invalid", None, None)])
@@ -541,3 +608,23 @@ def test_the_notice_text_of_a_new_review2() -> None:
     assert pull.COMMENT_POSTED not in recorded
     assert recorded.replace(pull.RECORD_GIVEN, pull.COMMENT_POSTED) == found  # nothing else changes
     assert pull.text("notice", SERVED, NUMBER, HEAD, records=True) == pull.text("notice", SERVED, NUMBER, HEAD)
+
+
+@pytest.mark.parametrize("word", wakes.STEPS)
+def test_the_notice_of_a_new_review2_names_only_what_comes_before_it(word: str) -> None:
+    """A step before Review 2 stands first and Review 2 follows at the head of then; with any later step the text is
+    the one that asks for Review 2 of this head."""
+    found = pull.text("notice", SERVED, NUMBER, HEAD, PREFERRED, next_step=word)
+    if word not in wakes.BEFORE_REVIEW2:
+        assert found == pull.text("notice", SERVED, NUMBER, HEAD, PREFERRED)
+        return
+    assert found.index(pull.NEXT[word]) < found.index("Only then run Review 2 again")
+    assert f"`{PREFERRED}`" in found
+    assert "exactly this head now" not in found
+    assert "it needs a new Review 2" not in found
+
+
+def test_the_steps_before_review_2_are_the_light_checks_and_the_heavy_runs_too() -> None:
+    before = {"conflict", "review1_missing", "checks_red", "checks_running", "heavy_runs", "heavy_rows"}
+    assert before <= wakes.BEFORE_REVIEW2
+    assert not {"review2_missing", "draft", "release", "merge"} & wakes.BEFORE_REVIEW2

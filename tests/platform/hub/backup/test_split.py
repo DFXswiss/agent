@@ -104,6 +104,11 @@ def tables_of(data: bytes) -> set[str]:
     return {item["table"] for item in lines(data)[1:-1]}
 
 
+def row_bytes(data: bytes) -> int:
+    """The bytes of the row lines of an export file, without its header and its trailer."""
+    return sum(len(raw) for raw in data.splitlines(keepends=True)[1:-1])
+
+
 def resign_hub_wide(data: bytes, estate: Estate, change: Change) -> bytes:
     """The hub-wide file after `change` edited its header and rows, signed again with the test hub key."""
     body = lines(data)[:-1]
@@ -182,7 +187,9 @@ def test_the_hub_wide_tables_are_written_once(estate: Estate, backup: tuple[byte
     assert {name: header[name] for name in ("schema", "platform_head", "audit_head")} == {
         name: lines(full)[0][name] for name in ("schema", "platform_head", "audit_head")
     }
-    assert len(first) + len(second) + len(shared) < len(full) + len(other_full)
+    # the rows alone: every file has a header of its own, and its list of migrations grows with the schema
+    split_rows = row_bytes(first) + row_bytes(second) + row_bytes(shared)
+    assert split_rows < row_bytes(full) + row_bytes(other_full)
 
 
 def test_rows_written_during_the_backup_belong_to_no_file(
@@ -1448,7 +1455,7 @@ def test_a_busy_table_ends_the_export_after_its_lock_timeout(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The export waits for a table another session holds exclusively at most `LOCK_TIMEOUT_MS` (here 50 ms, within the
-    statement budget of 100 ms that its LOCK TABLE counts against; the holder lets go after 30 s, so an export without
+    statement budget that its LOCK TABLE counts against; the holder lets go after 30 s, so an export without
     the timeout would complete instead): `failed lock` for both forms,
     nothing left behind. The export's transaction sets it, 60 s by default, and only the transaction: the connection
     has its former timeout afterwards."""
@@ -1498,7 +1505,7 @@ def test_a_deadlock_with_a_migration_ends_the_export_with_failed_lock(
     migration then asks for the first: the deadlock detector ends the export after `deadlock_timeout` (the migration's
     is set higher, so the export's check runs first) with `failed lock`, nothing left behind, and the migration goes
     on. The export's `deadlock_timeout` is 50 ms (a setting of the test's database, which only a superuser may set), so
-    its waiting LOCK TABLE ends within the statement budget of 100 ms instead of the server's default of 1 s."""
+    its waiting LOCK TABLE ends within the statement budget instead of the server's default of 1 s."""
     first, last = RULES[0].table, RULES[-1].table
     with migrated_db.admin() as admin:
         admin.execute(

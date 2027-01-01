@@ -1,6 +1,6 @@
 """ML-20 (timing, rule E-87, ADR-1191 sections 2 and 6): every route of `agent_hub.ciplace`, every step of its job
 `ciplace.place` and the statements ML-20 adds or changes, each single call measured at a volume above production's;
-every one answers within 100 ms.
+every one answers within the maximum.
 
 The estate is the one of `tests/platform/hub/capacity/test_work_start_timing.py` (`DEVICES` devices of the scene's
 organization, all assigned to its workgroup, online, with room and a fresh load score, `TASKS` tasks, `SESSIONS` ended
@@ -55,6 +55,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.ciplace import jobs, store
+from agent_hub.http import maximum
 from agent_hub.scheduler import load, occupancy
 from tests.platform.hub.capacity.test_moves import Moves
 from tests.platform.hub.capacity.test_work_start_timing import ROOMY, _estate
@@ -69,8 +70,8 @@ from tests.platform.hub.seeding import seeding
 from tests.platform.hub.tasks.support import Desk
 
 BASE = "/v1/device/ci-placements"
-BOUND = 0.1
-"""ADR-1191 section 1: every call within 100 ms, each single one."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every call within the maximum, each single one."""
 TRIES = 20
 HISTORY = 300_000
 """Ended placements: the hub keeps every one (E-66); far more than months of checks of the fleet."""
@@ -159,7 +160,7 @@ def _seeded(desk: Desk, fleet: Fleet, migrated_db: HubDatabase) -> tuple[list[st
 
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
-def test_every_route_of_a_placed_check_answers_within_100_ms_at_production_volume(  # noqa: PLR0915 - every path in turn
+def test_every_route_of_a_placed_check_answers_within_the_maximum_at_production_volume(  # noqa: PLR0915 - every path in turn
     world: World,
     fleet: Fleet,
     migrated_db: HubDatabase,
@@ -264,6 +265,14 @@ def test_every_route_of_a_placed_check_answers_within_100_ms_at_production_volum
     assert job("job lost targets" + switched(closing)) == store.DUE_MAX
     after = post("/poll", {"ids": lost})["placements"]
     assert sum(item["state"] == "gone" or item["target_id"] in roomy for item in after) == store.DUE_MAX
+    # what that round left on the lost device would fill the next ones, since a round takes lost placements first
+    desk.execute(
+        "UPDATE hub.ci_placement SET state = 'gone', reason = 'lost', ended_at = %s WHERE id = ANY(%s::uuid[])"
+        " AND state IN ('placed', 'running') AND NOT target_id = ANY(%s::uuid[])",
+        hub.clock(),
+        lost,
+        list(roomy),
+    )
     # the end path (Review 2 defects 1 and 3): requests the job ends `unplaced` without the placement lock
     waiting = [placed(index, 3000 + index)["id"] for index in range(TRIES)]
     assert _job(hub, figures, "job unplaced", place=False) == TRIES

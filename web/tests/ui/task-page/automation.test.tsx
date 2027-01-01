@@ -866,9 +866,9 @@ describe('the start of an agent from an offer, and the section kept fresh', () =
 });
 
 describe('the full list of the runs on a task', () => {
-  function mountPage(t: WorkWorld) {
+  function mountPage(t: WorkWorld, search = '') {
     const router = createMemoryRouter([{ path: '/o/:org/t/:task/rule-runs', element: <RuleRunsScreen /> }], {
-      initialEntries: [`/o/${t.org}/t/${TASK}/rule-runs`],
+      initialEntries: [`/o/${t.org}/t/${TASK}/rule-runs${search}`],
     });
     render(
       <AppEnvProvider value={{ app: t.app, credentials: {} as never, origin: 'https://agent.test' }}>
@@ -903,7 +903,33 @@ describe('the full list of the runs on a task', () => {
     fireEvent.click(within(failed).getByTestId('task.rule-runs.page.more-failed.retry'));
     await waitFor(() => expect(screen.queryByTestId('task.rule-runs.page.more-failed')).toBeNull());
     const asked = t.client.of(`GET /v1/tasks/${TASK}/rule-runs`).map((call) => call.target.split('?')[1]);
-    expect(asked).toEqual(['limit=200', `limit=200&before=${runId(199)}`, `limit=200&before=${runId(199)}`]);
+    // every page names the order, so the first one tells whether the hub orders the list
+    const next = `limit=200&sort=newest&before=${runId(199)}`;
+    expect(asked).toEqual(['limit=200&sort=newest', next, next]);
+  });
+
+  it('goes on behind the first page with the oldest first by the cursor the hub names, unchanged', async () => {
+    const { t } = await world();
+    // as the hub answers it behind the run 199: an opaque text, no ID of a run
+    const cursor = 'eyJhdCI6MCwiaWQiOiJiZGZhZTE4YTQ1ZTFhYmM0fDAxOTBmMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDBiMDE5OSJ9';
+    t.client.on(`GET /v1/tasks/${TASK}/rule-runs`, (_body, target) =>
+      target.includes('before=')
+        ? { runs: [run(200)], next_before: null }
+        : { runs: Array.from({ length: 200 }, (_, n) => run(n)), next_before: cursor },
+    );
+    mountPage(t, '?sort=oldest');
+    const first = await screen.findAllByTestId('task.rule-runs.item');
+    expect(first[0]!.dataset.run).toBe(runId(0));
+    toEnd('task.rule-runs.page.rows');
+    readOn('task.rule-runs.page.rows');
+    await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}/rule-runs`)).toHaveLength(2));
+    toEnd('task.rule-runs.page.rows');
+    await waitFor(() =>
+      expect(screen.getAllByTestId('task.rule-runs.item').map((row) => row.dataset.run)).toContain(runId(200)),
+    );
+    expect(screen.queryByTestId('task.rule-runs.page.failed')).toBeNull();
+    const asked = t.client.of(`GET /v1/tasks/${TASK}/rule-runs`).map((call) => call.target.split('?')[1]);
+    expect(asked).toEqual(['limit=200&sort=oldest', `limit=200&sort=oldest&before=${cursor}`]);
   });
 
   it('orders the whole list by the name of the rule, whose further page it reads for that', async () => {
@@ -917,8 +943,8 @@ describe('the full list of the runs on a task', () => {
     const shown = () => screen.getAllByTestId('task.rule-runs.item').map((row) => row.dataset.run);
     await waitFor(() => expect(shown().slice(0, 2)).toEqual([runId(1), runId(0)]));
     const sort = screen.getByTestId('task.rule-runs.page.sort');
-    // the browser turns no order of the hub round
-    expect([...sort.querySelectorAll('option')].map((option) => option.value)).toEqual(['newest', 'name']);
+    // the hub makes both orders of time, the browser the one by name
+    expect([...sort.querySelectorAll('option')].map((option) => option.value)).toEqual(['newest', 'oldest', 'name']);
     fireEvent.change(sort, { target: { value: 'name' } });
     // the rule without a readable name comes last
     await waitFor(() => expect(shown()).toEqual([runId(0), runId(2), runId(1)]));

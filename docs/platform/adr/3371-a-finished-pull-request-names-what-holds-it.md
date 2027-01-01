@@ -51,11 +51,13 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
    - The merges of the organization are frozen, the executor cannot pass the merge constraints of the workgroup, or it cannot write for the organization.
      These three count for a pull request that is out of draft; the hub still makes a draft Ready.
 
-   Since 2026-12-31 it also stands in the step `checks` for the head of a fork whose light checks nobody started within 15 minutes ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "A branch in a fork gets no light checks from the hub").
+   Since 2026-12-31 it also stands in the step `checks` for the head of a fork of which at least one required light workflow still has no run after 15 minutes ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "A branch in a fork gets no light checks from the hub").
 5. **An earlier pull request of the line `Merge order` that is still open** is the wait `earlier_open`.
    The hub reads its state in every pass and goes on when it is merged or closed.
    Amended by #4711: pull requests that name each other, or a longer ring, would wait for ever.
    The hub finds the ring in its stored facts, and the newest pull request of it that the hub leads gets the job `ask` with the reason `merge_order_ring` to correct its text; the others go on waiting.
+   It reads the ring in pages of 200 pull requests until it has all of them, since a ring read in part names nobody.
+   Each page also starts at no more than 200 of them, so the lists it sends stay as short as those it gets.
    It gets that job also when a person holds its merge or a reviewer requested changes, since the others wait for its text.
    One that may never reach `done`, where the job comes, is passed over while another one can take it: a head without a change, and a fork's, whose light checks the hub does not start.
    No merge passes the hold meanwhile: which one comes first is for the texts to say.
@@ -66,7 +68,12 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
    Then the session gets the job `ask` with the reason `not_merged`: it finds what the hub does not see, or brings a new head, for which the hub's three attempts start again.
    Like every job `ask` it comes again without an end ([ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md)).
    Amended by #4711: a merge request of the head that waits or runs holds the hour as a check run does, and its end starts the hour again, both at most `CHECKS_WAIT` after the finish; the job names its reason and whether it ended.
+   A merge request that starts within that time takes back a job no session got yet, whose new head would end the merge; the time goes on from the finish and does not start again.
+   So does one that started and ended before the hub looked again, while the hour from its end is not over.
+   A job stored before the hub kept the start of that time counts from an hour before the job, because that hour was over by then: a merge request takes it back for up to five hours after it was ordered.
    Only the time in which the hub's facts of the head were fresh counts, whether the finish, a check run or a merge request started the hour: while they are only stale, as after a push to the base, the head stays in `done` with their read reason.
+   The same holds while the job `not_merged` is out: stale time since then uses up nothing of the time in which a merge request takes it back.
+   Of several stale times each moves an end by the part that lies after it, and by nothing before it.
    Facts that stay stale for `CHECKS_WAIT` end in the job `ask` with the reason `checks`.
 7. **A finished head whose reviews are records gets the closing job only where Ready is left to its session** (#4711).
    Elsewhere the hub keeps the closing record and makes the pull request Ready itself, so the job would be a turn of the session without work.
@@ -87,10 +94,10 @@ There is no feature switch of its own: the rule holds while the hub leads a pull
 ## Consequences
 
 - The page of a pull request shows `person_merge` as open and `earlier_open` as running (`agent_hub.mergepolicy.tree`).
-- The state of a pull request has five values more (`hub_since`, `stale_since`, `stale_span`, `ready_open`, `changes` in the JSON of `hub.task_mode.driver_state`), written only when they are set.
-- Its job names the requests it came for (`requests`), the reason of the last merge request (`code`) and whether that one goes on (`merging`), and the kept facts of a build name those that stand (`changes_by`) or that they were not read (`changes_unread`).
+- The state of a pull request has five values more (`hub_since`, `stale_since`, `stale_spans`, `ready_open`, `changes` in the JSON of `hub.task_mode.driver_state`), written only when they are set.
+- Its job names the requests it came for (`requests`), the reason of the last merge request (`code`), whether that one goes on (`merging`) and since when the hub's own step was due (`hub_since`), and the kept facts of a build name those that stand (`changes_by`) or that they were not read (`changes_unread`).
 - The audit field `reason` of `task.mode_driver` takes the two new waits; no table, column or route changes.
-- Each pass costs three statements more per finished pull request, a fourth where a link names checks, and one for its merge requests where nothing holds it, or for a ring where it waits for an earlier pull request, all by their keys.
+- Each pass costs three statements more per finished pull request, a fourth where a link names checks, and one for its merge requests where nothing holds it, or for a ring where it waits for an earlier pull request (one more per further 200 it leads to), all by their keys.
 
 ## Alternatives considered
 

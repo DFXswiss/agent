@@ -1,26 +1,28 @@
-"""U-HUB-models: the placements a model-access decision counts are counted by the database, without the history of
-ended sessions, and give the same answers as the read of every order ever placed and its counting in Python
-(`agent_hub.models.access.placements`, `counted`, `_on_probation`, ADR-818 section 4, ADR-1191 section 4).
+"""U-HUB-models (KONZEPT E-73, ADR-818 section 4, ADR-1191 section 4): which sessions count for a subscription
+(`agent_hub.models.assigned`). What the choice makes of the count is defined in
+[E-73](docs/platform/KONZEPT.md#e-73) alone.
 
-`OLD_PLACED`, `_old_count` and `_old_on_probation` are the read and the two counts of the decision before the change,
-word for word: the reference. A fixed scene of orders of every kind - live sessions that run on a subscription or wait
-for it, ended ones placed before, at and after a reading, orders not carried out, the session's own order and an order
-whose session the hub does not hold - and seeded random scenes on a coarse grid of times (so reading times, probation
-starts and placements fall together often) are counted both ways for every reading time, none included, and every
-probation start; the test fails on the first pair whose answers diverge."""
+Every kind of session is asked for by itself, then random scenes are compared with a count in Python (`_expected`).
+The start of a probation (`assigned.Used.tried`) is compared with the read of every order ever placed and its counting
+in Python that the decision made before 2026-12-24 (`OLD_PLACED`, `_old_on_probation`, word for word)."""
 
 from __future__ import annotations
 
 import json
 import random
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
+import pytest
+
 from agent_hub.crypto.ids import uuid7
-from agent_hub.models import access, limits
+from agent_hub.models import access, assigned, limits, refusals
+from agent_hub.models.access import SHARED
+from agent_hub.sessions import derive
+from tests.platform.hub.models import programs
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import T0, _session
+from tests.platform.hub.models.test_access import T0, _further, _session
 from tests.platform.hub.models.test_program_limits_timing import clone
 
 OLD_PLACED = (
@@ -29,13 +31,7 @@ OLD_PLACED = (
     " FROM hub.session_access a"
     " JOIN hub.session s ON s.id = a.session_id WHERE a.applied AND a.key = ANY(%s) AND a.session_id <> %s"
 )
-"""The read before the change (the reference): every order ever placed on the subscriptions, ended ones included."""
-
-
-def _old_count(placed: Sequence[tuple[datetime, bool]], measured_at: datetime | None) -> int:
-    if measured_at is None:
-        return sum(1 for _at, live in placed if live)
-    return sum(1 for at, _live in placed if at > measured_at)
+"""The read before 2026-12-24 (the reference of the probations): every order ever placed, ended ones included."""
 
 
 def _old_on_probation(since: datetime | None, placed: Sequence[tuple[datetime, bool]]) -> datetime | None:
@@ -45,131 +41,268 @@ def _old_on_probation(since: datetime | None, placed: Sequence[tuple[datetime, b
     return max(tried) + limits.PROBATION_SPACING if tried else None
 
 
-def old_answers(
-    connection: Any, session: str, keys: list[str], times: Sequence[datetime | None], sinces: Sequence[datetime | None]
-) -> tuple[dict[tuple[str, datetime | None], int], dict[tuple[str, datetime | None], datetime | None]]:
-    """The counts and probations of the decision before the change (the reference), for every key and reading time
-    and every key and probation start; shared with the timing test."""
-    placed: dict[str, list[tuple[datetime, bool]]] = {}
-    running: dict[str, list[tuple[datetime, bool]]] = {}
-    for key, at, live, runs, since in connection.execute(OLD_PLACED, (keys, session)).fetchall():
-        placed.setdefault(key, []).append((at, bool(live)))
-        if runs:
-            running.setdefault(key, []).append((since, bool(live)))
-    counts = {(key, at): _old_count(placed.get(key, ()), at) for key in keys for at in times}
-    tried = {(key, since): _old_on_probation(since, running.get(key, ())) for key in keys for since in sinces}
-    return counts, tried
-
-
-def new_answers(
-    connection: Any, session: str, keys: list[str], times: Sequence[datetime | None], sinces: Sequence[datetime | None]
-) -> tuple[dict[tuple[str, datetime | None], int], dict[tuple[str, datetime | None], datetime | None]]:
-    """The same answers by the change's statements: `placements` once per probation start (every key on probation
-    since it), `counted` for every key and reading time."""
-    tried: dict[tuple[str, datetime | None], datetime | None] = {}
-    live = access.placements(connection, session, keys, {})
-    for since in sinces:
-        live = access.placements(connection, session, keys, dict.fromkeys(keys, since))
-        tried.update({(key, since): access._on_probation(live[key]) for key in keys})
-    counts = access.counted(connection, session, live, [(key, at) for key in keys for at in times])
-    return counts, tried
-
-
 def _minutes(count: float) -> datetime:
     return T0 + timedelta(minutes=count)
 
 
+NOBODY = "00000000-0000-0000-0000-000000000000"
+"""The session of a question nobody's decision asks."""
 WAIT = {"until": "2026-12-08T13:00:00.000Z", "dfx_choice": False}
 _ORDER = (
     "INSERT INTO hub.session_access (session_id, seq, kind, source, key, wait, cause, applied, decided_at, placed_at)"
-    " VALUES (%s, 1, 'subscription', 'shared', %s, %s, '{\"trigger\": \"start\", \"reason\": null}', %s, %s, %s)"
-    " ON CONFLICT (session_id) DO UPDATE SET key = EXCLUDED.key, wait = EXCLUDED.wait,"
-    " applied = EXCLUDED.applied, decided_at = EXCLUDED.decided_at, placed_at = EXCLUDED.placed_at"
+    ' VALUES (%s, %s, %s, %s, %s, %s, \'{"trigger": "start", "reason": null}\', %s, %s, %s)'
+    " ON CONFLICT (session_id) DO UPDATE SET seq = EXCLUDED.seq, kind = EXCLUDED.kind, source = EXCLUDED.source,"
+    " key = EXCLUDED.key, wait = EXCLUDED.wait, applied = EXCLUDED.applied, decided_at = EXCLUDED.decided_at,"
+    " placed_at = EXCLUDED.placed_at"
 )
 
 
 def _order(
     keys: Keys,
     session: str,
-    key: str,
+    key: str | None,
     *,
-    applied: bool,
-    decided: datetime,
-    placed: datetime | None,
+    seq: int = 1,
+    applied: bool = True,
+    decided: datetime = T0,
     wait: dict[str, Any] | None = None,
-) -> None:
-    """The current order of `session` on the further subscription `key`."""
-    keys.execute(_ORDER, session, key, None if wait is None else json.dumps(wait), applied, decided, placed)
+    kind: str = "subscription",
+) -> str:
+    """The current order of `session`: on the record `key`, or on its owner's own access (None)."""
+    source = "own" if key is None else SHARED
+    waits = None if wait is None else json.dumps(wait)
+    keys.execute(_ORDER, session, seq, kind, source, key, waits, applied, decided, decided)
+    return session
 
 
-def _scene(keys: Keys) -> tuple[str, list[str]]:
-    """The fixed orders of the module docstring; the asking session and the keys (the third one without any order)."""
-    first, second, third, other = (str(uuid7()) for _ in range(4))
-    orders: list[tuple[str, str, bool, datetime, datetime | None, dict[str, Any] | None]] = [
-        # state, key, applied, decided_at, placed_at, wait
-        ("working", first, True, _minutes(1), _minutes(-10), None),  # live, placed long before the reading
-        ("working", first, True, _minutes(2), None, WAIT),  # live, waits for it; no placed_at: decided_at counts
-        ("idle", first, True, _minutes(5), _minutes(5), None),
-        ("stopped", first, True, _minutes(3), _minutes(3), None),  # ended after the reading: counted with a reading
-        ("failed", first, True, _minutes(-1440), _minutes(-1440), None),  # ended a day before
-        ("stopped", first, True, _minutes(4), None, None),  # ended, no placed_at
-        ("stopped", first, False, _minutes(6), _minutes(6), None),  # never carried out: never counted
-        ("working", second, True, _minutes(1), _minutes(1), None),
-        ("stopped", second, True, T0, T0, None),  # ended exactly at a reading's time: not after it
-        ("stopped", second, True, _minutes(7), _minutes(7), None),
-        ("failed", second, True, _minutes(8), _minutes(2), None),  # decided later, placed earlier: placed_at counts
-        ("working", other, True, _minutes(1), _minutes(1), None),  # another subscription
-    ]
-    for state, key, applied, decided, placed, wait in orders:
-        session = _session(keys)
-        _order(keys, session, key, applied=applied, decided=decided, placed=placed, wait=wait)
-        keys.execute("UPDATE hub.session SET state = %s WHERE id = %s", state, session)
-    asking = _session(keys)
-    keys.execute("UPDATE hub.session SET state = 'working' WHERE id = %s", asking)
-    _order(keys, asking, first, applied=True, decided=_minutes(8), placed=_minutes(8))  # its own order: never counted
-    # an order whose session the hub does not hold: the read joins the session, so it counts neither way
-    _order(keys, str(uuid7()), first, applied=True, decided=_minutes(9), placed=_minutes(9))
-    return asking, [first, second, third]
+def _state(keys: Keys, session: str, state: str, reason: str | None = None) -> None:
+    keys.execute("UPDATE hub.session SET state = %s, state_reason = %s WHERE id = %s", state, reason, session)
 
 
-TIMES = [None, _minutes(-2880), _minutes(-1440), _minutes(-11), T0, _minutes(2), _minutes(3), _minutes(60)]
-"""Reading times: none, before everything, equal to placements' times, between them and after all of them."""
-SINCE = [None, _minutes(-1440), T0, _minutes(1), _minutes(5), _minutes(6)]
-"""Times since when a record is on probation."""
-
-
-def test_the_database_counts_every_placement_the_full_read_counts(keys: Keys) -> None:
-    asking, wanted_keys = _scene(keys)
+def _used(
+    keys: Keys,
+    *asked: str,
+    now: datetime = T0,
+    session: str = NOBODY,
+    probation: Mapping[str, datetime | None] | None = None,
+) -> dict[str, assigned.Used]:
     with keys.hub.pool.connection() as connection:
-        before, tried_before = old_answers(connection, asking, wanted_keys, TIMES, SINCE)
-        after, tried_after = new_answers(connection, asking, wanted_keys, TIMES, SINCE)
-    first, second, third = wanted_keys
-    # the scene counts what it should: ended sessions after the reading, strictly after it, never the own order,
-    # an order not carried out or one without a session
-    assert (before[(first, None)], before[(first, T0)], before[(first, _minutes(3))]) == (3, 4, 2)
-    assert (before[(second, None)], before[(second, T0)], before[(second, _minutes(-11))]) == (1, 3, 4)
-    assert before[(first, _minutes(-2880))] == 6
-    assert all(before[(third, at)] == 0 for at in TIMES)
-    assert tried_before[(first, T0)] == _minutes(5) + limits.PROBATION_SPACING
-    assert after == before
-    assert tried_after == tried_before
+        return assigned.sessions(connection, session, asked, probation or {}, now)
 
 
-GRID = [_minutes(30 * step) for step in range(-8, 9)]
-"""The coarse grid of times of the random scenes: placements, readings and probation starts fall together often."""
-STATES = ["working", "idle", "requested", "stopped", "failed", "stopped"]
+def _counts(keys: Keys, *asked: str, **options: Any) -> list[int]:
+    found = _used(keys, *asked, **options)
+    return [found[key].count for key in asked]
+
+
+@pytest.mark.parametrize("state", ["working", *assigned.STARTING])
+def test_a_session_that_works_or_starts_counts(keys: Keys, state: str) -> None:
+    record, other = str(uuid7()), str(uuid7())
+    session = _order(keys, _session(keys), record)
+    _state(keys, session, state)
+    assert _counts(keys, record, other) == [1, 0]
+    # however long ago it was assigned
+    assert _counts(keys, record, now=T0 + timedelta(days=3)) == [1]
+    # never for its own decision
+    assert _counts(keys, record, session=session) == [0]
+
+
+@pytest.mark.parametrize("state", ["idle", "suspended", "stopping", "stopped", "failed"])
+def test_a_session_that_does_not_work_counts_nowhere(keys: Keys, state: str) -> None:
+    record = str(uuid7())
+    session = _order(keys, _session(keys), record)
+    _state(keys, session, state)
+    assert _counts(keys, record) == [0]
+    if state in ("idle", "suspended"):  # it counts from the moment it works again, under the same order
+        _state(keys, session, "resuming")
+        assert _counts(keys, record, now=T0 + timedelta(days=1)) == [1]
+        _state(keys, session, "working")
+        assert _counts(keys, record, now=T0 + timedelta(days=1)) == [1]
+
+
+@pytest.mark.parametrize("state", ["working", "requested", "suspended"])
+def test_an_order_that_waits_or_that_no_runner_carries_out_counts_nowhere(keys: Keys, state: str) -> None:
+    record = str(uuid7())
+    waits = _order(keys, _session(keys), record, seq=2, wait=WAIT)
+    unapplied = _order(keys, _session(keys), record, seq=2, applied=False)
+    for session in (waits, unapplied):
+        _state(keys, session, state)
+        keys.execute("UPDATE hub.session SET retry_wait_until = %s WHERE id = %s", _minutes(5), session)
+    assert _counts(keys, record) == [0]
+
+
+# --- a session the hub gave a further order and whose turn goes on by itself ---
+
+AGO = timedelta(seconds=20)
+"""How long ago the further order of these cases was made."""
+
+
+def _paused(keys: Keys, session: str, reason: str, ended: timedelta | None) -> None:
+    """The session suspended 30 seconds before `T0` with `reason`; its last work ended `ended` before that, reported on
+    its own (None: with the suspension)."""
+    at = T0 - timedelta(seconds=30)
+    walk = [("working", at - timedelta(hours=1))]
+    if ended is not None:
+        walk.append(("idle", at - ended))
+    walk.append(("suspended", at))
+    for state, when in walk:
+        keys.execute(
+            "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at)"
+            " SELECT %s, COALESCE(max(seq), 0) + 1, %s, %s, %s FROM hub.session_transition WHERE session_id = %s",
+            session,
+            state,
+            when,
+            when,
+            session,
+        )
+    _state(keys, session, "suspended", reason)
+    keys.execute("UPDATE hub.session SET active_at = %s WHERE id = %s", at, session)
+
+
+def test_a_moved_session_whose_continuation_is_due_counts_until_the_bound(keys: Keys) -> None:
+    """The runner's `session_wait` with the cause `model_retry` names a turn to continue: the session counts under its
+    new order, idle or suspended, until the time it named passed, also for the longest wait of the schedule, and for
+    `RETRIES_WITHIN` at most."""
+    record, left = str(uuid7()), str(uuid7())
+    longest = timedelta(seconds=sum(refusals.WAITS[-1]))
+    for state in ("idle", "suspended"):
+        session = _order(keys, _session(keys), record, seq=2, decided=T0 - AGO)
+        _state(keys, session, state)
+        assert _counts(keys, record, left) == [0, 0]  # merely decided again
+        keys.execute("UPDATE hub.session SET retry_wait_until = %s WHERE id = %s", T0 - AGO + longest, session)
+        assert _counts(keys, record, left) == [1, 0]
+        assert _counts(keys, record, now=T0 - AGO + longest - timedelta(seconds=1)) == [1]
+        assert _counts(keys, record, now=T0 - AGO + assigned.RETRIES_WITHIN) == [0]
+        # its first order is no move
+        _order(keys, session, record, seq=1, decided=T0 - AGO)
+        assert _counts(keys, record) == [0]
+        _order(keys, session, record, seq=2, decided=T0 - AGO)
+        keys.execute("UPDATE hub.session SET retry_wait_until = NULL WHERE id = %s", session)
+        assert _counts(keys, record) == [0]
+
+
+def test_a_continuation_whose_time_passed_counts_no_more_with_every_new_order(keys: Keys) -> None:
+    """The hub keeps the time of a continuation that was handed over or given up (`outbox.HANDED`). It starts within a
+    minute of it or not at all, so the next review of the session's access counts it nowhere."""
+    record = str(uuid7())
+    session = _order(keys, _session(keys), record, seq=2, decided=T0 - AGO)
+    _state(keys, session, "idle")
+    starts = timedelta(seconds=derive.RETRY_STARTS_S)
+    keys.execute("UPDATE hub.session SET retry_wait_until = %s WHERE id = %s", T0, session)
+    assert _counts(keys, record, now=T0 + starts - timedelta(seconds=1)) == [1]
+    assert _counts(keys, record, now=T0 + starts) == [0]
+    for seq in range(3, 6):  # a new order after every wait
+        now = T0 + seq * timedelta(hours=1)
+        _order(keys, session, record, seq=seq, decided=now)
+        assert _counts(keys, record, now=now) == [0]
+
+
+@pytest.mark.parametrize("reason", assigned.PAUSES)
+def test_a_session_paused_in_the_middle_of_a_turn_counts_once_it_has_a_new_order(keys: Keys, reason: str) -> None:
+    record = str(uuid7())
+    for ended, counts in ((None, 1), (timedelta(seconds=10), 1), (assigned.CUT + timedelta(seconds=1), 0)):
+        session = _order(keys, _session(keys), record, seq=2, decided=T0 - AGO)
+        _paused(keys, session, reason, ended)
+        assert _counts(keys, record) == [counts], ended
+        assert _counts(keys, record, now=T0 - AGO + assigned.CONTINUES_WITHIN) == [0]
+        _state(keys, session, "stopped")
+
+
+@pytest.mark.parametrize("reason", [None, "idle_timeout", "requested_by_user"])
+def test_a_session_suspended_for_another_reason_counts_nowhere(keys: Keys, reason: str | None) -> None:
+    record = str(uuid7())
+    session = _order(keys, _session(keys), record, seq=2, decided=T0 - AGO)
+    _paused(keys, session, reason or "", None)
+    if reason is None:
+        _state(keys, session, "suspended")
+    assert _counts(keys, record) == [0]
+
+
+def test_a_paused_session_without_a_kept_transition_counts_nowhere(keys: Keys) -> None:
+    record = str(uuid7())
+    session = _order(keys, _session(keys), record, seq=2, decided=T0 - AGO)
+    _state(keys, session, "suspended", assigned.PAUSES[0])
+    assert _counts(keys, record) == [0]
+
+
+# --- one record is one subscription ---
+
+
+@programs.both
+def test_the_orders_on_a_marked_record_count_under_both_of_its_names(keys: Keys, program: programs.Program) -> None:
+    """An order on the owner's marked record names no record (`own`), one of another person's session names its ID: both
+    count, whichever name the choice asks for, and each session once."""
+    program.own(keys)
+    writer = keys.bill.scene.writer.id
+    [(record,)] = keys.rows(
+        "SELECT id::text FROM hub.credential WHERE owner_id = %s AND kind = %s", writer, program.kind
+    )
+    own = program.key(writer)
+    _order(keys, program.session(keys), None)
+    _order(keys, program.session(keys, keys.issuer), None)
+    _order(keys, program.session(keys), record)
+    assert _counts(keys, own, record) == [3, 3]
+    assert (_counts(keys, own), _counts(keys, record)) == ([3], [3])
+    # an own order of a session of the other program, or on an own key, is one on another access
+    other = next(item for item in programs.PROGRAMS if item is not program)
+    _order(keys, other.session(keys), None)
+    _order(keys, program.session(keys), None, kind="api_key")
+    # and an own order of somebody else is one on their record
+    stranger = program.session(keys, owner_id=keys.bill.scene.reader.id)
+    _order(keys, stranger, None)
+    assert _counts(keys, own, record, program.key(keys.bill.scene.reader.id), other.key(writer)) == [3, 3, 1, 1]
+
+
+def test_a_further_record_of_the_owner_is_a_subscription_of_its_own(keys: Keys) -> None:
+    writer = keys.bill.scene.writer.id
+    programs.FIRST.own(keys)
+    further = _further(keys, writer)
+    _order(keys, _session(keys), None)
+    _order(keys, _session(keys), further)
+    assert _counts(keys, limits.own_key(writer), further) == [1, 1]
+
+
+def test_the_count_spans_devices_and_organizations(keys: Keys) -> None:
+    record = str(uuid7())
+    for device in (keys.device, keys.issuer):
+        _order(keys, _session(keys, device), record)
+        _order(keys, _session(keys, device, org_id=str(uuid7()), wg_id=str(uuid7())), record)
+    # a session between two devices: its attempt has none yet
+    _order(keys, _session(keys, device_id=None, state="requested"), record)
+    assert _counts(keys, record) == [5]
+
+
+def test_an_own_order_without_a_device_counts(keys: Keys) -> None:
+    writer = keys.bill.scene.writer.id
+    programs.FIRST.own(keys)
+    _order(keys, _session(keys, device_id=None, state="requested"), None)
+    assert _counts(keys, limits.own_key(writer)) == [1]
+
+
+def test_nothing_asked_reads_nothing(keys: Keys) -> None:
+    assert _used(keys) == {}
+    record = str(uuid7())
+    assert _used(keys, record, record) == {record: assigned.NOBODY}
+
+
+# --- random scenes ---
+
+GRID = [_minutes(10 * step) for step in range(-8, 1)]
+"""The coarse grid of times of the random scenes: placements and probation starts fall together often."""
+STATES = ["working", "idle", "suspended", "requested", "resuming", "stopped", "failed"]
 ROUNDS = 4
 ORDERS = 120
 
 
-def _random_scene(keys: Keys, template: str, seed: int) -> tuple[str, list[str]]:
+def _random_scene(keys: Keys, template: str, seed: int) -> tuple[str, list[str], list[tuple[Any, ...]]]:
     """`ORDERS` orders of random kind on four subscriptions, the asking session's own order among them, and orders whose
-    session the hub does not hold; the asking session and the three subscriptions it asks for (the fourth one's orders
-    must count for none of them)."""
+    session the hub does not hold; the asking session, the three subscriptions it asks for (the fourth one's orders
+    must count for none of them) and the orders: `(session, state, continues, seq, key, waits, applied, decided)`."""
     rng = random.Random(seed)
     subscriptions = [str(uuid7()) for _ in range(4)]
     prefix = f"placed-{seed}-{uuid7()}"
     states = [rng.choice(STATES) for _ in range(ORDERS)]
+    continues = [rng.random() < 0.5 for _ in range(ORDERS)]
     with keys.hub.pool.connection() as connection, connection.transaction():
         clone(
             connection,
@@ -180,61 +313,61 @@ def _random_scene(keys: Keys, template: str, seed: int) -> tuple[str, list[str]]
                 "id": "md5(%(prefix)s || i)::uuid",
                 "task_id": "md5(%(prefix)s || 'task' || i)::uuid",
                 "state": "(%(states)s::text[])[i]",
+                "retry_wait_until": "CASE WHEN (%(continues)s::boolean[])[i] THEN %(now)s::timestamptz END",
             },
             prefix=prefix,
             states=states,
+            continues=continues,
+            now=T0,
         )
         made = connection.execute(
             "SELECT md5(%s || i)::uuid FROM generate_series(1, %s) i ORDER BY i", (prefix, ORDERS)
         ).fetchall()
         ids = [str(row[0]) for row in made]
-        orders = []
-        for session in [*ids, *(str(uuid7()) for _ in range(5))]:
-            decided = rng.choice(GRID)
-            placed = None if rng.random() < 0.3 else rng.choice([at for at in GRID if at <= decided])
-            wait = json.dumps(WAIT) if rng.random() < 0.3 else None
-            orders.append((session, rng.choice(subscriptions), wait, rng.random() < 0.85, decided, placed))
+        rows = [
+            (session, state, goes_on, rng.choice((1, 2)), rng.choice(subscriptions), rng.random() < 0.3,
+             rng.random() < 0.85, rng.choice(GRID))
+            for session, state, goes_on in zip(ids, states, continues, strict=True)
+        ]  # fmt: skip
+        gone = [(str(uuid7()), 1, rng.choice(subscriptions), rng.choice(GRID)) for _ in range(5)]
         with connection.cursor() as cursor:
-            cursor.executemany(_ORDER, orders)
-    asking = ids[rng.randrange(len(ids))]
-    keys.execute("UPDATE hub.session SET state = 'working' WHERE id = %s", asking)
-    return asking, subscriptions[:3]
+            cursor.executemany(
+                _ORDER,
+                [
+                    (session, seq, "subscription", SHARED, key, json.dumps(WAIT) if waits else None, applied, at, at)
+                    for session, _state, _goes_on, seq, key, waits, applied, at in rows
+                ]
+                + [(session, seq, "subscription", SHARED, key, None, True, at, at) for session, seq, key, at in gone],
+            )
+    return rng.choice(ids), subscriptions[:3], rows
 
 
-def test_the_database_counts_the_same_on_random_scenes(keys: Keys) -> None:
+def _expected(rows: Sequence[tuple[Any, ...]], asking: str, key: str) -> int:
+    """The count of `key` at `T0` in Python."""
+    found = 0
+    for session, state, goes_on, seq, on, waits, applied, decided in rows:
+        if session == asking or on != key or waits or not applied:
+            continue
+        moved = goes_on and seq > 1 and decided > T0 - assigned.RETRIES_WITHIN
+        found += state in ("working", *assigned.STARTING) or (state in ("idle", "suspended") and moved)
+    return found
+
+
+def test_the_database_counts_as_python_does_on_random_scenes(keys: Keys) -> None:
     template = _session(keys)
-    times: list[datetime | None] = [None, *GRID]
-    sinces: list[datetime | None] = [None, *GRID]
     for seed in range(ROUNDS):
-        asking, subscriptions = _random_scene(keys, template, seed)
+        asking, subscriptions, rows = _random_scene(keys, template, seed)
+        found = _counts(keys, *subscriptions, session=asking)
+        assert found == [_expected(rows, asking, key) for key in subscriptions], seed
+        assert all(count > 0 for count in found)  # the random scene is no empty one
         with keys.hub.pool.connection() as connection:
-            before, tried_before = old_answers(connection, asking, subscriptions, times, sinces)
-            after, tried_after = new_answers(connection, asking, subscriptions, times, sinces)
-        diverged = [pair for pair in before if before[pair] != after[pair]]
-        assert diverged == [], (seed, [(pair, before[pair], after[pair]) for pair in diverged[:5]])
-        moved = [pair for pair in tried_before if tried_before[pair] != tried_after[pair]]
-        assert moved == [], (seed, [(pair, tried_before[pair], tried_after[pair]) for pair in moved[:5]])
-        # the random scene is no empty one: placements were counted and probations found
-        assert sum(before.values()) > 0
-        assert any(value is not None for value in tried_before.values())
-
-
-def test_without_a_reading_no_ended_session_is_read(keys: Keys) -> None:
-    """Every candidate without a reading counts the live sessions alone: the decision then runs no count of the ended
-    ones (`counted` makes no statement)."""
-    asking, wanted_keys = _scene(keys)
-    with keys.hub.pool.connection() as connection:
-        live = access.placements(connection, asking, wanted_keys, {})
-        statements: list[str] = []
-
-        class Watching:
-            def execute(self, query: str, params: Any = None) -> Any:
-                statements.append(query)
-                return connection.execute(query, params)
-
-        found = access.counted(Watching(), asking, live, [(key, None) for key in wanted_keys])  # type: ignore[arg-type]
-    assert found == {(wanted_keys[0], None): 3, (wanted_keys[1], None): 1, (wanted_keys[2], None): 0}
-    assert statements == []
-    # one row per subscription, never one per session
-    assert sorted(live) == sorted(wanted_keys)
-    assert live[wanted_keys[2]] == access.Live(0, None)
+            running: dict[str, list[tuple[datetime, bool]]] = {}
+            for key, _at, live, runs, decided in connection.execute(OLD_PLACED, (subscriptions, asking)).fetchall():
+                if runs:
+                    running.setdefault(key, []).append((decided, bool(live)))
+        for since in (None, *GRID):
+            used = _used(keys, *subscriptions, session=asking, probation=dict.fromkeys(subscriptions, since))
+            tried = {key: access._on_probation(used[key]) for key in subscriptions}
+            before = {key: _old_on_probation(since, running.get(key, ())) for key in subscriptions}
+            assert tried == before, (seed, since)
+            assert since != GRID[0] or any(at is not None for at in tried.values())

@@ -329,8 +329,8 @@ class Scene:
         self.hub.clock.advance(seconds)
         return jobs.write_statuses(self.context)
 
-    def mirror(self, *runs: CheckRun, ago: int = 0) -> None:
-        """GitHub's deliveries of the check runs (every one by default) reached the hub `ago` seconds ago."""
+    def kept(self) -> str:
+        """The mirror holds the repository; its owner."""
         owner = BACKEND.split("/", maxsplit=1)[0]
         if not self.desk.rows("SELECT 1 FROM hub.gh_repo WHERE full_name = %s", BACKEND):
             self.desk.execute(
@@ -341,6 +341,46 @@ class Scene:
                 owner,
                 BACKEND,
             )
+        return owner
+
+    def whole(self, later: int = 0) -> None:
+        """`later` seconds go by; then the projector has taken every stored delivery, and the hub has just compared its
+        ledger with GitHub's list."""
+        self.hub.clock.advance(later)
+        self.kept()
+        self.desk.execute(
+            "UPDATE hub.gh_position p SET seq = f.seq, checks_through = f.seq, checks_since = 0 FROM"
+            " (SELECT GREATEST(1, max(seq)) AS seq FROM hub.github_delivery_raw) f WHERE p.name = 'projector'"
+        )
+        self.desk.execute(
+            "INSERT INTO hub.gh_hook_health (hook, kind, created_at, updated_at, compared_at) VALUES ('app:1', 'app',"
+            " now(), now(), %s) ON CONFLICT (hook) DO UPDATE SET compared_at = EXCLUDED.compared_at",
+            self.hub.clock(),
+        )
+
+    def waits(self) -> None:
+        """The hub stored a delivery of the repository, and the projector has not come to it yet."""
+        self.desk.execute(
+            "INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, repository, headers, body, size,"
+            " digest, received_at) SELECT GREATEST(p.seq, (SELECT max(seq) FROM hub.github_delivery_raw)) + 1,"
+            " gen_random_uuid()::text, gen_random_uuid(), 'check_run', %s, '{}', '\\x7b7d', 2, sha256('\\x7b7d'), %s"
+            " FROM hub.gh_position p WHERE p.name = 'projector'",
+            BACKEND,
+            self.hub.clock(),
+        )
+
+    def lost(self, ago: int = 0) -> None:
+        """GitHub lists a delivery of a check run it sent `ago` seconds ago, and the hub never took it."""
+        self.desk.execute(
+            "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,"
+            " repository_id) VALUES ('app:1', %s, 'check_run', 0, 'failed', %s, now(), 7)",
+            f"lost-{ago}",
+            self.hub.clock() - timedelta(seconds=ago),
+        )
+
+    def mirror(self, *runs: CheckRun, ago: int = 0) -> None:
+        """GitHub's deliveries of the check runs (every one by default) reached the hub `ago` seconds ago."""
+        owner = self.kept()
         for run in runs or tuple(self.github.runs.values()):
             self.desk.execute(
                 "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, suite_id, app_id, status,"
@@ -357,9 +397,10 @@ class Scene:
                 owner,
             )
 
-    def left(self, name: str, *, ident: int, status: str = "in_progress", sha: str = HEAD, ago: int = 0) -> CheckRun:
+    def left(self, name: str, *, ident: int, conclusion: str | None = None, sha: str = HEAD, ago: int = 0) -> CheckRun:
         """A check run a device's controller made, as GitHub and the mirror show it."""
-        run = CheckRun(ident, sha, name, status, None, f"{name}: running", "running", "0123456789ab")
+        status = "in_progress" if conclusion is None else "completed"
+        run = CheckRun(ident, sha, name, status, conclusion, f"{name}: running", "running", "0123456789ab")
         self.github.runs[ident] = run
         self.mirror(run, ago=ago)
         return run

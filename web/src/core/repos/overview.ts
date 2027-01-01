@@ -3,9 +3,10 @@
 // (rule E-58), so the page opens nothing and computes no figure.
 //
 // - `loadSummary`: `GET /v1/orgs/{org}/pulls/summary` - per core repository and in total the counts, the CI of the
-//   listed branches, `blocked`, the newest read and the reader's state (`ok`, `throttled` until a time,
-//   `not_configured`). A page that shows only the first repositories asks for them (`SummaryView`,
-//   contracts/changes/LISTS-REPOSITORIES.md): the hub filters and orders, and every figure stays that of all of them.
+//   listed branches and the hub's verdict on each (`light.ts`), `blocked`, the newest read and the reader's state (`ok`,
+//   `throttled` until a time, `not_configured`). A page that shows only the first repositories asks for them
+//   (`SummaryView`, contracts/changes/LISTS-REPOSITORIES.md): the hub filters and orders, and every figure stays that
+//   of all of them.
 // - `loadPulls`: `GET /v1/orgs/{org}/pulls?repo=…` - one repository's pull requests with the filters the route offers
 //   (class, author, `task=none`, `release=1`, `ignored=1`, or `counted_as`: exactly the pull requests behind a count of
 //   the overview page of a GitHub owner, ADR-2895), one page of `limit` (at most 50), the next one after `next`; the
@@ -16,8 +17,10 @@
 // The pages read again on the live frame `pulls` of the org (`store/slices/repos.ts`).
 import { isUuid7 } from '../encoding/ids';
 import { PULL_STATES } from '../github/owner';
+import { holdOf, type MergeHold } from '../merges/tree';
 import { isRecord } from '../registry';
 import type { TasksContext } from '../tasks/pull';
+import { type Light, lightOf } from './light';
 
 export const BRANCHES = ['develop', 'staging', 'main'] as const;
 export type Branch = (typeof BRANCHES)[number];
@@ -62,6 +65,8 @@ export interface RepoRow {
   readonly reader: Reader;
   readonly blocked: boolean;
   readonly branches: Readonly<Record<Branch, CiState | null>>;
+  /** The hub's verdict on each of these branches that has one, with the causes of a red one (ADR-4679). */
+  readonly lights: readonly Light[];
   readonly counts: RepoCounts;
   /** Open pull requests of the caller's ignore list the counts leave out. */
   readonly ignored: number;
@@ -98,6 +103,8 @@ export interface SummaryView {
   readonly sort?: RepoSort | undefined;
   /** At most so many repositories (1 to 50). */
   readonly limit?: number | undefined;
+  /** Everything behind a red branch instead of the first ten of each list (`light.ts`). */
+  readonly evidence?: boolean | undefined;
 }
 
 export interface RepoTask {
@@ -117,6 +124,8 @@ export interface RepoPull {
   readonly updatedAt: string;
   readonly url: string;
   readonly cls: PullClass;
+  /** What the hub's merge waits for although the reviews, the checks and the merge state are clean, else null. */
+  readonly mergeHold: MergeHold | null;
   readonly draft: boolean;
   readonly ci: CiState;
   readonly mergeable: 'clean' | 'conflict' | null;
@@ -185,6 +194,24 @@ function branches(value: unknown): Record<Branch, CiState | null> {
   return found;
 }
 
+/** The one state of a branch: the hub's verdict where there is one, else the CI of its newest commit; null for a branch
+ *  the hub does not list. Never both: while a new commit is checked the two differ. */
+export function branchState(row: Pick<RepoRow, 'branches' | 'lights'>, branch: Branch): CiState | null {
+  const light = row.lights.find((found) => found.branch === branch);
+  if (light === undefined) return row.branches[branch];
+  return light.red ? 'failure' : 'success';
+}
+
+/** The hub's verdict on each branch the page shows that has one, in the order of `BRANCHES`. */
+function lights(value: readonly unknown[]): readonly Light[] {
+  return BRANCHES.flatMap((name) => {
+    const item = value.find((found) => isRecord(found) && found.name === name);
+    const light = isRecord(item) ? lightOf(name, item.light) : null;
+    if (light === undefined) invalid();
+    return light === null ? [] : [light];
+  });
+}
+
 function reader(value: unknown): Reader {
   if (!isRecord(value) || !READERS.has(value.state)) invalid();
   return { state: value.state as ReaderState, resetAt: text(value.reset_at) };
@@ -202,6 +229,7 @@ function row(value: unknown): RepoRow {
     reader: reader(value.reader),
     blocked: value.blocked === true,
     branches: branches(value.branches),
+    lights: lights(value.branches as readonly unknown[]),
     counts: counts(value.counts),
     ignored: value.ignored,
   };
@@ -221,6 +249,7 @@ export function summaryParams(view: SummaryView): URLSearchParams {
   if (view.repo !== undefined) params.set('repo', view.repo);
   if (view.sort !== undefined) params.set('sort', view.sort);
   if (view.limit !== undefined) params.set('limit', String(view.limit));
+  if (view.evidence === true) params.set('evidence', 'all');
   return params;
 }
 
@@ -267,6 +296,8 @@ function pull(value: unknown): RepoPull {
   ) {
     invalid();
   }
+  const mergeHold = holdOf(value.merge_hold);
+  if (mergeHold === undefined) invalid();
   return {
     id: value.id as string,
     repo: value.repo,
@@ -278,6 +309,7 @@ function pull(value: unknown): RepoPull {
     updatedAt: value.updated_at,
     url: `https://github.com/${value.repo}/pull/${value.number}`,
     cls: value.class as PullClass,
+    mergeHold,
     draft: value.draft === true,
     ci: value.ci as CiState,
     mergeable: value.mergeable === 'clean' || value.mergeable === 'conflict' ? value.mergeable : null,

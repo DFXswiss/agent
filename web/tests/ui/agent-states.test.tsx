@@ -62,6 +62,48 @@ describe('the shared fixture of the hub, the web client and the tool', () => {
     }
   });
 
+  it('says that it does not know the state of an agent whose computer takes no reminder', () => {
+    const attention = items.find((item) => item.attention.reason === 'pulls_unheard')!.attention;
+    for (const [locale, word, since] of [
+      ['en', 'Unknown', 'Unknown for 2 h'],
+      ['de', 'Unbekannt', 'Unbekannt seit 2 h'],
+    ] as const) {
+      const i18n = createI18n(locale);
+      render(
+        <I18nProvider value={i18n}>
+          <AgentStateLine attention={attention} now={NOW} testId="card" />
+        </I18nProvider>,
+      );
+      expect(screen.getByTestId('card.state')).toHaveTextContent(
+        `${word} · ${i18n.t('attention.reason.pulls_unheard')}`,
+      );
+      expect(i18n.t(`attention.since.${attention.since_kind}`, { duration: '2 h' })).toBe(since);
+      cleanup();
+    }
+  });
+
+  it('says beside the failure of an agent that the reminders of the platform are used up, and only then', () => {
+    const failed = items.filter((item) => item.attention.agent_state === 'failed').map((item) => item.attention);
+    expect(failed.some((attention) => attention.pulls_unfinished === true)).toBe(true);
+    expect(failed.some((attention) => attention.pulls_unfinished === undefined)).toBe(true);
+    for (const attention of failed) {
+      render(
+        <I18nProvider value={EN}>
+          <AgentStateLine attention={attention} now={NOW} testId="card" />
+        </I18nProvider>,
+      );
+      expect(screen.getByTestId('card.reason')).toHaveTextContent(
+        EN.t(`attention.reason.${attention.reason}` as never),
+      );
+      const pulls = screen.queryByTestId('card.pulls');
+      if (attention.pulls_unfinished === true)
+        expect(pulls).toHaveTextContent(EN.t('attention.reason.pulls_unfinished'));
+      else expect(pulls).toBeNull();
+      cleanup();
+    }
+    expect(isAttentionRow({ ...failed[0], pulls_unfinished: false })).toBe(false);
+  });
+
   it('puts every record into the lists of the overview and the situation the hub names, and "mine" by its person', () => {
     const store = createStore();
     for (const { attention } of items) {

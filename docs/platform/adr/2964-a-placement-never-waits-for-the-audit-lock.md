@@ -72,6 +72,10 @@ The session keeps the waiting reason its task and its first transition name, and
 
 The scheduler's worker has one thread for placements and one for work that writes audit rows: the failover sweep after a retirement and the attempts after a stored model credential.
 The job `scheduler.reschedule` places first; it hands those attempts to the second thread and ends leftovers afterwards.
+*Amended 2026-12-31 by #4724: a third thread places the sessions a request left for the worker (`sessions.waiting`), so a start somebody asked for does not stand behind the passes the devices' capacity reports and the membership logs ask for.
+An automatic attempt whose time is now asks for the same thread: one the watchdog creates without a wait, and one whose wait a person ends by writing in the task.
+A fourth thread runs the failover sweep after a retirement, which goes through every failed device, so the attempts after a stored model credential do not stand behind it.
+The placement lock still orders the placements of all threads, each for one short transaction.*
 So no wait for the audit lock stands in front of a placement.
 
 ## Alternatives

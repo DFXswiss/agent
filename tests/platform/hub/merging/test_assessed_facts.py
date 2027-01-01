@@ -93,6 +93,7 @@ def judged(checkpoints: Checkpoints, sha: str | None = TIP) -> None:
     """A build of the pull request's head begun and kept now, whose aggregate was judged at `sha`."""
     desk, now = checkpoints.outbox.desk, checkpoints.outbox.hub.clock()
     facts = {checks.ROWS: "success", hubfacts.EVIDENCE_CHECK: hubfacts.EVIDENCE_VERSION, hubfacts.BASE_TIP: sha}
+    facts["rules_files"] = "none"
     desk.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
         " source_read_at) VALUES (%s, %s, %s, %s, 'develop', %s, true, %s, %s) ON CONFLICT (repo_id, number) DO UPDATE"
@@ -176,6 +177,25 @@ def test_a_push_while_the_writer_fetches_its_token_sends_nothing(
     run(checkpoints, engine, writer)
     assert (len(writer.calls), writer.sent) == (1, [])
     assert state(checkpoints, ident) == WAITING
+
+
+def test_a_push_that_restores_a_workflow_holds_a_merge_outside_the_platform_s_repositories(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The facts left out a run of a workflow the base had deleted, so they name the tip (ADR-695, addendum of
+    2026-12-31). Red before: where the platform runs no light checks no tip was compared, so a push that brought the
+    workflow back while the merge state was not current left them decidable until they aged."""
+    monkeypatch.setattr(light, "platform_runs", lambda _repo: False)
+    engine, ident = scened(checkpoints)
+    tip(checkpoints, MOVED)
+    writer = Sending()
+    run(checkpoints, engine, writer)
+    assert writer.calls == []
+    assert state(checkpoints, ident)[0] == "queued"
+    judged(checkpoints, MOVED)
+    again(checkpoints, engine, writer)
+    assert writer.sent == [ident]
+    assert state(checkpoints, ident) == MERGED
 
 
 def test_unchanged_facts_are_sent_once(checkpoints: Checkpoints) -> None:

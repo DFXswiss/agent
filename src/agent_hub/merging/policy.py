@@ -58,17 +58,20 @@ class Pinned:
     org: str = ""
     workflows: bool | None = None
     check: Callable[[], None] | None = field(default=None, compare=False, repr=False)
-    """The executor's check of what the write rests on (`executor._proof`): a merge owner's exemption and the kept facts
-    the head was assessed on. The writer calls it right before every send of the merge write - the merge call, its send
-    again after a `401`, the one write more with `workflows` and the enqueue - after any token it fetched for it: it
-    raises `ProofLost` when one of them holds no more, and nothing is sent (follow-up of #4526, point S4; #4601). None
-    for a write that rests on neither."""
+    """The executor's check of what the write rests on (`executor._proof`): the conditions on rules documents
+    (ADR-4767), no link set `off` for a merge the hub asked for by itself (`executor.OPT_OUT`), a merge owner's
+    exemption, the word that lets Review 2 follow the merge, and the kept facts the head was assessed on. The writer
+    calls it right before every send of the merge write - the merge call, its send again after a `401`, the one write
+    more with `workflows` and the enqueue - after any token it fetched for it: it raises `ProofLost` when one of them
+    holds no more, and nothing is sent (follow-up of #4526, point S4; #4601). None only before the executor set it."""
 
 
 class ProofLost(Exception):
     """What a write rests on no longer holds right before its send (`Pinned.check`): nothing was sent, and the executor
     assesses the request again. The text is the reason: `executor.OWNER_CHANGED` for the merge owner's exemption (then
-    under the rules of everybody else), `FACTS_PENDING` for the kept facts of the head."""
+    under the rules of everybody else), `executor.REVIEW_CHANGED` for the word that lets Review 2 follow the merge,
+    `FACTS_PENDING` for the kept facts of the head, or, each refusing the request instead, `executor.OPT_OUT` for a link
+    set `off` or one of `rulesrelease.REASONS`."""
 
 
 OUTSIDE = "records_outside"
@@ -122,6 +125,9 @@ class Assessment:
     owned: bool = False
     """The assessment found the pull request to be a merge owner's (`agent_hub.automerge.owners`), so it lifted that
     person's exemption: the executor writes it only while that authority still holds (`executor._owner_gone`)."""
+    follows: bool = False
+    """It passes without a clean Review 2, which follows the merge (ADR-1153): the executor writes it only while a
+    release or the organization's setting still says so (`executor._follow_gone`)."""
     generation: Generation | None = field(default=None, compare=False)
     """Which kept facts of the head the assessment judged: the executor writes the merge only while exactly they are
     kept and still decide (`executor._facts_moved`). None for an assessment that judged no kept facts of a core pull
@@ -158,7 +164,16 @@ class Writer(Protocol):
 
     def queued(self, request: Pinned) -> bool: ...
 
-    def dequeue(self, request: Pinned) -> bool: ...
+    def dequeue(self, request: Pinned) -> str | None: ...
+
+
+REMOVED = "removed"
+"""`Writer.dequeue`: the pull request is out of the merge queue because the writer took it out, so the queue did not
+merge it."""
+GONE = "gone"
+"""`Writer.dequeue`: the pull request was not in the merge queue any more, or left it although the removal failed. Its
+queue may have merged it, and GitHub's read of the pull request may not show that yet (`executor._out_of_queue`). None
+instead of both: not known to be out."""
 
 
 def writable_orgs(writer: Writer) -> frozenset[str] | None:
@@ -227,8 +242,8 @@ class Unconfigured:
     def queued(self, request: Pinned) -> bool:
         return False
 
-    def dequeue(self, request: Pinned) -> bool:
-        return True
+    def dequeue(self, request: Pinned) -> str | None:
+        return GONE
 
 
 class _InUse:

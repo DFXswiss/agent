@@ -1,6 +1,5 @@
-"""U-HUB-merging (timing, ADR-1191): the tree of the merge conditions answers each call within the maximum of its
-endpoint, 500 ms, in the hub's process, on a real PostgreSQL, and so does every statement it runs. The test judges both
-by the stricter `BOUND_SECONDS`, so a slower answer shows long before the maximum is reached.
+"""U-HUB-merging (timing, ADR-1191): the tree of the merge conditions answers each call within the maximum in the hub's
+process, on a real PostgreSQL, and every statement it runs stays below the maximum.
 
 Volume: 20,000 pull requests of the repository, each linked to a task, with facts and a stored decision; 200,000 check
 runs, among them 20,000 successful runs of each of the measured head's running checks; 60 checks of the measured head,
@@ -25,9 +24,12 @@ from typing import Any
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
+from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.http import limits
+from agent_hub.mergepolicy import tree
 from agent_hub.merging import conditions, requests
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Bench, Timer, figures
 from tests.platform.hub.automerge.test_opt_out_timing import TAG
@@ -158,7 +160,7 @@ def test_the_usual_time_of_a_running_check_is_read_by_its_own_index(
 
 
 @pytest.mark.timing
-def test_the_tree_and_each_of_its_statements_stay_within_the_endpoints_maximum_of_500_ms(
+def test_the_tree_and_each_of_its_statements_stay_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for kind in limits.PER_MINUTE:  # the test measures the route, not the rate limits of one client
@@ -167,8 +169,11 @@ def test_the_tree_and_each_of_its_statements_stay_within_the_endpoints_maximum_o
     task = pull(checkpoints, NUMBER)
     facts(checkpoints, not_started=[["report", False]])
     decided(checkpoints, rules(checks=("fail", "pending"), merge_blockers=("fail", None)), blockers=("checks",))
-    # the outcomes to show while the facts are read again: the later calls find the facts expired and show these
-    desk.execute("UPDATE hub.core_pull_decision SET shown_rules = rules, shown_facts_built_at = facts_built_at")
+    # the view of facts the hub reads again, with the one from before
+    shown = tree.refreshed(tree.view(rules(checks=("fail", "pending"), merge_blockers=("fail", None)), "develop"))
+    desk.execute(
+        "UPDATE hub.core_pull_decision SET shown_rules = %s, shown_facts_built_at = facts_built_at", Jsonb(shown)
+    )
     for run in (1, 2):
         review(checkpoints, run, ("regression",) * 50)
     started(checkpoints, "done")
@@ -178,6 +183,19 @@ def test_the_tree_and_each_of_its_statements_stay_within_the_endpoints_maximum_o
     values |= {"user": checkpoints.scene.writer.id, "held": HELD}
     for statement in VOLUME.split(";"):
         owner.execute(statement, values)
+    # the measured view names more excused checks than the checks of a commit that do not succeed
+    excused = [["check_run", 10**10 + n, "completed", "failure", "not_applicable", "check_ignored"] for n in range(256)]
+    outcomes = {**rules(checks=("fail", "pending"), merge_blockers=("fail", None)), "approvals": 1}
+    desk.execute(
+        "UPDATE hub.core_pull_decision SET shown_rules = %s WHERE repo_id = %s AND number = %s",
+        Jsonb(
+            tree.reviewed(
+                tree.refreshed(tree.view(outcomes, "develop", excused)), ("defects", "defects"), format_time(now)
+            )
+        ),
+        repo,
+        NUMBER,
+    )
     quiet(migrated_db, *SEEDED)
 
     timer = Timer(hub.app.middleware_stack)

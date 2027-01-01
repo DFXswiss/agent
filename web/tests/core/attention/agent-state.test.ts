@@ -56,11 +56,17 @@ describe('the one state of a card', () => {
     expect(detail('done', 'pull_review_missing', 'pull')).toBe(true);
     expect(detail('needs_decision', 'connection_missing', 'question')).toBe(true);
     expect(detail('blocked', 'device_unreachable', 'failed')).toBe(true);
-    expect(detail('working', 'queued', 'starting')).toBe(true);
-    expect(detail('working', 'starting', 'starting')).toBe(false);
+    // a wait and a device that does not answer say what they wait for (ADR-4759)
+    expect(detail('pending', 'queued', 'starting')).toBe(true);
+    expect(detail('pending', 'starting', 'starting')).toBe(false);
+    expect(detail('pending', 'checks', 'waits')).toBe(true);
+    expect(detail('unknown', 'device_silent', 'unknown')).toBe(true);
     expect(detail('working', 'working', 'working')).toBe(false);
     expect(detail('working', 'subagents', 'working')).toBe(true);
     expect(detail('blocked', 'quota_wait', 'paused')).toBe(true);
+    // the wait for an agent's wake names its cause (KONZEPT E-106)
+    expect(detail('blocked', 'wake_pending', 'paused')).toBe(true);
+    expect(detail('blocked', 'wake_unknown', 'paused')).toBe(true);
     // an older hub's `working/quota_wait` names when it continues like `blocked/quota_wait`
     expect(detail('working', 'quota_wait', 'paused')).toBe(true);
     expect(detail('done', 'idle', 'result')).toBe(false);

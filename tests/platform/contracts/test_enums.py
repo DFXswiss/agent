@@ -192,6 +192,8 @@ SPEC_OUTBOX_AUDIT = (
     " session.context_fact"  # ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md)
     " session.target_moved"  # ADR-1316 P9b decision D-5 (contracts/changes/ADR-1316-P9b.md)
     " session.stopped_early"  # #2194, the early-stop check (contracts/changes/EARLY-STOP.md)
+    " session.turn_checked"  # ADR-4681 section 7 (contracts/changes/ADR-4681-session-rest.md)
+    " session.rest"  # ADR-4681 section 8 (contracts/changes/ADR-4681-session-rest.md)
     " vault.ssh"  # ADR-904 stage S1d (contracts/changes/ADR-904.md)
     " vault.telegram"  # ADR-904 stage S2b (contracts/changes/ADR-904.md)
     " mail.write"  # ADR-904 stage S2a (contracts/changes/ADR-904.md)
@@ -261,6 +263,9 @@ DECIDED_AUDIT = (
 )
 # 12-billing.md sections 8 and 10 (contracts/changes/KOR-31.md): credit changes, USD/CHF rates and the export.
 KOR31_AUDIT = "credit.changed billing.fx_set billing.export"
+
+# ADR-4755: a platform operator registers or ends an operations source
+ADR4755_AUDIT = "ops_source.create ops_source.retire"
 
 ADR544_AUDIT = "terminal.connect terminal.close"
 # ADR-904 stage S2c: the hub's decision on a device's use of a mailbox's provider sign-in
@@ -355,6 +360,7 @@ RULE_SWITCH_AUDIT = "rule.switch"
 KOR74_AUDIT = "mail.read"
 KOR75_AUDIT = "task.mode_on task.mode_off task.mode_driver"  # ADR-098 sections 3 and 4
 SUPERVISION_AUDIT = "task.supervision"  # ADR-1490 (contracts/changes/PULL-SUPERVISION.md)
+STANDSTILL_AUDIT = "task.standstill"  # contracts/changes/ADR-4783.md: a task with open work stands still
 MONITOR_AUDIT = "monitor.update monitor.state monitor.wake monitor.run monitor.delivered"  # ADR-940 section 9
 MONITOR_OPS_AUDIT = "monitor.check_set monitor.mute"  # ADR-940 P2
 MONITOR_NOTICE_AUDIT = "monitor.notice monitor.turn"  # ADR-940 P3
@@ -380,6 +386,8 @@ HOT28_AUDIT = "session.continued"
 """ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md): the runner continued an interrupted turn itself."""
 HOT51_AUDIT = "session.recovered session.recovery_exhausted"
 """ADR-371 (contracts/changes/HOT-51.md): the hub started a failed session again by itself, or gave up."""
+STEP_WAKE_AUDIT = "session.wake session.wake_undelivered"
+"""ADR-4685 (contracts/changes/STEP-WAKE.md): the hub told a main session the end of a step, or gave that up."""
 # rule E-40, ADR-102 (KOR-76): the renewal of a browser session
 KOR76_AUDIT = "auth.session_renew"
 # ADR-109 section 3 (contracts/changes/ATT-01.md): a member committed an attachment; the reads come from INDEX.json.
@@ -424,7 +432,8 @@ ADR904_S2B_AUDIT = "vault.telegram vault.send vault.decision"
 confirmation per message switched on or off, and the owner's decision on a held send."""
 # ADR-904 stage S4a: the laptop bridge (its use, the owner's switch and the release to a workgroup)
 ADR904_S4A_AUDIT = "host.use host.switch host.release"
-SPEC_TASK_STATES = "scheduling starting working idle failed closed"
+# pending and unknown: ADR-4759 (contracts/changes/TASK-WAITS.md)
+SPEC_TASK_STATES = "scheduling starting working pending unknown idle failed closed"
 # 03-api.md section 4.6.2, ADR-075 section 7: reasons of a waiting task beyond the session failure reasons
 SPEC_WAITING_REASONS = (
     "no_device platform_access_required wg_vm_limit placement_full placement_offline keys_pending"
@@ -437,7 +446,9 @@ SPEC_ATTENTION = {
     "needs_decision": (
         "since_asc",
         # ADR-351 (assigned), HOT-53 (merge)
-        "question approval connection_missing credit_empty device_missing quota_choice assigned merge",
+        "question approval connection_missing credit_empty device_missing quota_choice assigned merge"
+        " model_refused"  # ADR-4581, moved here by ADR-4759 (contracts/changes/TASK-WAITS.md)
+        " confirmation",  # ADR-4759: a send waits until a person confirms it
     ),
     "blocked": (
         "since_desc",
@@ -450,15 +461,27 @@ SPEC_ATTENTION = {
         " conflict_untold"  # ADR-608 amendment of 2026-12-12
         " urgency_hold"  # ADR-1148 section 7 (contracts/changes/URGENCY-HOLD.md)
         " pulls_unfinished"  # ADR-1490 (contracts/changes/PULL-SUPERVISION.md)
-        " model_refused",  # ADR-4581 (contracts/changes/TASK-WORKS.md)
+        " wake_undelivered wake_pending wake_unknown"  # ADR-4685 (contracts/changes/STEP-WAKE.md)
+        " pulls_unheard"  # ADR-1517 section 10 (contracts/changes/ADR-1517.md)
+        " model_retry"  # ADR-4686: a wait is no work (before: working; contracts/changes/ADR-4686.md)
+        " ended_early end_unchecked"  # ADR-4681 section 7 (contracts/changes/ADR-4681-delivered-tasks.md)
+        " result_unread pull_missing terminal_open files_unsaved files_unknown",  # ADR-4681 sections 2 and 8
     ),
-    "working": ("since_desc", "queued starting working operation subagents github_wait model_retry"),  # HOT-52, FIX-02
+    "working": ("since_desc", "working operation subagents"),
+    # ADR-4759 (contracts/changes/TASK-WAITS.md): what goes on by itself, and a device that does not answer
+    "pending": (
+        "since_desc",
+        "queued starting operation test_vm work_vm github_wait checks mail host subagent quota_wait"
+        " urgency_hold device",
+    ),
+    "unknown": ("since_desc", "device_silent test_unreported"),
     "done": (
         "since_desc",
         "idle closed unstarted"  # HOT-53: unstarted
         # an open pull request of an idle task (contracts/changes/PULL-LACKS.md)
         " pull_late_silent pull_late_change_unread pull_late_merge_unknown pull_late_carry_pending"
         " pull_late_light_missing pull_late_review2_unread"
+        " pull_many_rounds pull_job_again"  # ADR-4718
         " pull_draft pull_conflict pull_checks_red pull_review_defects pull_review_missing"
         " pull_checks_missing pull_checks_running pull_person pull_held pull_undecided pull_unread pull_hub_merge",
     ),
@@ -714,6 +737,12 @@ ADR1316_P9B_AUDIT = "session.moved_target session.target_moved"
 EARLY_STOP_AUDIT = "session.early_stop session.stopped_early"
 """The hub decided a case of the early-stop check, or a device reported its continuation delivered or an early stop
 (#2194, contracts/changes/EARLY-STOP.md)."""
+ADR4686_AUDIT = "session.model_wake"
+"""The hub planned, a device delivered or the hub gave up a continuation after a refusal of the model provider
+(contracts/changes/ADR-4686.md)."""
+ADR4681_AUDIT = "session.turn_checked session.rest"
+"""A device reported what it proved about a main session at rest (ADR-4681, contracts/changes/ADR-4681-session-rest.md):
+its guest checked the end of the turn; whether git holds its files and whether a terminal is attached."""
 ADR1517_AUDIT = "pr.unattended"
 """The guard of open pull requests ordered a notice, a start or gave up on a head, or a device reported its notice
 delivered (ADR-1517, contracts/changes/ADR-1517.md)."""
@@ -735,6 +764,10 @@ for the central builds' head read (ADR-1778 section 9)."""
 ADR849_DEPLOY_AUDIT = "deploy.target deploy.entry deploy.auth_refused"
 """A member creates, re-staffs or retires a deploy target, the hub stores an entry of its sealed mailbox, and refuses a
 device request (ADR-849 sections 3, 4 and 8, contracts/changes/ADR-849.md)."""
+ADR4679_AUDIT = "branch.red"
+"""The hub opened, changed or closed the red phase of a listed branch (ADR-4679, contracts/changes/ADR-4679.md)."""
+ADR4979_AUDIT = "branch.notice"
+"""The hub told people that a listed branch is red or green again (ADR-4979, contracts/changes/ADR-4979.md)."""
 ADR1914_AUDIT = "github.quota_wait"
 """Something waited for a GitHub quota, a defect by the owner's rule of 2026-12-21 (ADR-1914,
 contracts/changes/ADR-1914.md)."""
@@ -768,15 +801,29 @@ CI_START_AUDIT = "pr.ci_start"
 WORKFLOW_RUN_AUDIT = "pr.workflow_run"
 """A step of a user's start or re-run of a permitted workflow (contracts/changes/WORKFLOW-RUNS.md); the reads come from
 INDEX.json."""
-ADR2852_AUDIT = "measuring_run.start measuring_run.stop measuring_setting.set"
-"""An admin of the organization started or stopped a measuring run of develop by hand or set its task (ADR-2852,
-contracts/changes/ADR-2852.md); the read comes from INDEX.json."""
+ADR2852_AUDIT = (
+    "measuring_run.start measuring_run.stop measuring_run.standstill measuring_run.standstill_over"
+    " measuring_setting.set"
+)
+"""An admin of the organization started or stopped a measuring run of develop by hand or set its task, or the hub
+noticed that a run stands still or no longer does (ADR-2852, contracts/changes/ADR-2852.md); the read comes from
+INDEX.json."""
 HUB_LEADS_AUDIT = "workgroup.hub_leads"
 """An admin of the organization set whether the hub leads the pull requests of a workgroup
 (contracts/changes/HUB-LEADS.md); the read comes from INDEX.json."""
+PULL_MERGE_RELEASE_AUDIT = "pr.merge_release"
+TASK_MERGE_RELEASE_AUDIT = "task.merge_release"
+"""ADR-1153, amendment of 2026-12-30 (contracts/changes/MERGE-RELEASES.md): an admin released one pull request or one
+task to merge after Review 1, or took it back; the two reads come from INDEX.json."""
 MERGE_OWNERS_AUDIT = "org.merge_owner"
 """ADR-695, addendum of 2026-12-28 (contracts/changes/ORG-MERGE-OWNERS.md): an admin changed whether the hub merges the
 finished pull requests of a person at once; the read comes from INDEX.json."""
+ADR4753_AUDIT = "ops.log_access"
+"""The log store answers the hub's login otherwise than before (ADR-4753, contracts/changes/platform-operations.md); the
+read comes from INDEX.json."""
+ADR4767_AUDIT = "pr.rules_release"
+"""An admin of a repository released one pull request that changes rules documents alone (ADR-4767,
+contracts/changes/ADR-4767.md)."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""
 
@@ -923,9 +970,10 @@ def test_attention_categories(contracts: Contracts) -> None:
     assert [row["category"] for row in rows] == list(SPEC_ATTENTION)
     assert common_enum(contracts, "attention_category") == list(SPEC_ATTENTION)
     row_schema = contracts.schemas["api/objects.json"]["$defs"]["attention_row"]
-    # every field is required except `wait_until` (ADR-081 section 5: only quota records carry it, KOR-50) and
-    # `work_state` (DFX-WORK-STATES: additive, absent from an older hub)
-    optional = {"wait_until", "work_state"}
+    # every field is required except `wait_until` (ADR-4783: only a record that stores a time carries it), `work_state`
+    # (DFX-WORK-STATES), `hub_next` and `stands_since` (ADR-4783), all additive and absent from an older hub, and
+    # `pulls_unfinished` (ADR-1517 section 10: only the record of a failed task whose wakes are used up carries it)
+    optional = {"wait_until", "work_state", "hub_next", "stands_since", "pulls_unfinished"}
     assert row_schema["required"] == [name for name in row_schema["properties"] if name not in optional]
     for row in rows:
         for reason in row["reasons"]:
@@ -986,9 +1034,9 @@ SPEC_AUTO_MERGE_REASONS = (
     "workgroup_off no_merge_account read_throttled read_failed not_tied not_core not_read_yet unread not_admin"
     " not_eligible closed waits_for earlier_open no_change_yet draft fork release_base base_not_allowed draft_hold"
     " guard review1 review2 checks migrations not_mergeable changes_requested pr_text merge_criteria"
-    " protected_path merge_method approvals named_checks quiet_time heavy_rows summary_missing"
-    " ready_writer_unavailable ready_stopped ready_unread executor_unavailable out_of_scope constraints_unjudged"
-    " refused outdated stopped"
+    " protected_path rules_mixed rules_release merge_method approvals named_checks quiet_time heavy_rows"
+    " summary_missing ready_writer_unavailable ready_stopped ready_unread executor_unavailable out_of_scope"
+    " constraints_unjudged refused outdated stopped"
 )
 """contracts/changes/ADR-695.md "Reasons" and contracts/changes/ADR-1276.md (`not_eligible`): the conditions in the
 order the hub checks them, then what holds only the Ready of a draft, then the reasons a hand-over to the merge executor

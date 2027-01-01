@@ -12,12 +12,14 @@ import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import pytest
 
+from agent_hub.cistart.age import Taken
 from agent_runner.ci import controller as controller_module
 from agent_runner.ci.aggregate import DESCRIPTION_MAX
 from agent_runner.ci.controller import HELD, LEDGER, PULL_LEFT, Controller, StartIntent
@@ -28,7 +30,7 @@ from agent_runner.ci.link import LinkDown, LinkRefused, LinkUnreached
 from .kit import PR_OWNER, REPO, SHA, WG
 from .test_controller import DEFINITION, NEW, _statuses, _tick
 from .test_controller_elsewhere import URL, LinkingGitHub
-from .test_start_lifecycle import _leaves
+from .test_start_lifecycle import Counted, _leaves
 from .test_starts_controller import (
     DRAFT,
     FOURTH,
@@ -39,6 +41,7 @@ from .test_starts_controller import (
     THIRD,
     Hub,
     StartsLink,
+    _end_lint,
     _ledger,
     _pass_over,
     _restarted,
@@ -57,23 +60,30 @@ LINT_ALONE = DEFINITION.replace(b'"unit", "kind": "light"', b'"unit", "kind": "h
 
 
 class Paged(Hub):
-    """A hub whose page is full: it does not show the starts of `displaced`, which are open all the same. Its own clock
-    is `clock`, which goes on beside the controller's: a start it took at `taken` grows older with it."""
+    """A hub whose page is full: it does not show the starts of `displaced`, which are open all the same. `clock` goes
+    on beside the controller's; the clock the hub notes a start by stood still for `paused` seconds of it, and its wall
+    clock is `off` seconds from it. The age of a start is the hub's own (`agent_hub.cistart.age.Taken`)."""
 
     def __init__(self) -> None:
         super().__init__()
         self.displaced: set[str] = set()
         self.clock = [0.0]
-        self.taken: dict[str, float] = {}
+        self.off = self.paused = 0.0
+        self.taken: dict[str, datetime] = {}
+        self.ages = Taken(clock=lambda: self.clock[0] - self.paused)
+
+    def wall(self) -> datetime:
+        return datetime.fromtimestamp(1_000_000.0 + self.clock[0] + self.off, UTC)
 
     def takes(self, ident: str, *, ago: float = 0.0) -> dict[str, Any]:
         """An admin's start past the review rule the hub took `ago` seconds before now."""
-        self.taken[ident] = self.clock[0] - ago
-        return {**past_start(ident), "created_at": _iso(1_000_000.0 + self.taken[ident])}
+        self.ages.note(UUID(ident), self.ages.clock() - ago)
+        self.taken[ident] = self.wall() - timedelta(seconds=ago)
+        return {**past_start(ident), "created_at": _iso(self.taken[ident])}
 
     def listed(self) -> list[dict[str, Any]]:
         rows = [row for row in super().listed() if row["id"] not in self.displaced]
-        ages = {ident: round((self.clock[0] - at) * 1000) for ident, at in self.taken.items()}
+        ages = {ident: self.ages.age_ms(UUID(ident), at, self.wall()) for ident, at in self.taken.items()}
         return [row | ({"age_ms": ages[row["id"]]} if row["id"] in ages else {}) for row in rows]
 
 
@@ -217,13 +227,15 @@ def test_a_check_of_another_workgroup_asks_github_for_nothing(tmp_path: Path, ou
     link.pulls[7] = replace(PR_OWNER, wg_id=THIRD)
     control, clock = _restarted(tmp_path, link, github, LINT_ALONE)
     link.away = True
+    fetched = len(github.archives)
     _ticks(control, clock, 5)
     assert (github.linked, _started(link)) == ([], [])
+    assert len(github.archives) == fetched  # Review 1 of #4503: nor for the code of a check that starts nowhere
     assert "another workgroup" in _statuses(github, "agent/lint")[-1][1]
     link.hub.starts[FOURTH] = outside_start(FOURTH, wg=THIRD, **marks)
     _ticks(control, clock, 4)
     assert [body["fetch"] for body in link.ops("check")] == [{"url": URL}]
-    assert len(github.linked) == 1
+    assert (len(github.linked), len(github.archives)) == (1, fetched + 1)
 
 
 @pytest.mark.parametrize("member", ["none", "before", "after"])
@@ -381,8 +393,8 @@ def test_a_clock_that_jumps_never_brings_a_revoked_start_back(tmp_path: Path, ho
     assert (link.hub.ended[OTHER][:2], _started(link)) == (("refused", PULL_LEFT), [])
 
 
-def _iso(wall: float) -> str:
-    return datetime.fromtimestamp(wall, UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+def _iso(wall: datetime) -> str:
+    return wall.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 @pytest.mark.parametrize("restart", [False, True], ids=["same controller", "controller restarted"])
@@ -441,6 +453,135 @@ def test_no_clock_of_the_device_says_how_old_a_start_is(tmp_path: Path, off: flo
     assert _started(link) == LINT
 
 
+@pytest.mark.parametrize("back", [5.0, 15.0, 25.0, 30.0, 119.0, 3600.0])
+def test_a_hub_clock_set_back_makes_no_start_younger(tmp_path: Path, back: float) -> None:
+    """Review 2 of #4562, a security defect at `48174130`: a full page kept an admin's start from the controller, the
+    pull request closed and opened again, and the hub's wall clock was set back in between. The age was too low by as
+    much, so the start looked given after the closure, was taken, and its check ran without the Review 1. The hub counts
+    the age by a clock nobody sets back. A start given after the step is taken and runs."""
+    control, link, github, clock, _logs = _setup(tmp_path, Paged(), definition=DEFINITION)
+    hub, link.first[SHA] = link.hub, False
+    assert isinstance(hub, Paged)
+    hub.clock = clock
+    _ticks(control, clock, 2)
+    hub.starts[OTHER], link.past, hub.displaced = hub.takes(OTHER), {OTHER}, {OTHER}
+    _ticks(control, clock, 1)
+    before, github.open = github.open, []
+    _ticks(control, clock, 2)
+    github.open, hub.off, hub.displaced = before, -back, set()
+    given = hub.takes(FOURTH, ago=2.0)
+    assert (_pass_over(control, link, clock, given), hub.ended[OTHER][:2]) == (("taken", None), ("refused", PULL_LEFT))
+    assert _started(link) == LINT
+
+
+@pytest.mark.parametrize(
+    ("paused", "back"),
+    [(30.0, 45.0), (0.0, 45.0), (0.0, 35.0)],
+    ids=["the clock stood still", "the clock went on", "the clock went on, wall ahead of the start"],
+)
+def test_a_hub_that_slept_and_was_set_back_makes_no_start_younger(tmp_path: Path, paused: float, back: float) -> None:
+    """Review 2 of #4658, a security defect at `17e738b9`: a full page hid the start, the hub slept for thirty seconds,
+    the pull request closed and opened again meanwhile, and the hub's wall clock was then set back by 45 seconds. The
+    wall clock stood behind the start and the other clock had stood still, so its ten seconds were the age: the start
+    looked given after the closure, and its check ran without the Review 1. A wall clock behind the start gives no age,
+    and the hub's clock goes on while it sleeps."""
+    control, link, github, clock, _logs = _setup(tmp_path, Paged(), definition=DEFINITION)
+    hub, link.first[SHA] = link.hub, False
+    assert isinstance(hub, Paged)
+    hub.clock = clock
+    _ticks(control, clock, 2)
+    began = clock[0]
+    hub.starts[OTHER], link.past, hub.displaced = hub.takes(OTHER), {OTHER}, {OTHER}
+    _ticks(control, clock, 1)
+    before, github.open = github.open, []
+    _ticks(control, clock, 1)  # the closure, ten seconds after the start
+    github.open, hub.displaced = before, set()
+    clock[0], hub.paused, hub.off = began + 40.0, paused, -back
+    _ticks(control, clock, 3)
+    assert (hub.ended[OTHER][:2], _started(link)) == (("refused", PULL_LEFT), [])
+    assert _pass_over(control, link, clock, hub.takes(FOURTH, ago=2.0)) == ("taken", None)
+    assert _started(link) == LINT
+
+
+def test_a_start_a_hub_that_began_again_no_longer_places_is_over(tmp_path: Path) -> None:
+    """What the hub noted went with its process: the start has no age, so it is over, and a new one runs the check."""
+    control, link, _github, clock, _logs = _setup(tmp_path, Paged(), definition=DEFINITION)
+    hub, link.first[SHA] = link.hub, False
+    assert isinstance(hub, Paged)
+    hub.clock = clock
+    _ticks(control, clock, 2)
+    given = hub.takes(OTHER)
+    hub.ages = Taken(clock=lambda: clock[0])
+    assert _pass_over(control, link, clock, given) == ("refused", PULL_LEFT)
+    assert _pass_over(control, link, clock, hub.takes(FOURTH)) == ("taken", None)
+    assert _started(link) == LINT
+
+
+def _undecided(tmp_path: Path) -> tuple[Controller, StartsLink, Any, Counted, list[float]]:
+    """The label `ci` queued the check, an admin's start alone ordered it, and it ended in an error while the runner
+    named no retry schedule. The label went, and the controller started again: the poll does not follow the draft."""
+    control, link, github, clock, _logs = _unreviewed(tmp_path)
+    github.open = [replace(DRAFT, labels=("ci",))]
+    _ticks(control, clock, 2)
+    assert _pass_over(control, link, clock, past_start()) == ("taken", None)
+    link.fail["retry"] = [LinkDown("x")] * 500
+    _ticks(control, clock, 1)
+    _end_lint(link, "error", reason="vm_lost")
+    _ticks(control, clock, 1)
+    assert _statuses(github, "agent/lint")[-1] == ("pending", "ended (vm_lost), waiting for the retry schedule")
+    github.open = [DRAFT]
+    control, clock = _restarted(tmp_path, link, github)
+    counted = control.github = Counted(github)
+    return control, link, github, counted, clock
+
+
+def _waiting(tmp_path: Path) -> list[str]:
+    return [entry["name"] for entry in _ledger(tmp_path).get("ended", []) if "pending" in entry]
+
+
+@pytest.mark.parametrize("schedule", ["known again", "stays away"])
+def test_a_retry_decision_of_a_draft_not_followed_ends_its_check(tmp_path: Path, schedule: str) -> None:
+    """Review 2 of #4562 at `48174130`: nobody decided the retry any more, so the status stayed `pending` for ever. It
+    ends from the ledger, once the schedule is known or after the time every such decision waits, and no fact is read at
+    GitHub for it (KONZEPT E-93). The check is not run again, though the schedule names its reason: only a new start
+    does that."""
+    control, link, github, counted, clock = _undecided(tmp_path)
+    _ticks(control, clock, 2)
+    assert (_statuses(github, "agent/lint")[-1][0], _waiting(tmp_path)) == ("pending", ["lint"])
+    if schedule == "known again":
+        del link.fail["retry"]
+        link.schedule = {"attempts": 3, "backoff_s": [0], "reasons": ["vm_lost"]}
+    else:
+        clock[0] += controller_module.UNJUDGED_KEEP_S
+    _ticks(control, clock, 3)
+    state, text = _statuses(github, "agent/lint")[-1]
+    assert (state, "vm_lost" in text, _waiting(tmp_path)) == ("error", True, [])
+    assert _statuses(github, "agent/ci")[-1] == ("error", "not passed: lint (error)")
+    assert (KEY in control.heads, counted.reads["definition"], _started(link)) == (False, 0, LINT)
+    posted = len(github.statuses)
+    github.open = [replace(DRAFT, labels=("ci",))]
+    _ticks(control, clock, 3)
+    assert ("agent/lint", "error") in {(context, state) for _sha, context, state, *_rest in github.statuses[posted:]}
+    assert _statuses(github, "agent/lint")[-1][0] == "error"
+    assert _started(link) == LINT  # the label runs a check that ended no second time
+    assert _pass_over(control, link, clock, past_start(FOURTH)) == ("taken", None)
+    assert _started(link) == LINT * 2
+    assert len({body["key"] for body in link.ops("check")}) == 2
+
+
+def test_a_retry_decision_github_did_not_hear_of_outlives_a_restart(tmp_path: Path) -> None:
+    """The decision is over once GitHub took the statuses: one it refused stays in the ledger for the next start."""
+    control, link, github, _counted, clock = _undecided(tmp_path)
+    del link.fail["retry"]
+    github.fail["status"] = ["server_error"] * 500
+    _ticks(control, clock, 3)
+    assert _waiting(tmp_path) == ["lint"]
+    control, clock = _restarted(tmp_path, link, github)
+    del github.fail["status"]
+    _ticks(control, clock, 3)
+    assert (_statuses(github, "agent/lint")[-1][0], _waiting(tmp_path)) == ("error", [])
+
+
 def test_an_answer_that_took_long_makes_no_start_younger(tmp_path: Path) -> None:
     """The age is the one of the moment the hub answered. The controller counts it from the moment it asked: counted
     from the arrival, a slow answer would move a start given before the closure behind it."""
@@ -471,12 +612,15 @@ def test_a_start_the_controller_cannot_place_after_its_first_poll_is_over(tmp_pa
     _runs_again(control, link, clock)
 
 
+@pytest.mark.parametrize("age_ms", [30_000, 500, 1], ids=["half a minute", "half a second", "a millisecond"])
 def test_what_a_controller_saw_leave_and_could_not_write_is_over_for_the_next_one(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, age_ms: int
 ) -> None:
-    """The start was never in a ledger, and the closure neither: the next controller finds the head as it was."""
+    """The start was never in a ledger, and the closure neither: the next controller finds the head as it was. No age
+    is too small for that: a start given a millisecond before the pull request left is as little known to the next
+    controller as one given half a minute before."""
     control, link, github, clock, _logs = _unreviewed(tmp_path)
-    given = {**past_start(), "age_ms": 30_000}
+    given = {**past_start(), "age_ms": age_ms}
     with _full_disk(monkeypatch):
         link.hub.starts[OTHER], link.past, link.fail["starts"] = given, {OTHER}, [LinkDown("x")] * 2
         _leaves(control, github, clock, "closed")

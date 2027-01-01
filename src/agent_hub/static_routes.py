@@ -63,6 +63,7 @@ SPA_ROUTES = (
     "/o/{org}/t/{task}/pulls/linked",
     "/o/{org}/t/{task}/ci",
     "/o/{org}/t/{task}/ci/checks",
+    "/o/{org}/t/{task}/ci/waiting",
     # the list pages of a task: every entry of a list its page shows ten of (06-web.md section 12.3c C3)
     "/o/{org}/t/{task}/links",
     "/o/{org}/t/{task}/fields",
@@ -164,12 +165,16 @@ SPA_ROUTES = (
     "/o/{org}/w/{wg}/pulls/release-keys",
     "/o/{org}/repos",
     "/o/{org}/repos/all",
-    # the measuring runs of develop, the list of every one of them and the list of the nights without one (ADR-2852)
+    # the measuring runs of develop, the list of every one of them, the list of the nights without one and the list of
+    # the rows that need a person (ADR-2852)
     "/o/{org}/repos/measuring",
     "/o/{org}/repos/measuring/runs/all",
     "/o/{org}/repos/measuring/nights/all",
+    "/o/{org}/repos/measuring/given/all",
     "/o/{org}/repos/{owner}/{name}",
     "/o/{org}/repos/{owner}/{name}/pulls",
+    # everything behind the red branches of the repository (ADR-4679)
+    "/o/{org}/repos/{owner}/{name}/branches",
     # an address of before (the watched repository, the retired manage page) that the web client leads to `/repos`
     "/o/{org}/repos/{former}",
     # the former addresses of the open pull request overview (ADR-1516), which the web client leads to `/pulls`
@@ -282,6 +287,12 @@ SPA_ROUTES = (
     "/platform/fleet/{device}",
     "/platform/fleet/{device}/orgs",
     "/platform/fleet/{device}/vms",
+    "/platform/alerts",
+    # the operations page and the list page of every item (ADR-4753)
+    "/platform/operations",
+    "/platform/operations/all",
+    # the results of the registered operations sources (ADR-4755)
+    "/platform/operations/sources",
     "/security",
     # the public page of the offers and prices (rule E-84 point 8), linked from the landing page
     "/offers",

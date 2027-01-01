@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-ops-sources-create.request.json",
+  "title": "POST /v1/platform/ops-sources request",
+  "description": "A new operations source (ADR-4755, 03-api.md section 4.11c): a hub environment with its public https origin, or the live tests of the platform, which have none.",
+  "$defs": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+    }
+  },
+  "anyOf": [
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "hub_env"
+        },
+        "name": {
+          "$ref": "#/$defs/name"
+        },
+        "origin": {
+          "type": "string",
+          "description": "https, a lower-case host name with a dot, an optional port up to 65535; no path, user or query",
+          "maxLength": 267,
+          "pattern": "^https://[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+(:[1-9][0-9]{0,4})?$"
+        },
+        "log_store": {
+          "type": "boolean",
+          "description": "Whether the environment has a log store (default true). Without one the source has no result `log_access`."
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "origin"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "live_tests"
+        },
+        "name": {
+          "$ref": "#/$defs/name"
+        },
+        "interval_seconds": {
+          "type": "integer",
+          "description": "How often the live tests run (default a day). A run counts for three intervals, at most 26 hours.",
+          "minimum": 60,
+          "maximum": 86400
+        }
+      },
+      "required": [
+        "kind",
+        "name"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

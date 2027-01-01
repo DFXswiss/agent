@@ -19,9 +19,10 @@ import { sectionOf, TASK_KEY, WG_KEY } from './onePage';
 export const PageDefaults = createContext(false);
 
 export interface PersonChoice {
-  /** '' for "All", `mine` or a user ID. */
+  /** '' for "All", `mine`, a user ID, or `none` and `hidden` (`core/pulls/filters.ts`). */
   readonly choice: string;
-  /** The user ID the reads send, null for "All" (and for "Mine" while `ready` is false). */
+  /** What the reads send: the choice, with the user ID for "Mine"; null for "All" (and for "Mine" while `ready` is
+   *  false). */
   readonly person: string | null;
   /** False while "Mine" is chosen and the signed-in user is not known yet: a page with the defaults reads nothing then,
    *  never everyone's pull requests in between. */
@@ -43,9 +44,9 @@ export function usePersonChoice(): PersonChoice {
   return { choice, person, ready: choice === '' || person !== null };
 }
 
-/** The workgroup of the address (`wg`), null for the default one. The hub answers a person's figures and lists for one
- *  workgroup (ADR-1516 section 13), so every read that names a person names this one with it, and every link between
- *  the pages keeps it (`useNamedChoices`). */
+/** The workgroup of the address (`wg`), null for the default one: the one whose linked pull requests the one page shows.
+ *  A person's figures, lists and course hold every workgroup (ADR-1516 sections 16 and 17), so none of their reads names
+ *  it; every link between the pages keeps it (`useNamedChoices`). */
 export function useWgChoice(): string | null {
   const [value] = useQueryParam(WG_KEY);
   return value === '' ? null : value;

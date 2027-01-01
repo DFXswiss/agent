@@ -11,9 +11,13 @@ from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
 
+from psycopg.types.json import Jsonb
+
+from agent_hub.automerge import basestate
 from agent_hub.crypto.ids import uuid7
-from agent_hub.merging.policy import Assessment, Pinned, Written
+from agent_hub.merging.policy import GONE, REMOVED, Assessment, Pinned, Written
 from tests.platform.hub.agents.support import stored_agent
+from tests.platform.hub.automerge.support import UNMOVED
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.contexts.test_pr_watch import scene
 
@@ -163,13 +167,32 @@ def set_pull(checkpoints: Checkpoints, number: int, **values: Any) -> None:
         )
 
 
+def base_unmoved(checkpoints: Checkpoints, number: int) -> None:
+    """The hub's facts of the pull request at its head, read now: the head contains its base as it is, so the executor
+    takes no base in before the merge (`agent_hub.merging.basetake`)."""
+    now = checkpoints.outbox.hub.clock()
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.base, %s, true, %s, %s"
+        " FROM hub.core_pull p WHERE p.org_id = %s AND p.number = %s ON CONFLICT (repo_id, number) DO UPDATE"
+        " SET head_sha = EXCLUDED.head_sha, facts = EXCLUDED.facts, built_at = EXCLUDED.built_at,"
+        " source_read_at = EXCLUDED.source_read_at",
+        Jsonb({"heavy_rows_v2": "success", "fork": False, "rules_files": "none", basestate.KEY: UNMOVED}),
+        now,
+        now,
+        checkpoints.outbox.desk.org,
+        number,
+    )
+
+
 GITHUB_REPO_ID = 9001
 """GitHub's ID of the scene's core repository, as the mirror of GitHub's deliveries keys it (`merged_in_facts`)."""
 
 
 def merged_in_facts(checkpoints: Checkpoints, number: int, commit: str | None = "c" * 40, head: str = HEAD) -> None:
     """The hub's own facts show pull request `number` merged at `head` (KONZEPT E-93): the reader's row `merged` and,
-    with `commit`, the mirror's row of GitHub's delivery (`hub.gh_pull`) with that merge commit."""
+    with `commit`, the mirror's row of GitHub's delivery (`hub.gh_pull`) with that merge commit, created at the reader's
+    time (`hub.core_pull.created_at`), since both hold GitHub's creation time of the pull request."""
     desk = checkpoints.outbox.desk
     desk.execute("UPDATE hub.core_repo SET github_id = %s WHERE id = %s", GITHUB_REPO_ID, repo_id(checkpoints))
     set_pull(checkpoints, number, state="merged")
@@ -180,13 +203,15 @@ def merged_in_facts(checkpoints: Checkpoints, number: int, commit: str | None = 
         " head_ref, head_sha, base_ref, base_sha, label_ids, labels, created_at, closed_at, merged_at, merge_sha,"
         " auto_merge, declared_switches, text_seq, text_digest, fact_digest, seq, as_of, written_at, source) VALUES"
         " (%s, 'dfxswiss', %s, %s, 'closed', true, false, 1, 'dev-one', 'feature', %s, 'develop', %s, '{}', '{}',"
-        " now(), now(), now(), %s, false, '{}', 1, decode(repeat('00', 32), 'hex'), decode(repeat('00', 32), 'hex'), 1,"
-        " now(), now(), 'delivery')",
+        " (SELECT created_at FROM hub.core_pull WHERE repo_id = %s AND number = %s), now(), now(), %s, false, '{}', 1,"
+        " decode(repeat('00', 32), 'hex'), decode(repeat('00', 32), 'hex'), 1, now(), now(), 'delivery')",
         424_000 + number,
         GITHUB_REPO_ID,
         number,
         head,
         "a" * 40,
+        repo_id(checkpoints),
+        number,
         commit,
     )
 
@@ -354,7 +379,9 @@ class Writer:
     in_queue: bool = True
     """What `queued` answers for an enqueued request (GitHub still holds it in the merge queue)."""
     leaves: bool = True
-    """What `dequeue` answers (the request is known to be out of the merge queue)."""
+    """Whether `dequeue` answers that the request is known to be out of the merge queue."""
+    gone: bool = False
+    """`dequeue` finds it gone from the queue already (`policy.GONE`), instead of taking it out itself."""
     dequeued: list[str] = field(default_factory=list)
 
     def available(self) -> bool:
@@ -363,9 +390,11 @@ class Writer:
     def queued(self, request: Pinned) -> bool:
         return self.in_queue
 
-    def dequeue(self, request: Pinned) -> bool:
+    def dequeue(self, request: Pinned) -> str | None:
         self.dequeued.append(request.id)
-        return self.leaves
+        if not self.leaves:
+            return None
+        return GONE if self.gone else REMOVED
 
     def merged_at(self, request: Pinned) -> str | None:
         return self.done

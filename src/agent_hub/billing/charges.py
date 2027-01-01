@@ -1,6 +1,7 @@
 """The runtime charges of one push, read for and written together (ADR-1191, task 01a2cba7).
 
-A runner's meter sends one `runtime` item per holder of every running VM every 5 s, so most items of a device's outbox
+A runner's meter measures every holder of every running VM every 5 s. It sends one `runtime` item per holder and up to
+120 s (`agent_runner.billing.meter`), one of an older version an item every 5 s: then most items of a device's outbox
 are of this kind. On a platform device whose VMs are charged each of them used to run statements of its own: a
 savepoint, the price list with its whole document parsed again, the exchange rate, the person of the item and four
 writes. Such an item could not stand beside an event either, so a push that alternated between the two ended after a few
@@ -56,12 +57,13 @@ probe of a task's prompts per pair, never a scan of all prompts."""
 WRITE = (
     "WITH added AS (INSERT INTO hub.charge (id, org_id, wg_id, task_id, session_id, device_id, origin_seq, part, kind,"
     " at, amount_micro_usd, price_version, quantity, fx_n, fx_day, chf_per_usd_e8, amount_micro_chf, triggered_by)"
-    " SELECT r.id, r.org_id, r.wg_id, r.task_id, r.session_id, %s::uuid, r.origin_seq, 0, 'runtime', r.at, r.amount,"
-    " r.price_version, r.quantity::jsonb, r.fx_n, r.fx_day, r.rate, r.chf, r.person"
-    " FROM unnest(%s::uuid[], %s::uuid[], %s::uuid[], %s::uuid[], %s::uuid[], %s::bigint[], %s::timestamptz[],"
-    " %s::bigint[], %s::integer[], %s::text[], %s::integer[], %s::date[], %s::bigint[], %s::bigint[], %s::uuid[])"
-    " AS r (id, org_id, wg_id, task_id, session_id, origin_seq, at, amount, price_version, quantity, fx_n, fx_day,"
-    " rate, chf, person) ORDER BY r.origin_seq ON CONFLICT (device_id, origin_seq, part) DO NOTHING"
+    " SELECT r.id, r.org_id, r.wg_id, r.task_id, r.session_id, %s::uuid, r.origin_seq, r.part, 'runtime', r.at,"
+    " r.amount, r.price_version, r.quantity::jsonb, r.fx_n, r.fx_day, r.rate, r.chf, r.person"
+    " FROM unnest(%s::uuid[], %s::uuid[], %s::uuid[], %s::uuid[], %s::uuid[], %s::bigint[], %s::integer[],"
+    " %s::timestamptz[], %s::bigint[], %s::integer[], %s::text[], %s::integer[], %s::date[], %s::bigint[],"
+    " %s::bigint[], %s::uuid[]) AS r (id, org_id, wg_id, task_id, session_id, origin_seq, part, at, amount,"
+    " price_version, quantity, fx_n, fx_day, rate, chf, person) ORDER BY r.origin_seq, r.part"
+    " ON CONFLICT (device_id, origin_seq, part) DO NOTHING"
     " RETURNING id, org_id, wg_id, device_id, (at AT TIME ZONE 'UTC')::date AS day, amount_micro_usd,"
     " (quantity->>'runtime_ms')::bigint AS held, triggered_by),"
     " pending AS (INSERT INTO hub.charge_pending (charge_id, org_id, amount_micro_usd)"
@@ -84,7 +86,7 @@ WRITE = (
 """The charges and what follows from them (module docstring), with the shares of the charges booked by their items
 (`Share`). Pushes of other devices write the rows of `charge_person_daily` as well: one statement of the push locks them
 all, in the order of their key."""
-CHARGE_COLUMNS = 15
+CHARGE_COLUMNS = 16
 """The arrays of `WRITE` that hold the charges."""
 SHARE_COLUMNS = 6
 """The arrays of `WRITE` that hold the shares."""
@@ -100,12 +102,8 @@ class Known:
     rates: Mapping[datetime, fx.Rate] | None = None
     persons: Mapping[tuple[str, str], UUID] | None = None
 
-    def version(self, at: datetime) -> prices.Version | None:
-        """`agent_hub.billing.prices.in_force` at one of the times `read` was asked for."""
-        return next((found for found in reversed(self.versions) if found.valid_from <= at), None)
-
     def rate(self, at: datetime) -> fx.Rate | None:
-        """`agent_hub.billing.fx.rate_for` at one of the times `read` was asked for."""
+        """`agent_hub.billing.fx.rate_for` at the end of an item or where a price list begins within one."""
         return (self.rates or {}).get(at)
 
     def person(self, session: str, named: str | None) -> UUID | None:
@@ -115,11 +113,13 @@ class Known:
 
 @dataclass(frozen=True)
 class Charge:
-    """The charge of one `runtime` item (part 0), left for the end of its push (`write`)."""
+    """The charge of one `runtime` item, or of one of its parts, left for the end of its push (`write`)."""
 
     ids: tuple[UUID, UUID, UUID, UUID]
     """The organization, the workgroup, the task and the session."""
     origin_seq: int
+    part: int
+    """0, or a later even number for the parts of an item within which a price list begins."""
     at: datetime
     amount: int
     version: int
@@ -143,23 +143,32 @@ class Share:
 
 
 def read(connection: Connection, bodies: Collection[RuntimeBody], now: datetime) -> Known:
-    """What the charges of the `runtime` items `bodies` need, in one pipeline (module docstring). An item whose end is
-    no real date is refused before it is charged (`agent_hub.billing.outbox.book_runtime`)."""
-    times = sorted({at for body in bodies if (at := _charged_at(body, now)) is not None})
-    if not times:
+    """What the charges of the `runtime` items `bodies` need, in one pipeline (module docstring). An item with a time
+    that is no real date is refused before it is charged (`agent_hub.billing.outbox.book_runtime`). Only when a price
+    list begins within one of the items a further read gets the exchange rate of that moment, once for all of them."""
+    spans = [span for body in bodies if (span := _span(body, now)) is not None]
+    if not spans:
         return Known()
+    times = sorted({end for _start, end in spans})
     named = sorted({(body.bearer_id, body.triggered_by) for body in bodies if body.triggered_by is not None})
     with connection.pipeline():
-        versions = prices.between_sent(connection, times[0], times[-1])
+        versions = prices.between_sent(connection, min(start for start, _end in spans), times[-1])
         rates = fx.rates_sent(connection, times)
         asked = connection.execute(PERSONS, ([s for s, _p in named], [p for _s, p in named])) if named else None
     persons = {} if asked is None else {(str(session), str(person)): user for session, person, user in asked.fetchall()}
-    return Known(versions(), rates(), persons)
+    found, known = versions(), rates()
+    begun = {version.valid_from for version in found}
+    within = sorted(at for at in begun if any(start < at < end for start, end in spans))
+    if within:
+        known |= fx.rates_sent(connection, within)()
+    return Known(found, known, persons)
 
 
-def _charged_at(body: RuntimeBody, now: datetime) -> datetime | None:
+def _span(body: RuntimeBody, now: datetime) -> tuple[datetime, datetime] | None:
+    """The item's interval up to `now`."""
     try:
-        return min(parse_time(body.to), now)
+        end = min(parse_time(body.to), now)
+        return min(parse_time(body.from_), end), end
     except CryptoError:
         return None
 
@@ -177,6 +186,7 @@ def write(push: PushContext, rows: list[Charge | Share]) -> None:
             uuid7(int(row.at.timestamp() * 1000)),
             *row.ids,
             row.origin_seq,
+            row.part,
             row.at,
             row.amount,
             row.version,

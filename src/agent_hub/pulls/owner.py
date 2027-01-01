@@ -12,23 +12,26 @@ everyone else, and for an owner without a listed and coordinated repository of t
   marker (`agent_hub.pulls.skips`), each with its file, line and kind (`marker`).
 
 **The open pull requests** are counted once each, by the first of `PULL_STATES` that holds: `conflict`, `red` (the CI of
-the head failed), `ready` (the stored `merge_ready` as `review_source.SHOWN` answers it), `review` (no draft, or a draft
-whose head has a Review 1) and `progress`. A draft comes last on purpose: a conflict or a red check of a draft counts as
-one. A release pull request (`hub.core_pull.release`) is none of them, it stands in `releases`.
+the head failed), `ready` (the stored `merge_ready` as `review_source.SHOWN` answers it, so never one the hub's merge
+decision holds), `review` (no draft, or a draft whose head has a Review 1; one the hub holds counts here) and
+`progress`. A draft comes last on purpose: a conflict or a red check of a draft counts as one. A release pull request
+(`hub.core_pull.release`) is none of them, it stands in `releases`.
 
 **A row of a list** (`JUDGED`) is judged at the time of the request, by the rules of the checks of the lists
 (`scripts/heavy_results_check.py`, `scripts/response_times_check.py`): `reason` says why it does not pass, `failed`
 before everything else, then `never`, `unreadable`, `future` and `too_old` (`MAX_AGE`: a run once it is that old, a
 response time once it is older, as each check judges it). Its `state` is `ignored` while its `ignored_until` lies ahead
 by at most `IGNORE_AHEAD`, whatever its run says, else `red`, `due` or `fresh`. Such a row counts nowhere else. Beside
-its state a row may be `slow` (a response time over `BOUND_MS`), `never`, `expiring` (fresh or ignored now and no longer
-in `SOON`) or `invalid` (its `ignored_until` is no time or too far ahead).
+its state a row may be `slow` (a response time over the maximum the row names, else over the default), `never`,
+`expiring` (fresh or ignored now and no longer in `SOON`) or `invalid` (its `ignored_until` is no time or too far
+ahead).
 
 **The state of a list** (`_list_state`): `none` (the branch keeps no such file), `unread` (the hub has not asked for it
 yet), `current`, `failed` (GitHub does not answer for this file), `waiting` (GitHub names a newer file than the rows are
-of), `refused` (that file could not be taken over, `reason` says why) and `gone` (the file is no longer there). The
-counts are null while the hub holds no row of the list, never 0, and stay those of the last file otherwise. `read_at` of
-the repository says when GitHub was asked last, and `problem` why its facts are not current.
+of, or a hub of other rules read them, `lists.mark`), `refused` (that file could not be taken over, `reason` says why)
+and `gone` (the file is no longer there). The counts are null while the hub holds no row of the list, never 0, and stay
+those of the last file otherwise. `read_at` of the repository says when GitHub was asked last, and `problem` why its
+facts are not current.
 
 A figure of the head sums the repositories that have it, and is null while none has; `missing` counts the ones whose
 data is absent or not current, so an incomplete or older sum is named as one. A repository that keeps no list is none of
@@ -60,9 +63,10 @@ import psycopg
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.http import maximum
 from agent_hub.pulls import overview as pull_overview
 from agent_hub.pulls import review_source, skips
-from agent_hub.pulls.lists import BRANCHES, LISTS, TESTS, TIMES, refusal
+from agent_hub.pulls.lists import BRANCHES, LISTS, TESTS, TIMES, mark
 from agent_hub.release import exception
 
 Connection = psycopg.Connection[Any]
@@ -71,8 +75,6 @@ MAX_AGE = timedelta(hours=72)
 IGNORE_AHEAD = timedelta(days=30)
 """How far ahead an `ignored_until` may lie (ADR-2777 point 2)."""
 SOON = timedelta(hours=12)
-BOUND_MS = 100
-"""The bound of every hub call (rule E-87, ADR-1191)."""
 IGNORED_MAX = 10
 PAGE = 100
 """The rows of one page of `entries`."""
@@ -132,9 +134,10 @@ JUDGED: LiteralString = (
     "judged AS MATERIALIZED (SELECT j.*, CASE WHEN j.ignored THEN 'ignored' WHEN j.reason = 'failed' THEN 'red'"
     " WHEN j.reason IS NOT NULL THEN 'due' ELSE 'fresh' END AS verdict,"
     " NOT j.ignored AND j.reason = 'never' AS never,"
-    " NOT j.ignored AND j.list = '" + TIMES + "' AND coalesce(j.duration > %(bound)s, false) AS slow,"
+    " NOT j.ignored AND j.list = '" + TIMES + "' AND coalesce(j.duration > coalesce(j.maximum, %(maximum)s), false)"
+    " AS slow,"
     " CASE WHEN j.ignored THEN j.ignored_until WHEN j.reason IS NULL THEN j.at + %(age)s END AS due_at"
-    " FROM (SELECT r.full_name, e.repo_id, e.branch, e.list, e.entry, e.at, e.duration, e.cores, e.result,"
+    " FROM (SELECT r.full_name, e.repo_id, e.branch, e.list, e.entry, e.at, e.duration, e.maximum, e.cores, e.result,"
     " NULL::integer AS line, NULL::text AS kind,"
     " e.ignored_until, e.ignored_unreadable OR coalesce(e.ignored_until > %(now)s + %(ahead)s, false) AS invalid,"
     " coalesce(e.ignored_until > %(now)s AND e.ignored_until <= %(now)s + %(ahead)s, false) AS ignored,"
@@ -222,7 +225,7 @@ def _params(org: UUID, owner: str, now: datetime) -> dict[str, Any]:
         "age": MAX_AGE,
         "ahead": IGNORE_AHEAD,
         "soon": SOON,
-        "bound": BOUND_MS,
+        "maximum": maximum.DEFAULT_MS,
     }
 
 
@@ -255,9 +258,10 @@ def _list_state(row: Sequence[Any]) -> tuple[str, str | None]:
         return "failed", None
     if seen is None:
         return ("none" if blob is None else "gone"), None
-    if seen == blob:
+    own = mark(seen)
+    if own == blob:
         return "current", None
-    return ("refused", str(refused)) if refusal(row[2], seen) == refused_sha else ("waiting", None)
+    return ("refused", str(refused)) if own == refused_sha else ("waiting", None)
 
 
 def _list(row: Sequence[Any] | None, listed: bool) -> dict[str, Any]:

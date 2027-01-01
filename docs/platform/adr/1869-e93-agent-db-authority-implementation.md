@@ -30,6 +30,30 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
    Amended on 2026-12-30 (#4580, migration `20261230223000_pull_decision_shown`): the row also keeps the outcomes of the rules on the newest facts of exactly this head whatever their age (`shown_rules`) and the time of these facts (`shown_facts_built_at`).
    A decision without fresh facts stays `unknown` with the blocker `facts`; before, it overwrote the outcomes as well, and the card of the merge conditions showed almost nothing for 59 of 80 open pull requests.
    Only that card reads the two columns, marked as being read again and never as met (`contracts/changes/HUB-MERGE-REQUESTS.md`); no merge, no Ready and no other decision does.
+   Amended on 2026-12-31 (#4664, [E-101](../KONZEPT.md#e-101)): `shown_rules` holds the finished view of that card, made with the decision (`decide.view_of`): the outcomes with their head and base, the flag `refreshing` that the hub reads the facts again, and with that flag every outcome that held as `held` or `unasked`, so the card shows it as running and never as met.
+   A decision without fresh facts reads the view stored before by its key and keeps it for the same head and base; a head without any facts gets what its branches and the approval policy answer alone.
+   The end of a pull request stores its view as being read again (`decide.end`), so one opened again at the same head never shows old outcomes as current; while it is not open, the request selects the form from before the last reading (`before_refresh`; `ended` in the views #4580 stored).
+   The view also holds the entries of Review 1, Review 2 and the reviews of a release, combined by the background from the review columns while `records_decide` is on, with the time it read them (`tree.reviewed`); the request combines no reviews.
+   A review record therefore wakes the job after its commit (`decide.again`): the next pass decides its pull request first, and for one that is not open any more writes these entries alone.
+   Amended on 2026-12-31 (#4848, [E-105](../KONZEPT.md#e-105)): so does every other event that changes what the view would say: a build of the facts that was kept or failed, a change of the pull request or its checks, its end and its reopening.
+   A pass that runs already takes such an event before its next pull request.
+   When the stored view or decision then shows something else, the hub sends the live frame `pulls` of the organization after the commit, also for a decision the merge executor stored and for the views the ageing step marked; the same again sends nothing.
+   The cycle of 60 s stays as the safety net alone: what it finds changed in a view that called its facts current is logged as a defect of the event path.
+   `rules` names the base it judged, so the card counts neither the rules nor the stage of a decision for another base; the merge itself reads none of this.
+   Facts built for another base count as none for the view, also fresh ones a new decision was made on: it stores a view without a time of facts then (#4848), and the decision itself stays as it was.
+   With them it holds each check the passed rule of all checks excused (`tree.excused`, read by `decide._EXCUSED`), the number of approvals and, with the flag, the entries of the workgroup's green checks and approvals.
+   The request only reads these and compares no age or time for them; the background turns the flag.
+   Every pass of the job begins with an ageing step over all live decisions (`decide.age`): it stores each view whose facts can no longer decide as being read again, and changes neither the verdict nor the blockers.
+   A pass begins when the next stored view reaches 600 s, and within 0.25 s after a change or an unreadable repository outdated kept facts (`decide.outdated`), or right after a pass that still runs.
+   After a lost wake or a restart the interval of 60 s finds it.
+   When a repository can be read again, the step back (`decide._readable`) stores each view of the very same facts as before its mark, 100 per transaction, so all its pages follow within a second; the decisions follow one after the other.
+   It restores only a view whose facts `hubfacts.fresh` accepts again, of the present head and base.
+   A decision of the pass commits without waiting for the disk (`synchronous_commit` off for its transaction only, #4848), so many of them never add up the waits of a slow one; what a crash of the database loses, the next cycle decides again, and the merge executor's transaction keeps waiting.
+   Until then the card may name such facts as current, while every merge still refuses them at once.
+   The card always shows the stored time of these facts.
+   What the request still puts together from the hub's rows of now, such as the groups, the pull request's own row, the checks, the workgroup's constraints and a link's conditions, is listed in `contracts/changes/HUB-MERGE-REQUESTS.md`.
+   An error while the view is built costs only the view (`decide.page_view`): the decision is stored unchanged, the view of before stays as being read again, and the error is logged.
+   A row the hub before wrote has no flag and counts as no view until its next decision, so no migration changes it.
    The hub does not delete (E-66): the writer holds no DELETE, `hub.keep_row()` keeps every overwritten row, and a pass that changes only the times keeps no version.
 2. **The job `evaluation.decide`** (`agent_hub.evaluation.decide`), every 60 s while the switch is on:
    at most 100 open pull requests of the listed, coordinated core repositories per pass, after the cycle's position on the partial index `core_pull_open_number`, so every open pull request is re-assessed in every cycle, without a selection;
@@ -39,9 +63,13 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
    missing, stale or failed facts are blockers and never trigger a read (point 4); a failed assessment is `unknown` with `assessment_failed`, a `merge` that names another head or a blocker is `unknown` with `decision_contradictory` (fail closed);
    one write by the key; and at most 100 decisions of pull requests that are no longer open per pass are ended, on the partial index `core_pull_decision_live`.
    Nothing in the job reads GitHub.
+   A pass begun between two intervals (decision 1, an event or the ageing step) leaves the batch to the interval.
+   It decides only what an event named, what aged beside newer facts the hub already keeps, and the marked views whose facts can decide again because their repository can be read again; it ends decisions only when an event named an ended pull request.
 3. **The switch** `e93_agent_db_authority`; its value per environment is in `src/agent_hub/features.json`.
    Off, the job reads and writes nothing; no route and no other job reads the table.
-4. **Every statement stays within 100 ms** (E-87, ADR-1191): each is a point read or write by a key, or bounded by `LIMIT` on a partial index, in a transaction of its own pull request; `tests/platform/hub/evaluation/test_decide_timing.py` measures each call at 3 000 open and 20 000 closed pull requests.
+4. **Every statement stays within 100 ms** (E-87, ADR-1191): most are a point read or write by a key, or bounded by `LIMIT` on a partial index, in a transaction of their own pull request.
+   The ageing step marks at most 100 views per transaction; its search, the one for views whose facts can decide again and the one for the next expiry walk all live decisions on `core_pull_decision_live`, and the read of the excused checks takes every one of two commits by its key.
+   `tests/platform/hub/evaluation/test_decide_timing.py` measures each call at 3 000 open and 20 000 closed pull requests.
 
 ## 3. What part 1 does not cover or change
 
@@ -79,3 +107,32 @@ The open points of part 1 map onto them as follows:
 - `tests/platform/hub/evaluation/test_decide_db.py`: the job with a real pool on the migrated schema - the stored rows, the verdict CHECK, the gate `merge_criteria`, a history version on a verdict change and none on a pass that changes only the times, and the end of the decision of a closed pull request.
 - `tests/platform/hub/evaluation/test_decide_timing.py`: every statement within 100 ms per call, on the partial indexes.
 - The table is registered in `storage/bounds.py`, `storage/history.py`, `backup/tables.py` and the schema tests; the switch in `features.json`, `features.py`, the config contract and the feature tests.
+
+## 7. Amendment (#4602): what the pages call ready to merge follows the stored decision
+
+- **The defect.**
+  The stored `merge_ready` of `hub.core_pull` ([ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) section 5) follows from the row alone: its reviews, its checks and GitHub's merge state.
+  The hub's merge knows more, for example that the aggregate status of the light checks judged an earlier definition of the checks (`aggregate_earlier`), so a page and the CLI called a pull request ready to merge that the hub held.
+- **The decision.**
+  A read answers `merge_ready`, and the class `merge_ready`, only while nothing of the stored decision holds the pull request; otherwise it answers `merge_hold`, the condition that holds it.
+  What holds it is stored on the row before a page asks (below), so lists, filters, counts and the task's attention follow the same rule.
+- **Nothing holds** a pull request when the decision is of exactly this head, this state of the row and the hub's present merge policy, lets it merge (`merge`, or `person` without a blocker) and rests on facts at most 600 seconds old.
+  In addition no freeze and no closed gate holds every merge, no newer check of GitHub's merge commit failed or runs, and the hub's executor can merge for the organization.
+- **`merge_hold`** is the entry of the tree of the merge conditions that holds it: its `kind` and what was `found`, the words of the page of the pull request.
+  The job `evaluation.decide` stores it with the decision (`rules.hold`), named by the same tree from the decision's first blocker (`agent_hub.mergepolicy.tree.held`).
+  Without a decision of this head it says that the commit is not judged yet, with a changed row or older facts that the hub reads it again, and with a failed assessment that it failed.
+  A decision on older facts names no blocker of before either, whatever its verdict.
+- **Where it is stored (#4878).**
+  Four columns of `hub.core_pull` hold it: `decision_hold`, and `merge_hold`, `shown_merge_ready` and `shown_class`, which follow from it and the row (hub migration `20261231145500_core_pull_merge_state`).
+  The trigger `core_pull_merge_state` ends a hold in the statement that changes the row, so no page shows a decision of an earlier head or state.
+  The job `evaluation.hold` (`agent_hub.evaluation.hold`) stores everything no write of the row says: a new decision, the freeze, the gates, the executor, the merge policy, a check of the merge commit and the age of the facts.
+  It begins at once after the events that change its answer, and orders its own pass for the moment facts end; its interval of 5 s is the safety net.
+  Rejected: the hold in `hub.core_pull_shown` for every page, since that table holds only the pull requests of one page and follows the row up to 5 s later.
+  Rejected: columns of the decision, or a write of the row in the decision's transaction, since both let a writer hold the locks of two tables.
+- **A person's merge is no hold:** a `person` without a blocker has every condition met and is still called ready to merge; a blocker only a person can take, such as a protected path, is named.
+- **A repository read only for the overview** has no decision and no merge by the hub, so its `merge_ready` stays that of the row.
+- **Why the stored decision:** a second derivation could disagree with the merge, and the assessment is too much work for a request; the decision is one row by its primary key.
+  The columns `merge_ready` and `class` of `hub.core_pull` stay the facts of the row.
+- **The page "Pull Requests"** reads stored rows only ([KONZEPT E-101](../KONZEPT.md#e-101)): the job `coordinator.next_steps` stores the hold in `hub.core_pull_shown.merge_hold` (hub migration `20261231000500_core_pull_shown_merge_hold`), and such a pull request is `waiting`.
+- **Evidence:** `tests/platform/hub/evaluation/test_hold.py` (the job and the trigger) and `tests/platform/hub/pulls/routes/test_merge_hold.py` (each condition as every page answers it).
+- **Not covered**, as in section 3: the conditions of one merge request, which only its own page shows.

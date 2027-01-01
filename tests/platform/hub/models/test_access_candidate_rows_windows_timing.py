@@ -4,14 +4,16 @@
 **After a write** (option (b), decided by the coordinator on 2026-12-22): a membership log entry, a new epoch of an
 owner's `CK`, a rotation of an owner's records and a platform log entry commit at their former cost and announce the
 lists they moved; the notification worker builds them right after the answer. The window lasts from the commit until
-the worker is done; a decision inside it judges the moved candidates in the request. Both are measured and printed;
-the first decision after the worker must answer within 100 ms (`BOUND`) and judge no verdict.
+the worker is done; a decision inside it judges the moved candidates in the request. Both are measured and printed; the
+decision inside the window and the first one after the worker must answer within the maximum (`BOUND`), and the latter
+judges no verdict.
 
 **After a restart:** what no write can build - the lists after a rotation of the hub's key (every MAC fails) and an
 organization without a list. The job `access.candidate_rows` builds them right after the hub's start; the time it
 takes after a restart and the first decision inside that window, which judges every candidate in the request, are
-measured and printed - over 100 ms at this volume, a known violation recorded in the hub call inventory (V7), so they
-decide no verdict here. The first decision after the job must answer within 100 ms and judge no verdict.
+measured and printed. Both decisions, inside the window and the first after the job, must answer within the maximum, and
+the latter judges no verdict. Until 2026-12-30 those inside a window decided nothing here: they were over the former
+bound of 100 ms, at most 280 ms (V7 of the hub call inventory).
 
 The bound is judged only by a measuring run (ADR-3753). Everything else - the request inside the window builds the rows
 itself, the first decision after the job or the worker judges no verdict - is judged in every test run as well, over
@@ -98,7 +100,7 @@ def _before_the_job(
     keys: Keys, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, window: str
 ) -> float:
     """After a restart whose stored rows do not hold (`window`), the first decision builds them all in its request;
-    after the job the first decision judges no verdict and reads no release. The milliseconds of that last one."""
+    after the job the first decision judges no verdict and reads no release. The milliseconds of the slower one."""
     caplog.set_level(logging.INFO, logger=timing.LOGGER)
     desk = _desk(keys)
     desk.online(keys.device, ROOM)
@@ -135,7 +137,7 @@ def _before_the_job(
     )
     with transaction(keys.hub.pool) as connection:
         assert platform_state(connection, keys.hub.config.platform_root_key) is None
-    return after
+    return max(decision, after)
 
 
 @pytest.mark.timing
@@ -229,13 +231,12 @@ def _after_a_write(keys: Keys, caplog: pytest.LogCaptureFixture, monkeypatch: py
     modes (`candidate_rows.after_answer`). Per write kind, two writes of that kind:
 
     - the first measures a decision inside the window: the worker holds the announced work (`Held`), so the decision
-      meets the moved rows and judges them in the request (`inside`, a known violation of V7 when over 100 ms); then
-      the held work runs, outside any measure;
+      meets the moved rows and judges them in the request (`inside`); then the held work runs, outside any measure;
     - the second measures the window itself: from the write's commit until the real worker has built both modes
       (`window`, the announcement, the worker's queue and its rebuild), with no decision before it; then the first
       decision after the worker, which judges no verdict and reads no release.
 
-    The milliseconds of that decision per write kind."""
+    The milliseconds of the slower of the two decisions per write kind."""
     caplog.set_level(logging.INFO, logger=timing.LOGGER)
     desk = _desk(keys)
     desk.online(keys.device, ROOM)
@@ -281,7 +282,7 @@ def _after_a_write(keys: Keys, caplog: pytest.LogCaptureFixture, monkeypatch: py
                 f" the window (commit to the real worker done, both modes) {window:.1f} ms; the first decision after it"
                 f" {after:.1f} ms"
             )
-            figures[name] = after
+            figures[name] = max(inside, after)
     finally:  # the worker outlives the test: the next one starts without this scene's hub
         worker.wait()
         worker.bind(None)
@@ -297,7 +298,7 @@ def test_the_window_between_a_write_and_its_rebuild_after_the_answer_is_measured
     keys: Keys, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     over = {name: ms for name, ms in _after_a_write(keys, caplog, monkeypatch).items() if ms >= BOUND * 1000}
-    assert over == {}, f"a first decision after the worker at 100 ms or more: {over}"
+    assert over == {}, f"a decision inside the window or the first after the worker at the maximum or more: {over}"
 
 
 @pytest.mark.parametrize("estate", [2], indirect=True, ids=["two owners"])

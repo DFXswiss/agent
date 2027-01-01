@@ -75,10 +75,21 @@
       ]
     },
     "retry_at": {
-      "description": "ADR-4581 (contracts/changes/TASK-WORKS.md): the time the runner continues by itself the turn of a live session of the task that a model error ended, the earliest that has not passed at the hub's time of the answer; null without one. It is the time of the attention record working/model_retry, served whatever record wins: under a quota wait or a blocking operation the continuation is still due. Absent from an older hub",
+      "description": "ADR-4581 (contracts/changes/TASK-WORKS.md): the time the platform continues by itself the turn of a live session of the task that a model error ended, the earliest that has not passed at the hub's time of the answer; null without one. It is the time of the attention record blocked/model_retry, served whatever record wins: under a quota wait or a blocking operation the continuation is still due. Absent from an older hub",
       "anyOf": [
         {
           "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "main_stop": {
+      "description": "ADR-4581 (contracts/changes/TASK-WORKS.md): the class of the refusal when the last turn of the task's main session ended because the model provider refused the request, null otherwise (no main session, one that works, starts or has ended, or one whose last turn was not refused). The hub reads it over the session's whole history, whatever reason the session row names and however many transitions the answer serves. Absent from an older hub",
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/model_stop_reason"
         },
         {
           "type": "null"

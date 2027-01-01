@@ -75,6 +75,8 @@ const SUMMARY = {
   working: 1,
   done_since: 4,
   open_working: 1,
+  open_pending: 0,
+  open_unknown: 0,
   open_waiting: 2,
   open_no_agent: 5,
   closed_since: 2,
@@ -1223,9 +1225,9 @@ describe('agent tree', () => {
     expect(screen.getAllByTestId('attention.tree.node').map((node) => [node.textContent, node.dataset.depth])).toEqual([
       ['Main agentRunning', '0'],
       ['Subagent 1Running', '1'],
-      ['Subagent 1.1Waiting', '2'],
+      ['Subagent 1.1Resting', '2'],
       ['Subagent 2Finished', '1'],
-      ['Subagent 9.1.1Waiting', '3'],
+      ['Subagent 9.1.1Resting', '3'],
     ]);
     // ten are shown, so ten are read; the rest stands on the task's page
     expect(t.client.of('GET /v1/tasks/w/sessions').map((call) => call.target)).toEqual([
@@ -1404,6 +1406,8 @@ describe('the one overview of all tasks', () => {
       'overview.count.paused',
       'overview.count.pull',
       'overview.count.todo',
+      'overview.count.unknown',
+      'overview.count.pending',
       'overview.count.working',
       'overview.count.done',
     ]);
@@ -1416,7 +1420,9 @@ describe('the one overview of all tasks', () => {
     expect(infoTexts('home.situation.info')).toEqual(['A question or an approval of the agent']);
     expect(line('working')).toHaveTextContent(/^1Running$/);
     expect(line('done')).toHaveTextContent(/^2Finished today$/);
-    expect(infoTexts('overview.more.info')).toContain('Running: An agent is starting or working');
+    expect(infoTexts('overview.more.info')).toContain(
+      'Running: An agent is working or a machine is running its action',
+    );
     // the number is the switch: it carries the value and names the situation for assistive technology
     expect(within(count('answer')).getByTestId('overview.count.value')).toHaveTextContent(/^1$/);
     expect(count('answer')).toHaveAccessibleName('Waiting for an answer: 1');
@@ -1521,7 +1527,9 @@ describe('the one overview of all tasks', () => {
     expect(count('done')).toHaveAttribute('data-count', '1');
     // "Stuck" counts this organization's task only: tile and list count the same, nothing to explain
     expect(screen.queryByTestId('overview.elsewhere')).toBeNull();
-    expect(infoTexts('home.situation.info')).toEqual(['Failed – somebody has to give it a push']);
+    expect(infoTexts('home.situation.info')).toEqual([
+      'Failed, or not known to be finished – somebody has to look at it',
+    ]);
     // "Waiting for an answer" counts the other organization's two
     fireEvent.click(count('answer'));
     // the other organizations are a detail of the summary (C6): one link that says how many they are
@@ -1781,20 +1789,91 @@ describe('a calm landing page and the sub-page of a situation (ADR-796)', () => 
     expect(t.client.calls.every((call) => !/release|charlie|zulu/i.test(call.target))).toBe(true);
   });
 
-  it('keeps the window of the sub-page and loads the next page of the hub while ordered by title', async () => {
+  /** Holds every further page of the hub back until the returned function lets it go, or lets it fail. */
+  function holdFurther(t: TaskWorld): (ends: 'answers' | 'fails') => Promise<void> {
+    const route = `GET /v1/orgs/${t.org}/attention`;
+    const pages = t.client.routes.get(route)!;
+    let end: (ends: 'answers' | 'fails') => void = () => undefined;
+    t.client.on(route, (body, target) =>
+      target.includes('before=')
+        ? new Promise((resolve, reject) => {
+            end = (ends) =>
+              ends === 'answers' ? resolve(pages(body, target)) : reject(new HubError('unavailable', 503));
+          })
+        : pages(body, target),
+    );
+    return (ends) => act(async () => end(ends));
+  }
+  const further = (t: TaskWorld) =>
+    t.client.of(`GET /v1/orgs/${t.org}/attention`).filter((call) => call.target.includes('before='));
+
+  it('keeps the order of the hub until every page is read, also after a failed one, and then orders by title', async () => {
+    const t = await taskWorld();
+    // the longest waiting first: the other way round than by title
+    paged(t, ids(60).reverse(), 50);
+    serve(t, () => SUMMARY);
+    const release = holdFurther(t);
+    putEvents(
+      t.store,
+      t.wg,
+      ids(60).map((task, index) => title(t, index + 1, task, `Title ${task}`)),
+    );
+    mount(t, `/o/${t.org}/situation?sort=title`);
+    // the page asks for the rest by itself; a part of the list is never ordered by title
+    await waitFor(() => expect(further(t)).toHaveLength(1));
+    expect(shown()).toEqual(ids(60).reverse().slice(0, 50));
+    expect(within(group()).getByTestId('attention.reading')).toHaveTextContent('once the whole list is loaded');
+    await release('fails');
+    expect(await within(group()).findByTestId('attention.error.load')).toBeInTheDocument();
+    expect(shown()).toEqual(ids(60).reverse().slice(0, 50));
+    expect(within(group()).getByTestId('attention.reading')).toBeInTheDocument();
+    // a failed page is read again on request only
+    expect(further(t)).toHaveLength(1);
+    fireEvent.click(within(group()).getByTestId('attention.reload'));
+    await waitFor(() => expect(further(t)).toHaveLength(2));
+    await release('answers');
+    await waitFor(() => expect(group()).toHaveAttribute('data-total', '60'));
+    await waitFor(() => expect(shown()).toEqual(ids(50)));
+    expect(within(group()).queryByTestId('attention.reading')).toBeNull();
+    expect(within(group()).queryByTestId('attention.error.load')).toBeNull();
+  });
+
+  it('reads the first page again when opened by title over a part of the list an earlier visit left', async () => {
+    const t = await taskWorld();
+    const all = ids(60);
+    putEvents(
+      t.store,
+      t.wg,
+      all.map((task, index) => title(t, index + 1, task, `Title ${task}`)),
+    );
+    // the earlier visit, in the hub's order, read the first page only
+    paged(t, all.slice(1), 50);
+    serve(t, () => SUMMARY);
+    mount(t, `/o/${t.org}/situation?show=answer`);
+    await waitFor(() => expect(group()).toHaveAttribute('data-total', '50'));
+    expect(further(t)).toHaveLength(0);
+    cleanupAll();
+    // meanwhile the hub lists one more task on the first page, and no frame told the client
+    paged(t, all, 50);
+    const earlier = t.client.of(`GET /v1/orgs/${t.org}/attention`).length;
+    mount(t, `/o/${t.org}/situation?show=answer&sort=title`);
+    await waitFor(() => expect(group()).toHaveAttribute('data-total', '60'));
+    const asked = t.client.of(`GET /v1/orgs/${t.org}/attention`).slice(earlier);
+    expect(asked.map((call) => new URLSearchParams(call.target.split('?')[1]).get('before'))).toEqual([null, '50']);
+    await waitFor(() => expect(shown()).toEqual(all.slice(0, 50)));
+  });
+
+  it('keeps the window of the sub-page and reads every page of the hub while ordered by title', async () => {
     const t = await taskWorld();
     paged(t, ids(60), 50);
     serve(t, () => SUMMARY);
     mount(t, `/o/${t.org}/situation?sort=title`);
-    await waitFor(() => expect(shown()).toEqual(ids(50)));
-    expect(group()).toHaveAttribute('data-total', '50');
-    const control = (name: string) => within(group()).queryByTestId(`attention.list.${name}`);
-    // the loaded entries run out: the next page of the hub joins the list, and the window moves on
-    readOn('attention.list', group());
     await waitFor(() => expect(group()).toHaveAttribute('data-total', '60'));
-    expect(t.client.of(`GET /v1/orgs/${t.org}/attention`).map((call) => call.target)).toContainEqual(
-      expect.stringContaining('before=50'),
-    );
+    expect(further(t).map((call) => call.target)).toEqual([expect.stringContaining('before=50')]);
+    await waitFor(() => expect(shown()).toEqual(ids(50)));
+    const control = (name: string) => within(group()).queryByTestId(`attention.list.${name}`);
+    // the window moves on within the loaded entries
+    readOn('attention.list', group());
     await waitFor(() => expect(shown()).toEqual(ids(60).slice(10)));
     expect(control('older')).toBeNull();
     readBack('attention.list');
@@ -1805,6 +1884,7 @@ describe('a calm landing page and the sub-page of a situation (ADR-796)', () => 
     const t = await taskWorld();
     paged(t, ids(60), 50);
     serve(t, () => SUMMARY);
+    const release = holdFurther(t);
     setActiveOrg(t.store, t.org);
     // the row of the task a live frame names is never answered in this test: the entry stays without its row
     t.client.on('GET /v1/tasks/zz', () => new Promise(() => {}));
@@ -1822,15 +1902,17 @@ describe('a calm landing page and the sub-page of a situation (ADR-796)', () => 
     });
     expect(group()).toHaveAttribute('data-total', '51');
     expect(t.store.getState().tasks.tasks.zz).toBeUndefined();
+    // a page is still missing: the order of the hub, whose first entry is the one that waits longest
+    await waitFor(() => expect(shown()).toContain('zz'));
+    expect(shown().indexOf('zz')).toBeLessThan(shown().indexOf('t001'));
+    await release('answers');
+    await waitFor(() => expect(group()).toHaveAttribute('data-total', '61'));
     // by title: "Even …" before "Odd …", the entry without a readable title last
     const even = ids(60).filter((_, index) => index % 2 === 0);
     const odd = ids(60).filter((_, index) => index % 2 === 1);
-    await waitFor(() => expect(shown()).toEqual([...even.slice(0, 25), ...odd.slice(0, 25), 'zz'].slice(0, 50)));
-    // the window moves to the loaded end, which reads the next page of the hub
+    await waitFor(() => expect(shown()).toEqual([...even, ...odd, 'zz'].slice(0, 50)));
+    // the window moves to the end of the list
     readOn('attention.list', group());
-    readOn('attention.list', group());
-    await waitFor(() => expect(group()).toHaveAttribute('data-total', '61'));
-    // one step: the page is loaded and the window stands at its end, arranged with the entries just loaded
     await waitFor(() => expect(shown()).toEqual([...even, ...odd, 'zz'].slice(11)));
     expect(entry('zz')).toHaveAttribute('data-loading', 'true');
     expect(within(group()).queryByTestId('attention.list.older')).toBeNull();

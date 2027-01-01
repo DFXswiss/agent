@@ -154,6 +154,8 @@ export interface SessionRow extends Ai, Measured, Priced {
   readonly role: 'main' | 'subagent';
   readonly depth: number;
   readonly state: string;
+  /** What the session does, stored by the hub (ADR-4759, `sessions/shown.ts`); undefined from an older hub. */
+  readonly meaning?: unknown;
   readonly modelId: string | null;
   /** The name of that model in the hub's catalog as the answer carries it (`labelledModel` checks it). */
   readonly modelLabel?: unknown;
@@ -273,8 +275,8 @@ export function sessionSubscriptions(value: unknown): SessionSubscriptions | nul
 
 /** One subscription a decision of the model access looked at (ADR-818 section 8): named by its record ID or the label
  * of its token file where the hub shows it to the reader (both null otherwise), with the figure the decision was made
- * with (`freePercent`, the hub's number - never computed here: for an eligible one the product of its 5-hour and week
- * share, for an excluded one the figure "net free"), the sessions placed on it since that reading, its rank and, when
+ * with (`freePercent`, the hub's number - never computed here: for an eligible one the free quota of KONZEPT E-73,
+ * for an excluded one the figure "net free"), the sessions the decision counted for it, its rank and, when
  * it was excluded, the reason and the release (Unix ms). Source `own` is the owner's own subscription, listed without
  * a name - excluded as refused or needing a login, or eligible when it competed with the organization's
  * subscriptions and lost (ADR-818 amendments 2026-12-16). */
@@ -293,9 +295,8 @@ export interface AccessCandidate {
 
 /** Why a session runs on its model access: the hub's newest decision (`subscriptions.decision` of
  * `GET /v1/sessions/{id}`, ADR-818 section 8). `chosen`: the subscription of the organization it was placed on, else
- * null; `mostFree`: the hub's statement that it had the most free quota (by its rank); `inFlight`: the hub's
- * statement that the starts in flight decided - another one had the higher figure and ranked behind it;
- * `candidates`: the others it looked at. */
+ * null; `mostFree` and `inFlight`: the hub's statement what put it first, its free quota or the counted sessions
+ * (`placements`), at most one of the two; `candidates`: the others it looked at. */
 export interface AccessDecision {
   readonly seq: number;
   readonly trigger: string;
@@ -492,6 +493,7 @@ function session(row: Record<string, unknown>): SessionRow | null {
     role,
     depth: depth!,
     state: row.state,
+    ...(row.meaning !== undefined && { meaning: row.meaning }),
     modelId,
     modelLabel: row.model_label,
     runtimeMs: runtimeMs!,

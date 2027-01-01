@@ -17,7 +17,7 @@ from agent_hub.device import features
 from agent_hub.stream import presence
 from agent_hub.stream.bus import decode, encode
 from agent_hub.stream.publish import UNCONSUMED, Audience, Published, hint, publish
-from agent_hub.stream.ws import FrameInvalid, parse_heartbeat
+from agent_hub.stream.ws import FrameInvalid, parse_heartbeat, read_heartbeat
 from agent_runner.sync.ws import FEATURES_HEADER
 from tests.platform.hub.conftest import HubHarness, contracts_registry
 from tests.platform.hub.events.support import Scene
@@ -81,6 +81,8 @@ def test_connect_heartbeat_disconnect(hub: HubHarness, live: LiveHub, emitted: E
 
 
 def test_reconnect_within_the_window_is_not_a_presence_change(hub: HubHarness, live: LiveHub, emitted: Emitted) -> None:
+    """The device was online and is: no `device.presence`. But the new connection may name another runner or host, so
+    `device.renewed` says it, and what shows the device follows at once (ADR-4753)."""
     key = hub.keys.device()
     device = key.principal.principal_id
     assert device is not None
@@ -92,6 +94,7 @@ def test_reconnect_within_the_window_is_not_a_presence_change(hub: HubHarness, l
     second.heartbeat()
     assert wait_for(lambda: [name for name, _ in emitted].count("device.capacity") == 1)
     assert [ids["online"] for name, ids in emitted if name == "device.presence"] == [1]
+    assert [ids for name, ids in emitted if name == "device.renewed"] == [{"device_id": device}]  # the second alone
     assert _presence(hub, device) == [(live.service.instance,)]  # the old socket's disconnect left the new row
 
 
@@ -258,6 +261,11 @@ def test_a_heartbeat_stores_the_states_it_names(hub: HubHarness, live: LiveHub) 
     assert wait_for(lambda: named() == {session: "working"})
     client.heartbeat(sessions=[{"session_id": session, "state": "idle"}])
     assert wait_for(lambda: named() == {session: "idle"})
+    # a device that could not read its sessions says so; the hub takes the frame and keeps the word it has
+    device, changed = key.principal.principal_id, {**CAPACITY, "pool_ready": 7}
+    client.heartbeat(changed, sessions=None)
+    assert wait_for(lambda: _rows(hub, "SELECT capacity FROM hub.device WHERE id = %s", device)[0][0] == changed)
+    assert named() == {session: "idle"}
 
 
 def test_hint_overflow_leaves_one_reconcile(hub: HubHarness, live: LiveHub) -> None:
@@ -295,7 +303,10 @@ def test_heartbeat_parser_refuses_everything_else() -> None:
     more = {**CAPACITY, "cpus": 18, "sessions_active": 16}
     assert parse_heartbeat(json.dumps({**good, "capacity": more})) == more
     session = {"session_id": new_id(), "state": "idle"}
+    assert read_heartbeat(json.dumps({**good, "sessions": [session]})) == (CAPACITY, {session["session_id"]: "idle"})
+    assert read_heartbeat(json.dumps({**good, "sessions": None})) == (CAPACITY, None)  # unknown, not "none"
     invalid: list[Any] = [
+        {**good, "vms": None},
         [],
         {**good, "type": "status"},
         {**good, "extra": 1},

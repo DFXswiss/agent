@@ -69,6 +69,11 @@ the host, 00-overview.md section 3 B4: a guest never speaks for another VM's ses
   carries it, never the text, and the hub decides and continues the session (`agent_hub.earlystop`). `turn` is the
   number of the turn that ended: every `prompt_accepted` of a main session counts one more turn in the runner's store
   (`records.turn_began`, `runner.session_turn`), and the hub's continuation carries the number back (#2310).
+  Such a record that names `early_stop_checked` instead - the version of the rule the guest applied to the final text
+  without a finding - becomes the outbox audit `session.turn_checked {rule, scope}` (`turn_checked`, ADR-4681 section
+  7; `scope` is the record's `early_stop_scope`, absent from an older guest),
+  right after the turn's own `idle` transition, so the hub knows which turn it proves; a turn without either report
+  counts as unchecked there. An older hub rejects that one item; nothing else changes.
 
 A record whose body cannot be turned into an item (`JournalRecordInvalid`, a draft refused by the seal checks) is
 skipped with a fact line; the cursor moves on, so one bad record never blocks the journal. Not so a `session.state`
@@ -101,6 +106,10 @@ TARGET_MOVED = "session.target_moved"
 """The outbox audit action of a turn end whose final text matched the hub's moved-target rule (module docstring)."""
 STOPPED_EARLY = "session.stopped_early"
 """The outbox audit action of a turn end whose final text matched the hub's early-stop rule (module docstring)."""
+TURN_CHECKED = "session.turn_checked"
+"""The outbox audit action of a turn end whose final text the guest checked without a finding (module docstring)."""
+SCOPES = ("work", "only")
+"""What the last instruction of a person asked for, as the guest's contract names it (`early_stop_scope`)."""
 EARLY_CAUSES = frozenset({"question", "announced", "open"})
 """The kinds of an early stop the guest's contract names (`contracts/guest/journal/record.json`)."""
 OVERFLOW = "overflow"
@@ -251,6 +260,23 @@ async def stopped_early(
     await _audit(journal, conn, session, action=STOPPED_EARLY, result="ok", detail=detail)
 
 
+async def turn_checked(journal: Any, conn: AsyncConnection[Any], session: LocalSession, record: JournalRecord) -> None:
+    """The outbox audit `session.turn_checked {rule, scope}` of a main session whose guest applied the hub's early-stop
+    rule to the final text of the turn and found nothing (module docstring; ADR-4681 section 7), enqueued after the
+    `idle` transition of that turn end in the same transaction. Nothing for a subagent, a failed turn, a record that
+    names an early stop, or one without a usable version: that turn stays unchecked."""
+    version = record.body.get("early_stop_checked")
+    if session.depth != 0 or record.body.get("stop_error") is not None or record.body.get("early_stop") is not None:
+        return
+    if type(version) is not int or version < 1:
+        return  # an older guest, or a value out of its contract; the hub checks that it wrote the version
+    detail: dict[str, object] = {"rule": version}
+    scope = record.body.get("early_stop_scope")
+    if scope in SCOPES:  # an older guest names none: the turn is checked, but settles no earlier early stop
+        detail["scope"] = scope
+    await _audit(journal, conn, session, action=TURN_CHECKED, result="ok", detail=detail)
+
+
 # -- session.state ---------------------------------------------------------------------------------------------------
 
 
@@ -319,6 +345,7 @@ async def session_state(journal: Any, conn: AsyncConnection[Any], record: Journa
                 await context_fact(journal, conn, session, ended, record)
                 await target_moved(journal, conn, session, record)
                 await stopped_early(journal, conn, session, record, at)
+                await turn_checked(journal, conn, session, record)
     except ValueError as exc:
         deferred.forget(conn, kept)  # the outbox items of the refused report go with its savepoint
         journal.env.log(

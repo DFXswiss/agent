@@ -1,6 +1,6 @@
 """The reader's GraphQL queries and the parsing of GitHub's answers (ADR-1137 section 3).
 
-Three queries, each asking `rateLimit { remaining resetAt }` (the guard of `github_app`):
+Four queries, each asking `rateLimit { remaining resetAt }` (the guard of `github_app`):
 
 - `reconcile_query(branches, lists)`: one page of 100 open pull requests of a repository with their state fields (title,
   draft, times, branches, head SHA, merge state, labels, the count of comments, the head's CI rollup, the review
@@ -17,7 +17,10 @@ Three queries, each asking `rateLimit { remaining resetAt }` (the guard of `gith
   their bodies, which the reader parses for A38 reviews and does not keep) and a page of 100 check runs and commit
   statuses of its head; the reader asks the next page of either while GitHub has one, and only of a list that has
   one (`withComments`, `withContexts`): GitHub leaves the other list out of that answer, and `parse_pull` is told
-  which lists were asked.
+  which lists were asked;
+- `LIVES_QUERY`: one page of 100 pull requests of a repository in every state, the one changed last first, each with the
+  times GitHub opened, closed, merged and reopened it, for the course of the open ones over time
+  (`agent_hub.pulls.lives`).
 
 The parsers take GitHub's `data` and answer frozen dataclasses; a field missing or of another type than GitHub
 documents raises `AnswerInvalid` (the reader counts it like `invalid_answer` of the client), and so does a value a
@@ -725,14 +728,15 @@ class Chain:
     default_tip: str | None
     compared: Mapping[str, bool | None]
     default_read: bool = True
-    """False when GitHub failed on the default branch, a comparison of it or a part it does not name, or the default
-    branch does not parse (`CHAIN_PARTS`): then `default_branch` and `default_tip` say nothing and every comparison is
-    no answer; only `github_id` counts (`heads.answered` with `default` false, follow-up of #4558)."""
+    """False when the page gives no tip of the default branch beside an error of it or of no part (`CHAIN_PARTS`), or
+    the default branch does not parse: then `default_tip` says nothing, every comparison is no answer and
+    `default_branch` is the name GitHub still gave or None (`heads.answered` with `default` false, follow-up of #4558;
+    follow-up of #4589)."""
 
 
 CHAIN_PARTS = frozenset({None, "defaultBranchRef"})
-"""The parts of `repository` an error must not name for `parse_chain` to read the default branch: the default branch
-with its tip and comparisons, and an error that names no part. GitHub's ID is read on its own (`parse_chain`)."""
+"""The parts of `repository` whose error makes `parse_chain` read the default branch with care: the default branch with
+its tip and comparisons, and an error that names no part. GitHub's ID is read on its own (`parse_chain`)."""
 
 
 def parse_chain(answer: GraphQLAnswer, bases: Sequence[str]) -> Chain | None:
@@ -740,9 +744,13 @@ def parse_chain(answer: GraphQLAnswer, bases: Sequence[str]) -> Chain | None:
     other parts may fail to parse (a null pull request node beside its error, follow-up of #4526, point S5), as
     `parse_page` reads them; None only when GitHub names an error of the ID or it does not parse: the caller keeps only
     what this proves against the chain (`heads.answered` without `confirm`). The ID is read on its own (follow-up of
-    #4558): where GitHub names an error of the default branch, of one of its comparisons or of no part
-    (`CHAIN_PARTS`), or the default branch does not parse, the chain carries the ID alone (`Chain.default_read` false)
-    and every comparison is no answer, never a confirmation, so another ID on the same page still breaks the chain."""
+    #4558); where the default branch does not parse, the chain carries the ID alone (`Chain.default_read` false).
+    Where GitHub names an error of the default branch, of one of its comparisons or of no part (`CHAIN_PARTS`), the
+    name and the tip it still gave are read apart from it, as `parse_page` reads them (follow-up of #4589): a
+    comparison whose own path the error names is no answer, and every comparison is no answer where the error names
+    the default branch itself or no part; without a tip the chain carries the ID and the name alone
+    (`Chain.default_read` false). So another ID or another default branch on the same page still breaks the chain,
+    and a failure never confirms it."""
     failed = _failed(answer)
     if "databaseId" in failed:
         return None
@@ -751,16 +759,21 @@ def parse_chain(answer: GraphQLAnswer, bases: Sequence[str]) -> Chain | None:
         github_id = _id(repository, "databaseId")
     except AnswerInvalid:
         return None
-    unread = Chain(github_id, None, None, dict.fromkeys(bases), default_read=False)
-    if failed & CHAIN_PARTS:
-        return unread
     try:
         default = _get(repository, "defaultBranchRef")
         tip, compared = ancestry(default, bases)
         branch = None if default is None else _name(default, "name")
     except AnswerInvalid:
-        return unread
-    return Chain(github_id, branch, tip, compared)
+        return Chain(github_id, None, None, dict.fromkeys(bases), default_read=False)
+    if not failed & CHAIN_PARTS:
+        return Chain(github_id, branch, tip, compared)
+    if tip is None:
+        return Chain(github_id, branch, None, dict.fromkeys(bases), default_read=False)
+    paths = [issue.path for issue in answer.issues]
+    broad = any(len(path) < 2 or (len(path) == 2 and path[1] == "defaultBranchRef") for path in paths)
+    named = {path[2] for path in paths if len(path) > 2 and path[1] == "defaultBranchRef"}
+    kept = {base: None if broad or f"base{index}" in named else compared[base] for index, base in enumerate(bases)}
+    return Chain(github_id, branch, tip, kept)
 
 
 def parse_page(
@@ -953,6 +966,82 @@ def parse_pull(node: Any, *, comments: bool = True, contexts: bool = True) -> Pu
         changed_files=_count(node, "changedFiles"),
         node_id=_node_id(node),
     )
+
+
+LIVES_QUERY = """query Lives($owner: String!, $name: String!, $cursor: String) {
+  rateLimit { remaining resetAt }
+  repository(owner: $owner, name: $name) {
+    databaseId
+    pullRequests(first: 100, after: $cursor, orderBy: { field: UPDATED_AT, direction: DESC }) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        number title state createdAt updatedAt closedAt
+        timelineItems(last: 100, itemTypes: [CLOSED_EVENT, MERGED_EVENT, REOPENED_EVENT]) {
+          nodes {
+            __typename
+            ... on ClosedEvent { createdAt }
+            ... on MergedEvent { createdAt }
+            ... on ReopenedEvent { createdAt }
+          }
+        }
+      }
+    }
+  }
+}"""
+REOPENED = "ReopenedEvent"
+
+
+@dataclass(frozen=True)
+class Life:
+    """When GitHub had a pull request open: `opened` its creation and each reopening, `closed` the end of each of these
+    times, one fewer while it is open."""
+
+    number: int
+    title: str
+    created_at: datetime
+    updated_at: datetime
+    opened: tuple[datetime, ...]
+    closed: tuple[datetime, ...]
+
+
+def _life(node: Any) -> Life:
+    """The times of one pull request from its events. Its present state decides over events that contradict it (GitHub
+    answers only the newest 100): an open one was not closed last, and one that is not open ended at `closedAt`, the
+    time the hub's own row has as well, whatever its last event says."""
+    created, is_open = _time(node, "createdAt"), _text(node, "state") == "OPEN"
+    events = [(_time(item, "createdAt"), _text(item, "__typename")) for item in _list(node, "timelineItems", "nodes")]
+    opened, closed = [created], list[datetime]()
+    for at, kind in sorted(events, key=lambda event: event[0]):
+        running = len(opened) > len(closed)
+        if kind == REOPENED and not running:
+            opened.append(at)
+        elif kind != REOPENED and running:
+            closed.append(max(at, opened[-1]))
+    del closed[len(opened) - 1 :]
+    if not is_open:
+        closed.append(max(_time(node, "closedAt"), opened[-1]))
+    return Life(
+        number=_id(node, "number", top=NUMBER_MAX),
+        title=_text(node, "title")[:MAX_TITLE_CHARS],
+        created_at=created,
+        updated_at=_time(node, "updatedAt"),
+        opened=tuple(opened),
+        closed=tuple(closed),
+    )
+
+
+def parse_lives(answer: GraphQLAnswer) -> tuple[tuple[Life, ...], str | None]:
+    """One page of `LIVES_QUERY`, the pull request changed last first, and the cursor of the next page, None on the last
+    one; `repository` must be present, as for `parse_page`."""
+    pulls = _get(answer.data, "repository", "pullRequests")
+    info = _get(pulls, "pageInfo")
+    cursor = _optional_text(info, "endCursor") if _bool(info, "hasNextPage") else None
+    return tuple(_life(node) for node in _list(pulls, "nodes")), cursor
+
+
+def lives_repository(answer: GraphQLAnswer) -> int:
+    """GitHub's ID of the repository whose page `answer` is: a name can be another repository's by now (#4914)."""
+    return _id(_get(answer.data, "repository"), "databaseId")
 
 
 def pull_of(answer: GraphQLAnswer) -> Any:

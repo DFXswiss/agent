@@ -3,7 +3,7 @@ keeps per pull request: the reader's row (`hub.core_pull`, ADR-1137) and the sto
 ADR-1869), outside the core repositories the row of its review records (`hub.pull_record_pull`). Nothing here asks
 GitHub and nothing decides a merge: the decision is only read.
 
-The pull requests of a task are its links of a session without an outcome (the gate `store._LINK_OPEN`), named by
+The pull requests of a task are its links of a session without an outcome (the gate `store.LINK_OPEN`), named by
 `hub.pr_link_pull`; one the hub already knows as merged or closed is left out, although its link has no outcome yet. The
 state the link's own read stored counts only while its newest read did not fail (as `agent_hub.pulls.linked`).
 `lack(pull)` is the first of these that holds:
@@ -13,6 +13,8 @@ state the link's own read stored counts only while its newest read did not fail 
 1a. `pull_late_<cause>`: the hub did not order the review of its head, or start its light checks after a clean Review 1,
    in time - an error of the hub, with its cause (`agent_hub.coordinator.machine.State.late`, from the state of the
    coordinator that leads it at exactly this head for this task; one this hub has no reason for is `silent`);
+1b. `pull_many_rounds`, `pull_job_again`: the pull request does not converge, or the job of its head came again and
+   again without a result (`agent_hub.coordinator.machine.State.repeats`, from the same state);
 2. `pull_draft`: it is a draft;
 3. `pull_conflict`: GitHub's last answer for exactly this head is a conflict (also while a push to the base makes the
    hub ask again);
@@ -39,6 +41,12 @@ decision that the newer row of the reader already answers (a review that arrived
 nothing missing: the next pass decides anew. A check of GitHub's merge commit does not move the row's time, so a
 decision whose facts are older than such a check that did not pass counts as none (as `agent_hub.merging.conditions`
 takes it), and a failed check of the merge commit is named also beside a newer one that runs.
+
+Whether the decision still counts, and what of the hub holds the merge beside it, is what every page shows: the stored
+`hub.core_pull.decision_hold` (`agent_hub.evaluation.hold`). While it says that the hub judges or reads the head again
+(`STALE`: a new head, a changed row, facts that are too old, another merge policy), the decision counts as none, so
+neither `merge` nor `pull_hub_merge` is said of it. A freeze or a gate it names is an open condition although the
+decision does not know it yet (`GATES`), and where the hub's executor cannot merge, a person does (`NO_EXECUTOR`).
 
 The hub merges a ready pull request by itself (`_hub_merges`) while the workgroup has a valid merge account and neither
 it nor a link of the pull request is set off: with the verdict `merge` while the switch `hub_self_merge` is on, and with
@@ -83,7 +91,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub import personwaits
-from agent_hub.attention.derive import IDLE, MERGE, PULL_LACKS, PULL_LATE
+from agent_hub.attention.derive import MERGE, PULL_LACKS, PULL_LATE, PULL_REPEATS, RESTS
 from agent_hub.mergepolicy.contract import BY_A_PERSON, OPEN_CODES, OPEN_TO_A_PERSON
 
 Connection = psycopg.Connection[Any]
@@ -105,6 +113,16 @@ GATED = frozenset({"checks", "checks_without_ci"})
 """The rules whose word is `failure` also while a light check is missing or runs (`agent_hub.automerge.hubfacts`,
 `_gate_holds`), so it says nothing: the checks of GitHub's merge commit say it themselves (`merge_known`), and the state
 of the head's own checks is `Pull.ci`."""
+STALE = ("new_commit", "facts_waiting", "policy_changed")
+"""What the stored hold finds when the decision does not judge the present (`agent_hub.evaluation.hold`)."""
+GATES = {
+    "frozen": "frozen",
+    "assessor_unavailable": "assessment_unavailable",
+    "criteria_missing": "merge_criteria",
+}
+"""The findings of the stored hold that close every merge, each with the code a decision names it by."""
+NO_EXECUTOR = "executor_unavailable"
+"""The finding of the stored hold when nothing but the hub's executor is missing."""
 WAITS_FOR = "waits_for"
 GAVE_UP, LINK_HOLDS = "gave_up", "link_holds"
 """What the hub's own merge of the link says of the head (`Pull.attempt`)."""
@@ -166,7 +184,8 @@ class Pull:
     review2_after: bool = False
     """Review 2 follows the merge."""
     late: str | None = None
-    """Why its review or its light checks did not start in time, None while they are not late."""
+    """Why its review or its light checks did not start in time, else what repeats without an end
+    (`agent_hub.coordinator.machine.REPEATS`); None without either."""
 
 
 @dataclass(frozen=True)
@@ -244,8 +263,8 @@ def lack(pull: Pull) -> str:
     if not pull.kept:
         return UNREAD
     if pull.late is not None:
-        code = f"pull_late_{pull.late}"
-        return code if code in PULL_LATE else "pull_late_silent"
+        named = (f"pull_{pull.late}", f"pull_late_{pull.late}")
+        return next((code for code in named if code in PULL_REPEATS + PULL_LATE), "pull_late_silent")
     if pull.draft:
         return "pull_draft"
     if pull.conflict:
@@ -348,7 +367,11 @@ def _columns() -> dict[str, str]:
     from agent_hub.records import outside  # noqa: PLC0415 - as above
 
     shown = review_source.SHOWN
-    decided = "d.assessed_sha = p.head_sha AND d.source_changed_at IS NOT DISTINCT FROM p.changed_at"
+    hold = "p.decision_hold -> 'found' ->> 'code'"
+    decided = (
+        "d.assessed_sha = p.head_sha AND d.source_changed_at IS NOT DISTINCT FROM p.changed_at"
+        f" AND coalesce({hold}, '') <> ALL(%(stale)s::text[])"
+    )
     return {
         "created_at": "l.created_at",
         "epoch": "l.epoch",
@@ -370,7 +393,8 @@ def _columns() -> dict[str, str]:
         "waits": personwaits.WAITS,
         "follows": mergerules.FACT,
         "base": "p.base",
-        # the decision on the newest state of the row (`agent_hub.merging.conditions.PULL`, `outdated`)
+        "hold": hold,
+        # the decision on the newest state of the row (`agent_hub.merging.conditions.PULL`, `outdated`), while it counts
         "verdict": f"CASE WHEN {decided} AND d.verdict NOT IN ('unknown', 'ended') THEN d.verdict END",
         "codes": f"CASE WHEN {decided} THEN d.blockers END",
         "rules": f"CASE WHEN {decided} THEN d.rules -> 'rules' END",
@@ -388,9 +412,11 @@ def _columns() -> dict[str, str]:
         " WHERE w.wg_id = l.wg_id AND w.enabled AND c.kind = 'github' AND c.owner_kind = 'org'"
         " AND c.owner_id = n.org_id)",
         # the coordinator's state of the pull request at this head: the task's own one or one of its `others`
-        "late": "(SELECT s.state ->> 'late' FROM hub.task_mode m CROSS JOIN LATERAL (SELECT m.driver_state AS state"
+        "late": "(SELECT coalesce(s.state ->> 'late', s.state ->> 'repeats') FROM hub.task_mode m"
+        " CROSS JOIN LATERAL (SELECT m.driver_state AS state"
         " UNION ALL SELECT m.driver_state -> 'others' -> (r.full_name || '#' || p.number)) s"
-        " WHERE m.task_id = k.task AND m.mode = 'coordinator' AND m.state = 'on' AND s.state ->> 'late' IS NOT NULL"
+        " WHERE m.task_id = k.task AND m.mode = 'coordinator' AND m.state = 'on'"
+        " AND coalesce(s.state ->> 'late', s.state ->> 'repeats') IS NOT NULL"
         " AND s.state ->> 'repo' = r.full_name AND s.state ->> 'number' = p.number::text"
         " AND s.state ->> 'head' = p.head_sha LIMIT 1)",
         "ordered": "CASE WHEN d.verdict = 'person' AND d.rules ->> 'stage' = 'feature' THEN"
@@ -472,6 +498,8 @@ def _pull(row: Mapping[str, Any]) -> Pull:
     codes = frozenset(row["codes"] or ()) if decided else frozenset()
     if row["migrations_unread"] and "migrations" in codes:
         codes = codes - {"migrations"} | {"facts"}  # not judged: the hub waits for GitHub's answer
+    if decided and row["hold"] in GATES:
+        codes |= {GATES[row["hold"]]}  # it may be newer than the decision
     merge_known = {row["merge_known"]} if row["merge_known"] and codes & GATED else set()
     rules = row["rules"] if decided and isinstance(row["rules"], list) else []
     return Pull(
@@ -495,7 +523,7 @@ def _pull(row: Mapping[str, Any]) -> Pull:
             if code in codes & CHECK_CODES and (word != "failure" or code not in GATED)
         )
         | merge_known,
-        hub_merges=_hub_merges(row),
+        hub_merges=row["hold"] != NO_EXECUTOR and _hub_merges(row),
         attempt=_attempt(row["attempt"]),
         review2_after=selfmerge.review2_after({mergerules.KEY: row["follows"]}, str(row["base"])),
         late=row["late"],
@@ -556,6 +584,7 @@ def lacks_sent(
         "settling": now - SETTLES,
         "failure": sorted(pulls_derive.FAILURE),
         "gated": sorted(GATED),
+        "stale": list(STALE),
         "kept": [MERGE[1], HUB_MERGE],
         "outside": outside.kept(),
         **review_source.params(review_columns.records()),
@@ -594,7 +623,7 @@ def lacks_sent(
             if page >= PAGES and not every:
                 for task in more:
                     last = (known or {}).get(task) or stored[task]
-                    if last == IDLE and task not in found:
+                    if last in RESTS and task not in found:
                         continue  # every one of them ended
                     last = last if last in ORDER else UNREAD
                     found[task] = min(found.get(task, last), last, key=ORDER.__getitem__)

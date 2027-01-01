@@ -21,16 +21,30 @@ is the one place that condition is written; every reader that decides by the row
 - `hidden`, `join`, `join_once` and `SHOWN`: what the pages answer until then (`agent_hub.pulls.read`,
   `agent_hub.pulls.every`, `agent_hub.glance.read`); `join` tests each run once per row. A run of the columns that only
   rows of the other source hold - none of the counted source has its head, run and result - is answered as no review
-  (`SHOWN`: no result, no head, not on the head, no count), and the stored `merge_ready` and the class `merge_ready`
-  count only while neither run is hidden, so a page shows the other source's reviews as history (the review comments
+  (`SHOWN`: no result, no head, not on the head, no count), and the job below holds the merge of a pull request with a
+  hidden run, so a page shows the other source's reviews as history (the review comments
   of a pull request), never as its state. The switch comes as the statement's parameter `%(records)s` (`params`), so
   each statement stays one text with its one plan; a repository the hub reads only for the overview (`coordinated`
   false) has no records, and its comments count in both states.
+
+What holds the merge of a pull request whose own row says `merge_ready` is stored in its row before a page asks (KONZEPT
+E-101, ADR-1869 section 7), by the job `evaluation.hold` and the trigger of the table (`agent_hub.evaluation.hold`). The
+stored `merge_ready` says only that the reviews, the checks and GitHub's merge state of the row are clean; the hub's
+merge decision knows every other condition of its merge. So `SHOWN` answers `merge_ready`, its class and `merge_hold`,
+the condition that holds the merge, from the columns `shown_merge_ready`, `shown_class` and `merge_hold`, and no request
+reads a decision or measures the age of its facts.
 """
 
 from __future__ import annotations
 
 from typing import Any
+
+HOLD_JOB = "evaluation.hold"
+"""The job that stores what holds a merge (`agent_hub.evaluation.hold`), wakeable; its name stands here because modules
+that job imports wake it."""
+FACTS_MAX_AGE_S = 600
+"""The age at which the facts of a stored decision count no longer, as the decision itself judges it
+(`agent_hub.automerge.hubfacts.MAX_AGE_S`; a test keeps both equal)."""
 
 
 def row(records: bool, alias: str = "v") -> str:
@@ -99,8 +113,8 @@ def hidden(run: int, coordinated: str | None = "r.coordinated") -> str:
 
 def join(coordinated: str | None = "r.coordinated") -> str:
     """The join of a page's statement that tests `hidden` once per row of `p`, as `h.review1_hidden` and
-    `h.review2_hidden` (`SHOWN` reads them); `OFFSET 0` keeps the planner from copying the tests into every column that
-    reads them."""
+    `h.review2_hidden` (the review columns of `SHOWN` read them); `OFFSET 0` keeps the planner from copying the tests
+    into every column that reads them."""
     return (
         f" CROSS JOIN LATERAL (SELECT {hidden(1, coordinated)} AS review1_hidden,"
         f" {hidden(2, coordinated)} AS review2_hidden OFFSET 0) h"
@@ -108,7 +122,7 @@ def join(coordinated: str | None = "r.coordinated") -> str:
 
 
 def join_once(coordinated: str | None = "r.coordinated") -> str:
-    """`join` with the same two tests from one lookup of the pull request's review rows by the index
+    """`join` with the same tests from one lookup of the pull request's review rows by the index
     `core_review_number`, where `hidden` takes two to four: a run is hidden when it has rows of its column's head and
     result and none of them is of the counted source (`bool_or` is false; without such a row it is unknown, and the run
     is not hidden). For a statement that tests thousands of pull requests (`agent_hub.pulls.read`, ADR-1191)."""
@@ -123,14 +137,9 @@ def join_once(coordinated: str | None = "r.coordinated") -> str:
     )
 
 
-def ready(gone: tuple[str, str]) -> str:
-    """The stored `merge_ready` of `p` as a page answers it: only while neither run is hidden (`gone`, both tests)."""
-    return f"(p.merge_ready AND NOT {gone[0]} AND NOT {gone[1]})"
-
-
 def _shown() -> dict[str, str]:
-    """The expressions a page reads in place of the review columns of `p`, the stored `merge_ready` and the class, by
-    the columns' names, over the tests of `join` or `join_once` (module docstring)."""
+    """The expressions a page reads in place of the review columns of `p`, over the tests of `join` or `join_once`, and
+    of `merge_ready` and the class, as the background stored them, by the columns' names (module docstring)."""
     found: dict[str, str] = {}
     for run in (1, 2):
         gone = f"h.review{run}_hidden"
@@ -138,16 +147,17 @@ def _shown() -> dict[str, str]:
         found[f"review{run}_result"] = f"(CASE WHEN {gone} THEN NULL ELSE p.review{run}_result END)"
         found[f"review{run}_head_sha"] = f"(CASE WHEN {gone} THEN NULL ELSE p.review{run}_head_sha END)"
         found[f"review{run}_on_head"] = f"(p.review{run}_on_head AND NOT {gone})"
-    shown_ready = ready(("h.review1_hidden", "h.review2_hidden"))
-    found["merge_ready"] = shown_ready
-    found["class"] = f"(CASE WHEN p.class = 'merge_ready' AND NOT {shown_ready} THEN 'waiting' ELSE p.class END)"
+    found["merge_ready"] = "p.shown_merge_ready"
+    found["merge_hold"] = "p.merge_hold"
+    found["class"] = "p.shown_class"
     return found
 
 
 SHOWN = _shown()
-"""The expressions of `_shown` by the columns' names; a statement that reads them joins `join` or `join_once`."""
+"""The expressions of `_shown` by the columns' names; a statement that reads one of a review joins `join` or
+`join_once`."""
 
 
 def params(records: bool) -> dict[str, Any]:
-    """The statement parameter of the switch that `counted` reads (`%(records)s`)."""
+    """The statement parameter of `join` and `join_once`: the switch that `counted` reads (`%(records)s`)."""
     return {"records": records}

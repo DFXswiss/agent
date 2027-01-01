@@ -250,9 +250,11 @@ JOURNAL_ADDITIONS = {
     # contracts/changes/FIX-02.md (a turn a model error ended), AGENT-END-FACTS.md (how an agent ended);
     # moved_target: contracts/changes/ADR-1316-P9b.md; early_stop: contracts/changes/EARLY-STOP.md;
     # question_rule: contracts/changes/QUESTION-RULE.md (guest change WORK-THROUGH-ACCEPTED, #2310); question_attempt
-    # and attempt: contracts/changes/WORK-THROUGH-HANDOVER.md (guest change WORK-THROUGH-HANDOVER, #2335)
+    # and attempt: contracts/changes/WORK-THROUGH-HANDOVER.md (guest change WORK-THROUGH-HANDOVER, #2335);
+    # early_stop_checked: contracts/changes/ADR-4681-session-rest.md (guest change REST-CHECKED);
+    # early_stop_scope: contracts/changes/ADR-4681-early-stop-settled.md (guest change EARLY-STOP-SCOPE)
     "session.state": "harness_version stop_error details moved_target early_stop question_rule question_attempt"
-    " attempt",
+    " attempt early_stop_checked early_stop_scope",
     "session.output": "truncated",
     # contracts/changes/CONTENT-FREE-EVENTS.md (a count instead of the result text, the kernel's refusal as a fact)
     "session.tool": "result_lines refused_by_kernel",
@@ -312,7 +314,10 @@ def test_journal_failure_reasons_are_the_closed_list(contracts: Contracts) -> No
 # decisions CTR-02: the named array is given after "=").
 BROWSER_ANSWER = "browser_id seq ok error notice url title tab tabs snapshot result file"
 SPEC_TOOLS = {
-    "get_context": ("", "org workgroup task session rights limits agent children=session_id,handle,state api_version"),
+    "get_context": (
+        "",
+        "org workgroup task session rights limits agent children=session_id,handle,state,meaning api_version",
+    ),
     "list_workgroups": ("", "workgroups=id,name,is_default,my_access"),
     "list_members": ("scope workgroup_id", "members=id,kind,display_name,role,access"),
     "list_tasks": (
@@ -516,7 +521,8 @@ SPEC_NESTED = {
     ("mcp/objects.json", "/$defs/output_get_context/properties/agent/properties/main"): "handle name",
     ("mcp/objects.json", "/$defs/output_get_context/properties/limits"): "subagent_max_depth subagent_max_parallel"
     " subagent_max_total subagent_max_runtime_seconds subagent_max_task_live subagent_max_device_waiting",
-    ("mcp/objects.json", "/$defs/output_get_task/properties/sessions/items"): "id state depth parent_session_id",
+    ("mcp/objects.json", "/$defs/output_get_task/properties/sessions/items"): "id state depth parent_session_id"
+    " meaning",
     ("mcp/objects.json", "/$defs/output_get_task/properties/operations/items"): "id type state",
     # HOT-52: why a pending operation waits for GitHub and until when
     ("mcp/objects.json", "/$defs/operation_waiting"): "reason until message",
@@ -526,7 +532,7 @@ SPEC_NESTED = {
     " failed_operations",
     ("mcp/objects.json", "/$defs/output_get_usage/properties/rows/items"): "task_id created_at sessions requests"
     " input_tokens output_tokens cache_read_tokens cache_write_tokens cost_micro_usd charged_micro_usd runtime_ms"
-    " operations failed_operations session_id parent_session_id depth state model_id ended_at",
+    " operations failed_operations session_id parent_session_id depth state model_id ended_at meaning",
     ("mcp/objects.json", "/$defs/output_list_audit/anyOf/0/properties/rows/items"): "seq at actor_kind actor_id action"
     " result task_id session_id target_kind target_id detail",
     ("mcp/objects.json", "/$defs/output_list_audit/anyOf/1/properties/groups/items"): "action result count",
@@ -806,7 +812,12 @@ HOST_PAGE = "ok error url title snapshot truncated value image"
 """The result of every `host.browser.*` (ADR-904 stage S4b): the page after the action."""
 SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "github.list_repositories": ("github_identity", "repositories", "", None),
-    "github.checkout": ("repo ref github_identity", "repo commit_sha dir files bytes", "repo ref session", 600),
+    "github.checkout": (
+        "repo ref github_identity",
+        "repo commit_sha dir files bytes source mirror_fallback",  # ADR-4717: where the commits were read
+        "repo ref session",
+        600,
+    ),
     "github.get_pull_request": (
         "repo number brief body_offset github_identity",
         "number title body state draft mergeable mergeable_state head base url files comments truncated brief checks"
@@ -814,7 +825,7 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         "",
         None,
     ),
-    "github.create_branch": ("repo branch from github_identity", "branch sha fork", "repo branch", 86400),
+    "github.create_branch": ("repo branch from github_identity", "branch sha fork fork_notice", "repo branch", 86400),
     "github.commit": (
         "repo branch message paths github_identity author committer co_authors signing merge decisions allow_empty",
         "commit_sha parent_sha tree_sha files_changed merge_parent fork",
@@ -823,13 +834,13 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     ),
     "github.push": (
         "repo branch commit_sha github_identity",
-        "branch sha url fork commits before boundaries base",
+        "branch sha url fork fork_of commits before boundaries base",
         "repo branch commit_sha",
         86400,
     ),
     "github.create_pull_request": (
         "repo head base title body draft github_identity",
-        "number url id draft existing fork",
+        "number url id draft existing fork fork_notice",
         "repo head base",
         604800,
     ),
@@ -926,7 +937,8 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "github.list_identities": ("", "acting_user current identities co_authors", "", None),
     "github.merge_base": (
         "repo number discard github_identity",
-        "repo number branch base head_sha base_sha merge_base_sha up_to_date conflicts conflicts_total dir files bytes",
+        "repo number branch base head_sha base_sha merge_base_sha up_to_date conflicts conflicts_total dir files bytes"
+        " source mirror_fallback",
         "",
         None,
     ),
@@ -988,7 +1000,12 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         None,
     ),
     # contracts/changes/HOT-58.md: head and base commit as a Git bundle for the work VM
-    "github.bundle": ("repo ref base github_identity", "repo head_sha base_sha path objects bytes", "", None),
+    "github.bundle": (
+        "repo ref base github_identity",
+        "repo head_sha base_sha path objects bytes source mirror_fallback",
+        "",
+        None,
+    ),
     # contracts/changes/FIX-03.md: the commits of a pull request with GitHub's verification
     "github.list_commits": ("repo number github_identity", "commits truncated", "", None),
     # contracts/changes/ADR-552-actions.md: the logs of failed GitHub Actions jobs, and a re-run
@@ -1089,6 +1106,8 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "pull.note_list": ("repo number before", "head_sha notes next", "", None),
     # ADR-889, addendum of 2026-12-29: ended CI checks of the platform run again on the same head
     "ci.rerun": ("repo number head_sha checks", "id repo number head_sha checks state created_at", "", None),
+    # ADR-4767: the release of a pull request that changes rules documents, at one head
+    "github.release_rules": ("repo number head_sha", "number head_sha released_at", "", None),
 }
 SPEC_REPO = "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
 # 03-api.md section 9: (type, field, longest valid value length).

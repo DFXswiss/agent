@@ -81,6 +81,7 @@ The App stays the organization's, and the provider goes on serving one organizat
   The job `deliveryledger.compare` of [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) S1a sends it through `DfxAppProvider.hook_page` while the provider is verified.
   No token is minted for it and no operation of `dfx_app.json` changes; the redelivery, a write at GitHub, comes with S1c.
   Amended on 2026-12-23 (#2187): S1c sends the redelivery (`POST /app/hook/deliveries/{id}/attempts`) the same way, through `DfxAppProvider.hook_redeliver`, with the App's JWT and without a token, while the switch `github_delivery_redelivery` is on.
+  Amended on 2026-12-31 (#4715): the same job reads one delivery with its content (`GET /app/hook/deliveries/{id}`) the same way, through `DfxAppProvider.hook_content`, once the redeliveries did not bring it.
 
 ### 3. Least privilege per operation and repository
 
@@ -186,6 +187,10 @@ The App stays the organization's, and the provider goes on serving one organizat
     Amended on 2026-12-30 ([ADR-4550](4550-the-ci-controllers-checks-show-as-running.md)): `ci.checks` (coordinator), metadata at read and checks at write, writes the check runs `agent/<check>` and `agent/ci` of the hub's CI controller; `status.hub` is left for `agent/migrations` and for a name of which a commit status stands on the head already.
     The client refuses the name of the approval (`approval_forgery`), every other name the controller does not report, `agent/light-checks`, `agent/hub` and `agent/migrations` among them (`verdict_forgery`), and every other form (`body_refused`); each change names its check run again, so none turns another verdict green.
     `provider.RELEASE_CONTEXTS` names the two statuses; the client refuses every other name, state or field (`body_refused`), and `status.hub` refuses these two names (`release_forgery`).
+    Amended on 2026-12-31 (#4680): `pull.base` (coordinator), metadata at read, contents, pull requests and workflows at write, merges the base into the head of a finished pull request ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4, "The base is taken in").
+    It needs `workflows` because a base merge brings the workflow files the base changed; its token is never kept, as that of `merge.workflows`.
+    The client sends `PUT pulls/{n}/update-branch` with exactly `expected_head_sha` and nothing else (`agent_hub.dfx_app.base_take`), so it merges no pull request and moves no base.
+    It refuses the call without a check of its caller (`authorization_missing`), and runs that check once the token is there, right before the send (`provider.CHECKED`).
   - `approval.check` (approval): checks at write with contents, pull requests and statuses at read.
 - `pull.lifecycle` holds contents at write because GitHub refuses `markPullRequestReadyForReview` and `convertPullRequestToDraft` to an installation token without it; its client sends no REST write at all and no mutation but these two.
 - No operation asks for an organization permission, administration, members, secrets, variables, environments or hooks.
@@ -203,6 +208,7 @@ The App stays the organization's, and the provider goes on serving one organizat
   Amended on 2026-12-31 (#4631): the caller's word is not enough for that.
   The provider looks both up in the hub's own record of the pending run, for the organization and the repository of the client (`agent_hub.dfx_app.pending`), and refuses every other pair and every client without that record (`recovery_refused`).
   The pull request must be open there and go from `measuring/results` into `develop`.
+  Amended on 2026-12-31 (#4680): `pull.base` is the second one that writes a branch: GitHub merges the base into the head of one pull request, only while that head is the one the hub judged; no content and no ref is named in it.
   A commit gets into that record only when the client that keeps it made it of the two lists and GitHub verified it (`ScopedClient.record`), so a commit that is finished later is verified and holds nothing else.
   Amended on 2026-12-31 (#4652): that look authorizes the two writes once each, the branch and then the text.
   The provider asks the record again before each of them, and a refusal, a failure, any other write of the client or the finished text ends the authorization.
@@ -246,6 +252,7 @@ The App stays the organization's, and the provider goes on serving one organizat
 - The provider retries nothing but a request GitHub answers with 401; the merge executor still never repeats an unclear write (ADR-1660 section 4).
 - A 401 drops only the token of its key.
   GitHub did nothing of that request, so the provider mints a new token and sends the same request once more, as the merge executor's writer does; a second 401 is the answer.
+  A request with a check right before its send (`pull.base`, #4680) is not sent again: one check allows one send, and its caller orders it anew.
 - The provider is used by the hub's jobs only: no Agent API route imports it (`tests/platform/hub/dfx_app/test_config.py`), so no request and no SQL statement waits for GitHub (ADR-1191, rule E-87).
 - Its state is kept in memory and read without a statement.
 

@@ -14,14 +14,17 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 import agent_hub
 from agent_hub import github_access
+from agent_hub.coordinator import jobs as coordinator_jobs
 from agent_hub.coordinator import nextstore
 from agent_hub.crypto.encoding import format_time
 from agent_hub.glance import read as glance_read
-from agent_hub.pulls import every, overview, sync, tasks
+from agent_hub.pulls import course, every, overview, sync, tasks
+from agent_hub.pulls.shown import Contended
 from agent_hub.stream import publish
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
@@ -63,14 +66,15 @@ def put(desk: Desk, repos: Any, status: int = 200, actor: Any = None, *, counted
 
 
 def formed(params: dict[str, Any]) -> dict[str, Any]:
-    """The query as the present client sends it: with `form` where it names a person (`routes._person_form`)."""
-    return {**params, "form": every.FORM} if "person" in params else params
+    """The query with a person of one workgroup: with the `form` that means it (`every.FORM_WG`, `routes._person_form`).
+    A person over every workgroup the caller reads is checked in `test_covered_pulls`."""
+    return {**params, "form": every.FORM_WG} if "person" in params else params
 
 
 def plain(answer: Json) -> Json:
-    """An answer of `open-counts` without the split of its total, the time of the check and the repositories no total
-    names (`test_covered_pulls`)."""
-    left = ("figures", "counted_at", "unreadable_total", "unreadable", "pending_total", "pending")
+    """An answer of `open-counts` without the split of its total, its bars, the time of the check and the
+    repositories no total names (all in `test_covered_pulls`)."""
+    left = ("figures", "people", "counted_at", "unreadable_total", "unreadable", "pending_total", "pending")
     return {key: value for key, value in answer.items() if key not in left}
 
 
@@ -103,7 +107,7 @@ def test_an_organization_without_a_setting_has_no_repository_and_no_count(desk: 
     assert get(desk, setting_path(desk)) == {"repos": [], "set_at": None, "list_pending": None}
     # no repository: no total (a dash, never a false zero) and none uncounted
     nothing: Json = {"repos": [], "total": None, "uncounted": 0, "figures": None, "counted_at": None}
-    nothing |= {"unreadable_total": 0, "unreadable": None, "pending_total": 0, "pending": None}
+    nothing |= {"people": None, "unreadable_total": 0, "unreadable": None, "pending_total": 0, "pending": None}
     assert get(desk, counts_path(desk)) == nothing
     assert count(desk) == 0
     assert get(desk, counts_path(desk)) == nothing
@@ -264,7 +268,8 @@ def test_the_counts_are_githubs_open_pull_requests_in_the_settings_order_and_a_d
         "release": (1, 1),
     }
     whole = found["figures"]["all"]
-    assert {state: value for state, value in whole["states"].items() if value} == {"draft": 1, "review_missing": 5}
+    states = {state: value for state, value in whole["states"].items() if value}
+    assert states == {"draft": 1, "review_missing": 4, "waiting": 1}  # no review is due for the release
     assert {actor: value for actor, value in whole["next"].items() if value} == {"author": 5, "release": 1}
     # the reconciliation completes: the count of exactly its written pull requests, no longer a dash
     seed.pull(recovering, 2)
@@ -470,6 +475,10 @@ def test_the_volume_seed_keeps_the_read_of_its_core_repository_current(
     count(desk)
     page = open_list(desk, repo="DFXswiss/agent")
     assert (page["open"], [row["number"] for row in page["pulls"]]) == (6, [8, 7, 5, 4, 2, 1])
+    # its past counts as read, so the chart over time has its line without a reader of GitHub (ADR-1516 section 17)
+    assert course.run_job(desk.hub.app.state.hub) == 1
+    chart = get(desk, f"/v1/orgs/{desk.scene.org}/pulls/open-history?days=1&form=3")
+    assert (chart["state"], chart["points"][-1]["open"]) == ("ready", 6)
 
     calls: list[str] = []
     clock = [5.0]  # a process that starts within a minute of the boot still reads in its first round
@@ -770,13 +779,13 @@ def test_the_counts_filter_by_a_workgroup_and_the_responsible_person_in_it(desk:
             for more in ({}, {"person": writer}):
                 refused = desk.scene.reader.browser.get(
                     f"/v1/orgs/{desk.scene.org}/pulls/{route}",
-                    params={"wg": unknown, **more, **extra, "form": every.FORM},
+                    params={"wg": unknown, **more, **extra, "form": every.FORM_WG},
                     extensions=NOT_CONTRACT,
                 )
                 assert (refused.status_code, refused.json()["error"]) == (404, "not_found"), route
         malformed = desk.scene.reader.browser.get(
             f"/v1/orgs/{desk.scene.org}/pulls/{route}",
-            params={"wg": "x", **extra, "form": every.FORM},
+            params={"wg": "x", **extra, "form": every.FORM_WG},
             extensions=NOT_CONTRACT,
         )
         assert malformed.json() == {"error": "request_invalid", "detail": {"pointers": ["/wg"]}}, route
@@ -824,7 +833,10 @@ def test_a_page_from_before_gets_no_other_figures_of_a_person(desk: Desk, seed: 
         for person in (w["writer"], *(["mine"] if route == "open-history" else [])):
             for scope in ({}, {"wg": str(desk.scene.wg)}):
                 assert asked(route, person=person, **scope) == (409, "client_outdated"), (route, person)
-                assert asked(route, person=person, form=every.FORM, **scope) == (200, None), (route, person)
+                assert asked(route, person=person, form=every.FORM_WG, **scope) == (200, None), (route, person)
+                # the course over time counts a person over every workgroup and takes none (ADR-1516 section 17)
+                present = (400, "request_invalid") if route == "open-history" and scope else (200, None)
+                assert asked(route, person=person, form=every.FORM, **scope) == present, (route, person)
         assert asked(route) == (200, None), route
         # what is no value of a query is refused as before
         assert asked(route, person="nobody") == (400, "request_invalid"), route
@@ -1055,3 +1067,186 @@ def test_the_list_of_a_repository_filters_by_the_responsible_person(desk: Desk, 
     assert refused.status_code == 400
     assert refused.json()["detail"] == {"pointers": ["/person"]}
     open_list(desk, status=400, repo="example-org/app", person="nobody")
+
+
+@pytest.fixture
+def saved(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[tuple[str, float]]]:
+    """The wakes of `coordinator.saved_settings` (no job loop runs in a test), with nothing noted and no pass ended
+    before the test, as in a process that just started."""
+    woken: list[tuple[str, float]] = []
+
+    def wake(name: str, after: float = 0.0) -> bool:
+        woken.append((name, after))
+        return False
+
+    monkeypatch.setattr(nextstore, "wake", wake)
+    monkeypatch.setattr(nextstore, "LAST", [None])
+    nextstore.SAVED.take()
+    yield woken
+    nextstore.SAVED.take()
+
+
+WAKE = (nextstore.SAVED_JOB, 0.0)
+
+
+def test_a_save_shows_the_new_setting_with_its_counts_by_its_own_event(
+    desk: Desk, seed: Seed, published: publish.MemoryPublisher, saved: list[tuple[str, float]]
+) -> None:
+    """CONTRIBUTING E-105: the stored row of the figures is read as it is (`shown.counted`), so without the job the save
+    wakes the page read the old setting and its old counts until the next pass of `coordinator.next_steps` (5 s and
+    more). The save wakes `coordinator.saved_settings` after its commit, which settles the organization by what the
+    last pass worked out and sends a second frame `pulls`; a repository with an open pull request that pass did not
+    work out keeps the count it had, until a pass worked it out. Before the first pass ended the job settles nothing and
+    keeps the organization for the wake at that pass's end."""
+    app = seed.repo("example-org/app", read_at=seed.now, reconciled_at=seed.now)
+    docs = seed.repo("example-org/docs", read_at=seed.now, reconciled_at=seed.now)
+    for repo, numbers in ((app, (1, 2)), (docs, (1,))):
+        for number in numbers:
+            seed.pull(repo, number)
+    put(desk, ["example-org/app"], counted=False)
+    assert nextstore.settle_saved(desk.hub.app.state.hub) == 0  # no pass ended in this process yet
+    assert nextstore.SAVED.take() == [UUID(str(desk.scene.org))]
+    nextstore.saved(UUID(str(desk.scene.org)))
+    count(desk)  # the first pass: every open pull request worked out, and the job woken for the saves that waited
+    assert saved == [WAKE, WAKE, WAKE]
+    assert nextstore.settle_saved(desk.hub.app.state.hub) == 0  # the pass settled it already: nothing moves
+    before = len(frames(published))
+    put(desk, ["example-org/docs", "example-org/app"], counted=False)
+    assert len(frames(published)) == before + 1
+    assert saved[-1] == WAKE
+    # the save's frame alone: the stored row still holds the old setting, the other repository after it (ADR-4518)
+    assert plain(get(desk, counts_path(desk)))["repos"] == [
+        {"repo": "example-org/app", "open": 2},
+        {"repo": "example-org/docs", "open": 1},
+    ]
+    assert nextstore.settle_saved(desk.hub.app.state.hub) == 1
+    assert len(frames(published)) == before + 2
+    found = get(desk, counts_path(desk))
+    assert plain(found) == {
+        "repos": [{"repo": "example-org/docs", "open": 1}, {"repo": "example-org/app", "open": 2}],
+        "total": 3,
+        "uncounted": 0,
+    }
+    assert found["counted_at"] == format_time(desk.hub.clock())
+    assert nextstore.settle_saved(desk.hub.app.state.hub) == 0  # nothing noted any more
+    # a pull request opened since the last pass was not worked out: that repository keeps its count by the save
+    seed.pull(docs, 2)
+    put(desk, ["example-org/app", "example-org/docs"], counted=False)
+    assert nextstore.settle_saved(desk.hub.app.state.hub) == 1
+    found = get(desk, counts_path(desk))
+    assert plain(found)["repos"] == [{"repo": "example-org/app", "open": 2}, {"repo": "example-org/docs", "open": 1}]
+    # the pass works it out and counts it
+    count(desk)
+    assert plain(get(desk, counts_path(desk)))["repos"] == [
+        {"repo": "example-org/app", "open": 2},
+        {"repo": "example-org/docs", "open": 2},
+    ]
+
+
+def test_a_save_counts_no_repository_of_a_pull_request_the_last_pass_could_not_work_out(
+    desk: Desk, seed: Seed, saved: list[tuple[str, float]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #4932: a pass that cannot work a pull request out keeps its last row, whose facts are still the
+    present ones. Its repository keeps the count it had for `shown.STALE_SECONDS` after the last pass that counted it
+    whole, and the save's settlement must not take that row for a worked out one: a repository whose kept count ran out
+    gets none from it, no `worked_at` moves and `counted_at` stays, as the pass left them (`nextstore.LAST`,
+    `shown.PRESENT`)."""
+    del saved
+    app = seed.repo("example-org/app", read_at=seed.now, reconciled_at=seed.now)
+    docs = seed.repo("example-org/docs", read_at=seed.now, reconciled_at=seed.now)
+    seed.pull(app, 1)
+    failing = seed.pull(docs, 1)
+    put(desk, ["example-org/app"])  # the pass stores a row of every open pull request
+    # the last pass that counted docs whole lies longer back than the kept count holds
+    seed.run(
+        "UPDATE hub.core_pull_counted SET repos = (SELECT jsonb_agg(CASE WHEN e->>'id' = %(docs)s"
+        " THEN jsonb_set(e, '{worked_at}', to_jsonb('2000-01-01T00:00:00+00:00'::text)) ELSE e END ORDER BY n)"
+        " FROM jsonb_array_elements(repos) WITH ORDINALITY AS t(e, n)) WHERE org_id = %(org)s",
+        {"docs": docs, "org": seed.org},
+    )
+    keep = nextstore.keep
+
+    def refusing(connection: Any, pulls: Any, now: Any, *, records: bool) -> Any:
+        if UUID(failing) in pulls:
+            raise ValueError("cannot work it out")
+        return keep(connection, pulls, now, records=records)
+
+    monkeypatch.setattr(nextstore, "keep", refusing)
+    count(desk)  # docs#1 fails alone and keeps its row of the present facts
+    checked = get(desk, counts_path(desk))["counted_at"]
+    last = nextstore.LAST[0]
+    assert last is not None
+    assert UUID(failing) not in last.worked
+    assert desk.fleet.rows("SELECT count(*) FROM hub.core_pull_shown WHERE pull_id = %s", failing) == [(1,)]
+    assert {"repo": "example-org/docs", "open": None} in plain(get(desk, counts_path(desk)))["repos"]
+    put(desk, ["example-org/docs", "example-org/app"], counted=False)
+    assert nextstore.settle_saved(desk.hub.app.state.hub) == 1
+    found = get(desk, counts_path(desk))
+    assert plain(found) == {
+        "repos": [{"repo": "example-org/docs", "open": None}, {"repo": "example-org/app", "open": 1}],
+        "total": 1,
+        "uncounted": 1,
+    }
+    assert found["counted_at"] == checked
+    [(worked_at,)] = desk.fleet.rows(
+        "SELECT e->>'worked_at' FROM hub.core_pull_counted, jsonb_array_elements(repos) e"
+        " WHERE org_id = %s AND e->>'id' = %s",
+        seed.org,
+        docs,
+    )
+    assert worked_at == "2000-01-01T00:00:00+00:00"
+    # the pass works it out again and counts it
+    monkeypatch.setattr(nextstore, "keep", keep)
+    count(desk)
+    assert plain(get(desk, counts_path(desk)))["repos"][0] == {"repo": "example-org/docs", "open": 1}
+
+
+def test_an_unchanged_or_refused_save_wakes_nothing(desk: Desk, saved: list[tuple[str, float]]) -> None:
+    put(desk, ["example-org/app"], counted=False)
+    put(desk, ["example-org/app"], counted=False)
+    put(desk, ["example-org/app"], status=403, actor=desk.scene.writer)
+    put(desk, ["no slash"], status=400)
+    assert saved == [WAKE]
+    assert nextstore.SAVED.take() == [UUID(str(desk.scene.org))]
+
+
+def test_the_saved_settings_job_notes_again_what_another_hub_holds_and_keeps_all_of_a_lost_connection(
+    desk: Desk, saved: list[tuple[str, float]], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """`nextstore.settle_saved`: an organization another hub holds through every attempt may have been read before the
+    save, so it is noted again and the job woken after `PAUSE_SECONDS`; a lost connection keeps every organization not
+    settled yet and raises; any other failure is logged and left to the next pass of `coordinator.next_steps`."""
+    hub = desk.hub.app.state.hub
+    held, lost, failing, fine = (UUID(int=index) for index in range(1, 5))
+    failures: dict[UUID, Exception] = {
+        held: Contended(),
+        lost: psycopg.OperationalError("the server closed the connection"),
+        failing: ValueError("a defect"),
+    }
+    tried: list[UUID] = []
+
+    def written(context: Any, orgs: Any, work: Any) -> bool:
+        del context, work
+        [org] = orgs
+        tried.append(org)
+        if org in failures:
+            raise failures[org]
+        return False
+
+    monkeypatch.setattr(nextstore, "_written", written)
+    nextstore.LAST[0] = nextstore.Pass(desk.hub.clock(), frozenset())
+    assert [job.name for job in coordinator_jobs.JOBS if job.wakeable and job.run is nextstore.settle_saved] == [
+        nextstore.SAVED_JOB
+    ]
+    nextstore.SAVED.put([held, failing, fine])
+    assert nextstore.settle_saved(hub) == 0
+    assert tried == [held, failing, fine]
+    assert nextstore.SAVED.take() == [held]
+    assert saved == [(nextstore.SAVED_JOB, nextstore.PAUSE_SECONDS)]
+    assert "could not settle the figures of organization" in caplog.text
+    nextstore.saved(held)
+    nextstore.SAVED.put([lost, fine])
+    with pytest.raises(psycopg.OperationalError):
+        nextstore.settle_saved(hub)
+    assert nextstore.SAVED.take() == [held, lost, fine]
+    assert saved[-1] == WAKE

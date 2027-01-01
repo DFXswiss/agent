@@ -378,6 +378,7 @@ Amended on 2026-12-30 (#4451): the state `ci.head_checks` names for a commit is 
 
 - The state repeats the pull reader's rollup (`derive.counted_results`), which knows no App: a newer passed run hides a failed or unfinished one of its name also where another App posted it.
   Since #4560 one kind of run stands apart: a run whose App contradicts itself (the hub's ID or slug beside another one) or names no ID neither hides another run nor is hidden (`agent_hub.dfx_app.display.unproven`, `derive.apart`).
+  Since #4628 that holds also for a run that names no App at all, and a run whose proof changes moves to the row it then belongs to.
 - The rows name every run of the commit whose delivery the mirror stored, the hidden one too, and leave out older displays alone.
   For a head, the build of the facts (`agent_hub.automerge.mirrored`, `agent_hub.automerge.heldchecks`) and the session's read (`agent_hub.ghmirror.sessionchecks`) compare the state and the counts with the reader's and then judge the rows, so such a run still holds a merge.
   For GitHub's merge commit the reader stores no state: `Mirrored.merge_of` compares the rows with the hub's own rows (`hub.core_check`) and relies on the delivery ledger.
@@ -413,6 +414,106 @@ Older gaps, not changed by it:
   Since #4535 a check run is no display where it or its check suite also names another ID or slug.
   Two readers cannot see such a contradiction, since they ask GitHub only for the ID of the check suite's App: the pull reader (`agent_hub.pulls.graphql`) and the runner's query of a pull request (`agent_runner.github.pullquery`).
 - The reader's rollup itself knows no App; it would need the App stored in `hub.core_check`, so a migration.
+
+Amended on 2026-12-31 (#4715): a lost delivery no longer leaves its gap open until it expires, and an open gap holds only what it concerns.
+
+What was wrong, measured in production on 2026-12-31:
+
+- 71 gaps of the App's webhook were open with the reason `failed`, all their five redeliveries asked, for five repositories the hub does not read.
+  GitHub's first try had met a hub that was away (`502` or `500`); each redelivery then reached the route, which refused the owner with `403`.
+  A first answer `403` was settled at once, 13,657 times for the same repositories, but the comparison never looked at a later attempt of a gap it already had.
+- Each of them stopped the mirror for every pull request of the hub ([ADR-2939](2939-the-facts-of-a-merge-are-built-by-the-event.md)).
+- Of the other 433 `failed` gaps 429 closed with the first redelivery and 4 with the second, so the redelivery itself works.
+
+What holds since:
+
+1. **A refusal for good settles an open gap.**
+   Where a later attempt in GitHub's list shows `400`, `403` or `413`, the gap closes `settled` with that reason, in the transaction that compares the page (`store.settle_listed`).
+   The hook's open counts move by the reason the gap had while it was open.
+2. **After the last redelivery the hub reads the delivery itself.**
+   15 minutes after a gap's fifth ask the job reads it with its content, `GET /app/hook/deliveries/{delivery_id}`, and closes the gap by what it finds (`agent_hub.deliveryledger.contents`):
+   - `stored`: the delivery passed the checks of the webhook route and was stored the way the route stores it, or the hub held it already;
+   - `settled`: the route would refuse it for its size, its headers or its owner;
+   - `expired`: GitHub says it has the delivery no more (`404`, `410`, or a well-formed answer without a payload), or the answer or its headers name another delivery or event than the gap's.
+     The pull reader then reads the repository the gap names once more as a whole, and the gap counts as lost for good, as before.
+
+   The checks are one piece of code for both ways (`agent_hub.webhooks.intake`): size, headers and event, body, owner or installation, replay guard.
+3. **Open gaps from before close the same way.**
+   A gap whose asks an earlier version spent is made due for the read (`askstore.arm_spent`), and those with a proven hook (below) close by the read of their content, 4 a pass, without anybody's work.
+   In production the App's webhook is signed with an `owner` hook's secret and these deliveries name other owners, so the check refuses them as the route did and the gaps close `settled` with the reason `owner`.
+   The evidence for that hook is kept since #4715 only, so an older gap has it where the first walks still reach accepted deliveries on both sides of it.
+   The others expire within GitHub's three days and hold only their own repository meanwhile.
+   A process looks for such gaps only until a pass found fewer than a full batch.
+4. **What proves such a delivery.**
+   No signature is checked, since GitHub answers the payload as parsed JSON and not as the bytes it signed.
+   The proof is GitHub's own answer over TLS to a request signed with the App's private key, for an attempt GitHub listed for that App's webhook, whose delivery ID must be the gap's.
+   The stored body is that JSON written anew, and its stored headers leave the signatures out, so such a row is recognisable.
+5. **The bounds are those of the redelivery.**
+   A read counts in the same 4 a pass and 240 an hour per App (`hub.gh_redelivery_budget`), before its request, and under the same hold, deadline, budget floor and lease; it runs in the ledger's job only, while `github_delivery_redelivery` is on.
+   Without an answer, or with one that cannot be read, the gap is due again after an hour, until GitHub's three days end.
+   A read that never left is taken back like an ask: the gap is due again at once, and the hour keeps the count.
+6. **An open gap holds its repository.**
+   GitHub's list names the repository of a delivery and neither its pull request nor its commit, so the repository is the closest there is.
+   A gap that names none holds every repository, and so does a webhook with more than 2,000 open gaps, one not compared in time or one with an import due.
+
+A lost delivery is judged only by the hook of the hub whose signing held when GitHub sent it, and GitHub's own list of the App's webhook gives the evidence:
+
+- That is the hook, of either kind and while it is active, that verified accepted deliveries both before and after the lost one, with none of another hook between them (`deliveryledger.signing`).
+  Accepted is a delivery GitHub's list names `2XX` and the hub holds with a verified signature; before and after go by GitHub's time, and one of the same second proves neither.
+- Evidence on one side is no proof: the secret may have moved to another active hook since, and the hook of before would refuse a delivery of the new hook's owner for good and hide its loss.
+- The rule is an inference, bounded by the evidence on both sides: a secret that moved away and back between two deliveries of one hook, with none accepted in between, would not show.
+  Trust in the content itself still comes from GitHub's authenticated answer over TLS (point 4).
+- The content is then judged as a delivery posted with that hook's secret: an `owner` hook speaks for its own owner, an `app` hook for a bound installation.
+- The delivery ID comes from GitHub's answer to the App's JWT, not from anything posted, and the stored row names the hook whose secret verified it.
+  Without that secret nobody stores a row under an ID of the list: GitHub's IDs are random, and a row stored under one before GitHub delivers it would have GitHub's own try answered `409`, which proves nothing.
+- No header of a request is trusted.
+  `X-GitHub-Hook-ID` lies outside the signature, so the holder of another hook's secret could name the App's webhook there and have a lost delivery refused for that hook's owner, which would hide the loss.
+- A row taken in by a read of its content proves no hook, since no signature verified it.
+  Neither does a row that arrived more than 60 seconds from GitHub's time of the accepted attempt: another attempt brought it.
+- The evidence is a list of runs on the ledger's row of the webhook (`gh_hook_health.signing`, migration `20261231181500_github_hook_signing`): a hook with the times of the first and the last delivery it verified in a row, at most 50 of GitHub's three days.
+  The comparison writes it with each page, and the reads run only after a walk ended, so every hub process and every restart judges alike.
+- Without that proof the outcome is `no_hook`: no request is sent or counted against a bound, and nothing is taken in or settled.
+  The gap stays open and is looked at again an hour later, so evidence that comes later still lets it be read; else it expires after GitHub's three days and counts as lost.
+  The pull reader reads the repository the gap names once more, once a gap and process, and the redeliveries of the other gaps go on.
+- A gap that closes `settled` with the reason `owner` leaves the readers that filter this reason out (`ghmirror/losses.py`), which is intended, because the hub does not read that repository.
+  `hub.core_default_since` counts a gap of every reason since `20261230180000_core_default_gap_any_reason`, so there it still counts for its own repository.
+- A delivery taken in by a read of its content no longer moves `accepted_at` when GitHub lists it accepted: another receiver answered it, which proves nothing of this hub's secret.
+
+Amended on 2027-01-01 (#4959), after the second review of #4715, in two points.
+
+- A refusal for the owner settles only what the hub does not read.
+  An open gap whose later attempt or whose content is refused with `403` closes `settled` with the reason `owner` only where it names a repository and the mirror holds no row of that one (`hub.gh_repo`, `store.OURS`).
+  Where the mirror holds that repository a delivery of it was stored before, so the hub reads it and the refusal came from a binding that was missing then or from a hook that did not speak for it.
+  Where GitHub's list named no repository nobody knows whose the delivery is; the hub takes the repository from that list and nothing proves that a delivery of a check always names one.
+  Such a gap closes `expired` with the reason it had while open, counts as lost for every reader, one without a repository for every repository, and after the read of its content the pull reader reads the repository it names once more.
+  The case without a repository came with #4976; #4959 still settled it as `owner`.
+  Before, it took the reason `owner`, which the readers of `ghmirror/losses.py` leave out, so a lost failed check could hide behind a newer pass of its name.
+  A gap listed with `403` on its first attempt was still settled at once as `owner`, whatever repository it named; #5099 closed that case too (below).
+- A gap closes when its delivery is stored, and the projector writes what it says only afterwards.
+  A build that waited for the projector through the deliveries stored when it began therefore also waits for a stored delivery a gap of its repository, or of no named one, was listed for (`mirrored.ARRIVING`), at most `hubfacts.PROJECTED_S`, and asks GitHub after that.
+  Before, such a build found the gap closed and answered the lists of an unchanged head from the mirror without the delivery that had just arrived.
+  The statement reads at most 200 stored deliveries after the projector's position by the primary key and probes the gaps' unique index once per webhook for each.
+
+Amended on 2027-01-01 (#5099): a delivery first seen as refused for its owner.
+
+- A delivery GitHub lists with `403` the first time a walk sees it was closed at once as `settled` with the reason `owner`, also where the mirror holds its repository.
+  It now closes like the two later cases: where the mirror holds the repository, or GitHub's list named none (`store.OURS`), the gap closes at once as `expired` with the reason `failed`, the reason a delivery the route did not take has while it is lost.
+  Every reader of losses counts it then, one without a repository for every repository; the answer `403` stays in `http_status`.
+  It was never open: it moves no open count, is no missing delivery of a walk, is never asked for again, and no repository is read again for it.
+- A delivery of `check_suite` or `workflow_job` settles as `owner` as before (`store.UNREAD`).
+  The mirror keeps nothing of either event, and every reader of losses asks the ledger by the events it reads, none of them for these two.
+  GitHub's list names the event of each delivery, so the ledger tells them apart without its content.
+- Why the App's webhook gets these refusals: by GitHub's documentation an App with write access to Checks is subscribed to `check_suite` by itself, and only an App receives its actions `requested` and `rerequested`; the webhook of an organization or a repository receives `completed` alone.
+  So GitHub sends one to the App's webhook for every push to every repository of every installation of the App, whatever else the App subscribed to.
+  The route refuses it in its step 4: a hook checked as an `owner` hook speaks for its own owner alone (`owner`), and an `app` hook refuses an installation nobody bound (`installation`); both answer `403`.
+  The mirror holds such a repository all the same, through the deliveries of another hook.
+  Which of the two refusals production gives was not read: only the hub's own counts of refusals by reason say it.
+- A repository that is named but not yet held by the mirror still settles as `owner`; this change does not touch that case.
+- No row closed before changes, and the build proof reads as before: it counted a closed gap of its events whatever its reason (`mirrored.LOST`).
+
+The migration `20261231101500_github_delivery_gap_reason` lets the hub's writer update the column `reason` too; without it no open gap could take the reason of a later refusal.
+The webhook of an organization has the same endpoint, `GET /orgs/{org}/hooks/{hook_id}/deliveries/{delivery_id}`, but the hub holds no credential for it (O-3), so it is left out, as its list and its redelivery are.
+O-10 stays open: a delivery above the size bound is still refused, also from GitHub's record.
 
 ## 10. Open decisions of the owner
 

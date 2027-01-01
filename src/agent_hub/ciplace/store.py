@@ -13,10 +13,12 @@ of the queue for `HOLDS_FOR`, so a smaller check never takes the room it waits f
 the state, the reason, times and counts, never a line of the output.
 
 **Why one of them waits** (`waits`, migration `20261231140000_ci_placement_waits`): the job keeps it with the row, and
-its check run says it (`agent_hub.cicontrol.texts`). `room`: every device was judged and none may take it, with the
-first point each one fails on (`Judged.short`). `queue`: it stands behind an earlier check and was not judged. `busy`:
-no step of the job got the placement lock, so no device was judged either. Null: no round kept a reason yet. Only `room`
-says anything about the devices. A placement keeps a `room` judgement with its time and drops the others: a device that
+its check run says it without the devices, since it is public (`agent_hub.cicontrol.texts`); the CI tab of its task
+shows them to the readers of the workgroup (`agent_hub.cicontrol.waits`). `room`: every device was judged and none may
+take it, with the first point each one fails on (`Judged.short`). `queue`: it stands behind an earlier check and was not
+judged. `busy`: no step of the job got its locks (the placement lock, or a row another
+transaction holds), so no judgement of the devices was kept either. Null: no round kept a reason yet. Only `room` says
+anything about the devices. A placement keeps a `room` judgement with its time and drops the others: a device that
 refuses the check again and again would otherwise change the words of its check run with every turn.
 
 **Who may ask** (`_owned`): the controller's device for a session of a workgroup it is assigned to whose pull request a
@@ -98,11 +100,11 @@ and opened by the target only (04-crypto.md section 4.11e); it names the head an
 head's archive at GitHub, from which the target fetches the code itself. The hub stores and serves ciphertext of at most
 `ORDER_MAX` and `RESULT_MAX` characters and opens nothing.
 
-**Time** (E-87, ADR-1191, the owner's rule that every request and statement answers within 100 ms): no route takes the
-placement lock (`occupancy.lock`, after the global audit lock) or waits for either. Every route is a handful of indexed
-statements on its own row; `room` decides nothing (`load.refreshed(locked=False)`) and writes only that a check found no
-room (`WAIT_LEASE`), a row no other device writes, and the routes' write log rows do
-not wait for the audit lock either (`agent_hub.audit.readwait.CI_PLACEMENT_ROUTES`). The decisions run in the job,
+**Time** (E-87, ADR-1191, the owner's rule that every request and statement answers within its maximum): no route takes
+the placement lock (`occupancy.lock`, after the global audit lock) or waits for either. Every route is a handful of
+indexed statements on its own row; `room` decides nothing (`load.refreshed(locked=False)`) and writes only that a check
+found no room (`WAIT_LEASE`), a row no other device writes, and the routes' write log rows do not wait for the audit
+lock either (`agent_hub.audit.readwait.CI_PLACEMENT_ROUTES`). The decisions run in the job,
 one row per transaction, without the global audit lock (`audit.chain.without_audit_lock`; a decision appends no audit
 row): the placement lock first, waiting in its queue for at most `occupancy.TRY_WAIT_MS` (`occupancy.lock_alone`), then
 the row, only tried. So the writers of the audit chain never hold up a placement, however many of them wait for their
@@ -169,8 +171,8 @@ UNPLACED_AFTER = timedelta(seconds=30)
 WAIT_LEASE = timedelta(seconds=60)
 """How long a check counts as waiting after `room` found no device for it (`hub.ci_wait`, one row per source, workgroup
 and size). Its controller keeps it queued and asks again every few seconds, so a check that no longer waits stops
-holding devices by itself. The measuring runs read it: they get no VM on a device such a check could take
-(`agent_hub.measuring.precedence`, ADR-2852)."""
+holding devices by itself. The measuring runs read it: beyond their guaranteed share they get no VM on a device such a
+check could take (`agent_hub.measuring.precedence`, ADR-2852)."""
 SAMPLED_SQL = (
     f"LEAST(d.updated_at, CASE WHEN d.capacity ? '{diskroom.MEASURED_AT}'"
     f" THEN to_timestamp((d.capacity->>'{diskroom.MEASURED_AT}')::bigint) - make_interval(secs => %(skew)s)"
@@ -204,10 +206,11 @@ OFFLINE, PAUSED, OUTSIDE, ORGANIZATION, VERSION, CREDIT, DECLINED, NO_FEATURE = 
 JUDGED_EVERY = timedelta(minutes=1)
 """How often at most the time of the newest judgement is written into `waits` while nothing else in it changed."""
 TOLD_EVERY = timedelta(minutes=10)
-"""How often at most the devices of `waits` change while the check still waits for room: each change is a write to
-GitHub, and those of the whole hub share one budget (`agent_hub.prflow.live`, "Pace"). The words name the time."""
+"""How often at most the devices of `waits` and their time change while the check still waits for room: the check run
+names that time, so each change is a write to GitHub, and those of the whole hub share one budget
+(`agent_hub.prflow.live`, "Pace")."""
 KNOWN_FOR = timedelta(minutes=2)
-"""How long the judgement of a check stands while the job gets no placement lock for it (`BUSY`)."""
+"""How long the judgement of a check stands while the job gets no lock for it (`BUSY`)."""
 
 
 @dataclass(frozen=True)
@@ -588,20 +591,20 @@ def _no_room(before: Mapping[str, Any] | None, short: Mapping[str, str], now: da
     return {**before, "judged": now.isoformat()}, False
 
 
-def unjudged(db: Connection, idents: Sequence[str], why: str, now: datetime) -> int:
+def unjudged(db: Connection, idents: Sequence[str], why: str, now: datetime) -> list[str]:
     """Keep that the `requested` checks `idents` of the hub's own queue were not judged in this round: `QUEUE` behind an
     earlier one, or `BUSY`. A judgement without room stands before `BUSY` while it was renewed within `KNOWN_FOR`, and
     before `QUEUE` for `TOLD_EVERY`: its words name their time, and a check behind one that a device refuses again and
-    again would else change them with every turn. The number of rows that say something new. A row another transaction
-    holds is left to the next round."""
+    again would else change them with every turn. The rows that say something new. A row another transaction holds is
+    left to the next round."""
     if not idents:
-        return 0
+        return []
     mark, stands = ("judged", KNOWN_FOR) if why == BUSY else ("since", TOLD_EVERY)
-    return db.execute(
+    changed = db.execute(
         "UPDATE hub.ci_placement SET waits = %(waits)s WHERE id IN (SELECT p.id FROM hub.ci_placement p"
         " WHERE p.id = ANY(%(ids)s::uuid[]) AND p.state = 'requested' AND p.check_id IS NOT NULL"
         " AND p.waits->>'why' IS DISTINCT FROM %(why)s AND NOT COALESCE(p.waits->>'why' = 'room'"
-        " AND (p.waits->>%(mark)s::text)::timestamptz > %(after)s, false) FOR UPDATE SKIP LOCKED)",
+        " AND (p.waits->>%(mark)s::text)::timestamptz > %(after)s, false) FOR UPDATE SKIP LOCKED) RETURNING id::text",
         {
             "waits": Jsonb({"why": why, "since": now.isoformat()}),
             "ids": list(idents),
@@ -609,7 +612,8 @@ def unjudged(db: Connection, idents: Sequence[str], why: str, now: datetime) -> 
             "mark": mark,
             "after": now - stands,
         },
-    ).rowcount
+    ).fetchall()
+    return [str(ident) for (ident,) in changed]
 
 
 def decide(  # noqa: PLR0911 - one answer per state of the row

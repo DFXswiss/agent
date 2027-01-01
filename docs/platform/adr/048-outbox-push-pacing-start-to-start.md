@@ -1,6 +1,6 @@
 # ADR-048: Outbox pushes are paced start to start; the hub paces each device with a token bucket
 
-Status: Accepted (2026-11-23); amended by ADR-050 (a late push is sent once more); amended 2026-12-30 (section "Amendment: a batch fits what the hub stores of it"); amended 2026-12-31 (section "Amendment: events and reports share a part")
+Status: Accepted (2026-11-23); amended by ADR-050 (a late push is sent once more); amended 2026-12-30 (section "Amendment: a batch fits what the hub stores of it"); amended 2026-12-31 (section "Amendment: events and reports share a part"); amended 2027-01-01 (section "Amendment: a start passes the backlog")
 
 - [KONZEPT](../KONZEPT.md): §6, §14.6
 - Deviates from DESIGN.md: no
@@ -133,16 +133,58 @@ Decision:
 2. An event with an audit row of its own shares a part when the device reports its own sessions with it (`JOINING_KINDS`).
    A `ci.check`, a prompt, a task field and every unknown kind still stand only beside events.
 3. A step may name a result event that stands before it in the same part.
-4. A device call that takes the audit lock waits for its turn before it takes a thread or a connection (`agent_hub.audit.turns`).
+4. A push with an item whose kind may append an audit row, an event included, and a registration of an operation wait for their turn before they take a thread or a connection (`agent_hub.audit.turns`).
+   At most two such pushes and three registrations run at a time per event loop, the steps of a start sent ahead (next amendment) counted among the registrations; the other calls that take this lock have no turn.
+   Any other push begins without a turn, and that one of its items is refused, which leaves an audit row too, shows only while it runs.
+   It takes the lock for that row without waiting; while another transaction holds the lock the part is rolled back, and the push gives its thread and its connection back and goes on with that part in its turn.
+   The order of the locks is the same there: the rows of the organizations, the audit lock, the scope heads.
 5. The tasks of the reported steps are settled once a part, after its last item, and a step sends its statements in two pipelines.
    Every answer the hub waits for behind the audit lock also costs a wait for the interpreter, so the lock is held for fewer of them.
    A task whose operation begins and ends in one part keeps no transition in between.
 6. The `runtime` items of a charged device are read for and booked once a part, as those of every other device (`agent_hub.billing.charges`).
    Four of five items in production are of this kind, and each of them ran its own statements and ended a part beside an event.
    The items of a dedicated Mac stay as they were: they follow the rows of a booking.
+7. The instructions of children on another device (`child_prompt`) share a part as well and count as reports (added on 2026-12-31).
+   A device answers an instruction again with every reconcile while the hub still lists it, so a late outbox filled with these answers.
+   Each run of them ended two parts: in five minutes of production they ended 341 of the 495 parts of the seven latest devices.
+   A repeated answer sends no hint any more, because the hint made the other device reconcile and answer again.
+8. The memory timeline of an ended job (`job_memory`) shares a part like a `metrics` item: it adds one row of its own device (added on 2026-12-31).
 
 Rejected:
 
 - Storing the events in a part of their own behind the reports: a step would name an event that is not stored yet, and the order of the queue would be broken.
 - More connections for the device pool: the writers still wait for one lock, and the database runs at its limit of processors.
 - More threads: the hub is one process whose interpreter runs one thread at a time.
+
+## Amendment: a start passes the backlog
+
+2027-01-01, the repair of the slow starts of that night (PR #5026); the order, the numbers and the acknowledgement of the outbox stay as they are.
+
+Context: a start creates its guest session only after the hub took the session's `vm_ready` ([ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md)), so that nothing runs twice.
+That report stood in the device's outbox behind every older item.
+In the runner logs of 2027-01-01, 03:00 to 06:55 UTC, 71 starts on a device with a backlog took a median of 35 minutes from `model` to `sandbox`, at most 112; 65 starts on two devices without one took a median of about 21 seconds.
+At the hub `vm_assigning` and `vm_ready` of two such starts were each booked in the same instant, about two hours after the session was made: they came together, as items of one late queue.
+
+Decision:
+
+1. A start that waits for the hub sends its steps `vm_assigning` and `vm_ready` at once in a request of their own (`POST /v1/device/outbox` with `ahead`), beside the push that is on the way.
+   The wait itself stays: only the hub's answer, or the session's state at the hub, lets the guest session be made.
+2. The steps keep their numbers and stay in the outbox.
+   The hub moves no stream position for them, writes no receipt and asks for no missing item, so the gap rule, the replay and every other item are untouched.
+3. The order within a session stays the outbox's: both steps go together, and a start with any other transition still waiting goes with the outbox alone.
+4. The hub knows a step again by session, state, device time and device.
+   The second copy changes nothing; once the session has gone on it is `replayed`, which says only that the hub has it, and the runner then reads the session's state.
+   So a lost answer never turns into a confirmation of a session the hub ended meanwhile.
+5. Such a step is marked (`hub.session_transition.ahead`).
+   The hub measures how far a device's reports run behind by its newest transition, and a step on time would hide the delay.
+6. The hub names `starts_ahead` in the device state, and a runner sends nothing ahead to a hub that does not.
+   The hub part takes effect with the hub and changes nothing for older runners; the early request begins with the runner's release.
+
+Rejected:
+
+- Waiting a bounded time, or not at all: the guest session could then run on two devices (ADR-2928).
+- Sending the steps with a new place in the queue: every item behind them is sealed with its number, and a push on the way may hold the old one.
+- Reading the session's state more often: the hub does not know of the VM before the report, so it has nothing to say.
+- An endpoint of its own: the same body, the same right, the same pacing and the same handlers as the outbox.
+- Every session transition ahead: the later ones refer to events and operations that must reach the hub first, and nothing waits for them.
+- Only a shorter backlog: the amendments above shorten it, but a device that was offline has one all the same.

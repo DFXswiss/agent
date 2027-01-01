@@ -1,0 +1,167 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/ops-reports.request.json",
+  "title": "POST /v1/ops/reports request",
+  "description": "One report of a registered operations source (ADR-4755, 03-api.md section 4.11c), at most 64 KiB, with the source's report token as `Authorization: Bearer <token>`. The hub also refuses more used than there is, a run that ended before it started, more single tests of a result than the run counted and a time more than 5 minutes ahead of its clock.",
+  "$defs": {
+    "bytes": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "tests": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100000
+    },
+    "test": {
+      "type": "object",
+      "description": "One test of the run; no text holds a control character.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 120,
+          "pattern": "^[^\u0000-\u001f\u007f]+$"
+        },
+        "group": {
+          "type": "string",
+          "maxLength": 60,
+          "pattern": "^[^\u0000-\u001f\u007f]+$"
+        },
+        "result": {
+          "enum": [
+            "passed",
+            "failed"
+          ]
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400000
+        }
+      },
+      "required": [
+        "name",
+        "group",
+        "result",
+        "duration_ms"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "oneOf": [
+    {
+      "type": "object",
+      "description": "The use of the machine a hub environment runs on; cpu_ratio is the busy share of all its cores.",
+      "properties": {
+        "kind": {
+          "const": "host"
+        },
+        "at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "cpu_ratio": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "mem_used_bytes": {
+          "$ref": "#/$defs/bytes"
+        },
+        "mem_total_bytes": {
+          "$ref": "#/$defs/total"
+        },
+        "disk_used_bytes": {
+          "$ref": "#/$defs/bytes"
+        },
+        "disk_total_bytes": {
+          "$ref": "#/$defs/total"
+        }
+      },
+      "required": [
+        "kind",
+        "at",
+        "cpu_ratio",
+        "mem_used_bytes",
+        "mem_total_bytes",
+        "disk_used_bytes",
+        "disk_total_bytes"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Whether a read of the log store worked with the access the environment has.",
+      "properties": {
+        "kind": {
+          "const": "log_access"
+        },
+        "at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "ok": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "at",
+        "ok"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "The end of one run of the live tests; exit code 3 means that nothing was checked.",
+      "properties": {
+        "kind": {
+          "const": "live_tests"
+        },
+        "environment": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        },
+        "started_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "ended_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "passed": {
+          "$ref": "#/$defs/tests"
+        },
+        "failed": {
+          "$ref": "#/$defs/tests"
+        },
+        "tests": {
+          "type": "array",
+          "description": "Single tests of the run, the failed ones first where there are more than the bound; `passed` and `failed` count the whole run. Absent where the reporter names none.",
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/$defs/test"
+          }
+        }
+      },
+      "required": [
+        "kind",
+        "environment",
+        "started_at",
+        "ended_at",
+        "exit_code",
+        "passed",
+        "failed"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

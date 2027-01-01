@@ -9,9 +9,11 @@ from uuid import UUID
 import pytest
 
 from agent_hub.db.pool import transaction
-from agent_hub.measuring import plan, read, repositories, routes, settings, store
+from agent_hub.measuring import plan, read, repositories, routes, rules, settings, standstill, store
+from agent_hub.pulls.lists import mark
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.measuring.support import prompted
 from tests.platform.hub.pulls.routes.support import SHA_A, SHA_B, Seed
 
 Json = dict[str, Any]
@@ -49,7 +51,8 @@ def seed(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> Seed:
 def lists(seed: Seed, repo: str, name: str, branch: str = "develop") -> None:
     """The hub holds the list of the branch's head."""
     kept = {"org_id": seed.org, "repo_id": repo, "branch": branch, "list": name, "path": f"docs/{name}.csv"}
-    seed.insert("core_list", {**kept, "seen_sha": BLOB, "seen_at": seed.now, "blob_sha": BLOB, "written_at": seed.now})
+    read = {"seen_sha": BLOB, "seen_at": seed.now, "blob_sha": mark(BLOB), "written_at": seed.now}
+    seed.insert("core_list", {**kept, **read})
 
 
 def planned(desk: Desk) -> int:
@@ -124,6 +127,38 @@ def test_a_second_start_joins_whatever_the_hub_knows_by_now(desk: Desk, seed: Se
     assert start(desk, CORE)["runs"] == [{**first, "joined": True}]
 
 
+def test_a_member_reads_since_when_and_why_a_run_stands_still(desk: Desk, seed: Seed) -> None:
+    [begun] = start(desk, CORE)["runs"]
+    assert listed(desk)["runs"][0]["stands"] is None
+    kept = "UPDATE hub.measuring_run SET stands_since = created_at, stands_at = created_at, stands_why = %(why)s"
+    seed.run(kept, {"why": "not_planned"})
+    [run] = listed(desk)["runs"]
+    assert run["stands"] == {"since": run["created_at"], "at": run["created_at"], "reason": "not_planned"}
+    assert run["stands_failed"] is None
+    seed.run(
+        "UPDATE hub.measuring_run SET stands_failed = %(kind)s, stands_failed_at = created_at", {"kind": "deadlock"}
+    )
+    assert listed(desk)["runs"][0]["stands_failed"] == {"since": run["created_at"], "reason": "deadlock"}
+    stop(desk, begun["id"])
+    [ended] = listed(desk)["runs"]
+    assert (ended["stands"], ended["stands_failed"]) == (None, None)
+
+
+def test_the_plan_of_a_run_that_stands_still_ends_its_standstill(desk: Desk, seed: Seed) -> None:
+    """The job `measuring.plan` sends the event after its commit (`measuring.signals`)."""
+    context = desk.hub.app.state.hub
+    start(desk, CORE)
+    seed.run("UPDATE hub.measuring_run SET created_at = created_at - %(waited)s", {"waited": rules.STANDS})
+    assert standstill.watch(context) == 1
+    stands = listed(desk)["runs"][0]["stands"]
+    assert stands is not None
+    assert stands["reason"] == "not_planned"
+    with prompted(context):
+        assert planned(desk) == 1
+    [run] = listed(desk)["runs"]
+    assert (run["state"], run["stands"]) == ("measuring", None)
+
+
 def test_a_run_keeps_the_heads_of_the_repositories_beside_it(
     desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -181,6 +216,7 @@ def test_a_repository_that_left_the_file_fails(desk: Desk, seed: Seed, monkeypat
     "gap",
     [
         "blob_sha = repeat('f', 40)",
+        "blob_sha = seen_sha",  # rows of this very file, read by a hub of other rules
         "blob_sha = NULL, written_at = NULL",
         "failed_at = seen_at",
     ],
@@ -194,6 +230,33 @@ def test_a_run_waits_for_the_rows_of_its_lists_and_gives_up(desk: Desk, seed: Se
     seed.run("UPDATE hub.measuring_run SET created_at = created_at - %(waited)s", {"waited": plan.LISTS_WITHIN})
     assert planned(desk) == 1
     assert ended(desk) == ("failed", "lists_not_read")
+
+
+REFUSED = (
+    f"UPDATE hub.core_list SET seen_sha = repeat('f', 40), refused_sha = '{mark('f' * 40)}',"
+    " refused = 'unreadable' WHERE branch = 'develop' AND list = 'response-times'"
+)
+"""The hub refused the newest list of response times: it holds the rows of the file before, not those of this one."""
+
+
+@pytest.mark.parametrize("code", ["unreadable", "too_large"])
+def test_a_run_with_a_refused_list_fails_at_once(desk: Desk, seed: Seed, code: str) -> None:
+    seed.run(REFUSED, {})
+    seed.run("UPDATE hub.core_list SET refused = %(code)s WHERE refused IS NOT NULL", {"code": code})
+    start(desk, CORE)
+    assert planned(desk) == 1
+    assert ended(desk) == ("failed", "lists_refused")
+
+
+def test_a_refusal_that_no_longer_holds_ends_no_run(desk: Desk, seed: Seed) -> None:
+    """While GitHub fails, the hub does not know the newest file; a mark of a hub with other rules is not its own."""
+    seed.run(REFUSED, {})
+    start(desk, CORE)
+    seed.run("UPDATE hub.core_list SET failed_at = seen_at WHERE refused IS NOT NULL", {})
+    assert planned(desk) == 0
+    seed.run("UPDATE hub.core_list SET failed_at = NULL, refused_sha = seen_sha WHERE refused IS NOT NULL", {})
+    assert planned(desk) == 0
+    assert ended(desk) == ("listing", None)
 
 
 @pytest.mark.parametrize("seen", ["repeat('f', 40)", "NULL"])
@@ -241,8 +304,8 @@ def test_a_run_that_waits_for_its_lists_holds_no_other(desk: Desk, seed: Seed) -
     assert desk.fleet.rows("SELECT cores, seconds FROM hub.measuring_job") == [(1, 0.0)]
 
 
-BOUNDS = {"device_vms": 2, "device_cores": 4, "total_vms": 8, "total_cores": 24}
-"""The bounds of a setting nobody gave other ones."""
+BOUNDS = {"device_vms": 2, "device_cores": 4, "total_vms": 8, "total_cores": 24, "renew_hours": 24}
+"""The bounds and the lead time of a setting nobody gave other ones."""
 
 
 def setting(
@@ -296,7 +359,7 @@ def test_the_bounds_have_a_default_and_keep_what_is_not_named(desk: Desk, seed: 
     details = desk.fleet.rows("SELECT detail FROM hub.audit WHERE action = 'measuring_setting.set' ORDER BY seq")
     assert [(detail["free_percent"], detail["total_vms"]) for (detail,) in details] == [(50, 8), (50, 7), (20, 7)]
     limits = {"device_vms": (0, 5), "device_cores": (0, 7), "total_vms": (0, 33), "total_cores": (15, 65)}
-    for name, refused in {**limits, "free_percent": (-1, 91)}.items():
+    for name, refused in {**limits, "free_percent": (-1, 91), "renew_hours": (3, 49)}.items():
         for value in (*refused, None):  # null names no value: only an absent name keeps the one there is
             pointed = setting(desk, task, status=400, **{name: value})
             assert (pointed["error"], pointed["detail"]) == ("request_invalid", {"pointers": [f"/{name}"]})
@@ -373,7 +436,8 @@ def test_the_runs_are_paged_the_newest_first(desk: Desk, seed: Seed, monkeypatch
 
 
 def test_a_full_page_of_whole_nights_is_counted(desk: Desk, seed: Seed) -> None:
-    """Every run with 2,000 rows, more than the largest repository has; a statement over 100 ms fails every hub test."""
+    """Every run with 2,000 rows, more than the largest repository has; a statement over the maximum fails every hub
+    test."""
     made = []
     for _ in range(read.PAGE + 1):
         run, job = start(desk, CORE)["runs"][0]["id"], seed.id()

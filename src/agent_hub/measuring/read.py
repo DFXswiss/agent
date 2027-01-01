@@ -25,10 +25,16 @@ _COLUMNS = (
     "number",
     "created_at",
     "ended_at",
+    "stands_since",
+    "stands_at",
+    "stands_why",
+    "stands_failed",
+    "stands_failed_at",
 )
 _RUNS = (
     "SELECT m.id, r.full_name, r.alias, m.head, m.night, m.started_by, m.state, m.reason, m.stopped_by, m.number,"
-    " m.created_at, m.ended_at, j.waiting, j.placed, j.done, j.unfinished, w.total, w.passed, w.failed"
+    " m.created_at, m.ended_at, m.stands_since, m.stands_at, m.stands_why, m.stands_failed, m.stands_failed_at,"
+    " j.waiting, j.placed, j.done, j.unfinished, w.total, w.passed, w.failed"
     " FROM (SELECT * FROM hub.measuring_run WHERE org_id = %(org)s AND (%(before)s::uuid IS NULL OR (created_at, id) <"
     " (SELECT created_at, id FROM hub.measuring_run WHERE org_id = %(org)s AND id = %(before)s))"
     " ORDER BY created_at DESC, id DESC LIMIT %(limit)s) m JOIN hub.core_repo r ON r.id = m.repo_id,"
@@ -76,6 +82,11 @@ def nights(
 def _described(row: Any) -> dict[str, Any]:
     run = dict(zip(_COLUMNS, row, strict=False))
     counts = row[len(_COLUMNS) :]
+    since, at, why = run.pop("stands_since"), run.pop("stands_at"), run.pop("stands_why")
+    error, failing = run.pop("stands_failed"), run.pop("stands_failed_at")
+    # an ended run stands still no more, and the hub judges it no more; its row keeps both
+    stands = since is not None and run["ended_at"] is None
+    fails = error is not None and run["ended_at"] is None
     return {
         **run,
         "id": str(run["id"]),
@@ -84,6 +95,8 @@ def _described(row: Any) -> dict[str, Any]:
         "stopped_by": None if run["stopped_by"] is None else str(run["stopped_by"]),
         "created_at": format_time(run["created_at"]),
         "ended_at": None if run["ended_at"] is None else format_time(run["ended_at"]),
+        "stands": {"since": format_time(since), "at": format_time(at), "reason": why} if stands else None,
+        "stands_failed": {"since": format_time(failing), "reason": error} if fails else None,
         "vms": dict(zip(("waiting", "placed", "done", "unfinished"), counts[:4], strict=True)),
         "rows": dict(zip(("total", "passed", "failed"), counts[4:], strict=True)),
     }

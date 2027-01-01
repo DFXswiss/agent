@@ -1,6 +1,8 @@
 """CI checks and test runs go before the measuring runs (ADR-2852): while one of them waits for a device, no measuring
 VM is placed on a device that could run it (`held`, read by `agent_hub.measuring.place` at every placement). The VMs of
-the guaranteed share of an organization are the exception (`agent_hub.measuring.place`, "A run always gets its turn").
+the guaranteed share of an organization are the exception, one at a time and with a pause after each on such a device
+(`agent_hub.measuring.place`, "A run always gets its turn"). An urgent renewal goes before the test runs on one device,
+never before a CI check ("An urgent renewal goes before test runs" there), so `Held` tells the two apart.
 
 What waits, and which devices it holds:
 
@@ -25,6 +27,7 @@ credit holds nothing: no platform device runs a VM of it.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
@@ -70,6 +73,21 @@ SERVING = (
     " WHERE %s = ANY(d.features) AND a.wg_id = ANY(%s::uuid[]) GROUP BY d.id"
 )
 """The devices that host measuring VMs and serve one of the workgroups that wait."""
+_TEST_RUNS = frozenset((RUN_PLACED, WORK_PLACED))
+"""The features a wait for the VM of a `test.run` names; every other wait is one of a CI check."""
+
+
+@dataclass(frozen=True)
+class Held:
+    """The devices something waits for (`held`), and those of them a CI check waits for."""
+
+    devices: frozenset[str] = frozenset()
+    checks: frozenset[str] = frozenset()
+
+    @property
+    def runs(self) -> frozenset[str]:
+        """The devices only test runs wait for."""
+        return self.devices - self.checks
 
 
 def _could_take(wait: Sequence[Any], device: Sequence[Any]) -> bool:
@@ -84,9 +102,18 @@ def _could_take(wait: Sequence[Any], device: Sequence[Any]) -> bool:
     )
 
 
-def held(connection: Connection, hosting: str, now: datetime) -> frozenset[str]:
-    """The devices that get no measuring VM beyond the guaranteed share now, because a CI check or a test run waits that
-    they could run (module docstring). `hosting` is the feature of the devices that host measuring VMs."""
+def _devices(waits: Sequence[Sequence[Any]], serving: Sequence[Sequence[Any]]) -> frozenset[str]:
+    """The devices these waits hold: those they are bound to and those among `serving` that could take one."""
+    return frozenset(
+        {wait[0] for wait in waits if wait[0] is not None}
+        | {device[0] for device in serving if any(_could_take(wait, device) for wait in waits)}
+    )
+
+
+def held(connection: Connection, hosting: str, now: datetime) -> Held:
+    """The devices that get no measuring VM beyond the guaranteed share and an urgent renewal now, because a CI check or
+    a test run waits that they could run (module docstring). `hosting` is the feature of the devices that host measuring
+    VMs."""
     waits = connection.execute(
         WAITS,
         {
@@ -100,11 +127,8 @@ def held(connection: Connection, hosting: str, now: datetime) -> frozenset[str]:
         },
     ).fetchall()
     if not waits:
-        return frozenset()
+        return Held()
     exhausted = credit.exhausted_orgs(connection, {wait[1] for wait in waits}, now)
     waits = [wait for wait in waits if not exhausted[wait[1]]]
     serving = connection.execute(SERVING, (hosting, sorted({wait[2] for wait in waits}))).fetchall()
-    return frozenset(
-        {wait[0] for wait in waits if wait[0] is not None}
-        | {device[0] for device in serving if any(_could_take(wait, device) for wait in waits)}
-    )
+    return Held(_devices(waits, serving), _devices([wait for wait in waits if wait[4] not in _TEST_RUNS], serving))

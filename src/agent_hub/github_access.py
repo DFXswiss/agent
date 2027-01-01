@@ -52,6 +52,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from cryptography.hazmat.primitives import serialization
@@ -258,6 +259,9 @@ class _Answer:
     failures: int = 0
     asked: int = 0
     """The number of the ask this is the result of (`Scope.refresh_installed`)."""
+    facts: Mapping[str, Any] = field(default_factory=dict)
+    """What the same answer said of each repository beside its name (`Scope.facts`): of one ask with `installed`, so
+    the names and the facts never come from two different answers."""
 
 
 @dataclass(frozen=True)
@@ -323,7 +327,7 @@ class Scope:
         org_id: str,
         installed: Callable[[], frozenset[str] | None] | None = None,
         *,
-        reach: Callable[[], tuple[frozenset[str], bool] | None] | None = None,
+        reach: Callable[[], tuple[Any, ...] | None] | None = None,
         clock: Callable[[], float] = time.monotonic,
         wall: Callable[[], float] = time.time,
     ) -> None:
@@ -331,7 +335,8 @@ class Scope:
         self._source = installed
         self._reach = reach
         """The source of several installations (ADR-2842), asked in place of `installed`: the repositories and, in the
-        same answer, whether it may lack those of a further installation."""
+        same answer, whether it may lack those of a further installation; a third value, where the source gives one, is
+        what the same answer said of each repository beside its name (`_ask`)."""
         self._clock = clock
         self._wall = wall
         self._listed: frozenset[str] = frozenset()
@@ -375,10 +380,10 @@ class Scope:
         return Seen(self.org_id, self._listed, answer.installed, answer.partial, answer.installed_at is not None)
 
     def facts(self) -> Mapping[str, Any]:
-        """What the source's newest complete answer said of each reached repository beside its name
-        (`InstalledRepositories.facts`), from memory; empty before it and with a source that keeps none."""
-        found: Mapping[str, Any] = getattr(self._source, "facts", {})
-        return found
+        """What GitHub's answer said of each reached repository beside its name (`InstalledRepositories.answer`), from
+        memory: the facts of the very answer whose names the scope holds (`_publish`), never those of an ask that ended
+        later but began earlier. Empty before the first answer and with a source that says none."""
+        return self._answer.facts
 
     def _due(self, now: float) -> bool:
         last = self._answer
@@ -387,24 +392,37 @@ class Scope:
         kept = INSTALLED_RETRY_SECONDS if last.partial else INSTALLED_SECONDS
         return last.installed_at is None or now - last.installed_at >= kept
 
-    def _ask(self) -> tuple[frozenset[str], bool] | None:
-        """The source's answer: the repositories and whether it may lack some; None for no answer."""
+    def _ask(self) -> tuple[frozenset[str], bool, Mapping[str, Any] | None] | None:
+        """The source's answer: the repositories, whether it may lack some, and what the same answer said of each
+        beside its name (None: a source that says none, `_publish`); None for no answer."""
         if self._reach is not None:
-            return self._reach()
+            reached = self._reach()
+            if reached is None:
+                return None
+            # the one answer of the shared App carries the facts of its names (`DfxAppProvider.reach_answer`)
+            return reached[0], reached[1], reached[2] if len(reached) > 2 else None
+        whole = getattr(self._source, "answer", None)
+        if whole is not None:  # the names with their facts, of one ask (`InstalledRepositories.answer`)
+            answered = whole()
+            return None if answered is None else (answered[0], False, answered[1])
         found = None if self._source is None else self._source()
-        return None if found is None else (found, False)
+        return None if found is None else (found, False, None)
 
     def refresh_installed(self) -> frozenset[str]:
         """Ask GitHub again which repositories the installation reaches when due (never inside a request or a
         transaction): `INSTALLED_SECONDS` after its last answer, `INSTALLED_RETRY_SECONDS` after one that may lack
         repositories (`_Answer.partial`) and after a failed read, which
         keeps the last answer and is no answer (`known` stays as it was). When two threads ask at once, the result of
-        the ask that began later counts, whichever ends first. The scope after it."""
+        the ask that began later counts, whichever ends first, for the names and for the facts alike: both are put in
+        place together (`_publish`), and a result that is dropped or failed changes neither. The scope after it."""
         now = self._clock()
         if (self._source is not None or self._reach is not None) and self._due(now):
             asked = self._number()
             found = self._ask()
-            self._publish(asked, now, found)
+            if found is None:
+                self._publish(asked, now, None)
+            else:
+                self._publish(asked, now, (found[0], found[1]), facts=found[2])
         return self.repos
 
     def _number(self) -> int:
@@ -413,9 +431,19 @@ class Scope:
             self._asked += 1
             return self._asked
 
-    def _publish(self, asked: int, now: float, found: tuple[frozenset[str], bool] | None) -> None:
+    def _publish(
+        self,
+        asked: int,
+        now: float,
+        found: tuple[frozenset[str], bool] | None,
+        *,
+        facts: Mapping[str, Any] | None = None,
+    ) -> None:
         """Put the result of ask number `asked`, begun at `now`, in place of the last one (None: a failed ask, which
-        keeps GitHub's last answer); a result that comes after the one of a later ask is dropped."""
+        keeps GitHub's last answer); a result that comes after the one of a later ask is dropped. `facts` are what the
+        same answer said of each repository beside its name: they take their place in the same assignment as the names,
+        under the same check of the ask's number, so a dropped or failed result changes neither. None is an answer that
+        says none, which keeps the facts there are."""
         wall = self._wall()
         with self._lock:
             last = self._answer
@@ -432,6 +460,7 @@ class Scope:
                 answers=last.answers + 1,
                 failures=last.failures,
                 asked=asked,
+                facts=last.facts if facts is None else facts,
             )
 
     def set_installed(self, repos: frozenset[str]) -> None:
@@ -635,18 +664,25 @@ class InstalledRepositories(_AppHttp):
     reports as exactly `metadata` read (`_minted`); at most `MAX_INSTALLED` repositories. None when GitHub does not
     answer or gives any other token: nothing is read with it, and the scope stays as it was.
 
-    `facts` are what the newest complete answer said of each repository beside its name (`dfx_app.provider`'s
+    `answer` gives with the names what the same answer said of each repository beside its name (`dfx_app.provider`'s
     `RepositoryFacts`, by the name in lower case), the archive flag among them: the set of covered repositories names an
-    archived one by it and never reads it (`agent_hub.pulls.covered.repos`, ADR-4518). A failed ask keeps them."""
-
-    facts: Mapping[str, Any]
+    archived one by it and never reads it (`agent_hub.pulls.covered.repos`, ADR-4518). Each fact carries the time its
+    ask began (`RepositoryFacts.asked_at`). The source keeps neither: the scope stores both of one ask together
+    (`Scope._publish`), so two asks that end in the other order never mix the names of one with the facts of the
+    other."""
 
     def __call__(self) -> frozenset[str] | None:
+        found = self.answer()
+        return None if found is None else found[0]
+
+    def answer(self) -> tuple[frozenset[str], Mapping[str, Any]] | None:
+        """The names and the facts of one ask; None for no answer."""
         import httpx  # noqa: PLC0415
 
         from agent_hub import github_calls  # noqa: PLC0415 - as the client library above
         from agent_hub.dfx_app.provider import _repository_facts  # noqa: PLC0415 - the provider imports this module
 
+        began = datetime.fromtimestamp(self._clock(), UTC)
         try:
             minted = self._mint({"metadata": "read"})
             if minted is None:
@@ -670,11 +706,10 @@ class InstalledRepositories(_AppHttp):
                     if isinstance(repo, dict) and isinstance(repo.get("full_name"), str):
                         name = str(repo["full_name"]).lower()
                         found.add(name)
-                        facts[name] = _repository_facts(repo)
+                        facts[name] = replace(_repository_facts(repo), asked_at=began)
                 if len(repos) < 100:
                     break
-            self.facts = facts
-            return frozenset(found)
+            return frozenset(found), facts
         except (httpx.HTTPError, ValueError):
             return None
 
@@ -682,7 +717,8 @@ class InstalledRepositories(_AppHttp):
 class AppHookDeliveries(_AppHttp):
     """The list of deliveries of the installation's App's own webhook, with the App's JWT, which needs no permission
     (ADR-2032 S1a, `agent_hub.deliveryledger.listing.Source`): `page` answers GitHub's status, body and `Link` header,
-    and `redeliver` (S1c) GitHub's status of the redelivery of one attempt, sent the same way.
+    `redeliver` (S1c) GitHub's status of the redelivery of one attempt and `content` one attempt with its content, sent
+    the same way.
     One request lasts at most `HOOK_PAGE_SECONDS` (60 s): the client's 10 seconds for each of the pool, the connect, the
     send and the headers, the body's deadline of 10 seconds from the headers, checked after each piece and so passed by
     at most one read of the client's 10 seconds, the body bounded by `MAX_BODY_BYTES` as the shared provider reads it. A
@@ -731,6 +767,14 @@ class AppHookDeliveries(_AppHttp):
 
         status, _body, headers = self._request("POST", listing.attempts_path(attempt_id), {})
         return listing.answered(status, headers, self._clock())
+
+    def content(self, attempt_id: int) -> Any:
+        """GitHub's answer (`listing.Answered`) to the read of attempt `attempt_id` with its content and the body of
+        that answer (`GET /app/hook/deliveries/{id}`, ADR-2032, amendment of 2026-12-31), sent as `page`."""
+        from agent_hub.deliveryledger import listing  # noqa: PLC0415 - the ledger imports this module
+
+        status, body, headers = self._request("GET", listing.delivery_path(attempt_id), {})
+        return listing.answered(status, headers, self._clock()), body
 
     def address(self) -> str | None:
         """The URL the App's webhook posts to (`GET /app/hook/config`, ADR-2032 S1c), sent as `page`; None when GitHub
@@ -793,15 +837,16 @@ class _Process:
     scope: Scope | None = None
 
 
-def _provider_reach() -> tuple[frozenset[str], bool] | None:
+def _provider_reach() -> tuple[Any, ...] | None:
     """What the installations of the one App of DFX Agent reach for the organization, as GitHub reports it to the
-    process's provider, and whether that may lack the repositories of a further one (`DfxAppProvider.reach`); None while
-    the key has not arrived from the secrets socket or GitHub gives no answer (the scope stays unknown or keeps its
-    last answer)."""
+    process's provider, whether that may lack the repositories of a further one, and GitHub's facts of exactly these
+    repositories, in one value of one ask (`DfxAppProvider.reach_answer`): the scope takes all of it or none
+    (`Scope._publish`). None while the key has not arrived from the secrets socket or GitHub gives no answer (the scope
+    stays unknown or keeps its last answer)."""
     from agent_hub.dfx_app import shared  # noqa: PLC0415 - the provider imports this module
 
     provider = shared.current()
-    return None if provider is None else provider.reach()
+    return None if provider is None else provider.reach_answer()
 
 
 def _shared_reader(config: Any) -> bool:
@@ -875,7 +920,8 @@ def linked_client_for(config: Any) -> GitHubApp | None:
 def covered_client_for(config: Any) -> GitHubApp | None:
     """The read client of the covered repositories of ADR-4518 (`agent_hub.pulls.covered.reader`): as
     `linked_client_for`, bound to every repository the installation reaches (`Scope.reaches`), with the same token of
-    exactly the reads. Only the job `pulls.covered_read` takes it, for what a list shows; None as `client_for`."""
+    exactly the reads. Only the jobs `pulls.covered_read` and `pulls.lives` take it, for what a list and a chart show;
+    None as `client_for`."""
     _made(config)
     scope = _Process.scope
     return None if scope is None else _client(scope.reaches)

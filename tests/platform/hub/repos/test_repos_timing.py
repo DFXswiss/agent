@@ -1,6 +1,6 @@
 """U-HUB-repos (timing, rule E-87, ADR-1191 section 6): the two writes of the watched list that the removal of the
 device reader changed (`POST /v1/orgs/{org}/repo-watches`, `POST /v1/orgs/{org}/repo-watches/{id}/remove`, which no
-longer ask for the reader of the organization) answer within 100 ms each at a volume like production's: an
+longer ask for the reader of the organization) answer within the maximum each at a volume like production's: an
 organization with 40 active entries beside 20 000 removed ones (a removal is a mark, E-66) and 2 000 further devices
 that announced the removed reader's feature."""
 
@@ -11,6 +11,7 @@ from collections.abc import Callable
 
 import pytest
 
+from agent_hub.http import maximum
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.orgs.support import new_id
@@ -18,8 +19,8 @@ from tests.platform.hub.quiet import quiet
 
 from .test_repos import SEALED, watches_path
 
-BOUND = 0.1
-"""ADR-1191 section 1: every call within 100 ms, each single one."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every call within the maximum, each single one."""
 TRIES = 20
 ACTIVE = 40
 REMOVED = 20_000
@@ -69,7 +70,7 @@ def _timed(call: Callable[[], object]) -> float:
 
 
 @pytest.mark.timing
-def test_the_watched_list_writes_answer_within_100_ms_at_production_volume(
+def test_the_watched_list_writes_answer_within_the_maximum_at_production_volume(
     desk: Desk, migrated_db: HubDatabase
 ) -> None:
     _estate(desk)

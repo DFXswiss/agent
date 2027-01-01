@@ -55,6 +55,9 @@ organization reaches the repository (`_listed`, ADR-1316 D-2). A `github.create_
 request open already (`result.existing`) only took it over: its role is `adopted`, never `created`, so no reader takes
 the session for the pull request's creator (as its link is sealed as adopted, CI-02). When its own session created
 that pull request (`store.own_creation`, CI-02 D-12), it is `skipped`: the creation's `created` row says it already.
+One that another session may have opened (`operations.creations`) goes out as `adopted` at once, so the hub knows the
+session works on it while nobody knows yet who opened it; once it is decided to be the session's creation the same
+operation goes out again as `created`, and the hub raises the role of its row.
 
 A push or rebase names a branch, not a pull request: the pull request is the one an operation of the same task on
 this device names with that head (`store.pull_of_branch`: opened, read or merged into; the newest at the push or
@@ -76,6 +79,11 @@ table of `store.pull_of_branch`: each pull request is judged with everything the
 only excludes - an ID of it the write's fresh ID is not, a name of it the moved repository does not bear (unless the
 IDs are equal), a kept ID it does not name where it names no repository, and nothing known of it for a write to a
 fork; one of which nothing is known counts only while none fits by an ID or a name; a commit decides nothing.
+
+**A release pull request** (`release`, ADR-4675): the device's CI controller opens it itself, so no operation names it.
+The CI area (`agent_runner.ci.area`, op `release`) hands it over and it is registered at once, with its head and the
+field `release`, for the fixed task of its repository; the hub keeps its state and no row of who took part. The
+controller asks again until that is done, also while the hub refuses the field (`400` at `/release`, its switch is off).
 
 **The head of a write** (ADR-695, addendum of 2026-12-29): a push, rebase or creation of a branch is also tied to its
 repository, branch, head and the head the branch was at before when it succeeds, without waiting for its pull request
@@ -99,11 +107,13 @@ retried the same way; any other refusal (the item's own) -> `refused` (log line)
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import re
 import time
 from collections.abc import Callable, Mapping
 from datetime import timedelta
 from typing import Any, cast
+from uuid import UUID
 
 from agent_runner.contexts import prlinks, store
 from agent_runner.contexts.checkpoint import RETRY_CODES, current_key, retry_delay
@@ -111,11 +121,15 @@ from agent_runner.contexts.env import ContextEnv
 from agent_runner.contexts.store import Touch
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto.errors import CryptoError
+from agent_runner.operations import creations
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 TARGET = "/v1/device/pr-involvement"
 CORE_TARGET = "/v1/device/core-repos"
 RESOLVE_WINDOW = timedelta(days=2)
+SOON_S = 10.0
+"""A failed registration due again within this many seconds wakes the round itself (`_retry`), instead of waiting for
+the next poll (`contexts.tasks.POLL_S`): the first two steps of the backoff (`checkpoint.retry_delay`)."""
 NUMBERED = {
     "github.merge_base": "resolved_conflicts",
     "review.verdict": "reviewed",
@@ -188,9 +202,10 @@ async def _branched(env: ContextEnv, touch: Touch) -> tuple[str, int | None, str
         # that names no repository of its head (`store.pull_of_branch`)
         "head_repo_kept": result.get("head_repo_id_kept") is True,
     }
-    # the task's own pull request first; another task's only once the wait is over
+    # the task's own pull request first; another task's only once the wait is over; both read one snapshot of the store
     others = env.now() - touch.created_at > RESOLVE_WINDOW
     async with env.sessions.transaction() as conn:
+        await store.snapshot(conn)
         at = touch.created_at
         number = await store.pull_of_branch(conn, touch.task_id, repo, branch, at=at, others=False, **head)
         if number is None and others:
@@ -399,6 +414,92 @@ async def register(env: ContextEnv, touch: Touch, core: Core) -> str:
     return await _post(env, touch, (repo, number), role, core)
 
 
+def _sealed(touch: Touch, key: tuple[int, bytes], pull: tuple[str, int], role: str) -> dict[str, Any]:
+    """The row of a pull request under the workgroup's current key, without anything in the clear."""
+    (epoch, workgroup_key), (repo, number) = key, pull
+    tag = crypto.pr_link_tag(crypto.pr_link_key(workgroup_key), repo, number)
+    sealed = crypto.seal_pr_link(
+        crypto.pr_link_body_key(workgroup_key),
+        wg_id=touch.wg_id,
+        epoch=epoch,
+        tag=tag,
+        task_id=touch.task_id,
+        origin=f"device:{touch.session_id}",
+        repo=repo,
+        number=number,
+        adopted=role == "adopted",  # the link the hub makes of the row takes its body (`register` there, `LINKING`)
+    )
+    return {
+        "session_id": touch.session_id,
+        "operation_id": touch.operation_id,
+        "epoch": epoch,
+        "tag": tag,
+        "role": role,
+        "sealed": sealed,
+    }
+
+
+def release_id(session_id: str, repo: str, number: int) -> str:
+    """The ID of the registration of a release pull request (`release`), always the same for it, formed as a UUIDv7."""
+    digest = hashlib.sha256(f"release:{session_id}:{repo.lower()}#{number}".encode()).digest()[:16]
+    value = int.from_bytes(digest, "big") & ~(0xF << 76) & ~(0x3 << 62)
+    return str(UUID(int=value | (0x7 << 76) | (0x2 << 62)))
+
+
+async def release(env: ContextEnv, owner: Mapping[str, str], pull: tuple[str, int], head: str) -> str | None:
+    """Register the pull request `pull` at `head` the device's CI controller opened by a release rule, for the
+    repository's fixed task `owner` (`org_id`, `wg_id`, `task_id`, `session_id`; ADR-4675): the hub keeps its state as
+    that of every other pull request the platform created. None when there is nothing more to do - registered, now or
+    before, one of a listed core repository, whose reader keeps it, or refused for good (one log line) -, else why it
+    has to be asked again. The controller keeps what is not registered yet (`agent_runner.ci.controller`), so nothing is
+    stored here."""
+    repo, number = pull
+    ident = release_id(owner["session_id"], repo, number)
+    touch = Touch(
+        operation_id=ident,
+        session_id=owner["session_id"],
+        task_id=owner["task_id"],
+        wg_id=owner["wg_id"],
+        org_id=owner["org_id"],
+        type="release",
+        params={},
+        result={},
+        created_at=env.now(),
+        attempts=0,
+        waits=0,
+    )
+    core = await core_repos(env)
+    if isinstance(core, str):
+        return "core_repos"
+    if _core_repo(core, touch, repo):
+        return None
+    if not core[2]:
+        return "all_repositories"  # the hub keeps no pull request outside the core repositories now
+    async with env.sessions.transaction() as conn:
+        key = await current_key(conn, env.sessions.storage_key, touch.wg_id)
+    if key is None:
+        return "key_missing"
+    named = {"repo": repo, "number": number, "head_sha": head}
+    return await _send_release(env, ident, {**_sealed(touch, key, pull, "created"), "pull": named, "release": True})
+
+
+async def _send_release(env: ContextEnv, ident: str, body: dict[str, Any]) -> str | None:
+    """`release` once the row is sealed."""
+    try:
+        await env.hub.request("POST", TARGET, body)
+    except HubTransportError as failed:
+        return failed.describe()
+    except HubRefusal as refused:
+        # an older hub does not know the field yet, and one whose switch went off after `release` read the list keeps no
+        # pull request outside the core repositories now (`/release`)
+        if refused.code in RETRY_CODES or prlinks.names(refused, "") or prlinks.names(refused, "/release"):
+            return f"code={refused.code}"
+        env.line(f"release_refused code={refused.code} id={ident}")
+        return None
+    env.line(f"release_registered id={ident}")
+    return None
+
+
 async def _post(env: ContextEnv, touch: Touch, pull: tuple[str, int], role: str, core: Core) -> str:
     """Seal and send the row of a known pull request (module docstring); `pull` in the clear only for a row of the
     core organization and a repository of its list (`core`)."""
@@ -407,30 +508,11 @@ async def _post(env: ContextEnv, touch: Touch, pull: tuple[str, int], role: str,
         key = await current_key(conn, env.sessions.storage_key, touch.wg_id)
     if key is None:
         return await _retry(env, touch, "key_missing")
-    epoch, workgroup_key = key
     try:
-        others = await prlinks.aliases(env, touch.wg_id, epoch, repo, number)
-        tag = crypto.pr_link_tag(crypto.pr_link_key(workgroup_key), repo, number)
-        sealed = crypto.seal_pr_link(
-            crypto.pr_link_body_key(workgroup_key),
-            wg_id=touch.wg_id,
-            epoch=epoch,
-            tag=tag,
-            task_id=touch.task_id,
-            origin=f"device:{touch.session_id}",
-            repo=repo,
-            number=number,
-        )
+        others = await prlinks.aliases(env, touch.wg_id, key[0], repo, number)
+        body = _sealed(touch, key, pull, role)
     except CryptoError:
         return await _state(env, touch, "skipped", "pr_involvement_skipped reason=params")
-    body: dict[str, Any] = {
-        "session_id": touch.session_id,
-        "operation_id": touch.operation_id,
-        "epoch": epoch,
-        "tag": tag,
-        "role": role,
-        "sealed": sealed,
-    }
     outside = core[2] and role in NOTED and not _core_repo(core, touch, repo)
     if outside and (head := await head_of(env, touch, repo)) is not None:
         body["pull"] = {"repo": repo, "number": number, "head_sha": head}  # outside the core repositories
@@ -449,7 +531,19 @@ async def _post(env: ContextEnv, touch: Touch, pull: tuple[str, int], role: str,
         if refused.code in RETRY_CODES:
             return await _retry(env, touch, f"code={refused.code}")
         return await _state(env, touch, "refused", f"pr_involvement_refused code={refused.code}")
-    return await _state(env, touch, "done", f"pr_involvement_registered role={role}")
+    return await _registered(env, touch, role)
+
+
+async def _registered(env: ContextEnv, touch: Touch, role: str) -> str:
+    """The hub has the row: done, unless the adoption it was sent as was decided to be the creation meanwhile
+    (`operations.creations`); then it is due again at once as the creation it is."""
+    async with env.sessions.transaction() as conn:
+        again = role == "adopted" and not await store.still_adopted(conn, touch.operation_id)
+        await store.involvement_state(conn, touch.operation_id, "pending" if again else "done", waited=again)
+    env.line(f"pr_involvement_registered role={role} operation_id={touch.operation_id}")
+    if again:
+        env.involved.set()
+    return "done"
 
 
 async def _state(env: ContextEnv, touch: Touch, state: str, line: str) -> str:
@@ -462,9 +556,12 @@ async def _state(env: ContextEnv, touch: Touch, state: str, line: str) -> str:
 async def _retry(env: ContextEnv, touch: Touch, why: str, *, waiting: bool = False) -> str:
     """Due again after the backoff: a failure of the hub as long as it lasts, the wait for a pull request (`waiting`)
     until `RESOLVE_WINDOW` ends (`register`). Each keeps its own count, which paces its own backoff."""
-    next_at = env.now() + timedelta(seconds=retry_delay(touch.waits if waiting else touch.attempts))
+    delay = retry_delay(touch.waits if waiting else touch.attempts)
+    next_at = env.now() + timedelta(seconds=delay)
     async with env.sessions.transaction() as conn:
         await store.involvement_state(conn, touch.operation_id, "pending", next_at=next_at, waited=waiting)
+    if not waiting and delay <= SOON_S:  # the hub may only miss the operation's end, which is on its way (`outbox`)
+        asyncio.get_running_loop().call_later(delay, env.involved.set)
     env.line(f"pr_involvement_retry operation_id={touch.operation_id} {why}")
     return "retry"
 
@@ -474,6 +571,8 @@ async def round(env: ContextEnv) -> int:
     and every due row takes the backoff of a failing hub (`_retry`: its attempts count, it is never given up), so the
     list is read again only when a row is due again - no schedule of its own."""
     async with env.sessions.transaction() as conn:
+        # first, whichever round runs first after a restart: what is decided goes out as the creation it is
+        await creations.settle(conn)
         work = await store.involvement_work(conn, env.now())
     if not work:
         return 0

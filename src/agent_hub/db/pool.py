@@ -19,6 +19,7 @@ from psycopg import pq
 from psycopg_pool import ConnectionPool, PoolTimeout
 
 from agent_core.record.connection import ConnectionString
+from agent_hub.db import holders
 from agent_hub.db.opener import Lane, Opener, ServedConnection
 from agent_hub.http.timing import CURRENT, TimedConnection, TimedCursor, attributed, device_work, pool_waited
 
@@ -26,8 +27,8 @@ LOG = logging.getLogger("agent_hub.db")
 SESSION: LiteralString = "SET ROLE NONE; SET search_path = pg_catalog, hub, pg_temp; SET TIME ZONE 'UTC'"
 """The session settings as one simple query: one round trip instead of one per statement and the transaction around
 them. The pool resets a connection after its borrower (`reset`) unless that one left it unchanged (`left_unchanged`):
-beside every request of the hub they took more of the process, one at a time, than the routes of a page (owner rule
-2026-12-12: the pages load within 100 ms)."""
+beside every request of the hub they took more of the process, one at a time, than the routes of a page (rule
+E-87: the pages load within their maximum)."""
 
 
 POOL_OWNER = "pool"
@@ -60,7 +61,10 @@ class HubPool(ConnectionPool[psycopg.Connection[Any]]):
     one, to every other borrower - the browser's calls, the jobs and the threads of the process. So the device calls
     keep their connections, and no other call waits for a connection a device call holds. `putconn` gives a connection
     back to the pool that lent it (psycopg_pool's own field `_pool` of the connection;
-    `test_pool.test_a_general_connection_goes_back_to_the_general_pool` fails when it moves). `close` closes both."""
+    `test_pool.test_a_general_connection_goes_back_to_the_general_pool` fails when it moves). `close` closes both.
+
+    Every lending and its return are noted with the work that borrows (`agent_hub.db.holders`), so the watch of the
+    locks names the work that holds one (`agent_hub.db.lockwatch`)."""
 
     general: HubPool | None = None
     opener: Opener | None = None
@@ -94,6 +98,7 @@ class HubPool(ConnectionPool[psycopg.Connection[Any]]):
                 else:
                     if isinstance(connection, TimedConnection):
                         connection.carrier, connection.held = self.carrier, ()
+                    holders.lent(connection)
                     return connection
         finally:
             pool_waited(time.perf_counter() - begun)
@@ -105,6 +110,7 @@ class HubPool(ConnectionPool[psycopg.Connection[Any]]):
         if isinstance(lender, HubPool) and lender is not self:
             lender.putconn(conn)
             return
+        holders.returned(conn)
         super().putconn(conn)
 
     @contextmanager
@@ -185,8 +191,8 @@ WARM_LOCK_TIMEOUT: LiteralString = "10ms"
 
 WARM_BATCH = 4
 """The tables of the schema `hub` one statement of the warm-up plans (`warm_part`): every statement of the hub stays
-within 100 ms (ADR-1191), also on the first connection after a restart of the machine, which reads the catalog from the
-disk: there parts of 40 tables took up to 210 ms (F-PR3046 of the hub call inventory)."""
+within its maximum (ADR-1191), also on the first connection after a restart of the machine, which reads the catalog from
+the disk: there parts of 40 tables took up to 210 ms (F-PR3046 of the hub call inventory)."""
 
 
 _WARM_TABLES: LiteralString = (
@@ -218,7 +224,7 @@ otherwise built them in its first requests: 6 to 12 ms of statement time per dev
 that each met a fresh backend on one CPU went over 100 ms (V1); the first `POST /v1/tasks` after a restart took 15 to
 20 ms longer on one CPU (V7). `EXPLAIN` without `ANALYZE` reads no row and takes no lock beyond the planner's
 `AccessShareLock`, which ends with each part's block. The parts are statements of
-`WARM_BATCH` tables each, so no statement of the warm-up approaches 100 ms.
+`WARM_BATCH` tables each, so no statement of the warm-up approaches its maximum.
 
 The warm-up never waits for a lock longer than `WARM_LOCK_TIMEOUT` per table (ADR-1191 section 7): it runs in the pool's
 worker threads, which also return every lent connection, so a wait behind an `ACCESS EXCLUSIVE` lock (for example

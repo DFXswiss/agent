@@ -119,7 +119,7 @@ from agent_hub.db.pool import single
 from agent_hub.device.features import PROGRAM_PERSONAL, outdated_devices
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
-from agent_hub.events import ordered
+from agent_hub.events import ordered, views
 from agent_hub.features import (
     MULTI_AGENT,
     ORG_PROGRAM_SUBSCRIPTIONS,
@@ -312,7 +312,7 @@ def _json(body: dict[str, Any]) -> bytes:
 async def _encoded(body: dict[str, Any]) -> Response:
     """`body` (plain JSON values only) as the JSON response FastAPI would write for it, encoded off the event loop: the
     list and the figures of a user with hundreds of subscriptions are answers of hundreds of KB, and their encoding on
-    the loop held every other request of the page (owner rule 2026-12-12: the page loads within 100 ms)."""
+    the loop held every other request of the page (rule E-87: the page loads within its maximum)."""
     return Response(await asyncio.to_thread(_json, body), media_type="application/json")
 
 
@@ -995,18 +995,25 @@ async def get_subscription(context: Context, principal: CurrentPrincipal, id: st
 
 @router.get("/v1/subscriptions/{id}/limits", auth="browser", right="user", read_resource="subscription.limits")
 async def get_subscription_limits(
-    context: Context, principal: CurrentPrincipal, id: str, *, cursor: str | None = None, limit: str | None = None
+    context: Context,
+    principal: CurrentPrincipal,
+    id: str,
+    *,
+    cursor: str | None = None,
+    limit: str | None = None,
+    sort: str | None = None,
 ) -> dict[str, Any]:
     """The history of the limits of an own subscription record, or of one of an organization the caller is an active
     admin of (`refusals.answer`, ADR-1892); another caller's record and an unknown one are `404 not_found`. With `limit`
-    a page of that size and `total`, both from one snapshot."""
+    a page of that size and `total`, both from one snapshot; `sort=oldest` turns the order round."""
     user, record_id, now, enabled = user_id(principal), _path(id), context.clock(), _org_on(context)
-    after, programs = refusals.checked(cursor), _programs_on(context)
+    asked = views.view(sort)
+    after, programs = refusals.checked(cursor, asked), _programs_on(context)
     size = None if limit is None else ordered.size(limit)
 
     def work(connection: Any) -> dict[str, Any]:
         identity = orgowned.manageable(connection, record_id, user, enabled=enabled, programs=programs)
-        return refusals.answer(connection, identity, identity.owner.id, after, now, size=size)
+        return refusals.answer(connection, identity, identity.owner.id, after, now, size=size, asked=asked)
 
     if size is not None:
         return await asyncio.to_thread(snapshot.read, context.pool, work)

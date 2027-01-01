@@ -4,11 +4,14 @@
 - The stored rows are those the items booked one by one, over two prices, two exchange rates and every kind of person.
 - The statements of a push do not grow with its charged items, and these share a part with events.
 - A push holds no row of a person's sum while it waits for the audit lock.
-- A charge the key refuses adds to no sum.
+- Two devices that charge the same persons at once never wait for each other in a circle.
+- Without an exchange rate a charge is stored in dollars alone.
+- A charge the key refuses adds to no sum, also among good ones.
 """
 
 from __future__ import annotations
 
+import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from typing import Any
@@ -35,7 +38,7 @@ STORED = {
     " kind, at, amount_micro_usd, price_version, quantity::text, fx_n, fx_day, chf_per_usd_e8, amount_micro_chf,"
     " triggered_by::text FROM hub.charge ORDER BY origin_seq, part",
     "pending": "SELECT c.origin_seq, p.org_id::text, p.amount_micro_usd FROM hub.charge_pending p"
-    " JOIN hub.charge c ON c.id = p.charge_id ORDER BY 1",
+    " JOIN hub.charge c ON c.id = p.charge_id ORDER BY 1, c.part",
     "daily": "SELECT t::text FROM hub.charge_daily t ORDER BY 1",
     "person": "SELECT t::text FROM hub.charge_person_daily t ORDER BY 1",
     "figures": "SELECT session_id::text, sum(charged_micro_usd) FROM hub.session_figure_delta GROUP BY 1 ORDER BY 1",
@@ -84,11 +87,12 @@ def test_a_push_stores_the_charges_its_items_booked_one_by_one(bill: Bill, monke
         _held(bill, 3, first, triggered_by=stranger),  # wrote no prompt
         _held(bill, 4, second, triggered_by=writer),  # wrote none of this task
         _held(bill, 5, first, timedelta(minutes=5), triggered_by=writer),  # the first price
-        _held(bill, 6, first, timedelta(minutes=2)),  # ends as the second one begins
+        _held(bill, 6, first, timedelta(minutes=2)),  # ends as the second one begins: the first
         _held(bill, 7, second, timedelta(days=1), vm_kind="work", vm_id="wvm-0000c002"),  # the first exchange rate
         _held(bill, 8, second, timedelta(days=3)),  # before the first price: free
         _held(bill, 9, first, triggered_by=writer, runtime_ms=1),
         item(10, "runtime", {**_held(bill, 10, first)["body"], "runtime_ms": 5001}),  # longer than its interval
+        _held(bill, 11, first, timedelta(minutes=2, seconds=-2), triggered_by=writer),  # 2 s at the new price
     ]
     root = bill.hub.config.platform_root_key
     with (
@@ -102,14 +106,18 @@ def test_a_push_stores_the_charges_its_items_booked_one_by_one(bill: Bill, monke
             process.process(connection, UUID(bill.device.id), raw, now=now, root_key=root)
         wanted = _stored(connection)
     answers = outbox.push(*items, pace=False).json()["results"]
-    assert [answer["status"] for answer in answers] == ["ok"] * 9 + ["rejected"]
+    assert [answer["status"] for answer in answers] == ["ok"] * 9 + ["rejected", "ok"]
     with bill.hub.pool.connection() as connection:
         stored = _stored(connection)
     assert stored == wanted
-    assert [row[5] for row in stored["charge"]] == [1, 2, 3, 4, 5, 6, 7, 9]
-    assert {row[5]: row[10] for row in stored["charge"]} == {1: 3, 2: 3, 3: 3, 4: 3, 5: 1, 6: 3, 7: 1, 9: 3}
-    assert [row[5] for row in stored["charge"] if row[16] is not None] == [2, 5, 9]
-    assert len({row[12] for row in stored["charge"]}) == 2  # two exchange rates
+    versions = {(row[5], row[6]): row[10] for row in stored["charge"]}
+    whole = {(1, 0): 3, (2, 0): 3, (3, 0): 3, (4, 0): 3, (5, 0): 1, (6, 0): 1, (7, 0): 1, (9, 0): 3}
+    assert versions == {**whole, (11, 0): 1, (11, 2): 3}
+    parts = [(row[8], json.loads(row[11])["runtime_ms"]) for row in stored["charge"] if row[5] == 11]
+    assert parts == [(change, 3000), (change + timedelta(seconds=2), 2000)]
+    assert [row[5] for row in stored["charge"] if row[16] is not None] == [2, 5, 9, 11, 11]
+    assert len({row[12] for row in stored["charge"]}) == 2  # two exchange rates, and none is missing
+    assert all(row[15] is not None for row in stored["charge"])
 
 
 def test_the_statements_of_a_push_do_not_grow_with_its_charged_items(bill: Bill, sent: Sent) -> None:
@@ -166,20 +174,85 @@ def test_a_push_holds_no_persons_row_while_it_waits_for_the_audit_lock(bill: Bil
     assert rows == [("runtime", sum(held), 5000), ("tokens", 3 * once, 3 * counted)]
 
 
+PERSON_SUMS = "SELECT user_id::text, kind, quantity FROM hub.charge_person_daily ORDER BY 1, 2"
+
+
+def test_two_devices_charge_the_same_persons_in_opposite_order(bill: Bill) -> None:
+    """Both pushes wait for the first person's row: each locks the rows in the order of their key, whatever the order
+    of its items, so none waits for the other in a circle, and no sum loses a share."""
+    outbox, scene = bill.meter.outbox, bill.scene
+    devices = (bill.device, scene.other_device)
+    bill.add_prices()
+    nobody = str(UUID(int=0))  # the row of what no person asked for
+    persons = [nobody, scene.writer.id]
+
+    def items(session: str, order: list[str], first: int) -> list[Json]:
+        named = [None if person == nobody else person for person in order]
+        return [_held(bill, seq, session, triggered_by=one) for seq, one in enumerate(named, first)]
+
+    pushes = []
+    for device, order in zip(devices, (persons, persons[::-1]), strict=True):
+        bill.platform(device)
+        task, session = bill.meter.session("platform", device)
+        scene.append(scene.writer, scene.prompt(scene.writer, task))
+        outbox.ok(*items(session, order, 1), device=device)
+        pushes.append((device, items(session, order, 3)))
+    assert bill.rows(PERSON_SUMS) == [(person, "runtime", 10_000) for person in persons]
+    pool = bill.hub.pool
+    with ThreadPoolExecutor(2) as pushing:
+        with pool.connection() as other, other.transaction():
+            other.execute("SELECT 1 FROM hub.charge_person_daily WHERE user_id = %s FOR UPDATE", (persons[0],))
+            answers = [pushing.submit(outbox.statuses, *found, device=device) for device, found in pushes]
+            until_waiting(pool, 2, what="both pushes (for the first person's row)")
+        assert [status for answer in answers for _seq, status, _error in answer.result(30)] == ["ok"] * 4
+    assert bill.rows(PERSON_SUMS) == [(person, "runtime", 20_000) for person in persons]
+    assert bill.rows("SELECT sum(amount_micro_usd) FROM hub.charge_person_daily") == [(bill.pending(),)]
+
+
+def test_a_push_without_an_exchange_rate_is_charged_in_dollars(bill: Bill) -> None:
+    outbox = bill.meter.outbox
+    bill.platform()
+    bill.add_prices()
+    session = bill.meter.session("platform")[1]
+    outbox.ok(_held(bill, 1, session), _held(bill, 2, session))
+    rows = bill.rows("SELECT amount_micro_usd > 0, fx_n, fx_day, chf_per_usd_e8, amount_micro_chf FROM hub.charge")
+    assert rows == [(True, None, None, None, None)] * 2
+    [(daily,)] = bill.rows("SELECT amount_micro_usd FROM hub.charge_daily")
+    assert daily == bill.pending() == sum(row[1] for row in bill.charges())
+
+
+def test_a_refused_charge_among_good_ones_leaves_their_common_sums_right(bill: Bill) -> None:
+    """The charges before and behind the refused one share its rows of the day and of the person, and so does an item
+    the hub rejects."""
+    outbox = bill.meter.outbox
+    bill.platform()
+    bill.add_prices()
+    session = bill.meter.session("platform")[1]
+    bill.execute(TAKEN, new_id(), bill.device.id, 2, bill.hub.clock(), session)
+    broken = _held(bill, 3, session)
+    broken["body"]["runtime_ms"] = 5001  # longer than its interval
+    answers = outbox.push(_held(bill, 1, session), _held(bill, 2, session), broken, _held(bill, 4, session))
+    assert [answer["status"] for answer in answers.json()["results"]] == ["ok", "ok", "rejected", "ok"]
+    assert bill.rows("SELECT origin_seq FROM hub.charge ORDER BY 1") == [(1,), (2,), (4,)]
+    good = bill.pending()
+    assert bill.rows("SELECT amount_micro_usd, quantity FROM hub.charge_daily") == [(good, 10_000)]
+    assert bill.rows("SELECT amount_micro_usd, quantity FROM hub.charge_person_daily") == [(good, 10_000)]
+
+
+TAKEN = (
+    "INSERT INTO hub.charge (id, org_id, wg_id, task_id, session_id, device_id, origin_seq, kind, at,"
+    " amount_micro_usd, price_version, quantity) SELECT %s, org_id, wg_id, task_id, id, %s, %s, 'runtime', %s, 1, 1,"
+    " '{}' FROM hub.session WHERE id = %s"
+)
+"""A stored charge that holds the key of an item the device sends again."""
+
+
 def test_a_charge_the_key_refuses_adds_to_no_sum(bill: Bill) -> None:
     outbox = bill.meter.outbox
     bill.platform()
     bill.add_prices()
     session = bill.meter.session("platform")[1]
-    bill.execute(
-        "INSERT INTO hub.charge (id, org_id, wg_id, task_id, session_id, device_id, origin_seq, kind, at,"
-        " amount_micro_usd, price_version, quantity) SELECT %s, org_id, wg_id, task_id, id, %s, 1, 'runtime', %s, 1, 1,"
-        " '{}' FROM hub.session WHERE id = %s",
-        new_id(),
-        bill.device.id,
-        bill.hub.clock(),
-        session,
-    )
+    bill.execute(TAKEN, new_id(), bill.device.id, 1, bill.hub.clock(), session)
     outbox.ok(_held(bill, 1, session), _held(bill, 2, session))
     [(amount, held)] = bill.rows("SELECT amount_micro_usd, quantity FROM hub.charge_daily")
     assert (len(bill.charges()), held) == (2, 5000)

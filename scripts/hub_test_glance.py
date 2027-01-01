@@ -36,6 +36,7 @@ import psycopg
 from psycopg_pool import ConnectionPool
 
 from agent_hub.crypto.ids import uuid7
+from agent_hub.mergepolicy import engine
 from agent_hub.sessions import rows
 from agent_hub.stream.publish import Audience, publish
 
@@ -163,6 +164,20 @@ class _Writer:
             self.numbers.append(number)
         return number
 
+    def judged(self, number: int) -> None:
+        """The stored decision that lets the pull request merge, as the job `evaluation.decide` leaves it, and that
+        nothing holds the merge, as the job `evaluation.hold` stores it then: only so is one ready to merge."""
+        self.connection.execute(
+            "UPDATE hub.core_pull SET decision_hold = NULL WHERE repo_id = %s AND number = %s", (self.repo, number)
+        )
+        self.connection.execute(
+            "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict,"
+            " rule_version, assessed_at, facts_built_at, source_changed_at) SELECT p.repo_id, p.number, p.org_id,"
+            " p.head_sha, p.head_sha, 'merge', %s, %s, %s, p.changed_at FROM hub.core_pull p"
+            " WHERE p.repo_id = %s AND p.number = %s",
+            (engine.VERSION, self.now, self.now, self.repo, number),
+        )
+
     def release(self, base: str, head: str, *, merged_minutes_ago: int | None) -> int:
         at = None if merged_minutes_ago is None else self.now - timedelta(minutes=merged_minutes_ago)
         return self.pull(
@@ -221,7 +236,7 @@ def _scenario(w: _Writer, scenario: str, reason: str | None) -> None:
         )
     elif scenario == "several":
         w.pull("Draft change", draft=True, pull_class="draft")
-        w.pull(
+        ready = w.pull(
             "Ready change",
             ci="success",
             mergeable="clean",
@@ -235,6 +250,7 @@ def _scenario(w: _Writer, scenario: str, reason: str | None) -> None:
             merge_ready=True,
             pull_class="merge_ready",
         )
+        w.judged(ready)
         w.pull("Closed change", state="closed", closed_at=w.now - timedelta(minutes=5))
     elif scenario == "many":
         for index in range(1, MANY + 1):

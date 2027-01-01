@@ -21,7 +21,7 @@ from agent_hub.features import MAC_BOOKING, Switches
 from agent_hub.macbooking import device_state, registration, store
 from agent_hub.operations import jobs
 from agent_hub.scheduler import load
-from tests.platform.hub.billing.support import Bill, price_list
+from tests.platform.hub.billing.support import Bill, combined, one_by_one, price_list
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -184,6 +184,61 @@ def test_an_item_across_the_end_of_the_minimum_is_charged_only_after_it(bill: Bi
     bill.hub.clock.advance(24 * 3600 + 1800)
     assert mac_item(bill, session, 3_600_000) == ("ok", None)
     assert [amount for amount, _q in charges(bill)] == [MINIMUM, HOUR // 2]
+
+
+@pytest.mark.parametrize(
+    ("after_minimum", "expected"),
+    [
+        (90, [(0, 60_000, 1), (2, 30_000, 2)]),  # the minimum ended 90 s before the item's end, the price rose at 30 s
+        (10, [(2, 10_000, 2)]),  # it ended after the price rose
+        (-60, []),  # it goes on
+    ],
+)
+def test_a_price_that_begins_within_an_item_of_a_booked_mac(
+    bill: Bill, ops: Ops, after_minimum: int, expected: list[tuple[int, int, int]]
+) -> None:
+    scene(bill)
+    _task, session = bill.meter.session()
+    operation, _answer = ask(ops, session, 1800)
+    ops.finish(operation)
+    bill.hub.clock.advance(24 * 3600 + after_minimum)
+    doubled = {"per_hour": {size: 2 * price for size, price in SIZES["per_hour"].items()}}
+    bill.add_prices(price_list(runtime=doubled), bill.hub.clock() - timedelta(seconds=30), version=2)
+    assert mac_item(bill, session, 120_000) == ("ok", None)
+    found = bill.rows(
+        "SELECT part, (quantity->>'runtime_ms')::int, price_version, amount_micro_usd FROM hub.charge"
+        " WHERE NOT quantity ? 'minimum' ORDER BY part"
+    )
+    assert found == [(part, ms, version, ms * version * HOUR // 3_600_000) for part, ms, version in expected]
+
+
+@pytest.mark.parametrize("price_begins", [None, 20_300], ids=["one-price", "a-later-price"])
+def test_a_combined_item_of_a_booked_mac_costs_what_an_item_per_tick_costs(
+    bill: Bill, ops: Ops, price_begins: int | None
+) -> None:
+    """Two sessions share the Mac, and the minimum period ends after 12 of 24 ticks."""
+    measured = [(5001, 2501)] * 12 + [(5000, 2500)] * 12
+    scene(bill)
+    _task, session = bill.meter.session()
+    bill.hub.clock.advance(600)  # the item lies within one UTC hour
+    operation, _answer = ask(ops, session, 1800)
+    ops.finish(operation)
+    [(minimum_until,)] = bill.rows("SELECT minimum_until FROM hub.mac_booking")
+    bill.meter.until(minimum_until + timedelta(seconds=60))
+    if price_begins is not None:
+        doubled = {"per_hour": {size: 2 * price for size, price in SIZES["per_hour"].items()}}
+        at = minimum_until + timedelta(milliseconds=price_begins)
+        bill.add_prices(price_list(runtime=doubled), at, version=2)
+    item: Json = {"vm_kind": "mac", "size": "mac", "vm_id": "mac-0000abcd"}
+    seq, begin = bill.meter.outbox.position() + 1, minimum_until - timedelta(milliseconds=60_012)
+    found = bill.booked([combined(seq, session, begin, measured, **item)])
+    assert found == bill.booked(one_by_one(seq, session, begin, measured, **item))
+    held = [(version, amount, ms) for _session, version, minimum, amount, ms in found["charges"] if not minimum]
+    if price_begins is None:
+        assert held == [(1, 7200, 30_000)]
+    else:
+        assert [version for version, _amount, _ms in held] == [1, 2]
+        assert sum(ms for _version, _amount, ms in held) == 30_000
 
 
 def test_a_booked_mac_is_never_charged_a_second_minimum_by_the_package_list(bill: Bill, ops: Ops) -> None:

@@ -30,10 +30,11 @@ from uuid import UUID
 import pytest
 
 from agent_hub import features
-from agent_hub.automerge import review_columns
+from agent_hub.automerge import hubfacts, review_columns
 from agent_hub.automerge.rules import checks
 from agent_hub.cistart import store as cistart
 from agent_hub.coordinator import carry, machine, store
+from agent_hub.evaluation import hold
 from agent_hub.ghmirror import compare
 from agent_hub.glance import read as glance_read
 from agent_hub.openpulls import store as openpulls
@@ -59,6 +60,7 @@ from tests.platform.hub.coordinator.test_coordinator import (
     comments_decide,
 )
 from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.pulls.decisions import JUDGE, judge, settle
 from tests.platform.hub.pulls.test_review_carry import CONFLICTS, App, rows_pushed, take_in
 
 __all__ = ["comments_decide"]  # the fixture of the hub whose comments decide
@@ -103,10 +105,13 @@ def test_the_condition_on_the_source_is_written_once() -> None:
     assert review_source.hidden(1) in joined
     assert review_source.hidden(2) in joined
     shown = review_source.SHOWN
-    assert "h.review1_hidden" in shown["merge_ready"]
-    assert "h.review2_hidden" in shown["merge_ready"]
-    assert shown["merge_ready"] in shown["class"]
+    # what holds the merge is stored before the request (KONZEPT E-101): the pages read columns, the job judges
+    stored = {"merge_ready": "p.shown_merge_ready", "merge_hold": "p.merge_hold", "class": "p.shown_class"}
+    assert {name: shown[name] for name in stored} == stored
+    assert review_source.join_once() in hold.READ
     assert review_source.params(True) == {"records": True}
+    # the age of a decision's facts is the one the decision itself judges them by
+    assert review_source.FACTS_MAX_AGE_S == hubfacts.MAX_AGE_S
 
 
 def _head(ops: Ops, *, records: bool) -> tuple[str, str, str]:
@@ -147,8 +152,12 @@ def _shown(pull: dict[str, Any]) -> tuple[bool, bool, bool]:
 
 
 def _reads(ops: Ops, task: str, repo: str, records: bool) -> dict[str, Any]:
-    """What each reader makes of the head while `records_decide` is `records`."""
+    """What each reader makes of the head while `records_decide` is `records`; the hub's stored merge decision lets it
+    merge, so the reviews alone decide what the pages show."""
     now: datetime = _now(ops)
+    ops.desk.execute(JUDGE, *judge(now))
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        settle(connection, now, records=records)
     with ops.hub.pool.connection() as connection:
         found = store.facts(connection, UUID(task), _switches(ops, records), now)
         assert found is not None
@@ -169,7 +178,7 @@ def _reads(ops: Ops, task: str, repo: str, records: bool) -> dict[str, Any]:
         # the web's answers: the pull request's page, the list, its totals and the task's glance show the columns
         page = read.pull(connection, org, VIEWER, REPO, NUMBER, records=records)
         [listed] = read.pulls(connection, org, VIEWER, read.Filter(), records=records)["pulls"]
-        totals = read.summary(connection, org, VIEWER, records=records)["totals"]
+        totals = read.summary(connection, org, VIEWER)["totals"]
         glanced, _total = glance_read.pulls_of(connection, UUID(task), org, records=records)
     return {
         "page": _shown(page),

@@ -12,6 +12,7 @@
 - `src/agent_runner/github/app_form.py` | GA-22
 - `src/agent_runner/github/archives.py` | GA-06
 - `src/agent_runner/github/artefacts.py` | GA-07
+- `src/agent_runner/github/branch_home.py` | GA-29
 - `src/agent_runner/github/branches.py` | GA-08
 - `src/agent_runner/github/bundle.py` | GA-09
 - `src/agent_runner/github/checkout.py` | GA-09, GA-11
@@ -26,8 +27,11 @@
 - `src/agent_runner/github/fork.py` | GA-29
 - `src/agent_runner/github/gitdata.py` | GA-13
 - `src/agent_runner/github/gitfiles.py` | none - reads files and directories by path and names the paths two trees differ in; who asks decides
+- `src/agent_runner/github/gitmirror.py` | none - reads commits from the Git mirror with the hub's ticket and falls back to GitHub; the hub decides whether an operation gets a ticket (ADR-4717)
+- `src/agent_runner/github/gitmirror_facts.py` | none - names the operation's repository to the hub and reads the form of the hub's answer (ADR-4717)
 - `src/agent_runner/github/gitobj.py` | none - hashing and parsing
 - `src/agent_runner/github/gitsend.py` | GA-21
+- `src/agent_runner/github/gitwhole.py` | none - checks that a pack holds everything its commits reach (ADR-4717)
 - `src/agent_runner/github/gitwire.py` | none - wire parsing only
 - `src/agent_runner/github/heavy.py` | none - docstring only, removed
 - `src/agent_runner/github/identity.py` | GA-30, GA-31, GA-32, GA-33, GA-34, GA-35, GA-36
@@ -421,12 +425,18 @@
 - risk: medium
 
 ### GA-29  Writing through the identity's fork, creating it, and opening the pull request from it
-- where: `src/agent_runner/github/fork.py` `route` (230), `pull_route` (253), `find` (171), `ensure` (291), `_ready` (277), `sync` (310), `may_push` (107), `READY_DELAYS` (52)
-- names: `agent_runner.github.fork:route`, `agent_runner.github.fork:pull_route`, `agent_runner.github.fork:find`, `agent_runner.github.fork:ensure`, `agent_runner.github.fork:sync`, `agent_runner.github.fork:may_push`, `agent_runner.github.fork:app_writes_itself`, `agent_runner.github.fork:READY_DELAYS`, `agent_runner.github.fork:KEEP`, `agent_runner.github.fork:REFUSED`
+- where: `src/agent_runner/github/fork.py` `route` (269), `pull_route` (296), `find` (210), `ensure` (332), `_ready` (319), `sync` (359), `may_push` (145), `READY_DELAYS` (57); `src/agent_runner/github/branch_home.py` `writes_here` (92), `changes_here` (124), `_place` (151), `_named` (170)
+- names: `agent_runner.github.branch_home:writes_here`, `agent_runner.github.branch_home:changes_here`, `agent_runner.github.fork:route`, `agent_runner.github.fork:pull_route`, `agent_runner.github.fork:find`, `agent_runner.github.fork:ensure`, `agent_runner.github.fork:sync`, `agent_runner.github.fork:may_push`.
+  Also `agent_runner.github.fork:app_writes_itself`.
+  Constants: `agent_runner.github.fork:READY_DELAYS`, `agent_runner.github.fork:KEEP`, `agent_runner.github.fork:REFUSED`
 - kind: choose, fallback, retry-policy, threshold
-- decides: whether a write goes to the repository or to a fork, which fork (by relation, whatever its name), whether a fork is created, how long its creation is waited for (1+2+4+8 s), that a diverged fork branch is left alone, and that `repo_read_only` is final.
-- inputs: `permissions` of GitHub's repository answer, the token's login, the fork list, `allow_forking`.
-- hub knows today: the outcome (results name `fork`); the conflict watch knows the link.
+- decides: that a write goes through a fork once the hub named no account that writes the repository.
+  `branch_home.writes_here` asks `GET /v1/device/core-writer/{owner}/{name}` and carries the answer out.
+  Without a decision of the hub it refuses the operation; it reads nothing at GitHub.
+  Also which fork (by relation, whatever its name), whether a fork is created, how long its creation is waited for (1+2+4+8 s), that a diverged fork branch is left alone, and that `repo_read_only` is final.
+  A pull request is changed with the account the hub names for it (`branch_home.changes_here`).
+- inputs: `permissions` of GitHub's repository answer, the hub's answer, the token's login, the fork list, `allow_forking`.
+- hub knows today: which account writes the repository and whether a branch stays in a fork (`agent_hub.pulls.device_writer`), the outcome (results name `fork`); the conflict watch knows the link.
 - two devices differ: a version skew changes where a task's branch lives (repository versus fork), which splits a task's commits across two places.
 - verdict: moves
 - why: placement of a write is a platform decision made with the credential; the central executor decides once, and the hub should record the task's write target so every later operation follows it.

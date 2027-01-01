@@ -1,6 +1,6 @@
 """U-HUB-pulls (timing, ADR-1191): every write of a core repository's row that moves its `decision_revision` (trigger
-`core_repo_decision_revision`, migration `20261223230115_core_repo_decision_revision`, #2383) stays within 100 ms on
-each single call, on a real PostgreSQL, at the volume of `tests/platform/hub/evaluation/test_decide_timing.py`.
+`core_repo_decision_revision`, migration `20261223230115_core_repo_decision_revision`, #2383) stays within the maximum
+on each single call, on a real PostgreSQL, at the volume of `tests/platform/hub/evaluation/test_decide_timing.py`.
 
 The writes run in the reader's and the list's own transactions (`agent_hub.pulls.store`, `agent_hub.pulls.sync`), not
 in a request, but each holds the repository's row a request or the decision job may need, so each one is bounded like a
@@ -33,6 +33,7 @@ import pytest
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.evaluation import decide
+from agent_hub.http import maximum
 from agent_hub.mergepolicy import engine
 from agent_hub.pulls import store, sync
 from agent_hub.pulls.core_repos import CoreRepo
@@ -41,7 +42,7 @@ from tests.platform.hub.quiet import quiet
 
 SEEDED = ("hub.core_repo", "hub.core_pull", "hub.core_pull_decision")
 """The tables `_seed` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
-BOUND = 0.100
+BOUND = maximum.DEFAULT_SECONDS
 CALLS = 20
 FEW = 2
 """`CALLS` in the test of every run: each write once from either of the two states it turns between."""
@@ -260,7 +261,7 @@ def _writes(
     stored = owner.execute(REVISION, (repo,)).fetchone()
     assert found is not None
     assert stored is not None
-    assert found[-1] == stored[0]
+    assert found[decide.repo_revision_at(False)] == stored[0]  # where the job itself reads it
     return times
 
 
@@ -287,7 +288,7 @@ def test_each_write_of_the_reader_and_the_list_moves_the_repository_revision_onc
 
 
 @pytest.mark.timing
-def test_every_write_that_moves_the_repository_revision_stays_within_100_ms(
+def test_every_write_that_moves_the_repository_revision_stays_within_the_maximum(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
 ) -> None:
     times = _writes(writer, owner, clock, migrated_db)

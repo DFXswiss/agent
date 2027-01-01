@@ -7,20 +7,70 @@ from __future__ import annotations
 
 import base64
 import hashlib
-from collections.abc import Callable, Mapping
+import time
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any
+
+import psycopg
 
 from agent_hub.dfx_app import results
 from agent_hub.dfx_app.pending import Pending
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.measuring import writer
+from agent_hub.notifications import signals as worker
 from agent_hub.pulls import lists
+from agent_hub.stream.bus import STREAM_CHANNEL, WAKE, decode
+from agent_hub.stream.publish import Published
 
 CORE = "invented-org/core"
 TESTS, TIMES = lists.DEFAULT[lists.TESTS], lists.DEFAULT[lists.TIMES]
 Files = dict[str, str]
+
+
+@contextmanager
+def prompted(context: Any) -> Iterator[None]:
+    """The notification worker with the hub's context, as the running hub binds it; its work is done at the end."""
+    worker.bind(context)
+    try:
+        yield
+    finally:
+        worker.wait()
+        worker.bind(None)
+
+
+class Heard:
+    """What another hub process receives on the live bus: a connection of its own that listens to `hub_stream`."""
+
+    def __init__(self, url: str) -> None:
+        self.connection = psycopg.connect(url, autocommit=True)
+        self._own = self.connection.info.backend_pid
+        self._notices: list[psycopg.Notify] = []
+        self._asked = 0
+        self.connection.add_notify_handler(self._notices.append)
+        self.connection.execute(f"LISTEN {STREAM_CHANNEL}")
+
+    def items(self) -> list[Published]:
+        """Every frame whose transaction is committed by now: PostgreSQL delivers in the order of the commits, so each
+        of them is here before the empty message this connection sends itself."""
+        self._asked += 1
+        self.connection.execute("SELECT pg_notify(%s, %s)", (STREAM_CHANNEL, WAKE))
+        until = time.monotonic() + 10
+        while sum(notice.pid == self._own for notice in self._notices) < self._asked:
+            assert time.monotonic() < until, "the own message did not come back"
+            self.connection.execute("SELECT 1")
+        return [decode(notice.payload).item for notice in self._notices if notice.payload != WAKE]
+
+
+@contextmanager
+def heard(url: str) -> Iterator[Heard]:
+    listener = Heard(url)
+    try:
+        yield listener
+    finally:
+        listener.connection.close()
 
 
 @dataclass(frozen=True)
@@ -156,10 +206,12 @@ class GitHub:
         if rest.startswith("contents/"):
             place = rest.removeprefix("contents/") + "/"
             below: dict[str, dict[str, str]] = {}
-            for name, text in self.commits[params["ref"]].files.items():
+            files = self.commits[params["ref"]].files
+            for name, text in files.items():
                 if name.startswith(place):
                     child, deeper, _ = name.removeprefix(place).partition("/")
-                    sha = _sha("tree", child) if deeper else _blob(text)
+                    held_below = sorted(one for one in files.items() if one[0].startswith(f"{place}{child}/"))
+                    sha = _sha("tree", held_below) if deeper else _blob(text)
                     below[child] = {"path": place + child, "type": "dir" if deeper else "file", "sha": sha}
             file = place.removesuffix("/")
             if file in self.commits[params["ref"]].files:

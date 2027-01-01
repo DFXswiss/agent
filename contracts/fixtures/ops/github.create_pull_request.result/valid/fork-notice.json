@@ -1,0 +1,8 @@
+{
+  "number": 8,
+  "url": "https://github.example/example-org/example-repo/pull/8",
+  "id": 800,
+  "draft": true,
+  "fork": "example-user/example-repo",
+  "fork_notice": "This branch is in the fork example-user/example-repo, not in example-org/example-repo."
+}

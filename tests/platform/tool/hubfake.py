@@ -232,7 +232,8 @@ class HubFake:
         body = {"seq": 0, "prev": "", "type": "root", "by": "platform-root", "ts": now_ms_text(), "v": 1}
         self._platform_append({**body, "pub": self.root_text})
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        # `stop` waits for the end of one poll: the default of 0.5 s was most of a short test's time
+        self.thread = threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True)
 
     # --- lifecycle ---
 
@@ -1350,8 +1351,7 @@ class HubFake:
     def served(self, task: Json, row: Json) -> Json:
         """A stored record as the hub serves it: with what `agent_hub.attention.store.attention_json` derives on every
         read (the hub's own `served`, so the double never drifts from it)."""
-        derived = served(row["category"], row["reason"], owner=task["owner_id"], ref_id=row.get("ref_id"))
-        return {**row, **derived}
+        return {**row, **served(row["category"], row["reason"], owner=task["owner_id"], ref_id=row.get("ref_id"))}
 
     def _attention_rows(self, request: Request, org: str) -> list[tuple[Json, Json]]:
         rows = [(self.tasks[task]["task"], row) for task, row in self.attention.items() if task in self.tasks]
@@ -1367,7 +1367,7 @@ class HubFake:
             found = self._attention_rows(request, org)
             rows = [(t, a) for t, a in found if a["overview"] == overview]
             category = OVERVIEW[overview][0]
-        elif category not in ("needs_decision", "blocked", "working", "done"):
+        elif category not in ("needs_decision", "blocked", "working", "pending", "unknown", "done"):
             return 400, {"error": "invalid"}
         else:
             rows = [(t, a) for t, a in self._attention_rows(request, org) if a["category"] == category]

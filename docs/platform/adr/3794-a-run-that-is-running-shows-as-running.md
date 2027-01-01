@@ -68,7 +68,11 @@ Point 9 is ended by [ADR-4554](4554-no-workflow-runs-a-heavy-suite.md) (2026-12-
 4. **A display is never a verdict.**
    A check run of the App whose name does not begin with `agent/`, and `agent/light-checks`, is a display (`agent_hub.dfx_app.display.shown`).
    The ID or the slug alone names the App, but nothing the check run or its check suite names may contradict it: then the check run counts as a check.
-   Since nothing proves who posted such a check run, the hub lets it neither replace another App's run of its name nor be replaced (#4560).
+   Since nothing proves who posted such a check run, the hub lets it neither replace another App's run of its name nor be replaced (#4560), and the Ready checks of the command line tool do the same (#4628).
+   The same holds for a check run that names no App's ID, unless it names the slug of the hub's App and nothing contradicts it.
+   The proof may change while the run goes on: the hub then moves the run to the row it belongs to, so it counts once (#4628).
+   For that the hub may delete a row of `hub.core_check`, which `hub.row_history` keeps.
+   The other way, a mark that such a row counts no more, would have asked every reader of the table to know it.
    Every reader of the checks of a head leaves it out: the facts and rules of auto-merge, the merge executor, the approval gate, the release gate's inputs, the mirror's rollup, the pull reader, the runner's reads, the coordinator, and the Ready checks and the push step of the command line tool.
    They judge the run itself, by what they read before.
    Two of them ask GitHub only for the ID of the check suite's App and so cannot see what contradicts it: the pull reader (`agent_hub.pulls.graphql`) and the runner's query of a pull request (`agent_runner.github.pullquery`).

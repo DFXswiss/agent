@@ -79,13 +79,20 @@ DFXswiss/agent#3449 was finished on 2026-12-27 and still waited 4 minutes and 4 
    Amended on 2026-12-31: **the step runs in a job of its own**, `coordinator.step` (`coordinator.jobs.step_noted`).
    The build only notes the pull request in memory (`coordinator.noted`) and wakes that job, so no build waits for a step.
    The end of a session's turn notes its task in the same way (the signal `session.rested`).
+   So does the flow with a pull request once it recorded that the start of its light checks is lost (`ci_lost`, #4824), because no build follows that record.
+   So does the end of a merge request, of any origin and also without a link or by a person's cancel (`merging.requests.note_ended`), and a decision that took the outcome of an attempt or stopped a link (`automerge.hubdecide.note_end`).
+   Among those ends are the ones of a person's own release merge (`personacts.settle`) and of the request that gives way to a person's release approval (`release.routes`).
+   Each notes the pull request after its commit, so what now holds the merge becomes a job or a wait without a sweep.
+   A transaction that is rolled back ends no request and notes nothing.
    Each pass decides every noted task once, whatever number of its pull requests changed: the first note waits 0.3 seconds for others of the same event.
    A task the job decided less than 0.6 seconds ago waits for the rest of that time, because a push to the base changes the facts of its pull requests one after another.
-   A task whose row another transaction holds is tried again after 0.2 seconds.
-   Each of these waits together with the first one stays below one second, so no event waits longer for its step because of them.
+   A task whose row another transaction holds is tried again after 0.2 seconds, and not before, whatever else wakes the job.
+   Each of these waits together with the first one stays below one second.
+   That bound holds for these waits alone: a pass decides its tasks one after another, so with many tasks noted at once the later ones wait for the decisions before them too.
    So ten pull requests of a task whose facts change within 0.3 seconds are one decision, ten that change 0.08 seconds after each other are two, and ten that change a second after each other are ten.
    When the job cannot read the tasks, it puts every note back and tries again after 0.2 seconds, then after twice as long each time, at most a minute; a new note does not wait for that.
-   A note lost with a restart costs the time until the next sweep.
+   A pass such a note wakes and that cannot read the tasks either sets no retry of its own while an earlier one is still to come.
+   A note lost with a restart costs the time until the sweep reaches its task: a pass decides at most 500 tasks, the first pass of a new process the first 500, and each further pass goes on after them.
 6. **A dropped Ready names its reason in the log**: `ready not recorded … reason=…` and `automerge.hub_decide ready dropped … reason=…`.
    The log is the place, because the decision is rolled back together with its audit rows.
    A hub process writes `ready not recorded` again for a pull request only when its head or the reason changed.

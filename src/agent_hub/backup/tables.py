@@ -127,7 +127,7 @@ HISTORY_EXPORT: Mapping[str, str] = {
         "CASE WHEN table_name = 'device_vm_queue' AND old_values ? 'entries'"
         f" THEN jsonb_set(old_values, '{{entries}}', {_KEPT_ENTRIES})"
         " WHEN table_name = 'device_presence' THEN old_values - 'inbox_drained' - 'reported_states'"
-        " - 'worked_at'"
+        " - 'worked_at' - 'operations_waiting'"
         " ELSE old_values END"
     ),
 }
@@ -165,6 +165,7 @@ PRESENCE_EXPORT: Mapping[str, str] = {
     "inbox_drained": "NULL::uuid[]",
     "reported_states": "NULL::jsonb",
     "worked_at": "NULL::jsonb",
+    "operations_waiting": "NULL::jsonb",
     "disconnected_at": "COALESCE(disconnected_at, %(now)s)",
 }
 """A device's last contact leaves the hub as ended at the latest at the export: a restored hub counts the device as
@@ -173,7 +174,8 @@ offline until it connects to the restored hub (as without the row). The workgrou
 export of every such org, which the restore compares; the column is read only while the connection lasts
 (`agent_hub.scheduler.load`) and a connect clears it, so the ended restored row needs none. The same holds for the
 session states of its last heartbeat (`reported_states`) and the times its sessions were last named at work
-(`worked_at`): a platform device runs sessions of every org it serves."""
+(`worked_at`): a platform device runs sessions of every org it serves. Its waiting operations (`operations_waiting`) are
+those of every org as well, and the restored hub counts its own."""
 
 
 @dataclass(frozen=True)
@@ -354,6 +356,12 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_repo", ORG_ROWS),
     TableRule("installation_reach", ORG_ROWS),
     TableRule("core_branch", ORG_ROWS),
+    TableRule("core_branch_place", ORG_ROWS),
+    # the heads of a branch, its red phases and then their causes (ADR-4679) and notices (ADR-4979)
+    TableRule("core_branch_head", ORG_ROWS),
+    TableRule("core_branch_red", ORG_ROWS),
+    TableRule("core_branch_red_cause", ORG_ROWS),
+    TableRule("core_branch_notice", ORG_ROWS),
     # its lists of test runs and response times, the file before its rows (ADR-2784)
     TableRule("core_list", ORG_ROWS),
     TableRule("core_list_row", ORG_ROWS),
@@ -528,11 +536,16 @@ RULES: tuple[TableRule, ...] = (
     TableRule("auto_merge_release", "wg_id = ANY(%(wgs)s)"),
     # whether the hub leads the pull requests of a workgroup (ADR-1417, the owner's order of 2026-12-28)
     TableRule("wg_hub_leads", "wg_id = ANY(%(wgs)s)"),
+    # the figures of the pull request process a reader of the workgroup asked for (20261231080000_coordinator_figures)
+    TableRule("coordinator_figures", "wg_id = ANY(%(wgs)s)"),
     # the merge orders of a person a workgroup keeps (ADR-1433)
     TableRule("auto_merge_order", "wg_id = ANY(%(wgs)s)"),
     # merge grants, merge requests and the merge freeze (ADR-1660)
     TableRule("merge_grant", "wg_id = ANY(%(wgs)s)"),
     TableRule("merge_request", "wg_id = ANY(%(wgs)s)"),
+    # the base merges the hub ordered for a finished pull request (ADR-1660 section 4, 20261231040500_base_take), after
+    # their pull request (foreign key)
+    TableRule("base_take", "org_id = %(org)s"),
     # the starts of checks as a platform action (20261223180000_ci_start)
     TableRule("ci_start", "wg_id = ANY(%(wgs)s)"),
     # the starts and re-runs of workflows a user asked the hub for (20261226100904_workflow_run_request)
@@ -545,6 +558,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("moved_target_event", "wg_id = ANY(%(wgs)s)", append_only=True),
     # the cases of the early-stop check, every step append-only (#2194, 20261223084500_early_stop_event)
     TableRule("early_stop_event", "wg_id = ANY(%(wgs)s)", append_only=True),
+    # the hub's continuations after a refusal of the model provider (ADR-4686, 20261231081500_model_wake)
+    TableRule("model_wake", "wg_id = ANY(%(wgs)s)", append_only=True),
     TableRule("merge_freeze", "org_id = %(org)s"),
     # the merge managers of the organization (ADR-1660, owner decision of 2026-12-18)
     TableRule("merge_manager", "org_id = %(org)s"),
@@ -596,11 +611,19 @@ RULES: tuple[TableRule, ...] = (
     TableRule("org_current_name", ORG_ROWS),
     # when the hub merges, per repository and base (ADR-1153, amendment of 2026-12-26)
     TableRule("core_merge_rule", "org_id = %(org)s"),
+    # what the check names of a repository mean (ADR-4679): the org's own rows and those for every org, which the
+    # migration seeds and the exported rows replace
+    TableRule("core_branch_rule", "org_id IS NULL OR org_id = %(org)s", seeded=True),
     # whose finished pull requests the hub merges at once (ADR-695, addendum of 2026-12-28)
     TableRule("org_merge_owner", "org_id = %(org)s"),
+    TableRule("core_pull_merge_release", "org_id = %(org)s"),
+    TableRule("task_merge_release", "org_id = %(org)s"),
     # the heads the platform's writes published, for the merge owner's exemption (ADR-695, addendum of 2026-12-29);
     # append-only: the writer may select and insert, never update or delete, so the rebuild does not lock it
     TableRule("core_head_write", "org_id = %(org)s", append_only=True),
+    # the releases of pull requests that change rules documents (20261231140500_rules_release, ADR-4767), after the
+    # repository (foreign key); append-only by grant
+    TableRule("rules_release", "org_id = %(org)s", append_only=True),
     # the line of each core repository's default branch of before (ADR-695, addendum of 2026-12-29,
     # 20261229160000_core_default_head), after the repository (foreign key); append-only by grant. Since
     # 20261230100000_core_default_ancestry no proof counts against it (GitHub's answers in `hub.core_default_answer`
@@ -637,6 +660,9 @@ RULES: tuple[TableRule, ...] = (
     # never deleted; it holds the hash of a single-use code that expired minutes after the link was made and the
     # guest's public key, no secret
     TableRule("guest_link", DEVICE_ROWS),
+    # the check run creations of a device's CI controller without an answer (ADR-4550, migration
+    # 20261231083000_ci_creation): never deleted; what was authorized once is authorized no second time after a move
+    TableRule("ci_creation", DEVICE_ROWS),
     TableRule("metric_sample", DEVICE_ROWS),
     # the newest sample of each entity (migration 20261219175412_metric_latest), kept like the samples
     TableRule("metric_latest", DEVICE_ROWS),
@@ -924,6 +950,14 @@ EXCLUDED: Mapping[str, str] = {
         "the platform's GitHub webhooks and their secrets, which never leave the hub (ADR-798 A1.2): no org's data; a"
         " restored hub gets new hooks from a platform operator, who enters their secrets at GitHub"
     ),
+    "ops_source": (
+        "the platform's registered operations sources (ADR-4755), no org's data: which environments exist and the"
+        " digests of their report tokens never leave the hub; an operator registers them again at a restored hub"
+    ),
+    "ops_report": (
+        "the newest result of each operations source (ADR-4755), no org's data: the job and the next reports write it"
+        " again"
+    ),
     "github_delivery": (
         "the platform-wide feed of GitHub's deliveries (ADR-798 A1.3), no org's data: devices read it from its current"
         " end, and a missed delivery is covered by the slow fallback poll"
@@ -959,6 +993,16 @@ EXCLUDED: Mapping[str, str] = {
         " 20261229140500_pull_figures), derived: the restored hub's job coordinator.next_steps works it out"
         " again within seconds"
     ),
+    "core_pull_merge_after": (
+        "by which level Review 2 follows the merge of each core pull request as its page shows it (migration"
+        " 20261231233800_merge_after_stored), derived: the restored hub's job coordinator.next_steps works it out again"
+        " within seconds"
+    ),
+    "core_pull_wait": (
+        "what the next step of an open pull request waits for and since when the guard sees it (migration"
+        " 20261231071500_core_pull_order_limit), derived: the first pass of the restored hub's job openpulls.sweep"
+        " dates the present wait again"
+    ),
     "covered_pull_shown": (
         "core_pull_shown for the pull requests of the covered repositories (migration 20261230120622_covered_pulls),"
         " derived: the restored hub's job coordinator.next_steps works it out again within seconds"
@@ -976,6 +1020,27 @@ EXCLUDED: Mapping[str, str] = {
     "core_pull_figure": (
         "the figures of the page Pull Requests (migration 20261229140500_pull_figures), derived: the restored hub's job"
         " coordinator.next_steps counts them again within seconds"
+    ),
+    "core_pull_person_figure": (
+        "those figures per responsible person over the workgroups a member reads (migration"
+        " 20261231092500_pull_person_figures), derived: the restored hub's job coordinator.next_steps counts them"
+        " again within seconds"
+    ),
+    "pull_life": (
+        "when each pull request of the counted repositories was open (migration 20261231104300_pull_course), derived"
+        " from GitHub and the exported pull requests: the restored hub's jobs pulls.lives and pulls.course fill it"
+        " again"
+    ),
+    "pull_life_repo": (
+        "when GitHub was last asked for these times (migration 20261231104300_pull_course): a restored hub asks again"
+    ),
+    "pull_course": (
+        "which repositories the chart of open pull requests counts (migration 20261231104300_pull_course), derived: the"
+        " restored hub's job pulls.course counts it again"
+    ),
+    "pull_course_line": (
+        "the lines of that chart (migration 20261231104300_pull_course), derived: the restored hub's job pulls.course"
+        " counts them again"
     ),
     "core_pull_open_slot": (
         "the slots of the chart of open pull requests (migration 20261229140500_pull_figures), derived: the restored"
@@ -1092,6 +1157,10 @@ EXCLUDED: Mapping[str, str] = {
         "the starts and orderly stops of the hub process (agent_hub.health.restarts), no org's data: a restored hub"
         " starts its own record anew; the hub's backup of its database holds them"
     ),
+    "hub_wait": (
+        "what the hub's own work waited for in the database (agent_hub.db.lockwatch), a ring of 2,000 rows, no org's"
+        " data: a restored hub starts its own ring anew"
+    ),
     # the mirror of ADR-2032 S3a (20261222201947_github_mirror): facts of every hooked owner, each row bound to a
     # GitHub owner, none to an organization (S3b, 20261223224127_github_mirror_owner; O-2 decided yes on
     # 2026-12-23), all of it rebuilt from github_delivery_raw
@@ -1121,6 +1190,10 @@ EXCLUDED: Mapping[str, str] = {
     "gh_total": (
         "the running totals of gh_count, gh_compare and the open reasons (ADR-2032 S3a): no org's data; like the rows"
         " they total no export carries them, so a restored hub starts at none against empty tables"
+    ),
+    "ops_item": (
+        "the items of the operations page (ADR-4753, migration 20261231113500_ops_item): no org's data, derived from"
+        " the devices, the hub's own environment and what other writers report; a restored hub's jobs store them again"
     ),
     "github_budget_word": (
         "the central executors' newest word on the platform's GitHub budgets (ADR-1051): no org's data; a restored hub"
@@ -1193,6 +1266,11 @@ EXCLUDED: Mapping[str, str] = {
         "the place of the round of the job workflows.moves over every topic (migration 20261223205700_topic_move), a"
         " position of the hub's job: no org's data; no row starts the round at the first topic, so a restored hub"
         " goes round every topic again"
+    ),
+    "step_wake_cursor": (
+        "up to which transition the job notifications.wake_steps looked for the ends of subagents nobody told"
+        " (migration 20270101012500_step_wake_ends), a position of the hub's job: no org's data; without a row the job"
+        " looks back an hour, so a restored hub does"
     ),
     "access_pending": (
         "runtime state: the open model access decisions the hub makes right after the answers of the changes that left"
@@ -1310,10 +1388,24 @@ EXCLUDED: Mapping[str, str] = {
         " 20261230190000_subscription_overview), derived from the subscriptions, their readings and their use: a"
         " restored hub holds none and its job subscriptions.overview computes them"
     ),
+    "alert_state": (
+        "the states of the platform's alert rules (ADR-4754), derived from the hub's own figures and the devices'"
+        " samples: a restored hub holds none and its job alerts.evaluate computes them within a minute; the periods in"
+        " which a rule fired are the platform's alone and name its devices, so no organization's export carries them"
+    ),
+    "alert_input": (
+        "the measured values the windows of the alert rules read (ADR-4754): a restored hub measures again, and a rule"
+        " without its past values has no data until then"
+    ),
     "list_total": (
         "the totals of the device lists and of a workgroup's outdated VMs (KONZEPT E-101, migration"
         " 20261229204500_list_totals), derived from the devices, their assignments and VMs: a restored hub holds none"
         " and its job workgroups.list_totals counts them"
+    ),
+    "wg_merge_constraints_state": (
+        "what the kept merge constraints of a workgroup are worth now (KONZEPT E-101, migration"
+        " 20261231214800_merge_constraints_state), derived from event and wg_merge_constraints: a restore's triggers"
+        " fill it, and the admins of a workgroup that is not current are told once more"
     ),
     "list_total_due": (
         "the scopes whose totals wait for that job (same migration): a restore's triggers mark every restored scope"

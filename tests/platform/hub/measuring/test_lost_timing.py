@@ -3,12 +3,14 @@ runner sends with a new claim, and the report of a loss. Both write the loss (`s
 whose index `measuring_job_lost` takes the row then. `TRIES` requests run one after the other, beside the runs of
 `NIGHTS` nights of the same organization with `JOBS` VMs and `ROWS` rows each, as many as the five repositories have in
 one night. The device that reports the loss has finished all but one of the most rows a VM may have, each with the
-longest line. The tests judge no time: marked `timing`, they run only in a measuring run (CONTRIBUTING, "Tests marked
+longest line. The job that looks for a run that stands still runs beside the same volume. The tests judge no time:
+marked `timing`, they run only in a measuring run (CONTRIBUTING, "Tests marked
 `timing`"), whose script enters what the hub recorded and fails for a statement over the bound."""
 
 from __future__ import annotations
 
 import time
+from datetime import timedelta
 from functools import partial
 from typing import Any
 from uuid import UUID
@@ -16,11 +18,11 @@ from uuid import UUID
 import pytest
 
 from agent_hub.crypto.ids import uuid7
-from agent_hub.measuring import rules, store
+from agent_hub.measuring import rules, standstill, store
 from tests.platform.hub import statement_budget
 from tests.platform.hub.capacity.test_moves import Moves
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.measuring.test_place import line, run_of, scene, written
+from tests.platform.hub.measuring.test_place import later, line, run_of, scene, written
 from tests.platform.hub.quiet import quiet
 
 __all__ = ["scene"]
@@ -38,6 +40,10 @@ _JOBS = (
     " SELECT gen_random_uuid(), r.org_id, r.id, 'test', 'done', 1, 2, n, %(device)s, %(repo)s, r.created_at,"
     " gen_random_uuid(), r.created_at, CASE WHEN n %% 10 = 0 THEN r.created_at END, (n %% 10 = 0)::integer,"
     " r.created_at, r.ended_at FROM hub.measuring_run r, generate_series(1, %(jobs)s) AS n WHERE r.repo_id = %(repo)s"
+)
+_SOURCES = (
+    "INSERT INTO hub.measuring_source (org_id, job_id, placement, wanted, asked_at)"
+    " SELECT org_id, id, 1, false, started_at FROM hub.measuring_job WHERE session_id = %(repo)s"
 )
 _ROWS = (
     "INSERT INTO hub.measuring_row (org_id, run_id, list, entry, job_id, report, verdict, at)"
@@ -57,7 +63,7 @@ def lost(scene: Moves, migrated_db: HubDatabase) -> list[store.Placement]:
     counts = {"nights": NIGHTS, "jobs": JOBS, "rows": ROWS}
     with statement_budget.fixture_setup("lost"), migrated_db.admin(autocommit=False) as admin, admin.transaction():
         admin.execute("SET LOCAL session_replication_role = replica")
-        for statement in (_RUNS, _JOBS, _ROWS):
+        for statement in (_RUNS, _JOBS, _SOURCES, _ROWS):
             admin.execute(statement, {**values, **counts})
 
     def begin(connection: store.Connection) -> list[store.Placement]:
@@ -71,7 +77,7 @@ def lost(scene: Moves, migrated_db: HubDatabase) -> list[store.Placement]:
 
     placements = written(scene, begin)
     assert len(placements) == TRIES
-    quiet(migrated_db, "hub.measuring_run", "hub.measuring_job", "hub.measuring_row")
+    quiet(migrated_db, "hub.measuring_run", "hub.measuring_job", "hub.measuring_source", "hub.measuring_row")
     return placements
 
 
@@ -106,3 +112,18 @@ def test_the_report_of_a_lost_vm_at_volume(scene: Moves, lost: list[store.Placem
         bodies.append({"outcome": "lost", "reason": "vm_lost", "rows": lines})
     answers = answered(scene, "/v1/device/measuring-jobs/{}/end", lost, bodies)
     assert answers == [{"taken": True}] * TRIES
+
+
+@pytest.mark.timing
+def test_the_pass_that_looks_for_a_standstill_at_volume(scene: Moves, lost: list[store.Placement]) -> None:
+    """The look of the job `measuring.night` beside the same volume: a pass that finds nothing, one that finds a run."""
+    durations = []
+    for noticed, wait in ((0, timedelta()), (1, rules.STANDS), (0, timedelta())):
+        later(scene, wait)
+        started = time.perf_counter()
+        assert standstill.watch(scene.context) == noticed
+        durations.append(time.perf_counter() - started)
+    print("ADR-1191 standstill.watch ms:", [round(seconds * 1000, 1) for seconds in durations])
+    started = time.perf_counter()
+    standstill.moved(scene.context, job=lost[0].job_id)  # the look after an event, while the run stands still
+    print("ADR-1191 standstill.moved ms:", round((time.perf_counter() - started) * 1000, 1))

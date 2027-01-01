@@ -123,7 +123,7 @@ def test_an_invalid_variable_or_a_union_over_the_limits_fails_closed(variable: s
 
 def test_the_derivation_is_pure() -> None:
     """No request, no database and no clock: the module imports only the vendor list and the standard library, and
-    the guard's validator lazily (100 ms rule, ADR-1191: nothing in a request path)."""
+    the guard's validator lazily (rule of the maximum response times, ADR-1191: nothing in a request path)."""
     tree = ast.parse(inspect.getsource(attribution))
     imported = {
         node.module if isinstance(node, ast.ImportFrom) else alias.name

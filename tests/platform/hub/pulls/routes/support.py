@@ -7,6 +7,8 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from agent_hub.crypto.ids import uuid7
+from agent_hub.evaluation.hold import Hub
+from tests.platform.hub.pulls.decisions import JUDGE, judge, settle
 from tests.platform.hub.seeding import storing
 
 SHA_A, SHA_B, SHA_C = "a" * 40, "b" * 40, "c" * 64
@@ -82,6 +84,19 @@ class Seed:
         columns = ", ".join(row)
         values = ", ".join(f"%({name})s" for name in row)
         self.run(f"INSERT INTO hub.{table} ({columns}) VALUES ({values})", row)
+
+    def judge(self, repo: str | None = None, number: int | None = None, **values: Any) -> None:
+        """The stored merge decision of the pull requests (`tests.platform.hub.pulls.decisions`), or of those of
+        `repo` and `number`, and what then holds each (`settle`)."""
+        with storing(self.pool) as connection:
+            connection.execute(JUDGE, judge(self.now, repo=repo, number=number, **values))
+        self.settle()
+
+    def settle(self, now: datetime | None = None, **hub: Any) -> int:
+        """What the job `evaluation.hold` stores at `now` on a hub of the fields `hub` (`agent_hub.evaluation.hold.Hub`,
+        by default one whose gates are open and whose executor merges); how many rows it changed."""
+        with storing(self.pool) as connection:
+            return settle(connection, now or self.now, Hub(**{"records": False, **hub}))
 
     def child(self, task: str, wg: str, owner: str, state: str) -> None:
         """A subagent session of `task` below its main session, newer than it."""

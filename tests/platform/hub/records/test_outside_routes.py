@@ -28,6 +28,7 @@ from tests.platform.feature_switches import without
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.conftest import desk, fresh_state, published
 from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.orders import both_orders
 from tests.platform.hub.pulls.routes.support import SHA_A, SHA_B, Seed
 from tests.platform.hub.records.test_store import Explaining
 
@@ -206,30 +207,36 @@ def test_the_records_the_findings_and_the_todos_of_a_pull_request_outside(
 
 HOLD_SHOWN = (
     "UPDATE hub.pull_record_pull SET merge_head = %s, merge_base = 'develop', merge_facts = '{}', merge_failure = %s,"
-    " merge_built_at = %s, facts = %s, state = %s"
+    " merge_built_at = %s, facts = %s, state = %s, merge_by = %s"
 )
-"""A build of the hub on the row with its outcome, the hub's read and the state."""
+"""A build of the hub on the row with its outcome, the hub's read, the state and who can merge."""
+
+
+def seen(base: str = "develop") -> Jsonb:
+    """The hub's read of the row's head into `base`."""
+    return Jsonb({"head_sha": SHA_A, "base_ref": base})
 
 
 @pytest.mark.parametrize(
-    ("failure", "hold"),
+    ("build", "hold"),
     [
-        ("held:not_admin", ("not_admin", "person")),
-        ("held:asked", ("asked", "person")),
-        ("held:release_base", ("release_base", "person")),
-        # no task of an admin created it, so a person merges it in the end, whatever is open first
-        ("held:pr_text", ("pr_text", "person")),
-        ("held:no_checks", ("no_checks", "person")),
-        ("moved", None),  # a build that failed is no hold
-        (None, None),
+        (("held:not_admin", "person"), ("not_admin", "person")),
+        (("held:review2", "hub"), ("review2", "hub")),
+        (("held:release_base", None), ("release_base", "person")),  # held by the hub code before the column
+        (("moved", "person"), None),  # a build that failed is no hold
+        ((None, None), None),
     ],
 )
 def test_the_first_page_names_why_the_hub_does_not_merge_and_who_can(
-    desk: Desk, seed: Seed, owner: psycopg.Connection[Any], failure: str | None, hold: tuple[str, str] | None
+    desk: Desk,
+    seed: Seed,
+    owner: psycopg.Connection[Any],
+    build: tuple[str | None, str | None],
+    hold: tuple[str, str] | None,
 ) -> None:
+    failure, by = build
     Outside(desk, seed)
-    read = Jsonb({"base_ref": "develop"})
-    owner.execute(HOLD_SHOWN, (SHA_A, failure, seed.now, read, "open"))
+    owner.execute(HOLD_SHOWN, (SHA_A, failure, seed.now, seen(), "open", by))
     named = None
     if hold is not None:
         named = {"reason": hold[0], "merged_by": hold[1], "at": format_time(seed.now)}
@@ -242,19 +249,19 @@ def test_the_hold_of_another_head_another_base_or_a_closed_pull_request_is_not_s
 ) -> None:
     head, base, state = kept
     Outside(desk, seed)
-    owner.execute(HOLD_SHOWN, (head, "held:not_admin", seed.now, Jsonb({"base_ref": base}), state))
+    owner.execute(HOLD_SHOWN, (head, "held:not_admin", seed.now, seen(base), state, "person"))
     assert get(desk, path(desk) + "/records")["pull"]["hold"] is None
 
 
 def test_the_hold_is_shown_only_while_the_hub_merges_outside_the_core_repositories(desk: Desk, seed: Seed) -> None:
     Outside(desk, seed)
     with desk.hub.pool.connection() as connection:
-        connection.execute(HOLD_SHOWN, (SHA_A, "held:not_admin", seed.now, Jsonb({"base_ref": "develop"}), "open"))
+        connection.execute(HOLD_SHOWN, (SHA_A, "held:not_admin", seed.now, seen(), "open", "person"))
         row = store.outside_of(connection, UUID(str(desk.scene.org)), REPO.lower(), 3)
         connection.rollback()
     assert row is not None
-    assert row.api(None)["hold"] is None
-    assert row.api("person")["hold"]["reason"] == "not_admin"
+    assert row.api(holds=False)["hold"] is None
+    assert row.api(holds=True)["hold"]["reason"] == "not_admin"
 
 
 def test_the_head_records_come_from_the_head_beyond_the_first_page(
@@ -290,6 +297,11 @@ def test_the_records_outside_take_a_limit_the_earlier_heads_and_name_their_total
     assert first["head_records"] == [current.api()]
     later = get(desk, path(desk) + "/records", limit="1", heads="earlier", before=first["next"])
     assert later == {"records": [old[0].api()], "next": None, "total": 2}
+    # LISTS-VIEWS-TIMES: both orders, as for a core pull request
+    target, earlier = path(desk) + "/records", {"heads": "earlier"}
+    listed = both_orders(desk.scene.reader.browser, target, "records", following="next", beside=earlier)
+    assert [item["id"] for item in listed] == [str(item.id) for item in (current, *old[::-1])]
+    both_orders(desk.scene.reader.browser, target, "records", following="next", heads="earlier")
 
 
 def test_a_repository_listed_only_for_the_overview_keeps_no_row(

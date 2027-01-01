@@ -1,7 +1,7 @@
 """U-HUB-models (timing, rule E-87, ADR-1191 sections 2 and 6): a placement whose first order waits on an access that
 refuses the session's model writes the task's event `model_unavailable` (`access._first_wait`: the read
 `NEWEST_SWITCH`, the audit row `session.model_switched` and the notification of the task's owner) inside two requests,
-and each of them answers within 100 ms, every statement as well (`tests/platform/hub/statement_budget.py`):
+and each of them answers within the maximum, every statement as well (`tests/platform/hub/statement_budget.py`):
 
 - `POST /v1/device/outbox` with a device's refusal of a main session for lack of capacity: the hub places the next
   attempt in the same transaction (`agent_hub.sessions.transitions` -> `agent_hub.sessions.retry.start`), on the volume
@@ -31,7 +31,7 @@ import pytest
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.device.features import AGENT_CODEX, CAPACITY_MOVE, MODEL_ACCESS_ORDER, PROGRAM_RECORDS, TASK_MODEL
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.models import limits, moves
 from agent_hub.notifications import signals as notifications
 from agent_hub.scheduler import settings
@@ -52,8 +52,8 @@ __all__ = ["estate"]
 
 pytestmark = pytest.mark.timing
 
-BOUND_MS = 100.0
-"""ADR-1191 section 1: every call within 100 ms, each single one."""
+BOUND_MS = maximum.DEFAULT_MS
+"""ADR-1191 section 1: every call within the maximum, each single one."""
 TRIES = 10
 """Measured requests of each route."""
 HISTORY = 20_000
@@ -199,7 +199,7 @@ def _heartbeats(keys: Keys) -> None:
 
 
 @pytest.mark.usefixtures("estate")
-def test_the_refusal_whose_attempt_waits_on_a_refused_model_answers_within_100_ms(
+def test_the_refusal_whose_attempt_waits_on_a_refused_model_answers_within_the_maximum(
     keys: Keys,
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,
@@ -269,7 +269,7 @@ def test_the_refusal_whose_attempt_waits_on_a_refused_model_answers_within_100_m
     _measured(caplog, "POST /v1/device/outbox", cold, statements)
 
 
-def test_the_test_message_whose_orchestrator_waits_on_a_refused_model_answers_within_100_ms(
+def test_the_test_message_whose_orchestrator_waits_on_a_refused_model_answers_within_the_maximum(
     keys: Keys,
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,

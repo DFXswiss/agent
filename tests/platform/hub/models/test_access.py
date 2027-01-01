@@ -1,8 +1,7 @@
 """U-HUB-models (KONZEPT E-73, ADR-818 sections 1 to 4 and 8): the hub decides the model access of a session - the
-kind by the order and the crossing rules that moved from the runner, and among the subscriptions the one with the
-highest product of its 5-hour and week share (ADR-818 amendment 2026-12-16; the sessions placed on it since its
-reading, on any device, only break a tie) - keeps the order per session and logs every decision with all candidates.
-Nothing is deleted."""
+kind by the order and the crossing rules that moved from the runner, and among the subscriptions by
+[KONZEPT E-73](docs/platform/KONZEPT.md#e-73) - keeps the order per session and logs every decision with all
+candidates. Nothing is deleted. Which sessions count is tested in `test_access_placed.py`."""
 
 from __future__ import annotations
 
@@ -26,6 +25,7 @@ from agent_hub.device.features import AGENT_CODEX, MODEL_ACCESS_ORDER, PROGRAM_P
 from agent_hub.log.entries import entry_hash
 from agent_hub.models import access, choice, limits, quotas
 from agent_hub.models.access import FILE, FREE, MISSING, OPERATOR, SHARED, UNUSABLE, USED_UP, Order, Settings, Step
+from agent_hub.notifications.rules import TASK_ATTENTION, Notification
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import settings
 from agent_hub.subscription_kinds import BY_KIND, SUBSCRIPTIONS
@@ -303,17 +303,18 @@ def test_the_choice_among_candidates() -> None:
 
     assert access.choose([]) is None
     assert access.choose([candidate("a", 99.0, reason=USED_UP)]) is None
-    # the highest selection figure wins; no placement since the reading outweighs a higher figure (2026-12-16)
+    # by KONZEPT E-73
     assert access.choose([candidate("a", 60.0), candidate("b", 70.0)]) == candidate("b", 70.0)
-    assert access.choose([candidate("a", 60.0), candidate("b", 70.0, 2)]) == candidate("b", 70.0, 2)
-    assert access.choose([candidate("a", 69.99, 0), candidate("b", 70.0, 40)]) == candidate("b", 70.0, 40)
-    assert candidate("b", 70.0, 2).rank == 70.0
+    assert access.choose([candidate("a", 60.0), candidate("b", 70.0, 1)]) == candidate("a", 60.0)
+    assert access.choose([candidate("a", 20.0), candidate("b", 70.0, 2)]) == candidate("b", 70.0, 2)
+    assert access.choose([candidate("a", 1.0), candidate("b", 70.0, 99)]) == candidate("a", 1.0)
+    assert (candidate("b", 70.0, 1).rank, candidate("b", 70.0, 1).free) == (35.0, 70.0)  # the true quota stays
+    assert candidate("b", 70.0, 1).as_json()["free"] == 70.0
     assert candidate("b", None, 2).rank is None
-    # only at an equal figure: the fewest placements, then the key
-    assert access.choose([candidate("a", 60.0, 1), candidate("b", 60.0)]) == candidate("b", 60.0)
+    # at an equal rank the fewest placements, then the key (ADR-818 section 4)
+    assert access.choose([candidate("a", 80.0, 1), candidate("b", 40.0)]) == candidate("b", 40.0)
     assert access.choose([candidate("b", 60.0, 1), candidate("a", 60.0, 1)]) == candidate("a", 60.0, 1)
-    # one without a figure after every one with a figure, however little that one has; among them the fewest live
-    # placements first, then the key
+    # one without a figure after every one with a figure; among them the fewest placements first, then the key
     assert access.choose([candidate("u", None), candidate("a", 5.0, 3)]) == candidate("a", 5.0, 3)
     assert access.choose([candidate("u", None), candidate("a", 0.0001, 3)]) == candidate("a", 0.0001, 3)
     assert access.choose([candidate("u", None, 2), candidate("v", None, 1)]) == candidate("v", None, 1)
@@ -350,8 +351,8 @@ def test_the_own_subscription_competes_with_the_pool_only_where_the_pool_may_ser
 
 
 def test_the_selection_figure_is_the_product_of_the_5_hour_and_the_week_share() -> None:
-    """The owner's rule of 2026-12-16: the share left of the 5-hour window times the share left of the week, exact
-    and unrounded - 80 % x 40 % = 32 % loses to 60 % x 60 % = 36 %."""
+    """The free quota of KONZEPT E-73 (`access.product`), exact and unrounded, and what it makes of a reading without a
+    window."""
     later = format_time(LATER)
 
     def figure(*used: tuple[str, float], fable: bool = False, resets: str = later) -> float | None:
@@ -789,9 +790,8 @@ def test_the_subscription_with_the_most_free_quota_wins(keys: Keys, caplog: pyte
     )
 
 
-def test_placements_since_the_reading_never_outweigh_a_higher_figure(keys: Keys) -> None:
-    """The owner's rule of 2026-12-16: every start in flight takes the subscription with the highest figure; the
-    sessions placed on it since its reading are counted and logged, and decide only between equal figures."""
+def test_the_starts_spread_by_the_quota_left_for_one_more_session(keys: Keys) -> None:
+    """KONZEPT E-73 over a sequence of starts on two devices."""
     writer = keys.bill.scene.writer.id
     first, second = _further(keys, writer, 20), _further(keys, writer, 25)  # 80 and 75 free
 
@@ -804,18 +804,21 @@ def test_placements_since_the_reading_never_outweigh_a_higher_figure(keys: Keys)
     one, key = start(1)
     assert key == first
     assert _current(keys, one)[6] is True
-    # starts in flight on any device: the higher figure wins every time, the placements only grow
-    for n, device in ((2, keys.issuer), (3, None), (4, keys.issuer)):
-        assert start(n, device)[1] == first
+    # the starts before count, on any device
+    assert [start(n, device)[1] for n, device in ((2, keys.issuer), (3, None), (4, keys.issuer))] == [
+        second,
+        first,
+        second,
+    ]
     last, key = start(5, keys.issuer)
     assert key == first
     found = _candidates(keys, last)
-    assert (found[first]["placements"], found[first]["free"], found[first]["rank"]) == (4, 80.0, 80.0)
-    assert (found[second]["placements"], found[second]["rank"]) == (0, 75.0)
+    assert (found[first]["placements"], found[first]["free"]) == (2, 80.0)
+    assert (found[first]["rank"], found[second]["rank"]) == (pytest.approx(80 / 3), 25.0)
     # a session does not count itself when the hub decides for it again
     assert _decide(keys, one, T0 + timedelta(seconds=7), applied=True) == Order("subscription", SHARED, first)
-    assert _candidates(keys, one)[first]["placements"] == 4
-    # a new reading changes the figure: the other subscription is higher now and takes the next start
+    assert _candidates(keys, one)[first]["placements"] == 2
+    # a new reading changes the figure and not the count: it is newer than the sessions there, and they go on
     _read(
         keys,
         first,
@@ -825,8 +828,8 @@ def test_placements_since_the_reading_never_outweigh_a_higher_figure(keys: Keys)
     )
     session, key = start(660)
     assert key == second
-    assert (_candidates(keys, session)[first]["placements"], _candidates(keys, session)[first]["rank"]) == (0, 70.0)
-    # at an equal figure the fewer placements decide, then the key
+    assert (_candidates(keys, session)[first]["placements"], _candidates(keys, session)[first]["rank"]) == (3, 17.5)
+    # at an equal rank and as many sessions the key decides, and the next start takes the other one
     _read(
         keys,
         second,
@@ -834,8 +837,7 @@ def test_placements_since_the_reading_never_outweigh_a_higher_figure(keys: Keys)
         [window("five_hour", 30, format_time(LATER)), window("seven_day", 0, format_time(LATER))],
         T0 + timedelta(seconds=630),
     )
-    assert start(661)[1] == first  # 70 each: the first has no placement since its reading, the second one
-    assert start(662)[1] == min(first, second)  # one each: by key
+    assert [start(661)[1], start(662)[1]] == sorted([first, second])  # 70 with three sessions each
 
 
 def test_a_burst_onto_subscriptions_without_a_reading_spreads(keys: Keys) -> None:
@@ -850,8 +852,8 @@ def test_a_burst_onto_subscriptions_without_a_reading_spreads(keys: Keys) -> Non
         return order.key
 
     assert [start(1), start(2), start(3), start(4)] == [first, second, first, second]
-    assert start(5) == first  # two live sessions each: by key
-    # only live sessions count for a subscription without a reading
+    assert start(5) == first  # two sessions each: by key
+    # an ended session counts no more
     keys.execute("UPDATE hub.session SET state = 'failed' WHERE id = ANY(%s::uuid[])", [sessions[1], sessions[3]])
     assert start(6) == second
     assert _candidates(keys, sessions[-1])[first]["placements"] == 3
@@ -939,8 +941,8 @@ def test_two_simultaneous_starts_on_different_devices_see_each_other(keys: Keys)
     go.set()
     for thread in threads:
         thread.join(30)
-    # ... and then counts it - which decides nothing against a higher figure: 80 against 75 (2026-12-16)
-    assert orders == {0: Order("subscription", SHARED, first), 1: Order("subscription", SHARED, first)}
+    # ... and then counts it
+    assert orders == {0: Order("subscription", SHARED, first), 1: Order("subscription", SHARED, second)}
     assert _candidates(keys, sessions[1])[first]["placements"] == 1
     assert _candidates(keys, sessions[1])[second]["rank"] == 75.0
 
@@ -1083,6 +1085,137 @@ def test_a_session_whose_only_access_is_held_for_an_unknown_time_waits(keys: Key
     # none is released any more: nothing serves the session
     keys.execute("DELETE FROM hub.subscription_use")
     assert _decide(keys, child, T0, trigger=access.CHILD) == Order(reason=access.UNAVAILABLE)
+
+
+def test_a_running_child_waits_for_the_login_of_its_only_subscription(keys: Keys) -> None:
+    """ADR-4686: the device reported the login of the shared subscription refused, and nothing else serves. Without an
+    access the runner would end the running child with its queued instructions, so it waits for the login."""
+    writer = keys.bill.scene.writer.id
+    _settings(keys, "subscription")
+    only = _further(keys, writer, 5)
+    session = _session(keys)
+    child = _child(keys, session, model_access="subscription")
+    new = _child(keys, session, model_access=None)
+    keys.execute(
+        "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id)"
+        " VALUES (%s, %s, 'token_expired', NULL, %s, %s, %s)",
+        only,
+        writer,
+        T0,
+        T0,
+        keys.device.id,
+    )
+    waits = Order(wait_until=T0 + limits.PROBE, reason=access.UNAVAILABLE)  # no quota is used up
+    assert _decide(keys, child, T0, trigger=access.CHILD) == waits
+    assert _candidates(keys, child)[only]["reason"] == "token"
+    # decided again before that time, also by a restarted hub: the same time stands
+    assert _decide(keys, child, T0 + timedelta(minutes=5)) == waits
+    # a main session and a child that has not started get no access, as before
+    assert _decide(keys, session, T0) == Order(reason=access.UNAVAILABLE)
+    assert _decide(keys, new, T0, trigger=access.CHILD) == Order(reason=access.UNAVAILABLE)
+    # the login works again: the child goes on where it ran
+    keys.execute("DELETE FROM hub.subscription_need")
+    assert _decide(keys, child, T0 + timedelta(minutes=6)) == Order("subscription", SHARED, only)
+
+
+def test_a_running_child_waits_for_its_refused_own_login(keys: Keys) -> None:
+    """ADR-4686: the shared subscription the child ran on is gone, and the owner's own login, the only other access,
+    was refused. The order waits with the true reason instead of naming nothing."""
+    writer = keys.bill.scene.writer.id
+    _settings(keys, "subscription")
+    _record(keys, writer, "claude_subscription")
+    session = _session(keys)
+    child = _child(keys, session, model_access="subscription")
+    new = _child(keys, session, model_access=None)
+    _limit(keys, limits.own_key(writer), "blocked", session)
+    waits = Order(wait_until=T0 + limits.PROBE, reason=access.UNAVAILABLE)
+    assert _decide(keys, child, T0) == waits
+    assert _candidates(keys, child)["own"]["reason"] == "blocked"
+    assert _decide(keys, child, T0 + timedelta(minutes=5)) == waits
+    assert _decide(keys, session, T0) == Order(reason=access.UNAVAILABLE)
+    assert _decide(keys, new, T0, trigger=access.CHILD) == Order(reason=access.UNAVAILABLE)
+    # the login was renewed: the child goes on
+    keys.execute("UPDATE hub.access_limit SET ended_at = %s", T0)
+    assert _decide(keys, child, T0 + timedelta(minutes=6)) == Order("subscription", "own")
+
+
+@pytest.mark.parametrize("held", ["subscription", "api_key", "shared"])
+def test_a_running_child_waits_for_its_deleted_credential(keys: Keys, held: str) -> None:
+    """ADR-4686: the credential the child ran on is deleted and nothing else serves. The order waits, so the runner
+    keeps the child with its queued instructions, and names an access again once a credential is stored."""
+    writer = keys.bill.scene.writer.id
+    kind = "api_key" if held == "api_key" else "subscription"
+    _settings(keys, kind)
+    session = _session(keys)
+    child = _child(keys, session, model_access=kind)
+
+    def store() -> Order:
+        if held == "shared":
+            return Order(kind, SHARED, _further(keys, writer, 5))
+        _record(keys, writer, "anthropic_api_key" if held == "api_key" else "claude_subscription")
+        return Order(kind, "own")
+
+    # nothing to wait for before the child ever had an access
+    assert _decide(keys, child, T0) == Order(reason=access.UNAVAILABLE)
+    given = store()
+    assert _decide(keys, child, T0) == given
+    keys.execute("DELETE FROM hub.subscription_use")
+    keys.execute("DELETE FROM hub.credential WHERE owner_id = %s", writer)
+    waits = Order(wait_until=T0 + limits.PROBE, reason=access.UNAVAILABLE)
+    assert _decide(keys, child, T0) == waits
+    assert _decide(keys, child, T0 + timedelta(minutes=5)) == waits
+    # a main session gets no access, as before
+    assert _decide(keys, session, T0) == Order(reason=access.UNAVAILABLE)
+    given = store()
+    assert _decide(keys, child, T0 + timedelta(minutes=6)) == given
+
+
+def test_a_wait_without_an_access_keeps_its_beginning_and_is_told_once(keys: Keys) -> None:
+    """ADR-4686, KONZEPT E-106: the provider refused the child's turn for a time, then its credential was deleted. The
+    order is renewed every `limits.PROBE`: its end moves, the beginning of the wait does not, and the owner of the task
+    is told once. An access that serves ends the wait; the next one has its own beginning and its own notice."""
+    writer = keys.bill.scene.writer.id
+    _settings(keys, "api_key")
+    child = _child(keys, _session(keys), model_access="api_key")
+    _record(keys, writer, "anthropic_api_key")
+    assert _decide(keys, child, T0, applied=True) == Order("api_key", "own")
+    for state, reason in (("working", None), ("idle", "model_rate_limit")):
+        keys.bill.meter.desk.transition(child, state, reason)
+    told: list[Notification] = []
+
+    def renewed(at: datetime) -> tuple[Order | None, Json]:
+        order = _decide(keys, child, at, trigger=access.TIMER, again=True, notices=told)
+        return order, _current(keys, child)[5]
+
+    def notices() -> list[tuple[str, datetime]]:
+        return [(str(row.recipient_id), row.created_at) for row in told if row.kind == TASK_ATTENTION]
+
+    keys.execute("DELETE FROM hub.credential WHERE owner_id = %s", writer)
+    for turn in range(4):
+        at = T0 + turn * limits.PROBE
+        order, cause = renewed(at)
+        assert order == Order(wait_until=at + limits.PROBE, reason=access.UNAVAILABLE)
+        assert cause["since"] == format_time(T0)
+    assert notices() == [(writer, T0)]
+    # a credential is stored: the child is served, and no order of it names a beginning
+    _record(keys, writer, "anthropic_api_key")
+    order, cause = renewed(T0 + 4 * limits.PROBE)
+    assert (order, "since" in cause) == (Order("api_key", "own"), False)
+    keys.execute("DELETE FROM hub.credential WHERE owner_id = %s", writer)
+    again = T0 + 5 * limits.PROBE
+    assert renewed(again)[1]["since"] == format_time(again)
+    assert notices() == [(writer, T0), (writer, again)]
+
+
+def test_a_running_child_does_not_wait_for_a_release_a_person_ended(keys: Keys) -> None:
+    """The shared record is still stored, but no longer released: a decision of its owner, not a lost credential."""
+    writer = keys.bill.scene.writer.id
+    _settings(keys, "subscription")
+    only = _further(keys, writer, 5)
+    child = _child(keys, _session(keys), model_access="subscription")
+    assert _decide(keys, child, T0) == Order("subscription", SHARED, only)
+    keys.execute("DELETE FROM hub.subscription_use")
+    assert _decide(keys, child, T0) == Order(reason=access.UNAVAILABLE)
 
 
 def test_an_own_subscription_used_up_for_an_unknown_time_is_a_wait(keys: Keys) -> None:

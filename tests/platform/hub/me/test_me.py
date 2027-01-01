@@ -35,6 +35,7 @@ DEFAULT_THEME = {"theme": "system"}
 WORK = {
     "work_notifications": {
         "assigned": True,
+        "branches": True,
         "changed": True,
         "conflict_fixes": True,
         "due": True,
@@ -98,7 +99,12 @@ def test_me_of_a_new_user(browser: FakeBrowser, account: Account, client: Signed
         ],
         "cred_holders": {"epoch": 1, "devices": []},
         # no decision of the user's own changes is open (`agent_hub.models.pending`)
-        "access_decisions": {"pending": 0, "oldest_requested_at": None, "failed": 0},
+        "access_decisions": {
+            "pending": 0,
+            "oldest_requested_at": None,
+            "failed": 0,
+            "children": {"pending": 0, "oldest_requested_at": None},
+        },
     }
 
 

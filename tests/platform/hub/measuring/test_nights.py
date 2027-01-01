@@ -18,7 +18,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.measuring import night, nights, observed, plan, repositories
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.measuring.test_night import NIGHT, begun
-from tests.platform.hub.measuring.test_routes import CORE, listed, seed, start, stop
+from tests.platform.hub.measuring.test_routes import CORE, REFUSED, listed, seed, start, stop
 from tests.platform.hub.pulls.routes.support import Seed
 
 __all__ = ["seed"]
@@ -75,6 +75,7 @@ def test_a_night_is_over_at_five(moment: str, expected: date) -> None:
         ("UPDATE hub.core_list SET blob_sha = NULL, written_at = NULL", plan.LISTS_NOT_READ),
         ("UPDATE hub.core_list SET failed_at = seen_at", plan.LISTS_NOT_READ),
         ("UPDATE hub.core_list SET failed_at = seen_at WHERE list = 'response-times'", plan.LISTS_NOT_READ),
+        (REFUSED, plan.LISTS_NOT_READ),  # the table of the nights takes no reason of its own for it
     ],
 )
 def test_a_night_without_a_run_names_what_the_last_pass_found(desk: Desk, seed: Seed, gap: str, reason: str) -> None:
@@ -400,9 +401,9 @@ def test_a_repeated_record_of_a_repository_that_left_changes_nothing(desk: Desk,
 def test_the_runs_start_before_what_is_kept_is_written(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch) -> None:
     whole, calls = night._start, list[str]()
 
-    def started(*said: Any) -> tuple[bool, str | None]:
+    def started(*said: Any, **named: Any) -> tuple[bool, str | None]:
         calls.append("start")
-        return whole(*said)
+        return whole(*said, **named)
 
     monkeypatch.setattr(night, "_start", started)
     with unrecorded(monkeypatch, calls):

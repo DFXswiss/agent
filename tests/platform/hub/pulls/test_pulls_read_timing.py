@@ -1,7 +1,7 @@
 """U-HUB-pulls-read (timing, ADR-1137 section 7, ADR-1191 section 2): 50 core repositories with 1,000 open pull requests
 each, their task links (`timing_links`) and 500,000 changes, a reader who ignores 500 of them; each of 200 calls of
 each read of the routes (`agent_hub.pulls.read`, the one statement each route runs), `task=none` included, stays below
-100 ms in the hub's process, on a real PostgreSQL.
+the maximum in the hub's process, on a real PostgreSQL.
 
 Every pull request holds a defect-free Review 1 and Review 2 of its head in its review columns, and the rows of
 `hub.core_review` that hold them are only of the source the switch `records_decide` does not count
@@ -10,14 +10,15 @@ no review of a page's row counts (`review_source.join_once` finds only rows of t
 is also measured with the switch in its other state, where every review counts. Beside them the statements of the hub's
 sweeps that #2437 changed
 (`SWEEPS`: the coordinator, the guard of the open pull requests, the supervision, the reader's reconciliation and the
-mirror's comparison), each with `records_decide` on, below 100 ms in each of 200 calls. Each test measures one half of
-the reads after its own seed."""
+mirror's comparison), each with `records_decide` on, below the maximum in each of 200 calls. Each test measures one half
+of the reads after its own seed."""
 
 from __future__ import annotations
 
 import statistics
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -28,11 +29,13 @@ import pytest
 from agent_hub.coordinator import carry
 from agent_hub.coordinator import store as coordinator_store
 from agent_hub.ghmirror import compare
+from agent_hub.http import maximum
 from agent_hub.openpulls import store as openpulls_store
 from agent_hub.pulls import read, tasks
 from agent_hub.pulls import store as pulls_store
 from agent_hub.supervision import facts
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
+from tests.platform.hub.pulls.decisions import JUDGE, judge, settle
 from tests.platform.hub.pulls.timing_links import LINKS, NO_TASK_EVERY, job_summary
 from tests.platform.hub.quiet import quiet
 
@@ -43,7 +46,11 @@ CHANGES, IGNORED = 10, 10
 LATE_MS = 100_000_000
 """The changes of the ignored pull requests come after every other one: the feed of only them (`ignored=1`) that
 walked the organization's changes in time order read all 495,000 others first."""
-BOUND_SECONDS = 0.100
+BOUND_SECONDS = maximum.DEFAULT_SECONDS
+LEFT = "dfxswiss/repo-26"
+"""The repository on whose heads an earlier CI controller left the red status of a heavy check (ADR-4552): the
+reconciliation judges every check of its red pull requests (`agent_hub.pulls.derive.superseding`), here a failed
+run and the newer one 21 that supersedes it."""
 ORG = UUID("01a2742e-0000-7000-8000-0000000000aa")
 USER = UUID("01a2742e-0000-7000-8000-0000000000bb")
 TASK = UUID("01a2742f-0002-7000-8000-000000000002")
@@ -73,11 +80,21 @@ CROSS JOIN LATERAL (SELECT ({CLASSES})[1 + n %% 7] AS class) c WHERE r.org_id = 
 INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,
   source_read_at)
 SELECT p.repo_id, p.number, p.org_id, p.head_sha, 'develop',
-  jsonb_build_object('migrations', 'success', 'migration_files', true), true, %(now)s, %(now)s
-FROM hub.core_pull p WHERE p.org_id = %(org)s;
+  jsonb_build_object('migrations', 'success', 'migration_files', true, 'migrations_shown', 'passed')
+    || CASE WHEN r.full_name = '{LEFT}' THEN '{{"heavy_checks": ["agent/coverage"]}}'::jsonb ELSE '{{}}'::jsonb END,
+  true, %(now)s, %(now)s
+FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id WHERE p.org_id = %(org)s;
+INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id, read_at)
+SELECT {V7}, %(org)s, r.id, repeat('b', 40), 'status', 'agent/coverage', 'completed', 'error', 900, %(now)s
+FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.full_name = '{LEFT}';
 INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion, github_id, read_at)
 SELECT {V7}, %(org)s, r.id, repeat('b', 40), 'check_run', 'ci', 'check-' || k, 'completed', 'success', k, %(now)s
 FROM hub.core_repo r CROSS JOIN generate_series(1, 20) k WHERE r.org_id = %(org)s;
+UPDATE hub.core_check c SET conclusion = 'failure' FROM hub.core_repo r
+WHERE r.id = c.repo_id AND r.org_id = %(org)s AND r.full_name = '{LEFT}' AND c.name = 'check-1';
+INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id, read_at)
+SELECT {V7}, %(org)s, r.id, repeat('b', 40), 'check_run', 'check-1', 'completed', 'success', 21, %(now)s
+FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.full_name = '{LEFT}';
 INSERT INTO hub.core_run_check (repo_id, run_id, org_id, head_sha, attempt, name, check_run_id, state, conclusion,
   posted_at)
 SELECT r.id, k, %(org)s, repeat('b', 40), 1, 'run-' || k %% 5, k, 'completed', 'success', %(now)s
@@ -122,7 +139,8 @@ SOURCES = {True: COMMENTS, False: RECORDS}
 """The review rows of the source `records_decide` does not count, by the switch's state."""
 ANALYZE = """
 ANALYZE hub.core_repo, hub.core_branch, hub.core_pull, hub.core_check, hub.core_pull_change, hub.core_pull_task,
-  hub.core_pull_ignore, hub.core_review, hub.pull_record, hub.core_run_check, hub.core_head_light, hub.core_pull_facts;
+  hub.core_pull_ignore, hub.core_review, hub.pull_record, hub.core_run_check, hub.core_head_light, hub.core_pull_facts,
+  hub.core_pull_decision;
 """
 SEEDED = (
     "hub.core_repo",
@@ -137,9 +155,10 @@ SEEDED = (
     "hub.core_run_check",
     "hub.core_head_light",
     "hub.core_pull_facts",
+    "hub.core_pull_decision",
     "hub.task",
 )
-"""The tables `SEED` and `SOURCES` fill (with the tasks of `LINKS`), quieted before the first timed read
+"""The tables `SEED`, `SOURCES` and `JUDGE` fill (with the tasks of `LINKS`), quieted before the first timed read
 (`tests/platform/hub/quiet.py`, CONTRIBUTING)."""
 Read = Callable[[psycopg.Connection[Any]], object]
 
@@ -155,23 +174,26 @@ def durations(connection: psycopg.Connection[Any], read_once: Read) -> list[floa
     return found
 
 
-def seed(owner: psycopg.Connection[Any], migrated_db: HubDatabase, records: bool) -> None:
+def seed(owner: psycopg.Connection[Any], migrated_db: HubDatabase, records: bool, state: bool) -> None:
     """The volume of the module docstring with the review rows of the source `records_decide` does not count while it
-    is `records` (`SOURCES`)."""
-    for statement in (SEED + SOURCES[records] + ANALYZE).split(";"):
+    is `records` (`SOURCES`), then the hub's decision of each pull request (a review moves the row it was made on, so
+    the decisions come last) and what holds each on a hub whose switch is `state`, which a page's word follows."""
+    for statement in (SEED + SOURCES[records]).split(";"):
         if statement.strip():
             owner.execute(statement, {"org": ORG, "user": USER, "now": FIXED_NOW} if "%(" in statement else None)
+    owner.execute(JUDGE, judge(FIXED_NOW))
+    settle(owner, FIXED_NOW, records=state)
+    owner.execute(ANALYZE)
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     owner.execute("SET search_path = pg_catalog, hub, pg_temp")
 
 
-def check_volume(owner: psycopg.Connection[Any], records: bool) -> None:
+def check_volume(owner: psycopg.Connection[Any], hidden: bool) -> None:
     """The seed is there before the measurement, and the reads answer what they answer at this volume."""
-    summary = read.summary(owner, ORG, USER, records=records)
+    summary = read.summary(owner, ORG, USER)
     assert len(summary["repos"]) == REPOS
     # the rows of the source that does not count authorize nothing; in the other state they do
-    assert summary["totals"]["merge_ready"] == 0
-    assert read.summary(owner, ORG, USER, records=not records)["totals"]["merge_ready"] > 0
+    assert (summary["totals"]["merge_ready"] == 0) == hidden
     counted = sum(1 for n in range(1, PULLS + 1) if n % 7 != 6) - sum(1 for n in range(1, IGNORED + 1) if n % 7 != 6)
     assert summary["totals"]["open"] == REPOS * counted
     assert summary["ignored"] == REPOS * IGNORED
@@ -202,10 +224,13 @@ def page_reads(records: bool) -> dict[str, Read]:
     late = FIXED_NOW + timedelta(milliseconds=LATE_MS)
     state = "on" if records else "off"
     reads: dict[str, Read] = {
-        "summary": lambda c: read.summary(c, ORG, USER, records=records),
+        "summary": lambda c: read.summary(c, ORG, USER),
         "pulls": lambda c: read.pulls(c, ORG, USER, read.Filter(), records=records),
         "pulls of one repository and class": lambda c: read.pulls(
             c, ORG, USER, read.Filter(repo="dfxswiss/repo-25", pull_class="conflict"), records=records
+        ),
+        "pulls ready to merge": lambda c: read.pulls(
+            c, ORG, USER, read.Filter(pull_class="merge_ready"), records=records
         ),
         "ignored pulls": lambda c: read.pulls(c, ORG, USER, read.Filter(ignored=True), records=records),
         "pull": lambda c: read.pull(c, ORG, USER, "dfxswiss/repo-25", 500, records=records),
@@ -227,8 +252,8 @@ def sweeps(owner: psycopg.Connection[Any], comments: bool) -> dict[str, Read]:
     seed, the task `TASK` and the repository of that pull request (module docstring); `comments` is whether the review
     rows of the seed are comments (`SOURCES`). `cistart.store.PULL` is measured by its route
     (`tests/platform/hub/cistart/test_routes_timing.py`)."""
-    found = owner.execute("SELECT id FROM hub.core_repo WHERE org_id = %s AND full_name = 'dfxswiss/repo-25'", (ORG,))
-    row = found.fetchone()
+    of_name = "SELECT id FROM hub.core_repo WHERE org_id = %s AND full_name = %s"
+    row = owner.execute(of_name, (ORG, "dfxswiss/repo-25")).fetchone()
     assert row is not None
     repo_id = UUID(str(row[0]))
     pull = (repo_id, 500, "b" * 40)
@@ -242,6 +267,12 @@ def sweeps(owner: psycopg.Connection[Any], comments: bool) -> dict[str, Read]:
     # reads each again (`review_source.stale`); with the records none
     stale = {stored.stale_source for stored in pulls_store.stored_pulls(owner, repo, records=True).values()}
     assert stale == {comments}
+    row = owner.execute(of_name, (ORG, LEFT)).fetchone()
+    assert row is not None
+    left = replace(repo, id=UUID(str(row[0])), full_name=LEFT)
+    judged = pulls_store.stored_pulls(owner, left, records=True).values()
+    red = {(stored.miscounted, stored.superseded_by) for stored in judged if stored.ci == "failure"}
+    assert red == {(False, frozenset({21}))}
     return {
         "coordinator.store._REVIEWS": lambda c: c.execute(coordinator_store._REVIEWS[True], pull).fetchall(),
         "coordinator.carry.OWN": lambda c: c.execute(carry.OWN[True], pull).fetchall(),
@@ -250,6 +281,9 @@ def sweeps(owner: psycopg.Connection[Any], comments: bool) -> dict[str, Read]:
         "supervision.facts._PULLS": lambda c: facts.pulls_of(c, TASK, moved_since, guard=True, records=True),
         "pulls.store.stored_pulls (the reader's reconciliation)": lambda c: pulls_store.stored_pulls(
             c, repo, records=True
+        ),
+        "pulls.store.stored_pulls (heads with the status of a heavy check)": lambda c: pulls_store.stored_pulls(
+            c, left, records=True
         ),
         "ghmirror.compare.REVIEWS": lambda c: c.execute(
             compare.REVIEWS, (True, compare.FIRST, compare.PAGE)
@@ -260,7 +294,7 @@ def sweeps(owner: psycopg.Connection[Any], comments: bool) -> dict[str, Read]:
 @pytest.mark.timing
 @pytest.mark.parametrize("hidden", [True, False], ids=["reviews_of_the_other_source", "reviews_counted"])
 @pytest.mark.parametrize("records", [True, False], ids=["records_decide_on", "records_decide_off"])
-def test_every_read_and_sweep_statement_stays_below_100_ms_in_each_call(
+def test_every_read_and_sweep_statement_stays_below_the_maximum_in_each_call(
     owner: psycopg.Connection[Any], migrated_db: HubDatabase, records: bool, hidden: bool
 ) -> None:
     """The seed for the switch `records`, then half of the reads: the pages with the switch in that state (`hidden`: no
@@ -268,10 +302,10 @@ def test_every_read_and_sweep_statement_stays_below_100_ms_in_each_call(
     4,600 reads after one seed, which a runner 3.5 times slower than a test VM did not end within the 180 s of a test
     (run 52098656169: stopped in the middle of the reads, no statement waited)."""
     started = time.perf_counter()
-    seed(owner, migrated_db, records)
+    seed(owner, migrated_db, records, records if hidden else not records)
     seeded = time.perf_counter()
     with owner.transaction():  # as the routes run them: `read.NO_JIT` holds in a transaction alone
-        check_volume(owner, records)
+        check_volume(owner, hidden)
     checked = time.perf_counter()
     # the reader ignores ten pull requests of every repository (ADR-1035 amendment 1): each read filters by them; the
     # feed without them read from where only their changes follow walks those 5,000 and finds none

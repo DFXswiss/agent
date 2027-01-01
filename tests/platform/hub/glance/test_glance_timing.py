@@ -1,7 +1,7 @@
 """U-HUB-glance-timing (TASK-GLANCE): with 50 core repositories of 1,000 pull requests each, 150 of them the task's (by
 operation and by title, merged ones with their stages, release pull requests and reverts), each of 200 reads of a
-task's glance (`agent_hub.glance.read.glance`, everything `GET /v1/tasks/{task}/glance` reads) stays below 100 ms in
-the hub's process, on a real PostgreSQL, with the switch `records_decide` on and off. Every pull request holds a
+task's glance (`agent_hub.glance.read.glance`, everything `GET /v1/tasks/{task}/glance` reads) stays below the maximum
+in the hub's process, on a real PostgreSQL, with the switch `records_decide` on and off. Every pull request holds a
 defect-free Review 1 and Review 2 of its head, by review rows only of the source the switch does not count in the
 seeded state (`SOURCES`), so each read takes both lookups of `agent_hub.pulls.review_source.hidden` per run."""
 
@@ -15,15 +15,17 @@ from uuid import UUID
 import pytest
 
 from agent_hub.glance import read
+from agent_hub.http import maximum
 from tests.platform.hub import statement_budget
 from tests.platform.hub.budget_classes import Seen, check, classify
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.pulls.decisions import JUDGE, judge, settle
 from tests.platform.hub.pulls.timing_links import job_summary
 from tests.platform.hub.quiet import quiet
 
 REPOS, PULLS, CALLS = 50, 1000, 200
-BOUND_SECONDS = 0.100
+BOUND_SECONDS = maximum.of_seconds("GET /v1/tasks/{task}/glance")
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 SEED = f"""
 INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, read_at, reader, reconcile_seconds)
@@ -86,11 +88,12 @@ columns is held by them only, so each pull request of the glance takes both look
 `agent_hub.pulls.review_source.hidden` per run, the most the glance reads for its reviews."""
 ANALYZE = (
     "ANALYZE hub.core_repo, hub.core_pull, hub.core_pull_task, hub.core_pull_stage, hub.core_pull_revert,"
-    " hub.core_review, hub.pull_record"
+    " hub.core_review, hub.pull_record, hub.core_pull_decision"
 )
 SEEDED = (
     "hub.core_repo",
     "hub.core_pull",
+    "hub.core_pull_decision",
     "hub.core_pull_task",
     "hub.core_pull_stage",
     "hub.core_pull_revert",
@@ -138,9 +141,12 @@ def seeded(ops: Ops, migrated_db: HubDatabase, repos: int, pulls: int, records: 
             "pulls": pulls,
         }
         with ops.hub.pool.connection() as connection, connection.transaction():
-            for statement in (SEED + SOURCES[records] + ANALYZE).split(";"):
+            for statement in (SEED + SOURCES[records]).split(";"):
                 if statement.strip():
                     connection.execute(statement, params if "%(" in statement else None)
+            connection.execute(JUDGE, judge(FIXED_NOW))  # the hub's merge decision of every pull request
+            settle(connection, FIXED_NOW, records=records)  # and what then holds each
+            connection.execute(ANALYZE)
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     return task
 
@@ -182,7 +188,7 @@ def test_the_seed_is_fixture_setup_and_the_hub_stays_counted(
 
 @pytest.mark.timing
 @pytest.mark.parametrize("records", [True, False], ids=["records_decide_on", "records_decide_off"])
-def test_a_glance_stays_below_100_ms_in_each_read(ops: Ops, glance_volume: UUID, records: bool) -> None:
+def test_a_glance_stays_below_the_maximum_in_each_read(ops: Ops, glance_volume: UUID, records: bool) -> None:
     task = glance_volume
     with ops.hub.pool.connection() as connection:
         found = read.glance(connection, task, records=records)
@@ -192,7 +198,9 @@ def test_a_glance_stays_below_100_ms_in_each_read(ops: Ops, glance_volume: UUID,
         assert any(pull["stages"] for pull in found["pulls"])
         # the rows of the source that does not count authorize nothing; in the other state they do
         assert not any(pull["merge_ready"] for pull in found["pulls"])
-        assert any(pull["merge_ready"] for pull in read.glance(connection, task, records=not records)["pulls"])
+        counted = read.glance(connection, task, records=not records)
+        assert any(pull["review1"]["done"] for pull in counted["pulls"])
+        assert not any(pull["review1"]["done"] for pull in found["pulls"])
         durations: dict[bool, list[float]] = {records: [], not records: []}
         for state, kept in durations.items():
             for _ in range(CALLS):

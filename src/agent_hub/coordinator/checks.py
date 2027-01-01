@@ -1,6 +1,8 @@
-"""The triage of the red checks of a coordinated head (ADR-1467): what the hub's build of auto-merge's facts adds for
-the pull request of a task in the working mode `coordinator` (`hubfacts.build` with `triage`), so the coordinator
-neither wakes the model for a failure that is no failure of the head nor before a red run was re-run once.
+"""The triage of the red checks of a head (ADR-1467): what the hub's build of auto-merge's facts adds for the pull
+request of a task in the working mode `coordinator` (`hubfacts.build` with `triage`), so the coordinator neither wakes
+the model for a failure that is no failure of the head nor before a red run was re-run once; and, while the switch
+`hub_pr_orchestration` is on, for every other pull request too, whose red runs the hub's planner re-runs only on it
+(`prflow.facts`).
 
 - **Kind of a failed run** (`kind_of`): the hub reads the annotations of every failed check run of the head, at most
   `READS` of them per build (`GET /repos/{repo}/check-runs/{id}/annotations`, a conditional read of the reader's App;
@@ -12,7 +14,9 @@ neither wakes the model for a failure that is no failure of the head nor before 
   "The branch moved after the gate's check (dispatched for <old>, the branch is at <head>)" without a title
   (DFXswiss/app: `.github/workflows/pr.yml`). Another failure of the gate's first step or of the hold of ADR-692 - the
   titles `ci after review 1` and `review 1`, or a text of `GATE_TEXT` under any title - is `gate`: it is never re-run.
-  Every other failed run is `plain`; a run whose annotations do not read, or one beyond `READS`, is `unread`.
+  A run whose annotations do not read, one beyond `READS`, and one that somebody or a newer run cancelled
+  (`BY_SOMEBODY`) is `unread`, and so is one that would be `plain` while its annotations fill the one page the hub reads
+  (`full`): what it does not see may say that the run is never to be re-run. Every other failed run is `plain`.
 - **Red** (`red`): auto-merge's `red_checks` over the check runs and statuses of the head and of GitHub's merge commit,
   with the `stale` runs of the head left out.
 - **Checks** (`checks`): auto-merge's `checks` fact over the same lists without the `stale` runs; `build` sets it to
@@ -21,7 +25,9 @@ neither wakes the model for a failure that is no failure of the head nor before 
   `[[run id, attempt], ...]`, only when every red check left is a `plain` check run of the head whose workflow run of
   the head (`GET /repos/{repo}/actions/runs?head_sha=`, by its check suite) has finished below its third attempt (the
   bound of ADR-692: a run at its third attempt is left failed); a red status, a red run of the merge commit, a `gate`
-  or `unread` run, or a run without its workflow run leaves it empty - the model has to look at it anyway.
+  or `unread` run, or a run without its workflow run leaves it empty - the model has to look at it anyway. So does a
+  value out of form (`checks.github_id`): the ID or the check suite of a red check run, the ID or the attempt of its
+  workflow run, or the check suite of any workflow run of the head, which may be a second run of any suite.
 - **Going** (`going`): true when the red runs would be re-run but a workflow run of them is still going - a job failed
   early while other jobs of its workflow run (DFXswiss/app's light workflow has several), or the build came between the
   end of the check run and the end of its workflow run. ADR-692 never re-runs a run still going, so `rerun` stays empty
@@ -45,6 +51,8 @@ from agent_hub.pulls.github_app import GitHubAppError
 
 READS = 10
 """The annotation reads of one build at most: more failed runs of one head are `unread`."""
+ANNOTATIONS = 50
+"""The annotations of one check run the hub reads: one page (`annotations_of`, `full`)."""
 MAX_ATTEMPT = 3
 """ADR-692: a run at its third attempt is left failed, so a check that keeps failing cannot loop."""
 WORKFLOW_PAGES = 10
@@ -73,10 +81,11 @@ def failed(run: Mapping[str, Any]) -> bool:
 
 
 def kind_of(annotations: object, head: str) -> str:
-    """The kind of a failed run of `head` by its annotations (module docstring); `unread` for a list out of form."""
+    """The kind of a failed run of `head` by its annotations (module docstring); `unread` for a list out of form, and in
+    place of `plain` for a run somebody or a newer run cancelled (`BY_SOMEBODY`): no re-run undoes that."""
     if not isinstance(annotations, list):
         return UNREAD
-    kind = PLAIN
+    kind, otherwise = PLAIN, PLAIN
     for item in annotations:
         if not isinstance(item, dict):
             continue
@@ -87,17 +96,32 @@ def kind_of(annotations: object, head: str) -> str:
             return STALE
         if title in (GATE_TITLE, HOLD_TITLE) or GATE_TEXT.search(text) is not None:
             kind = GATE
-    return kind
+        if BY_SOMEBODY.search(text) is not None:
+            otherwise = UNREAD
+    return otherwise if kind == PLAIN else kind
 
 
 async def annotations_of(read: Any, repo: str, ident: int) -> object:
-    """The annotations of a check run that ended, None when they do not read; `automerge.heavyrows` asks the same."""
+    """The first `ANNOTATIONS` annotations of a check run that ended, None when they do not read;
+    `automerge.heavyrows` asks the same."""
     try:
-        return await read.get(f"/repos/{repo}/check-runs/{ident}/annotations", {"per_page": 50})
+        return await read.get(f"/repos/{repo}/check-runs/{ident}/annotations", {"per_page": ANNOTATIONS})
     except GitHubAppError as error:
         if is_holding(error):
             raise
         return None
+
+
+def full(annotations: object) -> bool:
+    """The annotations fill the page the hub reads, so there may be more: they prove what they say, never that nothing
+    else was said, and no retry starts by itself on them."""
+    return isinstance(annotations, list) and len(annotations) >= ANNOTATIONS
+
+
+def _retry_kind(annotations: object, head: str) -> str:
+    """`kind_of`, but `unread` in place of `plain` for a full page (`full`): only a `plain` run is re-run."""
+    kind = kind_of(annotations, head)
+    return UNREAD if kind == PLAIN and full(annotations) else kind
 
 
 async def kinds(
@@ -107,10 +131,10 @@ async def kinds(
     run without an ID is not listed (it stays red and is never re-run)."""
     found: dict[int, str] = {}
     for run in runs:
-        ident = run.get("id")
-        if not failed(run) or run.get("name") in verdicts or not isinstance(ident, int):
+        ident = checks.github_id(run.get("id"))
+        if not failed(run) or run.get("name") in verdicts or ident is None:
             continue
-        found[ident] = UNREAD if len(found) >= READS else kind_of(await annotations_of(read, repo, ident), head)
+        found[ident] = UNREAD if len(found) >= READS else _retry_kind(await annotations_of(read, repo, ident), head)
     return found
 
 
@@ -151,19 +175,21 @@ async def ended_outside(
 ) -> dict[str, list[int]]:  # fmt: skip
     """GitHub's IDs of the check runs no check of the change ended, by the annotations of at most `READS` cancelled or
     failed ones: `time_limit`, those the time limit of their job stopped, and `runner`, only when there is one, those a
-    proven failure of their runner or of GitHub ended (`outside`). One whose annotations do not read is not named."""
+    proven failure of their runner or of GitHub ended (`outside`). One whose annotations do not read is not named, nor
+    is one whose annotations fill the page (`full`): a later one may say that a person cancelled it or that a step
+    failed, and a named run is started again by itself (`prflow.facts.time_limited`)."""
     ended = [
         run
         for run in runs
         if run.get("conclusion") in ("cancelled", "failure", "startup_failure")
         and run.get("name") not in verdicts
-        and isinstance(run.get("id"), int)
+        and checks.github_id(run.get("id")) is not None
     ]
     limited: list[int] = []
     lost: list[int] = []
     for run in ended[:READS]:
         notes = await annotations_of(read, repo, run["id"])
-        if not isinstance(notes, list):
+        if not isinstance(notes, list) or full(notes):
             continue
         said = [item.get("message") for item in notes if isinstance(item, dict)]
         messages = [message for message in said if isinstance(message, str)]
@@ -186,8 +212,10 @@ async def _workflow_runs(read: Any, repo: str, head: str) -> list[dict[str, Any]
     return [item for item in found if isinstance(item, dict)]
 
 
-def _attempt(value: object) -> int | None:
-    return value if type(value) is int and value > 0 else None
+def _number(value: object) -> int | None:
+    """An ID or the number of an attempt as GitHub names it (`checks.github_id`); None for any other value, also for the
+    suite of a check run that names one out of form (`hubfacts.ODD_SUITE`), which belongs to no workflow run."""
+    return checks.github_id(value)
 
 
 async def rerun(
@@ -197,20 +225,23 @@ async def rerun(
     "Going"); `red_runs` the red check runs of the head left after the `stale` ones, when nothing else is red."""
     suites: set[int] = set()
     for run in red_runs:
-        ident, suite = run.get("id"), run.get("suite")
-        if not isinstance(ident, int) or kinds_found.get(ident) != PLAIN or not isinstance(suite, int):
+        ident, suite = _number(run.get("id")), _number(run.get("suite"))
+        if ident is None or kinds_found.get(ident) != PLAIN or suite is None:
             return [], False
         suites.add(suite)
     workflow = await _workflow_runs(read, repo, head)
     if workflow is None:
         return [], False
+    named = [item["check_suite_id"] for item in workflow if item.get("check_suite_id") is not None]
+    if any(_number(suite) is None for suite in named):  # such a run may be a second one of any suite
+        return [], False
     found: dict[int, int] = {}
     going = False
     for suite in suites:
         owned = [item for item in workflow if item.get("check_suite_id") == suite]
-        ident = owned[0].get("id") if len(owned) == 1 else None
-        attempt = _attempt(owned[0].get("run_attempt")) if len(owned) == 1 else None
-        if not isinstance(ident, int) or attempt is None or attempt >= MAX_ATTEMPT:
+        ident = _number(owned[0].get("id")) if len(owned) == 1 else None
+        attempt = _number(owned[0].get("run_attempt")) if len(owned) == 1 else None
+        if ident is None or attempt is None or attempt >= MAX_ATTEMPT:
             return [], False
         if owned[0].get("status") != "completed":
             going = True  # ADR-692: a run still going is never re-run; the coordinator waits for its end

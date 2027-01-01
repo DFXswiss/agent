@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-12); amended by [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (2026-12-14)
 The device reader of sections 2 to 4 is removed from the code (2026-12-15).
+Amended by [ADR-4679](4679-the-hub-names-a-red-branch-with-its-cause.md) (2026-12-31): `blocked` follows the hub's verdict on the branch, and a red branch holds no merge.
 Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): the overview and a person's ignored pull requests show and take only repositories the reader reaches: those assigned to one of their workgroups, and every one for an admin; the watched repositories (`hub.repo_watch`) and their overview route end.
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-76](../KONZEPT.md#e-76)
@@ -192,6 +193,7 @@ The class of an open pull request, the first that applies:
 5. `red`: the CI rollup of the head is `FAILURE` or `ERROR`;
 6. `merge_ready`: open and not a draft, `mergeable` clean for the current head and base, CI `success` on the head, and Review 1 and Review 2 naming the current head without defects (the one-review waiver of `.github/pr-guard.json` counted here until #2451, which takes the review rule of every merge, ADR-1153).
    Amended 2026-12-14 by [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) section 5 (the owner's rule): it replaces `ready` (CI `SUCCESS` or no checks, mergeable, review not `CHANGES_REQUESTED`);
+   A pull request the hub's stored merge decision holds is shown and counted as `waiting`, with the condition that holds it ([ADR-1869](1869-e93-agent-db-authority-implementation.md) section 7);
 7. `waiting`: everything else (CI running, mergeable unknown, a review missing or with defects).
 
 The count `ready` of this section is the count `merge_ready` since that amendment; GitHub's `reviewDecision` decides no class.

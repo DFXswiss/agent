@@ -27,7 +27,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.cistart import jobs, store
+from agent_hub.cistart import age, jobs, store
 from tests.platform.hub.cistart.support import ask, device_end, device_open, listed, review_row, reviewed, unled
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.contexts.test_pr_watch_outcomes import context_of
@@ -84,10 +84,30 @@ def test_an_admin_starts_the_checks_past_a_missing_review_1(checkpoints: Checkpo
     checkpoints.outbox.hub.clock.advance(7)
     status, found = device_open(checkpoints)
     assert (status, found["starts"], found["reruns"], found["automatic"]) == (200, [], [], [])
-    named = {"id": made["id"], "wg_id": str(checkpoints.scene.wg), "head_sha": HEAD, "checks": ["e2e"], "age_ms": 7000}
+    # the 7 s, and the second before each of the three requests since: the duplicate, the list and this one
+    aged = 10_000
+    named = {"id": made["id"], "wg_id": str(checkpoints.scene.wg), "head_sha": HEAD, "checks": ["e2e"], "age_ms": aged}
     assert [{key: item[key] for key in named} for item in found["past_review"]] == [named]
     assert device_end(checkpoints, made["id"], "taken") == (200, TAKEN)
     assert device_open(checkpoints)[1]["past_review"] == []
+
+
+def test_the_age_of_a_start_does_not_go_back_with_the_hubs_clock(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4562, a security defect at `48174130`: the hub's clock was set back between the start and the
+    answer, and the age was too low by as much. The process that took the start says its age by a clock nobody sets
+    back: here the wall clock says that no time passed, and twenty seconds did. A hub that started again says none."""
+    pull(checkpoints, 48)
+    status, made = ask(checkpoints, checkpoints.scene.admin, 48, past_review=True)
+    assert (status, made["past_review"]) == (200, True), made
+    before = age.TAKEN.clock
+    monkeypatch.setattr(age.TAKEN, "clock", lambda: before() + 20.0)
+    [item] = device_open(checkpoints)[1]["past_review"]
+    assert 20_000 <= item["age_ms"] < 80_000
+    monkeypatch.setattr(store, "TAKEN", age.Taken())
+    [item] = device_open(checkpoints)[1]["past_review"]
+    assert (item["id"], item["age_ms"]) == (made["id"], None)
 
 
 @pytest.mark.parametrize("client", [local_client, hosted_client], ids=["local agent", "hosted orchestrator"])
