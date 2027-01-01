@@ -5,6 +5,7 @@
   "invite-name": "Die Einladung besteht, der Name {about} wurde aber nicht gespeichert. Grund: {reason}",
   "admit-name": "Die Person ist Mitglied, der Name {about} wurde aber nicht gespeichert. Grund: {reason}",
   "admit-invites": "Die Person ist Mitglied, ihre offene Einladung konnte aber nicht geschlossen werden. Grund: {reason}",
+  "first": "{count} Schritte sind fehlgeschlagen; die ersten {shown} stehen hier.",
   "again": "Erneut versuchen",
   "close": "Schliessen"
 }
