@@ -168,7 +168,10 @@ def test_the_second_programs_quota_statements_answer_within_the_maximum_at_produ
     as_central(keys, monkeypatch, meter.low)
 
     def announced() -> None:
-        announce(keys, meter.low)  # the executor's runner announces the measurement (outside the measure)
+        # the executor is online before every timed call, as one that sends heartbeats is (all the calls together take
+        # longer than the hub's online window), and its runner announces the measurement; both outside the measure
+        meter.desk.online(meter.low)
+        announce(keys, meter.low)
 
     figures["POST /v1/device/outbox (quota with family)"] = _slowest_prepared(announced, push)
     own = limits.own_key(writer, FAMILY)

@@ -38,7 +38,7 @@ from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.held_lock import brief, held
 from tests.platform.hub.models.pending_support import drained
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import _further, _limit, _read
+from tests.platform.hub.models.test_access import _further, _limit
 from tests.platform.hub.models.test_limits import _observe, _placed
 from tests.platform.hub.models.test_own_new_login import _again, _new_version, _stored
 from tests.platform.hub.usage.support import window
@@ -336,7 +336,7 @@ def test_a_login_renewed_right_after_the_refusal_tells_nobody(keys: Keys, subscr
 def test_the_owner_of_a_shared_subscription_is_the_one_who_is_told(keys: Keys, subscription_kind: str) -> None:
     keys.kind = subscription_kind
     owner = keys.bill.scene.reader.id
-    record = _further(keys, owner, 20)
+    record = _further(keys, owner, 20)  # read before the refusal; its device's clock runs days ahead
     session, order = _placed(keys)
     assert order == Order("subscription", SHARED, record)
     _settled(keys)
@@ -751,21 +751,70 @@ def _renewed(keys: Keys, session: str, stopped_at: datetime) -> bool:
         return refused_login.renewed(connection, UUID(session), stopped_at, keys.hub.clock())
 
 
+def _measured(keys: Keys, record: str, fetched: datetime, received: datetime | None) -> records.Identity:
+    """A readable reading of a subscription record kept as the push of a device does, taken at `fetched` by the clock of
+    the device; `received` None: kept by the hub before it kept that time."""
+    device = UUID(keys.device.id)
+    with transaction(keys.hub.pool) as connection:
+        identity = records.load_subscription(connection, UUID(record))
+        assert identity is not None
+        owner, family = identity.owner.id, store.KIND_FAMILIES.get(identity.kind)
+        if by_owner(identity.kind, identity.primary):
+            shown = [("five_hour", 20.0, None, None)]
+            order.worked(connection, owner, fetched, device, shown, whole=True, received=received)
+            return identity
+        kept: dict[str, Any] = {"owner": owner, "windows": [window("five_hour", 20)], "fetched_at": fetched}
+        kept |= {"device": device, "received": received}
+        if family is None:
+            store.store_reading(connection, subscription=UUID(record), whole_at=fetched, **kept)
+        else:
+            store.store_family_reading(connection, family=family, record=UUID(record), whole=True, **kept)
+    return identity
+
+
 def _readable(keys: Keys, record: str) -> int:
     """A readable reading of a subscription record a minute later, kept and applied as the push of a device does; the
     limits it ended."""
     keys.hub.clock.advance(60)
     now = keys.hub.clock()
-    with transaction(keys.hub.pool) as connection:
-        identity = records.load_subscription(connection, UUID(record))
-        assert identity is not None
-        if by_owner(identity.kind, identity.primary):
-            shown = [("five_hour", 20.0, None, None)]
-            order.worked(connection, identity.owner.id, now, UUID(keys.device.id), shown, whole=True)
-    if not by_owner(identity.kind, identity.primary):
-        _read(keys, record, str(identity.owner.id), [window("five_hour", 20, None)], now)
+    identity = _measured(keys, record, now, now)
     with transaction(keys.hub.pool) as connection:
         return sum(limits.read(connection, key, now, full=False) for key in access_keys(identity))
+
+
+@each_kind()
+@pytest.mark.parametrize("own", [True, False])
+@pytest.mark.parametrize("known", [True, False])
+def test_a_reading_from_before_the_refusal_by_a_fast_clock_is_no_proof(
+    keys: Keys, subscription_kind: str, *, own: bool, known: bool
+) -> None:
+    """The device's clock runs an hour ahead, so the reading it sent before the refusal is dated after it. The person is
+    told and nothing is continued, also when the hub kept the reading before it kept when it received one (`known`). The
+    next reading of the same device arrives after the refusal and shows that the login works."""
+    ahead = timedelta(hours=1)
+    if own:
+        person = keys.bill.scene.writer.id
+        [session] = _on_own(keys, subscription_kind, 1)
+        record = _record_id(keys, person)
+    else:
+        keys.kind, person = subscription_kind, keys.bill.scene.reader.id
+        record = _further(keys, person, 20, fetched=keys.hub.clock())
+        session, _order = _placed(keys)
+        _settled(keys)
+    now = keys.hub.clock()
+    _measured(keys, record, now + ahead, now if known else None)
+    keys.hub.clock.advance(60)
+    stopped_at = keys.hub.clock()
+    _stopped(keys, session)
+    keys.hub.clock.advance(331)
+    assert not _renewed(keys, session, stopped_at)
+    assert _run(keys) == {}
+    assert (_told(keys), _unread(keys)) == ([(person, f"manual:{record}:provider_refused")], [True])
+    keys.hub.clock.advance(60)
+    now = keys.hub.clock()
+    _measured(keys, record, now + ahead, now)
+    assert _renewed(keys, session, stopped_at)
+    assert (_run(keys), _unread(keys)) == ({"planned": 1}, [False])
 
 
 def _blocks(keys: Keys) -> list[tuple[Any, ...]]:
@@ -1100,6 +1149,11 @@ def test_a_refused_record_stays_refused_after_a_move_and_back(keys: Keys, subscr
     _given(keys, record, writer, reader, subscription_kind)
     keys.execute(ORDERED, record, keys.hub.clock(), session)
     assert _causes(keys, record) == ["reading", "version"]
+    with transaction(keys.hub.pool) as connection:  # the new owner's history names what went along, each block once
+        moved = records.load_subscription(connection, UUID(record))
+        assert moved is not None
+        shown = refusals.answer(connection, moved, UUID(reader), None, keys.hub.clock(), size=50)
+    assert ([item["end"]["cause"] for item in shown["limits"]], shown["total"]) == (["version", "reading"], 2)
     assert _readable(keys, record) == 0
     assert not _renewed(keys, session, stopped_at)
     _limit(keys, record, "blocked", session, at=keys.hub.clock(), identity="2")
@@ -1115,16 +1169,94 @@ def test_a_refused_record_stays_refused_after_a_move_and_back(keys: Keys, subscr
     _limit(keys, own, "blocked", session, at=keys.hub.clock(), identity=record)
     assert _readable(keys, record) == 0
     assert (_run(keys), _told(keys)) == ({}, told)
-    with transaction(keys.hub.pool) as connection:  # the history names a record version or nothing, never the record
+    with transaction(keys.hub.pool) as connection:
         identity = records.load_subscription(connection, UUID(record))
         assert identity is not None
-        shown = refusals.answer(connection, identity, UUID(writer), None, keys.hub.clock())
-    assert {(item["kind"], item["identity"]) for item in shown["limits"]} == {("blocked", None)}
+        shown = refusals.answer(connection, identity, UUID(writer), None, keys.hub.clock(), size=50)
+    # a block under the record's own key names the version it was made for; one under the key of the owner names the
+    # record, which the history never shows
+    kept = {
+        limit: version if key == record else None
+        for limit, key, version in keys.rows("SELECT id::text, access_key, identity FROM hub.access_limit")
+    }
+    assert [item["identity"] for item in shown["limits"]] == [kept[item["id"]] for item in shown["limits"]]
+    assert {item["kind"] for item in shown["limits"]} == {"blocked"}
+    # a block that is kept under both keys since the move back is listed and counted once
+    assert len({item["at"] for item in shown["limits"]}) == len(shown["limits"]) == shown["total"]
+    assert shown["total"] == len(_causes(keys, own))
     keys.hub.clock.advance(60)
     _new_version(keys, writer, subscription_kind)
     with transaction(keys.hub.pool) as connection:
         limits.renewed(connection, writer, keys.hub.clock(), keys.bill.meter.family)
     assert _renewed(keys, session, stopped_at)
+
+
+@each_kind()
+def test_a_later_confirmed_refusal_takes_back_what_ended_an_earlier_block(keys: Keys, subscription_kind: str) -> None:
+    """A reading ends the block of the first refusal. A session placed after that is refused, which confirms that the
+    provider refuses the login, and the record moves before the first session may be continued. Its new key holds both
+    facts and no block: the first session is not continued, its notice stays and the new owner is told, until a new
+    login."""
+    writer, reader = keys.bill.scene.writer.id, keys.bill.scene.reader.id
+    [session] = _on_own(keys, subscription_kind, 1)
+    record, own, stopped_at = _record_id(keys, writer), keys.own_key(writer), keys.hub.clock()
+    _limit(keys, own, "blocked", session, at=stopped_at, identity=record)
+    _stopped(keys, session)
+    assert (_run(keys), _unread(keys)) == ({}, [True])
+    assert _readable(keys, record) == 1
+    keys.hub.clock.advance(30)
+    later, placed = _placed(keys)
+    assert placed == Order("subscription", "own")
+    keys.hub.clock.advance(30)
+    _limit(keys, own, "blocked", later, at=keys.hub.clock(), identity=record)
+    keys.hub.clock.advance(30)
+    _given(keys, record, writer, reader, subscription_kind)
+    keys.execute(ORDERED, record, keys.hub.clock(), session)
+    assert _causes(keys, record) == ["reading", "version"]
+    assert not _renewed(keys, session, stopped_at)
+    with transaction(keys.hub.pool) as connection:
+        assert refused_login.close(connection, keys.hub.clock()) == []
+    keys.hub.clock.advance(331)
+    for _look in range(2):
+        assert (_run(keys), _unread(keys)) == ({}, [True, True])
+    ref = f"manual:{record}:provider_refused"
+    assert _told(keys) == [(writer, ref), (reader, ref)]
+    keys.hub.clock.advance(60)
+    renewed = "UPDATE hub.credential SET version = version + 1, updated_at = %s WHERE id = %s"
+    keys.execute(renewed, keys.hub.clock(), record)
+    assert _renewed(keys, session, stopped_at)
+    with transaction(keys.hub.pool) as connection:
+        assert len(refused_login.close(connection, keys.hub.clock())) == 2
+
+
+@each_kind()
+def test_a_block_of_the_next_record_under_the_key_tells_nobody_of_the_one_that_works(
+    keys: Keys, subscription_kind: str
+) -> None:
+    """The refused record moves and a reading shows that it works. The record that takes its place under the key of the
+    former owner is refused there: that says nothing of the one that moved, only a block of its own does."""
+    writer, reader = keys.bill.scene.writer.id, keys.bill.scene.reader.id
+    [session] = _on_own(keys, subscription_kind, 1)
+    moved, own = _record_id(keys, writer), keys.own_key(writer)
+    stop = _refused_now(keys, session)
+    _limit(keys, own, "blocked", session, at=stop.at, identity=moved)
+    following = _older(keys, writer)
+    keys.hub.clock.advance(60)
+    _given(keys, moved, writer, reader, subscription_kind)
+    _readable(keys, moved)
+    _taken(keys, following, writer, subscription_kind)
+    keys.hub.clock.advance(60)
+    _limit(keys, own, "blocked", session, at=keys.hub.clock(), identity=following)
+
+    def told() -> int:
+        with transaction(keys.hub.pool) as connection:
+            return len(refused_login.tell(connection, stop, keys.hub.clock(), waited=True) or [])
+
+    assert (told(), _told(keys)) == (0, [])
+    keys.hub.clock.advance(60)
+    [(version,)] = keys.rows("SELECT version::text FROM hub.credential WHERE id = %s", moved)
+    _limit(keys, moved, "blocked", session, at=keys.hub.clock(), identity=version)
+    assert (told(), _told(keys)) == (1, [(reader, f"manual:{moved}:provider_refused")])
 
 
 @each_kind()

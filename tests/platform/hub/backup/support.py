@@ -2146,8 +2146,8 @@ class Estate:
             ),
             (
                 'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, fetched_at, device_id,'
-                " whole_at, mark) VALUES (%s, 'five_hour', 42.5, %s, %s, %s, %s, %s)",
-                (writer.id, now + timedelta(hours=5), now, device.id, now, "0" * 64),
+                " whole_at, mark, shown_at) VALUES (%s, 'five_hour', 42.5, %s, %s, %s, %s, %s, %s)",
+                (writer.id, now + timedelta(hours=5), now, device.id, now, "0" * 64, now),
             ),
             (
                 "INSERT INTO hub.quota_unreadable (owner_id, since, device_id, refused_at) VALUES (%s, %s, %s, %s)",
@@ -2161,7 +2161,8 @@ class Estate:
             ),
             (
                 "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at,"
-                " device_id, whole_at, windows_at, mark) VALUES (%s, %s, %s, false, %s, %s, %s, %s, %s)",
+                " device_id, whole_at, windows_at, mark, shown_at)"
+                " VALUES (%s, %s, %s, false, %s, %s, %s, %s, %s, %s)",
                 (
                     self.subscription,
                     writer.id,
@@ -2171,6 +2172,7 @@ class Estate:
                     now,
                     Jsonb({"seven_day": now.isoformat()}),
                     "0" * 64,
+                    now,
                 ),
             ),
             (
