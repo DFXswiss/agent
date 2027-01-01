@@ -142,7 +142,8 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
     `reported_states` jsonb NULL (session ID → `[state, at]`, the state the last frame that named it gave and its hub time, until complete heartbeats left it out and at most the 2,000 named last; read by the watchdog alone, ADR-371; migration `20261230235500_device_reported_states`).
     Beside them it holds `before`, the same of earlier connections with a bound of 2,000 of its own (a connect moves them there, so until its first frame it may hold 4,000), and four hub times or null:
     `frame` of the newest frame, `back` of the first frame of the present connection's newest regular heartbeat (the one with the load measurement; null after one whose `sessions` was null, which does not move `frame` either), `whole` of the first frame of the newest heartbeat known to be complete, and `unsteady` since when none was known to be;
-    `worked_at` jsonb NULL (session ID → the hub's time, in seconds since 1970, of the last heartbeat that named the session `working`, for 2 h and at most the 2,000 named last; a connect keeps it; read by the watchdog alone, ADR-371; migration `20261231005000_device_worked_at`)
+    `worked_at` jsonb NULL (session ID → the hub's time, in seconds since 1970, of the last heartbeat that named the session `working`, for 2 h and at most the 2,000 named last; a connect keeps it; read by the watchdog alone, ADR-371; migration `20261231005000_device_worked_at`),
+    `operations_waiting` jsonb NULL (`{count, oldest_seconds, limit_seconds, at}`, the operations accepted for the device over two minutes ago whose start it has not reported, as the device lists show them, NULL until one ever waited; counted by the job `operations.waiting`, [KONZEPT E-101](../KONZEPT.md#e-101); migration `20261231235917_device_operations_waiting`)
   - Notes: online ⇔ `disconnected_at` NULL and heartbeat < 30 s ago; the row is never deleted: `last_heartbeat_at` is the device's last contact time (`last_seen_at` of the device lists, also while offline;
     for a device offline when migration 0095_device_presence_kept ran, the migration carries over the last contact the hub recorded in its audit as an ended row: the time the hub saw the connection end, which for an expiry lies at most the online window plus the expiry interval after the last heartbeat; only a device without an audited contact has no row);
     a connect rewrites it for the new connection; `inbox_drained` is written only by a pull without `kinds` (an older runner's; the present one always names its kinds) and kept (E-66), and the scheduler does not read it (ADR-819 §4, 03-api.md §4.6.2)
@@ -2689,7 +2690,8 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `core_branch_head` **(new, ADR-4679)**
   - Columns: `branch_id` → `core_branch`, `org_id`, `head_sha`, `before_sha` NULL (the head a plain push named before it; NULL where the hub does not know it), `seen_at`,
     `kinds` text[] NULL (the kinds of cause its last verdict named, empty for a green head, NULL until there is one), `green_at` NULL (when it was green first),
-    `unsure` text[] (the kinds that verdict left open: no proof that the head was free of them; `rows` is in both where it named rows of a list the hub could not read there)
+    `unsure` text[] (the kinds that verdict left open: no proof that the head was free of them; `rows` is in both where it named rows of a list the hub could not read there),
+    `green_kinds` text[] NULL (the kinds its green verdicts proved the head free of; NULL where none was green or the release before wrote it; hub migration `20270101043000_core_branch_green_kinds`)
   - Keys: PK (`branch_id`, `head_sha`)
   - Notes: a head the hub saw on a listed branch (hub migration `20261231070500_core_branch_red`), written by a delivered push (`agent_hub.pulls.redbranch.heads`) and by the judge.
     The hub deletes no row (E-66); every overwrite is kept by `hub.keep_row()`, as in the three tables below.
@@ -4390,7 +4392,7 @@ And by [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md): `session.hook` and
 `request_nonce_removed` by the owner of their key (`NONCE_ROWS`); `ceremony` for the org's users (without a user:
 its pairing's user or session, the org of its invitation, a platform invitation's hub-wide, else no export) without its
 secrets (zero challenge, zero placeholder `hub_value`, `expires_at` at most the export time); `device_presence` ended at the export at the latest and without
-`inbox_drained`, `reported_states` and `worked_at` (NULL; a platform device's drained workgroups and its sessions belong to several orgs, its row is in each of their
+`inbox_drained`, `reported_states`, `worked_at` and `operations_waiting` (NULL; a platform device's drained workgroups, its sessions and their operations belong to several orgs, its row is in each of their
 exports, the restore compares them, and the columns are read only while a connection lasts), its kept rows without these
 keys in `old_values`.
 A `row_history` row

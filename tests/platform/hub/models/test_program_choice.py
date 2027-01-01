@@ -73,7 +73,7 @@ from tests.platform.hub.models.test_binding import _dfx
 from tests.platform.hub.models.test_fallback import _transition as _reported
 from tests.platform.hub.models.test_org_program_records import _further as _login
 from tests.platform.hub.models.test_org_program_records import _mark, _needs_login
-from tests.platform.hub.models.test_pinned import CODEX_LOGIN, _desk, _order, _put, _record
+from tests.platform.hub.models.test_pinned import CODEX_LOGIN, FLASH_1214, _desk, _order, _pinned, _put, _record
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
 from tests.platform.hub.models.test_review2_fallback import _fallbacks
 from tests.platform.hub.models.test_review_child import (
@@ -3685,3 +3685,65 @@ def test_a_reviewer_on_the_bases_model_runs_the_first_program_beside_a_task_of_t
         body = {**ops.request(session, "subagent.request"), "child_model": model, "child_profile": profile}
         answer = ops.register(body).json()
         assert (answer["state"], answer["error_code"]) == ("rejected", "params_invalid")
+
+
+def _on_dfx_by_its_model(keys: Keys) -> tuple[str, str]:
+    """`(task, working main session)` of a task that names nothing but the further model of DFX access, which pins it
+    to `claude-code`/`openrouter`/`platform` (`pinning.of_model`, ADR-1027 amendment of 2026-12-31)."""
+    _dfx(keys)
+    _features(keys, keys.device, *RUNS)
+    task, session = _new(keys, model_id=FLASH_1214)
+    assert _pinned(keys, task) == [(PROGRAM[FIRST], "openrouter", "platform")]
+    _working(keys, session)
+    return task, session
+
+
+def test_only_the_review_2_reviewer_of_a_task_pinned_to_dfx_access_leaves_that_access(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1027 section 6 with ADR-1882: a task its model pinned to DFX access is a task of the first program, so the
+    subagent with the rights profile `review` that names the preferred Review 2 model runs the accepted second program
+    with a combination of its own. Every other subagent keeps the task's pin: one that names no model runs on DFX
+    access, and a model of another family is refused by the hub (`params_invalid`) - the preferred model under another
+    profile, and a Claude model under either profile. The task itself keeps its pin."""
+    _accepted(monkeypatch, accepted=True)
+    _shared(keys, SECOND, 10)
+    task, session = _on_dfx_by_its_model(keys)
+    child = _subagent(keys, session, child_model=ASTRA, child_profile="review")["child_session_id"]
+    assert keys.rows(
+        "SELECT agent_program, provider_family, access_kind, model_id FROM hub.session_combination"
+        " WHERE session_id = %s",
+        child,
+    ) == [(CODEX, "openai", "subscription", ASTRA)]
+    assert _fallbacks(keys, task) == []
+    ops = keys.bill.meter.ops
+    for model, profile in ((ASTRA, "development"), (FABLE, "review"), (MODEL[FIRST], "development")):
+        body = {**ops.request(session, "subagent.request"), "child_model": model, "child_profile": profile}
+        answer = ops.register(body).json()
+        assert (answer["state"], answer["error_code"]) == ("rejected", "params_invalid"), (model, profile)
+    plain = _subagent(keys, session)["child_session_id"]
+    assert _runs(keys, plain)[:2] == (None, None)
+    assert _order(keys, plain)[0] == "platform"
+    named = _subagent(keys, session, child_model=FLASH_1214, child_profile="review")["child_session_id"]
+    assert _runs(keys, named)[:2] == (None, None)
+    assert _pinned(keys, task) == [(PROGRAM[FIRST], "openrouter", "platform")]
+    assert keys.rows("SELECT count(*) FROM hub.session_combination") == [(1,)]
+
+
+def test_a_task_pinned_to_dfx_access_gets_no_reviewer_on_the_bases_model(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Where the preferred Review 2 model cannot be used - nobody holds a subscription of its family here - the hub
+    falls back to the base's `review2_model` under the task's own pin (ADR-1882 amendment of 2026-12-23). The pin to DFX
+    access allows no Claude model, so the hub refuses the request and starts no reviewer on another access: such a task
+    never moves to a Claude access."""
+    _accepted(monkeypatch, accepted=True)
+    task, session = _on_dfx_by_its_model(keys)
+    ops = keys.bill.meter.ops
+    body = {**ops.request(session, "subagent.request"), "child_model": ASTRA, "child_profile": "review"}
+    answer = ops.register(body).json()
+    assert (answer["state"], answer["error_code"]) == ("rejected", "params_invalid")
+    assert "child_session_id" not in answer
+    assert keys.rows("SELECT count(*) FROM hub.session_combination") == [(0,)]
+    assert _fallbacks(keys, task) == []
+    assert _pinned(keys, task) == [(PROGRAM[FIRST], "openrouter", "platform")]
