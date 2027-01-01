@@ -1,4 +1,4 @@
--- 20261231233500_step_wake_ends: when a step ended, and up to where the hub looked for ends nobody told (ADR-4685)
+-- 20270101012500_step_wake_ends: when a step ended, and up to where the hub looked for ends nobody told (ADR-4685)
 --
 -- requires: 20261231071000_step_wake
 --

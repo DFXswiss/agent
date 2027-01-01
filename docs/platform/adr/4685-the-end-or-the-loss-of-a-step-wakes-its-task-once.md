@@ -146,6 +146,6 @@ What the three tasks show:
 
 - The first two migrations add columns and indexes only; the hub before this change neither reads nor writes them.
 - Steps that ended before the deployment are not told afterwards, except the turns of subagents within the last hour.
-- The amendment of 2026-12-31 (delivery only by acknowledgement, the stored end of the step and the stored cursor) adds two columns, one table of one row at the hub (`20261231233500_step_wake_ends`) and two columns at the runner (`20261231233501_ping_hub_id`).
+- The amendment of 2026-12-31 (delivery only by acknowledgement, the stored end of the step and the stored cursor) adds two columns, one table of one row at the hub (`20270101012500_step_wake_ends`) and two columns at the runner (`20261231233501_ping_hub_id`).
   A ping written before it has no stored end and counts from when it was written.
   Hub and runner may be deployed in either order.

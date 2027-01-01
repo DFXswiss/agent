@@ -1732,7 +1732,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "step_wake_cursor": (
             "cursor",
             "one row, up to which transition the job notifications.wake_steps looked for the ends of subagents nobody"
-            " told, only moved forward (20261231233500_step_wake_ends, ADR-4685); not exported, so a restored hub looks"
+            " told, only moved forward (20270101012500_step_wake_ends, ADR-4685); not exported, so a restored hub looks"
             " back an hour",
         ),
         "metric_rollup_cursor": ("seeded", "one row, how far the rollup looked; restore replaces the seeded row"),

@@ -1220,7 +1220,7 @@ EXCLUDED: Mapping[str, str] = {
     ),
     "step_wake_cursor": (
         "up to which transition the job notifications.wake_steps looked for the ends of subagents nobody told"
-        " (migration 20261231233500_step_wake_ends), a position of the hub's job: no org's data; without a row the job"
+        " (migration 20270101012500_step_wake_ends), a position of the hub's job: no org's data; without a row the job"
         " looks back an hour, so a restored hub does"
     ),
     "access_pending": (
