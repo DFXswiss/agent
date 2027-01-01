@@ -86,8 +86,8 @@ class Scene:
             read = lists.identity(named[path], named.get(path.removesuffix(".csv")), production)
             assert read is not None
             self.connection.execute(
-                "UPDATE hub.core_list SET seen_sha = %s, blob_sha = %s WHERE repo_id = %s AND path = %s",
-                (read, lists.mark(read), self.repo, path),
+                "UPDATE hub.core_list SET blob_sha = %s WHERE repo_id = %s AND path = %s",
+                (lists.mark(read), self.repo, path),
             )
 
     def develop(self, entry: str, answer: str, until: str, at: str = OLD) -> None:
