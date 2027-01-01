@@ -14,7 +14,8 @@ retries while the operation's registration or its last transition is still on it
 session and `succeeded` (`400` at `/operation_id`), and its type must allow the role (`ROLES`, `400` at `/role`). The
 row takes the operation's ID, the session's task and the hub's time of the operation's end. The same row again - also
 sealed anew, as a retry does, or under a newer epoch with the stored tag among its `aliases`; the stored row stays - is
-`replayed`; the operation's ID with another pull request or role is `409 id_conflict`. A new row is audited `pr.involved {epoch, role}` (actor the device). A new row of
+`replayed`; the operation's ID with another pull request or role is `409 id_conflict`. A new row is audited
+`pr.involved {epoch, role}` (actor the device). A new row of
 `github.create_pull_request` or `github.merge_base` (`LINKING`) for a tag no link names yet links it to the session's
 task with the row's body, as the device's link would (`store.new_link`, audited `session.pr_linked`; ADR-608
 amendment of 2026-12-12); a tag linked already - to whichever task - stays as it is. For a core repository (ADR-1137
