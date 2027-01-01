@@ -31,10 +31,20 @@ failure that may pass is repeated (`PUBLISH_RETRIES`). One that stays is the fai
 is the step after it. No command answers `ok` for a save whose constraints are not published: a publication counts only
 with the hub's answer that names them as current, and a change that changes nothing only with their confirmed state
 (`_confirmed_state`). The plain `wg settings` shows the hub's state of them (`constraints_state`) and succeeds without.
+Every settings event names the digest of its merge constraints in its signed header field `ref` (`constraints_ref`),
+and the hub sets the constraints of the event only for a publication with that digest.
+
+**The kept constraints are those of the saved settings.** Whoever reads the settings with this tool also reads what the
+hub keeps for exactly that settings event and compares the two in the form of the publication (`kept_differs`,
+`constraints_body`). When they differ, a user with `wg:write` publishes the constraints of the saved settings
+(`_contest`): the hub then holds two publications of one event that differ, stops the workgroup's merges and tells the
+organization's admins, until the settings are saved again. Settings this user cannot read, settings that do not fit the
+contract and constraints of another event are never compared, and nothing is published for them.
 """
 
 from __future__ import annotations
 
+import hashlib
 import re
 import time
 from collections.abc import Callable
@@ -46,7 +56,7 @@ from agent_platform.commands import Context, Tree
 from agent_platform.errors import NEXT, NEXT_FOR_REASON, PlatformError, unanswered
 from agent_platform.eventio import open_all, post_event, pull, seal, uuid_argument
 from agent_platform.orgs import display_name, find_org
-from agent_runner.crypto.encoding import format_time, parse_time
+from agent_runner.crypto.encoding import canonical, format_time, parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7
 from agent_runner.crypto.log.state import ORG, WG
@@ -72,10 +82,20 @@ CODE_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 UNPUBLISHED = "constraints_unpublished"
 """The code of a command whose settings are stored while their merge constraints are not published."""
 MISMATCH = "constraints_mismatch"
+CONSTRAINTS_REF = "mc1:"
+"""What the `ref` of a settings event begins with: the digest of its merge constraints follows (`constraints_ref`)."""
+TOOL_OUTDATED = "settings_tool_outdated"
+"""The reason of `hub_refused` when the hub did not take the settings event because of its form (`409
+client_outdated`): nothing was stored and the workgroup is as it was; a newer `agent-platform` saves it."""
 INVALID = "settings_invalid"
 UNCONFIRMED = "state_unconfirmed"
 """The reason of `constraints_unpublished` when the hub does not confirm that they are published (`cause` says why)."""
 OUTDATED = "hub_outdated"
+DIFFER = "constraints_differ"
+"""The reason of a state the tool does not take as `current`: the hub keeps other constraints for the settings event
+than the saved settings hold (`kept_differs`), and the dispute of them is not confirmed (`cause` says why)."""
+OTHER_EVENT = "settings_event_differs"
+"""The cause of `state_unconfirmed` when the hub's `current` is of another settings event than the one read here."""
 CURRENT, STALE, DISPUTED, NONE_KEPT = "current", "stale", "disputed", "unpublished"
 KEPT_STATES = (CURRENT, STALE, DISPUTED, NONE_KEPT)
 """The hub's states of a workgroup's merge constraints: those of the newest settings event; of an older one, or none
@@ -231,6 +251,16 @@ def constraints_body(settings: dict[str, Any], seq: int, event_id: str | None) -
     }
 
 
+def constraints_ref(settings: dict[str, Any]) -> str:
+    """The signed header field `ref` of the settings event of `settings`: `mc1:` and the SHA-256, in hex, of the
+    canonical JSON of their merge constraints in the form of the publication (`constraints_body` without the event's
+    `scope_seq` and ID). The hub sets the constraints of the event only for a publication with exactly this digest
+    (`agent_hub.mergepolicy.constraints.reference`, its twin)."""
+    named = constraints_body(settings, 0, None)
+    del named["scope_seq"], named["event_id"]
+    return CONSTRAINTS_REF + hashlib.sha256(canonical(named)).hexdigest()
+
+
 def _constraints_path(wg: str) -> str:
     return f"/v1/workgroups/{wg}/merge-constraints"
 
@@ -316,11 +346,56 @@ def _kept_state(answer: dict[str, Any]) -> str | None:
     return None if named == CURRENT and derived != CURRENT else str(named)
 
 
-def constraints_state(account: Account, wg: str) -> dict[str, Any]:
+def kept_differs(shown: dict[str, Any], answer: dict[str, Any]) -> bool:
+    """Whether the hub keeps other merge constraints for the settings event `shown` (`current`) than its settings hold.
+    Both sides are compared in the form of the publication (`constraints_body`: every criterion named with its default,
+    the patterns in their order), so settings that name no criterion equal kept defaults. False whenever there is
+    nothing to compare: the settings do not fit the contract, a settings event exists that this user cannot read or
+    verify, the kept constraints are of another event than `shown`, the hub's newest event is another one, or the
+    answer does not name them."""
+    kept = answer.get("constraints")
+    unread = shown["status"] == "none" and (shown.get("newest_ts") is not None or bool(shown.get("unverified")))
+    if shown["status"] == "invalid" or unread or not isinstance(kept, dict):
+        return False
+    if answer.get("newest_seq") != shown["seq"] or (kept.get("scope_seq"), kept.get("event_id")) != (
+        shown["seq"],
+        shown["event_id"],
+    ):
+        return False
+    named = {name: kept[name] for name in ("merge_criteria", "separate_duties", "protected_branches") if name in kept}
+    criteria, patterns = named.get("merge_criteria", {}), named.get("protected_branches", [])
+    if not isinstance(criteria, dict) or not isinstance(patterns, list):
+        return False
+    theirs = constraints_body(named, shown["seq"], shown["event_id"])
+    return theirs != constraints_body(shown["settings"], shown["seq"], shown["event_id"])
+
+
+def _contest(account: Account, shown: dict[str, Any]) -> dict[str, Any]:
+    """The state after the hub was found to keep other constraints than the settings `shown` hold (`kept_differs`): a
+    user with `wg:write` publishes those of the settings, which the hub answers with `constraints_mismatch` and the
+    dispute of the kept ones (`disputed`), or with the kept ones when they are the settings' own by now (`current`).
+    Anybody else, and a publication the hub did not answer that way, leaves the state open (`state` null, `reason`
+    `constraints_differ`, with the `cause`): it is never reported as `current`."""
+    seq = shown["seq"]
+    if not shown["writable"]:
+        return {"state": None, "reason": DIFFER, "cause": "no_write_access", "scope_seq": seq, "newest_seq": seq}
+    try:
+        return publish_constraints(account, shown)
+    except PlatformError as error:
+        cause = error.fields.get("reason")
+    if cause != MISMATCH:
+        return {"state": None, "reason": DIFFER, "cause": cause, "scope_seq": seq, "newest_seq": seq}
+    found = {"state": DISPUTED, "scope_seq": seq, "newest_seq": seq}
+    return {**found, "next": NEXT_FOR_REASON[(UNPUBLISHED, MISMATCH)]}
+
+
+def constraints_state(account: Account, wg: str, shown: dict[str, Any] | None = None) -> dict[str, Any]:
     """`{state, scope_seq, newest_seq}` of the merge constraints the hub keeps (`KEPT_STATES`; the settings event they
     are of, null for none, and the newest one), with the `next` step while the state is not `current`. One request, and
-    it never fails the plain read of the settings, which changes and promises nothing: `state` is null with the
-    `reason` when the hub does not say. A command whose success depends on the state asks `_confirmed_state`."""
+    it never fails the plain read of the settings, which promises nothing: `state` is null with the `reason` when the
+    hub does not say. With the settings `shown` (`current`), constraints the hub calls `current` are compared with them,
+    and a difference is contested (`kept_differs`, `_contest`, module docstring). A command whose success depends on
+    the state asks `_confirmed_state`."""
     try:
         answer = account.call("GET", _constraints_path(wg))
     except PlatformError as error:
@@ -330,6 +405,8 @@ def constraints_state(account: Account, wg: str) -> dict[str, Any]:
     state = _kept_state(answer)
     if state is None:
         return {"state": None, "reason": "response_invalid"}
+    if shown is not None and state == CURRENT and kept_differs(shown, answer):
+        return _contest(account, shown)
     kept = answer.get("constraints")
     found = {
         "state": state,
@@ -354,19 +431,24 @@ def _route_missing(account: Account, wg: str) -> bool:
 
 def _confirmed_state(account: Account, shown: dict[str, Any]) -> dict[str, Any]:
     """The state of the constraints for a command that saves nothing because the stored settings `shown` are the wanted
-    ones already: with a settings event (`shown`'s, or one only the hub names) only `current` is returned, everything
-    else is `constraints_unpublished` with `changed` false; a state the hub does not say has the reason
+    ones already: with a settings event (`shown`'s, or one only the hub names) only `current` for exactly that event
+    and with the constraints of `shown` (`kept_differs`) is returned, everything else is `constraints_unpublished` with
+    `changed` false; a state the hub does not say, or says of another settings event than `shown`'s, has the reason
     `state_unconfirmed` and its `cause`. Two cases have none to confirm: a workgroup without any settings event, and a
     hub without the route (`_route_missing`; `state` null, `reason` `hub_outdated`)."""
-    kept = constraints_state(account, shown["wg_id"])
+    kept = constraints_state(account, shown["wg_id"], shown)
     state, seq = kept["state"], shown["seq"] or kept.get("newest_seq", 0)
-    if state == CURRENT or seq == 0:
+    if seq == 0 or (state == CURRENT and (not shown["seq"] or kept.get("newest_seq") == shown["seq"])):
         return kept
     stored = {**shown, "seq": seq}
+    if state == CURRENT:
+        raise unpublished(stored, UNCONFIRMED, cause=OTHER_EVENT, changed=False)
     if state is not None:
         raise unpublished(stored, MISMATCH if state == DISPUTED else state, changed=False)
     if kept["reason"] == "not_found" and _route_missing(account, shown["wg_id"]):
         return {"state": None, "reason": OUTDATED}
+    if kept["reason"] == DIFFER:
+        raise unpublished(stored, DIFFER, cause=kept["cause"], changed=False)
     raise unpublished(stored, UNCONFIRMED, cause=kept["reason"], changed=False)
 
 
@@ -377,8 +459,15 @@ def save(account: Account, wg: str, settings: dict[str, Any], newest: str | None
     org = _place(account, wg)
     if not account.org_log(org).state.can_write_wg(account.user_id, wg):
         raise PlatformError("no_write_access")
-    event = seal(account, org, (WG, wg), KIND, settings, ts=signed_after(newest), wg=wg)
-    seq = post_event(account, event)
+    ref = constraints_ref(settings)
+    event = seal(account, org, (WG, wg), KIND, settings, ts=signed_after(newest), wg=wg, ref=ref)
+    try:
+        seq = post_event(account, event)
+    except PlatformError as error:
+        if error.code == "hub_refused" and error.fields.get("hub_error") == "client_outdated":
+            # the hub takes a settings event of a connected agent only in a form this version does not write
+            raise PlatformError("hub_refused", **{**error.fields, "reason": TOOL_OUTDATED}) from error
+        raise
     saved = {
         "org_id": org,
         "wg_id": wg,
@@ -513,7 +602,7 @@ def wg_settings(
     shown = current(account, wg)
     wanted = {name: value for name, value in (merge or {}).items() if value is not None}
     if patterns is None and draft is None and not wanted and not fixed:
-        return {**shown, "merge_constraints": constraints_state(account, wg)}
+        return {**shown, "merge_constraints": constraints_state(account, wg, shown)}
     settings = merge_settings(dict(shown["settings"]), wanted)
     if fixed:
         settings = fixed_task_settings(settings, fixed)

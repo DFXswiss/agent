@@ -12,7 +12,8 @@ Two ways lead here:
 
 - **At once** (`told_now`, called by `PUT /v1/workgroups/{wg}/merge-constraints` after its transaction): a publication
   was refused because its sender wrote the newest settings event neither themselves nor through their connected agent
-  (`not_settings_author`), or publications of one event differ and the constraints are disputed. A publication for an
+  (`not_settings_author`), also an agent's event that names no digest of its constraints, or its constraints are not
+  those the event names or publications of one event differ (`constraints_mismatch`). A publication for an
   event that is not the newest (`settings_stale`) alarms nobody: the save that overtook it publishes its own.
 - **By the hub's own pass** (`overdue`, called by `automerge.hubdecide.sweep`): the save whose publication never came,
   whether a merge waits for it or not, and what the first way lost to a restart. Every normal save is `stale` for the

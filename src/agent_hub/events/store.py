@@ -33,6 +33,14 @@ Per event, in order (the first failing check gives the code, 03-api.md section 1
    `agent_runner.sessions.journal`) and states so with this `ref`, which the signature and the AAD cover. An event of
    an older runner, which still carries file contents, is refused: in the outbox that one item is `rejected` and the
    session goes on. Readers do not check the `ref` of these kinds, so the events stored before stay readable;
+6b. a `settings.workgroup` event an agent signed carries in the header `ref` the digest of its merge constraints
+   (`CONSTRAINTS_REF_RE`: `mc1:` and 64 hex digits; `409 client_outdated` otherwise, `constraints_named`). The hub
+   keeps the merge constraints of such an event only for a publication with that digest (ADR-1316 D-7,
+   `agent_hub.mergepolicy.constraints`), so an event without one could never have constraints kept: it is not stored,
+   the settings event selected before stays selected, its kept constraints stay current and the workgroup's merges go
+   on. The agent's tool is updated and the settings are saved again. A person's own event is taken with or without
+   the digest. Only a new event is checked: a replay (check 4) and every event stored before stay as they are, and
+   what writes `hub.event` without this function (a restore) checks nothing;
 7. a task-bound kind (`TASK_KINDS`: `prompt`, `task.meta`, `task.fields`, `task.agent_name`, `task.worklog`,
    `task.todo`) names a task of the event's workgroup: the stored task's workgroup, or for a task the caller creates in
    the same transaction (`created_tasks`) the workgroup it creates it in, is the header's `scope_id`, and no stored
@@ -88,6 +96,7 @@ registration of an operation, which stores its `operation.params` event as its l
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
@@ -138,6 +147,10 @@ CONTENT_FREE_KINDS = frozenset({"session.tool", "session.file"})
 CONTENT_FREE_REF = "content-free:1"
 """The header `ref` of a `session.tool` or `session.file` event whose body its runner reduced to metadata (check 6a;
 `agent_guest.contentfree.MARK`, the same text)."""
+SETTINGS_KIND = "settings.workgroup"
+CONSTRAINTS_REF_RE = re.compile(r"mc1:[0-9a-f]{64}")
+"""The header `ref` of a `settings.workgroup` event that names the digest of its merge constraints (check 6b; built by
+`agent_hub.mergepolicy.constraints.reference`, which the publication is compared with)."""
 CRYPTO_FALLBACK = {"log_fork": "header_invalid"}
 """Reader-only codes and their hub form (an `lh` beyond the hub's head is a malformed header at the hub)."""
 
@@ -463,6 +476,16 @@ def content_free(header: Mapping[str, object]) -> None:
         raise HubError("client_outdated")
 
 
+def constraints_named(header: Mapping[str, object], author_kind: str) -> None:
+    """Check 6b: a `settings.workgroup` event an agent signed names the digest of its merge constraints in its header
+    `ref` (`CONSTRAINTS_REF_RE`, module docstring); any other is `409 client_outdated` and nothing is stored."""
+    if header["kind"] != SETTINGS_KIND or author_kind != AGENT:
+        return
+    ref = header["ref"]
+    if not isinstance(ref, str) or CONSTRAINTS_REF_RE.fullmatch(ref) is None:
+        raise HubError("client_outdated")
+
+
 def _check(
     connection: Connection,
     index: int,
@@ -490,10 +513,12 @@ def _check(
         off=switched_off(),
     )
     content_free(header)
+    author = cast(str, header["author"])
+    principal = log.state.member(author)
+    constraints_named(header, USER if principal is None else principal.kind)
     if header["kind"] == CI_CHECK:
         ci_run_binding(connection, header)
     _task_in_scope(connection, header, created)
-    author = cast(str, header["author"])
     readers = log.state.readers(scope, scope_id, excluded)
     devices = frozenset(
         p
@@ -501,7 +526,6 @@ def _check(
         # devices never pull `ci.check` (`agent_hub.device.pull`): no hint for it
         if p != author and log.state.principals[p].kind == DEVICE and header["kind"] != CI_CHECK
     )
-    principal = log.state.member(author)
     return _Checked(
         index=index,
         header=header,

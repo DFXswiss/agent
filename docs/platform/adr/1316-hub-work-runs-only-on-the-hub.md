@@ -289,6 +289,28 @@ The hub took such a publication for one of a stranger and refused it (`not_setti
   The state lies stored ([E-101](../KONZEPT.md#e-101)): `hub.wg_merge_constraints_state`, one row per workgroup (hub migration `20261231214800_merge_constraints_state`), `unpublished` being no row.
   Two triggers of the database write it in the transaction of the change itself, on the insert of a `settings.workgroup` event and on every publication or dispute.
   A trigger and no code of the routes, because every writer moves it then: both ways the hub takes events, the previous hub code during a deploy, and a restore.
+- **Selected event (amendment of 2027-01-01).**
+  The newest settings event is, for the hub as for every client and the runner (ADR-039), the latest by its signed time and then by its ID among the events signed at most 120 seconds after the hub received them, in whatever order they arrived.
+  The stored state names it (`newest_seq`, `newest_ts`, `newest_id`; hub migration `20270101120000_merge_constraints_selected_event`), its triggers keep it, and the publication, the merge check, the hand-over and the tree of the merge conditions read it from there.
+  So the constraints the hub keeps and applies are always those of the settings every member reads; a workgroup whose settings events were all signed out of time has none selected, as for its clients.
+  The migration leaves a workgroup whose newest event is the same by number and by signed time as it is; where they were different events, the workgroup is `stale` until the constraints of the selected one are published, and its admins are told once.
+- **Bound by the signature (amendment of 2027-01-01).**
+  A settings event names the digest of its merge constraints in its signed header field `ref`: `mc1:` and the SHA-256, in hex, of the canonical JSON (04-crypto.md section 1) of `{merge_criteria, protected_branches, separate_duties}` in the form of the publication, every criterion named with its default and the patterns in their order.
+  The header is signed and in the clear, so the hub verifies the digest with the event and stores it (`hub.event.ref`); the form of the event, its contract and the checks of the runner and of the clients stay as they are, and all of them take an event with or without it.
+  The hub sets the constraints of such an event only for a publication with exactly that digest, whoever of the author and the author's connected agent sends it; any other publication sets nothing and is `409 conflict` `constraints_mismatch`.
+  An event without the digest is one of a client from before it.
+  A person's own one is set as the person publishes it, as before.
+  A connected agent's one is not taken: `POST /v1/events` refuses a `settings.workgroup` event an agent signed whose `ref` is not such a digest with `409 client_outdated` (`agent_hub.events.store`, check 6b, the form of the refusal of check 6a) and stores nothing.
+  The save fails as a whole, so the workgroup stays as it was: the settings event selected before stays selected, its kept constraints stay `current` and its merges go on; the agent's tool is updated and the settings are saved again.
+  Only a new event is checked: a replay of a stored event is not checked again, a restore writes the stored events without this check, and an agent's event without the digest that was stored before stays valid and sets nothing when it is published (`409 conflict` `not_settings_author`).
+  Constraints the hub kept for an event before stay as they are, with or without the digest, so no workgroup changes its state with this amendment.
+- **Compared by the clients (amendment of 2027-01-01).**
+  The hub cannot open the settings, so it cannot compare the digest an event names with the settings the event seals; every client that can open them does.
+  The settings page and `agent-platform` (`wg settings`, and `repos allow` and `repos disallow` that change nothing) compare the kept constraints of the selected event with its settings, both in the form of the publication: every criterion named with its default, the patterns in their order.
+  Settings that name no criterion therefore equal kept defaults.
+  On a difference a person with `wg:write` publishes the constraints of the settings; the hub then holds two publications of one event that differ and disputes them: it merges nothing for the workgroup and tells the admins until the settings are saved again.
+  A reader publishes nothing and is shown no `current`.
+  Nothing is compared or published for settings the client cannot read, for settings that do not fit their contract and for constraints of another event.
 - **Cause.**
   Every merge that waits or is refused for it names the cause and the step that repairs it (`agent_hub.mergepolicy.kept`):
   a waiting link in its `detail` (`code`, `message`) and its audit row (`code`), a pull request without a link in `pr.merge_held` (`cause`), a refused merge request in the code behind `merge_criteria` in its `blockers`, and the tree of the merge conditions in the value `state` of `criteria_kept`.
