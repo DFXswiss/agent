@@ -4,30 +4,37 @@ through an index that leads to their rows, in the plan for their values and in t
 The audit keeps one index per task and one per session, and each begins with the organization
 (`audit_org_task_ranges`, `audit_org_session_ranges`). A read that names no organization needs a partial index of its
 actions, and a partial index serves a kept plan only when the statement names the action itself: a parameter in
-its place would walk the whole audit. No time is judged here.
+its place would walk the whole audit. No time is judged here. The source of the hub is searched for a read that keeps
+neither rule, so one that comes in with another change is found as well.
 
-The scene: `ROWS` audit rows of one organization over `TASKS` tasks with a session each, and as many of another one."""
+The scene: `ROWS` audit rows of one organization over `TASKS` tasks with a session each, as many of another one, and
+`UNPLACED` rows that name a task and no organization."""
 
 from __future__ import annotations
 
+import ast
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 import psycopg
 import pytest
 
+import agent_hub
 from agent_hub.audit import counts
 from agent_hub.automation import engine
 from agent_hub.contexts import watch
+from agent_hub.notifications import steps
+from agent_hub.redrepair import orders
 from agent_hub.tasks import service
 from agent_hub.workflows import moves
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.tasks.test_rare_audit_plan_timing import _generic_plan
 
-ROWS, TASKS = 30_000, 60
+ROWS, TASKS, UNPLACED = 30_000, 60, 200
 NOW = datetime(2027, 1, 1, tzinfo=UTC)
 ORG, WG = UUID("0193aaaa-0000-7000-8000-000000000001"), UUID("0193bbbb-0000-7000-8000-000000000001")
 TASK, SESSION = UUID("0193cccc-0000-7000-8000-000000000007"), UUID("0193dddd-0000-7000-8000-000000000007")
@@ -53,8 +60,9 @@ def connection(migrated_db: HubDatabase) -> Any:
     """The hub's role on the scene of the module docstring, with the statistics of a settled table."""
     with migrated_db.admin() as admin:
         # the first row of the chain has no previous hash, so the scene begins behind it
-        for org, above in ((ORG, 1), (UUID("0193aaaa-0000-7000-8000-000000000002"), 1_000_000)):
-            admin.execute(_SEED, {"org": org, "above": above, "rows": ROWS, "tasks": TASKS, "now": NOW})
+        other = UUID("0193aaaa-0000-7000-8000-000000000002")
+        for org, above, rows in ((ORG, 1, ROWS), (other, 1_000_000, ROWS), (None, 1_500_000, UNPLACED)):
+            admin.execute(_SEED, {"org": org, "above": above, "rows": rows, "tasks": TASKS, "now": NOW})
         admin.execute("SELECT hub.audit_count_fold(2000000)")
         admin.execute("VACUUM (ANALYZE) hub.audit")
     with migrated_db.connect(migrated_db.writer_role, autocommit=True) as opened:
@@ -64,7 +72,7 @@ def connection(migrated_db: HubDatabase) -> Any:
 def _scans(plan: str) -> set[str]:
     """The indexes through which a text plan reads the audit, `Seq Scan` for the table itself."""
     found = set(re.findall(r"using (\w+) on audit\b", plan))
-    found |= set(re.findall(r"Bitmap Index Scan on (\w+)", plan))
+    found |= set(re.findall(r"Bitmap Index Scan on (audit_\w+)", plan))
     return found | ({"Seq Scan"} if "Seq Scan on audit" in plan else set())
 
 
@@ -151,6 +159,19 @@ STATEMENTS: dict[str, Callable[[], Statement]] = {
         {"org": "uuid", "tasks": "uuid[]"},
         {"audit_org_target_ranges"},
     ),
+    "the read a wake asks for": lambda: (
+        steps._TURN_SQL,
+        steps._turn_params(ORG, SESSION, steps.OPERATION, str(TASK), NOW),
+        {"org": "uuid", "session": "uuid", "ref": "text", "read": "text", "rows": "bigint", "platform": "text"}
+        | {"created": "timestamptz", "late": "interval"},
+        {"audit_org_target_action_newest"},
+    ),
+    "the use of a task the hub created": lambda: (
+        orders._USED,
+        {"task": TASK, "org": ORG},
+        {"task": "uuid", "org": "uuid"},
+        {"audit_org_task_ranges", "audit_task_unplaced"},
+    ),
 }
 
 
@@ -160,3 +181,70 @@ def test_a_read_of_a_tasks_rows_leads_to_them_in_every_plan(connection: psycopg.
     connection.execute(statement, params).fetchall()
     for found in _plans(connection, statement, params, casts):
         assert found == indexes, (name, found)
+
+
+HELD = {
+    "task_id": {"github.quota_wait", "pr.conflict", "pr.outcome", "session.model_switched", "task.close", "task.create"}
+    | {"task.link", "task.mode_driver", "task.placement", "task.queue_wait", "task.unlink"},
+    "session_id": {"session.control", "session.prompt_refused", "task.moved", "task.queue_wait"},
+    "agent_id": set[str](),
+}
+"""The actions whose rows a partial index leads to by the task or the session alone."""
+
+
+def _texts(tree: ast.AST) -> Iterator[tuple[int, str]]:
+    """Every string of a module with its line; of one with expressions the text, each of these in its own words."""
+    inner = {id(n) for j in ast.walk(tree) if isinstance(j, ast.JoinedStr) for n in ast.walk(j) if n is not j}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.JoinedStr):
+            parts = (
+                f"{{{ast.unparse(n.value)}}}" if isinstance(n, ast.FormattedValue) else n.value for n in node.values
+            )
+            yield node.lineno, "".join(str(part) for part in parts)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in inner:
+            yield node.lineno, node.value
+
+
+def _reads(text: str) -> list[str]:
+    """What follows each read of the audit in a string, up to the next one."""
+    return re.split(r"\b(?:FROM|JOIN)\s+hub\.audit\b(?!_)", text)[1:]
+
+
+def _leads_nowhere(read: str) -> bool:
+    """Whether a read names a task, a session or an agent, but neither an organization nor only actions with an index
+    of their own. An action in the words of an expression is taken for a constant of the hub's."""
+    named = {name for name in HELD if re.search(rf"\b{name} (?:=|IN)", read)}
+    if not named or re.search(r"\borg_id (?:=|IS NULL)", read):
+        return False
+    lists = re.findall(r"\baction (?:=|IN) \(?((?:'[^']*'(?:, )?)+)", read)
+    actions = {action for found in lists for action in re.findall(r"'([^']*)'", found) if "{" not in action}
+    return not lists or not any(actions <= HELD[name] for name in named)
+
+
+def test_every_read_by_a_task_or_a_session_names_the_organization_or_an_action_with_an_index() -> None:
+    root = Path(agent_hub.__file__).parent
+    found = [
+        (f"{path.relative_to(root)}:{line}", read)
+        for path in sorted(root.rglob("*.py"))
+        for line, text in _texts(ast.parse(path.read_text()))
+        for read in _reads(text)
+    ]
+    assert len(found) > 100  # the search sees the reads
+    assert [place for place, read in found if _leads_nowhere(read)] == []
+
+
+@pytest.mark.parametrize(
+    ("read", "expected"),
+    [
+        (" a WHERE a.session_id = %(session)s ORDER BY a.seq DESC LIMIT %(rows)s", True),
+        (" WHERE task_id = %(task)s AND actor_kind NOT IN ('hub', 'device')", True),
+        (" a WHERE a.task_id = c.task_id AND a.action = %s", True),
+        (" WHERE task_id = %s AND (action = 'task.close' OR (action = 'task.fields' AND detail ? 'status'))", True),
+        (" a WHERE a.session_id = s.id AND a.action = 'task.close'", True),
+        (" a WHERE a.session_id = s.id AND a.action = 'session.control'", False),
+        (" WHERE org_id = %s AND task_id = %s", False),
+        (" WHERE seq = %s", False),
+    ],
+)
+def test_the_search_tells_a_read_without_an_index(read: str, expected: bool) -> None:
+    assert _leads_nowhere(read) is expected

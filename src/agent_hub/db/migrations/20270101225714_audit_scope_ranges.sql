@@ -12,8 +12,10 @@
 --   beside the columns of the first.
 -- - `audit_org_session_ranges` takes the place of `audit_org_session` and `audit_session`, with the result and the
 --   task.
+-- - `audit_task_unplaced` keeps what both lack: the few rows that name a task and no organization, as the refused request
+--   of a member that names nothing but the task. `agent_hub.redrepair.orders` asks for them by the task alone.
 --
--- Both have names of their own: a file outside a transaction renames no index, and each old one is dropped only after
+-- The first two have names of their own: a file outside a transaction renames no index, and each old one is dropped only after
 -- the new one stands, so an interrupted build leaves every read its index.
 --
 -- `CREATE INDEX CONCURRENTLY` blocks no writer and cannot run in a transaction block: `agent-hub migrate` runs this
@@ -26,6 +28,8 @@ DROP INDEX CONCURRENTLY IF EXISTS hub.audit_org_task_ranges;
 CREATE INDEX CONCURRENTLY audit_org_task_ranges ON hub.audit (org_id, task_id, wg_id, (- seq))
   INCLUDE (seq, action, at, result, session_id)
   WHERE org_id IS NOT NULL AND task_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS hub.audit_task_unplaced;
+CREATE INDEX CONCURRENTLY audit_task_unplaced ON hub.audit (task_id) WHERE org_id IS NULL AND task_id IS NOT NULL;
 DROP INDEX CONCURRENTLY IF EXISTS hub.audit_org_task;
 DROP INDEX CONCURRENTLY IF EXISTS hub.audit_task;
 
