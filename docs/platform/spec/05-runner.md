@@ -4465,7 +4465,8 @@ An entry under `models` opens no access: Codex's models are listed there with th
   The owner's own sessions run on the copy under the owner by the same rule (`cache.opened_copy`), also when it is read for the first time: a lower version than the one held by its ID gives them no login until the hub answers the newer one.
   When the clock of the author that signed the reset was ahead, a next version from an author with a right clock is refused as long as it names a time before the start; the device uses the login it holds until a later write.
   A reset of which the device reads only a version higher than the one it held looks like an ordinary write: it begins no generation, and the device knows of no reset then.
-  The list of an owner names versions alone, so after a change notice of the hub the device reads every listed record of that owner once, also at the version it holds (`subscriptions.noticed`, `cache.owed`).
+  The list of an owner names the version and the signature of each record, so after a change notice of the hub the device reads only the listed records it does not hold as exactly that login (`subscriptions._current`).
+  An older hub's list names no signature; there the device reads every listed record of that owner once after a notice, also at the version it holds (`subscriptions.noticed`, `cache.owed`).
   Only a read that may succeed later is repeated, with the next reconcile.
   A list without a notice reads changed versions, and at the same version only a record whose last answer was refused or whose copy under the owner has another signature than the one by ID (`subscriptions._outdated`).
   The address round and the pollers take the same one of two copies of a record (`subscriptions.one_copy_each`).

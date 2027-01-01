@@ -6090,6 +6090,10 @@
         },
         "updated_at": {
           "$ref": "../common.json#/$defs/time"
+        },
+        "sig": {
+          "$ref": "../common.json#/$defs/b64u_64",
+          "description": "the signature of the stored record, as its `sig`: with the ID and the version it names exactly one stored login, so a device reads only a record it does not hold (contracts/changes/LIST-SIG.md); absent from an older hub"
         }
       },
       "required": [
