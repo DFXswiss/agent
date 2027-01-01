@@ -12,14 +12,14 @@ without a conflict; a file without these lines is read as well and stays without
 column is read as one that is not ignored.
 
     python3 scripts/last_test_results.py --ignore "<run>" <time> <task>
-    python3 scripts/last_test_results.py --ignore "<run>" <time> "106.2 ms: <statement or call>"
+    python3 scripts/last_test_results.py --ignore "<run>" <time> "506.2 ms: <statement or call>"
     python3 scripts/last_test_results.py --unignore "<run>"
 
 set and take back `ignored_until`. Until that time (`2027-01-10T00:00:00Z`) the row holds nothing back, whatever it
 says. The entry of a time that is set says why (`refused`, ADR-3374), so a list without a folder of entries takes none:
 it names the agent.dfx.swiss task that repairs the row, at most `IGNORE_DAYS` days ahead, or, for a run that is red only
-because something took over 100 ms, the measured value with its statement or call, at most 30 days ahead. A time from
-before that rule stays until it comes, at most 30 days ahead at every moment a check reads it (`ignored` of
+because something took over the default maximum, the measured value with its statement or call, at most 30 days ahead. A
+time from before that rule stays until it comes, at most 30 days ahead at every moment a check reads it (`ignored` of
 `scripts/response_times.py`). When it may be used says `images/harness/topics/tests.md`. A pass that is entered takes
 the time back by itself. A failure leaves it, but takes back one with an overrun: nobody has said yet that the new run
 is red for that alone (`renewed`). Nothing here changes a result.
@@ -681,7 +681,9 @@ def refused(until: str, why: str, result: str, now: datetime) -> str:
     if over and result != "fail":
         return f"ignored until {until} for an overrun, but its last run is not red"
     if not over and not entries.TASK.fullmatch(why):
-        return f"ignored until {until} without the ID of the task that repairs it or an overrun of 100 ms"
+        return f"ignored until {until} without the ID of the task that repairs it or an overrun"
+    if over and not entries.over_maximum(why):
+        return f"ignored until {until} for a value within the default maximum of {entries.DEFAULT_MAX_MS:g} ms"
     return ""
 
 

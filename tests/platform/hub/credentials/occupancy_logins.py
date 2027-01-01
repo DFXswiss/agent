@@ -9,7 +9,7 @@ stored record), the device's that of M54's own measurement (its fixture `first` 
 `test_program_login_store_timing.py`: `login_timing.placed`), each with the scheduler's candidate population and the
 `TRIES` measured tasks (`occupancy_calls.candidates`). The owner's upload names an account (`account_ref`), a login of
 another account each call, as V48's own test sends it, so the route reads and writes the account's naming
-(`accounts.same`, `accounts.uploaded`). Every single call is held to 100 ms. Each scene runs once with the switch
+(`accounts.same`, `accounts.uploaded`). Every single call is held to the maximum. Each scene runs once with the switch
 `central_images` off and once with it on, in a file of its own each (`test_occupancy_my_login_timing.py` and
 `test_occupancy_my_login_on_timing.py`, `test_occupancy_device_login_timing.py` and
 `test_occupancy_device_login_on_timing.py`): each run builds the whole estate, so one file per run keeps each well
@@ -20,8 +20,8 @@ session of the owner, 23 in these estates) run on the real notification worker, 
 not inline in the request as the test hub's default runs them: inline they were measured as part of each call (on
 develop e125d7f about 535 of the 905 statements of an owner's upload, among them 44 task locks, and most of its 112 to
 259 ms). Both workers are drained before each call, outside the measure (as
-`tests/platform/hub/scheduler/test_after_answer_timing.py` does); every statement they run stays held to 100 ms by the
-statement guard (`tests/platform/hub/statement_budget.py`)."""
+`tests/platform/hub/scheduler/test_after_answer_timing.py` does); every statement they run stays held to the maximum by
+the statement guard (`tests/platform/hub/statement_budget.py`)."""
 
 from __future__ import annotations
 

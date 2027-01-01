@@ -1,7 +1,7 @@
 """U-HUB-scheduler (timing, rule E-87, ADR-1191 sections 1, 2 and 6, ML-05): `PUT /v1/tasks/{task}/model` that takes a
 start back from a device without `task.model` and places its successor (`agent_hub.models.choice.replace_outdated`,
 which counts the occupancy in `load.decide`), at a volume like production's with the switch `central_images` off and
-on, every single call within 100 ms (`tests/platform/hub/scheduler/occupancy_calls.py`; the estate is the fixture
+on, every single call within the maximum (`tests/platform/hub/scheduler/occupancy_calls.py`; the estate is the fixture
 `scheduler_estate`). The route's inventory entry V25 is no exemption: a call over the bound fails with the switch off
 as well, a finding about the existing call."""
 
@@ -20,7 +20,7 @@ MODEL = "claude-opus-4-8"
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 @switched_off  # the choice of a model as `tests/platform/hub/tasks/test_model.py` makes it
-def test_a_model_choice_that_places_a_successor_answers_within_100_ms(
+def test_a_model_choice_that_places_a_successor_answers_within_the_maximum(
     scheduler_estate: Estate,
     migrated_db: HubDatabase,
     monkeypatch: pytest.MonkeyPatch,

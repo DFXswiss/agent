@@ -1156,3 +1156,13 @@ The rule stands in `docs/a38.md`, "Which reviews Ready and a merge need"; these 
 | Entry | Statement | Now | Note |
 |---|---|---|---|
 | topic `tests` | red only for over 100 ms, no task: an ignore that names the overrun | topic `tests` | replaced: a time over a bound never makes a test run red and never ignores one of its rows |
+
+## Every endpoint has its own maximum response time
+
+[ADR-4525](adr/4525-every-endpoint-has-its-own-maximum-response-time.md) replaced these statements; the rule stands in `docs/a38.md`.
+
+| Entry | Statement | Now | Note |
+|---|---|---|---|
+| topic `tests` | a value over 100 ms is entered as it is and named | topic `tests` | replaced: a value over its maximum |
+| topic `tests` | a value over 100 ms for a reason outside the change holds nothing | topic `tests` | replaced: a value over its maximum |
+| topic `reviews` | `rule`: such as the limit of 100 ms for every call | topic `reviews` | replaced: the maximum response time of an endpoint |

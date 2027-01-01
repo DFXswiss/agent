@@ -1252,14 +1252,14 @@ def test_a_write_during_a_decision_leaves_nothing_alone(monkeypatch: pytest.Monk
     monkeypatch.setattr(db_pool, "transaction", opened)
     built, pull = NOW - timedelta(seconds=5), (UUID(int=1), NUMBER)
 
-    def overtaken(*_args: Any) -> tuple[bool, datetime]:
+    def overtaken(*_args: Any, **_kwargs: Any) -> tuple[bool, datetime]:
         unlinked.forget()  # the write commits after the decision's read
         return False, built
 
     monkeypatch.setattr(unlinked, "_decide_one", overtaken)
     assert unlinked.decide(None, NOW, [pull]) == 0
     assert unlinked.LEFT == {}
-    monkeypatch.setattr(unlinked, "_decide_one", lambda *_args: (False, built))
+    monkeypatch.setattr(unlinked, "_decide_one", lambda *_args, **_kwargs: (False, built))
     assert unlinked.decide(None, NOW, [pull]) == 0  # no write meanwhile: left alone as before
     left = {pull: (built, NOW + timedelta(seconds=unlinked.LEFT_SECONDS))}
     assert left == unlinked.LEFT

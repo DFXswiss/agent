@@ -1,6 +1,6 @@
 """U-HUB-coordinator (timing, ADR-1191): the figures of the largest question, `TASKS` tasks over 62 days
 (`agent_hub.coordinator.figurestore`), on a real PostgreSQL. Every statement of the job and of the route is judged by
-itself: the slowest of each shape stays within `timing.BUDGET_SECONDS` (`Statements`). The job reads every task and pull
+itself: the slowest of each shape stays within the default maximum (`Statements`). The job reads every task and pull
 request in transactions of its own, so each of them is timed as well, and the pure computing once; the route shows the
 stored answer in every one of `ASKS` requests below the default maximum of an endpoint.
 
@@ -22,7 +22,7 @@ from agent_hub.coordinator import figures, figurestore, light
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.coordinator.test_coordinator import _now, _on
 from tests.platform.hub.coordinator.test_figurestore import GITHUB, _audit, _context, _path
@@ -88,7 +88,7 @@ class Statements:
     def over(self) -> list[str]:
         """Those of `ranked` above the bound of a statement."""
         with self.lock:
-            count = sum(seconds > timing.BUDGET_SECONDS for seconds in self.slowest.values())
+            count = sum(seconds > maximum.DEFAULT_SECONDS for seconds in self.slowest.values())
         return self.ranked()[:count]
 
 

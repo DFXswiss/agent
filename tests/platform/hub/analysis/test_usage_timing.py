@@ -1,7 +1,7 @@
-"""U-HUB-analysis (time, V54, ADR-1191): `GET /v1/device/workgroups/{wg}/usage` answers every request within 100 ms with
-40,000 sessions of 20,000 tasks and 300,000 operations of one workgroup over the longest period of 92 days: the first
-page with the total, a later page, per task and per session. Every request, the first one after the seed as well, is
-timed at the hub, from the request to the last byte of its answer (`Reads.timed`).
+"""U-HUB-analysis (time, V54, ADR-1191): `GET /v1/device/workgroups/{wg}/usage` answers every request within the maximum
+with 40,000 sessions of 20,000 tasks and 300,000 operations of one workgroup over the longest period of 92 days: the
+first page with the total, a later page, per task and per session. Every request, the first one after the seed as well,
+is timed at the hub, from the request to the last byte of its answer (`Reads.timed`).
 
 The kept figures (`agent_hub.analysis.figures`) are measured with it, each single statement within the same bound: every
 step of the job's fold, and the writes that change a figure: an update of a counter or of an operation's state and
@@ -26,6 +26,7 @@ import pytest
 from agent_hub.analysis import figures
 from agent_hub.analysis.reads import tasks_statement
 from agent_hub.crypto.encoding import format_time
+from agent_hub.http import maximum
 from tests.platform.hub.analysis.support import Reads, pages_read
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet
@@ -37,7 +38,7 @@ SESSIONS = 2 * TASKS
 OPERATIONS = 300_000
 DAYS = 91
 CALLS = 20
-BOUND_MS = 100.0
+BOUND_MS = maximum.of_ms("GET /v1/device/workgroups/{wg}/usage")
 WRITTEN = 2_000
 """The writes of each kind: as many as 200 a second between two passes of the job, each to another session or all to
 one."""
@@ -152,7 +153,7 @@ class _Writer(threading.Thread):
 
 
 @pytest.mark.timing
-def test_every_usage_request_stays_within_100_ms_at_volume(
+def test_every_usage_request_stays_within_the_maximum_at_volume(
     world: World, fleet: Fleet, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     reads = Reads.build(world, fleet)
@@ -215,7 +216,7 @@ def test_every_usage_request_stays_within_100_ms_at_volume(
 
 @pytest.mark.timing
 @pytest.mark.parametrize("queue", _QUEUES)
-def test_every_step_beside_held_sessions_stays_within_100_ms(
+def test_every_step_beside_held_sessions_stays_within_the_maximum(
     world: World, fleet: Fleet, migrated_db: HubDatabase, queue: str
 ) -> None:
     """However many changes wait and whichever of them are of sessions another transaction holds, every step on one

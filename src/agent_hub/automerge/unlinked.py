@@ -74,6 +74,7 @@ from agent_hub.automerge import holds, hubfacts, owners, review_columns, selfmer
 from agent_hub.automerge.conditions import Conditions, first_missing, ready_wanted
 from agent_hub.errors import HubError
 from agent_hub.mergepolicy import constraints as wg_constraints
+from agent_hub.mergepolicy import kept as wg_kept
 from agent_hub.merging import is_release
 from agent_hub.merging import policy as merging_policy
 from agent_hub.merging import requests as merge_requests
@@ -90,10 +91,11 @@ RELEASE = ("main", "master", "staging")
 TOLD_MAX = 20_000
 """The memory bound of `TOLD`: at the bound it is emptied, which costs one audit row more."""
 Told = tuple[tuple[str, int, str], str]
-"""One audited reason of a decision: the pull request's repository, number and head, and the reason (`_told`)."""
+"""One audited reason of a decision: the pull request's repository, number and head, and the reason with its cause
+(`_told`)."""
 TOLD: dict[tuple[str, int, str], str] = {}
-"""The reason last audited per pull request and head of this process (`_told`), entered only after the commit of the
-audit row (`_remember`)."""
+"""The reason, with its cause, last audited per pull request and head of this process (`_told`), entered only after the
+commit of the audit row (`_remember`)."""
 _TOLD_LOCK = threading.Lock()
 
 LASTING: LiteralString = (
@@ -235,18 +237,42 @@ def key_of(repo: str, number: int, head_sha: str, attempt: int = 1) -> str:
     return f"owner-{digest}-{attempt}"
 
 
+Causes = dict[UUID, wg_constraints.Cause]
+"""What the hub keeps of the workgroups whose pull requests a pass found waiting for it (`_cause`)."""
+
+
+def _cause(connection: Connection, wg: UUID, causes: Causes) -> str | None:
+    """Why the hub keeps no current constraints of the workgroup it does not judge (`store._cause`), None when its
+    settings themselves leave the merge to a person; read once per workgroup and pass (`causes`)."""
+    if wg not in causes:
+        causes.update(wg_constraints.causes(connection, [wg]))
+    state = causes[wg].state
+    return None if state == wg_kept.CURRENT else state
+
+
 def _told(
-    connection: Connection, row: tuple[Any, ...], number: int, reason: str, now: datetime, *, told: list[Told]
+    connection: Connection,
+    row: tuple[Any, ...],
+    number: int,
+    reason: str,
+    now: datetime,
+    *,
+    causes: Causes,
+    audited: list[Told],
 ) -> None:
-    """Audit why the head of the pull request waits, once per head and reason (`TOLD`); `told` gets what was audited,
-    which the caller remembers once the audit row committed (`_remember`)."""
+    """Audit why the head of the pull request waits, once per head, reason and cause (`TOLD`, `_cause`); `audited` gets
+    what was audited, which the caller remembers once the audit row committed (`_remember`)."""
     org, wg, repo, head, pull_id = row[0], row[1], str(row[2]), str(row[4]), row[5]
-    key = (repo.lower(), number, head)
+    cause = _cause(connection, cast(UUID, wg), causes) if reason == store.CONSTRAINTS_UNJUDGED else None
+    key, told = (repo.lower(), number, head), reason if cause is None else f"{reason}:{cause}"
     with _TOLD_LOCK:
-        if TOLD.get(key) == reason:
+        if TOLD.get(key) == told:
             return
-    told.append((key, reason))
+    audited.append((key, told))
     merged_by = "hub" if reason in WAITS_FOR_THE_HUB else "person"
+    detail: dict[str, Any] = {"number": number, "reason": reason, "merged_by": merged_by}
+    if cause is not None:
+        detail["cause"] = cause
     append_audit(
         connection,
         AuditRow(
@@ -258,7 +284,7 @@ def _told(
             wg_id=cast(UUID, wg),
             target_kind="pull",
             target_id=str(pull_id),
-            detail={"number": number, "reason": reason, "merged_by": merged_by},
+            detail=detail,
         ),
     )
 
@@ -315,11 +341,11 @@ def _hand_over(connection: Connection, row: tuple[Any, ...], number: int, now: d
 
 
 def _decide_one(
-    connection: Connection, repo_id: UUID, number: int, now: datetime, told: list[Told]
+    connection: Connection, repo_id: UUID, number: int, now: datetime, *, causes: Causes, audited: list[Told]
 ) -> tuple[bool, datetime | None]:
     """Decide one pull request (module docstring), inside the caller's transaction: whether it was handed to the
-    merge executor, and the build of the facts it was decided on (None when nothing was decided); `told` gets the
-    reason it audited (`_told`)."""
+    merge executor, and the build of the facts it was decided on (None when nothing was decided). `causes`: what the
+    pass read of the workgroups so far (`_cause`); `audited` gets the reason it audited (`_told`)."""
     from agent_hub.operations import readying  # noqa: PLC0415 - `operations` reaches this module through its imports
 
     try_audit_lock(connection)
@@ -341,7 +367,7 @@ def _decide_one(
     # final check does (`merging.requests.owner_hold`)
     held = "off" if off else "release_base" if released(str(base)) else "link_conditions" if conditioned else None
     if held is not None:
-        _told(connection, row, number, held, now, told=told)
+        _told(connection, row, number, held, now, causes=causes, audited=audited)
         return False, built
     kept = hubfacts.Kept(
         repo_id,
@@ -367,11 +393,11 @@ def _decide_one(
             )
             # no further Ready of the head follows by itself: the audit names why, and that a person goes on
             missing = readying.PERSON_GOES_ON.get(outcome, missing)
-        _told(connection, row, number, missing, now, told=told)
+        _told(connection, row, number, missing, now, causes=causes, audited=audited)
         return False, built
     reason = _hand_over(connection, row, number, now, int(attempts) + 1)
     if reason is not None:
-        _told(connection, row, number, reason, now, told=told)
+        _told(connection, row, number, reason, now, causes=causes, audited=audited)
         return False, built
     return True, built
 
@@ -431,12 +457,13 @@ def decide(pool: Any, now: datetime, pulls: list[tuple[UUID, int]], seen: list[t
     from agent_hub.db.pool import transaction  # noqa: PLC0415 - the hub's pool helper, as `hubdecide`
 
     handed = 0
+    causes: Causes = {}
     for repo_id, number in list(dict.fromkeys(pulls))[:PER_PASS]:
         told: list[Told] = []
         generation = _generation()  # before the read: a write after it is never lost (`_leave`)
         try:
             with transaction(pool) as connection:
-                ordered, built = _decide_one(connection, repo_id, number, now, told)
+                ordered, built = _decide_one(connection, repo_id, number, now, causes=causes, audited=told)
         except (AuditHeld, psycopg.errors.LockNotAvailable):
             break  # the next sweep decides it and the rest of this pass
         except Exception:  # one pull request never stops the pass

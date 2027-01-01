@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| POST | `/v1/device-requests` | browser | plain | violation [V61](../V61.md) |
+| POST | `/v1/device-requests` | browser | plain | holds [M-PR4525](../M-PR4525.md) |

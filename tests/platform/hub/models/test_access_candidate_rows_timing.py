@@ -17,8 +17,8 @@ defines the restart: the stored rows are what a restarted hub finds; then the si
 makes them before it serves, `_started`); and right after a restart once that job has run.
 The rows are built before the first timed request by the job (`candidate_rows.rebuild`), as a running hub has them.
 
-**The verdict.** Every request of every series fails the test when the hub or the client measures it at 100 ms or more
-(`BOUND`, 0.1 s): strict, every single request, no retry, no percentile, no listed exception. Every statement stays
+**The verdict.** Every request of every series fails the test when the hub or the client measures it at the maximum or
+more (`BOUND`): strict, every single request, no retry, no percentile, no listed exception. Every statement stays
 within the budget (`statement_budget`). Each request decided over every candidate (`_decided`), and in the warm and
 restarted series no verdict was judged in the request (`_judged`: no signature check of a record, every candidate's
 verdict came from its row).
@@ -40,7 +40,7 @@ import pytest
 
 from agent_hub.agents import review_child
 from agent_hub.db.pool import configure_warm, transaction
-from agent_hub.http import pipeline, timing
+from agent_hub.http import maximum, pipeline, timing
 from agent_hub.models import candidate_rows
 from agent_hub.orgs import logs
 from agent_hub.scheduler import settings
@@ -56,8 +56,8 @@ from tests.platform.hub.models.test_access import _settings
 from tests.platform.hub.models.test_pinned import _desk, _obeying
 from tests.platform.hub.quiet import quiet
 
-BOUND = 0.1
-"""ADR-1191 section 1: every call within 100 ms, each single one."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every call within the maximum, each single one."""
 CANDIDATES = 1_000
 TRIES = 20
 SMALL = {"CANDIDATES": 6, "TRIES": 2}
@@ -261,17 +261,18 @@ def broken_of(figures: dict[tuple[str, str], list[tuple[float, float]]]) -> list
         count = sum(1 for item in found if max(item) >= BOUND)
         if count:
             slowest = max(max(item) for item in found) * 1000
-            broken.append(f"{call}, {state}: {count} of {len(found)} at 100 ms or more, slowest {slowest:.1f} ms")
+            broken.append(f"{call}, {state}: {count} of {len(found)} at the maximum or more, slowest {slowest:.1f} ms")
     return broken
 
 
 def test_broken_of_names_every_request_at_the_bound_and_nothing_below() -> None:
     figures = {
-        ("POST /v1/tasks", WARM): [(0.0999, 0.0999), (0.05, 0.06)],
-        ("POST /v1/tasks", BEFORE): [(0.05, 0.1), (0.101, 0.02), (0.01, 0.01)],
+        ("POST /v1/tasks", WARM): [(0.999 * BOUND, 0.999 * BOUND), (0.05, 0.06)],
+        ("POST /v1/tasks", BEFORE): [(0.05, BOUND), (1.01 * BOUND, 0.02), (0.01, 0.01)],
     }
     assert broken_of(figures) == [
-        "POST /v1/tasks, after a restart before the job: 2 of 3 at 100 ms or more, slowest 101.0 ms"
+        "POST /v1/tasks, after a restart before the job: 2 of 3 at the maximum or more, slowest"
+        f" {1.01 * BOUND * 1000:.1f} ms"
     ]
 
 
@@ -332,11 +333,11 @@ def _requests(
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
 @pytest.mark.usefixtures("estate")
-def test_the_requests_that_decide_an_access_answer_within_100_ms_at_a_thousand_candidates(
+def test_the_requests_that_decide_an_access_answer_within_the_maximum_at_a_thousand_candidates(
     keys: Keys, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     broken = broken_of(_requests(keys, caplog, monkeypatch))
-    assert broken == [], f"at 100 ms or more: {broken}"
+    assert broken == [], f"at the maximum or more: {broken}"
 
 
 @pytest.mark.parametrize("estate", [2], indirect=True, ids=["two owners"])

@@ -34,7 +34,7 @@ requests of the hub's own pass on 1,000 heads:
 Every timed call is measured, none is left out as a warm-up (`every_call`). The maximum, 99th percentile and
 median are printed only as an aid for reports. The test judges no time (ADR-3753): the slowest call of each statement
 goes to `tests/platform/hub/measured.py` as its piece of work (`WORKS`), and the row `WORK <name>` of the response-time
-list, entered from a measuring run, judges it at 100 ms."""
+list, entered from a measuring run, judges it at the maximum."""
 
 from __future__ import annotations
 

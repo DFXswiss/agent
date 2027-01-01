@@ -1,5 +1,5 @@
 """U-HUB-subscriptions (the steps one request writes, migration 20261226092037_subscription_step_gap; ADR-1191: every
-hub call within 100 ms): a kept sample writes in its request only the steps of each length near it (`steps.LIVE` on
+hub call within the maximum): a kept sample writes in its request only the steps of each length near it (`steps.LIVE` on
 each side of the step that holds it), whatever the gap before it, and names itself in `hub.subscription_step_gap`
 when it changes more; the job `subscriptions.fill_gaps` (`steps.fill_gap`) then writes every step of it with the write
 path's own function. Every test compares what the request wrote with the computation from every stored sample, and the
