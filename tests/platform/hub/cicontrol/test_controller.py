@@ -54,6 +54,8 @@ from tests.platform.hub.quiet import quiet
 from tests.platform.hub.tasks.support import audit_rows
 
 __all__ = ["github", "scene"]
+OPEN_PULLS, KEPT_ROWS = 1_000, 100_000
+"""Far more open pull requests than a repository whose checks the platform runs has, and audit rows of checks."""
 
 
 def test_a_reviewed_head_runs_its_light_checks_on_a_device_and_shows_them(scene: Scene) -> None:
@@ -707,6 +709,89 @@ def test_the_statements_that_keep_why_checks_wait_stay_within_100_ms(scene: Scen
     _each_call("a decision without room", judged)
 
 
+@pytest.mark.timing
+def test_the_statements_that_take_a_head_stay_within_100_ms(scene: Scene, migrated_db: HubDatabase) -> None:
+    """ADR-1191, each call on a real PostgreSQL: `OPEN_PULLS` open pull requests nobody leads, half of them too young
+    to count as one, beside the audit rows of `KEPT_ROWS` checks of the organization."""
+    fixed = nobody_leads(scene)
+    org = str(scene.desk.org)
+    with migrated_db.admin() as admin, admin.transaction():
+        admin.execute("SET LOCAL session_replication_role = replica")
+        admin.execute(
+            "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+            " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by)"
+            " SELECT gen_random_uuid(), %s, %s, 1000 + n, 'Invented change', 'dev-one', false, 'open', 'develop',"
+            " 'feature', lpad(to_hex(n), 40, '0'), now() - (n %% 2) * interval '10 minutes', now(), 'waiting', true,"
+            " false, false, now(), 'reconcile' FROM generate_series(1, %s::integer) AS n",
+            (org, scene.repo, OPEN_PULLS),
+        )
+        admin.execute(
+            "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+            " SELECT gen_random_uuid(), %s, %s, 1000 + n, %s, 'title', now() FROM generate_series(1, %s::integer) AS n",
+            (org, scene.repo, scene.task, OPEN_PULLS),
+        )
+        admin.execute(
+            "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read,"
+            " built_at, source_read_at) SELECT %s, 1000 + n, %s, lpad(to_hex(n), 40, '0'), 'develop', %s::jsonb, true,"
+            " now(), now() FROM generate_series(1, %s::integer) AS n",
+            (scene.repo, org, '{"fork": false}', OPEN_PULLS),
+        )
+        admin.execute(
+            "INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, task_id, target_kind, target_id,"
+            " detail, prev_hash, hash) SELECT h.seq + n, date_trunc('milliseconds', now()), 'hub', 'ci.job', 'ok', %s,"
+            " %s, 'ci_job', 'ci:' || lpad(to_hex(n / 3), 24, '0') || CASE n %% 3 WHEN 0 THEN '' ELSE"
+            " ':0000000' || n %% 3 END, %s::jsonb, repeat('0', 64), encode(sha256(('row-' || n)::bytea), 'hex')"
+            " FROM (SELECT coalesce(max(seq), 1) AS seq FROM hub.audit) h, generate_series(1, %s::integer) AS n",
+            (org, fixed, '{"stage": "ended", "basis": "pull_request"}', KEPT_ROWS),
+        )
+    quiet(migrated_db, "hub.core_pull", "hub.core_pull_task", "hub.core_pull_facts", "hub.audit")
+    definition = scene.github.at("", "", "")
+    assert definition is not None
+    now = scene.hub.clock()
+    with scene.hub.pool.connection() as connection:
+        found = store.pulls(connection, True)
+        bearers = store.bearers(connection, found)
+        _each_call("the end of the next wait", lambda: store.settles(connection))
+        assert store.settles(connection) is not None
+        _each_call("the open pull requests", lambda: store.pulls(connection, True))
+        _each_call("one of them", lambda: store.pull(connection, True, found[-1].key))
+    free = [pull for pull in found if pull.unled]
+    assert (len(found), len(free)) == (OPEN_PULLS + 1, OPEN_PULLS // 2 + 1)
+    waiting = iter(free)
+
+    def taken() -> None:
+        pull = next(waiting)
+        with scene.hub.pool.connection() as connection:
+            assert store.open_head(connection, pull, bearers[pull.key], definition, now) == []
+
+    _each_call("a head with its checks and its audit row", taken)
+    scene.desk.execute("UPDATE hub.ci_head SET basis = NULL")
+    head = scene.desk.rows("SELECT id FROM hub.ci_head LIMIT 1")[0][0]
+
+    detail = {"stage": "accepted", "reason": None, "result": None, "duration_ms": None, "workvm_id": None}
+
+    def booked() -> None:
+        with scene.hub.pool.connection() as connection:
+            store._audit(connection, head, now, detail, None)
+
+    _each_call("an audit row of a head from before its ground was kept", booked)
+    device = str(scene.checkpoints.outbox.device.id)
+    scene.desk.execute(
+        "INSERT INTO hub.ci_placement (id, check_id, session_id, wg_id, cpus, memory_mib, priority, state, target_id,"
+        " created_at, placed_at) SELECT gen_random_uuid(), c.id, h.session_id, h.wg_id, c.cpus, 2048, 2, 'placed', %s,"
+        " now(), now() FROM hub.ci_check c JOIN hub.ci_head h ON h.id = c.head_id",
+        device,
+    )
+    scene.desk.execute("UPDATE hub.ci_check SET url = %s, base_url = %s, url_at = now()", LINK, BASE_LINK)
+    heads = iter([row[0] for row in scene.desk.rows("SELECT id FROM hub.ci_head")])
+
+    def renewed() -> None:
+        with scene.hub.pool.connection() as connection:
+            assert store._renew_base(connection, next(heads), now) == [device, device]
+
+    _each_call("the merge base of a head whose two checks wait on a device with their links, given up", renewed)
+
+
 def test_a_judgement_stands_for_a_while_when_the_next_round_gets_no_lock(
     scene: Scene, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1124,6 +1209,72 @@ def test_the_checks_begin_at_the_end_of_the_wait_and_not_at_a_later_pass(
     assert len(woken) == 1  # a device's controller leads
 
 
+def test_a_plan_beside_the_reports_at_the_end_of_the_wait_looks_again_right_after(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reports hold the lock of the heads on their own connection when the wait ends: the plan opens, lets go and
+    queues nothing then, and the next one begins by a wake, not by the interval (KONZEPT E-105)."""
+    woken: list[tuple[str, float]] = []
+    monkeypatch.setattr(jobs, "wake", lambda name, after=0.0: woken.append((name, after)))
+    again = (PLAN_JOB, jobs.TAKEN_S)
+    nobody_leads(scene)
+    scene.set(created_at=datetime.now(UTC) - unled.SETTLE + timedelta(seconds=60))
+    jobs.plan(scene.context)
+    assert scene.checks() == {}
+    assert again not in woken
+    scene.set(created_at=datetime.now(UTC) - unled.SETTLE - timedelta(seconds=1))  # the moment came
+    holds, go_on, follow = threading.Event(), threading.Event(), store.follow
+
+    def slow(*args: Any) -> Any:
+        holds.set()
+        assert go_on.wait(30)
+        return follow(*args)
+
+    monkeypatch.setattr(store, "follow", slow)
+    reports = threading.Thread(target=jobs.follow, args=(scene.context,))
+    reports.start()
+    try:
+        assert holds.wait(30)
+        woken.clear()
+        jobs.plan(scene.context)
+        assert scene.checks() == {}
+        assert woken == [again]
+    finally:
+        go_on.set()
+        reports.join(30)
+    woken.clear()
+    jobs.plan(scene.context)
+    assert set(scene.checks()) == {"checks", "format"}
+    assert again not in woken
+
+
+@pytest.mark.parametrize("waited", [False, True])
+def test_the_close_of_the_last_task_of_a_pull_request_begins_a_plan(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, *, waited: bool
+) -> None:
+    """The task closes before the end of the wait, which no plan saw while the task was open, or after it: the signal of
+    its close begins the plan, which wakes the next one for that end or takes the head at once (KONZEPT E-105)."""
+    woken: list[float] = []
+    monkeypatch.setattr(jobs, "wake", lambda name, after=0.0: woken.append(after) if name == PLAN_JOB else None)
+    nobody_leads(scene)
+    scene.desk.execute("UPDATE hub.task SET state = 'idle', closed_at = NULL WHERE id = %s", scene.task)
+    opened = datetime.now(UTC) - unled.SETTLE
+    scene.set(created_at=opened - timedelta(seconds=60) if waited else opened + timedelta(seconds=60))
+    jobs.plan(scene.context)
+    assert (woken, scene.checks()) == ([], {})  # an open task leads it
+    before = runner.wakes(PLAN_JOB)
+    closed = scene.checkpoints.scene.writer.browser.post(f"/v1/tasks/{scene.task}/close", json={})
+    assert closed.status_code == 200, closed.text
+    assert runner.wakes(PLAN_JOB) > before
+    jobs.plan(scene.context)
+    if waited:
+        assert (woken, set(scene.checks())) == ([], {"checks", "format"})
+        return
+    assert scene.checks() == {}
+    [after] = woken
+    assert 30 < after <= 60
+
+
 @pytest.mark.parametrize("taken_over", [True, False])
 def test_every_audit_row_of_a_head_names_the_ground_it_was_taken_on(scene: Scene, *, taken_over: bool) -> None:
     """Who is responsible for the pull request changes while its checks run."""
@@ -1142,13 +1293,17 @@ def test_every_audit_row_of_a_head_names_the_ground_it_was_taken_on(scene: Scene
     assert kept == [("accepted", basis), ("ended", basis), ("ended", basis)]
 
 
-def test_a_head_from_before_its_ground_was_kept_is_booked_by_its_pull_request(scene: Scene) -> None:
+def test_a_head_from_before_its_ground_was_kept_is_booked_as_it_was_accepted(scene: Scene) -> None:
+    """A task takes the pull request over between the acceptance and the end of the checks."""
     nobody_leads(scene)
     scene.turn()
     scene.desk.execute("UPDATE hub.ci_head SET basis = NULL")
+    scene.desk.execute("UPDATE hub.task SET state = 'idle', closed_at = NULL WHERE id = %s", scene.task)
+    scene.set(responsible_task=scene.task)
     scene.carry()
     scene.turn()
-    assert {row[3]["basis"] for row in audit_rows(scene.desk, "ci.job")} == {"repository_task"}
+    kept = [(row[3]["stage"], row[3]["basis"]) for row in audit_rows(scene.desk, "ci.job")]
+    assert kept == [(stage, "repository_task") for stage in ("accepted", "ended", "ended")]
 
 
 def test_a_held_head_is_let_go_without_a_review_only_while_the_hub_leads(scene: Scene) -> None:
@@ -1274,6 +1429,70 @@ def test_a_rerun_reads_the_merge_base_of_the_head_again(scene: Scene) -> None:
     assert scene.github.compared == [f"develop...{HEAD}"] * 2
 
 
+def test_an_order_read_before_the_merge_base_is_renewed_is_not_claimed_after_it(scene: Scene) -> None:
+    """A device holds the order of a check that waits while a start of another one gives the merge base up: its claim is
+    refused, and the check runs under a new order beside the later merge base."""
+    scene.review()
+    scene.turn()
+    scene.carry()
+    scene.turn()
+    scene.start("checks", "format", rerun=True)
+    scene.turn()
+    held = {order["check"]["name"]: order for order in scene.orders()}
+    assert {order["base"]["sha"] for order in held.values()} == {MERGE_BASE}
+    assert scene.report(held["checks"], "running")["claimed"] is True
+    scene.report(held["checks"], "ended")
+    jobs.plan(scene.context)
+    scene.start("checks", rerun=True)
+    jobs.plan(scene.context)
+    client = scene.checkpoints.client()
+    claim = {"id": held["format"]["id"], "state": "running"}
+    assert client.post("/v1/device/ci-placements/report", json=claim).json()["claimed"] is False
+    scene.github.merge_base = "c" * 40
+    scene.turn()
+    fresh = {order["check"]["name"]: order for order in scene.orders()}
+    assert {name: order["base"]["sha"] for name, order in fresh.items()} == {"checks": "c" * 40, "format": "c" * 40}
+    assert fresh["format"]["id"] != held["format"]["id"]
+    runs = scene.desk.rows("SELECT n, attempt, state, reason FROM hub.ci_check WHERE name = 'format' ORDER BY n")
+    assert [tuple(row) for row in runs[1:]] == [(2, 1, "cancelled", "superseded"), (3, 1, "queued", None)]
+    assert scene.carry() == ["checks", "format"]
+    scene.turn()
+    assert scene.github.last() == ("success", "2 of 2 passed")
+
+
+def test_a_check_claimed_before_the_merge_base_is_renewed_goes_on(scene: Scene) -> None:
+    """Its claim is at the hub, and no pass took it into the check yet."""
+    scene.review()
+    scene.turn()
+    orders = {order["check"]["name"]: order for order in scene.orders()}
+    scene.report(orders["format"], "running")
+    [(head,)] = scene.desk.rows("SELECT id FROM hub.ci_head")
+    with scene.hub.pool.connection() as start:
+        told = store._renew_base(start, head, scene.hub.clock())
+    assert told == [str(scene.checkpoints.outbox.device.id)]  # of the other check
+    jobs.plan(scene.context)
+    assert scene.checks() == {"checks": ("queued", None, 2), "format": ("running", None, 1)}
+    assert scene.report(orders["format"], "ended")["state"] == "ended"
+
+
+def test_a_check_with_the_link_of_its_head_alone_waits_for_both(scene: Scene) -> None:
+    """A hub from before the merge base kept a fresh link of the head; its successor takes the placed check over."""
+    scene.review()
+    scene.turn()
+    scene.desk.execute("UPDATE hub.ci_check SET base_url = NULL")
+    assert [(order["url"], order["base"]) for order in scene.orders()] == [(None, None)] * 2
+    assert jobs.links(scene.context) == 2  # at once, not when the kept link is old
+    assert [order["base"] for order in scene.orders()] == [{"sha": MERGE_BASE, "url": BASE_LINK}] * 2
+    scene.desk.execute("UPDATE hub.ci_check SET base_url = NULL")
+    scene.github.linked = False
+    scene.hub.clock.advance(int(sources.GIVE_UP.total_seconds()))
+    scene.desk.online(scene.checkpoints.outbox.device)
+    jobs.links(scene.context)
+    assert scene.orders() == []
+    jobs.plan(scene.context)
+    assert scene.checks()["checks"] == ("queued", "transfer_failed", 2)
+
+
 def test_links_fetched_for_a_former_merge_base_are_not_kept(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
     """A new start gives the merge base up while GitHub answers: the checks wait for the links of the next one."""
     fetched = jobs.Fetched.links
@@ -1306,7 +1525,7 @@ def test_links_are_not_kept_beside_a_start_that_gives_up_the_merge_base(scene: S
     assert scene.bases() == 1
     [(head,)] = scene.desk.rows("SELECT id FROM hub.ci_head")
     with scene.hub.pool.connection() as start:
-        store._renew_base(start, head)
+        store._renew_base(start, head, scene.hub.clock())
         assert jobs.links(scene.context) == 0
     assert [(order["url"], order["base"]) for order in scene.orders()] == [(None, None)] * 2
     scene.github.merge_base = "c" * 40

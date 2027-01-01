@@ -2720,6 +2720,7 @@ One rule goes beyond section 18.1 ([ADR-1921](../adr/1921-the-develop-merge-gate
 
 - No open task created it or is named by its title, and five minutes passed since it was opened (`agent_hub.prflow.unled.IS_ONE`).
   A plan that sees a younger one wakes the next plan for the end of that wait, so no later interval decides when the checks begin ([E-105](../KONZEPT.md#e-105)).
+  A task that closes or opens again begins a plan as well (`cicontrol.signals`), because the last open task of a pull request can close shortly before or after the end of that wait.
 - No open task is responsible for it otherwise, such as one that took it over: that task has the Review 1 given, so the hold stays (`cicontrol.store.UNLED`).
 - It goes into the default branch of the repository, so the definition of its checks is one that was merged there.
 - Its head is proven to lie in the repository itself, by the kept facts or by the mirror of GitHub (`cicontrol.store.OWN`); a fork's head, or one nobody has proven yet, gets no check.
@@ -2757,6 +2758,7 @@ Accepted, because the same person can push to `develop` or open a pull request t
    The VM also gets the merge base of the head with its base branch, which the hub's synchronizer reads and keeps on the head (`agent_hub.pulls.mergebase`, `hub.ci_head.base_sha`).
    Checks that come into the queue wake that read (job `pulls.ready`), and a kept merge base wakes `cicontrol.links`, so neither waits for an interval.
    It is read again when a check of the head is started again, because the base branch may have taken in commits the head holds.
+   A check that waits with its links then gets a new run with an order of its own, so a device that read the former order cannot claim it any more; one a device claimed before goes on.
    A pull request that gets another base branch is checked again as a new head, since the former checks judged another change.
    Both downloads begin together, because GitHub ends a link after five minutes.
    It lies unpacked in `/base`, beside `/workspace`, and the command finds it by `AGENT_CI_BASE_DIR` and `AGENT_CI_BASE_SHA`, next to the variables of step 5 of section 18.1.

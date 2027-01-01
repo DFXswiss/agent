@@ -172,6 +172,9 @@ NOT_PULL_REQUEST_NAMES = frozenset(
         # requests the hub keeps in the clear (ADR-1137, ADR-3726, migration 20261228123000_person_acts), or of one the
         # person named themselves (`person_pull` above)
         "person_act_pull",
+        # the pull request a merge release was given to, in `hub.core_pull_merge_release`: GitHub's node ID as
+        # `hub.core_pull` keeps it in the clear (ADR-1137, ADR-1153, migration 20270101234500_merge_release_identity)
+        "pull_node_id",
     }
 )
 """The exact names that hold no pull-request data in the sense of ADR-072 section 8, each with its reason."""

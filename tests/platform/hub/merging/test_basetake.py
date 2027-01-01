@@ -1898,6 +1898,20 @@ def test_a_request_the_process_before_puts_back_during_a_deploy_is_found(
     world_.step()
 
 
+def test_a_wait_told_while_a_pass_reads_the_database_is_kept(woken: list[str]) -> None:
+    """Follow-up of #5251: the pass read that nothing waits just before the commit of a cancel, which told its wait
+    before the pass learned the answer. An event still begins a pass. Red before: the answer erased that wait."""
+    basewait.waits()
+    assert basewait.asks()
+    basewait.waits()
+    basewait.learn(False)
+    assert basewait.moved()
+    assert basewait.asks()
+    basewait.learn(False)  # nothing was told since this pass asked
+    assert not basewait.moved()
+    assert woken == [basewait.EXECUTE_JOB]
+
+
 def test_a_new_process_asks_for_the_waits_of_the_one_before_it_a_few_times(monkeypatch: pytest.MonkeyPatch) -> None:
     now, asked = [1000.0], 0
     monkeypatch.setattr(basewait, "_monotonic", lambda: now[0])

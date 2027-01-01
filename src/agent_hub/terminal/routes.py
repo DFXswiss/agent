@@ -32,6 +32,8 @@ The hub stores it (the session's `terminal_attaches`) under the lock of the sess
 join reaches the relay, so before anybody is paired: from then on it closes the task by itself only after a report of
 the session at rest that covers this number (`agent_hub.tasks.pending.unsaved_sql`). A task that was closed first
 refuses the join. A runner that sends no header sends no such report either, so the hub closes none of its tasks on one.
+The hub names the stored number in its answer to the join (`HELD_HEADER`), and the device starts nothing without it or
+another proof. After the commit the task's attention record follows the signal `HELD` (`agent_hub.attention.signals`).
 
 Audit (metadata only, `agent_hub.vnc.relay`): `terminal.connect {session_id, access}` and `terminal.close {reason,
 seconds, bytes}`.
@@ -44,11 +46,13 @@ import contextlib
 import json
 import re
 from datetime import datetime
+from functools import partial
 from typing import Any
 from uuid import UUID
 
 from starlette.websockets import WebSocket
 
+from agent_hub import signals
 from agent_hub.db.pool import transaction
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
@@ -70,6 +74,10 @@ RECHECK_SECONDS = 60.0
 """How often the hub checks the person's right again while a tunnel is open (module docstring)."""
 ATTACH_HEADER = "Agent-Terminal-Attach"
 """`<session>:<number>` of the terminal the device joins for (`agent_runner.terminal.requests.ATTACH_HEADER`)."""
+HELD_HEADER = "Agent-Terminal-Held"
+"""That number in the hub's answer to the join: it is stored (`agent_runner.terminal.requests.HELD_HEADER`)."""
+HELD = "terminal.held"
+"""The signal of a new hold, with the `task_id` (`agent_hub.attention.signals`)."""
 NUMBER = re.compile(r"[1-9][0-9]{0,8}", re.ASCII)
 """The form of that number: always within the column's `integer`."""
 
@@ -103,11 +111,12 @@ def device_side(connection: Any, device: UUID, request_id: UUID | None, now: dat
     return addressed(connection, device, open_root(connection, request_id, now, KIND))
 
 
-def hold(connection: Any, device: UUID, named: str | None) -> None:
+def hold(connection: Any, device: UUID, named: str | None) -> UUID | None:
     """Keep the task of the main session open for the terminal its device joins for (`ATTACH_HEADER`, module
-    docstring). Without the header (an older runner, a subagent's pane) nothing is kept."""
+    docstring); the task when this changed what is kept. Without the header (an older runner, a subagent's pane)
+    nothing is kept."""
     if named is None:
-        return
+        return None
     session, _, text = named.partition(":")
     session_id = parse_id(session)
     if session_id is None or NUMBER.fullmatch(text) is None:
@@ -119,10 +128,23 @@ def hold(connection: Any, device: UUID, named: str | None) -> None:
     task = None if found is None else taskstate.lock_task(connection, found[0])
     if task is None or task.state == CLOSED:
         raise HubError("not_found")
-    connection.execute(
-        "UPDATE hub.session SET terminal_attaches = GREATEST(terminal_attaches, %s) WHERE id = %s",
-        (int(text), session_id),
-    )
+    changed = connection.execute(
+        "UPDATE hub.session SET terminal_attaches = %(number)s WHERE id = %(session)s"
+        " AND COALESCE(terminal_attaches, 0) < %(number)s",
+        {"number": int(text), "session": session_id},
+    ).rowcount
+    return task.id if changed else None
+
+
+def device_join(context: Any, device: UUID, request_id: UUID | None, named: str | None) -> store.RequestRow:
+    """Admit the device end and keep the task for its terminal, in one transaction. What follows from a new hold, the
+    attention record and its frame, is no work of this request: it is announced after the commit (`HELD`)."""
+    with transaction(context.pool) as connection:
+        row = device_side(connection, device, request_id, context.clock())
+        task = hold(connection, device, named)
+    if task is not None:
+        signals.emit(HELD, task_id=task)
+    return row
 
 
 def paired(session: str, access: str) -> str:
@@ -194,19 +216,18 @@ async def device_tunnel(websocket: WebSocket, principal: ActiveDevice, request: 
     context, device = hub_context(websocket), device_id(principal)
     now = context.clock()
     named = websocket.headers.get(ATTACH_HEADER)
-
-    def load() -> store.RequestRow:
-        with transaction(context.pool) as connection:
-            row = device_side(connection, device, parse_id(request), now)
-            hold(connection, device, named)
-            return row
-
     try:
-        row = await asyncio.to_thread(load)
+        row = await asyncio.to_thread(device_join, context, device, parse_id(request), named)
     except HubError:
         await websocket.close(relay.POLICY_VIOLATION)
         return
-    seconds = (row.expires_at - now).total_seconds()
+    kept = [] if named is None else [(HELD_HEADER.lower().encode(), named.partition(":")[2].encode())]
     await relay.TUNNELS.run(
-        relay.DEVICE, websocket, row.id, seconds=seconds, audit=auditor(context, row), prefix=PREFIX
+        relay.DEVICE,
+        websocket,
+        row.id,
+        seconds=(row.expires_at - now).total_seconds(),
+        audit=auditor(context, row),
+        prefix=PREFIX,
+        accept=partial(websocket.accept, headers=kept),
     )

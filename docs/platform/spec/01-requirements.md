@@ -1640,17 +1640,17 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Where: [ADR-641](../adr/641-choose-the-model-of-every-task.md): `task.model_id`, `PUT /v1/tasks/{task}/model`, `GET /v1/orgs/{org}/models`, the required model of the sessions (a running session keeps its model and provider family, [ADR-791](../adr/791-one-model-and-provider-family-per-session.md): a change applies to the task's next session), quota per model
 - ID: E-66
   - Ref: [E-66](../KONZEPT.md#e-66)
-  - Rule (short): General rule: the hub does not delete.
-    All data the hub receives that is informative or useful in any way is under a complete deletion ban.
-    A break of the rule is a review defect (`CONTRIBUTING.md`, `REVIEW.md`).
+  - Rule (short): The software we build and operate (hub, runner, jobs, scripts, agents) deletes, of its own accord, no data the hub received that is informative or useful in any way.
+    People may delete: users their own data, administrators within their rights; the software carries out a deletion a person expressly triggers.
+    A deletion the software makes of its own accord is a review defect (`CONTRIBUTING.md`, `REVIEW.md`), one a person triggered is not.
   - Status: teils
-  - Where: the last contact time of a device is kept (`device_presence.disconnected_at`, hub migration `0095_device_presence_kept`); the other places where the hub deletes are open deviations in [KONZEPT part D](../KONZEPT.md#d-offen), each for the owner's decision.
+  - Where: the last contact time of a device is kept (`device_presence.disconnected_at`, hub migration `0095_device_presence_kept`); the other places where the hub deletes, decided or still open, and the places where a person's deletion is not really carried out stand in [KONZEPT part D](../KONZEPT.md#d-offen).
     The owner's decisions of 2026-12-14 and 2026-12-15 allow named deletions by hand with `agent-hub storage-cleanup` ([ADR-111](../adr/111-bounded-hub-storage.md), addenda 2026-12-14 and 2026-12-15), among them live checkpoints above 32 MiB sealed before 2026-12-11 and logs taken before 2026-12-13, both of tasks no session works on.
 - ID: E-67
   - Ref: [E-67](../KONZEPT.md#e-67)
   - Rule (short): The hub stores what it needs for its work and nothing it does not: nothing GitHub holds, nothing twice, no copies of code (owner decision of 2026-12-12: a checkpoint holds no workspace, the code comes back from git; before, no copies of files of the file history; since 2026-12-26 except the read values of two lists, ADR-2784).
     A checkpoint is at most 32 MiB, a larger one stays on its runner device; logs keep their own limit.
-    The hub deletes nothing: E-66 holds, nothing of E-66 is decided here.
+    The hub deletes nothing of its own accord: E-66 holds, nothing of E-66 is decided here.
     The deletions by hand of the owner's decision of 2026-12-15 under E-66 may take stored checkpoints above 32 MiB sealed before 2026-12-11 and stored logs, both of tasks no session works on.
   - Status: gebaut
   - Where: [ADR-072](../adr/072-session-context-resume.md), addendum 2026-12-12: the guest exports no workspace, the runner strips every `work/` member and names the repositories by reference (`git.json` v2), the restore checks them out from git and names what git did not hold;
