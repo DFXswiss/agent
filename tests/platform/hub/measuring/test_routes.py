@@ -9,10 +9,11 @@ from uuid import UUID
 import pytest
 
 from agent_hub.db.pool import transaction
-from agent_hub.measuring import plan, read, repositories, routes, settings, store
+from agent_hub.measuring import plan, read, repositories, routes, rules, settings, standstill, store
 from agent_hub.pulls.lists import refusal
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.measuring.support import prompted
 from tests.platform.hub.pulls.routes.support import SHA_A, SHA_B, Seed
 
 Json = dict[str, Any]
@@ -123,6 +124,32 @@ def test_a_second_start_joins_whatever_the_hub_knows_by_now(desk: Desk, seed: Se
     [first] = start(desk, CORE)["runs"]
     seed.run(gap, {})
     assert start(desk, CORE)["runs"] == [{**first, "joined": True}]
+
+
+def test_a_member_reads_since_when_and_why_a_run_stands_still(desk: Desk, seed: Seed) -> None:
+    [begun] = start(desk, CORE)["runs"]
+    assert listed(desk)["runs"][0]["stands"] is None
+    kept = "UPDATE hub.measuring_run SET stands_since = created_at, stands_at = created_at, stands_why = %(why)s"
+    seed.run(kept, {"why": "not_planned"})
+    [run] = listed(desk)["runs"]
+    assert run["stands"] == {"since": run["created_at"], "at": run["created_at"], "reason": "not_planned"}
+    stop(desk, begun["id"])
+    assert listed(desk)["runs"][0]["stands"] is None
+
+
+def test_the_plan_of_a_run_that_stands_still_ends_its_standstill(desk: Desk, seed: Seed) -> None:
+    """The job `measuring.plan` sends the event after its commit (`measuring.signals`)."""
+    context = desk.hub.app.state.hub
+    start(desk, CORE)
+    seed.run("UPDATE hub.measuring_run SET created_at = created_at - %(waited)s", {"waited": rules.STANDS})
+    assert standstill.watch(context) == 1
+    stands = listed(desk)["runs"][0]["stands"]
+    assert stands is not None
+    assert stands["reason"] == "not_planned"
+    with prompted(context):
+        assert planned(desk) == 1
+    [run] = listed(desk)["runs"]
+    assert (run["state"], run["stands"]) == ("measuring", None)
 
 
 def test_a_run_keeps_the_heads_of_the_repositories_beside_it(

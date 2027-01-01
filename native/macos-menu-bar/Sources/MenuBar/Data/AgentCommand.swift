@@ -3,14 +3,33 @@ import Foundation
 /// Three commands at a time.
 actor CommandSlots {
     private var free = 3
-    private var queue: [CheckedContinuation<Void, Never>] = []
+    private var queue: [(id: UUID, turn: CheckedContinuation<Void, Error>)] = []
 
-    func enter() async {
-        if free > 0 { free -= 1 } else { await withCheckedContinuation { queue.append($0) } }
+    /// Takes a slot, or waits for one. A cancelled task ends its wait at once and takes none.
+    func enter() async throws {
+        try Task.checkCancellation()
+        guard free == 0 else {
+            free -= 1
+            return
+        }
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (turn: CheckedContinuation<Void, Error>) in
+                // Cancelled before it queued: the handler below may have looked for it already.
+                if Task.isCancelled { turn.resume(throwing: CancellationError()) } else { queue.append((id, turn)) }
+            }
+        } onCancel: {
+            Task { await self.give(up: id) }
+        }
     }
 
     func leave() {
-        if queue.isEmpty { free += 1 } else { queue.removeFirst().resume() }
+        if queue.isEmpty { free += 1 } else { queue.removeFirst().turn.resume() }
+    }
+
+    private func give(up id: UUID) {
+        guard let place = queue.firstIndex(where: { $0.id == id }) else { return }
+        queue.remove(at: place).turn.resume(throwing: CancellationError())
     }
 }
 

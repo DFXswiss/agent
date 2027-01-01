@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/pr.merge_request.json",
   "title": "audit detail pr.merge_request",
-  "description": "detail of audit rows with action pr.merge_request: one transition of a merge request (ADR-1660 sections 2 and 4): event names it, state is the request's state after it, reason why it was refused, requeued or ended, attempts its count of write attempts, and after a refusal of the merge or the enqueue by GitHub github_status its HTTP status and github_cause the class of its reason by GitHub's own words (agent_hub.merging.github_writer.CAUSES; silent without a message, other for words of no class), never GitHub's text - shown only, no decision reads them; the request is target_id (target_kind merge_request), whose record names the repository, number, base and head - no repository or branch name in the audit. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "description": "detail of audit rows with action pr.merge_request: one transition of a merge request (ADR-1660 sections 2 and 4): event names it, state is the request's state after it, reason why it was refused, requeued or ended, attempts its count of write attempts, and after a refusal of the merge or the enqueue by GitHub github_status its HTTP status and github_cause the class of its reason by GitHub's own words (agent_hub.merging.github_writer.CAUSES; silent without a message, other for words of no class), never GitHub's text - shown only, no decision reads them; a row about the hub's merge of the base into the pull request also names the head_sha it merged into, the base_tip it took in and base_round, the count of such merges until somebody pushes (section 4, The base is taken in); the request is target_id (target_kind merge_request), whose record names the repository, number, base and head - no repository or branch name in the audit. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
   "type": "object",
   "properties": {
     "event": {
@@ -80,6 +80,19 @@
         "silent",
         "other"
       ]
+    },
+    "head_sha": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "base_tip": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "base_round": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3
     }
   },
   "required": [

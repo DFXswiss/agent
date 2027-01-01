@@ -1,0 +1,11 @@
+{
+  "kept": false,
+  "settled": false,
+  "creations": [],
+  "refused": {
+    "name": "agent/ci",
+    "decision": "wait",
+    "reason": "github_refused",
+    "report": "success"
+  }
+}

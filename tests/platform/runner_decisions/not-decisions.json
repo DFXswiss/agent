@@ -187,11 +187,7 @@
     "agent_runner.ci.github": {
       "ASK_S": "transport",
       "AppGitHub.gate_due.read": "format",
-      "GATE_RUN_CREATED_S": "transport",
-      "GIVEN_UP_S": "transport",
-      "LATE_S": "transport",
-      "SETTLED_S": "transport",
-      "SKEW_S": "transport"
+      "GATE_RUN_CREATED_S": "transport"
     },
     "agent_runner.ci.keep": {
       "rank": "format"
@@ -411,6 +407,15 @@
     },
     "agent_runner.model.ordered": {
       "POLL_S": "transport"
+    },
+    "agent_runner.model.policy": {
+      "CHILD_LOGIN_WAIT_S": "format"
+    },
+    "agent_runner.notices.delivery": {
+      "PENDING_S": "transport"
+    },
+    "agent_runner.notices.tasks": {
+      "LISTEN_RETRY_S": "transport"
     },
     "agent_runner.operations.pipeline": {
       "PERIOD_S": "transport",

@@ -19,8 +19,9 @@ mirror to the kept facts, and counts it once under these labels, all of them fix
   For `none` and `checks`: `off` (the mirror's switches or its ledger are off), `unfinished` (the question itself
   failed), `projecting` (deliveries stored before were still not projected after `hubfacts.PROJECTED_S`), `unread` (the
   reader does not read the repository now), `not_reconciled` (its last reconciliation is older than
-  `mirrored.RECONCILED_S`), `rebuild`, `no_row`, `gap` (the ledger shows one, or did not compare every webhook in time),
-  `open_reason`, `late` and `disagree` (the reader's row and the mirror's differ).
+  `mirrored.RECONCILED_S`), `rebuild`, `no_row`, `gap` (the ledger shows one of the repository or of no named one, or
+  did not compare every webhook in time), `open_reason`, `late` and `disagree` (the reader's row and the mirror's
+  differ).
   For `part`, what lasts before what passes: `unopened` (no delivery opened the pull request), `floor`, `unlisted` and
   `lost` (`mirrored._broken`, `mirrored._lost`), `behind` (the ledger did not look far enough beyond the
   newest change yet) and `rows` (the ledger proves them, but the mirror's rows are not certain or not the reader's).

@@ -97,6 +97,11 @@ def triage(read: Answers, head_runs: list[dict[str, Any]], **change: Any) -> dic
         ([{"title": "review 1", "message": "no Review 1 comment names the head"}], "gate"),
         ([{"title": "test failed", "message": "assert 1 == 2"}, {"title": None, "message": None}], "plain"),
         ([], "plain"),
+        # somebody, or a newer run, cancelled it: red before, `plain`, so the coordinator ordered its re-run
+        ([{"message": "The run was canceled by @dev-one."}, {"message": "The operation was canceled."}], "unread"),
+        ([{"message": "Canceling since a higher priority waiting request for 'x' exists"}], "unread"),
+        ([{"message": "The operation was canceled."}], "plain"),
+        ([{"message": "The run was canceled by @dev-one."}, {"title": "review 1", "message": "no Review 1"}], "gate"),
         ({"not": "a list"}, "unread"),
         (None, "unread"),
     ],
@@ -164,6 +169,15 @@ def test_a_red_run_whose_workflow_run_is_still_going_waits_for_its_end() -> None
         # a failure of the gate's first step or of ADR-692's hold: never re-run
         ({notes(1): [{"title": "review 1", "message": "no Review 1 comment"}]}, [run_(1)], {}),
         ({notes(1): [{"title": None, "message": APP_NOT_RELEASE}]}, [run_(1)], {}),
+        # a person cancelled it, although its workflow run could be re-run
+        (
+            {
+                notes(1): [{"message": "The run was canceled by @dev-one."}],
+                RUNS: {"workflow_runs": [workflow(50, 1)]},
+            },
+            [run_(1, "cancelled")],
+            {},
+        ),
         # annotations that do not read
         ({notes(1): GitHubAppError("unavailable", 502)}, [run_(1)], {}),
         # a run without its check suite, or whose suite has no workflow run, or two, or one still going

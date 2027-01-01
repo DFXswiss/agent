@@ -22,8 +22,9 @@ consumption here with its USD equivalent at the market prices; the charge agains
 cost. An item whose bearer is no session (`bearer_kind` workgroup, device or mac: a VM no session held) records the
 same rows by its bearer in `hub.unheld_cost_hour` (`agent_hub.consumption.unheld`) instead of a session's counters.
 
-Each quantity goes to the price in force over the interval (`agent_hub.consumption.prices.in_force`; an interval that
-a new price starts inside is split by length), so consumption keeps the price of its time. Waiting for a VM is no item
+Each quantity goes to the price in force over the interval (`agent_hub.consumption.prices.in_force`; the tick of the
+item that a new price starts inside is split by length, `agent_hub.consumption.prices.spread`), so consumption keeps
+the price of its time. Waiting for a VM is no item
 and costs nothing.
 
 Every row added to `reservation_counter` is also added to `hub.cost_hour` in the same transaction, split over the UTC
@@ -42,6 +43,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from agent_hub import vm_size
+from agent_hub.billing import ticks
 from agent_hub.consumption import prices, unheld
 from agent_hub.costs import record
 from agent_hub.crypto.encoding import parse_time
@@ -110,13 +112,13 @@ def record_reservation(item: ItemContext, body: RuntimeBody) -> None:
     `[from, to)` its price was in force, by the prices and the device's class read once per push
     (`agent_hub.outbox.runtime`); the market prices are the same in every class."""
     start, end = parse_time(body.from_), parse_time(body.to)
+    measured = ticks.of(start, end, body.runtime_ms, body.ticks)
+    assert measured is not None  # the base handler checked them
     rows = [Reservation(body, "held", 0, body.runtime_ms, start, end)]
     for resource, amount in capacity(body, runtime.device_class(item.push)).items():
         periods = prices.in_force(item.push.market, resource, start, end)
-        # one share per period, also for a part shorter than a millisecond (a price starts at any microsecond)
-        for (price_id, share), (_id, begin, until) in zip(
-            prices.shares(body.runtime_ms, periods), periods, strict=True
-        ):
+        for (price_id, begin, until), ran in zip(periods, prices.spread(measured, periods), strict=True):
+            share = sum(tick.runtime_ms for tick in ran)
             rows.append(Reservation(body, resource, price_id, amount * share, begin, until))
     item.together(write, [row for row in rows if row.quantity > 0])
 
