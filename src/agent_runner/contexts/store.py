@@ -317,6 +317,7 @@ async def taken(
     workspace: str,
     at: datetime,
     references: list[dict[str, Any]] | None = None,
+    modes: bool = True,
 ) -> None:
     """The checkpoint of the request numbered `due_seq` (`DueSession.due_seq`, read before its export) is taken (or
     identical) with the workspace state `workspace` - kept as `archive_state` next to `archive_sha256`, so an identical
@@ -326,8 +327,9 @@ async def taken(
     (`_THIS_REQUEST`); when that request forgot the archive hash (`mark_due` with `forget`: the hub expired the upload
     of an object) the hash stays forgotten, so its export is taken as a new object even when it is identical. The state
     answers for the present rest (`workspace_state`) only when no request was marked since: an export that began during
-    the turn says nothing about its end."""
-    answer = workspace if workspace in WORKSPACE_ANSWERS else None
+    the turn says nothing about its end. `modes` False: the file modes were not compared, so `git` proves only the
+    contents and is no answer for the rest (ADR-4681 section 8); the checkpoint's own state stays `git`."""
+    answer = workspace if workspace in WORKSPACE_ANSWERS and (modes or workspace != "git") else None
     await conn.execute(
         "UPDATE runner.context_session SET"
         " archive_sha256 = CASE WHEN due_seq <> %s AND archive_sha256 IS NULL THEN NULL ELSE %s END,"

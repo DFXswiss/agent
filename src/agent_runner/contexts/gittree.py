@@ -28,7 +28,10 @@ commit the files came from and which blob each path had there:
   `agent_runner.contexts.checkpoint`).
 
 Paths are relative to the repository directory; `files` is stored as gzip of canonical JSON (`encode`), or as
-`UNKNOWN` for a commit whose tree the runner could not learn.
+`UNKNOWN` for a commit whose tree the runner could not learn. `executable` (runner migration
+`20270101120000_git_tree_executable`) holds the executable files of the commit in the same form, or NULL where nobody
+knows whether the directory held git's modes: then a changed execute bit cannot be told, and the checkpoint's `git` is
+no answer for the session's rest (ADR-4681 section 8, `agent_runner.contexts.checkpoint`).
 """
 
 from __future__ import annotations
@@ -50,6 +53,8 @@ UNKNOWN = b""
 """The stored `files` of a commit whose tree the runner could not learn (`record_unknown`); never a gzip."""
 REGULAR_MODES = frozenset({"100644", "100755"})
 """The modes of the files a checkout writes (`tarsafe.repack`: regular files only, no links or submodules)."""
+EXECUTABLE = "100755"
+"""The mode of an executable file, the value of every path of the stored `executable`."""
 
 
 @dataclass(frozen=True)
@@ -57,7 +62,9 @@ class Base:
     """A repository directory of the workspace at a commit: `files` maps each path to its blob SHA. Read with
     `decoded=False` (`tips`), `files` is empty and `packed` holds the stored form (`encode`) - decoding up to 100 000
     paths is left to a worker process (`offload.export_body`, `offload.strip`), never the daemon's event loop.
-    `known` False: the commit's tree is `UNKNOWN` (`files` empty, nothing can be counted against it)."""
+    `known` False: the commit's tree is `UNKNOWN` (`files` empty, nothing can be counted against it). `executable` are
+    the paths of its executable files, None where the modes are not known; read with `decoded=False` it stays None and
+    `packed_executable` holds the stored form (`Tip.executable` answers for both)."""
 
     dir: str
     repo: str
@@ -66,6 +73,8 @@ class Base:
     files: Mapping[str, str]
     packed: bytes | None = field(default=None, compare=False, repr=False)
     known: bool = True
+    executable: frozenset[str] | None = None
+    packed_executable: bytes | None = field(default=None, compare=False, repr=False)
 
 
 def encode(files: Mapping[str, str]) -> bytes:
@@ -81,14 +90,20 @@ def decode(data: bytes) -> dict[str, str]:
     return found
 
 
+def encode_executable(paths: Iterable[str] | None) -> bytes | None:
+    """The stored form of the executable paths (`encode`), None where the modes are not known."""
+    return None if paths is None else encode(dict.fromkeys(paths, EXECUTABLE))
+
+
 async def _insert(conn: AsyncConnection[Any], session_id: str, base: Base, *, pushed: bool) -> None:
     files = encode(base.files) if base.known else UNKNOWN
+    executable = encode_executable(base.executable)
     await conn.execute(
-        "INSERT INTO runner.git_tree (session_id, dir, commit_sha, repo, branch, files, pushed)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (session_id, dir, commit_sha) DO UPDATE SET"
+        "INSERT INTO runner.git_tree (session_id, dir, commit_sha, repo, branch, files, pushed, executable)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (session_id, dir, commit_sha) DO UPDATE SET"
         " repo = EXCLUDED.repo, branch = COALESCE(EXCLUDED.branch, runner.git_tree.branch), files = EXCLUDED.files,"
-        " pushed = runner.git_tree.pushed OR EXCLUDED.pushed, updated_at = now()",
-        (session_id, base.dir, base.commit, base.repo, base.branch, files, pushed),
+        " executable = EXCLUDED.executable, pushed = runner.git_tree.pushed OR EXCLUDED.pushed, updated_at = now()",
+        (session_id, base.dir, base.commit, base.repo, base.branch, files, pushed, executable),
     )
 
 
@@ -115,28 +130,38 @@ async def record_commit(
     commit: str,
     entries: Iterable[Mapping[str, Any]],
     parent_files: Mapping[str, str] | None = None,
+    parent_executable: Iterable[str] | None = None,
+    modes: bool = False,
 ) -> bool:
     """A commit of the directory (`github.commit`): the parent's tree - `parent_files` (`checked_out` of GitHub's
     listing), else the parent's row - with the commit's entries applied; False when neither is given nor recorded with
-    its tree (nothing recorded: the caller asks GitHub, `commit._record`)."""
+    its tree (nothing recorded: the caller asks GitHub, `commit._record`). Its executable files come the same way, from
+    `parent_executable` beside `parent_files`; they are known only when the directory holds git's modes (`modes`,
+    `checkout.modes_kept`) and the parent's are known."""
     if parent_files is None:
         cur = await conn.execute(
-            "SELECT files FROM runner.git_tree WHERE session_id = %s AND dir = %s AND commit_sha = %s",
+            "SELECT files, executable FROM runner.git_tree WHERE session_id = %s AND dir = %s AND commit_sha = %s",
             (session_id, directory, parent),
         )
         row = await cur.fetchone()
         if row is None or bytes(row[0]) == UNKNOWN:
             return False
         files = decode(row[0])
+        parent_executable = None if row[1] is None else decode(row[1])
     else:
         files = dict(parent_files)
+    executable = set(parent_executable or ())
     for entry in entries:
         path, sha = str(entry["path"]), entry.get("sha")
+        executable.discard(path)
         if sha is None:
             files.pop(path, None)
         elif entry.get("type", "blob") == "blob":
             files[path] = str(sha)
-    await _insert(conn, session_id, Base(directory, repo, commit, branch, files), pushed=False)
+            if entry.get("mode") == EXECUTABLE:
+                executable.add(path)
+    known = frozenset(executable) if modes and parent_executable is not None else None
+    await _insert(conn, session_id, Base(directory, repo, commit, branch, files, executable=known), pushed=False)
     return True
 
 
@@ -178,19 +203,32 @@ async def stands_on(conn: AsyncConnection[Any], session_id: str, directory: str)
 async def bases(conn: AsyncConnection[Any], session_id: str, *, decoded: bool = True) -> list[Base]:
     """The newest pushed row of every directory of the session, by directory (`decoded` False: `Base.packed`)."""
     cur = await conn.execute(
-        "SELECT DISTINCT ON (dir) dir, repo, commit_sha, branch, files FROM runner.git_tree"
+        "SELECT DISTINCT ON (dir) dir, repo, commit_sha, branch, files, executable FROM runner.git_tree"
         " WHERE session_id = %s AND pushed ORDER BY dir, updated_at DESC, commit_sha",
         (session_id,),
     )
-    return [_base(row[0], row[1], row[2], row[3], row[4], decoded=decoded) for row in await cur.fetchall()]
+    rows = await cur.fetchall()
+    return [_base(row[0], row[1], row[2], row[3], row[4], decoded=decoded, executable=row[5]) for row in rows]
 
 
-def _base(directory: str, repo: str, commit: str, branch: str | None, data: bytes, *, decoded: bool) -> Base:
+def _base(
+    directory: str,
+    repo: str,
+    commit: str,
+    branch: str | None,
+    data: bytes,
+    *,
+    decoded: bool,
+    executable: bytes | None = None,
+) -> Base:
+    """A stored row as a `Base`; `executable` in its stored form (None: the modes are not known)."""
     if bytes(data) == UNKNOWN:
         return Base(directory, repo, commit, branch, {}, None if decoded else UNKNOWN, known=False)
     if decoded:
-        return Base(directory, repo, commit, branch, decode(data))
-    return Base(directory, repo, commit, branch, {}, bytes(data))
+        paths = None if executable is None else frozenset(decode(executable))
+        return Base(directory, repo, commit, branch, decode(data), executable=paths)
+    packed = None if executable is None else bytes(executable)
+    return Base(directory, repo, commit, branch, {}, bytes(data), packed_executable=packed)
 
 
 @dataclass(frozen=True)
@@ -218,6 +256,14 @@ class Tip:
         found = (self.head or self.base).packed
         return found if found is not None else encode(self.tree)
 
+    @property
+    def executable(self) -> bytes | None:
+        """The executable files of that tree in their stored form (`encode_executable`), None where nobody knows
+        whether the directory held git's modes."""
+        found = self.head or self.base
+        packed = found.packed_executable
+        return packed if packed is not None else encode_executable(found.executable)
+
 
 async def tips(conn: AsyncConnection[Any], session_id: str, *, decoded: bool = True) -> list[Tip]:
     """Per directory of the session with a pushed commit: its base and the newest unpushed commit recorded after it
@@ -225,7 +271,7 @@ async def tips(conn: AsyncConnection[Any], session_id: str, *, decoded: bool = T
     packed (`Base.packed`) for a worker process."""
     found = await bases(conn, session_id, decoded=decoded)
     cur = await conn.execute(
-        "SELECT DISTINCT ON (dir) dir, repo, commit_sha, branch, files, updated_at FROM runner.git_tree"
+        "SELECT DISTINCT ON (dir) dir, repo, commit_sha, branch, files, executable, updated_at FROM runner.git_tree"
         " WHERE session_id = %s ORDER BY dir, updated_at DESC, pushed, commit_sha",
         (session_id,),
     )
@@ -236,7 +282,8 @@ async def tips(conn: AsyncConnection[Any], session_id: str, *, decoded: bool = T
         if row is None or row[2] == base.commit:
             result.append(Tip(base))
             continue
-        result.append(Tip(base, _base(row[0], row[1], row[2], row[3] or base.branch, row[4], decoded=decoded)))
+        head = _base(row[0], row[1], row[2], row[3] or base.branch, row[4], decoded=decoded, executable=row[5])
+        result.append(Tip(base, head))
     return result
 
 
@@ -253,11 +300,12 @@ async def adopt_references(
     checkpoint holds none: each directory's commit as its base and an unpushed `head` after it, so the session's next
     checkpoint names them again until it checks the repository out (`record_checkout` then replaces them). A directory
     with such a base and no tree counts every file it has as changed (`gitpart.UnsavedCount`): the restored workspace
-    starts without it."""
+    starts without it. No file of it is tracked, so none is executable - known, not unknown."""
+    none: frozenset[str] = frozenset()
     for directory, repo, branch, commit, head in found:
-        await record_checkout(conn, session_id, Base(directory, repo, commit, branch, {}))
+        await record_checkout(conn, session_id, Base(directory, repo, commit, branch, {}, executable=none))
         if head is not None:
-            await _insert(conn, session_id, Base(directory, repo, head, branch, {}), pushed=False)
+            await _insert(conn, session_id, Base(directory, repo, head, branch, {}, executable=none), pushed=False)
 
 
 async def touch(conn: AsyncConnection[Any], session_id: str, found: Iterable[Tip]) -> int:

@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from agent_guest import files
+from agent_runner.contexts import gittree
 from agent_runner.github import gitobj, merge_base, merge_prep
 from agent_runner.workvm import sync
 from agent_runner.workvm.manager import below
@@ -51,6 +52,13 @@ def mode(path: Path) -> int:
 async def guest_version(r: R10, version: str) -> None:
     async with r.ok.env.pool.connection() as conn:
         await conn.execute("UPDATE runner.golden SET guest_version = %s", (version,))
+
+
+async def recorded(r: R10, sid: str) -> frozenset[str] | None:
+    """The executable files of the directory's newest commit as a checkpoint sends them; None: not known."""
+    async with r.ok.env.pool.connection() as conn:
+        [tip] = await gittree.tips(conn, sid)
+    return (tip.head or tip.base).executable
 
 
 def load_helper(workspace: Path) -> Any:
@@ -165,6 +173,9 @@ def test_chmod_in_the_workspace_sets_and_removes_the_execute_bit_and_a_mode_chan
         await guest_version(r, NEW_GUEST)
         op = await r.run(sid, "github.checkout", {"repo": REPO})
         assert op.state == "succeeded", op.answer
+        executable = frozenset(path for path, (kind, _data) in before.items() if kind == gitobj.EXEC_MODE)
+        assert "run.sh" in executable
+        assert await recorded(r, sid) == executable
         root = r.guest.work(sid) / DIR
         (root / "run.sh").chmod(0o600)  # remove the execute bit
         (root / "README.md").chmod(0o700)  # set it
@@ -174,6 +185,7 @@ def test_chmod_in_the_workspace_sets_and_removes_the_execute_bit_and_a_mode_chan
         assert made.state == "succeeded", made.answer
         assert made.result is not None
         assert made.result["files_changed"] == 3
+        assert await recorded(r, sid) == (executable - {"run.sh"}) | {"README.md", "new.sh"}
         after = files_of(github, made.result["commit_sha"])
         assert after["run.sh"] == (gitobj.FILE_MODE, before["run.sh"][1])
         assert after["README.md"] == (gitobj.EXEC_MODE, before["README.md"][1])
@@ -206,6 +218,7 @@ def test_a_directory_imported_before_hot62_keeps_the_parent_modes_of_existing_fi
         assert made.state == "succeeded", made.answer
         assert made.result is not None
         assert made.result["files_changed"] == 1
+        assert await recorded(r, sid) is None  # the directory does not hold git's modes: nothing to compare with
         after = files_of(github, made.result["commit_sha"])
         assert after["run.sh"][0] == gitobj.EXEC_MODE  # not taken from the directory
         assert after["new.sh"][0] == gitobj.EXEC_MODE  # a new file takes its workspace mode
@@ -216,6 +229,7 @@ def test_a_directory_imported_before_hot62_keeps_the_parent_modes_of_existing_fi
         assert pushed.state == "succeeded", pushed.answer
         again = await r.run(sid, "github.checkout", {"repo": REPO, "ref": "work"})
         assert again.state == "succeeded", again.answer
+        assert {"run.sh", "new.sh"} <= (await recorded(r, sid) or frozenset())
         (r.guest.work(sid) / DIR / "run.sh").chmod(0o600)
         moved = await r.run(sid, "github.commit", {"repo": REPO, "branch": "work", "message": "Not executable."})
         assert moved.state == "succeeded", moved.answer

@@ -680,6 +680,10 @@ NO_WORKSPACE = Change("CONTEXT-NO-WORKSPACE")
 the workspace git does not hold (`unsaved`, ADR-072 addendum 2026-12-12, `contexts.checkpoint`). An older guest gets
 the former request and still exports its workspace, which the runner leaves out before it seals anything
 (`contexts.gitpart.strip`)."""
+TREE_MODES = Change("CONTEXT-TREE-MODES")
+"""The guest change that takes the `executable` files of each of those `trees` and counts a changed execute bit or file
+type as unsaved (ADR-4681 section 8). An older guest compares contents only and refuses the field, so it gets none, and
+its clean workspace is no proof for the session's rest (`contexts.checkpoint`)."""
 BOT_SUFFIX = "[bot]"
 
 READABLE = Change("READABLE-GITHUB-ANSWERS")

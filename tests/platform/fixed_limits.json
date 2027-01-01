@@ -7010,6 +7010,7 @@
    "/oneOf/0/properties/status/maximum": "external"
   },
   "contracts/guest/session-context-export.request.json": {
+   "/properties/trees/items/properties/executable/maxItems": "answer",
    "/properties/trees/items/properties/files/maxProperties": "answer",
    "/properties/trees/maxItems": "answer"
   },
