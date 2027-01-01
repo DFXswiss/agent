@@ -3814,6 +3814,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.core_pull": {"properties": {}, "required": []},
     "read.device.core_repos": {"properties": {}, "required": []},
     "read.device.core_reviews": {"properties": {}, "required": []},
+    "read.device.core_writer": {"properties": {}, "required": []},
     "read.device.credential": {"properties": {}, "required": []},
     "read.device.early_stop_rule": {"properties": {}, "required": []},
     "read.device.fix_orders": {"properties": {}, "required": []},
