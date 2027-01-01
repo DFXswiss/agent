@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -16,8 +17,10 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.jobs import turns
 from agent_hub.models import access, jobs, limits, occasions, pending
 from agent_hub.models import signals as model_signals
 from agent_hub.models.access import SHARED
@@ -25,7 +28,7 @@ from agent_hub.notifications import signals as worker
 from agent_hub.sessions.effects import Effects
 from agent_hub.subscriptions import shared
 from tests.platform.hub.conftest import real_decisions
-from tests.platform.hub.held_lock import brief, held
+from tests.platform.hub.held_lock import brief, held, passes_until, queued
 from tests.platform.hub.models.pending_support import drained, left, open_count
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _current, _decide, _further, _log, _session, _settings
@@ -92,6 +95,119 @@ def test_the_worker_decides_after_the_answer_and_me_shows_it_open_until_then(key
     assert _current(keys, session)[1:5] == ("subscription", SHARED, pooled, None)
     assert _log(keys, session)[-1][1] == access.SETTING
     assert model_signals.SUBSCRIBERS[pending.SIGNAL] == [pending.on_pending]
+
+
+def _stored_login(keys: Keys) -> tuple[str, str, str]:
+    """A login its owner stored, whose row is due for the job; the key of the row."""
+    writer = UUID(keys.bill.scene.writer.id)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        pending.credential(connection, Effects(), writer, SUBSCRIPTION, _now(keys))
+    keys.hub.clock.advance(pending.GRACE_SECONDS)
+    [(occasion, subject, trigger)] = keys.rows("SELECT occasion, subject, trigger FROM hub.access_pending")
+    return str(occasion), str(subject), str(trigger)
+
+
+TRIED = "SELECT attempts, decided_at IS NULL FROM hub.access_pending"
+
+
+def test_the_note_of_a_failed_look_does_not_wait_for_the_audit_lock(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-4716 section 7: the row of a stored login that was refused several times waits long for the audit lock, and
+    its look then fails. Another writer gets the lock before the failure is noted, which needs none: the attempt
+    counts, and the row does not have to begin again."""
+    row = _stored_login(keys)
+    for _ in range(4):
+        pending.LEFT._refused(row)
+    free = threading.Event()
+
+    def writes() -> None:
+        with held(keys.hub.pool):
+            free.wait(30)
+
+    other = threading.Thread(target=writes, daemon=True)
+    waiting = "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND classid = 0 AND objid = %s"
+
+    def refused(*_args: Any, **_options: Any) -> list[UUID]:
+        other.start()  # the look holds the lock to its end, and the other writer is next
+        ends = time.monotonic() + 20
+        while not keys.rows(waiting, AUDIT_LOCK):
+            assert time.monotonic() < ends, "the other writer does not queue"
+            time.sleep(0.01)
+        raise RuntimeError("the hub's own state")
+
+    monkeypatch.setattr(occasions, "credential_sessions", refused)
+    try:
+        assert brief(lambda: pending.left_over(keys.hub)) == 1
+        assert other.is_alive()
+        assert keys.rows(TRIED) == [(1, True)]
+        assert (pending.LEFT.left(), pending._PART) == ({}, {})
+    finally:
+        free.set()
+        other.join(20)
+
+
+def test_a_note_of_a_failed_look_that_is_refused_leaves_the_row_as_it_is(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another transaction holds the row: no attempt counts, and the row comes first in the next pass, which looks
+    again: what failed before and was not noted does not count against a look that succeeds."""
+    row = _stored_login(keys)
+    real = occasions.credential_sessions
+
+    def refused(*_args: Any, **_options: Any) -> list[UUID]:
+        raise RuntimeError("the hub's own state")
+
+    def holding(expected: dict[tuple[str, str, str], int]) -> None:
+        with keys.hub.pool.connection() as other, other.transaction():
+            other.execute("SELECT 1 FROM hub.access_pending FOR UPDATE")
+            assert brief(lambda: pending.left_over(keys.hub)) == 1
+        assert (keys.rows(TRIED), pending.LEFT.left()) == ([(0, True)], expected)
+
+    monkeypatch.setattr(occasions, "credential_sessions", refused)
+    holding({row: 1})
+    assert pending.left_over(keys.hub) == 1
+    assert (keys.rows(TRIED), pending.LEFT.left()) == ([(1, True)], {})
+    keys.execute("UPDATE hub.access_pending SET attempts = 0, retry_at = NULL")
+    holding({row: 1})
+    monkeypatch.setattr(occasions, "credential_sessions", real)
+    assert pending.left_over(keys.hub) == 1
+    assert (keys.rows(TRIED), pending.LEFT.left(), pending._PART) == ([(0, False)], {}, {})
+
+
+def test_only_a_stored_own_login_waits_long_while_its_sessions_are_found(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-4716 section 7: a wait above `turns.HOLDING_MS` takes the audit lock first, so only a transaction that may
+    write gets one. The sessions of every other row are found without that lock, however often the row was refused."""
+    writer = UUID(keys.bill.scene.writer.id)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        pending.owner(connection, Effects(), writer, _now(keys))
+        pending.credential(connection, Effects(), writer, SUBSCRIPTION, _now(keys), record=UUID(uuid7()))
+        pending.credential(connection, Effects(), writer, SUBSCRIPTION, _now(keys), removed=True)
+        pending.credential(connection, Effects(), writer, SUBSCRIPTION, _now(keys))
+    keys.hub.clock.advance(pending.GRACE_SECONDS)
+    rows = keys.rows("SELECT occasion, subject, trigger FROM hub.access_pending ORDER BY pos")
+    for occasion, subject, trigger in rows:
+        for _ in range(4):
+            pending.LEFT._refused((occasion, subject, trigger))
+    found: list[tuple[str, int]] = []
+    real = pending.asked
+    mine = (
+        "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted AND pid = pg_backend_pid()"
+        " AND classid = 0 AND objid = %s"
+    )
+
+    def asked(connection: Any, row: pending.Pending, *rest: Any) -> list[UUID]:
+        [(locks,)] = connection.execute(mine, (AUDIT_LOCK,)).fetchall()
+        name = f"{row.occasion} {row.subject.rpartition('/')[2]}"
+        found.append((name if row.record_id is None else "record", int(locks)))
+        return real(connection, row, *rest)
+
+    monkeypatch.setattr(pending, "asked", asked)
+    assert pending.left_over(keys.hub) == 4
+    assert found == [(f"owner {writer}", 0), ("record", 0), ("credential removed", 0), ("credential stored", 1)]
+    assert (open_count(keys), pending.LEFT.left()) == (0, {})
 
 
 def test_a_stored_login_is_looked_at_for_a_session_seen_before_it(keys: Keys) -> None:
@@ -186,6 +302,39 @@ def test_a_held_audit_lock_neither_holds_the_job_nor_counts_as_a_failure(
     assert decided == [session]
 
 
+def test_the_job_decides_every_session_of_a_row_while_writers_queue_for_the_audit_lock(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-4716 section 7: the audit lock is never free and several writers wait for it; the job decides its rows all
+    the same, also a stored login's, which locks its tasks before any decision, and no row counts a failed attempt."""
+    writer = keys.bill.scene.writer.id
+    _record(keys, writer, SUBSCRIPTION)
+    sessions = sorted(_placed(keys)[0] for _ in range(2))
+    _mark(keys, OWN(writer), "blocked", sessions[0])
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        pending.credential(connection, Effects(), UUID(writer), SUBSCRIPTION, _now(keys))
+        pending.owner(connection, Effects(), UUID(writer), _now(keys))
+        pending.sessions(connection, Effects(), [UUID(sessions[1])], access.READING, _now(keys))
+    assert open_count(keys) == 3
+    keys.hub.clock.advance(pending.GRACE_SECONDS)
+    decided: set[str] = set()
+    decide_again = access.decide_again
+
+    def counted(connection: Any, asked: Any, *args: Any, **options: Any) -> Any:
+        found = decide_again(connection, asked, *args, **options)
+        decided.update(str(session) for session in asked)
+        return found
+
+    monkeypatch.setattr(access, "changes", lambda *_args: True)  # the look before the lock finds a change in each
+    monkeypatch.setattr(access, "decide_again", counted)
+    with queued(keys.hub.config.database):
+        passes_until(lambda: open_count(keys) == 0, lambda: pending.left_over(keys.hub))
+    assert sorted(decided) == sessions
+    assert (_me(keys), pending.LEFT.left(), pending._PART) == (ME_NONE, {}, {})
+    assert keys.rows("SELECT max(attempts) FROM hub.access_pending") == [(0,)]
+    assert keys.rows("SELECT count(*) FROM hub.access_limit WHERE kind = 'blocked' AND ended_at IS NULL") == [(0,)]
+
+
 def test_a_row_left_over_goes_on_with_the_sessions_it_did_not_decide(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -213,6 +362,80 @@ def test_a_row_left_over_goes_on_with_the_sessions_it_did_not_decide(
     assert pending.left_over(keys.hub) == 1
     assert decided == [first, second, second]
     assert (_me(keys), pending._PART) == (ME_NONE, {})
+
+
+def test_a_row_of_many_sessions_stops_between_two_of_them_when_its_pass_is_over(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each session of a row waits for the audit lock by itself, so the pass is over after a second of them and the
+    next one goes on: each session is decided once, and no attempt counts as failed."""
+    writer = keys.bill.scene.writer.id
+    _record(keys, writer, SUBSCRIPTION)
+    first, second = sorted(_placed(keys)[0] for _ in range(2))
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        pending.owner(connection, Effects(), UUID(writer), _now(keys))
+    keys.hub.clock.advance(pending.GRACE_SECONDS)
+    now, refusals, decided = [0.0], [2], list[str]()
+    decide_again = access.decide_again
+
+    def slow(connection: Any, sessions: Any, *args: Any, **options: Any) -> Any:
+        if refusals[0]:  # so its next waits are longer than the first two, and their time counts
+            refusals[0] -= 1
+            raise psycopg.errors.LockNotAvailable
+        decided.extend(str(session) for session in sessions)
+        now[0] += 1.0
+        return decide_again(connection, sessions, *args, **options)
+
+    monkeypatch.setattr(turns, "monotonic", lambda: now[0])
+    monkeypatch.setattr(access, "changes", lambda *_args: True)  # the look before the lock finds a change in each
+    monkeypatch.setattr(access, "decide_again", slow)
+    for _ in range(2):
+        assert pending.left_over(keys.hub) == 1
+    assert (decided, refusals) == ([], [0])
+    assert pending.left_over(keys.hub) == 1
+    assert (decided, _me(keys)["pending"], list(pending.LEFT.left().values())) == ([first], 1, [2])
+    assert pending.left_over(keys.hub) == 1
+    assert decided == [first, second]
+    assert (_me(keys), pending.LEFT.left(), pending._PART) == (ME_NONE, {}, {})
+
+
+def test_a_pass_that_waited_long_for_a_stored_login_goes_on_after_it_in_the_next_one(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stored own login that ends a block locks its tasks before the first session is decided, so its row could wait
+    twice as long as a pass may: the pass ends after the first wait, and the next one does not lock the tasks again."""
+    writer = keys.bill.scene.writer.id
+    _record(keys, writer, SUBSCRIPTION)
+    session, _order = _placed(keys)
+    _mark(keys, OWN(writer), "blocked", session)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        pending.credential(connection, Effects(), UUID(writer), SUBSCRIPTION, _now(keys))
+    keys.hub.clock.advance(pending.GRACE_SECONDS)
+    now, refusals, locked, looked = [0.0], [2], list[int](), list[UUID]()
+    lock_tasks, changes = access.lock_tasks, access.changes
+
+    def slow(*args: Any, **options: Any) -> Any:
+        if refusals[0]:
+            refusals[0] -= 1
+            raise psycopg.errors.LockNotAvailable
+        locked.append(1)
+        now[0] += 1.0
+        return lock_tasks(*args, **options)
+
+    def look(connection: Any, found: UUID, *args: Any, **options: Any) -> Any:
+        looked.append(found)
+        return changes(connection, found, *args, **options)
+
+    monkeypatch.setattr(turns, "monotonic", lambda: now[0])
+    monkeypatch.setattr(access, "lock_tasks", slow)
+    monkeypatch.setattr(access, "changes", look)
+    for _ in range(3):
+        assert pending.left_over(keys.hub) == 1
+    assert (locked, looked, _me(keys)["pending"]) == ([1], [], 1)
+    monkeypatch.setattr(access, "lock_tasks", lock_tasks)
+    assert pending.left_over(keys.hub) == 1
+    assert (locked, looked, _me(keys)) == ([1], [UUID(session)], ME_NONE)
+    assert (pending.LEFT.left(), pending._PART) == ({}, {})
 
 
 def test_a_row_opened_again_while_it_is_decided_stays_open(keys: Keys) -> None:

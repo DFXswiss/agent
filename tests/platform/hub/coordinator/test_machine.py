@@ -247,6 +247,9 @@ def test_a_review_2_that_may_run_is_not_ordered_again_while_a_light_check_runs_a
     # nor does what the state says of another head count
     other = replace(plain, head=OTHER)
     assert machine.rebuilt({**broken, "step": "review_2"}, other, NOW).step == "review_1"
+    # nor of another pull request with this head; a state without its number may be of this one
+    assert machine.rebuilt({**broken, "number": 8, "step": "review_2"}, plain, NOW).step == "review_1"
+    assert machine.rebuilt({**broken, "number": None, "step": "review_2"}, plain, NOW).step == "review_2"
 
 
 @pytest.mark.parametrize("minutes", [9, 0], ids=["before the result", "with the result"])
@@ -282,6 +285,8 @@ def test_a_new_head_nobody_counted_is_observed_when_the_state_cannot_be_read() -
     assert (counted.kind, counted.head) == ("review_1", OTHER)
     # the head the state names may have a review that runs, counted or not
     assert machine.rebuilt(broken, facts(change_read=False), NOW).step == "review_1"
+    # but not while it names another pull request with that head
+    assert machine.rebuilt({**broken, "number": 8}, facts(change_read=False), NOW).step == "observe"
 
 
 def test_a_head_without_a_change_is_observed_again_when_its_state_cannot_be_read() -> None:
@@ -333,6 +338,97 @@ def test_a_closing_job_that_comes_again_gives_the_hub_no_second_closing_comment(
     assert (unread.closed_head, unread.writes) == (True, ())
     other = machine.rebuilt(value, facts(head=OTHER), NOW)
     assert (other.closed_head, other.writes) == (False, ())
+    # the hub cannot write at the moment: the session does not post what the hub recorded
+    paused = replace(reviewed, hub_writes=False)
+    for kept in (write, replace(write, claimed_at=NOW, outcome="done")):
+        state = machine.rebuilt({**value, "writes": [kept.json()]}, paused, NOW)
+        given = step(paused, state)
+        assert given.order is not None
+        assert (given.order.kind, given.order.hub, given.writes) == (machine.CLOSING, True, (kept,))
+    # one the hub ended unwritten, because it no longer applied, is no comment: the session posts it
+    stale = replace(write, claimed_at=NOW, outcome="stale")
+    given = step(paused, machine.rebuilt({**value, "writes": [stale.json()]}, paused, NOW))
+    assert given.order is not None
+    assert (given.order.kind, given.order.hub) == (machine.CLOSING, False)
+
+
+@pytest.mark.parametrize("case", ["empty", "null", "missing", "another kind", "another head"])
+def test_a_closing_job_of_the_hub_s_comment_comes_again_only_with_its_write(case: str) -> None:
+    """Red before for every case but the missing field: a list that reads was enough, also an empty or null one without
+    any write, so the closing job came again and recorded a second closing comment."""
+    reviewed = facts(review1=clean(1), review2=clean(2), ci="success", hub_writes=True)
+    closing = step(reviewed, State())
+    [write] = closing.writes
+    writes: dict[str, Any] = {
+        "empty": [],
+        "null": None,
+        "another kind": [replace(write, kind=machine.LABEL_CI).json()],
+        "another head": [replace(write, head=OTHER).json()],
+    }
+    value = {key: item for key, item in closing.json(NOW).items() if key not in ("since", "writes")}
+    if case in writes:
+        value["writes"] = writes[case]
+    found = machine.rebuilt(value, reviewed, NOW)
+    assert found.closed_head
+    after = step(reviewed, found)
+    assert after.order is None
+    assert after.writes == found.writes  # nothing recorded for this head
+
+
+def test_a_state_nobody_can_read_passes_nothing_of_its_head_to_another_pull_request() -> None:
+    """Two pull requests with one head. Red before: the head alone was compared, so a state without its number gave the
+    other pull request its scope, its carried review and the hub's writes."""
+    reviewed = facts(review1=clean(1), review2=clean(2), ci="success", hub_writes=True)
+    closing = step(reviewed, State())
+    full = replace(
+        closing,
+        scope=machine.Scope(machine.FULL, OTHER, 301, NOW, reason="wide"),
+        carry=(machine.Carry(1, machine.CARRIED, OTHER, 302, NOW, "tree", "c" * 40),),
+        own_review1=True,
+        conflict_given=True,
+    )
+    value = {key: item for key, item in full.json(NOW).items() if key != "since"}
+    unnumbered = {key: item for key, item in value.items() if key != "number"}
+
+    def of_head(state: State) -> tuple[object, ...]:
+        return state.scope, state.carry, state.writes, state.own_review1, state.conflict_given
+
+    mine = machine.rebuilt(value, reviewed, NOW)
+    assert of_head(mine) == (full.scope, full.carry, full.writes, True, True)
+    other = replace(reviewed, number=8)
+    elsewhere = replace(reviewed, repo="invented-org/invented-other")
+    nothing = (None, (), (), False, False)
+    for broken, found in (
+        (value, other),
+        (value, elsewhere),
+        (unnumbered, other),
+        (unnumbered, elsewhere),
+        ({**value, "number": None}, other),
+        ({**value, "number": "7"}, other),
+        ({**value, "repo": None}, elsewhere),
+        (unnumbered, reviewed),  # nothing proves that it is the same one
+    ):
+        state = machine.rebuilt(broken, found, NOW)
+        assert (state.repo, state.number) == (found.repo, found.number)
+        assert of_head(state) == nothing
+    # a closed head is passed to no pull request the state does not name either
+    assert not machine.rebuilt(value, other, NOW).closed_head
+    assert not machine.rebuilt(unnumbered, elsewhere, NOW).closed_head
+
+
+def test_a_closed_head_without_its_number_gets_no_second_closing_comment() -> None:
+    """The state may be of this pull request, whose closing comment the hub or the session may have posted, so the head
+    stays closed; while the hub's closing record alone counts there is no comment to repeat, and it is closed anew."""
+    for hub_writes in (True, False):
+        reviewed = facts(review1=clean(1), review2=clean(2), ci="success", hub_writes=hub_writes)
+        closing = delivered(step(reviewed, State()))
+        value = {key: item for key, item in closing.json(NOW).items() if key != "number"}
+        found = machine.rebuilt(value, reviewed, NOW)
+        assert (found.closed_head, found.writes) == (True, ())
+        after = step(reviewed, found)
+        assert (after.order, after.writes) == (None, ())
+        recorded = replace(reviewed, records_decide=True)
+        assert not machine.rebuilt(value, recorded, NOW).closed_head
 
 
 def test_an_unconfirmed_job_counts_its_result_or_becomes_overdue_once() -> None:
@@ -3449,8 +3545,9 @@ def test_a_review_2_that_has_its_job_keeps_it_while_a_light_check_runs_again() -
 
 
 def test_a_head_whose_light_checks_nothing_would_end_gets_its_review_2() -> None:
-    """A fork's head nobody started checks for, checks held without a red or running one, and, by review comments, the
-    draft that gets its label `ci` with the job `review_2`; held checks with open rows wait."""
+    """A fork's head of which at least one required light workflow has no run yet, checks held without a red or running
+    one, and, by review comments, the draft that gets its label `ci` with the job `review_2`; held checks with open rows
+    wait."""
     pending = facts(ci="pending", review1=clean(1), wait=(machine.LIGHT_MISSING, None, ()))
     fork = replace(pending, records=True, wait=(machine.FORK_HEAD, None, ()))
     held = replace(pending, records=True, wait=(machine.CHECKS_HELD, None, ()))

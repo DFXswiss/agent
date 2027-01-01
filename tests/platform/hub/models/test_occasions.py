@@ -29,7 +29,7 @@ from agent_hub.sessions import taskstate
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.events.support import Json
-from tests.platform.hub.held_lock import brief, held
+from tests.platform.hub.held_lock import brief, held, passes_until, queued
 from tests.platform.hub.models import programs
 from tests.platform.hub.models.pending_support import left
 from tests.platform.hub.models.support import Keys
@@ -1076,6 +1076,28 @@ def test_a_held_audit_lock_neither_holds_the_review_nor_loses_a_decision(
     assert (occasions.REVIEWED.left(), occasions.TOLD.left()) == ({}, {org: 1})
     occasions.review(hub)
     assert (told, occasions.TOLD.left()) == ([org, org], {})
+
+
+def test_the_review_decides_every_session_while_writers_queue_for_the_audit_lock(keys: Keys) -> None:
+    """ADR-4716 section 7: the audit lock is never free and several writers wait for it; every session whose order
+    changes is decided all the same, each once."""
+    hub = keys.hub
+    _settings(keys, "subscription")
+    first = _further(keys, keys.bill.scene.reader.id, 20)
+    # so much used that the choice (KONZEPT E-73) gives the first one to the third session too: 80 % / 3 is above 25 %
+    second = _further(keys, keys.bill.scene.reader.id, 75)
+    sessions = [_placed(keys)[0] for _ in range(3)]
+    assert {_current(keys, session)[:4] for session in sessions} == {(1, "subscription", SHARED, first)}
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", first)
+
+    def decided() -> bool:
+        return all(_current(keys, session)[0] > 1 for session in sessions)
+
+    with queued(hub.config.database):
+        passes_until(decided, lambda: occasions.review(hub))
+    occasions.review(hub)
+    assert {_current(keys, session)[:4] for session in sessions} == {(2, "subscription", SHARED, second)}
+    assert occasions.REVIEWED.left() == {}
 
 
 def test_the_platform_log_is_verified_once_per_pass(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:

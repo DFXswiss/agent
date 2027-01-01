@@ -809,6 +809,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "per organization with an overview setting at most one per scope (the setting, a workgroup, a person in"
             " it), age, kind and figure (ADR-1516 section 13)",
         ),
+        "core_pull_person_figure": (
+            "entity",
+            "per organization with an overview setting and set of workgroups its members read, of those with an open"
+            " pull request, at most one per person, age, kind and figure (ADR-1516 section 16)",
+        ),
         "core_pull_open_window": (
             "entity",
             "at most 12 per organization with an overview setting: three windows times four ages (ADR-1516 section 13)",
@@ -969,6 +974,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "report_scope_wg": ("entity", "one per topic or sprint and workgroup of its tasks (WM-12)"),
         "report_worklog": ("entity", "one per work log booked on a sprint, at most one per row of work_log (WM-12)"),
         "report_cursor": ("latest", "one row: how far the job reports.project read the audit chain"),
+        "step_wake_cursor": ("latest", "one row: how far the job notifications.wake_steps looked at the subagents"),
         "credential": ("entity", "one per sealed credential record"),
         "central_credential": (
             "entity",

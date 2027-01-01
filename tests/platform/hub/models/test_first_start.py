@@ -26,6 +26,7 @@ from agent_hub.sessions import child_retry, first_start, jobs
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream import publish
 from tests.platform.hub.conftest import HubDatabase, real_decisions
+from tests.platform.hub.held_lock import passes_until, queued
 from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.models.pending_support import drained, open_count
 from tests.platform.hub.models.support import Keys
@@ -334,6 +335,18 @@ def test_the_net_waits_longer_after_each_pass_that_did_not_get_the_lock(
     assert first_start.REFUSALS.wait_ms() == 80
     for child in children:
         _started_once(keys, published, child)
+
+
+def test_the_net_starts_a_child_while_writers_queue_for_the_audit_lock(
+    keys: Keys, parent: tuple[str, Any], published: publish.MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-4716 section 7: the audit lock is never free and several writers wait for it. The net gets its turn all the
+    same, holds its thread no longer than a pass may, and the child is announced once."""
+    child = _lost(keys, parent, monkeypatch, queued=True)
+    with queued(keys.hub.config.database):
+        passes_until(lambda: open_count(keys) == 0, lambda: first_start.run(keys.hub))
+    assert first_start.REFUSALS.wait_ms() == 80
+    _started_once(keys, published, child)
 
 
 def test_a_child_that_fails_or_is_held_stops_no_other(

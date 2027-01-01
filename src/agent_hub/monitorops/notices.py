@@ -237,6 +237,19 @@ def _taker(connection: Connection, session: UUID) -> tuple[UUID, bool] | None:
     return found
 
 
+def has_ended(connection: Connection, task_id: UUID) -> bool:
+    """Whether a watch of the task's monitor waits for `close_ended`: its conditions, read without a lock (ADR-4716
+    section 7)."""
+    found = connection.execute(
+        "SELECT EXISTS (SELECT 1 FROM hub.monitor_wake WHERE task_id = %s AND delivered_at IS NOT NULL"
+        f" AND cancelled_at IS NULL AND turn_ended_at IS NULL AND {_SESSION_ENDED.format(column='turn_session')})"
+        " OR EXISTS (SELECT 1 FROM hub.monitor WHERE task_id = %s AND asked_event IS NOT NULL"
+        f" AND asked_ended_at IS NULL AND {_SESSION_ENDED.format(column='asked_session')})",
+        (task_id, _FINAL, task_id, _FINAL),
+    ).fetchone()
+    return found is not None and bool(found[0])
+
+
 def close_ended(connection: Connection, task: TaskRow, now: datetime) -> list[UUID]:
     """The sweep of the task's monitor (`agent_hub.monitor.store.sweep`, the task and the monitor locked): close every
     watch whose session has ended (`stopped` or `failed`) without a report - no device can report it any more - with

@@ -3488,8 +3488,12 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   This wake
   needs nothing of the hub.
   The hub lists the same end in `pings` as well, with the ID of the runner's own ping, so the device stores and wakes once; for a session that ended, or a step the hub ended itself, that listed ping is the only one (ADR-4685).
+  The end of a subagent's turn nobody told the hub lists under an ID of its own, since it cannot read the instruction the runner's ID comes from.
+  When the device knows that instruction, the listed end takes the runner's own ping (`pings/same_end.py`, `runner.ping.hub_id`), which may wake the session again for an hour; both IDs are acknowledged with the delivery, at once when the session saw the ping before.
+  When the hub's ping was stored first, after the end of that turn, the device makes no second one.
 - Delivery journaled (`ping.delivered`) and audited (`ping.delivered`) for every ping; for a hub ping the audit also
   marks the hub `session_ping` row delivered; a ping only the runner made has no hub row (KOR-07).
+  The accepted wake prompt of a ping delivers that ping as well, `via` `hook` (`pings/session_state.py`, ADR-4685): the guest reports only a ping it holds, and after a move or a resume it may not hold this one.
   Never via `Stop` (a `Stop` hook answer with context would force the session to continue).
 
 ## 10. Model access (ADR-010, ADR-025, ADR-081)

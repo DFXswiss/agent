@@ -378,20 +378,29 @@ def test_a_lock_that_stays_held_costs_a_round_a_few_waits(
     keys: Keys, sessions: list[UUID], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Each round waits longer than the one before, and once a holder stopped several decisions in a row the rest of
-    the round only takes what is free: a drain of any length ends within seconds."""
+    the round only takes what is free: a drain of any length ends within seconds. The longest wait is for the lock of
+    the audit chain alone; no later lock of the same decision is waited for longer than `turns.HOLDING_MS`."""
     _reported(keys, sessions)
     _looked(monkeypatch, changes=True)
-    waits: list[str] = []
+    bounds: list[int] = []
+    waits: list[tuple[int, str]] = []
+    real = turns.bound
+
+    def bound(connection: Any, wait_ms: int) -> None:
+        bounds.append(wait_ms)
+        real(connection, wait_ms)
 
     def refused(connection: Any, _asked: list[UUID], _now: datetime, **_options: Any) -> None:
-        [(bound,)] = connection.execute("SHOW lock_timeout").fetchall()
-        waits.append(bound)
+        [(later,)] = connection.execute("SHOW lock_timeout").fetchall()
+        waits.append((bounds[-1], later))
         raise psycopg.errors.LockNotAvailable
 
+    monkeypatch.setattr(turns, "bound", bound)
     monkeypatch.setattr(access, "decide_again", refused)
     pending.drain(keys.hub)
-    rest = ["1ms"] * (SESSIONS - turns.REFUSALS)
-    assert waits == [wait for long in ("80ms", "320ms", "2s") for wait in ([long] * turns.REFUSALS + rest)]
+    rest = [(1, "1ms")] * (SESSIONS - turns.REFUSALS)
+    rounds = ((80, "80ms"), (320, "320ms"), (2000, "320ms"))
+    assert waits == [wait for long in rounds for wait in ([long] * turns.REFUSALS + rest)]
     assert open_count(keys) == SESSIONS
 
 

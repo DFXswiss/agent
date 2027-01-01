@@ -468,7 +468,8 @@ session: tasks | id:uuid task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid devic
   retry_wait_at:time requested_by_role:flag@profiles retry_of:uuid active_at:time parent_device_id:uuid
   join_vm_id:code
 session_ping: notifications | id:uuid session_id:uuid kind:code level:code ref:code created_at:time
-  delivered_at:time attempts:number next_at:time gave_up_at:time gave_up_reason:code
+  delivered_at:time attempts:number next_at:time gave_up_at:time gave_up_reason:code step_ended_at:time
+step_wake_cursor: notifications | id:number looked_at:time
 session_transition: tasks | session_id:uuid seq:number state:code reason:code at:time received_at:time
   reported_by:uuid ready_since:time
 session_release: tasks | session_id:uuid seq:number kind:code at:time requested_at:time target:uuid cut:flag
@@ -732,6 +733,8 @@ core_pull_shown: corepulls | pull_id:uuid org_id:uuid repo_id:uuid number:number
 core_pull_counted: corepulls | org_id:uuid repos:json size:number uncounted:number known:flag
   counted_at:time
 core_pull_figure: corepulls | id:number org_id:uuid wg_id:uuid person_id:uuid age:code kind:code name:code key:code
+  value:number stored_at:time
+core_pull_person_figure: corepulls | id:number org_id:uuid reach:uuid who:code age:code kind:code name:code key:code
   value:number stored_at:time
 core_pull_open_slot: corepulls | org_id:uuid slot:time state:code state_aged:code
 core_pull_open_point: corepulls | id:number org_id:uuid wg_id:uuid person_id:uuid slot:time open:number
