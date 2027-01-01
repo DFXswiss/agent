@@ -9,7 +9,7 @@
 - `colour`: `green` only for fresh good data, `yellow` and `red` for a bad state, `grey` for missing or old data;
 - `value`: the few figures shown beside the state, stable while nothing changed (no duration, no time of the pass);
 - `measured_at`, `stale_at`: when the state was measured and until when it holds. Both are required for every colour but
-  grey (`Item` and the table refuse a row without them);
+  grey: `write` stores an item without them as unknown, and the table refuses such a row;
 - `changed_at`: since when the item has this state and colour without a gap, kept by `write`: a row that ended before it
   was measured again begins anew, for nobody knows what was in between.
 
@@ -17,14 +17,17 @@
 its first read -, reads what its items say, calls `write` with all items of the kinds it owns, and `announce` with the
 result after the commit. So no writer stores what it read before another one wrote. An item whose figures were found
 outside the turn (`Item.outside`: the memory of a process, a query at another system) never replaces a newer
-measurement. `write` puts the rows, removes the owned rows that are not among the items any more, turns
-every expired row of any writer grey - so a writer that stopped leaves no green behind -, and keeps the row `summary`
-(the number of items per colour) in the same transaction: no request and no client counts (KONZEPT E-101). A row that
-says the same as before and would hold less than `RENEW_SECONDS` longer stays as it is, so passes that follow each other
-quickly announce nothing new; of a later measurement from outside the turn only its time is stored, without an event.
+measurement, also once that has ended and nothing is known any more (`_dated`). `write` puts the rows, removes the owned
+rows that are not among the items any more, turns every expired row of any writer grey - so a writer that stopped leaves
+no green behind -, and keeps the row `summary` (the number of items per colour) in the same transaction: no request and
+no client counts (KONZEPT E-101). It is never measured before an item it counts, so after a clock that was set back both
+are of the future alike. A row that says the same as before and would hold less than `RENEW_SECONDS` longer stays as it
+is, so passes that follow each other quickly announce nothing new; of a later measurement from outside the turn only its
+time is stored, without an event.
 
 **Reading.** A colour holds from `measured_at` until `stale_at`, and every writer and reader compares both with the
-clock: a measurement of the future, as after a clock that was set back, says as little about now as an old one. `read`
+clock: a measurement of the future, as after a clock that was set back, says as little about now as an old one. `write`
+stores such an item, of whatever kind, as unknown (`_shown`, the one place for it) and every other one as it is. `read`
 serves a row outside that time grey and orders it among the grey ones, and the summary not at all. That compares a
 stored time with the clock, as the fleet does for its stored answer (`outdated`); it derives no state. `stale_at` is
 part of the answer, so a page that stays open turns grey at the same moment without asking. A search (`Search`) selects
@@ -54,12 +57,13 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.platform.fleet import ADMIN_ROLES
-from agent_hub.platform.fleet_state import OFFLINE
 from agent_hub.stream.publish import Audience, publish
 
 Connection = psycopg.Connection[Any]
 
 GREEN, YELLOW, RED, GREY = "green", "yellow", "red", "grey"
+UNKNOWN = "unknown"
+"""The state of an item nobody can say anything about now (`_shown`)."""
 COLOURS = (GREEN, YELLOW, RED, GREY)
 SUMMARY = "summary"
 """The key and the kind of the row with the number of items per colour; no writer owns it."""
@@ -103,16 +107,13 @@ class Item:
     """Found outside the writer's turn: a newer stored measurement stays."""
     connected_at: datetime | None = None
     """Of a device: since when its connection runs that no event has ended yet, whatever its heartbeats say; None
-    without one. It is not stored and only tells what the clock alone did (`Written.untold`)."""
-    ended: frozenset[datetime] = frozenset()
-    """Of a source: when those of its results ended that no longer count. It is not stored either and tells the same."""
+    without one. It is not stored and only tells what the clock alone did (`agent_hub.ops.watch`)."""
+    results: Mapping[str, tuple[str, datetime | None]] = field(default_factory=dict)
+    """Of a source: the state and the measurement of each of its results. It is not stored either and tells the same."""
 
     def __post_init__(self) -> None:
         if self.colour not in COLOURS:
             raise ValueError(f"unknown colour of an item: {self.colour}")
-        measured = self.measured_at is not None and self.stale_at is not None and self.stale_at > self.measured_at
-        if self.colour != GREY and not measured:
-            raise ValueError("an item without a measurement and its end is grey")
 
 
 @dataclass(frozen=True)
@@ -171,15 +172,12 @@ class Written:
     people: tuple[UUID, ...] = ()
     expires_at: datetime | None = None
     moved: tuple[Item, ...] = ()
-    """The items of this writer that appeared, left (as they were) or say something else than their row; never a renewed
-    measurement, and never an item that only has its colour again after its row had ended."""
+    """The items of this writer, as it found them, that appeared, left (as they were) or say something else than their
+    row, and those whose row cannot tell, for their time does not hold (`_shown`); never a renewed measurement."""
     kept: frozenset[str] = frozenset()
     """The keys of the items that were left out because of a newer stored measurement (`Item.outside`)."""
     gone: frozenset[str] = frozenset()
     """The keys of `moved` whose item left: its row is removed."""
-    untold: frozenset[str] = frozenset()
-    """The keys of `moved` whose change no event of the item can tell: the clock alone made it, or another device of its
-    name came or went (`_untold`)."""
 
 
 @contextmanager
@@ -254,8 +252,27 @@ def _superseded(row: tuple[Any, ...] | None, item: Item, now: datetime) -> bool:
     return row[7] is not None and item.measured_at < row[7] <= now
 
 
+def _dated(row: tuple[Any, ...] | None, item: Item, now: datetime) -> Item:
+    """An item found outside the turn that was never measured, with the time of the measurement its `row` had: so what
+    was measured before that one still counts no more (`_superseded`) when nothing is known in between."""
+    if not item.outside or item.measured_at is not None or row is None or row[7] is None or row[7] > now:
+        return item
+    return replace(item, measured_at=row[7])
+
+
+def _placeless(item: Item, now: datetime) -> bool:
+    """Whether the time of an item has no place before `now`: it was measured in the future or ended before it was
+    measured, as when the clock went back during the read, or it has a colour without both times."""
+    if item.measured_at is None or item.stale_at is None:
+        return item.colour != GREY or (item.measured_at is not None and item.measured_at > now)
+    return item.measured_at > now or item.stale_at <= item.measured_at
+
+
 def _shown(item: Item, now: datetime) -> Item:
-    """The item as it stands now: grey outside the time its measurement holds."""
+    """The item as it stands now, whatever its kind: unknown and grey while its time has no place (`_placeless`), so one
+    bad time never ends the pass for the others, and the last known state in grey once it has ended."""
+    if _placeless(item, now):
+        return replace(item, state=UNKNOWN, colour=GREY, stale_at=None)
     return item if item.colour == GREY or holds(item.measured_at, item.stale_at, now) else replace(item, colour=GREY)
 
 
@@ -276,53 +293,14 @@ def summary_of(colours: Collection[str], ends: Collection[datetime], now: dateti
 def _moved(
     stored: Mapping[str, tuple[Any, ...]], items: Sequence[Item], gone: Collection[str], now: datetime
 ) -> tuple[Item, ...]:
-    """`Written.moved`. A row that had ended is grey for that alone: the same item in its colour again is no change."""
+    """`Written.moved`."""
 
-    def changed(item: Item) -> bool:
+    def moved(item: Item) -> bool:
         row = stored.get(item.key)
-        if row is None or _says(row, item):
-            return row is None
-        same = (*row[:4], row[5]) == (item.kind, item.ref, item.name, item.state, dict(item.value))
-        resumed = row[6] is not None and not _current(row, now) and same
-        return not resumed
+        return row is None or _placeless(item, now) or not _says(row, _shown(item, now))
 
-    left = [Item(key, row[0], row[3], GREY, row[1], row[2]) for key, row in stored.items() if key in gone]
-    return (*(item for item in items if changed(item)), *left)
-
-
-def _clocked(row: tuple[Any, ...], item: Item) -> bool:
-    """Whether a device became offline, or is no longer, while one connection lasted: its heartbeats are late, and the
-    clock says so before the connection ends with its event (`agent_hub.stream.presence.expire`). A late heartbeat then
-    takes it back without one. The connection was there already when the stored `row` was measured offline."""
-    if item.connected_at is None or (row[3] == OFFLINE) == (item.state == OFFLINE):
-        return False
-    return item.state == OFFLINE or (row[7] is not None and item.connected_at <= row[7])
-
-
-def _told(
-    kind: str, ref: str | None, name: str | None, state: str, value: Mapping[str, Any], *, clocked: bool
-) -> object:
-    """What events tell of an item: all of it but its number among those of its name, for which the other one has the
-    event, and while the clock made it offline or took that back (`clocked`), but that alone."""
-    said = {field: found for field, found in value.items() if field != NUMBER}
-    if clocked:
-        said.pop("last_seen_at", None)
-        said["reasons"] = [reason for reason in said.get("reasons", ()) if reason != OFFLINE]
-        return kind, ref, name, None, said  # the state follows from the reasons
-    return kind, ref, name, state, said
-
-
-def _untold(row: tuple[Any, ...] | None, item: Item) -> bool:
-    """`Written.untold`: whether nothing an event tells differs between the stored `row` and the `item`. So a lost event
-    shows also when the clock changed something at the same time. Where the result that decided the line of a source has
-    ended, the next one decides it, which was there before."""
-    if row is None:
-        return False
-    if row[6] in item.ended and row[:3] == (item.kind, item.ref, item.name):
-        return True
-    clocked = _clocked(row, item)
-    after = _told(item.kind, item.ref, item.name, item.state, item.value, clocked=clocked)
-    return _told(row[0], row[1], row[2], row[3], row[5], clocked=clocked) == after
+    left = [Item(key, row[0], row[3], GREY, row[1], row[2], row[5]) for key, row in stored.items() if key in gone]
+    return (*(item for item in items if moved(item)), *left)
 
 
 def write(connection: Connection, items: Sequence[Item], now: datetime, *, owns: Collection[str]) -> Written:
@@ -333,18 +311,16 @@ def write(connection: Connection, items: Sequence[Item], now: datetime, *, owns:
     stored = {row[0]: row[1:] for row in connection.execute(STORED_SQL).fetchall()}
     counted = stored.pop(SUMMARY, None)
     kept = frozenset(item.key for item in items if _superseded(stored.get(item.key), item, now))
-    items = [_shown(item, now) for item in items if item.key not in kept]
+    found = [_dated(stored.get(item.key), item, now) for item in items if item.key not in kept]
+    items = [_shown(item, now) for item in found]
     given = {item.key: item for item in items}
     gone = [key for key, row in stored.items() if row[0] in owns and key not in given and key not in kept]
-    moved = _moved(stored, items, gone, now)
-    rows = ((item, stored.get(item.key)) for item in moved if item.key not in gone)
-    untold = frozenset(item.key for item, row in rows if _untold(row, item))
-    left = frozenset(gone)
+    moved, left = _moved(stored, found, gone, now), frozenset(gone)
     others = {key: row for key, row in stored.items() if key not in given and key not in gone}
     expired = [key for key, row in others.items() if row[4] != GREY and not _current(row, now)]
     puts = [item for item in items if not _lasts(stored.get(item.key), item, now)]
     lasts = [item for item in items if _lasts(stored.get(item.key), item, now)]
-    confirmed = [found for item in lasts if (found := _confirmed(stored[item.key], item)) is not None]
+    confirmed = [later for item in lasts if (later := _confirmed(stored[item.key], item)) is not None]
     renewed = {item.key for item in puts}
     lasting = [row for key, row in others.items() if row[4] != GREY and key not in expired]
     colours = [item.colour for item in items] + [row[4] for row in lasting]
@@ -357,8 +333,10 @@ def write(connection: Connection, items: Sequence[Item], now: datetime, *, owns:
     ends += [row[6] for row in lasting]
     if colours:
         summary = summary_of(colours, ends, now)
-        if not _lasts(counted, summary, now):
+        if counted is None or not _lasts(counted, summary, now):
             puts.append(summary)
+        elif puts or confirmed:  # it counts them, so it says nothing of a time before them (`_confirmed`)
+            confirmed.append(replace(summary, stale_at=counted[6]))
     elif counted is not None:  # no item, no summary: the page shows its empty state
         gone.append(SUMMARY)
     if gone:
@@ -369,7 +347,7 @@ def write(connection: Connection, items: Sequence[Item], now: datetime, *, owns:
         _put(connection, [*puts, *confirmed], now)
     changed = bool(gone or expired or puts)
     people = [row[0] for row in connection.execute(PEOPLE_SQL, (list(ADMIN_ROLES),)).fetchall()] if changed else []
-    return Written(changed, tuple(people), min(ends, default=None), moved, kept, left, untold)
+    return Written(changed, tuple(people), min(ends, default=None), moved, kept, left)
 
 
 def state_of(connection: Connection, key: str) -> str | None:

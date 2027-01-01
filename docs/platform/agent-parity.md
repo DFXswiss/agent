@@ -1202,7 +1202,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: platform-operations
   - Screen: screens/platform-operations (the state of every item the hub knows for platform admins, role operator or inviter: the number of items per colour and the ten worst on `/platform/operations`, every item by kind on `/platform/operations/all`; ADR-4753)
-  - Command: `platform operations`
+  - Command: `platform operations [--order] [--search]`
   - State: done
 - Action: platform-device-retire
   - Screen: screens/platform-fleet (retire an offline device that will not return, for platform operators, at the end of `/platform/fleet/:device`, confirmed with a reason; ADR-1006, feature `device_retirement`)

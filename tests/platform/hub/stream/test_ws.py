@@ -5,15 +5,12 @@ presence signals and audit rows, the offline timeout, invalid frames, superseded
 
 from __future__ import annotations
 
-import asyncio
 import dataclasses
 import json
-import threading
 import uuid
 from typing import Any
 
 import pytest
-from starlette.websockets import WebSocket
 from websockets.exceptions import InvalidStatus
 
 from agent_hub.device import features
@@ -99,70 +96,6 @@ def test_reconnect_within_the_window_is_not_a_presence_change(hub: HubHarness, l
     assert [ids["online"] for name, ids in emitted if name == "device.presence"] == [1]
     assert [ids for name, ids in emitted if name == "device.renewed"] == [{"device_id": device}]  # the second alone
     assert _presence(hub, device) == [(live.service.instance,)]  # the old socket's disconnect left the new row
-
-
-@pytest.mark.parametrize("ends", ["shutdown", "no-accept"])
-def test_a_reconnect_that_never_becomes_a_socket_is_announced(
-    hub: HubHarness, live: LiveHub, emitted: Emitted, monkeypatch: pytest.MonkeyPatch, ends: str
-) -> None:
-    """The new connection took the place of the old one in the database, and then the hub shuts down or the upgrade
-    fails: the device is offline, and everybody is told, also that it connected anew, perhaps under another name."""
-    key = hub.keys.device()
-    device = key.principal.principal_id
-    assert device is not None
-    assert live.device(key).hint() == HELLO
-    assert wait_for(lambda: ("device.presence", {"device_id": device, "online": 1}) in emitted)
-
-    async def broken(*_args: Any, **_options: Any) -> None:
-        raise RuntimeError("the client went away")
-
-    if ends == "shutdown":
-        monkeypatch.setattr(live.service, "is_closing", lambda: True)
-    else:
-        monkeypatch.setattr(WebSocket, "accept", broken)
-    with pytest.raises(InvalidStatus):
-        live.device(key)
-    assert wait_for(lambda: ("device.presence", {"device_id": device, "online": 0}) in emitted)
-    assert [ids for name, ids in emitted if name == "device.renewed"] == [{"device_id": device}]
-    assert _presence(hub, device) == []
-
-
-@pytest.mark.parametrize("online", [False, True], ids=["new", "reconnect"])
-def test_a_connection_cancelled_during_its_write_is_ended_and_announced(
-    hub: HubHarness, live: LiveHub, emitted: Emitted, monkeypatch: pytest.MonkeyPatch, online: bool
-) -> None:
-    """The thread that stores the connection commits though nobody waits for it any more: the device is offline then,
-    and everybody is told."""
-    key = hub.keys.device()
-    device = key.principal.principal_id
-    assert device is not None
-    if online:
-        assert live.device(key).hint() == HELLO
-        assert wait_for(lambda: ("device.presence", {"device_id": device, "online": 1}) in emitted)
-    stored, goes_on, connect = threading.Event(), threading.Event(), presence.connect
-
-    def slow(*args: Any, **options: Any) -> bool | None:
-        found = connect(*args, **options)
-        stored.set()
-        assert goes_on.wait(20)
-        return found
-
-    monkeypatch.setattr(presence, "connect", slow)
-
-    async def cancelled() -> None:
-        never_used: Any = None
-        serving = asyncio.create_task(live.service.run_device(never_used, device))
-        assert await asyncio.to_thread(stored.wait, 20)
-        serving.cancel()
-        await asyncio.sleep(0.05)
-        goes_on.set()
-        with pytest.raises(asyncio.CancelledError):
-            await serving
-
-    asyncio.run(cancelled())
-    assert _presence(hub, device) == []
-    assert emitted[-1] == ("device.presence", {"device_id": device, "online": 0})
-    assert [ids for name, ids in emitted if name == "device.renewed"] == [{"device_id": device}] * online
 
 
 def test_hints_reach_only_the_addressed_device(scene: Scene, hub: HubHarness, live: LiveHub) -> None:

@@ -56,7 +56,7 @@ def source_item(source: Mapping[str, Any]) -> Item:
         value={"result": deciding["kind"]} if named else {},
         measured_at=measured_at,
         stale_at=stale_at,
-        ended=frozenset(parse_time(result["stale_at"]) for result in results if result["state"] == registered.OUTDATED),
+        results={result["kind"]: (result["state"], _times(result, interval)[0]) for result in results},
     )
 
 

@@ -330,6 +330,33 @@ def test_platform_operations(tool: Tool, hub: HubFake, account: User) -> None:
     assert len(asked) == reads
 
 
+def test_platform_operations_search(tool: Tool, hub: HubFake, account: User) -> None:
+    """`--search` finds the one device the list of 500 leaves out: the hub chooses among all its items, and the text
+    goes in the body, never in the address. A text that is a code finds the items of that code too."""
+    asked: list[tuple[dict[str, str], Any]] = []
+    listed = [{"key": f"device:{number}", "kind": "device", "name": f"device {number}"} for number in range(500)]
+    last = {"key": "device:500", "kind": "device", "name": "the last one"}
+    answer = {"as_of": "2026-12-31T10:00:00.000Z", "summary": None, "truncated": True}
+
+    def search(body: Any, request: Any) -> tuple[int, Any]:
+        asked.append((dict(request.query), body))
+        return 200, {**answer, "items": [last], "truncated": False}
+
+    hub.hooks[OPERATIONS_ROUTE] = lambda body, request: (200, {**answer, "items": listed})
+    hub.hooks[("POST", "/v1/platform/operations/search")] = search
+    shown = tool.run("platform", "operations")[1]
+    assert (last in shown["items"], shown["truncated"]) == (False, True)
+    code, shown = tool.run("platform", "operations", "--search", "The last", "--order", "kind")
+    assert (code, shown["items"], "truncated" in shown) == (0, [last], False), shown
+    assert asked.pop() == ({}, {"q": "The last", "order": "kind", "kinds": [], "states": [], "rules": []})
+    for text, codes, rules in (("offline", ["offline"], ["offline"]), ("agent-hub-down", [], ["agent-hub-down"])):
+        assert tool.run("platform", "operations", "--search", text)[0] == 0
+        assert asked.pop()[1] == {"q": text, "order": "state", "kinds": codes, "states": codes, "rules": rules}
+    for bad in ("", "  ", "a\nb", "x" * 129):
+        assert tool.run("platform", "operations", "--search", bad)[1]["error"] == "invalid_argument", bad
+    assert asked == []
+
+
 def test_platform_alerts(tool: Tool, hub: HubFake, account: User) -> None:
     """`platform alerts` prints the rules in the hub's order; a row whose evaluation no longer counts is `unknown`,
     never `ok`, with the state it had; the hub refuses others than platform admins, and a row without its end is

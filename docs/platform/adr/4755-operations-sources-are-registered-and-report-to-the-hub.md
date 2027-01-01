@@ -54,7 +54,7 @@ Amended on 2027-01-01 (#5107): a source says what it has, and a run names its si
 9. **A run of the live tests that checked nothing is grey.**
    Exit code 3, or a run without any test, is neither passed nor failed.
 10. **The page learns of changes by an event.**
-    For every result it stores, also one that says the same as before, the hub sends the empty frame `platform_ops_sources` to each person with a platform role; a pass of the job sends one for all its results.
+    For every result it stores, also one that says the same as before, the hub sends the empty frame `platform_ops_sources` to each platform admin; a pass of the job sends one for all its results.
     The page reads the list again then, so the new `measured_at` and `stale_at` reach it by the event and it never reads by a timer.
     The only timer of the page turns a result grey at `stale_at` and makes no request.
 

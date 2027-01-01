@@ -25,8 +25,8 @@
   newest state; each change of it is kept as the audit row `ops.log_access` (rule E-66).
 
 Every pass reads what it stores in its turn (`agent_hub.ops.store.turn`): the lock of the writers comes first, so a pass
-that had to wait stores nothing older than the row it replaces. What the timed pass of a wakeable job alone finds
-changed is logged as a defect of the event path (`agent_hub.ops.watch`).
+that had to wait stores nothing older than the row it replaces. What a pass of a wakeable job finds changed and no event
+told is logged as a defect of the event path (`agent_hub.ops.watch`).
 """
 
 from __future__ import annotations
@@ -72,16 +72,16 @@ def collect_items(context: Any) -> int:
     with store.turn(context) as (connection, now):
         found = collect.items(connection, context.config, now)
         written = store.write(connection, found, now, owns=collect.KINDS)
-    WATCHES[COLLECT_JOB].ended(written)
+    WATCHES[COLLECT_JOB].ended(found, written, now)
     store.announce(written)
     _wake_at(COLLECT_JOB, COLLECT_SECONDS, written.expires_at, now)
     return len(found)
 
 
-def _first_end(found: Collection[store.Item]) -> datetime | None:
-    """When the first coloured item of `found` ends."""
-    ends = (item.stale_at for item in found if item.colour != store.GREY and item.stale_at is not None)
-    return min(ends, default=None)
+def _first_end(found: Collection[store.Item], now: datetime) -> datetime | None:
+    """When the first coloured item of `found` ends that holds `now`."""
+    held = (item for item in found if item.colour != store.GREY and store.holds(item.measured_at, item.stale_at, now))
+    return min((item.stale_at for item in held if item.stale_at is not None), default=None)
 
 
 def store_sources(context: Any) -> int:
@@ -91,9 +91,9 @@ def store_sources(context: Any) -> int:
         found = sources.items(connection, context.clock)
         now = context.clock()  # a result that was stored during the read is none of the future
         written = store.write(connection, found, now, owns=sources.KINDS)
-    WATCHES[SOURCES_JOB].ended(written)
+    WATCHES[SOURCES_JOB].ended(found, written, now)
     store.announce(written)
-    _wake_at(SOURCES_JOB, SOURCES_SECONDS, _first_end(found), now)
+    _wake_at(SOURCES_JOB, SOURCES_SECONDS, _first_end(found, now), now)
     return len(found)
 
 
@@ -104,9 +104,9 @@ def store_alerts(context: Any) -> int:
         found = alerts.items(connection, context.clock)
         now = context.clock()  # an evaluation that was stored during the read is none of the future
         written = store.write(connection, found, now, owns=alerts.KINDS)
-    WATCHES[ALERTS_JOB].ended(written)
+    WATCHES[ALERTS_JOB].ended(found, written, now)
     store.announce(written)
-    _wake_at(ALERTS_JOB, ALERTS_SECONDS, _first_end(found), now)
+    _wake_at(ALERTS_JOB, ALERTS_SECONDS, _first_end(found, now), now)
     return len(found)
 
 

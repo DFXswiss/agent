@@ -141,12 +141,13 @@ describe('the items of the operations page', () => {
   });
 
   it('finds the shown number of a name as the bare one', () => {
-    const shown = (text: string) => numberedText(text, ' · no. ');
+    const shown = (text: string) => numberedText(text, ' · no. ', 'Device without a readable name');
     expect(['device-a · no. 501', 'device-a · NO. 1,234', '· no. 7'].map(shown)).toEqual([
       'device-a 501',
       'device-a 1234',
       '7',
     ]);
+    expect(shown('Device without a readable name · no. 1,234')).toBe('1234'); // the hub knows no name of it
     for (const text of ['device-a', 'device-a 501', 'device-a · no.', 'a · no. one']) expect(shown(text)).toBe(text);
   });
 

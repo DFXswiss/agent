@@ -1677,6 +1677,7 @@ Every item is one row of `hub.ops_item` ([02-data-model.md](02-data-model.md)), 
 
 Every writer reads what its items say in its turn (`agent_hub.ops.store.turn`): it takes the one lock of the writers first, so a pass that waited stores nothing older than the row it replaces.
 Figures found before the turn - the backup and the subscriptions in the memory of a hub process, the answer of the log store - never replace a newer stored measurement.
+This also holds once that one has ended and a pass without any figure said `unknown`: the row keeps the time of its last measurement.
 
 A writer hands over all items of its kinds in every pass: an owned row that is not among them is removed.
 Which items exist lives only in the database.
@@ -1738,6 +1739,8 @@ The page shows a kind or a state it has no word for with a neutral word, never t
 - Every pass turns each expired row of any writer grey and counts it as grey, and a pass is due at the moment the next row expires.
 - Every reader of the table applies `stale_at`.
   A measurement dated in the future, as after a clock that was set back, counts like one that has ended, for writers and readers alike.
+- `write` stores an item whose time has no place before now as `unknown` and grey: one measured in the future, one that ended before it was measured, and a colour without both times.
+  This is the one place for it, for every kind, and the other items of the same pass are stored as they were found.
   The route serves a row whose `stale_at` has passed grey, orders it among the grey ones, and leaves the summary out once it is old, so also a stopped job leaves no green behind.
 - The page turns a row it shows grey at its `stale_at` on the hub's clock; the agent tool prints the answer of the moment.
 
@@ -1775,13 +1778,14 @@ Wakes that follow each other closely are one pass: two passes of the count, two 
 So many devices that report at once start at most 2.5 passes a second, and a change that takes both jobs still arrives in under a second.
 
 The timed pass of the three woken jobs is the safety net of these events.
-A change it finds is stored and logged at once with the job and the key of the item, so a restart loses no trace of it (`agent_hub.ops.watch`).
+A change a pass finds and no event told is stored and logged at once with the job and the key of the item, so a restart loses no trace of it (`agent_hub.ops.watch`).
+That holds for a pass an event of another item woke as well.
 It is logged as a defect of the event path unless an event about the same item follows within five seconds: that one was still on its way.
 The time the event came decides, however late the next pass is.
 An event names what it is about, a device, a source or a kind of item (`agent_hub.ops.told`), so the event of one item never excuses a lost one of another.
 Two events name nothing and count for every item of their job: the one of a production release and the one of an evaluation of the alert rules.
-What no event can tell is left out: the sampled data volume, the version of the hub, a renewed measurement, another number beside an equal name and a state the clock alone brings.
-Another change of the same item at the same time, as a new name, is not left out with it.
+What no event can tell is left out: the sampled data volume, the version of the hub, a renewed measurement, another number beside an equal name and a state the clock alone brings (§8.5).
+Another change of the same item at the same time, as a new name or a new report, is not left out with it.
 An item that left is never left out for its last state, since nothing leaves by the clock.
 A device whose heartbeats were late for a while within one connection is such a case: the event is the end of the connection.
 
@@ -1812,3 +1816,35 @@ Four things reach the page no faster than the hub can notice them:
   - Delay: up to 15 seconds, the interval of `health.backup_state`; a new state then wakes the collection
   - Why no event: the script runs outside the hub without a connection to it, and the directory is a read-only mount, across which a change of a file is not reliably announced
   - Fastest way that remains: a shorter interval of that read, or a script that reports its end to the hub itself, which would need a way in and a credential on the host of the backup
+
+### 8.5 What a pass stores and what it logs
+
+Every writer whose job an event wakes keeps this table: the devices, the backup, the subscriptions, the registered sources and the alerts.
+Before each case a good report is stored.
+"Lost" says that the report was stored where it belongs and its event never came.
+
+| Case | Ended | New report | Event | Clock | The page shows | Logged as lost |
+|---|---|---|---|---|---|---|
+| 1 | no | none | - | goes on | the good state | no |
+| 2 | no | a bad one | came | goes on | the bad state | no |
+| 3 | no | a bad one | lost | goes on | the bad state | yes |
+| 4 | yes | none | - | goes on | grey; a silent device offline | no |
+| 5 | yes | the same again | lost | goes on | the good state | no |
+| 6 | yes | a bad one | came | goes on | the bad state | no |
+| 7 | yes | a bad one | lost | goes on | the bad state | yes |
+| 8 | no | none | - | set back | `unknown`, grey; a device as it is | no |
+| 9 | no | a bad one | came | set back | the bad state | no |
+| 10 | no | a bad one | lost | set back | the bad state | yes |
+| 11 | no | none | - | set back, then past the report again | the good state | no |
+| 12 | no | a bad one before the clock | lost | set back, then past the report again | the bad state | yes |
+| 13 | yes or no | fresh, that nothing can be read | lost | goes on | `unknown`, grey | yes |
+| 14 | no | fresh, that nothing can be read | came | goes on | `unknown`, grey | no |
+
+- The clock alone is exempt: what a pass read is compared with what was known of the item last in this process, and not with its row, which says less.
+  Of a source these are all its results: one that ended is the clock's doing, and one that says something else is a report, whichever of them decides the line.
+- `unknown` is exempt only while no measurement stands behind it, as in case 4 and 8.
+  A status file of the backup that cannot be read, or a source that reports that it does not know, is a measurement of now, so its lost event is logged (case 13).
+- In case 5 nothing differs, so a lost event is not seen; the page is right.
+- A device is read from its rows in every pass, so its measurement is always of now.
+- The remaining kinds have no event.
+  `hub` and `database` say what the pass itself is, `volume` is sampled, and `log_access` is found by its own query, whose every change is an audit row.

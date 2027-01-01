@@ -700,74 +700,54 @@ class StreamService:
         window = self.context.config.device_online_seconds
         now = self._connect_time(device_id)
         adopted = Effects()
-        connecting = asyncio.ensure_future(
-            asyncio.to_thread(
-                self._transaction,
-                presence.connect,
-                device_id,
-                self.instance,
-                now,
-                window,
-                features=features,
-                name=name,
-                host=host,
-                effects=adopted,
-                runner=runner,
-            )
+        was_online = await asyncio.to_thread(
+            self._transaction,
+            presence.connect,
+            device_id,
+            self.instance,
+            now,
+            window,
+            features=features,
+            name=name,
+            host=host,
+            effects=adopted,
+            runner=runner,
         )
-        try:
-            was_online = await asyncio.shield(connecting)
-        except asyncio.CancelledError:
-            # the thread writes on and commits: what it connected ends with its announcements before this does
-            await asyncio.wait({connecting})
-            if connecting.exception() is None and (was_online := connecting.result()) is not None:
-                adopted.flush()
-                if was_online:
-                    await asyncio.to_thread(presence.announce_renewed, device_id)
-                await self._left(device_id, now)
-            raise
         if was_online is None:  # no longer usable (changed since the gate resolved the key)
             self._end_relayed(device_id)
             await websocket.close(POLICY)
             return
-        socket = None
-        # the row is committed: whatever ends the connection from here on, its end is recorded and announced, also that
-        # of one no socket came of, which may have taken the place of another one
+        # what the orders of a runner that starts to obey announce (the `session` frame of a wait, ADR-818 section 7)
+        adopted.flush()
+        if self.is_closing():  # the hub began to shut down during the write
+            await websocket.close(RESTART)
+            await asyncio.to_thread(self._transaction, presence.disconnect, device_id, self.instance, now, now)
+            return
+        await websocket.accept()
+        self_pull = SELF_PULL in features
+        socket = DeviceSocket(
+            device_id, websocket, now, buffer=self.hint_buffer, self_pull=self_pull, clock=self._arrival
+        )
+        socket.run_relay = RUN_RELAY in features
+        previous = self.devices.get(device_id)
+        self.devices[device_id] = socket
+        socket.offer("hello", {"hub_time": format_time(now)})
+        if previous is not None:
+            previous.close(POLICY)
         try:
-            # what the orders of a runner that starts to obey announce (the `session` frame of a wait, ADR-818 section
-            # 7)
-            adopted.flush()
             if was_online:  # the connection took the place of another one and may name another runner or host
                 await asyncio.to_thread(presence.announce_renewed, device_id)
-            if self.is_closing():  # the hub began to shut down during the write
-                await websocket.close(RESTART)
-                return
-            await websocket.accept()
-            self_pull = SELF_PULL in features
-            socket = DeviceSocket(
-                device_id, websocket, now, buffer=self.hint_buffer, self_pull=self_pull, clock=self._arrival
-            )
-            socket.run_relay = RUN_RELAY in features
-            previous = self.devices.get(device_id)
-            self.devices[device_id] = socket
-            socket.offer("hello", {"hub_time": format_time(now)})
-            if previous is not None:
-                previous.close(POLICY)
-            if not was_online:
+            else:
                 await asyncio.to_thread(presence.announce_presence, device_id, True)
             await self._serve(socket, window)
         finally:
-            if socket is not None and self.devices.get(device_id) is socket:
+            if self.devices.get(device_id) is socket:
                 del self.devices[device_id]
-            await self._left(device_id, now)
-
-    async def _left(self, device_id: UUID, connected_at: datetime) -> None:
-        """Record that the connection of `connected_at` ended, and tell so when the device went offline by it."""
-        offline = await asyncio.to_thread(
-            self._transaction, presence.disconnect, device_id, self.instance, connected_at, self.context.clock()
-        )
-        if offline:
-            await asyncio.to_thread(presence.announce_presence, device_id, False)
+            offline = await asyncio.to_thread(
+                self._transaction, presence.disconnect, device_id, self.instance, now, self.context.clock()
+            )
+            if offline:
+                await asyncio.to_thread(presence.announce_presence, device_id, False)
 
     def _connect_time(self, device_id: UUID) -> datetime:
         """The connection time of a new socket, strictly after the last one of the device in this process: it

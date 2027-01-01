@@ -40,7 +40,8 @@ def tell(job: str, *names: object) -> None:
     wake(job)
 
 
-def take(job: str) -> Mapping[str, float]:
-    """What the events of `job` since the last call were about, each name with the time of its first one."""
+def take(job: str) -> tuple[Mapping[str, float], float]:
+    """What the events of `job` since the last call were about, each name with the time of its first one, and the time
+    of this call. Both are taken in one step, so every event that is not in the answer came at that time or later."""
     with _LOCK:
-        return _EVENTS.pop(job, {})
+        return _EVENTS.pop(job, {}), clock()

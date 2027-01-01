@@ -188,14 +188,16 @@ export interface OperationsSearch {
 }
 
 /** `text` as the hub finds a numbered name: one that ends with what the page shows of the number (`mark` and the number,
- *  "device-a · no. 1,234") becomes the name and its bare number ("device-a 1234"); every other text stays. */
-export function numberedText(text: string, mark: string): string {
+ *  "device-a · no. 1,234") becomes the name and its bare number ("device-a 1234"); every other text stays. The page calls
+ *  a device without a name `unnamed`, which the hub does not know, so of such a one the number alone is left. */
+export function numberedText(text: string, mark: string, unnamed: string): string {
   const at = text.toLowerCase().lastIndexOf(mark.trim().toLowerCase());
   if (at < 0) return text;
   const number = text.slice(at + mark.trim().length);
-  return /^[\d\s.,'’]*\d\s*$/.test(number)
-    ? `${text.slice(0, at).trimEnd()} ${number.replace(/\D/g, '')}`.trim()
-    : text;
+  if (!/^[\d\s.,'’]*\d\s*$/.test(number)) return text;
+  const shown = text.slice(0, at).trim();
+  const name = shown.toLowerCase() === unnamed.toLowerCase() ? '' : shown;
+  return `${name} ${number.replace(/\D/g, '')}`.trim();
 }
 
 /** The search for `text`: `says` tells whether the page's word of a text key holds it, `rules` are the alert rules the
