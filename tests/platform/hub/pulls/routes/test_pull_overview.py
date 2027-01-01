@@ -23,7 +23,8 @@ from agent_hub.coordinator import jobs as coordinator_jobs
 from agent_hub.coordinator import nextstore
 from agent_hub.crypto.encoding import format_time
 from agent_hub.glance import read as glance_read
-from agent_hub.pulls import every, overview, shown, sync, tasks
+from agent_hub.pulls import every, overview, sync, tasks
+from agent_hub.pulls.shown import Contended
 from agent_hub.stream import publish
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
@@ -1064,7 +1065,12 @@ def test_the_list_of_a_repository_filters_by_the_responsible_person(desk: Desk, 
 def saved(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[tuple[str, float]]]:
     """The wakes of `coordinator.saved_settings` (no job loop runs in a test), with nothing noted before the test."""
     woken: list[tuple[str, float]] = []
-    monkeypatch.setattr(nextstore, "wake", lambda name, after=0.0: woken.append((name, after)) or False)
+
+    def wake(name: str, after: float = 0.0) -> bool:
+        woken.append((name, after))
+        return False
+
+    monkeypatch.setattr(nextstore, "wake", wake)
     nextstore.SAVED.take()
     yield woken
     nextstore.SAVED.take()
@@ -1134,7 +1140,7 @@ def test_the_saved_settings_job_notes_again_what_another_hub_holds_and_keeps_all
     hub = desk.hub.app.state.hub
     held, lost, failing, fine = (UUID(int=index) for index in range(1, 5))
     failures: dict[UUID, Exception] = {
-        held: shown.Contended(),
+        held: Contended(),
         lost: psycopg.OperationalError("the server closed the connection"),
         failing: ValueError("a defect"),
     }

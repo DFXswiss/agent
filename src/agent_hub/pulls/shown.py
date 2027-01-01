@@ -644,7 +644,7 @@ OPENED: LiteralString = (
 )
 """One page of the open pull requests of a repository after the number `after`, by the partial index
 `core_pull_open_number`."""
-STORED: LiteralString = (
+PRESENT: LiteralString = (
     "SELECT p.number, CASE WHEN s.pull_id IS NOT NULL"
     " AND s.changed_at IS NOT DISTINCT FROM coalesce(p.changed_at, p.read_at) THEN p.id END"
     " FROM hub.core_pull p LEFT JOIN hub.core_pull_shown s ON s.pull_id = p.id WHERE p.repo_id = %(repo)s"
@@ -834,8 +834,8 @@ def outside(connection: Connection, org_id: UUID, names: bool) -> dict[str, Any]
 def _whole(connection: Connection, repo: UUID, worked: Collection[UUID] | None) -> bool:
     """Whether every open pull request of the repository is in `worked`, read `WRITE` per statement (`OPENED`). One is
     not when its page failed or was left to another hub, or when it was opened or reopened after the pass had listed the
-    open ones. With `worked` None: whether every one has a stored row of its present facts (`STORED`)."""
-    after, statement = 0, OPENED if worked is not None else STORED
+    open ones. With `worked` None: whether every one has a stored row of its present facts (`PRESENT`)."""
+    after, statement = 0, OPENED if worked is not None else PRESENT
     while True:
         rows = connection.execute(statement, {"repo": repo, "after": after, "limit": WRITE}).fetchall()
         if any(pull is None or (worked is not None and pull not in worked) for _number, pull in rows):
@@ -860,7 +860,7 @@ def settle(connection: Connection, org_id: UUID, now: datetime, *, worked: Colle
     """Store which repositories of the setting have a current count, which rows count, and the figures; True when any of
     it changed. `worked` are the pull requests of the core repositories this pass worked out and stored; None when no
     pass worked out any, after a save of the setting (`agent_hub.coordinator.nextstore.settle_saved`): then a core
-    repository is whole when every open pull request of it has a stored row of its present facts (`STORED`).
+    repository is whole when every open pull request of it has a stored row of its present facts (`PRESENT`).
 
     A repository gets a current count only here, with a current read and every open pull request of it in `worked` - of
     a covered one, which a pass works out only when it is due, with a row of its present facts and none later than

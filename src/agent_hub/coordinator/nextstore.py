@@ -315,8 +315,12 @@ def settle_saved(context: Any) -> int:
     changed, again = 0, []
     orgs = SAVED.take()
     for index, org in enumerate(orgs):
+
+        def work(connection: Connection, org: UUID = org) -> bool:
+            return shown.settle(connection, org, context.clock(), worked=None)
+
         try:
-            moved = _written(context, [org], lambda c, org=org: shown.settle(c, org, context.clock(), worked=None))
+            moved = _written(context, [org], work)
         except shown.Contended:
             again.append(org)
             continue

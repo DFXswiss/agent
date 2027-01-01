@@ -184,7 +184,7 @@ def test_every_statement_of_the_end_of_a_pass_stays_below_100_ms(
     """The settlement of the job `coordinator.next_steps` at the volume, every figure counted again: with nothing
     changed, at the first count, which counts each row, and after the setting lost its last repository and got it
     back. Then the settlement of the job `coordinator.saved_settings` after a save of a new order and after a save that
-    added the last repository back, from the stored rows (`shown.STORED`): each statement below 100 ms, and the whole
+    added the last repository back, from the stored rows (`shown.PRESENT`): each statement below 100 ms, and the whole
     settlement below one second, so the page reads the saved setting with its counts within one second of the save
     (CONTRIBUTING E-105)."""
     now, org = desk.hub.clock(), desk.scene.org
