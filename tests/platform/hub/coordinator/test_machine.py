@@ -569,6 +569,18 @@ def test_a_hub_that_leads_names_the_person_once_nobody_started_the_checks_of_a_f
     assert (alone.wait_reason, alone.wait_until, alone.order) == ("fork_head", None, None)
 
 
+def test_the_end_of_a_fork_s_wait_does_not_move_while_its_facts_are_unread() -> None:
+    """The 15 minutes run on over a pass that reads no facts, so the first that reads them again names the person."""
+    fork = _on_a_fork(records=True, leads=True)
+    named = step(fork, State())
+    assert (named.wait_reason, named.wait_until) == ("fork_head", NOW + timedelta(minutes=15))
+    unread = step(replace(fork, wait=("read_throttled", None, ())), named, timedelta(minutes=14))
+    assert (unread.wait_reason, unread.wait_until, unread.fork_wait) == ("read_throttled", None, True)
+    over = step(fork, unread, timedelta(minutes=16))
+    assert (over.step, over.wait_reason, over.wait_until) == ("checks", "person_merge", None)  # no new deadline
+    assert (over.since, over.fork_wait, over.order) == (NOW, True, None)
+
+
 def test_the_person_named_for_a_fork_s_head_goes_with_the_first_run_of_its_checks() -> None:
     fork, late = _on_a_fork(records=True, leads=True), machine.LIGHT_WAIT * 2
     over = step(fork, step(fork, State()), late)

@@ -13,30 +13,35 @@ from uuid import UUID
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub.coordinator import finish, machine, store
+from agent_hub.coordinator import failing, finish, machine, store
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.merging import policy
+from agent_hub.records import hub_records
 from tests.platform.hub.automerge.support import SEALED, by_admin, creation
 from tests.platform.hub.automerge.test_decision import PASSING
 from tests.platform.hub.coordinator.test_coordinator import (
     HEAD,
     NUMBER,
     REPO,
+    _another,
     _checks,
+    _driver,
     _jobs,
     _now,
     _on,
     _post,
     _pull,
     _review,
+    _second_repo,
     _session,
     _set,
     _state,
     _sweep,
     _turn,
 )
+from tests.platform.hub.coordinator.test_failing import NEWER, OLDER_KEY, _counts, _unreadable
 from tests.platform.hub.operations.support import Ops
 
 MINUTE = timedelta(minutes=1)
@@ -471,8 +476,84 @@ def test_a_finished_head_gets_its_closing_record_without_a_job(ops: Ops) -> None
         assert found == [(HEAD, ["finished"], task)]
 
 
+def _closing_records(ops: Ops) -> list[tuple[Any, ...]]:
+    return list(ops.desk.rows("SELECT head_sha, codes, task_id::text FROM hub.pull_record WHERE kind = 'closing'"))
+
+
+def test_a_head_is_closed_without_a_job_only_with_its_record(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The statement of the closing record fails for the older pull request of two: it keeps its old state and counts
+    the failure, the newest one gets its job in the same pass, and the next pass closes the head with one record."""
+    now = _now(ops)
+    task, _session_id, _repo = finished(ops)
+    _another(ops, task, _second_repo(ops), NEWER, "e" * 40)
+    older = machine.State(step=machine.CHECKS, repo=REPO, number=NUMBER, head=HEAD, since=now).json(now)
+    ops.desk.execute(
+        "UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb({store.OTHERS: {OLDER_KEY: older}}), task
+    )
+
+    def broken(connection: Any, **_values: Any) -> None:
+        connection.execute("SELECT 1 / 0")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(hub_records, "closing", broken)
+        _sweep(ops, now)
+    assert _driver(ops, task)[store.OTHERS] == {OLDER_KEY: older}  # as it was: the head is not closed
+    assert _counts(ops, task) == {OLDER_KEY: (1, "DivisionByZero")}
+    assert _closing_records(ops) == []
+    newest = _state(ops, task)
+    assert newest.order is not None
+    assert (newest.number, newest.order.kind) == (NEWER, "review_1")
+    for later in (MINUTE, 2 * MINUTE):  # the second of these passes adds no second record
+        _sweep(ops, now + later)
+        state = machine.State.of(_driver(ops, task)[store.OTHERS][OLDER_KEY])
+        assert (state.step, state.order, state.closed_head) == ("done", None, True)
+        assert _counts(ops, task) == {}
+        assert _closing_records(ops) == [(HEAD, ["finished"], task)]
+
+
 NOBODY = {"ready_hold": {"state": "none", "holder": None, "else": "none"}}
 """No account holds the draft, as a build of the hub keeps it (`hubfacts.READY_HOLD`)."""
+
+
+@pytest.mark.parametrize("draft", [True, False], ids=["draft", "ready"])
+def test_a_closed_head_whose_state_was_given_up_is_not_closed_again(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, draft: bool
+) -> None:
+    """The hub closed the head without a job, then its kept state cannot be read and is given up. A draft whose Ready is
+    left to its session by then still gets its job `closing`, since the rebuilt state keeps `ready_open`; a head without
+    that job asks for no second record."""
+    now = _now(ops)
+    held: dict[str, Any] = {**NOBODY}
+    task, _session_id, repo = finished(ops, draft=draft, **held)
+    ops.desk.execute("UPDATE hub.task_mode SET driver_state = '{}' WHERE task_id = %s", task)
+    _sweep(ops, now)
+    state = _state(ops, task)
+    assert (state.step, state.order, state.closed_head, state.ready_open) == ("done", None, True, True)
+    assert _closing_records(ops) == [(HEAD, ["finished"], task)]
+    broken = _unreadable(_driver(ops, task))
+    ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(broken), task)
+    build(ops, repo, draft=draft, protected=True, **held)  # only a person merges it from now on
+    asked: list[int] = []
+    real = hub_records.closing
+
+    def closing(connection: Any, **values: Any) -> UUID | None:
+        asked.append(values["number"])
+        return real(connection, **values)
+
+    monkeypatch.setattr(hub_records, "closing", closing)
+    _sweep(ops, now + MINUTE)
+    assert _counts(ops, task) == {OLDER_KEY: (1, "KeyError")}
+    _sweep(ops, now + 2 * MINUTE + failing.UNREAD_WAIT)
+    assert _counts(ops, task) == {}
+    state = _state(ops, task)
+    assert (state.closed_head, state.ready_open) == (True, not draft)
+    if draft:
+        assert state.order is not None
+        assert (state.order.kind, state.order.recorded) == ("closing", True)
+    else:
+        assert (state.step, state.order, state.wait_reason) == ("done", None, "person_merge")
+    assert asked == ([NUMBER] if draft else [])  # the job names the record, which the hub keeps already
+    assert _closing_records(ops) == [(HEAD, ["finished"], task)]
 
 
 @pytest.mark.parametrize("case", ["not_admin", "protected_path", "fork", "off", "no_account", "own draft"])

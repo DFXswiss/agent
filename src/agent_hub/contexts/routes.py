@@ -537,6 +537,7 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
     ]
     core_org = context.config.core_repos_org
     counted: list[str] = []
+    acted: list[tuple[tuple[UUID, int], list[str]]] = []
     renamed: set[tuple[UUID, UUID]] = set()
     for index, item in enumerate(items):
         if (item.state == "conflict") != (item.conflict_key is not None):
@@ -570,6 +571,7 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
             online_seconds=online,
             effects=effects,
             counted=counted,
+            acted=acted,
             renamed=renamed,
             core_org=core_org,
         )
@@ -586,6 +588,8 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
     for result in counted:
         metrics.count(result)  # after the commit (agent_hub.automerge.metrics)
     hubdecide.wake_writers(counted)
+    for pull, events in acted:
+        hubdecide.note_end(pull, events)
     return answer
 
 
