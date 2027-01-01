@@ -10,7 +10,8 @@ of `MAX_LOG_ENTRIES` entries of each kind, which makes the log longer with every
   device assigned to an organization it joined by itself and to a workgroup of it, so that every end owes a rotation;
 - platform access given to as many organizations and taken again, so that each of them owes a rotation;
 - the switch `open_platform_access` turned on and off in turn;
-- certifications of users, and the role `support` for each of them.
+- certifications of users, and the role `support` for each of them;
+- at the end certifications of as many new devices again, on a log of more than ten thousand entries.
 
 Each call is measured by the hub itself, from the request to the last byte of its answer: its line `hub.request`
 (`agent_hub.http.timing`). Beside it the test prints the statements of each call by their shape, with their number and
@@ -159,15 +160,20 @@ def test_every_batch_the_contract_allows_is_appended_within_the_maximum(
     quiet(migrated_db, *SEEDED)
     calls.send(f"{MAX_LOG_ENTRIES} user invitations", invitations(plat, MAX_LOG_ENTRIES))
 
-    codes = [invite_codes.invite_secrets(invite_codes.generate_code()) for _ in range(MAX_LOG_ENTRIES)]
-    calls.send(
-        f"{MAX_LOG_ENTRIES} device invitations",
-        [plat.body("device_invite", invite_id=c.invite_id, pk_inv=c.pk_inv, expires=plat.expires()) for c in codes],
-    )
-    enrolled = [plat.enroll(code) for code in codes[:CERTIFIED]]
-    devices = [found.device_id for found in enrolled]
-    quiet(migrated_db, *SEEDED)
-    calls.send(f"{CERTIFIED} certifications", [plat.body("device_certify", **e.certify_fields()) for e in enrolled])
+    def certify(when: str) -> list[str]:
+        """Invite and certify `CERTIFIED` new devices; their IDs."""
+        codes = [invite_codes.invite_secrets(invite_codes.generate_code()) for _ in range(MAX_LOG_ENTRIES)]
+        calls.send(
+            f"{MAX_LOG_ENTRIES} device invitations, {when}",
+            [plat.body("device_invite", invite_id=c.invite_id, pk_inv=c.pk_inv, expires=plat.expires()) for c in codes],
+        )
+        enrolled = [plat.enroll(code) for code in codes[:CERTIFIED]]
+        quiet(migrated_db, *SEEDED)
+        bodies = [plat.body("device_certify", **found.certify_fields()) for found in enrolled]
+        calls.send(f"{CERTIFIED} certifications, {when}", bodies)
+        return [found.device_id for found in enrolled]
+
+    devices = certify("first")
     joined(hub, orgs[:CERTIFIED], devices)
     quiet(migrated_db, *SEEDED)
 
@@ -187,5 +193,6 @@ def test_every_batch_the_contract_allows_is_appended_within_the_maximum(
         f"{len(people)} support grants", [plat.body("role_grant", subject=user, role="support") for user in people]
     )
     calls.send(f"{CERTIFIED} decertifications", [plat.body("device_decertify", device=device) for device in devices])
+    certify("last")  # the slowest batch on the longest log: the answer the list of the response times takes
     over = {name: f"{took * 1000:.1f} ms" for name, took in calls.took.items() if took >= maximum.DEFAULT_SECONDS}
     assert not over, over

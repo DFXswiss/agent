@@ -15,7 +15,9 @@ rotations the releases now owe are added to those orgs' `rotation_pending` under
 A batch is stored as a whole (ADR-1191): its rules are read, and its rows, projections and audit rows written, in a
 number of statements that does not grow with its entries. Before, each invitation took six statements, and a batch of
 500 of them 3,007 and about nine tenths of the request's time. The first entry that fails still decides the refusal,
-whether the log's verification or a rule of the hub refuses it.
+whether the log's verification or a rule of the hub refuses it. The two signatures of a device's enrollment are verified
+when it enrolls (`POST /v1/device/enroll`) and not again by the certification that repeats them
+(`agent_hub.platform.enrollments.verified_before`); any other certification is checked whole.
 
 Lock order of the transaction: `PLATFORM_LOG_LOCK`, the rows of the organizations, those of the agents, and last the
 audit lock, which every writer of the chain waits for; so an append waits for no row while it holds that one.
@@ -36,17 +38,18 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import collector
 from agent_hub.agents import orchestrator
-from agent_hub.audit.chain import AuditRow, append_audits
+from agent_hub.audit.chain import AuditRow, append_audits, held, hold
 from agent_hub.audit.invites import invite_use_row
-from agent_hub.crypto.encoding import b64u_encode, canonical
+from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import ERROR_STATUSES, HubError
 from agent_hub.log.entries import Head
-from agent_hub.log.platform import PlatformState, apply_platform
+from agent_hub.log.platform import AppliedEntry, PlatformState, apply_batch
 from agent_hub.notifications.rules import Notification
 from agent_hub.orgs import logs as org_logs
-from agent_hub.platform import projection, rules
+from agent_hub.platform import enrollments, projection, rules
 from agent_hub.support import notify as support_notify
 from agent_hub.support import store as support
 
@@ -71,19 +74,6 @@ class AppendResult:
     """`(device, session)` of those orchestrators: the hint `session.orchestrator` after the commit."""
     notices: tuple[Notification, ...] = field(default=())
     """`support.people` rows to publish after the commit (ADR-096)."""
-
-
-@dataclass(frozen=True)
-class _Verified:
-    """An entry the log's verification accepted, with its place in the chain."""
-
-    seq: int
-    hash: str
-    entry: dict[str, object]
-
-    @property
-    def body(self) -> dict[str, object]:
-        return cast(dict[str, object], self.entry["body"])
 
 
 def hub_error(error: CryptoError, pointer: str | None = None) -> HubError:
@@ -119,21 +109,6 @@ def _subject(body: dict[str, object]) -> UUID | None:
     return None
 
 
-def _verify(
-    state: PlatformState | None, entries: Sequence[object], root: str
-) -> tuple[PlatformState | None, list[_Verified], HubError | None]:
-    """The entries on top of `state` up to the first one the verification refuses: the state after them, they
-    themselves, and that refusal (None when all verify)."""
-    verified: list[_Verified] = []
-    for index, entry in enumerate(entries):
-        try:
-            state = apply_platform(state, entry, root, first_of_append=index == 0)
-        except CryptoError as error:
-            return state, verified, hub_error(error, f"/entries/{index}")
-        verified.append(_Verified(state.seq, state.head, cast(dict[str, object], entry)))
-    return state, verified, None
-
-
 def append(
     connection: psycopg.Connection[Any],
     root: bytes,
@@ -149,24 +124,43 @@ def append(
     next_seq = 0 if before is None else before.seq + 1
     if expected_seq != next_seq:
         raise HubError("seq_conflict", detail={"expected_seq": next_seq})
-    state, verified, refused = _verify(before, entries, b64u_encode(root))
+    with collector.PAUSE:  # a batch makes tens of thousands of small objects without a cycle (ADR-1191)
+        return _append(connection, before, root, entries, now)
+
+
+def _append(
+    connection: psycopg.Connection[Any],
+    before: PlatformState | None,
+    root: bytes,
+    entries: Sequence[object],
+    now: datetime,
+) -> AppendResult:
+    """`append` under its lock, on top of the verified state `before` the batch."""
+    known = enrollments.verified_before(connection, entries)
+    state, verified, refused = apply_batch(before, entries, b64u_encode(root), known)
     bodies = [item.body for item in verified]
     rules.check(connection, bodies, now)  # an entry before the refused one may break a rule: it decides then
     if refused is not None:
-        raise refused
+        raise hub_error(refused, f"/entries/{len(verified)}")
     final = cast(PlatformState, state)  # `entries` is not empty and all of them verified
-    _insert(connection, verified, now)
     appended = [(item.seq, item.body) for item in verified]
-    projection.project(connection, appended, now)
-    projection.mark_lost_access(connection, before, bodies)
     decertified = [cast(str, body["device"]) for body in bodies if body["type"] == "device_decertify"]
     revoked: list[tuple[UUID, UUID]] = []
-    if decertified:
-        projection.mark_rotation_pending(connection, decertified)
-    notices, told = _support_changes(connection, final, now)
-    if decertified:  # its audit rows take the audit lock: after every row of an organization (module docstring)
-        revoked = orchestrator.revoke_unfit(connection, now, decertified=decertified)
-    append_audits(connection, [row for seq, body in appended for row in _audit_rows(body, seq, now)] + told)
+    with held(connection):
+        # the database writes what it was sent while the hub prepares the audit rows, kept for the append at the end
+        with connection.pipeline():
+            _insert(connection, verified, now)
+            projection.project(connection, appended, now)
+            for seq, body in appended:
+                for row in _audit_rows(body, seq, now):
+                    hold(connection, row)
+        projection.mark_lost_access(connection, before, bodies)
+        if decertified:
+            projection.mark_rotation_pending(connection, decertified)
+        notices, told = _support_changes(connection, final, now)
+        if decertified:  # its audit rows take the audit lock: after every row of an organization (module docstring)
+            revoked = orchestrator.revoke_unfit(connection, now, decertified=decertified)
+        append_audits(connection, told)  # behind the kept ones, where no revocation has appended those already
     return AppendResult(
         head=final.head_value(),
         state=final,
@@ -178,7 +172,7 @@ def append(
     )
 
 
-def _insert(connection: psycopg.Connection[Any], verified: Sequence[_Verified], now: datetime) -> None:
+def _insert(connection: psycopg.Connection[Any], verified: Sequence[AppliedEntry], now: datetime) -> None:
     connection.execute(
         "INSERT INTO hub.platform_entry (seq, entry_text, entry_hash, type, subject_id, received_at)"
         " SELECT k.seq, k.text, k.hash, k.type, k.subject, %s"
@@ -187,7 +181,7 @@ def _insert(connection: psycopg.Connection[Any], verified: Sequence[_Verified], 
         (
             now,
             [item.seq for item in verified],
-            [canonical(item.entry).decode("ascii") for item in verified],
+            [item.text for item in verified],
             [item.hash for item in verified],
             [item.body["type"] for item in verified],
             [_subject(item.body) for item in verified],
