@@ -991,6 +991,16 @@ def test_the_decision_keeps_the_condition_that_holds_the_head() -> None:
     assert gated.rules[tree.HOLD]["found"]["code"] == "criteria_missing"
 
 
+def test_a_rule_the_facts_did_not_answer_is_stored_as_unread() -> None:
+    """Red before: the decision gave the time of its facts to nobody, so the stored hold said `never_read` of a head
+    the hub did read."""
+    facts = stored(feature_facts(APP, change_class="tests", wording=None))
+    found = decide.decision_of(row(facts), APP.name, "develop", NOW)
+    assert found.blockers == ("pr_text",)
+    assert found.rules is not None
+    assert found.rules[tree.HOLD] == {"kind": "text", "found": {"code": "unread", "values": {}}}
+
+
 @pytest.mark.parametrize("count", [2, 0])
 def test_the_merge_blockers_of_the_head_are_the_hold_with_their_count(count: int) -> None:
     facts = stored(feature_facts(APP, change_class="tests"))
