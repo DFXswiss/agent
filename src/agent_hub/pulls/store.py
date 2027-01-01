@@ -900,11 +900,12 @@ def runs(
 
 @dataclass(frozen=True)
 class Written:
-    """What `write_pull` did: whether a value of the row changed, whether the merge state waits for GitHub, and the CI
-    it stored (None when it wrote nothing)."""
+    """What `write_pull` did: whether a value of the row changed, whether the merge state waits for GitHub, whether the
+    pull request is new, ended or open again (`moved`), and the CI it stored (None when it wrote nothing)."""
 
     changed: bool
     pending: bool
+    moved: bool = False
     ci: str | None = None
 
 
@@ -1269,7 +1270,9 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
         contained.queue_repo(connection, repo.id, now)  # last: after the pull request's row and its links
     answered = before is None or any(before[name] != values[name] for name in _COLUMNS if name not in _BUMPS)
     # an answer the base moved under is asked again like one GitHub still computes
-    return Written(answered or checks or reviews, mergeable_unanswered(pull) or (moved and pull.state == "open"), ci)
+    unanswered = mergeable_unanswered(pull) or (moved and pull.state == "open")
+    another_state = before is None or before["state"] != pull.state
+    return Written(answered or checks or reviews, unanswered, moved=another_state, ci=ci)
 
 
 _BUMPS = frozenset({"read_at", "written_by", "delivery_seq"})
