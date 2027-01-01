@@ -1516,9 +1516,7 @@ def _afterwards(pool: Any, wg: UUID, keys: Iterable[Key], work: Callable[[Connec
     wake()
 
 
-def store_later(
-    pool: Any, wg: UUID, keys: Sequence[Key], *, now: datetime, online: int, setting: bool = False
-) -> None:
+def store_later(pool: Any, wg: UUID, keys: Sequence[Key], *, now: datetime, online: int, setting: bool = False) -> None:
     """`renew` for the links `keys` a member's committed request changed (module docstring, "A change of a request"),
     and the pass for those beyond its share; nothing without a link. `setting`: their auto-merge setting changed, so
     that pass works out the other links of their pull requests as well (`SETTINGS`)."""

@@ -167,7 +167,10 @@ def test_the_pass_asks_for_the_links_of_that_pull_request_alone(
     linkstates.SETTINGS.leave(UUID(scene.wg), [(1, scene.own)])
     with checkpoints.outbox.hub.pool.connection() as connection:
         found = LinkStates()._peers(connection)
-    expected = {scene.wg: [(1, scene.own), (1, scene.peers[scene.wg])], scene.other_wg: [(1, scene.peers[scene.other_wg])]}
+    expected = {
+        scene.wg: [(1, scene.own), (1, scene.peers[scene.wg])],
+        scene.other_wg: [(1, scene.peers[scene.other_wg])],
+    }
     assert {str(wg): sorted(links) for wg, links in found.items()} == expected
     assert linkstates.SETTINGS.take() == {}
 
