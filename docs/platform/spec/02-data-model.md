@@ -2727,6 +2727,8 @@ The backup exports none of them: a restored hub projects its audit again.
     `ancestry_void_at` the newest break (a read that found the tip it asked outside the tip it found, another default branch or GitHub ID than the hub kept, or no default branch), at the latest of three times:
     the hub's time it kept that read, the read's own start and the start of the newest kept read before it (`heads._KEEP`, by the reader's clock): no answer kept before counts any more, also where a reader's clock runs ahead of the hub's;
     `ancestry_cursor` the number of the last open pull request the walk of the newest read took (`heads.wanted`, the next one goes on after it), `ancestry_cycle` the walk's round
+    `blocked` (default false; a listed `develop` or `staging` is red by the hub's verdict, or by its CI while there is no verdict; ADR-4679, hub migration `20270101073000_core_branch_stored_figures`),
+    written by the job `pulls.red_branches` at the end of each pass, and only when it changes
   - Keys: UNIQUE (`org_id`, `full_name`) WHERE listed and named (`core_repo_listed_name`), UNIQUE (`org_id`, `alias`) WHERE listed and aliased (`core_repo_listed_alias`), index (`org_id`, `listed_at`, `id`)
   - Notes: a core repository of `docs/a38.md` for the organization of `AGENT_HUB_CORE_REPOS_ORG` (hub migration `20261214110324_core_pulls`), written by the job `pulls.sync_repos` from `agent_hub/pulls/core_repos.json`.
     An entry of that file with `when: reached` is listed only while `installation_reach.repos` of that organization names it (ADR-2869).
@@ -2759,7 +2761,8 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: a head the hub saw on a listed branch (hub migration `20261231070500_core_branch_red`), written by a delivered push (`agent_hub.pulls.redbranch.heads`) and by the judge.
     The hub deletes no row (E-66); every overwrite is kept by `hub.keep_row()`, as in the three tables below.
 - Table: `core_branch_red` **(new, ADR-4679)**
-  - Columns: `id` PK, `org_id`, `branch_id` → `core_branch`, `since`, `head_sha` (the newest judged head), `checks` text[] (the names of its red checks, at most 200), `ended_at` NULL, `green_sha` NULL (the head that ended it)
+  - Columns: `id` PK, `org_id`, `branch_id` → `core_branch`, `since`, `head_sha` (the newest judged head), `checks` text[] (the names of its red checks, at most 200), `ended_at` NULL, `green_sha` NULL (the head that ended it),
+    `checks_total` (the number of `checks`, kept by the trigger `core_branch_red_checks_total`; hub migration `20270101073000_core_branch_stored_figures`)
   - Keys: PK (`id`); UNIQUE (`branch_id`) WHERE `ended_at` IS NULL (`core_branch_red_open`)
   - Notes: one red phase of a branch, open while `ended_at` is NULL; written by the job `pulls.red_branches` alone, and only when something changed.
     An end without `green_sha` says that the hub no longer follows the branch.
@@ -2769,7 +2772,8 @@ The backup exports none of them: a restored hub projects its audit again.
     `entries` jsonb (at most 200 rows of the lists by `list` and `entry`; `late` marks one that did not come with the cause), `entries_total`,
     `first_red_sha` NULL (the first commit the hub saw it on; NULL when no commit brought it), `last_good_sha` NULL (the last commit without it), `unjudged`, `pulls` integer[] NULL (at most 200), `pulls_unnamed`,
     `checks` text[] (the red checks that named it and have not passed since, at most 200), `before_lists` (default false: they named it on a head without the statuses of the lists, `lists_after_checks` below),
-    `late_checks` text[] (default empty: the checks of a list that failed beside a cause `rows` and did not come with it)
+    `late_checks` text[] (default empty: the checks of a list that failed beside a cause `rows` and did not come with it),
+    `pulls_total` NULL (the number of `pulls`, NULL with it, kept by the trigger `core_branch_red_cause_pulls_total`; hub migration `20270101073000_core_branch_stored_figures`)
   - Keys: PK (`id`); UNIQUE (`red_id`, `kind`) WHERE `ended_at` IS NULL (`core_branch_red_cause_open`); index (`red_id`) (`core_branch_red_cause_phase`, for every cause a phase had)
   - Notes: one cause of a red phase with its own begin and end; several may be open at once.
     It ends only where a head proves it over (ADR-4679, point 8); another defect of the same kind is then a new row with an origin of its own.

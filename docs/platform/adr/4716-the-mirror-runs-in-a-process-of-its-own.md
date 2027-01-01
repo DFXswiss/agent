@@ -127,7 +127,7 @@ Each part that lived in the memory of one process, and its form between two:
   A change that names no pull request and only outdates stored views (`pulls.told.outdated`) says so in its message, and the hub wakes `evaluation.decide` alone (#5145).
   The hub's interval stays the safety net for a lost notification, and after each connect the hub looks at everything once.
 - **The repositories of which a listed branch changed** (`agent_hub.pulls.redbranch.told`, [ADR-4679](4679-the-hub-names-a-red-branch-with-its-cause.md)) go over the same channel, so the end of a workflow run or a reconciled branch begins the hub's job `pulls.red_branches` at once.
-  A lost message leaves the branch to that job's sweep of every minute.
+  After a lost connection the hub sweeps every branch at once; a message lost without one leaves the branch to that job's sweep of every minute.
 - **The pull requests whose stored merge level an event may have changed** (`agent_hub.automerge.asked`, [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md)) go over the same channel, so the job `automerge.merge_after` of the hub stores them at once.
 - **The one more read of a repository** whose lost delivery GitHub cannot give any more, or nobody may judge ([ADR-2032](2032-webhook-deliveries-replace-github-reads.md)), is asked for by the ledger's comparison and done by the hub's reader, whose queue lives in the hub's memory.
   The mirror process sends it over the same channel (`pulls.queue.read_repository`); the hub that runs the lanes itself queues it directly, so it is read once in either case.
