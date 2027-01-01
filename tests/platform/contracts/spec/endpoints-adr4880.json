@@ -1,0 +1,19 @@
+{
+  "description": "The renewal of an agent's full access by its person's identity (11-agent-access.md section 4, ADR-4880).",
+  "rights": [
+    "user"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "PUT",
+      "path": "/v1/me/agents/{agent_id}/renewal",
+      "rights": [
+        "user"
+      ],
+      "section": "11.4"
+    }
+  ]
+}
