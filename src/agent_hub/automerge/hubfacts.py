@@ -3702,7 +3702,7 @@ _CLEAN = (
     " OR (%(self_merge)s AND " + mergerules.NAMED + ")))"
 )
 """The reviews a merge of the current head needs are clean: both, or Review 1 alone where the setting of the repository
-and the base names it (`mergerules.NAMED`)."""
+and the base names it or an admin released the pull request or its task (`mergerules.NAMED`)."""
 _AWAITED = (
     f"({_REQUESTED} OR {_RELEASE} OR ({_CLEAN} AND p.ci <> 'failure'"
     " AND NOT coalesce(p.mergeable = 'conflict' AND p.mergeable_current, false)))"
@@ -3739,8 +3739,8 @@ instead of standing until `REBUILD_S`."""
 _RENEWABLE = f"({_CLEAN} AND (f.built_at < %(renew)s OR {_UNNAMED}))"
 """A pull request whose reviews of its current head are clean and whose facts expire soon or did (`RENEW_S`) or say
 nothing of its rows (`_UNNAMED`): both, or
-Review 1 alone where the setting of the repository and the base names it (`mergerules.NAMED`, whoever's pull request
-it is; `_params`: only while the hub merges by itself). Whatever its checks say and
+Review 1 alone where the setting of the repository and the base names it, whoever's pull request it is, or a release
+does (`mergerules.NAMED`; `_params`: only while the hub merges by itself). Whatever its checks say and
 whether it changed since, so its decision always names what holds it."""
 BOUND_S = 900
 """The oldest the kept facts of any open pull request whose facts are built may become in the background, a draft and
