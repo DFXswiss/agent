@@ -8869,7 +8869,7 @@ all others → `{}`.
 Hub checks in this order: H1 session belongs to device and is not stopped; H2 actor (task owner) has `wg:write`
 now; H3 type known and enabled; H3a the label `ci` (ADR-983): a type that can set labels (`github.create_issue`,
 `github.update_issue`, `github.update_pull_request`, `web.request`) is `rejected` with `runner_outdated` when its registration names no
-`label_ci` (the facts the device read at GitHub, in plaintext, sent only to a hub with `limits.api` 2: the hub never
+`label_ci` or no `person` in it (the facts the device read at GitHub, in plaintext, sent only to a hub with `limits.api` 2: the hub never
 sees the parameters, so it fails closed; a device that did not announce `code.runner_outdated` reads `params_invalid`, a code every runner knows, `agent_hub.compat`) and with `label_forbidden` when
 `requested` is not `false`, `present` is not `true` and `review1` is not `true`, or when `person` is `true` (the
 labels name `waits-for:<login>`, sent only to a hub with `limits.api` 19: who waits for whom never stands on GitHub, ADR-1517 section 8); H3b one review comment of a kind per

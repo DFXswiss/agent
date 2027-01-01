@@ -49,9 +49,9 @@ registration runs in one transaction:
      and only a task's handling the other);
    - H3 the type is known (`agent_hub.operations.types`) - else `rejected` (`unknown_type`);
    - H3a the label `ci` (ADR-983, `agent_hub.operations.labels`): a type that sets labels is `rejected` with
-     `runner_outdated` when its registration names no `label_ci` (fail closed: the hub never sees the parameters; a
-     device that does not know the code reads `params_invalid`, `agent_hub.compat`), and with `label_forbidden` when
-     its facts say the labels would add `ci` while the
+     `runner_outdated` when its registration names no `label_ci` or no `person` in it (fail closed: the hub never sees
+     the parameters; a device that does not know the code reads `params_invalid`, `agent_hub.compat`), and with
+     `label_forbidden` when its facts say the labels name a person to wait for, or would add `ci` while the
      target does not carry it and no defect-free Review 1 names the pull request's current head - before anything is
      forwarded to a device;
    - H3b one review comment of a kind per head (ADR-1145, `agent_hub.operations.reviews`): a type that can write a

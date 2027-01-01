@@ -1417,7 +1417,7 @@ packages that add them.
   - Handling: the step the platform starts (E-05): the message names the existing comment; the session posts a new review only for a new head or with another result, and the label `ci` set after the comment starts the light checks without a second comment
   - Started by: agent, person
 - Code: `runner_outdated`
-  - Where: operation (hub, a check that needs a newer runner: H3a without `label_ci`, H3c without `merge_release` and H3d without `merge_target`, which refuse without their field; H3e, which refuses a `github.update_pull_request` without `ready_target` from a runner below `policy.GATE_WORK_MINIMUM` (7) or of an unknown version by its version)
+  - Where: operation (hub, a check that needs a newer runner: H3a without `label_ci` or its `person`, H3c without `merge_release` and H3d without `merge_target`, which refuse without their field; H3e, which refuses a `github.update_pull_request` without `ready_target` from a runner below `policy.GATE_WORK_MINIMUM` (7) or of an unknown version by its version)
   - Class: `technical`
   - Why it is needed: the runner of the device is older than the hub's release and does not send what the hub needs to judge the operation, and letting it pass would be unsafe (`agent_hub.compat`).
     For H3e the runner is too old by its version: below 7 its own Ready rule would judge Review 2 with the base's `review2_model`, so the hub gives it no gate work (ADR-1932, amendment of 2026-12-22 point 3); `MINIMUM` stays 6, so its VM work goes on.
