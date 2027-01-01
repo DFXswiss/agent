@@ -9,8 +9,8 @@ background stores these three in the row (`agent_hub.evaluation.hold`), and ever
 there: no statement here reads the hub's merge decision to say what holds a pull request.
 
 - `summary`: per listed repository of the organization its facts, its reader state with its details, its listed
-  branches with their CI, `blocked` (a red `develop` or `staging`, ADR-1035 section 6: by the hub's verdict on the
-  branch, by its CI only while there is none) and the counts of its open pull requests: `open` (the counted ones),
+  branches with their CI, `blocked` (a red `develop` or `staging`, ADR-1035 section 6: as the job of the verdicts
+  stored it, `redbranch.store.block`) and the counts of its open pull requests: `open` (the counted ones),
   `draft`, `conflict`, `red`, `merge_ready`, `superseded` among the counted ones by class, `release` (the open release
   pull requests, never counted) and `open_issues`; the totals over the repositories and the number of blocked
   repositories. With a `Choice` (contracts/changes/LISTS-REPOSITORIES.md) the
@@ -79,9 +79,6 @@ CLASSES = ("release", "superseded", "draft", "conflict", "red", "merge_ready", "
 COUNTS = ("open", "draft", "conflict", "red", "merge_ready", "superseded", "release")
 COUNTED_AS = ("open", *owner.PULL_STATES)
 """The counts of the overview page of a GitHub owner whose pull requests `counted_as` lists."""
-BLOCKING = ("develop", "staging")
-"""The branches whose red state makes a repository `blocked` (ADR-1035 section 6): a note for people, no merge waits for
-it."""
 NO_JIT: LiteralString = overview.NO_JIT
 """Run before the statement of `summary` and of `pulls`, in the route's transaction (`agent_hub.pulls.routes._read`,
 `SET LOCAL` ends with it): the planner's estimate of the tests of the review columns (then up to four probes
@@ -165,7 +162,7 @@ SUMMARY: LiteralString = (
     "SELECT r.id, r.full_name, r.alias, r.github_id, r.private, r.default_branch, r.listed_at, r.read_at,"
     " r.read_error, r.open_issues, r.reader, r.reconcile_seconds, r.reader_reset_at, "
     + ", ".join("coalesce(n." + name + ", 0)" for name in COUNTS)
-    + ", b.branches, coalesce(n.ignored, 0) FROM (SELECT r.* FROM hub.core_repo r WHERE "
+    + ", b.branches, coalesce(n.ignored, 0), r.blocked FROM (SELECT r.* FROM hub.core_repo r WHERE "
     + counts.LISTED
     + " OFFSET 0) r LEFT JOIN LATERAL (SELECT n.* FROM hub.core_pull_count n WHERE n.org_id = r.org_id"
     " AND n.repo_id = r.id" + counts.CHOSEN + ") n ON true"
@@ -465,12 +462,6 @@ def _branch(item: Mapping[str, Any], light: Light | None, *, evidence: bool = Fa
     return {**item, "read_at": _json_time(item["read_at"]), "light": verdict}
 
 
-def _red(branch: Mapping[str, Any]) -> bool:
-    """Whether a branch of the summary is red: by the hub's verdict, by its CI only while there is none."""
-    light = branch["light"]
-    return bool(branch["ci"] == "failure" if light is None else light["state"] == "red")
-
-
 def summary(connection: Any, org: UUID, user: UUID, *, choice: Choice | None = None) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/pulls/summary` (module docstring): the counts of `user`, without what `user` ignores.
     `choice` picks the repositories out of the rows the statement reads anyway: the totals need every one of them."""
@@ -499,7 +490,7 @@ def summary(connection: Any, org: UUID, user: UUID, *, choice: Choice | None = N
                 "read_error": row[8],
                 "reader": {"state": row[10], "reconcile_seconds": row[11], "reset_at": _time(row[12])},
                 "branches": branches,
-                "blocked": any(item["name"] in BLOCKING and _red(item) for item in branches),
+                "blocked": row[22],
                 "counts": {**figures, "open_issues": row[9]},
                 "ignored": int(row[21]),
             }

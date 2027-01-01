@@ -6,10 +6,12 @@ from __future__ import annotations
 import re
 from datetime import datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.evaluation.hold import Hub
 from agent_hub.pulls import counts
+from agent_hub.pulls.redbranch import store
 from tests.platform.hub.pulls.decisions import JUDGE, judge, settle
 from tests.platform.hub.seeding import storing
 
@@ -73,10 +75,13 @@ class Seed:
         return str(row["id"])
 
     def branch(self, repo: str, name: str, **values: Any) -> None:
+        """A branch, with what the job of the verdicts stores on its repository for it (`redbranch.store.block`)."""
         self.insert(
             "core_branch",
             {"id": self.id(), "org_id": self.org, "repo_id": repo, "name": name, "listed_at": self.now, **values},
         )
+        with storing(self.pool) as connection:
+            store.block(connection, UUID(repo))
 
     def pull(self, repo: str, number: int, **values: Any) -> str:
         row: dict[str, Any] = {

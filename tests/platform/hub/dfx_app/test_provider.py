@@ -735,6 +735,22 @@ def test_a_changed_name_brings_a_client_to_no_other_repository(made: DfxAppProvi
     assert [call.path for call in github.requests()] == [own] * 2
 
 
+def test_the_operation_of_a_client_takes_no_other_one(made: DfxAppProvider, github: GitHub) -> None:
+    """`operation` of a client only reads what the client was made for: an assignment is refused, so a client of an
+    operation that writes one text never gets the write rules of another one."""
+    client = made.role("coordinator").client("pull.comment", "DFXswiss/agent", tenant=TENANT)
+    other = made.identity.operations["measuring.results"]
+    with pytest.raises(AttributeError):
+        client.operation = other  # type: ignore[misc]
+    assert client.operation.name == "pull.comment"
+    own = "/repos/DFXswiss/agent/issues/1/comments"
+    with pytest.raises(DfxAppError) as raised:
+        client.request("POST", "/repos/DFXswiss/agent/git/refs", json={"ref": "refs/heads/measuring/results"})
+    assert (raised.value.code, github.requests()) == ("path_refused", [])
+    client.request("POST", own, json={"body": "x"})
+    assert [call.path for call in github.requests()] == [own]
+
+
 @pytest.mark.parametrize("verb", ["cancel", "rerun", "rerun-failed-jobs", "approve"])
 def test_the_runs_operation_writes_exactly_these_paths_of_one_run(
     made: DfxAppProvider, github: GitHub, verb: str

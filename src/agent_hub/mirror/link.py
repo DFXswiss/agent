@@ -193,6 +193,7 @@ class Link:
             self.learned.set()
             if self.role == duty.HUB:
                 told.announce([])
+                red_told.again()
                 hubdecide.again(every=True)
                 asked.every()
 

@@ -19,7 +19,8 @@ alias has no mapping (`read_error` `alias_unmapped`: kept, never skipped). A pas
    unlisted with what it read, and the new pair takes its own row.
 4. lists the branches of each entry the same way in `hub.core_branch`: new ones `listed_at`, removed ones
    `unlisted_at`, returning ones listed again. Once the pass committed, the job `pulls.red_branches` is told of the
-   repositories with such a branch (`agent_hub.pulls.redbranch.told`): it ends the red phase of an unlisted one.
+   repositories with such a branch (`agent_hub.pulls.redbranch.told`): it ends the red phase of an unlisted one. The
+   organization's browsers get the frame `pulls` with it (`agent_hub.pulls.frames`), also where no branch was red.
 
 An entry with `when: reached` (ADR-2869) takes part in a pass only while the App reaches its repository: while
 `hub.installation_reach` of the organization names it, GitHub's last answer that the job `pulls.linked` keeps. A
@@ -55,7 +56,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.dfx_app import display
-from agent_hub.pulls import core_repos, derive, leftovers, overview
+from agent_hub.pulls import core_repos, derive, frames, leftovers, overview
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.sessions.effects import Effects
 
@@ -502,13 +503,16 @@ def write_list(
     )
 
 
-def _tell(result: SyncResult) -> None:
-    """After the commit of a pass: the job of the red branches ends the red phases of the branches it unlisted and
-    judges the ones it listed. A changed list says in which repositories the hub merges, so what holds the merge of
-    their pull requests and the decisions on them follow as well (`agent_hub.pulls.told.outdated`, KONZEPT E-105)."""
+def _tell(org_id: UUID | str, result: SyncResult) -> None:
+    """After the commit of a pass: where it listed or unlisted a branch, whatever its verdict, the organization's pages
+    read the branches again, and the job of the red branches ends the red phases of the ones it unlisted and judges the
+    ones it listed. A changed list says in which repositories the hub merges, so what holds the merge of their pull
+    requests and the decisions on them follow as well (`agent_hub.pulls.told.outdated`, KONZEPT E-105)."""
     from agent_hub.pulls import told  # noqa: PLC0415 - its imports reach this module
     from agent_hub.pulls.redbranch import told as red_told  # noqa: PLC0415 - its job imports this module
 
+    if result.moved:
+        frames.send([org_id])
     red_told.announce(result.moved)
     if result.changed:
         told.outdated()
@@ -541,7 +545,7 @@ def sync_repos(context: Any) -> SyncResult | None:
             overview_names=_locked_setting(connection, org_id),
         )
         _measured(connection, org_id, result, now, effects)
-    _tell(result)
+    _tell(org_id, result)
     effects.flush()
     _written(org_id, result)
     return result
@@ -606,7 +610,7 @@ def sync_overview(context: Any) -> SyncResult | None:
             overview_names=names,
         )
         _measured(connection, org_id, result, now, effects)
-    _tell(result)
+    _tell(org_id, result)
     effects.flush()
     _written(org_id, result)
     return result
