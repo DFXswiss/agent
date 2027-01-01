@@ -263,14 +263,14 @@ def register(
     ADR-1137 section 6; `core_org` the organization of `AGENT_HUB_CORE_REPOS_ORG`); a replay writes nothing.
     `aliases`, the tags of the same pull request under the workgroup's other epochs the device holds, mark its links
     with the oldest one (`same.record`, contracts/changes/PR-LINK-SAME.md), for a new row and a replay alike; their
-    rows are locked before the audit lock. So do the tags of a `pull` whose repository was renamed (`renames.tags`). `head`, the head of `pull` (the route passes it only while
-    `pull_records_all_repositories` is on and only for the roles of `outside.NOTED`): `pull` may then name a repository
-    of any organization; a new row writes the task link of a listed core repository as before, else the row of
-    `hub.pull_record_pull` of a repository the session's organization does not list
-    (`agent_hub.records.outside.note`), under the audit lock; a replay writes nothing. `pull_id`, GitHub's ID of the
-    pull request of a creation or adoption (absent from an older device), is kept with the task link
-    (`tasks.link_operation`), so a later incarnation of the repository does not inherit the creation by that ID, apart
-    from the gaps the addendum of 2026-12-31 to ADR-695 names."""
+    rows are locked before the audit lock. So do the tags of a `pull` whose repository was renamed
+    (`renames.tags`). `head`, the head of `pull` (the route passes it only while `pull_records_all_repositories` is on
+    and only for the roles of `outside.NOTED`): `pull` may then name a repository of any organization; a new row writes
+    the task link of a listed core repository as before, else the row of `hub.pull_record_pull` of a repository the
+    session's organization does not list (`agent_hub.records.outside.note`), under the audit lock; a replay writes
+    nothing. `pull_id`, GitHub's ID of the pull request of a creation or adoption (absent from an older device), is kept
+    with the task link (`tasks.link_operation`), so a later incarnation of the repository does not inherit the creation
+    by that ID, apart from the gaps the addendum of 2026-12-31 to ADR-695 names."""
     session = _session(connection, view, device, session_id, epoch)
     if pull is not None:
         # the same pull request registered under a former name of its repository (`renames.tags`)

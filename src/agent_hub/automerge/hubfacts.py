@@ -2999,7 +2999,9 @@ async def _gate_holds(
         passes = await rules["gate"].gate_passes(read, repo, number, head, gated=True, login=login)
     # the light-check rule holds the merge as `github.merge` would
     path: dict[str, str] = {"judged": database_notice.CHECK.path} if judged else {}
-    light = await rules["gate"].light_passes(read, repo, number, head, named=repo_names.named(NAMED_LIGHT, repo), **path)
+    light = await rules["gate"].light_passes(
+        read, repo, number, head, named=repo_names.named(NAMED_LIGHT, repo), **path
+    )
     alone = facts.get(checks.LIGHT_ALONE)
     if not (passes and light):
         facts["checks"] = "failure"

@@ -231,7 +231,7 @@ def _renamed(connection: Any, stored: store.Stored, now: datetime) -> list[UUID]
     payload = _payload(stored.body) if stored.event == "repository" else None
     if payload is None:
         return []
-    return renames.from_delivery_safely(connection, stored.event, stored.hook_id, payload, stored.received_at, now)
+    return renames.from_delivery_safely(connection, stored.hook_id, payload, at=stored.received_at, now=now)
 
 
 def _told(connection: Any, stored: store.Stored, now: datetime) -> list[UUID]:

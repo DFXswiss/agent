@@ -181,6 +181,9 @@ class HubFake:
     address_rule = True
     """Whether the hub knows the rule of the address (ADR-1892 section 6e); an older one does not."""
 
+    former_repos: tuple[Json, ...] = ()
+    """The former names of the repositories GitHub renamed, as `GET /v1/me` names them for every organization."""
+
     def __init__(self) -> None:
         self.hub_key = Ed25519PrivateKey.generate()
         self.root = Ed25519PrivateKey.generate()
@@ -750,6 +753,7 @@ class HubFake:
                         "default_wg": org.log.state.default_wg,
                         "log_head": org.log.head.to_json(),
                         **self.names_of(org.id),
+                        **({"former_repos": list(self.former_repos)} if self.former_repos else {}),
                     }
                 )
         return 200, {

@@ -1,4 +1,4 @@
-"""The hub follows a repository that was renamed on GitHub (ADR-1137, migration `20270101220502_repo_former_name`).
+"""The hub follows a repository that was renamed on GitHub (ADR-1137, migration `20270101213700_repo_former_name`).
 
 GitHub's ID of a repository stays when its name changes, and the hub keeps a repository's settings, grants, requests and
 links by its name. `apply` moves them all to the new name in one transaction and keeps the old name with the ID, so a
@@ -20,9 +20,9 @@ another ID (any `repository` delivery, or the comparison), the former name is ma
 other repository alone. Where the hub learns both at once, what was written under the name after it was taken stays with
 it (`Moved.taken`).
 
-**What keeps its name.** The covered repositories (`hub.covered_repo`): their job retires the old name and covers the new
-one (ADR-4518). Rows no writer may change (`hub.merge_operation`, `hub.pull_record`), which are history. Where a row of
-the new name exists already and the table allows one, that one counts and the old one keeps its name.
+**What keeps its name.** The covered repositories (`hub.covered_repo`): their job retires the old name and covers the
+new one (ADR-4518). Rows no writer may change (`hub.merge_operation`, `hub.pull_record`), which are history. Where a row
+of the new name exists already and the table allows one, that one counts and the old one keeps its name.
 
 Every write runs under the lock of the list of the core repositories (`sync.LOCK_KEY`).
 """
@@ -98,7 +98,8 @@ TABLES = (
 the reach of the installation and the leads of an orchestrator have statements of their own below."""
 
 KNOWN: LiteralString = (
-    "SELECT present_name FROM hub.repo_former_name WHERE org_id = %(org)s AND full_name = %(old)s AND github_id = %(id)s"
+    "SELECT present_name FROM hub.repo_former_name WHERE org_id = %(org)s AND full_name = %(old)s"
+    " AND github_id = %(id)s"
 )
 KEEP: LiteralString = (
     "INSERT INTO hub.repo_former_name AS f (org_id, full_name, github_id, present_name, renamed_at, taken_at, source)"
@@ -150,7 +151,8 @@ def _moving(table: Table) -> LiteralString:
         " OR t.org_id IS NULL) AND (%(taken)s::timestamptz IS NULL OR t." + table.at + " < %(taken)s)"
     )
     if table.held:
-        found += " AND NOT EXISTS (SELECT 1 FROM hub." + table.name + " o WHERE o.repo = %(new)s AND " + table.held + ")"
+        found += " AND NOT EXISTS (SELECT 1 FROM hub." + table.name
+        found += " o WHERE o.repo = %(new)s AND " + table.held + ")"
     return found
 
 
@@ -244,13 +246,11 @@ def _before(payload: Mapping[str, Any]) -> str | None:
 
 
 def from_delivery(
-    connection: Any, event: str, hook_id: UUID | None, payload: Mapping[str, Any], at: datetime, now: datetime
+    connection: Any, hook_id: UUID | None, payload: Mapping[str, Any], *, at: datetime, now: datetime
 ) -> list[UUID]:
     """What a `repository` delivery received at `at` says of a name: the organizations whose names changed, by a rename
     or because another repository took a former name. Only an owner webhook speaks for a repository, and only for one of
     its owner. In the caller's transaction."""
-    if event != "repository":
-        return []
     repository, new = payload.get("repository"), repo_of(payload)
     ident = repository.get("id") if isinstance(repository, dict) else None
     if new is None or type(ident) is not int or not 0 < ident <= MAX_BIGINT:
@@ -273,13 +273,13 @@ def from_delivery(
 
 
 def from_delivery_safely(
-    connection: Any, event: str, hook_id: UUID | None, payload: Mapping[str, Any], at: datetime, now: datetime
+    connection: Any, hook_id: UUID | None, payload: Mapping[str, Any], *, at: datetime, now: datetime
 ) -> list[UUID]:
     """`from_delivery` in a savepoint: a failure rolls back what it wrote alone and is logged, and the comparison
     follows the rename within a minute."""
     try:
         with connection.transaction():
-            return from_delivery(connection, event, hook_id, payload, at, now)
+            return from_delivery(connection, hook_id, payload, at=at, now=now)
     except Exception as exc:
         LOG.warning("pulls.renames event=repository failed (%s)", type(exc).__name__)
         return []
@@ -314,7 +314,7 @@ def compare(connection: Any, org_id: UUID, facts: Mapping[str, Any], now: dateti
     for old, ident, known, taken, renamed in connection.execute(HELD, {"org": org_id}).fetchall():
         holder = facts.get(old)
         other = holder is not None and holder.github_id not in (None, ident)
-        if other and known is not None and taken is None and _newer(holder.asked_at, renamed):
+        if holder is not None and other and known is not None and taken is None and _newer(holder.asked_at, renamed):
             asked = {"now": now, "name": old, "id": holder.github_id, "org": org_id}
             changed = bool(connection.execute(TAKEN, asked).rowcount) or changed
         name, asked_at = present.get(ident, (old, None))
@@ -377,7 +377,8 @@ FORMER: LiteralString = (
 that computes the sealed tag of a pull request under each of them. A repository the hub does not read is named to an
 admin only, as everywhere (ADR-3765)."""
 TAGS: LiteralString = (
-    "SELECT epoch, tag FROM hub.pr_link_pull WHERE wg_id = %s AND repo = %s AND number = %s ORDER BY epoch, tag LIMIT 64"
+    "SELECT epoch, tag FROM hub.pr_link_pull WHERE wg_id = %s AND repo = %s AND number = %s"
+    " ORDER BY epoch, tag LIMIT 64"
 )
 TWICE: LiteralString = (
     "SELECT n.wg_id, array_agg(n.epoch ORDER BY n.epoch, n.tag), array_agg(n.tag ORDER BY n.epoch, n.tag)"

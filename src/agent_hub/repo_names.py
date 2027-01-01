@@ -7,8 +7,8 @@ pass of the list of the core repositories and every minute. No function here ask
 may call them.
 
 A former name counts for the renamed repository until another repository takes it (`taken`). From then on the name is
-that other repository's: `present` leaves it as it is, and no rule a versioned list gives the renamed repository under it
-holds for the other one (`entry`).
+that other repository's: `present` leaves it as it is, and no rule a versioned list gives the renamed repository under
+it holds for the other one (`entry`).
 
 This module imports nothing of the hub: `agent_hub.github_access` and the rules of auto-merge read it.
 """

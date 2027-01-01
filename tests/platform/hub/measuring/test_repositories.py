@@ -30,6 +30,18 @@ def test_an_entry_names_the_repositories_its_vms_need() -> None:
     assert found.beside == ("dfxswiss/wallet-api", "alias:api")
 
 
+def test_a_repository_keeps_the_directory_its_neighbours_look_for_after_a_rename() -> None:
+    numbers = {"endpoints_per_vm": 1, "seconds_per_endpoint": 2}
+    renamed = {"repo": "DFXswiss/api", **numbers}
+    beside = {**ENTRY, "beside": ["alias:api", "DFXswiss/api"]}
+    found = repositories.parse({"repositories": [beside, {**renamed, "folder": "front-api"}]})
+    assert found[1].folder == "front-api"
+    with pytest.raises(repositories.RepositoriesInvalid, match="share a directory"):  # both would be `/api`
+        repositories.parse({"repositories": [beside, renamed]})
+    with pytest.raises(repositories.RepositoriesInvalid, match="folder"):
+        repositories.parse({"repositories": [{**renamed, "folder": "../api"}]})
+
+
 def test_the_vm_of_a_test_run_has_at_least_the_cores_its_entry_names() -> None:
     few, more = repositories.parse(
         {"repositories": [ENTRY, {"alias": "api", "endpoints_per_vm": 1, "seconds_per_endpoint": 2, "least_cores": 4}]}

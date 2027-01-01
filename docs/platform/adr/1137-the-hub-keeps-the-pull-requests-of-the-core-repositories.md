@@ -77,6 +77,15 @@ The design also needed the workgroup keys on that device to seal names, titles a
   Amended by [ADR-2869](2869-a-core-repository-of-a-second-organization-counts-once-the-app-reaches-it.md) (2026-12-26): an entry with `when: reached` is no core repository while the App does not reach it, so it has no listed row and no error until then.
 - The repositories belong to the organization the environment names (`AGENT_HUB_CORE_REPOS_ORG`, the DFX organization's ID in each environment); there is no manual watch, and the routes `repo-watches` of ADR-1035 are retired.
 
+Amended on 2027-01-01 (pull request #5380): **a repository is its GitHub ID, and its name follows GitHub.**
+
+- GitHub's `repository` delivery of the action `renamed` moves the listed row and every setting, grant, request and link of the repository to the new name in the pass it wakes (`agent_hub.pulls.renames`).
+- The job `pulls.covered_repos` compares the names of each ID with the list of the installations every minute, as a safety net only, and logs a rename it finds as a defect of the event path; it also repairs the renames from before this amendment.
+- `hub.repo_former_name` keeps every former name with the ID, so a question by the old name, and a versioned list written before the rename, mean the renamed repository.
+- Once another repository has the old name, that name means the other repository alone from that time on, and no rule or link of the renamed one holds for it.
+- The tag of a pull request is computed by the clients from the repository's name, so `GET /v1/me` names the former names and a client looks under each of them (`contracts/changes/RENAMED-REPOS.md`).
+- Rows nobody changes after they were written (`hub.merge_operation`, `hub.pull_record`) keep the name of their time.
+
 ### 2. Who reads GitHub: the hub, with a read-only GitHub App of its own
 
 - A separate GitHub App "agent hub reader", owned by the GitHub organization DFXswiss, installed on DFXswiss for the selected core repositories (or all repositories, so a new core repository needs no change at GitHub).

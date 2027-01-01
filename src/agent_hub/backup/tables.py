@@ -372,7 +372,7 @@ RULES: tuple[TableRule, ...] = (
     # key, ADR-4518)
     TableRule("covered_repo", ORG_ROWS),
     TableRule("covered_pull", ORG_ROWS),
-    # the former names of the repositories GitHub renamed (20270101220502_repo_former_name)
+    # the former names of the repositories GitHub renamed (20270101213700_repo_former_name)
     TableRule("repo_former_name", ORG_ROWS),
     # the records of a pull request, the to-dos of a task they opened and their findings (docs/platform/
     # pull-request-records.md): after the repository and the task rows, before the review rows that name a record; a

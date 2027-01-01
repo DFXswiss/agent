@@ -1166,6 +1166,8 @@ release_own: corepulls | wg_id:uuid number:number org_id:uuid offer:json changed
 release_todos_due: deploys | repo_id:uuid org_id:uuid requested_at:time counted_at:time requests:number
 repo_change: overview | id:uuid org_id:uuid watch_id:uuid at:time kind:code tag:code item_id:uuid ref:code
   from_value:code to_value:code
+repo_former_name: corepulls | org_id:uuid full_name:code github_id:number present_name:code renamed_at:time
+  taken_at:time source:code
 repo_item: overview | id:uuid org_id:uuid watch_id:uuid tag:code at:time state:code class:code draft:flag release:flag
   counted:flag ci:code mergeable:code review:code epoch:number sealed:code@ciphertext fp:code links:json
   superseded_at:time

@@ -136,7 +136,8 @@ def again(
         return {}
     owner = connection.execute(_OWNER, (session,)).fetchone()
     person = None if owner is None else owner[0]
-    row = connection.execute(_KEPT, (repo_names.present(request.repo), request.number, request.head_sha, person)).fetchone()
+    pull = (repo_names.present(request.repo), request.number, request.head_sha)
+    row = connection.execute(_KEPT, (*pull, person)).fetchone()
     if row is None:
         return {ANSWER: _refused("first_refused")}
     return {ANSWER: rules.answer(request.number, request.head_sha, row[0])["release"]}

@@ -5,6 +5,7 @@ owner, repository and person is invented."""
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 from types import MappingProxyType, SimpleNamespace
 from typing import Any
@@ -90,10 +91,13 @@ class World:
         action: str | None = None,
         *,
         github_id: int | None = None,
+        payload: Mapping[str, Any] | None = None,
     ) -> None:
-        """A stored delivery of the hook, whose body names GitHub's ID of the repository when one is given."""
+        """A stored delivery of the hook, whose body names GitHub's ID of the repository when one is given; `payload` is
+        the whole body of a test that hands the delivery to the relay."""
         self.seq += 1
-        body = json.dumps({} if github_id is None else {"repository": {"id": github_id}}).encode()
+        found = {} if github_id is None else {"repository": {"id": github_id}}
+        body = json.dumps(found if payload is None else payload).encode()
         self.writer.execute(
             "INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, action, owner, repository, headers,"
             " body, size, digest, received_at) VALUES (%s, %s, %s, %s, %s, NULL, %s, %s, %s, %s, %s, %s)",

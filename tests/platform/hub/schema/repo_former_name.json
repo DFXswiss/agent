@@ -1,0 +1,21 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["full_name", "text"],
+    ["github_id", "bigint"],
+    ["present_name", "text"],
+    ["renamed_at", "timestamp with time zone"],
+    ["taken_at", "timestamp with time zone"],
+    ["source", "text"]
+  ],
+  "primary_key": ["org_id", "full_name", "github_id"],
+  "closed": [
+    ["source", ["event", "comparison", "list"]]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the former names of a repository GitHub renamed, by GitHub's ID of it (ADR-1137, migration 20270101213700_repo_former_name)"
+    ]
+  }
+}

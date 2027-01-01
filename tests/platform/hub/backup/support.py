@@ -671,6 +671,12 @@ class Estate:
                 (new_id(), org, covered_repo, "c" * 40, now, now, now),
             ),
             (
+                # the former name of a repository GitHub renamed (`agent_hub.pulls.renames`, ADR-1137)
+                "INSERT INTO hub.repo_former_name (org_id, full_name, github_id, present_name, renamed_at, source)"
+                " VALUES (%s, 'example-org/before', 77, 'example-org/covered', %s, 'event')",
+                (org, now),
+            ),
+            (
                 # the wait of that pull request for a person (`agent_hub.personwaits`)
                 "INSERT INTO hub.pull_person_wait (pull_id, org_id, login, set_at) VALUES (%s, %s, 'someone', %s)",
                 (core_pull, org, now),

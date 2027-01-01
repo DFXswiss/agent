@@ -118,7 +118,10 @@ def repositories(connection: store.Connection, org_id: UUID, name: str | None = 
     keys = _keys([repo.key for repo in config.measured()])
     rows = connection.execute(_REPOSITORIES, (list(LISTS), org_id, keys, keys)).fetchall()
     found = [Listed(*row) for row in rows]
-    return found if name is None else [repo for repo in found if repo_names.present(name) in (repo.full_name, repo.alias)]
+    if name is None:
+        return found
+    wanted = repo_names.present(name)
+    return [repo for repo in found if wanted in (repo.full_name, repo.alias)]
 
 
 def measured(connection: store.Connection) -> list[tuple[UUID, UUID]]:

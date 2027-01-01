@@ -753,7 +753,8 @@ class Reader:
         guard = now.timestamp() - self.guard_read.get(repo.id, float("-inf")) >= GUARD_SECONDS
         # the record decides (as `read_pull`'s `Context.records_decide`): the rows of comments neither count nor heal,
         # and review columns that rest on the source the switch does not count are read again (`Stored.stale_source`)
-        records = repo_names.entry(self.entries, repo.key) is not None and context.config.features.enabled(RECORDS_DECIDE)
+        entry = repo_names.entry(self.entries, repo.key)
+        records = entry is not None and context.config.features.enabled(RECORDS_DECIDE)
         stored, ask, tips = self._stored(context, repo, now, records=records)  # `now` is before the first page asks
         bases = () if self.compare_rest else ask.asked
         files = lists.specs(repo.full_name, repo.branches)

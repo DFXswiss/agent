@@ -1,4 +1,4 @@
--- 20270101220502_repo_former_name: the former names of a repository that GitHub renamed, by GitHub's ID of it (ADR-1137)
+-- 20270101213700_repo_former_name: the former names of a repository that GitHub renamed, by GitHub's ID of it (ADR-1137)
 -- requires: 20261230120622_covered_pulls
 --
 -- GitHub keeps the ID of a repository when it is renamed. One row per organization, former name and ID, written by

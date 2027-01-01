@@ -380,7 +380,8 @@ def _state(row: Row, cover: Cover, ids: Collection[int]) -> str:
     that is reached or listed under another name was renamed, and its old name is retired."""
     name, reach = row.full_name, cover.reach
     created = name in cover.created
-    if name in cover.listed or row.github_id in cover.listed_ids or (owner_of(name) not in cover.active and not created):
+    listed = name in cover.listed or row.github_id in cover.listed_ids
+    if listed or (owner_of(name) not in cover.active and not created):
         return RETIRED
     if created and not cover.read:
         return NOT_INSTALLED

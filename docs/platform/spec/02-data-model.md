@@ -3245,7 +3245,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Columns: `org_id`, `full_name` (a former `owner/name` in lower case), `github_id`, `present_name` (the name the repository has now), `renamed_at`, `taken_at` NULL, `source` (`event`, `comparison` or `list`).
     The writer has the grants SELECT, INSERT, UPDATE.
   - Keys: PK (`org_id`, `full_name`, `github_id`)
-  - Notes: one row per former name of a repository GitHub renamed, by GitHub's ID (hub migration `20270101220502_repo_former_name`), written by `agent_hub.pulls.renames` in the transaction that moves the stored names of the organization to the present one.
+  - Notes: one row per former name of a repository GitHub renamed, by GitHub's ID (hub migration `20270101213700_repo_former_name`), written by `agent_hub.pulls.renames` in the transaction that moves the stored names of the organization to the present one.
     `taken_at` is when the hub learned that another repository has the former name; from then on the name means that one alone.
     Never deleted; every change is kept in `row_history` (trigger `repo_former_name_history`, E-66).
     Exported with its organization.
