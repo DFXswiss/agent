@@ -4,10 +4,9 @@
 // account) take an act of the agent's own key only with it; once given, nothing of the person is needed again.
 //
 // - `grantable(store, agentId)`: whether a log still names no kind for this active agent of the person. A log that says
-//   `session` is never changed here, and neither is an agent the person disconnected in this browser or that any log
-//   calls revoked, whatever the hub lists.
+//   `session` is never changed here, and neither is an agent that any log calls revoked, whatever the hub lists.
 // - `grantFullAccess(context, agents)`: one agent or several of the person's with one confirmation. It appends the entry
-//   agent by agent and log by log and then runs the log job of each. An agent that is disconnected or revoked is left
+//   agent by agent and log by log and then runs the log job of each. An agent a log calls revoked is left
 //   out; `key_revoked` when that leaves none. An organization that refuses (a device that does not know the entry yet:
 //   `peer_outdated`) does not keep the others from it; the first refusal is thrown at the end, and asking again goes on
 //   where it stopped.
@@ -16,14 +15,11 @@
 // the dialog under "Connected agents", once for all of the person's agents whose access no log names. No job writes
 // this entry: what the hub alone says about an agent (that it is the hosted orchestrator, not one of a session) never
 // makes the browser sign it.
-import type { Prefs } from '../account/prefs';
 import { verifiedLogs } from '../jobs/credential-rewrap';
 import type { OrgState } from '../log/state';
 import { revokedAgents } from '../log/wraps';
 import { actionErrorCode, type OrgContext, refuse, submitBatch } from '../org/batch';
 import type { Store } from '../store/store';
-
-type GrantContext = OrgContext & { readonly prefs: Pick<Prefs, 'revokedAgents'> };
 
 const unnamed = (state: OrgState, user: string, agentId: string): boolean =>
   state.activeAgents(user).some((agent) => agent.id === agentId && (agent.access ?? null) === null);
@@ -41,12 +37,11 @@ function waiting(store: Store, agentId: string): string[] {
 
 export const grantable = (store: Store, agentId: string): boolean => waiting(store, agentId).length > 0;
 
-export async function grantFullAccess(context: GrantContext, agents: string | readonly string[]): Promise<void> {
-  const { store, prefs } = context;
-  const user = store.getState().me.userId;
-  if (user === null) refuse('unauthorized');
+export async function grantFullAccess(context: OrgContext, agents: string | readonly string[]): Promise<void> {
+  const { store } = context;
+  if (store.getState().me.userId === null) refuse('unauthorized');
   const given = typeof agents === 'string' ? [agents] : [...new Set(agents)];
-  const ended = new Set([...prefs.revokedAgents(user), ...revokedInLogs(store)]);
+  const ended = revokedInLogs(store);
   const asked = given.filter((agentId) => !ended.has(agentId));
   if (given.length > 0 && asked.length === 0) refuse('key_revoked');
   const refused: string[] = [];

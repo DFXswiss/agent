@@ -154,8 +154,9 @@ def test_a_conversion_names_the_full_access_so_the_agent_goes_on_signing_acts(mo
     assert (mode, gen, body["user_ct"]) == ("own", 1, user_ct)
     assert user_ct != "from-before"
     bot = v.identity("bot").public()
-    named = {"agent_id": v.pid("bot"), "pub": bot, "user_id": ALICE, "gen": 1}
-    assert agent_crypto.cert_access(v.identity("alice").sig_public(), body["cert"], **named) == "full"
+    signer = v.identity("alice").sig_public()
+    kind = agent_crypto.cert_access(signer, body["cert"], agent_id=v.pid("bot"), pub=bot, user_id=ALICE, gen=1)
+    assert kind == "full"
     log = verify_log([*made.log.entries, *body["batches"][0]["entries"]], v.sig_pk("alice"))
     added = log.state.member(v.pid("bot"))
     assert added is not None

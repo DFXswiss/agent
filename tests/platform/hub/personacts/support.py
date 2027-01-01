@@ -10,7 +10,6 @@ from typing import Any
 from psycopg.types.json import Jsonb
 
 from agent_hub.automerge.hubfacts import GITHUB_MERGE
-from agent_hub.crypto import agent as agent_format
 from agent_hub.db.pool import transaction
 from agent_hub.merging import requests
 from agent_hub.personacts import offers, settle

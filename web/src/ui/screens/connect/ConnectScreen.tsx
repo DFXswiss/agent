@@ -163,9 +163,7 @@ export function ConnectScreen() {
       fail(caught);
       return;
     }
-    await grantFullAccess({ ...app.tasks, prefs: app.prefs }, prepared.current.agent.id).catch((caught: unknown) =>
-      setLater(errorCode(caught)),
-    );
+    await grantFullAccess(app.tasks, prepared.current.agent.id).catch((caught: unknown) => setLater(errorCode(caught)));
     if (prepared.current.returnCode !== null) {
       setStatus({ step: 'returned', code: prepared.current.returnCode, outcome: 'waiting' });
       return;

@@ -560,7 +560,7 @@ ORDER = {"act": "merge", "repo": OTHERS, "number": 172, "base": "develop", "head
 def log_until(count: int = v.ACCESS_COUNT) -> VerifiedLog:
     """Alice's organization after `count` entries: `bot` has full access from the sixth on, `bot8` is a session's from
     the seventh on, `bot2` is another person's."""
-    return verify_log(v.access_builder().entries[:count], v.pid("alice"))
+    return verify_log(v.access_builder().entries[:count], v.sig_pk("alice"))
 
 
 class Agent:

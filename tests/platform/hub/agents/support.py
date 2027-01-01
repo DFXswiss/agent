@@ -208,7 +208,7 @@ def handover(
     return Handover(secret=r, claim=claim, body=body)
 
 
-def certificate(  # noqa: PLR0917 - the fields of one certificate
+def certificate(
     agent: TestAgent,
     user_id: uuid.UUID | str,
     identity: Identity,

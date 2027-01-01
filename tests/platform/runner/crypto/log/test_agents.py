@@ -31,6 +31,7 @@ from agent_runner.crypto.log.vectors import (
     agents_builder,
     alongside_builder,
     edge_builder,
+    identity,
     make_wrap,
     other_org_builder,
     pid,

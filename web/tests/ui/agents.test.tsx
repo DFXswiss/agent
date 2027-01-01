@@ -44,6 +44,12 @@ function disconnectIn(item: HTMLElement): HTMLElement {
   return within(item).getByTestId('agents.item.disconnect');
 }
 
+/** Whether the row's menu, opened for it, has "Confirm full access"; one menu is open at a time. */
+function offersFullAccess(item: HTMLElement): boolean {
+  disconnectIn(item);
+  return within(item).queryByTestId('agents.item.full-access') !== null;
+}
+
 type World = Awaited<ReturnType<typeof agentWorld>>;
 
 /** The cards "Connected agents" and "Security activity" of the page "Account" (two sections of the registry). */
@@ -476,12 +482,8 @@ describe('AgentsSection', () => {
     });
     mount(w, <AccountCards />);
     const items = await screen.findAllByTestId('agents.item');
-    for (const item of items) disconnectIn(item);
-    expect(items.map((item) => within(item).queryByTestId('agents.item.full-access') !== null)).toEqual([
-      true,
-      false,
-      false,
-    ]);
+    expect(items.map(offersFullAccess)).toEqual([true, false, false]);
+    disconnectIn(items[0]!);
     fireEvent.click(within(items[0]!).getByTestId('agents.item.full-access'));
     expect(screen.getByTestId('agents.full.body')).toHaveTextContent('with your own account');
     fireEvent.click(screen.getByTestId('agents.full.confirm'));
@@ -510,9 +512,9 @@ describe('AgentsSection', () => {
     await loadAgents(w.context); // the person's whole list, as the shell holds it
     mount(w, <AccountCards />);
     const items = await screen.findAllByTestId('agents.item');
-    for (const item of items) disconnectIn(item);
-    const offering = items.filter((item) => within(item).queryByTestId('agents.item.full-access') !== null);
+    const offering = items.filter(offersFullAccess);
     expect(offering).toHaveLength(2);
+    disconnectIn(offering[0]!);
     fireEvent.click(within(offering[0]!).getByTestId('agents.item.full-access'));
     fireEvent.click(screen.getByTestId('agents.full.confirm'));
     await waitFor(() => expect(screen.queryByTestId('agents.full')).toBeNull());

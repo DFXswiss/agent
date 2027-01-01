@@ -1,8 +1,7 @@
 // The person confirms the full access of an agent (ADR-4749 group C, ADR-4880): one `agent_access` entry per log that
-// names no kind, signed by the person's own key; never for an agent of a session, of another person, one that was
-// disconnected or revoked; an organization that refuses does not keep the others from it.
+// names no kind, signed by the person's own key; never for an agent of a session, of another person or one that a log
+// calls revoked; an organization that refuses does not keep the others from it.
 import { describe, expect, it } from 'vitest';
-import { Prefs } from '../../../src/core/account/prefs';
 import { grantable, grantFullAccess } from '../../../src/core/agents/grant';
 import { CERT_VERSION, CERT_VERSION_ACCESS, signCert } from '../../../src/core/crypto/agent';
 import type { LogFields } from '../../../src/core/log/entries';
@@ -15,13 +14,13 @@ import { actor, type Actor, idOf, World } from '../log/world';
 
 type Access = 'full' | 'session' | null;
 
-async function added(user: Actor, agent: Actor, access: Access = null): Promise<LogFields> {
+async function added(user: Actor, agent: Actor, access: Access = null, gen = 1): Promise<LogFields> {
   const pub = agent.identity.public();
   const version = access === null ? CERT_VERSION : CERT_VERSION_ACCESS;
-  const certified = { agent: agent.id, pub, user: user.id, gen: 1 };
+  const certified = { agent: agent.id, pub, user: user.id, gen };
   const cert = await signCert(user.identity.sig.privateKey, certified, version, access);
   const named = access === null ? {} : { access };
-  return { type: 'agent_add', subject: agent.id, user: user.id, pub, gen: 1, cert, ...named, alongside: true };
+  return { type: 'agent_add', subject: agent.id, user: user.id, pub, gen, cert, ...named, alongside: true };
 }
 
 /** The person's two organizations, each with the agent `bot` whose certificate names `access`. */
@@ -56,8 +55,7 @@ async function setup(access: Access = null) {
     );
   const stated = () =>
     [t.world, other].map((world) => orgEntry(t.store.getState().orgs, world.org).log!.state.member(bot.id)?.access);
-  const prefs = new Prefs(null);
-  return { t, bot, other, refusals, sent, stated, prefs, context: { ...t.context, prefs } };
+  return { t, bot, other, refusals, sent, stated, context: t.context };
 }
 
 describe('the full access of an agent', () => {
@@ -96,11 +94,7 @@ describe('the full access of an agent', () => {
     expect(sent()).toEqual([[], []]);
   });
 
-  it('is never stated for an agent disconnected in this browser or removed from one of the logs', async () => {
-    const here = await setup();
-    here.prefs.revokedAgents = () => [here.bot.id];
-    await expect(grantFullAccess(here.context, here.bot.id)).rejects.toMatchObject({ code: 'key_revoked' });
-    expect(here.sent()).toEqual([[], []]);
+  it('is never stated for an agent removed from one of the logs', async () => {
     const there = await setup();
     await there.other.batch(there.t.me, [{ type: 'remove', subject: there.bot.id }]);
     setLog(there.t.store, there.other.org, there.other.log!);
@@ -120,18 +114,21 @@ describe('the full access of an agent', () => {
     expect(stated()).toEqual(['full', 'full']);
   });
 
-  it('is stated for several agents of the person with one confirmation, without one that is disconnected', async () => {
-    const { t, bot, other, sent, prefs, context } = await setup();
+  it('is stated for several agents of the person with one confirmation, without one that is removed', async () => {
+    const { t, bot, other, sent, context } = await setup();
     const second = await actor('bot two');
     const gone = await actor('bot three');
     for (const world of [t.world, other]) {
-      for (const agent of [second, gone]) {
+      for (const [agent, gen] of [
+        [second, 2],
+        [gone, 3],
+      ] as const) {
         world.add(agent);
-        await world.batch(t.me, [await added(t.me, agent)]);
+        await world.batch(t.me, [await added(t.me, agent, null, gen)]);
       }
+      if (world === other) await world.batch(t.me, [{ type: 'remove', subject: gone.id }]);
       setLog(t.store, world.org, world.log!);
     }
-    prefs.revokedAgents = () => [gone.id];
     await grantFullAccess(context, [bot.id, second.id, gone.id, bot.id]);
     const entry = (agent: Actor) => ['agent_access', t.me.id, agent.id, 'full'];
     expect(sent()).toEqual([

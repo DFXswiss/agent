@@ -6089,7 +6089,7 @@ read names no source and says so).
   One confirmation covers every agent of the person that waits for it: the dialog names them all, and the button states the access of each, agent by agent and log by log (`grantFullAccess`).
   An agent connected at `/connect` has that statement already; the entry is for one connected without it and for a hosted orchestrator.
   An agent that holds the person's identity is never offered it and needs none.
-  It never changes a kind a log already names, and refuses an agent that was disconnected in this browser or removed from any verified log.
+  It never changes a kind a log already names, and refuses an agent that any verified log calls revoked.
   An organization whose devices do not know the entry yet refuses it (`peer_outdated`); the others keep theirs, and asking again goes on with the rest.
 - An agent that runs in a session on DFX hardware (`session_id`) is shown "On DFX hardware, in a session of one of your
   tasks"; it is revoked with the reason `session_ended` when the session ends (`11-agent-access.md` §11).

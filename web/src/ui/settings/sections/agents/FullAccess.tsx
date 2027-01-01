@@ -40,15 +40,14 @@ export function FullAccessDialog(props: { readonly entry: AgentEntry; readonly o
   const [agents] = useState(() => together(app.store, entry));
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const ids = agents.map((agent) => agent.agentId);
   const names = agents.map((agent) => agent.label?.name ?? t('agents.unknown'));
+  const title = t('agents.full.title', { name: names.join(', ') });
   const confirm = async () => {
     setBusy(true);
     setFailure(null);
     try {
-      await grantFullAccess(
-        { ...app.tasks, prefs: app.prefs },
-        agents.map((agent) => agent.agentId),
-      );
+      await grantFullAccess(app.tasks, ids);
       onClose();
     } catch (error) {
       setFailure(actionErrorCode(error));
@@ -56,7 +55,7 @@ export function FullAccessDialog(props: { readonly entry: AgentEntry; readonly o
     }
   };
   return (
-    <Dialog title={t('agents.full.title', { name: names.join(', ') })} testId="agents.full" busy={busy} onClose={onClose}>
+    <Dialog title={title} testId="agents.full" busy={busy} onClose={onClose}>
       <p data-testid="agents.full.body">{t('agents.full.body')}</p>
       {failure !== null && (
         <p role="alert" data-testid="agents.full.failed" data-code={failure}>

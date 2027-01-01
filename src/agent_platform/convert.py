@@ -57,7 +57,7 @@ def _convert(account: Account, gen: int) -> Account:
     named = {"gen": gen, "access": ACCESS_FULL}
     # an anchor an earlier version of the tool prepared seals a certificate that names no access: it is made anew
     same = isinstance(pending, dict) and {name: pending.get(name) for name in named} == named
-    kept = pending["user_ct"] if same else None
+    kept = pending.get("user_ct") if isinstance(pending, dict) and same else None
     secret = b64u_decode(account.state["secret"], 32)
     pub = account.agent.public()
 
