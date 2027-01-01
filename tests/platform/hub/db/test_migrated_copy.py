@@ -1,7 +1,8 @@
 """`migrated_db` copies a template that `run_migrate` migrated once per test process (tests/platform/hub/conftest.py)
 instead of applying every migration for each test: the copy must be the database `run_migrate` leaves - the same
-objects, owned by the test's owner role, with the same privileges for the test's writer role and the same privileges
-on the database itself. A migration that grants in a form the copy does not carry over fails here."""
+objects, owned by the database's owner role, with the same privileges for its writer role and the same privileges on
+the database itself. `copy_template` makes such a copy for roles of its own. A migration that grants in a form that copy
+does not carry over fails here."""
 
 from __future__ import annotations
 
@@ -53,7 +54,18 @@ def fingerprint(database: HubDatabase) -> list[tuple[str, str]]:
     return sorted((label(key), label(value)) for key, value in rows)
 
 
-def test_migrated_db_equals_a_migrated_database(hub_db: HubDatabase) -> None:
+def test_migrated_db_equals_a_migrated_database_with_the_templates_roles(
+    hub_db: HubDatabase, migrated_db: HubDatabase
+) -> None:
+    line, code = run_migrate(hub_db.migrate_env())
+    assert code == 0, line
+    template = migrated_template(hub_db.admin_params)
+    assert (migrated_db.owner_role, migrated_db.writer_role) == (template.owner_role, template.writer_role)
+    assert fingerprint(migrated_db) == fingerprint(hub_db)
+    assert run_migrate(migrated_db.migrate_env())[0].startswith("unchanged ")
+
+
+def test_a_copy_for_other_roles_equals_a_migrated_database(hub_db: HubDatabase) -> None:
     line, code = run_migrate(hub_db.migrate_env())
     assert code == 0, line
     migrated = fingerprint(hub_db)
