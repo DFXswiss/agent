@@ -1025,6 +1025,7 @@ JOBS_OF_THE_HUB: dict[str, dict[str, Any]] = {
     "ask rounds": {"kind": machine.ASK, "reason": machine.ROUNDS_REASON},
     "ask not_merged": {"kind": machine.ASK, "reason": machine.NOT_MERGED},
     "ask migrations": {"kind": machine.ASK, "reason": machine.MIGRATIONS},
+    "ask migrations before a review": {"kind": machine.ASK, "reason": machine.MIGRATIONS, "run": 1},
     "ask merge_order_ring": {"kind": machine.ASK, "reason": machine.MERGE_RING},
     "ask merge_stopped": {"kind": machine.ASK, "reason": machine.MERGE_STOPPED, "code": "unavailable"},
     "hand_back": {"kind": machine.HAND_BACK, "reason": "read_failed"},

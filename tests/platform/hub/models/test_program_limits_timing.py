@@ -456,7 +456,7 @@ session gets in its life (an order changes only with its access or its wait)."""
 
 def _first_placement(keys: Keys) -> dict[str, list[float]]:
     """The figures of the ADR-818 amendment of 2026-12-17: the order a refusal names at the newest of `STAYED` orders
-    of a session that all named the same access (`limits.ordered_before`: its `EXISTS` finds no other access, so it
+    of a session that all named the same access (`limits.ordered_before`: it finds no other access, so it
     reads every earlier order of the session - the worst case), and a `401` of a first placement within the grace
     pushed through the outbox - it now blocks the own subscription, and the hub decides again for the sessions on it.
     Before each push the session of the push before stops, the limits of the own subscription end and a new session

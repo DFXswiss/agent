@@ -364,8 +364,9 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # muted users, each every entry of a list another page shows ten of (06-web.md section 12.3c C3), with the two of a
     # released task that its conversation in the support area leads to (ADR-096); and the full list of the platform's
     # GitHub identities with their free share (06-web.md section 4.0); and the nights without a measuring run
-    # (ADR-2852); and the platform's alert rules (ADR-4754)
-    assert len(SPA_ROUTES) == 220
+    # (ADR-2852); and everything behind the red branches of a repository (ADR-4679); and the platform's alert rules
+    # (ADR-4754)
+    assert len(SPA_ROUTES) == 221
     assert {
         "/platform/alerts",
         "/o/{org}/repos/measuring",
@@ -520,6 +521,7 @@ def test_spa_routes_have_the_list_pages_behind_ten_entries() -> None:
         "/o/{org}/github-quota",
         "/o/{org}/pulls/open",
         "/o/{org}/repos/{owner}/{name}/pulls",
+        "/o/{org}/repos/{owner}/{name}/branches",
         # the merge section of a workgroup's settings, its deploy targets and the people to ask of one
         f"{settings}/merge-grants",
         f"{settings}/merge-managers",
@@ -676,6 +678,7 @@ PULL_REPO_PAGES = (
     "/o/0193002d-0000-7000-8000-000000000001/repos/measuring",
     "/o/0193002d-0000-7000-8000-000000000001/repos/measuring/runs/all",
     "/o/0193002d-0000-7000-8000-000000000001/repos/measuring/nights/all",
+    "/o/0193002d-0000-7000-8000-000000000001/repos/DFXswiss/agent/branches",
 )
 """The pages of the one entry "Pull Requests" that #1828 added to `SPA_ROUTES` (ADR-1516 section 5): every repository
 of the overview and one repository's open pull requests; and the page of the person's approval keys that #2849 added

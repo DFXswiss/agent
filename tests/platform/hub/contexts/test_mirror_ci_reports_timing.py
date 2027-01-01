@@ -1,10 +1,11 @@
 """E-87 (ADR-4550, ADR-1191): the read of a CI controller from the hub's mirror (`agent_hub.ghmirror.cireports`) answers
-every single call within 100 ms in the hub's process, and its statement stays within 100 ms, on a real PostgreSQL.
+every single call within the maximum in the hub's process, and its statement stays within it, on a real PostgreSQL.
 
 Measured as `test_mirror_session_checks_timing` does, over its tables (`VOLUME`: the checks of a large organization's
 other commits and 100,000 deliveries the hub never stored). The commit read has more check runs and statuses of the App
-than one answer names, beside as many of others; the second one has none. Marked `timing`: it runs only in a measuring
-run (CONTRIBUTING, "Tests marked `timing`")."""
+than one answer names, beside as many of others; the second one has none. The `POST` names 50 creations beside 100,000
+kept ones: heard of, granted, answered again, granted for another report and spent. Marked `timing`: it runs
+only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 
@@ -18,8 +19,9 @@ from agent_hub.http import limits, timing
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Timer, figures
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.test_core_pull_task import core_org, fresh_budget, ops
-from tests.platform.hub.contexts.test_mirror_ci_reports import Reports, scene
+from tests.platform.hub.contexts.test_mirror_ci_reports import Reports, creation, scene
 from tests.platform.hub.contexts.test_mirror_session_checks_timing import TABLES, VOLUME
+from tests.platform.hub.contexts.test_mirror_session_read import NAME
 from tests.platform.hub.ghmirror.support import HEAD, NEXT_HEAD
 from tests.platform.hub.quiet import quiet
 
@@ -38,6 +40,14 @@ SELECT 9000000 + k, 7, %(sha)s, 'agent/check-' || mod(k, 40), 'success',
   CASE WHEN k <= %(own)s THEN %(login)s ELSE 'someone' END, 1, now(), now(), 'delivery', 'invented-org'
   FROM generate_series(1, 2 * %(own)s) k
 """
+ASKED = 25
+"""Rounds of five questions with `CREATIONS_MAX` creations each."""
+CREATED = """
+INSERT INTO hub.ci_creation (id, org_id, device_id, repo, head_sha, name, sent_at, attempts, attempted_at, granted)
+SELECT gen_random_uuid(), %(org)s, %(device)s, %(repo)s, %(sha)s, 'agent/check-' || mod(k, 40), now(), 2, now(), 2
+  FROM generate_series(1, 100000) k
+"""
+"""The creations kept from before: the hub deletes none (E-66)."""
 
 
 @pytest.mark.timing
@@ -66,6 +76,27 @@ def test_the_read_of_a_ci_controller_and_its_statement_stay_below_100_ms(
             answer = scene.ask(sha)
             assert (len(answer["check_runs"]), answer["current"]) == (runs, current)
         print("timing ci-reports", runs, "ms max/p99/median", [round(value, 1) for value in figures(timer.seen)])
+        late += [(sha, value) for value in timer.seen if value >= BOUND_SECONDS]
+    # the question with as many creations as one may name: each is new, then granted once more, then answered alone
+    device = scene.ops.device.id
+    kept = {"org": scene.ops.scene.org, "device": device, "sha": HEAD, "repo": NAME.lower()}
+    scene.owner.execute(CREATED.encode(), kept)
+    quiet(migrated_db, "hub.ci_creation")
+    scene.write("UPDATE hub.gh_position SET checks_since = 1 WHERE name = 'projector'")
+    for sha, runs in ((HEAD, cireports.RUNS_MAX), (NEXT_HEAD, 0)):
+        for index in range(WARM + ASKED):
+            if index == WARM:
+                gc.collect()
+                del timer.seen[:]
+            asked = [creation(name="agent/none") for _ in range(cireports.CREATIONS_MAX)]
+            told = [scene.post(*asked, head_sha=sha)]
+            scene.write("UPDATE hub.ci_creation SET attempted_at = attempted_at - interval '1 hour' WHERE attempts = 1")
+            told += [scene.post(*asked, head_sha=sha) for _ in range(2)]
+            told.append(scene.post(*({**one, "report": "success"} for one in asked), head_sha=sha))
+            told.append(scene.post(*({**one, "attempts": 2} for one in asked), head_sha=sha))
+            decisions = [{one["decision"] for one in answer.json()["creations"]} for answer in told]
+            assert decisions == [{"wait"}, {"create"}, {"create"}, {"create"}, {"wait"}]
+        print("timing ci-reports post", runs, "ms", [round(value, 1) for value in figures(timer.seen)])
         late += [(sha, value) for value in timer.seen if value >= BOUND_SECONDS]
     statements = [item for item in figures_now.snapshot().statements if "ci-reports" in item.owner]
     for item in sorted(statements, key=lambda found: -found.largest)[:4]:

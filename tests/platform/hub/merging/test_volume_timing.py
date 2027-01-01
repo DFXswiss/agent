@@ -115,10 +115,15 @@ def _signed() -> str:
     return sshsig.armor(blob)
 
 
-def _measured(writer: psycopg.Connection[Any], statements: dict[str, tuple[str, Any]]) -> dict[str, list[float]]:
+def _measured(
+    writer: psycopg.Connection[Any], statements: dict[str, tuple[str, Any]], first: dict[str, list[float]]
+) -> dict[str, list[float]]:
+    """Each statement's `CALLS` calls after its first execution (`_found`), with that first one in front: the printed
+    maximum, 99th percentile and median and the bound all count it (follow-up of #4837, point 5; before, the bound
+    counted it and the printed maximum did not)."""
     measured: dict[str, list[float]] = {}
     for name, (sql, params) in statements.items():
-        durations = []
+        durations = list(first[name])
         for _ in range(CALLS):
             with writer.transaction(force_rollback=True):
                 started = time.perf_counter()
@@ -233,7 +238,8 @@ def test_the_statements_without_a_bound_stay_below_the_default_maximum_at_volume
     }
     first = _found(writer, statements)
     _planned(writer, statements)
-    measured = {name: first[name] + durations for name, durations in _measured(writer, statements).items()}
+    measured = _measured(writer, statements, first)
+    assert all(measured[name][0] == first[name][0] for name in statements)  # the first execution counts in each
     durations = []
     for _ in range(CALLS):  # the whole check of an approval, its parse of the stored texts included
         with writer.transaction(force_rollback=True):

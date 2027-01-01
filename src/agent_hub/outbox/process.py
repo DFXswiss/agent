@@ -534,10 +534,11 @@ PARTS = 4
 between events and items that may wait stays bounded; what is left comes with the runner's next push. Eight parts took
 up to 130.3 ms in an idle test VM, over the 100 ms a request had then."""
 REPORTS = frozenset({"audit", "child_prompt", "operation_transition", "session_transition"})
-"""The items that lock rows behind the audit lock and share a part with events all the same (rule 2a): the part takes
-that lock before the first of them and the scope heads last. A `child_prompt` locks the instruction's row, which the
-next attempt of a refused child writes behind the audit lock as well (`agent_hub.sessions.child_retry`), and a routed
-one the child's task and session."""
+"""The items that share a part with events although they take locks (rule 2a): a part with events takes the audit lock
+before its first item when it holds one of them, and the scope heads last. A part without an event takes no lock ahead:
+there each handler takes its own, and the answer of an instruction (`child_prompt`, `accepted` or `refused`) takes the
+instruction's row without the audit lock. The next attempt of a refused child writes that row behind the audit lock
+(`agent_hub.sessions.child_retry`); a routed instruction takes the audit lock before the child's task and session."""
 REPORTS_MOST = 16
 """The most `REPORTS` of a part with events: the part holds the audit lock, which is one for the whole hub, for their
 statements."""

@@ -654,6 +654,16 @@ def _auto(acts: bool, view: Mapping[str, Any] | None) -> str | None:
     return state if state in (automerge.MERGING, automerge.STOPPED) else None
 
 
+def _from_fork(link: Fact, pulls: Sequence[str | None], forks: set[str | None]) -> bool:
+    """Whether the pull request the row of `link` shows, one of `pulls` (`_pulls`), is one of `forks`, those a link of
+    the group says to be from a fork. What is known of one pull request never marks another one: a link without a name
+    of its own stands for the pull request of the group only while that is a single one."""
+    if link.pull is None and len(pulls) > 1:
+        return link.fork
+    pull = link.pull if link.pull in pulls else pulls[0]
+    return pull in forks or (len(pulls) == 1 and None in forks)
+
+
 def rows_of(links: Sequence[Fact], shown: Mapping[Key, dict[str, Any]], now: datetime) -> list[Row]:
     """The rows of all links of one pull request; `shown`: what the list shows of each (`shown_of`)."""
     state, reason = _state_of(links)
@@ -663,13 +673,13 @@ def rows_of(links: Sequence[Fact], shown: Mapping[Key, dict[str, Any]], now: dat
     found = []
     hours = age_class(opened, now)
     read_from = {link.pull: (link.repo_id, link.number) for link in links}
-    fork = any(link.fork and link.pull in (None, *pulls) for link in links)
+    forks = {link.pull for link in links if link.fork}
     for link in links:
         # a link whose name says another pull request than the group is: its state is of the group's (`_REOPENED`)
         repo_id, number = read_from[link.pull if link.pull in (None, *pulls) else pulls[0]]
         seen = shown.get(link.key, {})
         own, why = _own(link, links, pulls, state, reason)
-        if fork and own == OPEN:  # only then a key of the row: every other row stays as it was
+        if own == OPEN and _from_fork(link, pulls, forks):  # only then a key of the row: every other row stays
             seen = {**seen, "fork": True}
         row = Row(
             link.epoch,
@@ -1665,9 +1675,9 @@ class LinkStates:
         live = [(row[0], row[1]) for row in connection.execute(_LIVE, {"wg": wg}).fetchall()]
         connection.commit()
         online = context.config.device_online_seconds
-        marks[:] = _still_marked(connection, wg, marks)
         looked = list(dict.fromkeys(live + besides))
         changed, ends = refresh(connection, wg, looked, now, online, news=news, marked=marks)
+        marks[:] = _still_marked(connection, wg, marks)  # after the refresh, which may have taken a mark off its row
         if marks:
             self._frames(context, {wg: list(dict.fromkeys(marks))}, now, fork=True)
             marks.clear()

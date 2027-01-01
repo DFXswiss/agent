@@ -529,7 +529,7 @@ function applyWatch(store: Store, data: unknown): void {
   store.update('pulls', (state) => {
     const link = state.links[id];
     if (link === undefined) return state;
-    const { watch: old, untold: _oldUntold, ...rest } = link;
+    const { watch: old, untold: _oldUntold, fork: known, ...rest } = link;
     const again = watch !== null && old?.state === watch.state && old.checkedAt === watch.checkedAt;
     const ends = !again && (watch?.state === 'merged' || watch?.state === 'closed');
     const live = ends || (again && old.live === true);
@@ -537,8 +537,8 @@ function applyWatch(store: Store, data: unknown): void {
       ...rest,
       ...(watch === null ? {} : { watch: live ? { ...watch, live } : watch }),
       ...(untold === null ? {} : { untold }),
-      // a frame without it says nothing of the fork: the row keeps what it knows (PR-LINK-FORK)
-      ...(data.fork === true ? { fork: true as const } : {}),
+      // a frame without it says nothing of the fork: the row keeps what it knows until it ends (PR-LINK-FORK)
+      ...(!ends && (data.fork === true || known === true) ? { fork: true as const } : {}),
     };
     return {
       ...state,

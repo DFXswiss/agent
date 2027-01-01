@@ -678,6 +678,8 @@ Since #3542 it also lists since when, until when and after which wait the planne
     The coordinator and the planner count every red check of the head there but the rows of the heavy runs, and the comparison keeps only the runs of the light workflows.
     Since #4199 a Review 1 beside such a job is therefore not judged (`reason_not_kept`) where no light run of the head was red by then: the job was for another check, and no row keeps its end.
     While the checks are pending again beside that fix, a Review 2 waits for them.
+  - A review that runs already (`review_running`) holds the first job of a Review 2 only when it was created after the result of Review 1, since an older one is that Review 1 itself.
+    No row names which of them ran, so outside the step of Review 2 its missing order is not judged (`reason_not_kept`).
     Which of them it was is read from the kept reviews and light runs of the head.
   - The writes the hub ended as done after another one of the same Ready are the first one's case (`parity._again`): several sessions ask for one Ready within seconds.
   - Who merged is asked before every agreement: a merge a person did or ordered is `person_merge`, with an intent of the hand-over or without, and proves nothing of it; one whose origin no row names is not judged (`actor_not_kept`).

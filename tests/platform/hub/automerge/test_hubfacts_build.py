@@ -417,6 +417,37 @@ def test_the_failing_values_of_facts_that_do_not_read(rules: Rules) -> None:
     assert built.checked == hubfacts.Checked(False, None)
 
 
+@pytest.mark.parametrize(
+    ("facts", "shown"),
+    [
+        ({"migrations": "success", "migration_files": True}, "passed"),
+        ({"migrations": "failure", "migration_files": True}, "failed"),
+        ({"migrations": "failure", "migration_files": False}, "failed"),
+        ({"migrations": "pending", "migration_files": False}, "pending"),
+        ({"migrations": "missing", "migration_files": True}, "pending"),
+        ({"migrations": "missing", "migration_files": False}, None),
+        ({"migrations": "success", "migration_files": False}, None),
+        ({"migrations": "undeclared", "migration_files": False}, None),
+        ({"migrations": "failure", "migration_files": True, "migrations_unread": True}, None),
+        ({}, None),
+    ],
+)
+def test_what_a_page_shows_for_the_migrations(facts: dict[str, Any], shown: str | None) -> None:
+    assert hubfacts._migrations_shown(facts).get(hubfacts.MIGRATIONS_SHOWN) == shown
+
+
+def test_the_build_stores_what_a_page_shows_for_the_migrations_and_no_decision_takes_it(rules: Rules) -> None:
+    rules.migrations = "failure"
+    facts = build(world()).facts
+    assert facts == {**EXPECTED, "migrations": "failure", "migrations_shown": "failed"}
+    before = {name: value for name, value in facts.items() if name != hubfacts.MIGRATIONS_SHOWN}
+    with_it, without = (
+        hubfacts.facts_of(hubfacts.Kept(UUID(int=1), NUMBER, HEAD, kept, True, ()), Conditions())
+        for kept in (facts, before)
+    )
+    assert with_it == without
+
+
 def test_the_facts_name_each_review_that_requests_changes(rules: Rules) -> None:
     """Review 2 of #3371: the coordinator orders each request once, so it must tell two reviewers apart. A review that
     its author replaced, by an approval or a newer request, stands no more; a comment replaces nothing."""

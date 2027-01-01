@@ -197,6 +197,8 @@ GET /o/{org}/repos/{former},0.6,2026-12-26T09:30:36.548Z,,500,
 
 GET /o/{org}/repos/{owner}/{name},0.5,2026-12-26T09:30:36.547Z,,500,
 
+GET /o/{org}/repos/{owner}/{name}/branches,0,0,,500,
+
 GET /o/{org}/repos/{owner}/{name}/pulls,0,0,,500,
 
 GET /o/{org}/s/{session},0.6,2026-12-26T09:30:36.527Z,,500,
@@ -579,6 +581,8 @@ GET /v1/device/core-repos,159.9,2026-12-27T04:27:03.826Z,2027-01-24T00:00:00Z,50
 
 GET /v1/device/core-reviews/{owner}/{name}/{head},14.4,2026-12-27T01:16:16.585Z,,500,
 
+GET /v1/device/core-writer/{owner}/{name},0,0,,500,
+
 GET /v1/device/credentials/{owner}/{kind},2.1,2026-12-26T12:55:19.207Z,,500,
 
 PUT /v1/device/credentials/{owner}/{kind},3.6,2026-12-27T07:52:42.301Z,,500,
@@ -606,6 +610,8 @@ GET /v1/device/github-mirror/{owner}/{name}/actions/runs,8.1,2026-12-26T23:24:36
 GET /v1/device/github-mirror/{owner}/{name}/checks,9.7,2026-12-26T23:24:41.120Z,,500,
 
 GET /v1/device/github-mirror/{owner}/{name}/ci-reports,0,0,,500,
+
+POST /v1/device/github-mirror/{owner}/{name}/ci-reports,0,0,,500,
 
 GET /v1/device/github-mirror/{owner}/{name}/issues/{number}/comments,8.6,2026-12-26T23:24:46.285Z,,500,
 
@@ -1752,6 +1758,8 @@ WORK consumption.task_figures,0,0,,500,
 WORK contexts.link_states,0,0,,500,
 
 WORK contexts.link_writes_beside_fill,0,0,,500,
+
+WORK coordinator.base_checks,0,0,,500,
 
 WORK coordinator.carried_reviews,0,0,,500,
 

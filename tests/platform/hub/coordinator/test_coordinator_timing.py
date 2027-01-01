@@ -409,11 +409,15 @@ for them."""
 def test_the_count_of_what_stands_still_is_measured_at_volume(ops: Ops, migrated_db: HubDatabase) -> None:
     """The one statement of the gauge `agent_hub_coordinator_standstill`, which the job `storage.textfile` runs every
     minute (ADR-1191 section 6): `JOBS` open tasks in the mode, each late with its newest pull request and with the
-    older one kept beside it, beside `CLOSED` closed ones of the same form, which count nothing. The slowest of `CALLS`
-    calls, each with the wait for the pool's connection, is the row `WORK coordinator.standstill` of the response times,
-    which alone judges it (ADR-3753)."""
+    older one kept beside it and each with two failures that are shown, beside `CLOSED` closed ones of the same form,
+    which count nothing. The slowest of `CALLS` calls, each with the wait for the pool's connection, is the row `WORK
+    coordinator.standstill` of the response times, which alone judges it (ADR-3753)."""
     _jobs(ops)
-    ops.desk.execute("UPDATE hub.task_mode SET driver_state = driver_state || jsonb_build_object('late', 'silent')")
+    failure = {"count": failing.LIMIT, "error": "KeyError", "since": "2026-12-31T08:00:00.000Z"}
+    ops.desk.execute(
+        "UPDATE hub.task_mode SET driver_state = driver_state || %s",
+        Jsonb({"late": "silent", failing.FAILED: {failing.NEWEST: failure, failing.SHARED: failure}}),
+    )
     _others(ops)
     with migrated_db.admin(autocommit=False) as admin, admin.transaction():
         # history, no writes of the hub: no trigger runs for it (`hub/sessions/test_task_works_timing.py`)
@@ -426,7 +430,8 @@ def test_the_count_of_what_stands_still_is_measured_at_volume(ops: Ops, migrated
         with transaction(ops.hub.pool) as connection:
             found = standstill.measured(connection)
         slowest = max(slowest, time.perf_counter() - started)
-        assert found == {machine.SILENT: 0, store.REVIEW_LATE: 2 * JOBS, store.LIGHT_LATE: 0}
+        late = {machine.SILENT: 0, store.REVIEW_LATE: 2 * JOBS, store.LIGHT_LATE: 0}
+        assert found == {**late, failing.STEP_FAILED: 2 * JOBS}
     figure("coordinator.standstill", slowest, f"{JOBS} open and {CLOSED} closed tasks")
 
 

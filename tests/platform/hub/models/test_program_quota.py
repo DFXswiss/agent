@@ -342,7 +342,8 @@ def test_with_multi_agent_off_a_reading_is_dropped_like_an_ignored_item(
     codex = _pinned(keys, "subscription")
     key = limits.own_key(writer, FAMILY)
     now = _now(keys)
-    made = now - timedelta(minutes=1)
+    # made long enough ago that every reading below is settled: an earlier free one ends no `retry_after` mark anyway
+    made = now - limits.SETTLED - timedelta(minutes=1)
     _limit(keys, key, "exhausted", codex, at=made, until=now + timedelta(hours=1))
     _limit(keys, key, "exhausted", codex, at=made, until=now + timedelta(hours=2))
     keys.execute(
@@ -494,7 +495,8 @@ def test_a_late_reading_of_the_login_before_ends_no_limit_of_the_new_one(
     _limit(keys, key, "blocked", session, at=made)
     seeded = {("exhausted", None), ("exhausted", limits.RETRY_AFTER), ("blocked", None)}
     assert set(_open(keys, key)) == seeded
-    now = _wait(keys, 1)
+    # a settled reading: an earlier free one ends no `retry_after` mark, whichever login it is about
+    now = _wait(keys, limits.SETTLED.total_seconds() + 1)
     body |= {"windows": [_window("five_hour", used, format_time(now + timedelta(hours=3)))]}
     body |= {"fetched_at": format_time(now)}
     meter.desk.online(meter.low)
