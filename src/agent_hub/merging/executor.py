@@ -2330,9 +2330,7 @@ def _settle_overdue(pool: Pool, clock: Callable[[], datetime], orgs: frozenset[s
         return 0
     with pool.connection() as connection:
         waiting = bool(cast(tuple[bool], connection.execute(basetake.ANY_WAIT).fetchone())[0])
-        facts = any(
-            cast(tuple[bool], connection.execute(asked).fetchone())[0] for asked in (_ANY_WAITING, _ANY_TRIED)
-        )
+        facts = any(cast(tuple[bool], connection.execute(asked).fetchone())[0] for asked in (_ANY_WAITING, _ANY_TRIED))
     basewait.learn(waiting or facts)
     if not waiting:
         return 0

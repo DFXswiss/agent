@@ -282,6 +282,16 @@ UNKNOWN = {"data": {"repository": {"pullRequest": None}}, "errors": [{"type": "N
 GONE = {"data": {"repository": None}, "errors": [{"type": "NOT_FOUND", "message": "Could not resolve"}]}
 NO_ID = {"data": {"repository": {"pullRequest": {"id": "", "mergeQueueEntry": None}}}}
 NOT_AN_OBJECT = {"data": {"repository": {"pullRequest": "x"}}}
+NO_REPOSITORY: tuple[dict[str, Any], ...] = (
+    {},
+    {"data": None},
+    {"data": []},
+    {"data": {}},
+    {"data": {"repository": "x"}},
+    {"data": {"repository": []}},
+    {"data": {"repository": {}}},
+)
+"""Answers that leave the repository out or name it in another form than an object with the pull request or null."""
 
 
 @pytest.mark.parametrize(
@@ -427,18 +437,7 @@ def test_a_dequeue_github_does_not_answer_is_not_known_to_be_out() -> None:
         (NO_ID, "invalid_answer"),
         (NOT_AN_OBJECT, "invalid_answer"),
         # `NOT_FOUND` without a repository named null (Review 2 of #5291; red before: taken for out of the queue)
-        *(
-            ({**data, "errors": GONE["errors"]}, "invalid_answer")
-            for data in (
-                {},
-                {"data": None},
-                {"data": []},
-                {"data": {}},
-                {"data": {"repository": "x"}},
-                {"data": {"repository": []}},
-                {"data": {"repository": {}}},
-            )
-        ),
+        *(({**answer, "errors": GONE["errors"]}, "invalid_answer") for answer in NO_REPOSITORY),
     ],
 )
 def test_an_answer_that_tells_nothing_is_never_out_of_the_queue(answer: dict[str, Any], code: str) -> None:
