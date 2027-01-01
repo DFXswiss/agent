@@ -254,14 +254,13 @@ def test_a_socket_that_ends_waits_for_none_of_its_heartbeats_and_keeps_their_mea
     which would be announced as well, but only by a heartbeat recorded before the end, and the two race."""
     placement = _running(scene)
     source, device = _device(live, scene, scene.short), uuid.UUID(scene.short.id)
-    source.send(_beat())
-    assert wait_for(
-        lambda: scene.desk.rows("SELECT capacity FROM hub.device WHERE id = %s", scene.short.id) == [(CAPACITY,)]
-    )
-    _settled(live, source, placement)
     announced: list[uuid.UUID] = []
     signs: list[datetime] = []
     monkeypatch.setattr(presence, "announce_capacity", announced.append)
+    source.send(_beat())
+    assert wait_for(lambda: announced == [device])  # follows the commit of the capacity
+    announced.clear()
+    _settled(live, source, placement)
     real = store.served
 
     def sign(now: datetime) -> datetime:
