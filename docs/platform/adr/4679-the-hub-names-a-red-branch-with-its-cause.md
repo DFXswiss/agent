@@ -127,7 +127,8 @@ The orders for open pull requests start from pull requests alone, and the note a
     `blocked` and the numbers of the checks and pull requests are stored with the verdict (hub migration `20270101073000_core_branch_stored_figures`), so no request works out a verdict or one of them.
     A pass waits for no repository another transaction holds while it stores `blocked`: it takes it again as it does a held branch (point 1), and its verdicts reach the page and the responsible people before.
     After its commit the pass compares what it stored with the verdicts once more, because two hubs run beside each other during a rollout and neither sees what the other has not committed.
-    The migration `20270101030500_core_branch_lock_order` takes the tables of that migration together before it, so the transaction of the migrations and a request never wait for each other.
+    That migration runs in one transaction with the others of its release, which keeps the locks of all of them.
+    The migration `20270101030500_core_branch_lock_order` comes before them and takes every table they lock against a running hub together, so a migration and a request never wait for each other.
 11. **What it does not do:** it orders nothing and holds no merge.
     Whom the hub tells is the matter of [ADR-4979](4979-the-responsible-people-hear-once-of-a-red-branch.md).
     It reads no setting of a workgroup and no working mode.

@@ -23,7 +23,7 @@ from tests.platform.hub.contexts.test_hub_booking import context_of, ended
 from tests.platform.hub.contexts.test_hub_outcomes import task_of
 from tests.platform.hub.contexts.test_pr_outcomes import item, report
 from tests.platform.hub.contexts.test_pr_watch_pull import HEAD, NUMBER, CoreOrg, bound, core_org
-from tests.platform.hub.contexts.test_pulls_done import settle
+from tests.platform.hub.contexts.test_pulls_done import next_step, settle
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.tasks.support import audit_rows
@@ -73,6 +73,7 @@ def test_the_job_closes_a_task_whose_merges_the_hub_read_as_clean(checkpoints: C
     """01a2c659: the turn ended long after the last merge, and no device report followed."""
     task, session, _repo = _booked(checkpoints, core_org)
     settle(checkpoints, task, session)
+    assert next_step(checkpoints, task) == "continues"  # ADR-4783: the record knows the same as the job
     assert jobs.pulls_done(context_of(checkpoints)) == 1
     assert _state(checkpoints, task) == ("closed", "system")
     [close] = audit_rows(checkpoints.outbox.desk, "task.close")
@@ -144,6 +145,7 @@ def test_anything_but_clean_reviews_waits_for_the_device_as_before(
         desk.execute(f"UPDATE hub.core_pull SET {UNCLEAR[case]} WHERE number = %s", NUMBER)
     assert _waits(checkpoints, task)
     settle(checkpoints, task, session)
+    assert next_step(checkpoints, task) != "continues"  # no close is promised that the job does not make
     assert jobs.pulls_done(context_of(checkpoints)) == 0
     assert _state(checkpoints, task)[0] == "idle"
 

@@ -351,7 +351,8 @@ def rows_state(facts: Mapping[str, Any]) -> str:
 RUNNING = "checks_running"
 """The kept fact that a check of the head has no result yet (`running`); absent otherwise. A gate that holds the head
 until its checks are green turns `checks` into `failure` already while they run (`hubfacts._gate_holds`), so only this
-fact tells such a head from one that nothing will turn green (`agent_hub.coordinator.store.wait_of`)."""
+fact tells such a head from one that nothing will turn green (`agent_hub.coordinator.store.wait_of`,
+`agent_hub.automerge.store._told`)."""
 
 
 def checks_with_rows(state: str, rows: str) -> str:
