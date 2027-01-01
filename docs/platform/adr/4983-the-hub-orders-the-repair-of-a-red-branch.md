@@ -75,12 +75,15 @@ Nobody acted on it: on 2026-12-31 `develop` of DFXswiss/agent stayed red for hou
     An open pull request at rest is left to the guard of ADR-1517.
     There are three attempts with 30 minutes between them; then the cause shows `gave_up`, and a person is needed.
     A task that only rested is asked again; one that ended or did not take the order is not.
-11. **The end.** When the cause ends, the repair ends, undelivered orders with it, and a task that got the order is told once.
+11. **The end.**
+    When the cause ends, the repair ends, undelivered orders with it, and a task that got the order is told once.
     A task the hub created whose order reached nobody, because the cause ended first or the attempt failed, is closed with its session, audited `task.close` with the reason `order_undelivered`.
     One with a prompt, an act of a person, an operation, a pull request or a turn stays open.
 12. **No order for `cancelled`:** a person or a newer run stopped it, and nothing is broken.
-13. **Nothing else changes.** A red branch holds no merge, and neither `hub_leads` nor the mode `coordinator` is read.
-14. **Audit.** Each step writes `branch.repair` with its reason in the same transaction.
+13. **Nothing else changes.**
+    A red branch holds no merge, and neither `hub_leads` nor the mode `coordinator` is read.
+14. **Audit.**
+    Each step writes `branch.repair` with its reason in the same transaction.
 
 ## Consequences
 
