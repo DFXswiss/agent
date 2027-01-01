@@ -40,7 +40,7 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.orgs.support import new_id
 
 REFRESH_WAITS = 5
-"""The most waits of a refresh that changes its records: one by one its statements were at least eight."""
+"""The most waits of a refresh that changes its records, fewer than the statements it sends."""
 OWN_LINKS = re.compile(
     r"Subquery Scan on (\w+) .*(?:\n +Filter: .*)?\n +->  Limit .*"
     r"\n +->  Index Scan.* using pr_link_task_ended on .*\n +Index Cond: \(task_id = t\.id\)"
@@ -495,16 +495,24 @@ def test_a_refresh_of_closed_tasks_reads_only_what_their_records_need(situation:
 
 def test_a_refresh_waits_a_few_times_whatever_it_reads(situation: Situation, monkeypatch: pytest.MonkeyPatch) -> None:
     """The refresh runs under the audit lock, which every writer of the hub waits for: outside a pipeline each of its
-    statements was a wait of its own (`TimedConnection.wait`). A task that goes idle reads the most; its refresh waits
-    for its rows, for the reads that follow them, for the written record and at the pipeline's end, and several tasks
-    wait as often as one. In the caller's pipeline it opens none, and the caller's goes on."""
-    waits = 0
-    original = TimedConnection._timed_wait
+    statements is a wait of its own. Every statement goes out in pipeline mode, and a task that goes idle, which reads
+    the most, waits for its rows, for the reads that follow them, for the written record and at the pipeline's end
+    (`TimedConnection._timed_wait`), several tasks as often as one. In the caller's pipeline it opens none, and the
+    caller's goes on."""
+    watched: list[Any] = []
+    waits: list[Any] = []
+    sent: list[bool] = []
+    wait, execute = TimedConnection._timed_wait, TimedCursor.execute
 
-    def counted(connection: Any, *args: Any, **kwargs: Any) -> Any:
-        nonlocal waits
-        waits += 1
-        return original(connection, *args, **kwargs)
+    def waited(connection: Any, *args: Any, **kwargs: Any) -> Any:
+        if connection in watched:
+            waits.append(connection)
+        return wait(connection, *args, **kwargs)
+
+    def executed(cursor: TimedCursor, query: Any, *args: Any, **kwargs: Any) -> TimedCursor:
+        if cursor.connection in watched:
+            sent.append(bool(cursor.connection.pgconn.pipeline_status))
+        return execute(cursor, query, *args, **kwargs)
 
     def idle() -> str:
         task, session = situation.working()
@@ -513,15 +521,21 @@ def test_a_refresh_waits_a_few_times_whatever_it_reads(situation: Situation, mon
         return task
 
     one, several, within = [idle()], [idle() for _ in range(4)], [idle()]
-    monkeypatch.setattr(TimedConnection, "_timed_wait", counted)
+    monkeypatch.setattr(TimedConnection, "_timed_wait", waited)
+    monkeypatch.setattr(TimedCursor, "execute", executed)
     found = []
     for tasks in (one, several):
-        waits = 0
+        waits.clear()
+        sent.clear()
         with situation.hub.pool.connection() as connection, connection.transaction():
-            assert store.refresh_all(connection, tasks, situation.hub.clock(), Effects()) == {UUID(t) for t in tasks}
+            watched.append(connection)
+            changed = store.refresh_all(connection, tasks, situation.hub.clock(), Effects())
+            watched.clear()
+            assert changed == {UUID(task) for task in tasks}
             assert not connection.pgconn.pipeline_status
-        found.append(waits)
-    assert found[0] == found[1] <= REFRESH_WAITS
+        assert len(sent) > REFRESH_WAITS and all(sent), sent
+        found.append(len(waits))
+    assert 0 < found[0] == found[1] <= REFRESH_WAITS
     with situation.hub.pool.connection() as connection, connection.transaction(), connection.pipeline():
         assert store.refresh_all(connection, within, situation.hub.clock(), Effects()) == {UUID(within[0])}
         assert connection.pgconn.pipeline_status
