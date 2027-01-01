@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -973,6 +974,85 @@ def test_a_pass_without_a_change_waits_for_no_repository_either(
         owner.execute("LOCK TABLE hub.core_repo IN SHARE ROW EXCLUSIVE MODE")
         announced(world, context, passes)
     assert (blocked(world), world.rows(query)) == (True, before)
+
+
+def test_a_held_repository_is_stored_once_its_lock_is_gone(
+    world: World,
+    context: Any,
+    frames: MemoryPublisher,
+    owner: psycopg.Connection[Any],
+    timed: list[float],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Red on the old state: the pass waited for the lock, and no page was told of the committed verdict before."""
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.push("a")
+    world.check("a", types="failure")
+    with ThreadPoolExecutor(max_workers=1) as threads, owner.transaction():
+        owner.execute("SELECT 1 FROM hub.core_repo WHERE id = %s FOR NO KEY UPDATE", (world.repo,))
+        threads.submit(announced, world, context, passes).result(20)
+        assert (state(world), blocked(world), len(frames.items())) == ("red", False, 1)
+    assert (timed, passes.owed) == ([1 + told.MARGIN], {world.repo})
+    world.clock.advance(1)
+    passes.run(context)  # the reminder; no sweep is due
+    assert (blocked(world), passes.owed, passes.busy, len(frames.items())) == (True, set(), {}, 2)
+    for _ in range(2):
+        world.clock.advance(60)
+        passes.run(context)
+    assert missed(caplog) == []
+
+
+def test_two_hubs_leave_no_repository_blocked_by_a_branch_that_is_green(
+    world: World, context: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One hub has written `blocked` for the red branch and not committed it, when another one judges the branch green
+    and still reads the value of before. Red on the old state: it stayed blocked until a sweep."""
+    here, there, block = red_jobs.Passes(), red_jobs.Passes(), store.block
+    here.run(context)
+    there.run(context)
+    world.push("a")
+    world.check("a", types="failure")
+    beside: list[tuple[str | None, bool]] = []
+
+    def slow(connection: Any, repo: UUID) -> UUID | None:
+        org = block(connection, repo)
+        if not beside:
+            beside.append(("", False))
+            world.push("b", "a")
+            world.check("b", types="success")
+            announced(world, context, there, 61)
+            beside[0] = (state(world), blocked(world))
+        return org
+
+    monkeypatch.setattr(store, "block", slow)
+    announced(world, context, here)
+    assert beside == [("green", False)]  # the other hub had nothing to write
+    assert (state(world), blocked(world), here.owed, here.busy) == ("green", False, set(), {})
+
+
+def test_a_figure_that_differs_again_after_each_commit_is_left_to_the_next_try(
+    world: World, context: Any, monkeypatch: pytest.MonkeyPatch, timed: list[float]
+) -> None:
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.push("a")
+    world.check("a", types="failure")
+    asked: list[Any] = []
+
+    def differs(_connection: Any, repos: Any) -> list[UUID]:
+        asked.append(repos)
+        world.writer.execute("UPDATE hub.core_repo SET blocked = false")
+        return [world.repo]
+
+    with monkeypatch.context() as never:
+        never.setattr(store, "unsettled", differs)
+        announced(world, context, passes)
+    assert asked == [[world.repo]] * (1 + red_jobs.LOOKS)
+    assert (timed, passes.owed) == ([1 + told.MARGIN], {world.repo})
+    world.clock.advance(1)
+    passes.run(context)
+    assert (blocked(world), passes.owed, passes.busy) == (True, set(), {})
 
 
 def test_a_repository_that_cannot_be_written_ends_no_pass(
