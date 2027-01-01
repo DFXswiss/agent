@@ -151,7 +151,7 @@ def prompt_end(action: str, task: str | None, session: str | None) -> dict[str, 
     result, detail = {
         "session.prompt_withdrawn": ("ok", {}),
         "session.prompt_refused": ("rejected", {"reason": "delivery_failed"}),
-        "hook.denied": ("denied", {"tool": "Bash", "rule": 1}),
+        "hook.denied": ("denied", {"tool": "Bash", "rule": 2}),
     }[action]
     body = {"action": action, "result": result, "target_kind": "event", "target_id": uuid(), "detail": detail}
     return {**body, **{key: value for key, value in named.items() if value is not None}}

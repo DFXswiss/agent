@@ -633,16 +633,15 @@ async def _prompt_waits(
     cur = await conn.execute("SELECT task_id::text FROM runner.session WHERE id = %s", (session_id,))
     row = await cur.fetchone()
     task_id = None if row is None else row[0]
-    async for item in _waiting(conn, storage_key, after, ("audit", "child_prompt")):
-        if item.origin_seq > before:
-            return False
-        body = item.body
+
+    def ends(item: StoredItem) -> bool:
         if item.item_kind == "audit":
-            if body.get("action") in PROMPT_ENDS and body.get("task_id") in (task_id, None):
-                return True
-        elif body.get("step") == "refused" and _session(item) == session_id:
-            return True
-    return False
+            return item.body.get("action") in PROMPT_ENDS and item.body.get("task_id") in (task_id, None)
+        return item.body.get("step") == "refused" and _session(item) == session_id
+
+    # read to its end: a generator left early keeps its transaction open on the connection
+    waiting = _waiting(conn, storage_key, after, ("audit", "child_prompt"))
+    return bool([item async for item in waiting if item.origin_seq < before and ends(item)])
 
 
 async def begun(conn: AsyncConnection[Any], storage_key: bytes, after: int) -> list[str]:
