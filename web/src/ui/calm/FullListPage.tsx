@@ -454,6 +454,7 @@ function Listed<T>(
           <WindowedList<T>
             listId={props.listId}
             items={shown}
+            {...(sort !== undefined && { sent: items })}
             getKey={props.getKey}
             Row={props.Row}
             {...(props.same !== undefined && { same: props.same })}

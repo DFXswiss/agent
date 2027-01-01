@@ -12,7 +12,7 @@
 //   away from the newest end switches to it.
 // The window never holds more than `maxRows` rows: a move past it drops rows at the other end. A missing anchor (the
 // row left the list) falls back to the nearest end. A follow window that would drop the focused row becomes anchored
-// (`keepRow`).
+// (`keepRow`). When the rows change under a reader, the window is computed from the topmost row in view (`holdWindow`).
 
 export type WindowMode = 'follow' | 'anchored';
 export type NewestAt = 'start' | 'end';
@@ -170,6 +170,113 @@ export function keepRow(
   const { lo, hi } = span(keys, held, config);
   if (held.mode === 'anchored' && lo <= at && at < hi) return held;
   return settleWindow(keys, { mode: 'anchored', anchor: key, at, size: previous.size }, config);
+}
+
+/**
+ * The rows of `before` that `after` still holds and that kept their place among each other, in their order: the longest
+ * such run. A row that alone moved elsewhere (new activity carries it to the top) is none of them.
+ */
+export function keptPlace(before: readonly string[], after: readonly string[]): readonly string[] {
+  const places = new Map(after.map((key, index) => [key, index]));
+  const rows = before.flatMap((key) => {
+    const place = places.get(key);
+    return place === undefined ? [] : [{ key, place }];
+  });
+  /** For each length the row that ends a run of it at the lowest place, and for each row the one before it in its run. */
+  const ends: number[] = [];
+  const previous: number[] = [];
+  rows.forEach(({ place }, index) => {
+    let low = 0;
+    let high = ends.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (rows[ends[middle]!]!.place < place) low = middle + 1;
+      else high = middle;
+    }
+    previous[index] = ends[low - 1] ?? -1;
+    ends[low] = index;
+  });
+  const kept: string[] = [];
+  for (let index = ends.at(-1) ?? -1; index >= 0; index = previous[index]!) kept.push(rows[index]!.key);
+  return kept.reverse();
+}
+
+/** What the reader sees of a list: keys of rows, in any order. */
+export interface Reading {
+  readonly inView: readonly string[];
+  /** The rows in view or so near to it that they are not dropped. */
+  readonly near: readonly string[];
+  /** Nothing newer than the rows in view is above or below them: the reader is at the newest end. */
+  readonly atNewest: boolean;
+}
+
+/**
+ * The window after the rows changed from `before` to `keys`: computed from the topmost row in view that kept its place,
+ * else from the nearest one that did, first below it, then above. That row keeps as many older rows in the window as it
+ * had, within the list and with the rows near the reader. A window that follows the newest end goes on with it while the
+ * reader is there or no row near them goes. Without a row near the reader, or without one that stays, nothing is held.
+ */
+export function holdWindow(
+  before: readonly string[],
+  keys: readonly string[],
+  state: WindowState,
+  config: WindowConfig,
+  key: string | null,
+  read: () => Reading,
+): WindowState {
+  const settled = keepRow(keys, state, settleWindow(keys, state, config), config, key);
+  const was = windowRange(before, state, config);
+  const old = new Map(before.slice(was.from, was.to).map((row, index) => [row, was.from + index]));
+  const next = windowRange(keys, settled, config);
+  const now = new Map(keys.map((one, index) => [one, index]));
+  // the usual case, a few new rows at the newest end: no row goes, so nothing is measured
+  const holds = (row: string) => {
+    const place = now.get(row);
+    return place === undefined || (next.from <= place && place < next.to);
+  };
+  if (state.mode === 'follow' && [...old.keys()].every(holds)) return settled;
+  const reading = read();
+  const near = new Set(reading.near.filter((row) => old.has(row)));
+  if (near.size === 0 || (state.mode === 'follow' && reading.atNewest)) return settled;
+  const inView = reading.inView.filter((row) => near.has(row));
+  const top = Math.min(...(inView.length > 0 ? inView : [...near]).map((row) => old.get(row)!));
+  const places = new Map(before.map((row, index) => [row, index]));
+  const kept = keptPlace(before, keys);
+  const row = kept.find((one) => places.get(one)! >= top) ?? kept.at(-1);
+  if (row === undefined) return settled;
+  const n = keys.length;
+  const at = now.get(row)!;
+  const held = [at, ...kept.filter((one) => near.has(one)).map((one) => now.get(one)!)];
+  const first = Math.min(...held);
+  const last = Math.max(...held);
+  if (state.mode === 'follow' && next.from <= first && last < next.to) return settled;
+  const size = Math.min(n, config.maxRows, Math.max(config.size, state.size));
+  const place = places.get(row)!;
+  let from = config.newest === 'end' ? at - (place - was.from) : at + (was.to - place) - size;
+  from = Math.min(first, Math.max(from, last + 1 - size));
+  // so many rows came in between the rows near the reader that they do not fit together
+  if (at >= from + size) from = at;
+  from = Math.min(n - size, Math.max(0, from));
+  const lo = config.newest === 'end' ? from : n - from - size;
+  return stateOf(keys, { mode: size === n ? 'follow' : 'anchored', lo, hi: lo + size, size }, config);
+}
+
+/** The window moved as little as needed to show the row `key` of `keys`, with the rows of a page from it on. */
+export function showRow(keys: readonly string[], state: WindowState, config: WindowConfig, key: string): WindowState {
+  const n = keys.length;
+  const at = oriented(keys, key, config.newest);
+  const current = span(keys, state, config);
+  let { mode, lo, hi } = current;
+  if (at < lo) {
+    lo = Math.max(0, at + 1 - config.page);
+    hi = Math.min(hi, lo + config.maxRows);
+    if (hi < n) mode = 'anchored';
+  } else if (at >= hi) {
+    hi = Math.min(n, at + config.page);
+    lo = Math.max(lo, hi - config.maxRows);
+    if (hi === n) mode = 'follow';
+  }
+  return stateOf(keys, { mode, lo, hi, size: hi - lo }, config);
 }
 
 // Server paging of a windowed list (ADR-086 section 1): what a list's loader tells the view. A view loads at most what

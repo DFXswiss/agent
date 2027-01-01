@@ -2,6 +2,7 @@
 // `IntersectionObserver`, so the list brings its next rows by itself and needs no control for them. The list watches
 // anew after every change, because an observer reports a change only: an end that is still near then reports again.
 // A browser without `IntersectionObserver` keeps the keyboard's way (the focus on the first or last row shown).
+import type { NewestAt, Reading } from '../../core/lists/window';
 
 export type EndName = 'older' | 'newer';
 
@@ -33,12 +34,52 @@ export function endMark(list: Element | null, end: Element, first: boolean): Ele
 /** Whether `row` is in view or within one height of the visible part above or below it: such a row is never dropped,
  *  except when the focus and with it the view go on to new rows (`move` of `WindowedList.tsx`). */
 export function nearView(row: Element): boolean {
-  const { top, bottom, height } = row.getBoundingClientRect();
-  if (!(height > 0)) return false;
+  return isNear(row.getBoundingClientRect(), visiblePart(row));
+}
+
+interface Part {
+  readonly top: number;
+  readonly bottom: number;
+}
+
+/** The visible part of what scrolls `row`. */
+function visiblePart(row: Element): Part {
   const box = scrollParent(row);
-  const view = box === window ? { top: 0, bottom: window.innerHeight } : (box as Element).getBoundingClientRect();
+  return box === window ? { top: 0, bottom: window.innerHeight } : (box as Element).getBoundingClientRect();
+}
+
+function isNear({ top, bottom, height }: DOMRect, view: Part): boolean {
   const margin = view.bottom - view.top;
-  return bottom > view.top - margin && top < view.bottom + margin;
+  return height > 0 && bottom > view.top - margin && top < view.bottom + margin;
+}
+
+/** Reads what the reader sees of a list (`holdWindow`). */
+export class Eye {
+  private list: Element | null = null;
+
+  /** The element that holds the rows now. */
+  look(list: Element | null): void {
+    this.list = list;
+  }
+
+  reading(newest: NewestAt): Reading {
+    return readingOf(this.list, newest);
+  }
+}
+
+function readingOf(list: Element | null, newest: NewestAt): Reading {
+  const rows = [...(list?.querySelectorAll<HTMLElement>('[data-key]') ?? [])];
+  if (rows.length === 0) return { inView: [], near: [], atNewest: false };
+  const view = visiblePart(rows[0]!);
+  const places = rows.map((row) => ({ key: row.dataset.key!, place: row.getBoundingClientRect() }));
+  const near = places.filter(({ place }) => isNear(place, view));
+  const atNewest =
+    newest === 'start' ? places[0]!.place.top >= view.top : places.at(-1)!.place.bottom <= view.bottom + 1;
+  return {
+    inView: near.filter(({ place }) => place.bottom > view.top && place.top < view.bottom).map(({ key }) => key),
+    near: near.map(({ key }) => key),
+    atNewest,
+  };
 }
 
 /** A row that reaches into the visible part: its position among the rows, its distance from the top edge, and how many of

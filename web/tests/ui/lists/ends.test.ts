@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   endMark,
+  Eye,
   NEAR_END_MARGIN,
   nearView,
   rowHeldOn,
@@ -139,6 +140,25 @@ describe('nearView', () => {
     expect(nearView(row('a'))).toBe(true);
     row('a').getBoundingClientRect = box(420, 40);
     expect(nearView(row('a'))).toBe(false);
+  });
+});
+
+describe('Eye', () => {
+  it('reads the rows in view and near, and whether the reader is at the newest end', () => {
+    const { get, row, list } = build('inner');
+    get('inner').getBoundingClientRect = box(200, 100);
+    for (const [key, top] of Object.entries({ a: 60, b: 150, c: 210 })) row(key).getBoundingClientRect = box(top, 60);
+    const eye = new Eye();
+    expect(eye.reading('start')).toEqual({ inView: [], near: [], atNewest: false });
+    eye.look(list);
+    expect(eye.reading('start')).toEqual({ inView: ['b', 'c'], near: ['a', 'b', 'c'], atNewest: false });
+    expect(eye.reading('end').atNewest).toBe(true);
+    row('c').getBoundingClientRect = box(250, 60);
+    expect(eye.reading('end').atNewest).toBe(false);
+    row('a').getBoundingClientRect = box(200, 60);
+    expect(eye.reading('start').atNewest).toBe(true);
+    list.innerHTML = '';
+    expect(eye.reading('end')).toEqual({ inView: [], near: [], atNewest: false });
   });
 });
 

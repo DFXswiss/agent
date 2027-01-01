@@ -71,6 +71,7 @@ export function TaskCardList({
       listId={listId}
       items={order.rows}
       {...(order.sort !== undefined && { order: `${order.sort.column} ${order.sort.direction}` })}
+      sent={items}
       // the rows of the filters: the hub names no number of them (KONZEPT E-101)
       uncounted
       getKey={taskKey}
