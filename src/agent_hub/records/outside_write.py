@@ -152,7 +152,8 @@ def settle(
     shows (`outside_hold`).
 
     For a refusal the audit lock comes before the row: a registration holds the audit lock when it writes the row, so
-    the other order could end in a deadlock that loses the refusal."""
+    the other order could end in a deadlock that loses the refusal. Who can merge is read after it as well: a setting or
+    a role holds it while it changes that, so what it wrote before is in the audit and on the row."""
     if outcome is None or not outcome.startswith(REFUSED):
         connection.execute(statement, (outcome, now, *row))
         return
@@ -160,9 +161,9 @@ def settle(
     if code.startswith(REVERT):
         hold, code = REVERT_REFUSED, code.removeprefix(REVERT)
     org, wg, task, repo, number = owner
+    wait_audit_lock(connection)
     found = outside_merge.merger_at(connection, org, repo, number, f"held:{hold}")
     merged_by, kept, person = ("person", "person", False) if found is None else found
-    wait_audit_lock(connection)
     if connection.execute(statement, (outcome, now, *row)).rowcount:
         connection.execute(REFUSED_BY, (kept, person, row[0]))
     append_audit(

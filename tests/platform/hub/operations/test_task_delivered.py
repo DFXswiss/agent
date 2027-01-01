@@ -15,8 +15,10 @@ from time import perf_counter
 from typing import Any
 from uuid import UUID
 
+import jsonschema
 import psycopg
 import pytest
+from pydantic import ValidationError
 
 from agent_hub import signals
 from agent_hub.attention import jobs as attention_jobs
@@ -29,6 +31,7 @@ from agent_hub.earlystop import jobs as early_jobs
 from agent_hub.earlystop import rule
 from agent_hub.earlystop import store as early_store
 from agent_hub.notifications import signals as worker
+from agent_hub.outbox import bodies
 from agent_hub.sessions import taskstate
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import completion, delivered, looks, pending
@@ -895,7 +898,11 @@ def test_only_a_turn_checked_as_work_is_kept_as_the_end_of_work(ops: Ops) -> Non
     newest = "SELECT max(seq) FROM hub.session_transition WHERE session_id = %s"
     ops.desk.transition(session, "working")
     ops.desk.transition(session, "idle")
-    assert checked(ops, session, scope="plan") == "rejected"
+    # an unknown scope never reaches the hub: the outbox contract refuses it, and the hub's own model names the same
+    with pytest.raises(jsonschema.ValidationError):
+        checked(ops, session, scope="plan")
+    with pytest.raises(ValidationError):
+        bodies.TurnChecked.model_validate({"rule": rule.VERSION, "scope": "plan"})
     assert ops.desk.rows(kept, session) == [(None, None)]
     assert checked(ops, session, scope="work") == "ok"
     [(worked,)] = ops.desk.rows(newest, session)

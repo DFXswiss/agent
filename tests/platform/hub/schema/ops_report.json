@@ -8,7 +8,8 @@
     ["measured_at", "timestamp with time zone"],
     ["received_at", "timestamp with time zone"],
     ["stale_at", "timestamp with time zone"],
-    ["changed_at", "timestamp with time zone"]
+    ["changed_at", "timestamp with time zone"],
+    ["passed_tests", "jsonb"]
   ],
   "primary_key": ["source_id", "kind"],
   "writer": ["SELECT", "INSERT", "UPDATE"],

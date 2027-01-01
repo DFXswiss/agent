@@ -90,7 +90,7 @@
             ]
           },
           "stands": {
-            "description": "a run under way that stands still: since when nothing moved it, when the hub noticed and why, as far as it knew then (not_planned, not_published, no_task, no_device, not_started, not_placed, vm_silent or unknown); null while it moves and once it ended, absent from a hub before this field",
+            "description": "a run under way that stands still: since when nothing moved it, when the hub noticed and why, as far as it knew then (not_planned, not_published, no_task, no_device, no_order, not_started, not_placed, vm_silent or unknown); null while it moves and once it ended, absent from a hub before this field",
             "anyOf": [
               {
                 "type": "object",
@@ -109,6 +109,31 @@
                 "required": [
                   "since",
                   "at",
+                  "reason"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stands_failed": {
+            "description": "a run under way whose standstill the hub cannot write: since when it fails and the code of the error; null while it can and once the run ended, absent from a hub before this field",
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "since": {
+                    "$ref": "../common.json#/$defs/time"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                  }
+                },
+                "required": [
+                  "since",
                   "reason"
                 ],
                 "additionalProperties": false
@@ -241,7 +266,7 @@
       ]
     },
     "given_up": {
-      "description": "the rows of develop that are too old soon or already and that need a person: those whose new result waits in an open pull request for its merge, those the hub starts no further run for, because every try to renew them failed, and those no run can start for, because the hub refused a list of develop or has not read one; how many there are, and one page of ten, the first that is too old first; absent from a hub before this field",
+      "description": "the rows of develop that are too old soon or already and that need a person: those whose new result waits in an open pull request for its merge, those the hub starts no further run for, because every try to renew them failed, those no run can start for, because the hub refused a list of develop or has not read one, and those whose run is under way while no device took its VM for an hour; how many there are, and one page of ten, the first that is too old first; absent from a hub before this field",
       "type": "object",
       "properties": {
         "total": {
@@ -274,11 +299,11 @@
                 "$ref": "../common.json#/$defs/time"
               },
               "tries": {
-                "description": "the runs that were to renew it, 0 for a row whose new result waits for its merge",
+                "description": "the runs that were to renew it, the one under way among them, 0 for a row whose new result waits for its merge",
                 "$ref": "#/$defs/count"
               },
               "reason": {
-                "description": "to_merge: the new result waits in an open pull request for its merge; lists_refused or lists_not_read: no run can start, because the hub refused a list of develop or has not read one, and number is null; else why the last run did not renew it: no_room, too_late, not_finished, not_entered, not_merged, pull_closed, not_taken, stopped, or the reason of the run or of its VM",
+                "description": "to_merge: the new result waits in an open pull request for its merge; lists_refused or lists_not_read: no run can start, because the hub refused a list of develop or has not read one, and number is null; not_placed: the run is under way and the hub goes on trying, but for an hour its VM was not there, and number is null; no_room or too_late with number null also while the run is under way, once the hub gave up its VM; else why the last run did not renew it: no_room, too_late, not_finished, not_entered, not_merged, pull_closed, not_taken, stopped, or the reason of the run or of its VM",
                 "type": "string",
                 "pattern": "^[a-z][a-z0-9_]{0,63}$"
               },

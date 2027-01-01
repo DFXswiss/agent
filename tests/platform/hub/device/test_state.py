@@ -49,6 +49,12 @@ EMPTY_SECTIONS: dict[str, Any] = {
                 {"after_s": 900, "spread_s": 900},
             ],
             "attempts": {"rate_limit": 515, "overloaded": 67, "server_error": 67, "authentication_failed": 515},
+            "within_s": {
+                "rate_limit": 691200,
+                "overloaded": 86400,
+                "server_error": 86400,
+                "authentication_failed": 691200,
+            },
             "worked_s": 900,
             "pace": {"answer_s": 60, "refused_s": 300},
         },
@@ -76,8 +82,8 @@ EMPTY_SECTIONS: dict[str, Any] = {
         # facts (19); ADR-3800: `rerun_target` in a registration of `github.rerun` (20); `read` in
         # `review_record` (21); `texts` in the `task_todo` of `task.todo_list` (22); ADR-4487: `review_pull` in a
         # registration of `subagent.request` (23); ADR-4717: `git_mirror` in a registration of the operations that read
-        # whole commits (24)
-        "api": 24,
+        # whole commits (24); ADR-4759: `test_vm` of an executing test (25)
+        "api": 25,
         "subagent_max_depth": 5,
         "subagent_max_running": 0,  # no number running at once (ADR-075 addendum 2)
         "subagent_max_total": 0,
@@ -219,7 +225,7 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
     finally:
         app_state.hub = original
     assert answer["limits"] == {
-        "api": 24,
+        "api": 25,
         "subagent_max_depth": 0,
         "subagent_max_running": 0,
         "subagent_max_total": 100,
@@ -462,6 +468,7 @@ def test_unassigned_platform_device(fleet: Fleet) -> None:
         "report_vm_assignment": True,
         "report_job_disk": True,
         "transition_resets": True,
+        "starts_ahead": True,
         "run_vm_lifetime": run_lifetime.policy(fleet.hub.config.features),
         "test_run_files": run_files.policy(fleet.hub.config.features),
         # ADR-1882: the hub's Review 2 model of each base with a preferred one, whatever the acceptance says

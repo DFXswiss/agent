@@ -1,7 +1,7 @@
 """The sections `limits` and `remote_children` of `GET /v1/device/state` (ADR-088 section 2, ADR-631 section 7;
 extension point `<area>/device_state.py:SECTION`).
 
-- `limits`: `{"api": 24, "subagent_max_depth", "subagent_max_running", "subagent_max_total",
+- `limits`: `{"api": 25, "subagent_max_depth", "subagent_max_running", "subagent_max_total",
   "subagent_max_runtime_seconds", "subagent_max_task_live" (optional), "subagent_max_device_waiting" (optional),
   "release_bases", "release_heads"}` - the release branches the runner measures a `github.merge` and an auto-merge
   candidate against (`agent_hub.operations.releases`) and the subagent limits of this hub (`AGENT_HUB_SUBAGENT_*`, as
@@ -68,7 +68,7 @@ from agent_hub.gitmirror import grant
 from agent_hub.operations import releases, remote
 from agent_hub.records import kinds
 
-API = 24
+API = 25
 """1: the limits (ADR-088); 2: the hub also takes `label_ci` in a registration and refuses the types that set labels
 without it (ADR-983, `agent_hub.operations.labels`); 3: the hub also takes `review_once` in a registration and refuses
 the types that can write a review comment without it, only from a device that announced `review.once` (ADR-1145 as
@@ -123,7 +123,9 @@ the hub also takes `review_pull` in a registration of `subagent.request`, the pu
 implementer decides the agent program of the reviewer (ADR-4487, `agent_hub.agents.implementer`); 24: the hub also takes
 `git_mirror` in a registration of `github.checkout`, `github.bundle` and `github.merge_base` and answers a ticket of the
 Git mirror for a covered repository; the runner sends the field only while `limits.git_mirror` is true (ADR-4717,
-`agent_hub.gitmirror.grant`)."""
+`agent_hub.gitmirror.grant`); 25: the hub also takes `test_vm` in an outbox item `operation_transition` of a `test.run`
+the device carries out itself, whether the test waits for its VM or its command runs there (ADR-4759,
+`agent_hub.outbox.handlers_operation`)."""
 
 
 def _rules_org(request: StateRequest) -> str | None:

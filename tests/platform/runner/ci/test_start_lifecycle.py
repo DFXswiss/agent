@@ -9,6 +9,7 @@ counts distinct keys would not see a second execution of the same key."""
 from __future__ import annotations
 
 import asyncio
+import json
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -27,6 +28,7 @@ from .test_controller import DEFINITION, NEW, _statuses
 from .test_controller_elsewhere import URL, LinkingGitHub
 from .test_starts_controller import (
     DRAFT,
+    FIFTH,
     FOURTH,
     KEY,
     MIXED,
@@ -609,6 +611,38 @@ def test_an_admins_start_outside_the_core_repositories_counts_only_for_the_workg
         assert (link.hub.ended[OTHER][0], _started(link)) == ("taken", [(7, SHA, "lint")])
     else:
         assert (link.hub.ended[OTHER][:2], _started(link)) == (("refused", "other_workgroup"), [])
+
+
+OLDER = {"repo": KEY[0], "number": 7, "sha": SHA}
+"""What a ledger names of the head."""
+
+
+@pytest.mark.parametrize(
+    ("mark", "bearers", "starts"),
+    [({}, [], False), ({}, [["lint", WG]], True), ({"scoped": True}, [], True)],
+    ids=["an older controller's", "with its workgroup", "this controller's"],
+)
+def test_an_order_the_ledger_keeps_of_a_start_without_a_workgroup_waits_only_with_one(
+    tmp_path: Path, mark: dict[str, Any], bearers: list[list[str]], starts: bool
+) -> None:
+    """Review 1 of #4503, a security defect, one step after the start itself: the hub had confirmed the start of a
+    controller from before the hub's word `outside`, and its order waited in the ledger without a workgroup. Only this
+    controller's own entry (`scoped`) or a named workgroup lets it start; the poll follows the draft for an ordinary
+    start that orders nothing."""
+    control, link, _github, clock, logs = _setup(tmp_path)
+    ledger: dict[str, Any] = {
+        "heads": [],
+        "cancels": {},
+        "orders": [],
+        "pending": [{**OLDER, "names": ["lint"]}],
+        "poll_only": [{**OLDER, "orders": ["lint"], "runs": [], **mark}],
+        "bearers": [[KEY[0], 7, SHA, bearers]] if bearers else [],
+    }
+    (tmp_path / "spool" / LEDGER).write_text(json.dumps(ledger), encoding="utf-8")
+    link.hub.starts[FIFTH] = start(FIFTH, checks=("gone",))
+    _ticks(control, clock, 6)
+    assert _started(link) == ([(7, SHA, "lint")] if starts else [])
+    assert ("ci.order_unproven number=7 checks=1" in logs) is (not starts)
 
 
 def test_the_ledger_drops_a_mark_that_does_not_fit() -> None:

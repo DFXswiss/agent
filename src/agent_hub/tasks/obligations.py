@@ -799,6 +799,8 @@ _UNREAD = (
     f" WHERE r.wg_id = l.wg_id AND r.epoch = l.epoch AND r.tag = l.tag) AND NOT {_KNOWN}"
 )
 """A merged link `hub.pr_link l` of a session that waits for its review facts (`waits_for_facts`)."""
+FACTS_UNREAD = _UNREAD
+"""`_UNREAD` for the reads of other modules (`agent_hub.tasks.completion.closes_sql`)."""
 HUB_OUTCOME = (
     "l.session_id IS NOT NULL AND EXISTS (SELECT 1 FROM hub.pr_involvement r WHERE r.wg_id = l.wg_id"
     " AND r.epoch = l.epoch AND r.tag = l.tag AND r.session_id = l.session_id AND r.role = 'resolved_conflicts')"

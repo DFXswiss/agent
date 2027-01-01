@@ -48,7 +48,7 @@ import type { VerifiedLog } from '../log/verify';
 import { HubError } from '../net/signedFetch';
 import type { ReleaseType } from '../records/model';
 import { isRecord } from '../registry';
-import { isAttentionRow, putAttention } from '../store/slices/attention';
+import { attentionRow, putAttention } from '../store/slices/attention';
 import { findEvents } from '../store/slices/events';
 import { attempt } from '../store/slices/followups';
 import { orgEntry, setLog } from '../store/slices/orgs';
@@ -612,9 +612,8 @@ export async function loadTask(context: TasksContext, task: string): Promise<Tas
   // its open hold by urgency (ADR-1148; absent while the feature is off; `core/urgency/hold.ts` checks its form)
   putUrgencyHold(context.store, body.task.task_id, body.urgency_hold ?? null);
   // a malformed record, or one of another task, is ignored (never half-applied)
-  if (isAttentionRow(body.attention) && body.attention.task_id === body.task.task_id) {
-    putAttention(context.store, body.task.org_id, body.attention);
-  }
+  const attention = attentionRow(body.attention);
+  if (attention?.task_id === body.task.task_id) putAttention(context.store, body.task.org_id, attention);
   putTaskUsage(context.store, body.task.task_id, body.sessions);
   // the task totals of the chat's usage strip, computed by the hub (a malformed or absent object stores nothing)
   putTaskTotals(context.store, body.task.task_id, body.usage);
