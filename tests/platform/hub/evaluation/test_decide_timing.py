@@ -173,7 +173,8 @@ def _frozen_reads(
 ) -> None:
     """The statements of `RECORDED` for an organization without a freeze row (NULL, revision 0), frozen (its first
     change, revision 1) and thawed (revision 2): each finds the freeze and its revision it reads before its last
-    column, the repository's revision (1, its insert), and each call stays within the maximum."""
+    two columns, the repository's revision (1, its insert) and the release that stands (none), and each call stays
+    within the maximum."""
     states: tuple[bool | None, ...] = (None, True, False)
     for revision, frozen in enumerate(states):
         if frozen is not None:
@@ -186,7 +187,7 @@ def _frozen_reads(
             read = _reader(writer, statement, repo, number)
             found = read()
             assert found is not None
-            assert found[-3:] == (frozen, revision, 1)
+            assert found[-4:] == (frozen, revision, 1, None)
             _each_call(f"{name} (frozen {frozen})", read)
 
 

@@ -416,7 +416,8 @@ def _decided_reads(pool: Any, owner: psycopg.Connection[Any], org: UUID, admin: 
             with pool.connection() as connection:
                 pulled = connection.execute(statement, key).fetchone()
                 assert pulled is not None
-                assert pulled[-3] is frozen  # the freeze, then its revision and the repository's revision (#2383)
+                # the freeze, then its revision, the repository's revision (#2383) and the release (ADR-1153)
+                assert pulled[-4] is frozen
                 for _ in range(JOB_CALLS):
                     started = time.perf_counter()
                     connection.execute(statement, key).fetchone()
@@ -506,6 +507,10 @@ def test_every_statement_of_the_executors_job_stays_below_the_maximum(
             executor._BLOCKERS_AT_HEAD,
             {"org": org, "repo": "dfxswiss/agent", "number": 500, "head": "b" * 40},
         ),
+        # whether the request was assessed to merge before its Review 2, and whether a release or the setting still says
+        # so, read right before every send of such a write (ADR-1153, `executor._follow_gone`)
+        "executor._FOLLOWS": (executor._FOLLOWS, (MEASURED_REQUEST,)),
+        "executor._FOLLOW_NOW": (executor._FOLLOW_NOW, {"org": org, "repo": "dfxswiss/agent", "number": 500}),
         # the kept fact whether the pinned head changes a workflow file against the pinned base, read right before each
         # write, never before a dequeue (`executor.scoped`, ADR-1759 section 3), of a pull request of the core and of
         # one outside it

@@ -841,6 +841,24 @@ The platform never writes an allowed-signers list: the line of a retired approva
     Only an admin of the organization changes a rule, never a session (`403 mode_needs_instruction`) but the admin's hosted orchestrator (ADR-1528); the same values again change nothing.
     A change counts with the hub's next decision, one of `release_gate`, `repair_ignores`, `verified_rows` or `database_notice` with the next build of the pull request's facts, and sends the frame `pulls`.
     Audit `org.merge_rule {repository, base, before_merge_after, before_pulls, before_repair_ignores, before_verified_rows, before_database_notice, merge_after, pulls, repair_ignores, verified_rows, database_notice}`, which waits for no audit lock like that of `PUT /v1/orgs/{org}/pull-overview`; read audit `read.org.merge_rules`
+- Endpoint: `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release` / `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release` **(ADR-1153, amendment of 2026-12-30, contracts/changes/MERGE-RELEASES.md)**
+  - Right: org:member / org:admin
+  - Request → Response: → `{repo, number, base, merge_after, set_by, set_at, task, level, releasable}` / `{merge_after}` → the answer of `GET`: whether an admin released this one pull request to merge after a clean Review 1 (`hub.core_pull_merge_release`).
+    `merge_after` is the pull request's own setting, `review1` or `inherit` (the default); `set_by` and `set_at` are null while nobody ever set it.
+    `task` is `{task_id, set_by, set_at}` of the release of its task where that one holds in place of its own, else null; `task_id` is null for a caller who does not read the task's workgroup.
+    `level` is `pull`, `task` or `org`, by whose word Review 2 follows the merge, and null while the hub waits for both reviews; `releasable` is whether the pull request takes a release.
+    `task`, `level` and `releasable` are stored (`hub.core_pull_merge_after`): a save of the pull request's own release stores them with it.
+    Every other event that may change them - a task's release, the setting, a person whose pull requests the hub merges at once, a new pull request or base, a task's new link - wakes the job `automerge.merge_after` after its commit, which stores them at once and then sends the frame `pulls`; the pass of `coordinator.next_steps` every few seconds is only the safety net.
+    Until a new pull request is stored for the first time `level` is null and `releasable` false.
+    `404 not_found` for a pull request the hub does not keep; `PUT` with `review1` answers `409 conflict` with the reason `not_core` (no listed, coordinated core repository), `release_pull` or `release_base` (`staging`, `main`).
+    Only an admin of the organization changes it, never a session (`403 mode_needs_instruction`) but the admin's hosted orchestrator (ADR-1528); the same value again changes nothing.
+    A change counts with the hub's next decision and sends the frame `pulls`; audit `pr.merge_release {repository, number, base, before_merge_after, merge_after}`, which waits for no audit lock; read audit `read.org.pull_merge_release`
+- Endpoint: `GET /v1/tasks/{task}/merge-release` / `PUT /v1/tasks/{task}/merge-release` **(ADR-1153, amendment of 2026-12-30)**
+  - Right: task:read / org:admin
+  - Request → Response: → `{task_id, merge_after, set_by, set_at}` / `{merge_after}` → the answer of `GET`: the same for one task and every pull request it wrote to by an operation, now and later (`hub.task_merge_release`).
+    Who changes it, how it counts and what the same value does are as above; the limits of a release are judged for each pull request at the decision.
+    A change sends the frame `pulls` of the organization as well, which the task's page takes, once the answers of the task's pull requests are stored; the save itself writes only the release and its audit row.
+    Audit `task.merge_release {before_merge_after, merge_after}` of the task; read audit `read.task.merge_release`
 - Endpoint: `GET /v1/orgs/{org}/release-branches` / `PUT /v1/orgs/{org}/release-branches` **(ADR-3800, amendment of 2026-12-29)**
   - Right: org:member / org:admin
   - Request → Response: → `{branches, set_by, set_at}` / `{branches}` → the answer of `GET`: the branches whose workflow runs a session never re-runs outside the pull requests of its own task (`hub.org_release_branches`, check H4d of §8.3).
@@ -1074,6 +1092,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Right: wg:read
   - Request → Response: → `{repo, number, head_sha, base, state, stage, judged, assessed_at, facts_built_at, facts_outdated, done, points}`: every condition of the hub's merge of the pull request at its current head as a tree of at most three levels with at most ten entries each.
     An entry is `{key, kind, state, name, found: {code, values}, read_at, refreshing, link, children}` with the `state` `met`, `open`, `running`, `unknown` or `not_needed`; the state of a rule is the outcome the hub's stored decision kept (`hub.core_pull_decision.rules`).
+    Where Review 2 follows the merge by an admin's release, `review_released_pull` or `review_released_task` name the person and the time of the release that decision was taken with; another release or one taken back shows with the next decision.
     A passed rule on the checks or the conflict is `running` with `facts_waiting` while one of them changed after that decision, and the assessor is `open` with `executor_unavailable` while the executor cannot merge for the organization.
     The entry `driver` names the coordinator's current job or the reason of its wait and is no condition of the merge (ADR-1417).
     `judged` is false while that decision does not judge exactly this head for this base.
@@ -1225,6 +1244,9 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `off` is the opt-out of the merge by default of the owner decision of 2026-12-14; `on` and `inherit` both leave the link a candidate while no other link of its pull request is `off`.
     An `off` holds for the pull request (ADR-695 §1, amendment of 2026-12-22): while any link of the same core pull request that is not `merged` is `off` - of any session, task or workgroup; a link's `closed` may be stale after a reopening -, every link of it is no candidate, and the `setting` of its `auto_merge` is that effective `off`.
     A person's `on` or `inherit` also takes back the `off` of every other link of the same pull request in the workgroup, each audited as that link's own `pr.auto_merge_setting`; an `off` of a link of another workgroup stays, and a session sends only `off`.
+    Outside the core repositories the links of the pull request are those named as it (`POST …/pr-links/pulls` or the device), those tied to it from when the organization listed the repository, and the unnamed ones marked same with one of them (`POST …/pr-links/same`) while their names and ties name one pull request.
+    An `off` of an unnamed link whose task worked on the pull request holds its merge as well, but only a setting of that link takes it back.
+    There the merge the hub holds for the last such `off` (`held:opt_out` in the pull request's records) ends in the same transaction, `held:asked` for a head the hub asked for before, and every setting writes again who can merge the held pull requests; the frame `pulls` follows the commit.
     A person's `on` or `inherit` also ends the wait of the pull request for a person (`hub.pull_person_wait`, ADR-1517 section 8), also when the setting stays as it is; the end is audited as `pr.auto_merge_setting`.
     A link the hub stopped (three refusals) or that holds a refusal of its current head starts afresh (`waiting`, no attempt, no refusals).
     A link that waits for the outcome of an ordered merge (`merging`) keeps that attempt for the report only (`hub.auto_merge_state.restarted`; the device may have merged it already): it is never ordered again, its reported `merged` is taken (audit and metric), and a refusal or an outdated attempt then starts the link afresh as the setting asks.
@@ -2159,7 +2181,7 @@ A placed test run and a placed work VM do not leave such a device out: it comes 
 when no other device has the room for it (`core.failing_last`, ADR-4588).
 Nothing is stored for it:
 the count of the candidates is read from the session, operation and placement rows (partial indexes, migrations
-`20261211210149_device_start_failures` and `20261231202800_placed_start_failures`), so a repaired device takes work again once its failures leave the window, and
+`20261211210149_device_start_failures`, `20261231202800_placed_start_failures` and `20270101001218_placed_unanswered_requests`), so a repaired device takes work again once its failures leave the window, and
 the hub's textfile reports it per device (`agent_hub_device_start_failures`, alert `agent-hub-device-start-failing`,
 `08-monitoring.md`).
 (9) **Its runner is not delayed while another device delivers** (`agent_hub.scheduler.delivery`): a device on which at
@@ -4808,6 +4830,7 @@ row a reader does not see.
     Since ADR-1191 V52 it also includes those of `PUT /v1/github-identities/{id}/installation` (its `github.installation` and the same two of its write log).
     Since the amendment of 2026-12-26 of ADR-1153 it also includes those of `PUT /v1/orgs/{org}/merge-rules`.
     Since the amendment of 2026-12-29 of ADR-3800 it also includes those of `PUT /v1/orgs/{org}/release-branches`.
+    Since the amendment of 2026-12-30 of ADR-1153 it also includes those of the two routes `PUT …/merge-release`.
     `readwait.ROUTES` names every write route whose rows wait there.
     It also counts, as one row each, the windows of accepted pieces in `hub.audit_piece_window` that are over and whose row no sweep has written yet (`agent_hub.audit.pieces.unwritten`), for example because the sweep fails; an open window is not over and is not counted.
     The time of such a window is that of its earliest request, the `at` its row will have.
@@ -7947,7 +7970,8 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     The review facts of the head `head` as the hub counts them from the review records (`agent_hub.pulls.device_reviews`), the one read of every place of a device that waits for Review 1 or Review 2 (docs/platform/pull-request-records.md).
     `records` false with `reason` `switch` while `records_decide` is off, `not_core` for a device of no workgroup of the core organization or a repository that is no listed coordinated core repository: the comments decide as before.
     Without `number` the answer is for the one pull request whose current head is `head`; `pull` null when there is none or more than one.
-    With `follows=1` (hub API 16) the answer with `records` true also names `review2_follows`: whether Review 2 of this pull request follows the hub's merge by the organization's setting, so the approval gate holds no merge for a missing one, only for one with a merge blocker (ADR-1153, amendments of 2026-12-26 and 2026-12-27); any other value is `400 request_invalid`.
+    With `follows=1` (hub API 16) the answer with `records` true also names `review2_follows`: whether Review 2 of this pull request follows the hub's merge by the organization's setting or an admin's release.
+    The approval gate then holds no merge for a missing one, only for one with a merge blocker (ADR-1153, amendments of 2026-12-26, 2026-12-27 and 2026-12-30); any other value is `400 request_invalid`.
     With `base` beside it (1 to 255 characters, else `400 request_invalid`; hub API 18) it is false when the hub keeps the pull request with another base than the one the device judges; without `follows` a valid `base` changes nothing.
     While `pull_records_all_repositories` is on as well (with `pull_records`), a repository that is no listed coordinated core repository answers from the rows of `hub.pull_record_pull` of the asking task's organization (#2433).
     The route names no task, so that is only a device of exactly one organization; a device of several, or an organization that lists the repository, answers `not_core`.
@@ -8954,7 +8978,7 @@ The flags of a kind of record (docs/platform/pull-request-records.md, `agent_hub
 It names `limits.release_record` the same way, true exactly while `pull_records` and `pull_records_release` are on (`agent_hub.operations.device_state`).
 It names `limits.hub_self_merge`, the hub's switch of that name, and `limits.review2_after`, the repositories and bases whose Review 2 follows the hub's merge of every pull request by the organization's setting (ADR-1153, amendment of 2026-12-26), which names pairs only while that switch is on and only to a device of that organization.
 While Review 2 follows the merge and the review records decide the pull request, the runner's approval gate holds no merge on a Review 2 that is not there yet, but one with a merge blocker holds it (contract change M-PR2550).
-Whether it follows is the answer `review2_follows` of `GET /v1/device/core-reviews/{owner}/{name}/{head}` for that pull request, which is the setting as it is at the read; the pairs decide only for a hub before API 16, which takes no such question (`agent_runner.github.review_records.follows`).
+Whether it follows is the answer `review2_follows` of `GET /v1/device/core-reviews/{owner}/{name}/{head}` for that pull request, which is the setting and the releases as they are at the read; the pairs decide only for a hub before API 16, which takes no such question (`agent_runner.github.review_records.follows`).
 While the switch is off, the device state names false and an empty list.
 It names `limits.pull_records_outside_hub`, the hub's switch of that name, which the runner names in `harness.rule_switches` only to a guest with the change `OUTSIDE-HUB-RULES` (contract change OUTSIDE-HUB-RULES).
 The runner names `local_ci_record` only while the first is true, and its approval gate reads `GET /v1/device/core-local-ci` only while the second is true (`agent_runner.operations.record_kinds`); absent (an older hub) both are off and the runner works as before.

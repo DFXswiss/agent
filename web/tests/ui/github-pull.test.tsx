@@ -623,6 +623,7 @@ describe('the reviews of a release', () => {
       [`GET ${wg}/merge-grants`]: 'whether the person holds a grant (`holdsGrant`)',
       [`GET ${wg}/pulls/DFXswiss/agent/${EXAMPLE.number}/merge-conditions`]: 'a tree the hub bounds to ten a level',
       [`GET ${wg}/release-approvals`]: 'the one request of the proposed text',
+      [`GET /v1/orgs/${t.org}/pulls/DFXswiss/agent/${EXAMPLE.number}/merge-release`]: 'one record: who released it',
     };
     const unbounded = t.client.calls.flatMap(({ method, target }) => {
       const [path, search] = target.split('?');

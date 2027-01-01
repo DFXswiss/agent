@@ -1209,6 +1209,10 @@ GET /v1/orgs/{org}/pulls/{owner}/{name}/{number},21.5,2026-12-26T22:08:52.308Z,,
 
 PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix,6.0,2026-12-26T10:18:45.556Z,,500,
 
+GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release,0,0,,500,
+
+PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release,0,0,,500,
+
 GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/notes,13.8,2026-12-26T18:09:55.156Z,,500,
 
 GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records,8.4,2026-12-26T22:45:51.364Z,,500,
@@ -1537,6 +1541,10 @@ GET /v1/tasks/{task}/logs/{object}/chunks/{index},2.0,2026-12-26T09:25:31.118Z,,
 
 POST /v1/tasks/{task}/mentions,5.3,2026-12-26T10:20:12.941Z,,500,
 
+GET /v1/tasks/{task}/merge-release,0,0,,500,
+
+PUT /v1/tasks/{task}/merge-release,0,0,,500,
+
 PUT /v1/tasks/{task}/model,28.0,2026-12-26T09:31:08.361Z,,500,
 
 POST /v1/tasks/{task}/model-consent,7.0,2026-12-26T10:21:00.747Z,,500,
@@ -1767,6 +1775,8 @@ WORK coordinator.next_steps,0,0,,500,
 
 WORK coordinator.standstill,0,0,,500,
 
+WORK covered.release_kept,0,0,,500,
+
 WORK decisions.STORED_SQL,0,0,,500,
 
 WORK dfx_app.ready_paused,0,0,,500,
@@ -1835,9 +1845,25 @@ WORK merge_owners.unlinked_pulls,0,0,,500,
 
 WORK merge_owners.unlinked_row,0,0,,500,
 
+WORK merge_releases.asked,0,0,,500,
+
+WORK merge_releases.facts_due,0,0,,500,
+
+WORK merge_releases.reviewed_once,0,0,,500,
+
+WORK merge_releases.store,0,0,,500,
+
+WORK merge_releases.unlinked_reviewed,0,0,,500,
+
 WORK opssources.probe,0,0,,500,
 
 WORK outcomes.of_former,0,0,,500,
+
+WORK outside_hold.follow,0,0,,500,
+
+WORK outside_hold.ready,0,0,,500,
+
+WORK outside_hold.review,0,0,,500,
 
 WORK overview_sync.pass_beside_lock,0,0,,500,
 

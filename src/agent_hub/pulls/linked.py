@@ -1407,7 +1407,10 @@ def run_pass(context: Any) -> int:
         # before the read: a link named here is read and settled in this pass
         named_links = spread(connection, context.clock())
     if named_links:
+        from agent_hub.records import outside_hold  # noqa: PLC0415 - the records area imports the pulls area
+
         _wake()
+        outside_hold.wake()  # an `off` of a named link holds no other pull request of its task any more
     read_pass(context, app_of(context), STATE.scope, causes, news)
     now = context.clock()
     with transaction(context.pool) as connection:

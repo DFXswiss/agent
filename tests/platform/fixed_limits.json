@@ -381,6 +381,9 @@
    "STORED_MAX": "open",
    "VERSION_MAX": "integer"
   },
+  "src/agent_hub/automerge/asked.py": {
+   "KEYS_MAX": "size"
+  },
   "src/agent_hub/automerge/declared.py": {
    "MAX_SWITCHES": "size"
   },
@@ -415,6 +418,9 @@
   "src/agent_hub/automerge/ignores.py": {
    "READ_MAX": "size",
    "ROW_MAX": "size"
+  },
+  "src/agent_hub/automerge/mergereleases.py": {
+   "STORE_MAX": "size"
   },
   "src/agent_hub/automerge/mergerules.py": {
    "REPOS_MAX": "answer",
@@ -4953,6 +4959,7 @@
    "/$defs/merge_constraints_publication/properties/scope_seq/maximum": "integer",
    "/$defs/merge_criteria_values/properties/github_approvals/maximum": "integer",
    "/$defs/merge_criteria_values/properties/passed_verdicts/maximum": "integer",
+   "/$defs/merge_release_pull/properties/number/maximum": "integer",
    "/$defs/merge_request/properties/attempts/maximum": "retry",
    "/$defs/merge_request/properties/blockers/anyOf/0/maxItems": "answer",
    "/$defs/metric_sample/properties/cpu_busy_ratio/anyOf/0/maximum": "integer",
@@ -6521,6 +6528,9 @@
    "/properties/checks/maximum": "answer"
   },
   "contracts/audit/pr.merge_held.json": {
+   "/properties/number/maximum": "integer"
+  },
+  "contracts/audit/pr.merge_release.json": {
    "/properties/number/maximum": "integer"
   },
   "contracts/audit/pr.merge_request.json": {

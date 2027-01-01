@@ -102,11 +102,12 @@ def seed(ops: Ops, task: str | None, *, head: str = HEAD, listed: bool = True) -
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
         " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, 7,"
         " 'Invented change', 'dev-one', true, 'open', 'develop', 'feature', %s, now(), now(), 'draft', true, false,"
-        " false, now(), 'reconcile')",
+        " false, %s, 'reconcile')",
         new_id(),
         ops.desk.org,
         repo,
         head,
+        ops.hub.clock(),  # a later read by the hub's clock writes the row again (ADR-4716)
     )
     if task is not None:
         ops.desk.execute(
