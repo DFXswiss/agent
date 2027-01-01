@@ -174,6 +174,21 @@
 # the alert fires as well when they are older than 900 (hubfacts.BOUND_S). The
 # hub's log line pulls.facts late names the heads and their wait.
 #
+# agent-hub-coordinator-standstill (warning, 5m). A pull request the hub leads
+# stands still by a defect of the hub (agent_hub_coordinator_standstill of
+# agent_hub.prom above 0, by cause; ADR-1417): it waits without a named reason
+# (silent, after 2 minutes), or its review job (review_late) or its light checks
+# (light_late) have not started 15 minutes after nothing else was left to wait
+# for. The hub counts those times itself, so one such pull request is already an
+# error; the 5 minutes leave out one that the next passes of the coordinator,
+# one a minute, still repair. The rule reads the count of a cause, which stays
+# above 0 for those 5 minutes, not always for the same pull request. The hub's
+# log names each one once, when it begins: "coordinator task=... pull=... step=...
+# waits without a reason" for silent, "coordinator task=... pull=... review_late
+# cause=..." or "... light_late cause=..." for a late start. The attention list
+# of the task shows only the late starts, not silent. While the hub leads in no
+# workgroup the count is 0.
+#
 # agent-hub-mirror-projector-late (warning, 2m). The oldest stored GitHub
 # delivery the mirror has not projected is older than 30 seconds
 # (agent_hub_github_mirror_lag_seconds of agent_hub.prom; ADR-4716): the
@@ -1064,6 +1079,65 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: gt, params: [120] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-hub-coordinator-standstill
+        title: A pull request the agent hub leads stands still
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 5m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: "A pull request the hub leads stands still by a defect of the hub ({{ $labels.cause }})"
+          description: >-
+            The count agent_hub_coordinator_standstill of this cause stays above 0
+            for 5 minutes (ADR-1417), not always for the same pull request: one the
+            hub leads waits without a named reason (silent), or its review job
+            (review_late) or its light checks (light_late) have not started 15
+            minutes after nothing else was left to wait for. The hub's log names
+            the pull request: "coordinator task=... pull=... step=... waits without
+            a reason" for silent, "coordinator task=... pull=... review_late
+            cause=..." or "... light_late cause=..." for a late start. The
+            attention list of the task shows only the late starts; runbook
+            hub-operation.md section 6.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server, cause) (agent_hub_coordinator_standstill)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
                   operator: { type: and }
                   query: { params: [C] }
                   reducer: { type: last, params: [] }

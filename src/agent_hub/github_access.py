@@ -717,7 +717,8 @@ class InstalledRepositories(_AppHttp):
 class AppHookDeliveries(_AppHttp):
     """The list of deliveries of the installation's App's own webhook, with the App's JWT, which needs no permission
     (ADR-2032 S1a, `agent_hub.deliveryledger.listing.Source`): `page` answers GitHub's status, body and `Link` header,
-    and `redeliver` (S1c) GitHub's status of the redelivery of one attempt, sent the same way.
+    `redeliver` (S1c) GitHub's status of the redelivery of one attempt and `content` one attempt with its content, sent
+    the same way.
     One request lasts at most `HOOK_PAGE_SECONDS` (60 s): the client's 10 seconds for each of the pool, the connect, the
     send and the headers, the body's deadline of 10 seconds from the headers, checked after each piece and so passed by
     at most one read of the client's 10 seconds, the body bounded by `MAX_BODY_BYTES` as the shared provider reads it. A
@@ -766,6 +767,14 @@ class AppHookDeliveries(_AppHttp):
 
         status, _body, headers = self._request("POST", listing.attempts_path(attempt_id), {})
         return listing.answered(status, headers, self._clock())
+
+    def content(self, attempt_id: int) -> Any:
+        """GitHub's answer (`listing.Answered`) to the read of attempt `attempt_id` with its content and the body of
+        that answer (`GET /app/hook/deliveries/{id}`, ADR-2032, amendment of 2026-12-31), sent as `page`."""
+        from agent_hub.deliveryledger import listing  # noqa: PLC0415 - the ledger imports this module
+
+        status, body, headers = self._request("GET", listing.delivery_path(attempt_id), {})
+        return listing.answered(status, headers, self._clock()), body
 
     def address(self) -> str | None:
         """The URL the App's webhook posts to (`GET /app/hook/config`, ADR-2032 S1c), sent as `page`; None when GitHub

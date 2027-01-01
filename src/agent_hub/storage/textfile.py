@@ -17,7 +17,7 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_data_volume_free_bytes` | gauge | - (what an unprivileged writer may still use) |
 | `agent_hub_data_volume_used_ratio` | gauge | - (1 - free / size, 0 to 1) |
 | `agent_hub_github_deliveries_total` | counter | `event` (GitHub webhook deliveries stored, ADR-798 A1) |
-| `agent_hub_github_deliveries_refused_total` | counter | `reason` (`routes.REFUSALS`, ADR-798 A1) |
+| `agent_hub_github_deliveries_refused_total` | counter | `reason` (`intake.REFUSALS`, ADR-798 A1) |
 | `agent_hub_github_delivery_lag_seconds_max`, `_sum`, `_count` | gauge | - (payload time to receipt, last hour) |
 | `agent_hub_github_handoff_failures_total` | counter | `event` (failed hand-offs to the pull reader, ADR-1137) |
 | `agent_hub_github_handoff_skipped_total` | counter | `reason` (`app_hook`: left out on purpose, ADR-2032 S2) |
@@ -64,10 +64,11 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_github_hook_compared_age_seconds` | gauge | `hook` (since its list of deliveries was compared) |
 | `agent_hub_github_hook_open_gaps` | gauge | `hook`, `reason` (`failed`, `signature`) |
 | `agent_hub_github_delivery_gaps_total` | counter | `hook`, `reason` (listed deliveries the hub did not hold) |
-| `agent_hub_github_delivery_gaps_closed_total` | counter | `hook`, `closed_by` (`stored`, `expired`, `import`) |
+| `agent_hub_github_delivery_gaps_closed_total` | counter | `hook`, `closed_by` (`stored`, `settled`, `expired`, ...) |
 | `agent_hub_github_delivery_lists_total` | counter | `hook`, `outcome` (`ok` or a failure code) |
 | `agent_hub_github_delivery_gaps_beyond_margin_total` | counter | `hook`, `reason` (gaps found below a walk's floor) |
 | `agent_hub_github_redeliveries_total` | counter | `hook`, `outcome` (redeliveries asked, by GitHub's answer, S1c) |
+| `agent_hub_github_delivery_contents_total` | counter | `hook`, `outcome` (reads of a lost delivery's content) |
 | `agent_hub_github_redelivery_seconds_sum`, `_count` | counter | `hook` (listing to stored redelivery, S1c) |
 | `agent_hub_github_redelivery_seconds_max` | gauge | `hook` (the longest of them) |
 | `agent_hub_starts` | gauge | `window` (`1h`, `24h`: starts of the hub process, this one included) |
@@ -79,6 +80,7 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_mirror_duty` | gauge | `holder` (`hub`, `mirror`: who runs the jobs of the webhook mirror) |
 | `agent_hub_outbox_push_parts` | histogram | - (parts a push of the device outbox stored, `agent_hub.outbox.parts`) |
 | `agent_hub_outbox_pushes_limited_total` | counter | - (those that ended at the limit of parts with items left) |
+| `agent_hub_coordinator_standstill` | gauge | `cause` (led pull requests that stand still, `coordinator.standstill`) |
 | `agent_hub_coordinator_pass_seconds` | histogram | `job` (the time of a pass, `agent_hub.coordinator.passes`) |
 | `agent_hub_coordinator_pass_tasks_total`, `_pulls_total` | counter | `job` (what these passes decided and read) |
 
@@ -126,6 +128,9 @@ minutes, for 15 minutes (ADR-1316 P5; the counter `agent_hub.pulls.metrics.READ_
 process). The alert rule `agent-hub-pull-facts-late` fires as soon as an open head waits longer than 120 seconds for its
 facts of auto-merge (`agent_hub_pull_facts_wait_seconds`, `agent_hub.automerge.hubfacts.LATE_S`, the follow-up of
 #2576).
+The alert rule `agent-hub-coordinator-standstill` fires once the count of the pull requests the hub leads that wait
+without a named reason, or whose review or light checks start late, stays above 0 for 5 minutes (one statement on the
+kept states, `coordinator.standstill`).
 
 The alert rules `agent-hub-request-over-budget` and `agent-hub-statement-over-budget` fire per route, and per statement
 shape and owner of a request, while the longest of the last 15 minutes is above its maximum, which the hub writes beside
@@ -442,6 +447,7 @@ def render(
     starts: Sequence[str] = (),
     mirror: Sequence[str] = (),
     pushes: Sequence[str] = (),
+    standstill: Sequence[str] = (),
     passes: Sequence[str] = (),
     lanes: Sequence[str] = (),
 ) -> str:
@@ -450,8 +456,9 @@ def render(
     statements, the holds of the urgency rule, the in-process GitHub counters of ADR-2032 S0 (`github_counts`) and the
     hub's own starts and memory events (`starts`, `agent_hub.health.restarts`), the figures of the mirror of
     ADR-2032 S3 (`mirror`, `agent_hub.ghmirror.figures`), the parts of the outbox pushes (`pushes`,
-    `agent_hub.outbox.parts`), the passes of the coordinator (`passes`, `agent_hub.coordinator.passes`) and the ages of
-    the lane jobs' work (`lanes`, `agent_hub.mirror.figures`) at Unix time `wall`."""
+    `agent_hub.outbox.parts`), the led pull requests that stand still (`standstill`,
+    `agent_hub.coordinator.standstill`), the passes of the coordinator (`passes`, `agent_hub.coordinator.passes`) and
+    the ages of the lane jobs' work (`lanes`, `agent_hub.mirror.figures`) at Unix time `wall`."""
     lines = [
         "# HELP agent_hub_textfile_timestamp_seconds Unix time this file was written.",
         "# TYPE agent_hub_textfile_timestamp_seconds gauge",
@@ -482,6 +489,7 @@ def render(
         *mirror,
         *lanes,
         *pushes,
+        *standstill,
         *passes,
         *_holds(holds),
         *starts,
@@ -489,8 +497,15 @@ def render(
     return "\n".join(lines) + "\n"
 
 
+LATEST: dict[str, str] = {}
+"""The body of `agent_hub.prom` measured last (`text`), kept before it is written, so a full disk still reaches the
+hub's own evaluation of the alert rules (ADR-4754, `agent_hub.alerts.inputs`): measured once for both readers."""
+
+
 def write_atomic(directory: Path, text: str, *, name: str = FILE_NAME) -> Path:
     """Write `text` to `<directory>/<name>` atomically (module docstring); returns the target path."""
+    if name == FILE_NAME:
+        LATEST["text"] = text
     target = directory / name
     descriptor, temporary = tempfile.mkstemp(prefix=f".{name}.", dir=directory)
     data = text.encode("utf-8")
@@ -525,6 +540,7 @@ def write(
     the next one (`agent_hub.http.timing.Timings.written`)."""
     from agent_hub import github_calls, github_echo  # noqa: PLC0415 - the counters of ADR-2032 S0 and S1b, as below
     from agent_hub.coordinator import passes as coordinator_passes  # noqa: PLC0415 - as above
+    from agent_hub.coordinator import standstill  # noqa: PLC0415 - the coordinator area imports the areas above
     from agent_hub.deliveryledger import ledger  # noqa: PLC0415 - the ledger of ADR-2032 S1, as above
     from agent_hub.mirror import figures as lane_figures  # noqa: PLC0415 - as above
     from agent_hub.operations import waiting  # noqa: PLC0415 - the operations reach the storage area's readers
@@ -569,6 +585,7 @@ def write(
             starts=restarts.prom_lines(restarts.STATE, now),
             mirror=figures.lines(figures.measured(connection, now)),
             pushes=parts.PUSHES.lines(),
+            standstill=standstill.lines(standstill.measured(connection)),
             passes=coordinator_passes.PASSES.lines(),
             lanes=lane_figures.lines(lane_figures.measure(connection, now)),
         ),

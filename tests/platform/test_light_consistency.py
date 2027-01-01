@@ -66,6 +66,7 @@ LISTED = {
         "tests/platform/guest/mcp_tools/test_vmsize.py",
         "tests/platform/guest/test_rule_marks.py",
         "tests/platform/guest/test_schema.py",
+        "tests/platform/hub/alerts/test_catalogue.py",
         "tests/platform/hub/automerge/rules/test_review2_gates_central.py",
         "tests/platform/hub/automerge/test_record_class.py",
         "tests/platform/hub/automerge/test_rules_documents.py",

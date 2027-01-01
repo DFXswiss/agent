@@ -878,7 +878,8 @@ async def merge_check(request: PrecheckRequest) -> PrecheckResult:
             except GitHubError as error:
                 if error.kind == "not_found":
                     raise CheckFailed("not_found", message="The pull request does not exist.") from None
-                denied = reach.forbidden(github, repo, error)  # the cause and next step of the repository check
+                # the cause and next step of the repository check
+                denied = reach.renamed(error) or reach.forbidden(github, repo, error)
                 if denied is not None:
                     try:
                         raise denied from None

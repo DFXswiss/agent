@@ -22,6 +22,7 @@ from agent_hub.records import store as records_store
 from tests.platform.hub.coordinator.test_carry import (
     BASE,
     CUT,
+    JUDGED,
     MB,
     MOVED,
     OLD,
@@ -36,7 +37,7 @@ from tests.platform.hub.coordinator.test_carry import (
     key,
     ok,
 )
-from tests.platform.hub.coordinator.test_coordinator import HEAD, NUMBER, REPO, _session, _state, _sweep
+from tests.platform.hub.coordinator.test_coordinator import HEAD, NUMBER, REPO, _another, _session, _state, _sweep
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.pulls.test_github_app import NOW, GitHub
 
@@ -66,7 +67,7 @@ def comparisons(github: GitHub, interdiff: Any, own: Any, reviewed_own: Any = No
 
 
 def due(*found: int) -> scope.Due:
-    return scope.Due(UUID(int=1), REPO, BASE, HEAD, carry.Candidate(1, 301, OLD, AT), found)
+    return scope.Due(UUID(int=1), REPO, NUMBER, BASE, HEAD, carry.Candidate(1, 301, OLD, AT), found)
 
 
 def judge(app: GitHubApp, item: scope.Due) -> machine.Scope | None:
@@ -275,7 +276,8 @@ def test_a_scope_of_records_names_the_record_and_its_findings(app: GitHubApp, gi
     merge blockers, and no comment (`machine.Scope.record_id`, `machine.Scope.records`); a `full` one too."""
     record = UUID(int=7)
     found = (machine.Found(str(UUID(int=8)), 2, "d" * 40, 2),)
-    item = scope.Due(UUID(int=1), REPO, BASE, HEAD, carry.Candidate(1, None, OLD, AT, record), (), records=found)
+    reviewed = carry.Candidate(1, None, OLD, AT, record)
+    item = scope.Due(UUID(int=1), REPO, NUMBER, BASE, HEAD, reviewed, (), records=found)
     comparisons(github, [changed_file(changes=4)], [changed_file(changes=40)])
     judged = judge(app, item)
     assert judged is not None
@@ -365,13 +367,37 @@ def test_a_scope_is_kept_only_at_its_head_and_once(ops: Ops) -> None:
         task,
     )
     with ops.hub.pool.connection() as connection, connection.transaction():
-        assert not scope.keep(connection, UUID(task), "f" * 40, found, now)  # the state is at another head
-        assert not scope.keep(connection, UUID(str(uuid7())), HEAD, found, now)  # no such task
-        assert scope.keep(connection, UUID(task), HEAD, found, now)
-        assert not scope.keep(connection, UUID(task), HEAD, found, now)  # scoped before
+        # the state is at another head, of another repository and of another pull request
+        for other in ((REPO, NUMBER, "f" * 40), ("invented-org/other", NUMBER, HEAD), (REPO, NUMBER + 1, HEAD)):
+            assert not scope.keep(connection, UUID(task), other, found, now)
+        assert not scope.keep(connection, UUID(str(uuid7())), JUDGED, found, now)  # no such task
+        assert scope.keep(connection, UUID(task), JUDGED, found, now)
+        assert not scope.keep(connection, UUID(task), JUDGED, found, now)  # scoped before
     assert _state(ops, task).scope == found
     [(value,)] = ops.desk.rows("SELECT driver_state FROM hub.task_mode WHERE task_id = %s", task)
     assert value[store.OTHERS] == older  # Review 1 of #1958: the other pull requests' states stay
+
+
+@pytest.mark.usefixtures("comments_decide")
+def test_a_scope_is_never_kept_for_another_pull_request_at_the_same_head(ops: Ops) -> None:
+    """Review 1 of #4833: the hub scopes pull request A while a second one, B, opened from the same commit becomes the
+    task's. A's scope names A's base, reviewed head and findings, so B keeps none of it and is scoped for itself."""
+    task, _session_id, repo, now = _observed(ops)
+    with ops.hub.pool.connection() as connection:
+        [item], _after = scope.due(connection)
+    assert (item.repo, item.number, item.head) == JUDGED
+    newer = NUMBER + 1
+    _another(ops, task, repo, newer, HEAD)
+    _reviewed(ops, repo, 1, "no_defect", comment=311, head="e" * 40, at=now, author="dev-one", number=newer)
+    _sweep(ops, now)
+    assert (_state(ops, task).number, _state(ops, task).head) == (newer, HEAD)
+    found = machine.Scope("full", OLD, 301, store.in_ms(now), reason="wide")
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        assert not scope.keep(connection, item.task_id, (item.repo, item.number, item.head), found, now)
+    assert _state(ops, task).scope is None
+    with ops.hub.pool.connection() as connection:
+        [own], _after = scope.due(connection)
+    assert (own.number, own.reviewed) == (newer, carry.Candidate(1, 311, "e" * 40))
 
 
 def test_the_facts_name_whether_review_1_can_be_scoped(ops: Ops) -> None:

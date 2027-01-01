@@ -18,7 +18,8 @@ when the hub's own records (ADR-1137, no GitHub read) show:
 `idempotency_key` makes a repetition safe: the same actor with the same key and the same pinned fields answers the
 first request unchanged; the same key with other fields is `409 conflict` `idempotency_mismatch`. At most one live
 request of an organization exists per pull request (`409 conflict` `duplicate`; the unique index `merge_request_live`
-decides, also between two concurrent requests).
+decides, also between two concurrent requests). A request of the hub that only waits in the queue makes room for a
+person's (`_end_hub_wait`).
 
 Who may ask (ADR-1905, the owner's decision of 2026-12-21): the person, through the web client, the agent tool, a
 locally connected agent or the person's hosted orchestrator (ADR-1528) on this route; an agent acting as a session is
@@ -53,7 +54,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Any, cast
+from typing import Any, LiteralString, cast
 from uuid import UUID
 
 import psycopg
@@ -67,7 +68,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.mergepolicy import assess as merge_assess
 from agent_hub.mergepolicy import engine as merge_engine
-from agent_hub.merging import ENDED_SHOWN, REPO_NAME, freeze, grants, is_release, pages, policy
+from agent_hub.merging import ENDED_SHOWN, REPO_NAME, basewait, freeze, grants, is_release, pages, policy
 from agent_hub.orgs import rights
 from agent_hub.personacts.outcomes import WROTE_NOTHING
 from agent_hub.records import outside as outside_records  # imports nothing of the merging area
@@ -155,9 +156,49 @@ REASON_TEXTS: dict[str, str] = {
         " for its own facts to show it."
     ),
     "attempts_exhausted": "The merge did not go through after three attempts.",
-    "superseded": (
-        "A cancel stopped this merge while it waited for the hub's facts; the merge of a person's own account took its"
-        " place."
+    "superseded": "This merge only waited; the merge a person asked for took its place.",
+    "base_taking": (
+        "The base changed files this pull request changes too; the hub merges the base into it, and its light checks"
+        " run again before the merge."
+    ),
+    "base_place": (
+        "The hub merges the base into another pull request that changes one of the same files; this one follows. Each"
+        " such place is held for 30 minutes at most."
+    ),
+    "base_session": (
+        "The base changed files this pull request changes too; the hub merges the base into it once the session or the"
+        " conflict order that works on its branch is done."
+    ),
+    "base_unread": "The hub could not read whether the base changed the same files; it reads again every minute.",
+    "base_unconfirmed": (
+        "The hub ordered the merge of the base into this pull request, but no new head came within 10 minutes; the hub"
+        " goes on once the pull request or its base moves, for 30 minutes from the order at most."
+    ),
+    "base_rounds": (
+        "The base changed the same files again after the hub merged it into this pull request three times; the merge"
+        " waits for a new push."
+    ),
+    "base_unwritable": (
+        "The base changed files this pull request changes too, and the hub cannot write to its branch; merge the base"
+        " into it."
+    ),
+    "base_unverified": "GitHub did not verify the signature of the hub's merge of the base; the hub does not merge it.",
+    "base_refused": "GitHub refused to merge the base into this pull request.",
+    "base_unknown": (
+        "The hub could not read within 30 minutes whether the base changed the same files; merge the base into the pull"
+        " request."
+    ),
+    "base_occupied": (
+        "A session or a conflict order worked on the branch for 30 minutes, so the hub did not merge the base into it;"
+        " the merge waits for a new push."
+    ),
+    "base_unsent": (
+        "The hub's merge of the base did not reach GitHub within 30 minutes and changed nothing; merge the base into"
+        " the pull request."
+    ),
+    "base_lost": (
+        "The hub ordered the merge of the base into this pull request, but no new head came within 30 minutes; merge"
+        " the base into the pull request."
     ),
     "read_failed": "The hub could not read from GitHub whether the pull request merged.",
     "unclear": "GitHub gave no clear answer to the merge; one request waits and tries again at most three times.",
@@ -510,6 +551,12 @@ def _insert(
     if row is None and act is not None and _end_stopped(connection, org, repo, number, now=now, actor=actor):
         hides = now
         row = connection.execute(_INSERT, values).fetchone()  # the person's own merge takes the freed place
+    if row is None and act is None and actor is not None:  # a person's merge never waits behind one the hub asked for
+        tried = _end_hub_wait(connection, org, repo, number, now=now, actor=actor)
+        if tried is not None:
+            row = connection.execute(_INSERT, values).fetchone()
+        if tried and row is not None:  # the ended one may have merged: the executor reads GitHub before it writes
+            row = connection.execute(_TRIED, (row[0],)).fetchone()
     if row is None:  # a live request of the organization holds the pull request (`merge_request_live`)
         raise HubError("conflict", detail={"reason": "duplicate"})
     if hides is not None and row[14] == "queued":  # it may hide the merge of the request it replaced
@@ -526,7 +573,13 @@ _INSERT = (
 )
 SUPERSEDED = "superseded"
 """The reason of a request a cancel stopped while it waited for the hub's facts, ended for the merge of a person's own
-account (`_end_stopped`)."""
+account (`_end_stopped`), and of a queued request of the hub ended for the merge a person asked for
+(`_end_hub_wait`)."""
+GAVE_WAY: LiteralString = "((m.state = 'cancelled' AND m.reason = 'superseded' AND NOT m.cancel_requested) IS TRUE)"
+"""The request `m` of the hub only gave way to the merge a person asked for (`SUPERSEDED`, `_end_hub_wait`): it says
+nothing about its head, so the hub may ask for the same head again once that request ended without the merge. One a
+person had cancelled before (`cancel_requested`, `_end_stopped`) is no such end: a person's cancel stops the head as
+ever."""
 _STOPPED_WAITING = (
     "m.person_act IS NULL AND m.cancel_requested AND m.enqueued_at IS NULL"
     " AND m.reason IN ('merge_unconfirmed', 'merge_unconfirmed_workflows')"
@@ -541,6 +594,27 @@ _STOPPED_END = (
 """End the live request of a pull request that a cancel stopped while it waits for the hub's facts
 (`_STOPPED_WAITING`): the unique key `merge_request_live`, at most one row. A running one (the executor settles it
 right now) and every other live request stay."""
+BASE_WAITS = frozenset({"base_taking", "base_place", "base_session", "base_unread", "base_unconfirmed"})
+"""The reasons a request of the hub waits with before its merge write because of its base (`merging.basetake`)."""
+BASE_ENDS = frozenset(
+    {
+        *("base_rounds", "base_unwritable", "base_unverified", "base_refused"),
+        *("base_unknown", "base_occupied", "base_unsent", "base_lost"),
+    }
+)
+"""The reasons a request of the hub ends `refused` with because of its base (`merging.basetake`): each refuses exactly
+the head (`automerge.store.HEAD_REFUSALS`)."""
+_HUB_WAIT_END = (
+    f"UPDATE hub.merge_request SET state = 'cancelled', reason = '{SUPERSEDED}', waits_for = NULL, updated_at = %s,"
+    " ended_at = %s WHERE org_id = %s AND repo = %s AND number = %s AND state = 'queued' AND actor_id IS NULL"
+    " AND enqueued_at IS NULL AND COALESCE(reason, '') NOT IN ('merge_unconfirmed', 'merge_unconfirmed_workflows')"
+    f" RETURNING {COLUMNS}"
+)
+"""End the queued request the hub itself asked for (`_end_hub_wait`): not a running one, one in the merge queue of
+GitHub, or one after a refusal that may hide a merge. The unique key `merge_request_live`, at most one row."""
+_TRIED = f"UPDATE hub.merge_request SET attempts = 1 WHERE id = %s RETURNING {COLUMNS}"
+"""The person's request in place of one with an attempt: `executor._retried` first reads whether GitHub merged the head;
+the primary key."""
 _WROTE_NOTHING = ", ".join(f"'{outcome}'" for outcome in sorted(WROTE_NOTHING))
 _PERSON_WAITING = (
     f"m.unconfirmed_at IS NOT NULL AND (a.outcome IN ({_WROTE_NOTHING})"
@@ -662,6 +736,19 @@ def _end_stopped(
         return False
     audit(connection, cast(tuple[Any, ...], done), "cancelled", now=now, actor=actor, result="denied")
     return True
+
+
+def _end_hub_wait(
+    connection: Connection, org: UUID, repo: str, number: int, *, now: datetime, actor: UUID
+) -> int | None:
+    """Make room for a person's own request where a request of the hub waits in the queue, whatever it waits for
+    (ADR-1660 section 4): the hub's wait never holds a person's merge. The hub's request ends `cancelled` with the
+    reason `superseded`, audited with the person. The attempts it had, None where it freed no place."""
+    done = connection.execute(_HUB_WAIT_END, (now, now, org, repo, number)).fetchone()
+    if done is None:
+        return None
+    audit(connection, cast(tuple[Any, ...], done), "cancelled", now=now, actor=actor, result="denied")
+    return int(done[17])
 
 
 def _end_refused(
@@ -1275,8 +1362,7 @@ def enqueue_automatic(
     return view(row)
 
 
-EXECUTE_JOB = "merging.execute"
-"""The job of the merge executor (`merging.jobs`), woken by whoever gave it something to do (`agent_hub.jobs.wake`)."""
+EXECUTE_JOB = basewait.EXECUTE_JOB
 _FACTS_KEPT = (
     "UPDATE hub.merge_request SET looked_at = NULL WHERE id IN (SELECT m.id FROM hub.merge_request m"
     " WHERE m.org_id = %s AND m.repo = %s AND m.number = %s AND m.state = 'queued' AND m.enqueued_at IS NULL"

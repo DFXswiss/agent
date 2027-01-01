@@ -798,6 +798,11 @@ The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; S3
   S1c is built against the double; no run of its tests that need the hub's PostgreSQL is recorded for the final state of this change, and the one earlier run of the timing file on another commit is no evidence for it (`hub-call-inventory/F-PR2187.md`).
   Its tests (`tests/platform/hub/monitoring/test_delivery_redelivery.py`, `test_delivery_ledger_timing.py`) need the hub's PostgreSQL and are heavy test runs of the suite `platform-runner`, which run in no workflow ([ADR-4554](adr/4554-no-workflow-runs-a-heavy-suite.md)); only such a run would show that S1c works against the double.
   On GitHub's real hook it can be seen only after the release: the answer to a redelivery of the App's webhook and `GET /app/hook/config`.
+- Amended on 2026-12-31 (#4715): a gap no longer stays open after its last ask.
+  15 minutes later the job reads the delivery with its content (`GET /app/hook/deliveries/{id}`) and stores it through the route's checks, or closes its gap ([ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md), amendment of that day).
+  The reads count in the same 4 a pass and 240 an hour as the asks, so the ledger's most requests stay the same; normally it is one read per delivery five redeliveries did not bring.
+  A gap also closes `settled` once GitHub lists a later attempt the route refused with `400`, `403` or `413`.
+  Its tests are `tests/platform/hub/monitoring/test_delivery_reserve.py`.
 
 ### S2: hook kinds and every event
 

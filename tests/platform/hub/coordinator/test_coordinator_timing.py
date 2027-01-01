@@ -31,7 +31,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.autofix import store as autofix
 from agent_hub.automerge.rules import checks
-from agent_hub.coordinator import carry, enrol, failing, jobs, machine, nextstep, nextstore, store, texts
+from agent_hub.coordinator import carry, enrol, failing, jobs, machine, nextstep, nextstore, standstill, store, texts
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import HubPool, transaction
 from agent_hub.http import maximum
@@ -55,6 +55,7 @@ from tests.platform.hub.coordinator.test_coordinator import (
     _sweep,
     _tied,
 )
+from tests.platform.hub.measured import measured as figure
 from tests.platform.hub.monitorops.test_notices_timing import ENDED_SESSIONS, SEEDED, SESSIONS_SQL, _measure, _seed
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.quiet import quiet
@@ -383,6 +384,50 @@ def _timed(measured: tuple[tuple[str, Callable[[], None], Callable[[], None]], .
         spent.sort()
         print(f"\n{name}: median {spent[CALLS // 2] * 1000:.1f} ms, max {spent[-1] * 1000:.1f} ms over {CALLS} calls")
         assert spent[-1] < BOUND_S, f"{name} took {spent[-1] * 1000:.1f} ms"
+
+
+CLOSED = 10_000
+"""Closed tasks whose mode is still on, each with the kept state of two pull requests: about six times the 1,625 tasks
+production had in all on 2026-12-27 (`docs/platform/hub-call-inventory/V16.PR4177.md`)."""
+CLOSED_SQL = (
+    "WITH copied AS (INSERT INTO hub.task SELECT r.* FROM hub.task t, generate_series(1, %(closed)s) g,"
+    " LATERAL jsonb_populate_record(NULL::hub.task, to_jsonb(t) || jsonb_build_object('id', gen_random_uuid(),"
+    " 'number', t.number + 100000 + g, 'rank', t.rank || g::text || 'z', 'state', 'closed', 'status', 'completed',"
+    " 'closed_at', now())) r"
+    " WHERE t.id = (SELECT min(task_id::text)::uuid FROM hub.task_mode WHERE mode = %(mode)s) RETURNING id)"
+    " INSERT INTO hub.task_mode SELECT r.* FROM copied c, hub.task_mode tm,"
+    " LATERAL jsonb_populate_record(NULL::hub.task_mode, to_jsonb(tm) || jsonb_build_object('task_id', c.id)) r"
+    " WHERE tm.mode = %(mode)s AND tm.task_id ="
+    " (SELECT min(task_id::text)::uuid FROM hub.task_mode WHERE mode = %(mode)s)"
+)
+"""Copies of one of the tasks of `_jobs` and of its mode, closed (rows as `HOSTED_SQL` of the notices' test). They name
+their status themselves (`task_status_closed`): the trigger `task_status`, which completes a closed task, does not run
+for them."""
+
+
+@pytest.mark.timing
+def test_the_count_of_what_stands_still_is_measured_at_volume(ops: Ops, migrated_db: HubDatabase) -> None:
+    """The one statement of the gauge `agent_hub_coordinator_standstill`, which the job `storage.textfile` runs every
+    minute (ADR-1191 section 6): `JOBS` open tasks in the mode, each late with its newest pull request and with the
+    older one kept beside it, beside `CLOSED` closed ones of the same form, which count nothing. The slowest of `CALLS`
+    calls, each with the wait for the pool's connection, is the row `WORK coordinator.standstill` of the response times,
+    which alone judges it (ADR-3753)."""
+    _jobs(ops)
+    ops.desk.execute("UPDATE hub.task_mode SET driver_state = driver_state || jsonb_build_object('late', 'silent')")
+    _others(ops)
+    with migrated_db.admin(autocommit=False) as admin, admin.transaction():
+        # history, no writes of the hub: no trigger runs for it (`hub/sessions/test_task_works_timing.py`)
+        admin.execute("SET LOCAL session_replication_role = replica")
+        assert admin.execute(CLOSED_SQL, {"closed": CLOSED, "mode": store.MODE}).rowcount == CLOSED
+    quiet(migrated_db, "hub.task_mode", "hub.task")
+    slowest = 0.0
+    for _ in range(CALLS):
+        started = time.perf_counter()
+        with transaction(ops.hub.pool) as connection:
+            found = standstill.measured(connection)
+        slowest = max(slowest, time.perf_counter() - started)
+        assert found == {machine.SILENT: 0, store.REVIEW_LATE: 2 * JOBS, store.LIGHT_LATE: 0}
+    figure("coordinator.standstill", slowest, f"{JOBS} open and {CLOSED} closed tasks")
 
 
 OPEN = 5

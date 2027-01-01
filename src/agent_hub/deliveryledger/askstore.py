@@ -23,6 +23,11 @@ that starts with `hook`, one row of `gh_redelivery_budget` by its identity, or a
 - `answered`, after GitHub's answer: its row in `gh_redelivery`, the pending mark cleared, a gap GitHub cannot send
   again (`gone`) closed `expired`, an answer that is the hook's (or a request never sent) taking the gap's ask back,
   and the hook's hold set or cleared.
+- The read of a lost delivery's content (`contents`, ADR-2032, amendment of 2026-12-31): `arm_spent` makes the gaps due
+  whose asks an earlier version of the hub spent and left due for nothing, `take_content` counts the read before its
+  request as `take` counts an ask, `content_later` makes the gap of a read that did not leave due again, `close_content`
+  closes the gap by what the read brought, `note_hold` holds the hook after an answer that is the hook's, and
+  `repositories` names the core repositories to read again where GitHub has no content.
 - `note_address`: where the App's webhook posts, read at a time; None when that read failed.
 - `budgets`: what the operator's route shows of the asks per identity.
 """
@@ -32,11 +37,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
+from uuid import UUID
 
 from agent_hub.deliveryledger import store
 
 MAX_ASKS = 5
-"""Asks of one gap at most (`redelivery.WAITS`); the partial index `gh_delivery_gap_to_arm` holds this number."""
+"""Asks of one gap at most (`redelivery.WAITS`); a due gap with all of them spent is due for the read of its content.
+The partial index `gh_delivery_gap_to_arm` holds this number."""
 
 
 class NoRoom(Exception):
@@ -95,19 +102,46 @@ class Due:
     asks: int
     asked_at: datetime | None
     reason: str
+    repository_id: int | None = None
+    """The repository GitHub's list names for it, None when it named none."""
+    event: str | None = None
+    """The event GitHub's list names for it, None when it named none."""
+    delivered_at: datetime | None = None
+    """When GitHub sent that attempt, by its list (`signing.speaker`)."""
 
 
 DUE = (
-    "SELECT delivery_id, attempt_id, asks, asked_at, reason FROM hub.gh_delivery_gap"
+    "SELECT delivery_id, attempt_id, asks, asked_at, reason, repository_id, event, delivered_at"
+    " FROM hub.gh_delivery_gap"
     " WHERE hook = %(hook)s AND closed_at IS NULL AND ask_at IS NOT NULL AND ask_at <= %(now)s"
-    " ORDER BY ask_at, id LIMIT %(n)s"
+    f" AND (%(contents)s OR asks < {MAX_ASKS}) ORDER BY ask_at, id LIMIT %(n)s"
 )
 
 
-def due(connection: Any, hook: str, now: datetime, limit: int) -> list[Due]:
-    """The open gaps of the hook due at `now`, in the order they became due, at most `limit`."""
-    rows = connection.execute(DUE, {"hook": hook, "now": now, "n": limit}).fetchall()
-    return [Due(str(r[0]), int(r[1]), int(r[2]), r[3], str(r[4])) for r in rows]
+def due(connection: Any, hook: str, now: datetime, limit: int, *, contents: bool = True) -> list[Due]:
+    """The open gaps of the hook due at `now`, in the order they became due, at most `limit`; without `contents` only
+    those due for a redelivery, not for the read of their content."""
+    rows = connection.execute(DUE, {"hook": hook, "now": now, "n": limit, "contents": contents}).fetchall()
+    return [Due(str(r[0]), int(r[1]), int(r[2]), r[3], str(r[4]), r[5], r[6], r[7]) for r in rows]
+
+
+ARM_SPENT = (
+    "UPDATE hub.gh_delivery_gap g SET ask_at = GREATEST(%(now)s, g.asked_at + make_interval(secs => %(wait)s)) FROM ("
+    "SELECT id FROM (SELECT id, asks, ask_at, attempt_id FROM hub.gh_delivery_gap"
+    " WHERE hook = %(hook)s AND closed_at IS NULL AND reason = %(reason)s ORDER BY delivered_at LIMIT %(most)s) o"
+    f" WHERE asks >= {MAX_ASKS} AND ask_at IS NULL AND attempt_id IS NOT NULL LIMIT %(n)s) s"
+    " WHERE g.id = s.id RETURNING g.id"
+)
+
+
+def arm_spent(connection: Any, hook: str, now: datetime, *, wait: float, most: int) -> int:
+    """Make at most `BATCH` open gaps of each reason due for the read of their content whose asks are spent and that
+    are due for nothing (module docstring), `wait` seconds after their last ask; looked for among the oldest `most` of
+    each reason, since only a gap of many hours has its asks spent; how many."""
+    params = {"hook": hook, "now": now, "wait": wait, "most": most, "n": store.BATCH}
+    return sum(
+        len(connection.execute(ARM_SPENT, {**params, "reason": reason}).fetchall()) for reason in store.OPEN_REASONS
+    )
 
 
 TAKE_GAP = (
@@ -162,10 +196,85 @@ def take(
     }
     if connection.execute(TAKE_GAP, params).fetchone() is None:
         return False
+    _spend(connection, params)
+    return True
+
+
+def _spend(connection: Any, params: dict[str, Any]) -> None:
+    """Count one request of the identity in the estimated rolling hour, `NoRoom` when it holds `bound` already."""
     connection.execute(BUDGET_ROW, params)
     if connection.execute(TAKE_BUDGET, params).fetchone() is None:
-        raise NoRoom(identity)
+        raise NoRoom(params["identity"])
+
+
+TAKE_CONTENT = (
+    "UPDATE hub.gh_delivery_gap SET ask_at = %(next)s WHERE hook = %(hook)s AND delivery_id = %(delivery)s"
+    f" AND closed_at IS NULL AND NOT ask_pending AND asks >= {MAX_ASKS} RETURNING id"
+)
+
+
+def take_content(
+    connection: Any,
+    hook: str,
+    gap: Due,
+    *,
+    identity: str,
+    bound: int,
+    next_at: datetime,
+    hour: datetime,
+    rest: float,
+    now: datetime,
+) -> bool:
+    """Count the read of the content of `gap` before its request, in the same hour and under the same bound as an ask
+    (`take`), and make the gap due again at `next_at`, should the read bring nothing that closes it; the gap's asks do
+    not move. False when the gap is no longer open."""
+    params = {
+        "hook": hook,
+        "delivery": gap.delivery_id,
+        "now": now,
+        "next": next_at,
+        "identity": identity,
+        "hour": hour,
+        "rest": rest,
+        "bound": bound,
+    }
+    if connection.execute(TAKE_CONTENT, params).fetchone() is None:
+        return False
+    _spend(connection, params)
     return True
+
+
+def content_later(connection: Any, hook: str, gap: Due, at: datetime) -> None:
+    """Make `gap` due for the read of its content at `at`, without a count: now for a read that did not leave, as
+    `answered` does for an ask (`back`; the identity's hour keeps that count), later for one no hook speaks for."""
+    connection.execute(TAKE_CONTENT, {"hook": hook, "delivery": gap.delivery_id, "next": at})
+
+
+CLOSE_CONTENT = (
+    "UPDATE hub.gh_delivery_gap g SET reason = COALESCE(%(reason)s, g.reason), closed_at = %(now)s,"
+    " closed_by = %(by)s FROM (SELECT id, reason AS was FROM hub.gh_delivery_gap WHERE hook = %(hook)s"
+    " AND delivery_id = %(delivery)s AND closed_at IS NULL) o WHERE g.id = o.id RETURNING o.was"
+)
+
+
+def close_content(
+    connection: Any, hook: str, delivery_id: str, *, by: str, reason: str | None, now: datetime
+) -> list[str]:
+    """Close the open gap of `delivery_id` after the read of its content: `stored`, `expired`, or `settled` with the
+    refusal's `reason`; the reason it had while open (none when it is no longer open)."""
+    params = {"hook": hook, "delivery": delivery_id, "by": by, "reason": reason, "now": now}
+    return [str(row[0]) for row in connection.execute(CLOSE_CONTENT, params).fetchall()]
+
+
+REPOSITORIES = (
+    f"SELECT id FROM hub.core_repo WHERE github_id = %s AND unlisted_at IS NULL ORDER BY id LIMIT {store.MAX_HOOKS}"
+)
+
+
+def repositories(connection: Any, github_id: int) -> list[UUID]:
+    """The listed core repositories with GitHub's ID `github_id`: one, or one per organization that lists it. The table
+    holds the organizations' listed repositories, some tens of rows."""
+    return [row[0] for row in connection.execute(REPOSITORIES, (github_id,)).fetchall()]
 
 
 ANSWER_LOG = (
@@ -227,6 +336,11 @@ def answered(
     if note_hook:
         connection.execute(ANSWER_HOOK, params)
     return [str(row[0]) for row in rows] if outcome == "gone" else []
+
+
+def note_hold(connection: Any, hook: str, hold: datetime | None, now: datetime) -> None:
+    """Hold the hook's requests for its gaps until `hold`, one more hold in a row; None: end its holds in a row."""
+    connection.execute(ANSWER_HOOK, {"hook": hook, "hold": hold, "now": now})
 
 
 def note_address(connection: Any, hook: str, state: str | None, now: datetime) -> None:
