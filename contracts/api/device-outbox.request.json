@@ -5,6 +5,18 @@
   "description": "at most 500 items and 4 MiB; the pushes of a device are paced by a token bucket of one push per 100 ms with a reserve of 10 pushes (ADR-048)",
   "type": "object",
   "properties": {
+    "needs": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "ticks"
+        ]
+      },
+      "minItems": 1,
+      "maxItems": 1,
+      "description": "what the hub must take to read the items (ADR-062 section 3, contracts/changes/ADR-062-needs-of-a-push.md): ticks, the field of a combined runtime item. A hub that does not know this field or a name in it refuses the whole push with 400 request_invalid and stores no receipt. Absent when no item needs anything, for an item the hub has already, and from an older runner; never null"
+    },
     "items": {
       "type": "array",
       "items": {
@@ -12,6 +24,10 @@
       },
       "minItems": 1,
       "maxItems": 500
+    },
+    "ahead": {
+      "type": "boolean",
+      "description": "true: the items are the steps of one session's start (session_transition of vm_assigning and vm_ready, each at most once, ascending, without resync), sent before older items of the device, which stay in its outbox as they do (ADR-048); the push leaves the stream position and the receipts unchanged, acked_through names that position, and a step the hub has already is replayed; only to a hub whose device state names starts_ahead; absent or false: the next items of the stream"
     }
   },
   "required": [

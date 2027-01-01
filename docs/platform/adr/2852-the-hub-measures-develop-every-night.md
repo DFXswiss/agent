@@ -18,6 +18,8 @@ Amended on 2026-12-31 ([#4740](https://github.com/DFXswiss/agent/pull/4740)): ha
 Amended on 2026-12-31 ([#4811](https://github.com/DFXswiss/agent/pull/4811)): a device something waits for gets such a VM only when no measuring VM is there and none ended there within 60 seconds, so two of them never hold it in turns (point 12).
 Amended on 2026-12-31 ([#4804](https://github.com/DFXswiss/agent/pull/4804)): a run with a list the hub refused ends at once with a reason of its own (point 1).
 Amended on 2026-12-31 ([#4851](https://github.com/DFXswiss/agent/pull/4851)): the hub also starts a run of the rows that would soon be too old, so no row turns develop red only because time passed ("The renewal between the nights").
+Amended on 2027-01-01 ([#5052](https://github.com/DFXswiss/agent/pull/5052)): the VMs of a renewal whose row is soon too old go before waiting test runs, on one device per repository at a time, and a row whose VM no device takes is named (points 3 and 12, "The renewal between the nights").
+Amended on 2027-01-01 ([#5062](https://github.com/DFXswiss/agent/pull/5062)): the transaction that writes a standstill also sends its frames, every event counts by its own time, the named reason is that of the run itself, and an error while the hub writes one is shown at the run (point 20).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -56,7 +58,7 @@ Amended on 2026-12-31 ([#4851](https://github.com/DFXswiss/agent/pull/4851)): th
 3. A run is a list of jobs, and a job is one VM: one per test run, one per batch of endpoints, and the last ones enter the results.
    The hub plans them from the two lists of develop it holds itself ([ADR-2784](2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md)), so no VM reads a list.
    One VM renews or enters at most 200 rows, so that its report stays below 100 ms ([E-87](../KONZEPT.md#e-87)).
-   The VM that enters the results is placed first, then the longest job.
+   The urgent VMs of the renewals are placed first (point 12), then the VM that enters the results, then the longest job.
 4. The repository's own scripts run, measure and enter.
    The hub keeps the line a script printed for a row and gives it back to the script that enters it; it knows no format of a repository beyond that.
 5. The device reports the finished rows of a VM when it ends, also when it was lost; the hub keeps them at once, so a restart of the hub loses none.
@@ -106,6 +108,14 @@ Amended on 2026-12-31 ([#4851](https://github.com/DFXswiss/agent/pull/4851)): th
     A VM the hub gave up, by a stop or because its device was offline, counts within every bound until its device has written that it ended, at most two hours after its start: no VM lives longer.
     CI checks and test runs go first: while one waits for a device, no measuring VM is placed on a device that could run it, whatever room it has now, and the VMs that already run stay (`agent_hub.measuring.precedence`).
     A check no device has room for waits at its CI controller, which asks the hub for room again every few seconds; the hub keeps for 60 seconds that it answered no (`hub.ci_wait`), so it knows of that check as well.
+    An urgent renewal goes before the test runs (amendment of 2027-01-01, [#5052](https://github.com/DFXswiss/agent/pull/5052)): on that day about 30 test runs waited, some for more than an hour, and behind them a renewal could end too late for its row.
+    Urgent is a VM of a renewal between the nights that measures or enters a row which is too old within the lead time; the row that is too old first comes first, also over several repositories.
+    Only a row without a result counts: a VM repeated after a loss for rows that merely came along waits behind the test runs ([#5130](https://github.com/DFXswiss/agent/pull/5130)).
+    While no device nothing waits for takes such a VM, it goes to one that test runs alone wait for, without the 60 seconds and beyond the share described below.
+    That is one device per repository at a time: the one its run has its VMs on, any one while it has none, and no further one while its VMs are on two.
+    The share stays open to a renewal as to every run, so a second device can still take a VM of it by that rule.
+    A CI check keeps its turn before it, because a pull request waits for its checks, and the run of the night and one by hand keep their place behind the test runs.
+    It lifts nothing else: the free share for people, every bound, the device that stays for the CI, the low load for endpoints and the room of the device hold for it, and nothing that runs is ended for it.
     A guaranteed share keeps a run going whatever waits (amendment of 2026-12-31, [#4740](https://github.com/DFXswiss/agent/pull/4740)): while an organization has fewer placed measuring VMs than half of those its setting allows in all, rounded up, the next one is placed although a check or a test run waits.
     That is 4 of the default 8 VMs, and the setting moves it: no number of its own is set.
     Before, one check or test run without room held every device that could run it, without an end, so on a day with something always waiting a run got no VM for hours.
@@ -186,12 +196,15 @@ Amended on 2026-12-31 ([#4851](https://github.com/DFXswiss/agent/pull/4851)): th
     A run moves with its start, its plan, and every VM of it that is there, ends after its start or is lost.
     While it measures or enters its results, a VM of any run of its organization moves it as well: it waits for its turn within the bounds of point 12.
     A VM is there once its device asked for its source (point 19), which it does only from the VM it obtained; `hub.measuring_source` keeps that request.
-    The claim before it moves nothing, because the device can still refuse the VM for lack of room; neither does a placement that a device refused or never started, nor a VM given up without a start.
+    The claim before it moves nothing, because the device can still refuse the VM for lack of room; neither does a placement that a device refused or never started, nor a VM given up without a start, nor one whose run was stopped between the claim and the VM.
     Only a run that waits for its pull request also counts from the end of a VM given up without a start: that end moved it on, so an older standstill is over and the time before says nothing about the pull request.
-    A loss counts from its own time, whichever run of the organization the VM belongs to.
+    A loss and an end count from their own time, whichever run of the organization the VM belongs to and however long ago it started: after a long outage the hub finds VMs lost whose start is many hours old.
     The time is the longest a sound run can be without such an event: a VM ends or is lost within 2 hours, and one nobody starts is given back after 15 minutes.
     The run keeps since when, when the hub noticed and why, as far as the hub's own rows show it; the page and `measure list` show them beside the counts of the waiting VMs.
-    The first of these that holds is the reason: the hub did not plan the VMs or write the pull request, a VM is there and has reported nothing since, the task is not named or has no session, no online device hosts measuring VMs, devices got VMs and did not start them, or the hub placed none.
+    The first of these that holds is the reason: the hub did not plan the VMs or write the pull request, a VM of the run is there and has reported nothing since, the task is not named or has no session, no online device hosts measuring VMs, a device had a VM of the run for 15 minutes and did not start it, or a VM of the run was given back since it last moved.
+    The last refusal says why: the hub had no order for the VM (`no_order`), or its device did not start it.
+    VMs of other runs are the reason only where they fill the guaranteed share of point 12 or are on every device that hosts such VMs; else the hub placed none of this run.
+    A VM placed just before the look is no reason: it kept nothing from moving.
     An error while the hub looks for the reason leaves the reason `unknown` and takes no notice away.
     The assignee of the organization's task (point 12), else its owner, gets one notice per standstill, while that person reads its workgroup: the VMs belong to that task and are billed to it.
     Without a setting there is no such person, and the page alone says it.
@@ -202,9 +215,13 @@ Amended on 2026-12-31 ([#4851](https://github.com/DFXswiss/agent/pull/4851)): th
     Each end the job still finds after that is logged as a defect of the event path, with the ID of the run alone (`agent_measuring_standstill_missed_total`).
     A device's request only sends that signal: it waits for no judgement and fails with none.
     A begin and an end go to the open pages as the frame `pulls` with `measuring` ([E-105](../KONZEPT.md#e-105)).
+    The transaction that writes them sends this frame and that of the notice by `NOTIFY` (`agent_hub.stream.bus.tell`), also the one that ends a run that stands still.
+    PostgreSQL delivers them with the commit to every hub process that listens, and a process that listens again after a gap has all its pages read anew; so nothing is left to send after the commit, also when the process stops there, and nothing has to be tried again.
+    A change that cannot be told is not written: the next look does both again, and the error is at the run.
     A look of the job is one statement over the runs under way, and one after an event is one statement while no run of the organization stands still, both without a lock and without a write.
     Only a begin or an end is written, in a transaction of its own that waits for no lock: a run or the audit chain another transaction holds is tried again for half a second after an event, and is left to the next minute then.
     An error while the hub writes the standstill of one run is logged and holds no other run; the job looks at that run again a minute later.
+    The run keeps the kind of the error and since when it happens (`stands_failed`), which the page and `measure list` show until a look works again; the text of the error stays in the log.
     It starts no session, no model and no VM, and sends nothing to a device: a person decides what to do.
     The notice has no preference and no push variant, as the first step.
 
@@ -265,7 +282,7 @@ A row of develop turns the branch red 72 hours after its run, although nothing c
 On 2026-12-31 the row `repository/contracts` was too old at 01:20 in Zurich, 40 minutes before the window of the night opened, and no part of the hub looked at the age of a row to start a run.
 The job `measuring.renew` does so every five minutes (`agent_hub.measuring.renewal`), because no event says that time passed ([E-105](../KONZEPT.md#e-105)).
 
-- The run is one like that of the night: the same start, plan, placement, bounds and pull request, only with fewer rows.
+- The run is one like that of the night: the same start, plan, bounds and pull request, only with fewer rows; its urgent VMs are placed before waiting test runs (point 12).
   It has neither a night nor a person, by which the hub and the pages know it, and only the hub of production starts it, as it does the nights.
 - It starts when a row in order would be too old within the lead time, and takes along the rows that follow within 6 hours, so that rows of the same night give one run.
   The hub takes the maximum age from the rule of the branch (`agent_hub.pulls.owner.MAX_AGE`), and an ignored row is due only once its ignore ends as well.
@@ -289,12 +306,18 @@ The job `measuring.renew` does so every five minutes (`agent_hub.measuring.renew
   One whose new result waits in an open pull request of any measuring run has the reason `to_merge`, the pull request and the time by which it has to be merged, before and after the expiry.
   One the hub starts no further run for has the reason of the last one.
   One that is due while the hub does not hold the lists of develop has `lists_refused` at once, when the hub refused a list, or `lists_not_read` after 15 minutes: after every push the hub reads the lists again, and that takes no person.
+  One whose renewal is under way while its VM is not there for an hour has `not_placed` (amendment of 2027-01-01, [#5052](https://github.com/DFXswiss/agent/pull/5052)): the hub goes on trying, and a person can make room or measure the row in time.
+  The VM is there once its device asked for its source (point 20), so a device that takes it and gives it back, however often, leaves the row named ([#5130](https://github.com/DFXswiss/agent/pull/5130)).
+  Once the hub gave up that VM, the row has the reason of that end, `no_room` or `too_late`, while the other VMs of the run go on.
+  Such a reason goes before `to_merge`: the run measures only rows whose open result is too old soon as well.
+  It is the reason a run that stands still has for the same cause (point 20), but it comes after one hour and for the row, while VMs of other runs may still start.
 - The hub stores these rows and how many they are in `measuring_setting.given_up`, and a request only reads one page of them ([E-101](../KONZEPT.md#e-101)).
   Every row is stored: each is a row of a list of develop, of which the hub takes at most 5,000 per list, and one takes about 0.2 KB (calculated).
   The history of the setting (`hub.row_history`) leaves them out, because they follow from the lists, the runs and the pull requests, which keep a history of their own, and every change would copy all of them.
   The page of the runs shows the first three and leads to the list page of every one with the hub's number.
-- They are stored in the transaction of the event that changes them ([E-105](../KONZEPT.md#e-105)): the end or the stop of a run, its pull request opened, merged, closed, opened again or moved to another base, a list of develop read, refused or changed by a push, a repository that joins or leaves the list of the organization, and another lead time.
-  The job keeps only what the passing of time changes, as when a row enters the lead time, and logs every other row it has to correct as a defect of the event path.
+- They are stored in the transaction of the event that changes them ([E-105](../KONZEPT.md#e-105)): the end or the stop of a run, a VM the hub gives up, its pull request opened, merged, closed, opened again or moved to another base, a list of develop read, refused or changed by a push, a repository that joins or leaves the list of the organization, and another lead time.
+  The first request of a VM a named row waited for stores them right after its own transaction, on the worker of the signal `measuring.moved`.
+  The job keeps only what the passing of time changes, as when a row enters the lead time or its VM is not there for an hour, and logs every other row it has to correct as a defect of the event path.
   It tells them apart by what the same data gave when the hub last looked (`given_up_at`), so an outage of hours logs no defect.
 - A change sends the browsers of the organization one frame `pulls` with `measuring` after the commit, and the open pages read the rows again; an unchanged answer and a rollback send none.
 - The rows are only shown, so they are stored in a savepoint: an error in it is logged, leaves the work of the event as it is, and the next pass of the job stores the rows.
@@ -314,6 +337,7 @@ A row can still turn develop red by its age:
 
 - Nobody merges the pull request in time; the page names it with its deadline.
 - All three runs failed, or a person stopped one; the page names the reason.
+- No device has room for its VM beside the free share; the page names it after an hour.
 - It enters the lead time while a run of the repository is under way, and that one ends late.
   With 24 hours this is a row that ends from 02:00 on and that the night before did not renew either: the run of the night ends in the evening as a rule and within 24 hours at the latest, so little time or none stays for the merge.
   A lead time of 48 hours leaves a day more, and with 4 hours the same holds for every row that ends from 06:00 on.
@@ -361,6 +385,10 @@ A row can still turn develop red by its age:
   So the measuring VMs hold it at most until the last of those that were there has ended: a placed VM starts within 15 minutes and ends at most 2 hours after its start.
   Then the device stays free of measuring VMs for 60 seconds, but for the two cases point 12 names.
   Whether what waits gets the device then depends on everything else there, so this is no bound on how long a check or a test run waits.
+- An urgent renewal is next among the measuring VMs, but the hub keeps no device free for it.
+  A waiting test run is tried every 3 seconds and needs no free share, the renewal every 5 seconds and beside it, so on a full fleet a test run can still take room that comes free first.
+  What the rule takes from the test runs is at most one device per repository that renews, and there never more than the bounds allow.
+  It costs no further statement per pass: the one that reads the waiting VMs also reads the rows of the renewals under way.
 - The last limit of 20 hours leaves about 5 hours beside the 15.0 hours of the four for the fifth repository, whose list these figures do not hold, and for waiting.
   The VMs of a run of 02:00 that still wait at 22:00 end then; one placed just before starts within 15 minutes and lasts at most 2 hours, so the last results are entered from 00:15 on, and the VMs that enter them have ended by 04:15, before the start of the next night closes at 05:00.
 - In the night to 2026-12-31 two runs had every VM waiting from 02:00 on, and nobody was told before the limits of 12 and 20 hours; such a night is told at 04:15 (point 20).
@@ -380,6 +408,7 @@ A row can still turn develop red by its age:
 - **A standstill counted per run alone**: with 8 VMs at a time a run waits hours for its turn behind another one, and every such night would be reported.
 - **The claim of a VM as progress**: a device claims a VM before it obtains it, so each refusal for lack of room would end the standstill and begin and tell the same one again.
 - **The judgement inside the transaction of the event**: a device's request would wait for it and could fail with it.
+- **A kept announcement with tries of its own**: a column that says what was told, a pass that sends the rest and a last try that is logged; the frames sent by the transaction itself leave no moment in which something is written and not told.
 - **The check inside `measuring.place`**: an error of that job is one of the reasons a run stands still, so it would not be told, and it would look every 5 seconds for something that takes hours.
 - **A job of its own**: `measuring.night` runs every minute already and places nothing, so one more job would only add its own ticks.
 - **A session per run**: it needs a model, and the run has to work while every model provider is down.
@@ -395,4 +424,6 @@ A row can still turn develop red by its age:
 - **A share of its own in the setting**: one more number to keep right, while half of the bound in all follows it.
 - **A share of cores instead of VMs**: the small VMs would fill it again and again, and a VM of 8 cores would wait until none of them is left.
 - **Ending a running measuring VM for a waiting check**: its work would be lost and repeated, and the bounds already leave most of every device to others.
+- **A device kept free for an urgent renewal**: test runs would wait beside free room, and it needs a mark every start of a VM has to read.
+- **An urgent renewal before CI checks**: a pull request and a release wait for a check, and a check no device has room for would wait behind a VM of up to two hours.
 - **One row per run with its results as one document**: every finished result would rewrite it, and two results at the same moment would wait for each other.

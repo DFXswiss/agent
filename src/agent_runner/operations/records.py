@@ -41,7 +41,7 @@ session.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -206,16 +206,16 @@ def references(op_type: str, result: Mapping[str, Any]) -> dict[str, Any]:
     return kept
 
 
-DEVICE_ONLY = ("head_repo_id", "head_repo_id_kept", "undecided_at")
+DEVICE_ONLY = ("head_repo_id", "head_repo_id_kept", "undecided_by")
 """The keys of a result only this device's plain `result` column keeps (`contexts.store.pull_of_branch`): GitHub's
 immutable ID of the repository of the head, and whether the response cache gave it (`github.ops.confirmed`); and of a
-pull request found after a lost answer that another session may have opened, its time (`operations.creations`). The
-session's answer, the `operation.result` event and the sealed result never name them (`stripped`), so no contract,
-no guest, no hub and no older runner sees a key it does not know. One
-rule (Review 2 of #4439): nothing leaves the device without `stripped` - a fresh result in `pipeline._finish`, the
-sealed one in `_sealed`, every `Operation` read from the store in `_row` (also a duplicate's original whose sealed
-result does not open, answered from its plain references), and a central executor's result in
-`central.operations.Executor`; only SQL on the plain column reads them."""
+pull request found after a lost answer that another session may have opened, the IDs of what that session sent
+(`operations.creations`). The session's answer, the `operation.result` event and the sealed result never name them
+(`stripped`), so no contract, no guest, no hub and no older runner sees a key it does not know. One rule: nothing
+leaves the device without `stripped` - a fresh result in `pipeline._finish`, the sealed one in `_sealed`,
+every `Operation` read from the store in `_row` (also a duplicate's original whose sealed result does not open,
+answered from its plain references), and a central executor's result in `central.operations.Executor`; only SQL on
+the plain column reads them."""
 
 
 def stripped(result: Mapping[str, Any]) -> dict[str, Any]:
@@ -365,7 +365,7 @@ REFERENCES: dict[str, tuple[str, ...]] = {
     "github.push": ("sha", "fork", "head_repo_id", "head_repo_id_kept"),
     "github.create_pull_request": (
         *("number", "url", "id", "draft", "existing", "fork"),
-        *("head_repo_id", "undecided_at"),  # `operations.creations`: who opened it is undecided
+        *("head_repo_id", "undecided_by"),  # `operations.creations`: who opened it is undecided
     ),
     "github.create_branch": ("branch", "sha", "fork"),  # `watch.MOVED`: a fork's pull request moved into the repo
     "github.bundle": ("head_sha",),
@@ -381,7 +381,7 @@ REFERENCES: dict[str, tuple[str, ...]] = {
 `workvm.full_suite`, `contexts.store`, `github.watch` with `MOVED`, `ci.area`, ...) or read from the
 plain column in Python (`contexts.involvement`, `reviews.store`): numbers, SHAs, branch and repository names, run IDs,
 flags such as `up_to_date`, a pull request's state `open` or `closed` (#2439), the A38 check's `{run, head}` -
-references, never content. Of `head` only `ref` and `sha` (`references`); `head_repo_id` and `undecided_at` are
+references, never content. Of `head` only `ref` and `sha` (`references`); `head_repo_id` and `undecided_by` are
 `DEVICE_ONLY`. Every other type keeps `{}`. A key read in SQL that is not listed here fails
 `test_every_result_key_the_runner_reads_in_sql_is_kept_in_plaintext`, one `contexts.involvement` reads
 `test_every_result_key_the_involvement_reads_is_kept_in_plaintext`."""
@@ -403,7 +403,7 @@ RESULT_KEYS = {
     ),
     "github.push": (
         frozenset({"branch", "sha", "url"}),
-        frozenset({"fork", "commits", "before", "boundaries", "base"}),
+        frozenset({"fork", "fork_of", "commits", "before", "boundaries", "base"}),
     ),
     "review.verdict": (
         frozenset({"verdict_id", "repo", "number", "head_sha", "outcome", "profile"}),
@@ -479,17 +479,28 @@ BRANCH_TYPES = ("github.create_branch", "github.commit", "github.push")
 """The types that write a task's branch where the acting identity may write: the repository or its fork (`fork`)."""
 
 
-async def branch_fork(conn: AsyncConnection[Any], task_id: str, repo: str, branch: str) -> bool | None:
-    """The task's newest succeeded write of the branch **on this device** (`BRANCH_TYPES`) was made in a fork of
-    `repo`; None without one (`results.branch_fork` reads those of another device)."""
+async def branch_fork(conn: AsyncConnection[Any], task_id: str, repo: str, branch: str) -> tuple[bool, str] | None:
+    """Whether the task's newest succeeded write of the branch **on this device** (`BRANCH_TYPES`) was made in a fork of
+    `repo`, with the ID of its `operation.result` event; None without one. The ID is a UUIDv7 made when the write ended,
+    so it orders this device's writes among those of another device (`results.branch_fork`)."""
     cur = await conn.execute(
-        "SELECT result->>'fork' IS NOT NULL FROM runner.operation WHERE task_id = %s AND type = ANY(%s)"
+        "SELECT result->>'fork' IS NOT NULL, coalesce(result_event_id, id)::text FROM runner.operation"
+        " WHERE task_id = %s AND type = ANY(%s)"
         " AND state = 'succeeded' AND lower(params->>'repo') = lower(%s) AND params->>'branch' = %s"
-        " ORDER BY id DESC LIMIT 1",
+        " ORDER BY coalesce(result_event_id, id) DESC LIMIT 1",
         (task_id, list(BRANCH_TYPES), repo, branch),
     )
     row = await cur.fetchone()
-    return None if row is None else bool(row[0])
+    return None if row is None else (bool(row[0]), str(row[1]))
+
+
+async def ran_here(conn: AsyncConnection[Any], operations: Sequence[str]) -> set[str]:
+    """Those of `operations` that ran **on this device**: their rows are read, never their events."""
+    cur = await conn.execute(
+        "SELECT id::text FROM runner.operation WHERE id = ANY(%s::uuid[])",
+        (list(operations),),
+    )
+    return {str(row[0]) for row in await cur.fetchall()}
 
 
 async def pull_opener(conn: AsyncConnection[Any], task_id: str, repo: str, number: int) -> str | None:

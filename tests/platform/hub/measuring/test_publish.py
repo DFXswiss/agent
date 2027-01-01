@@ -21,10 +21,9 @@ from agent_hub.dfx_app.results import BRANCH
 from agent_hub.http import maximum
 from agent_hub.measuring import publish, rules, store, text, writer
 from agent_hub.pulls import lists
-from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.measured import measured
-from tests.platform.hub.measuring.support import CORE, TESTS, TIMES, GitHub, prompted
+from tests.platform.hub.measuring.support import CORE, TESTS, TIMES, GitHub, heard
 from tests.platform.hub.quiet import quiet
 
 NOW = datetime(2026, 12, 27, 1, 0, tzinfo=UTC)
@@ -1119,18 +1118,19 @@ def test_a_run_that_changed_nothing_opens_no_pull_request(scene: Scene) -> None:
 
 @pytest.mark.parametrize(("ends", "state"), [(result("red", "fail", "pass"), "done"), (KEPT, "failed")])
 def test_the_end_of_a_run_that_stands_still_reaches_the_page(
-    scene: Scene, published: MemoryPublisher, ends: tuple[store.Report, str | None, str | None], state: str
+    scene: Scene, migrated_db: HubDatabase, ends: tuple[store.Report, str | None, str | None], state: str
 ) -> None:
-    """With its pull request and without one: the job sends the event after its commit (`measuring.signals`)."""
+    """With its pull request and without one: the transaction that ends the run tells every hub process, also when the
+    job stops right after it, before its event."""
     run = scene.run(ends)
     scene.connection.execute(
         "UPDATE hub.measuring_run SET stands_since = %s, stands_at = %s, stands_why = 'not_published' WHERE id = %s",
         (scene.now, scene.now, run),
     )
-    with prompted(scene.context):
+    with heard(migrated_db.writer_url) as frames:
         assert scene.publish() == 1
+        sent = [(str(item.audience.id), item.data) for item in frames.items() if item.frame == "pulls"]
     assert scene.state(run)[0] == state
-    sent = [(str(item.audience.id), item.data) for item in published.items() if item.frame == "pulls"]
     assert sent == [(str(ORG), {"org_id": str(ORG), "measuring": True})]
 
 

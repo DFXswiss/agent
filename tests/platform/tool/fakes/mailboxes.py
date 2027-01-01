@@ -1,5 +1,5 @@
 """Mailboxes in the hub fake as `agent_hub.mailboxes.routes` and `store` run them (ADR-099, 03-api.md section 4.8).
-Installed by the tests of this area (`install`), not by `HubFake.start`:
+Installed by `HubFake.start`, because a rotation of `CK` reads the mailboxes of every account:
 
 - `records` by ID: `{owner_id, primary, record, use}` (`use` the plaintext mirror or None); a user's first mailbox is
   primary;

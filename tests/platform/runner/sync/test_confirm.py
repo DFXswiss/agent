@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -118,6 +119,42 @@ def test_an_answer_that_comes_while_the_state_is_read_counts() -> None:
         found = Confirmations(state, ask_s=0.001)
         found.expect(SID)
         assert await found.outcome(SID) == "failed"
+
+    run(body)
+
+
+def test_the_waiting_starts_share_the_reads_of_the_device_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Red before: each start read a state of its own every `ask_s`."""
+    now = 0.0
+    monkeypatch.setattr(confirm, "time", SimpleNamespace(monotonic=lambda: now))  # the loop keeps its own clock
+
+    async def body() -> None:
+        nonlocal now
+        states = States(HubTransportError("unreachable"), listing("requested"), listing("vm_ready"))
+        found = Confirmations(states)
+        sids = [SID, uuid(), uuid()]
+        for sid in sids:
+            now += 1
+            found.expect(sid)
+        now = 11.0
+        # a read that failed is shared as well, and so is one that says nothing yet
+        assert [await found._listed(sid) for sid in sids] == [None] * 3
+        assert states.reads == 1
+        now = 21.0
+        assert await asyncio.gather(*(found._listed(sid) for sid in sids)) == [None, WITHDRAWN, WITHDRAWN]
+        assert states.reads == 2
+        # an answer to the push that names no outcome asks for a state read after it
+        now = 22.0
+        found.answered(SID, "replayed")
+        now = 23.0
+        assert await found.outcome(SID) == CONFIRMED
+        assert states.reads == 3
+        # a start taken up after a restart never takes a state read before
+        now = 24.0
+        found.ask(SID)
+        now = 25.0
+        assert await found._listed(SID) == CONFIRMED
+        assert states.reads == 4
 
     run(body)
 

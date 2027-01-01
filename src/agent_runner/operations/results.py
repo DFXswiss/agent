@@ -22,6 +22,8 @@
   run a `github.rerun` names must belong to one of them, ADR-552).
 - `task_verdicts(...)`: the `review.verdict` results of the task that ran on any device of its workgroup, the same way,
   with the session and the time of their signed headers (`github.list_reviews`).
+- `registered_outcome(...)`: the outcome of one operation of the task that ran on another device, the same way
+  (`get_operation` of a session that moved devices, ADR-4685).
 - `fetch_named(...)`: a device that began the workgroup's scope at its present position (ADR-538 section 6a) keeps no
   result written before; the attested results of `task_commits`/`task_pulls` and the original of a duplicate
   (`pipeline._duplicate`) are fetched as named, by their operation.
@@ -244,6 +246,26 @@ async def _attested(
     return sorted(found, key=lambda item: (item.at, item.operation_id))
 
 
+async def registered_outcome(
+    context: Any, pool: Any, found: device_api.Registered, *, task_id: str, wg_id: str, storage_key: bytes
+) -> Outcome | None:
+    """The outcome of an operation of the task that another device ran, from exactly the result event the hub
+    registered for it (`queries.device_api.registered`): fetched when this device does not keep it yet, opened again
+    with its signature, its signed header naming the task and its body the operation. None without such an event."""
+    if found.result_event_id is None:
+        return None
+    await fetch_named(context, pool, wg_id, {found.operation_id: found.result_event_id})
+    async with store_session(pool) as conn:
+        cur = await conn.execute(
+            "SELECT author_sig, sealed FROM runner.operation_result WHERE event_id = %s AND operation_id = %s"
+            " AND wg_id = %s AND sealed->'header'->>'task' = %s",
+            (found.result_event_id, found.operation_id, wg_id, task_id),
+        )
+        stored = await cur.fetchone()
+        body = None if stored is None else await open_stored(conn, storage_key, wg_id, stored[1], str(stored[0]))
+    return None if body is None or body.get("operation_id") != found.operation_id else outcome_of(body)
+
+
 VERDICT_TYPE = "review.verdict"
 VERDICTS_READ = device_api.MAX_OPERATIONS
 """At most the newest registered verdicts of a task `task_verdicts` opens; more make its answer incomplete."""
@@ -316,8 +338,8 @@ async def fetch_named(context: Any, pool: Any, wg_id: str, operations: Mapping[s
 PULL_TYPE = "github.create_pull_request"
 _PULL_URL_RE = re.compile(r"^https://[^/]+/([A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100})/pull/([1-9][0-9]{0,9})$")
 PUSH_TYPE = "github.push"
-_PUSH_URL_RE = re.compile(r"https?://[^/]+/[A-Za-z0-9-]{1,39}/([A-Za-z0-9._-]{1,100})/tree/")
-"""The page of a pushed branch; the group is the repository's name without its owner (`branch_fork`)."""
+_PUSH_URL_RE = re.compile(r"https?://[^/]+/([A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100})/tree/")
+"""The page of a pushed branch; the group is the repository it was pushed to (`_pushed_for`)."""
 
 
 async def task_pulls(
@@ -379,48 +401,88 @@ async def own_commits(
         return await task_commits(conn, task_id, wg_id=wg_id, storage_key=storage_key, attested=attested)
 
 
+class Unread(Exception):
+    """What the task did on another device could not be read: the hub did not name its operations, or a result it named
+    could not be fetched or opened. Never the same as an operation that is not there."""
+
+
+async def _elsewhere(context: Any, pool: Any, task_id: str, types: Sequence[str]) -> list[records.Attested]:
+    """The task's succeeded operations of `types` on another device as the hub registered them, in the order they ended
+    (their result events are UUIDv7); `Unread` when the hub does not name them."""
+    every = await device_api.task_operations(context, task_id, types)
+    if every is None:
+        raise Unread
+    async with store_session(pool) as conn:
+        here = await records.ran_here(conn, [item.operation_id for item in every])
+    return sorted((item for item in every if item.operation_id not in here), key=lambda item: item.result_event_id)
+
+
 async def commit_result(
-    context: Any, pool: Any, task_id: str, sha: str, *, wg_id: str, storage_key: bytes
+    context: Any, pool: Any, task_id: str, sha: str, *, wg_id: str, storage_key: bytes, whole: bool = False
 ) -> dict[str, Any] | None:
     """The result of the task's `github.commit` that created `sha`, on whichever device it ran: this device's row
     first, else the attested signed result of another device, read as `own_commits` reads it (`_attested_results`).
-    None for a commit of another type (`github.rebase`) and when the hub does not answer."""
+    None for a commit of another type (`github.rebase`) and when the hub does not answer; with `whole`, a history that
+    could not be read whole and does not name the commit is `Unread`."""
     async with store_session(pool) as conn:
         found = await records.commit_result(conn, task_id, sha)
     if found is not None:
         return found
     types = ("github.commit",)
-    attested = await device_api.succeeded_operations(context, task_id, types)
+    if whole:
+        attested = await _elsewhere(context, pool, task_id, types)
+    else:
+        attested = await device_api.succeeded_operations(context, task_id, types)
     await fetch_named(context, pool, wg_id, {item.operation_id: item.result_event_id for item in attested})
     async with store_session(pool) as conn:
         remote = await _attested_results(
             conn, task_id, wg_id=wg_id, storage_key=storage_key, attested=attested, types=types
         )
-    return next((result for _type, result in reversed(remote) if result["commit_sha"] == sha), None)
+    made = next((result for _type, result in reversed(remote) if result["commit_sha"] == sha), None)
+    if made is None and whole and len(remote) < len(attested):
+        raise Unread
+    return made
+
+
+def _pushed_for(result: Mapping[str, Any]) -> str:
+    """The repository (`owner/name` in lower case) the branch of a `github.push` belongs to, from the signed result
+    alone: a push to a fork names it (`fork_of`), one to the repository itself was pushed there (`url`). `Unread` for a
+    fork's push of a runner of before `fork_of`: neither the fork's owner nor its name says what it is a fork of."""
+    if "fork" in result:
+        found = result.get("fork_of")
+    else:
+        match = _PUSH_URL_RE.match(str(result["url"]))
+        found = None if match is None else match.group(1)
+    if not isinstance(found, str):
+        raise Unread
+    return found.lower()
 
 
 async def branch_fork(
     context: Any, pool: Any, task_id: str, repo: str, branch: str, *, wg_id: str, storage_key: bytes
-) -> bool | None:
-    """The task's newest write of `branch` was made in a fork of `repo`: a fact for the hub, which decides where the
-    branch goes on (`github.branch_home`). This device's rows first (`records.branch_fork`), else the attested signed
-    results of the pushes on another device (`_attested_results`). Those name the branch and where it was pushed, not
-    the repository: the one whose name, without its owner, is that of `repo` counts, as a fork keeps it. None without
-    any, and when the hub does not answer."""
+) -> tuple[bool, str] | None:
+    """Whether the task's newest write of `branch` was made in a fork of `repo`, with the ID of its `operation.result`
+    event: facts for the hub, which decides where the branch goes on (`github.branch_home`). The newest counts on
+    whichever device it ran: a session that came back to a device finds its older rows here (`records.branch_fork`), so
+    the pushes on another device that ended later are read first, newest first, each from its attested signed result
+    (`_attested_results`), which names the repository the branch belongs to (`_pushed_for`): another repository's branch
+    of that name decides nothing. None without any write; `Unread` when the hub does not name them, or a later one could
+    not be read or does not name its repository before the newest write of the branch was found."""
     async with store_session(pool) as conn:
         found = await records.branch_fork(conn, task_id, repo, branch)
-    if found is not None:
-        return found
+    since = "" if found is None else found[1]
     types = (PUSH_TYPE,)
-    attested = await device_api.succeeded_operations(context, task_id, types)
-    await fetch_named(context, pool, wg_id, {item.operation_id: item.result_event_id for item in attested})
-    async with store_session(pool) as conn:
-        remote = await _attested_results(
-            conn, task_id, wg_id=wg_id, storage_key=storage_key, attested=attested, types=types
-        )
-    name = repo.partition("/")[2].lower()
-    for _type, result in reversed(remote):
-        match = _PUSH_URL_RE.match(str(result["url"]))
-        if result["branch"] == branch and match is not None and match.group(1).lower() == name:
-            return "fork" in result
-    return None
+    for item in reversed(await _elsewhere(context, pool, task_id, types)):
+        if item.result_event_id < since:
+            break
+        await fetch_named(context, pool, wg_id, {item.operation_id: item.result_event_id})
+        async with store_session(pool) as conn:
+            read = await _attested_results(
+                conn, task_id, wg_id=wg_id, storage_key=storage_key, attested=[item], types=types
+            )
+        if not read:
+            raise Unread
+        result = read[0][1]
+        if result["branch"] == branch and _pushed_for(result) == repo.lower():
+            return "fork" in result, item.result_event_id
+    return found

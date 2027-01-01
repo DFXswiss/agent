@@ -115,8 +115,11 @@ them, for example `"Developer ID Application: <team name> (<TEAMID>)"`.
 
 `xcrun notarytool submit <out>/DFX-Agent-Runner-<version>.pkg --keychain-profile <profile> --wait`, then
 `xcrun stapler staple <pkg>`.
-Stapling changes the package bytes: rebuild the feed afterwards with
-`--notarized` (or re-run the build with `--notarized` and staple again) so `package_sha256` matches the stapled file.
+Stapling changes the package bytes, so sign the feed afterwards over the stapled file: run the build of §2 once more
+with the same arguments plus `--notarized --feed-only`.
+It builds nothing; it checks that `release.json` in `--out` names the commit, its version and `--hub`, and writes a new
+`latest.json` and `latest.json.sig` whose `package_sha256` is that of the stapled package.
+Never build the package again after stapling: a new build writes a new, unstapled package.
 The device screen offers the download only for a feed with `notarized: true` that has not expired.
 
 Apple also checks Mach-O files **inside** archives (`.gz`, `.zip`, `.whl`, `.tar*`): a submission that ends `Invalid`

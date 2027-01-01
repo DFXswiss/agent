@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from typing import Any, cast
 
+from agent_platform import refusals
 from agent_platform.account import OWN, Account
 from agent_platform.batch import build_batch
 from agent_platform.errors import PlatformError
@@ -84,8 +85,9 @@ def add_everywhere(account: Account) -> tuple[list[dict[str, Any]], list[tuple[s
     failed: list[tuple[str, PlatformError]] = []
     try:
         listed = account.me().get("orgs", [])
-    except PlatformError:
-        return [], []  # the org list is reported by the other steps; the next run adds
+    except PlatformError as error:
+        refusals.refuse("upkeep.agent_add", error)  # no org list, so no org to name; the next run adds
+        return [], []
     for item in listed:
         org = str(item.get("org_id")) if isinstance(item, dict) else ""
         try:

@@ -17,10 +17,19 @@ of the preference `auto` or `subscription` then uses DFX access when the own acc
 `agent_platform.modelaccess.fallback_body`, defaults when the hub sends none). A missing API key stays one: an explicit
 `api_key` preference has no fallback (ADR-081 section 1).
 
-A running task whose newest session (by `created_at`) is still in `agent_starting` or `prompt_delivering` more than
-`STUCK_SECONDS` after it entered that state (its newest transition into it, else its creation) is
-`session_start_stuck` instead of `task_running`: its device has not handed the prompt to the agent yet, for example
-while it still catches up on the workgroup's events (05-runner.md section 2.3).
+A task is `task_running` only while it works (KONZEPT E-106, ADR-4759). One that only waits is `task_pending`
+(`task_starting` while its main session starts) with the causes and beginnings the hub names (`waits`), one whose device
+is silent is `device_silent`, one with a test whose runner does not report whether it runs is `test_unreported`, one
+whose agent ended its turn is `task_idle`, and one whose turn the model provider refused without anything that
+continues it is `model_refused`. Only `task_running`, `task_idle` and `task_waking` (below) are healthy (`HEALTHY`): in
+every other case the caller learns what the task waits for.
+
+A session of an open task, the main one or a subagent, that is still on its way to its first turn longer than the limit
+of its state (`START_LIMITS`; since its newest transition into the state, else its creation) is a finding instead of
+those words, the one that waits longest: `session_queued` while no device took it, else `session_start_stuck` - its
+device has not handed the prompt to the agent yet, for example while it still catches up on the workgroup's events
+(05-runner.md section 2.3). The finding names the session, its place below the main agent, its state, since when and its
+age. A `scheduling` task keeps the finding of its reason, and gets this one beside it.
 
 A running task whose queue (`GET /v1/tasks/{task}/queue`) holds a prompt for a session that could take it now
 (`TAKING`: `idle`, `suspended` or `resuming`, read from the task's `sessions` by the row's `session_id`) and that has
@@ -62,11 +71,17 @@ hub's attention record and the task's stop (`agent_platform.tasks.provider_stop`
 A resting task with an open pull request that nobody moves on is not healthy either (ADR-1517 section 10): the hub's
 attention record names it, and its reason is the finding instead of `task_running` (`STANDING`) - `pulls_unheard` while
 the computer of its agent takes no notice of the hub, so nobody knows whether the agent still works, and
-`pulls_unfinished` once the platform's wakes changed nothing.
+`pulls_unfinished` once the platform's wakes changed nothing. A failed task whose wakes are used up has both findings,
+`task_failed` and after it `pulls_unfinished` (`unfinished_beside`).
 
 A task whose agent the hub is waking for the end of a step, or could not wake for it, is no `task_running` either: its
 attention record names that (`WAKE_RECORDS`, ADR-4685). A finding from the attention record carries the record's
 beginning as `since`.
+
+Nor is a resting task whose end the hub cannot prove (ADR-4681 section 9): a turn of it stopped early and nothing
+settled that since (`ended_early`), nobody checked the end of its last turn (`end_unchecked`), or closing the task may
+lose something (`result_unread`, `pull_missing`, `terminal_open`, `files_unsaved`, `files_unknown`). Each is the finding
+of its own name (`STANDING`), so diagnose and the page name the same cause.
 """
 
 from __future__ import annotations
@@ -227,6 +242,37 @@ REASONS |= {
     "task_closed": "The task is closed; start a new task.",
     "task_waiting": "The task waits for the hub to schedule it; check again in a minute.",
     "task_running": "The task runs; nothing to do.",
+    "task_idle": (
+        "The agent ended its turn, and nothing of the task runs or waits. Read its answer (`agent-platform task show"
+        " --task <task_id>`); a new prompt continues the task."
+    ),
+    "task_pending": (
+        "Nothing of the task runs now: it waits and goes on by itself. `waits` names each cause and since when. Check"
+        " again later; a wait that grows for hours is worth a look at what it waits for."
+    ),
+    "task_starting": "The task's agent is starting and does not run yet; check again in a minute.",
+    "device_silent": (
+        "The device the task was running on does not answer, so nobody can say whether the task still runs. If the"
+        " device stays away, the platform continues the task on another one by itself."
+    ),
+    "test_unreported": (
+        "A test of the task was handed to a device whose runner does not report whether it runs or still waits for its"
+        " machine. The task goes on by itself with the result; an update of the runner on that device makes it say so."
+    ),
+    "model_refused": (
+        "The model provider refused the agent's last request, and nothing continues it by itself. Send a prompt to"
+        " continue the task (`agent-platform task prompt`); if the reason of the stop is a login or a bill, fix that"
+        " first."
+    ),
+    "task_confirmation": (
+        "A mail or a Telegram message of the task waits until the person whose account sends it confirms it. That"
+        " person sees it with `agent-platform vault held` and decides with `agent-platform vault decide`. Without a"
+        " decision within 15 minutes it is not sent, and the task goes on by itself."
+    ),
+    "session_queued": (
+        "A session of the task has waited for more than five minutes for a place on a device. It starts by itself as"
+        " soon as a device has room; `agent-platform device list` shows the devices and their load."
+    ),
     "task_waking": (
         "A step the task waited for has ended, and the platform is waking its agent, which goes on by itself; nothing"
         " to do."
@@ -241,9 +287,9 @@ REASONS |= {
         " given up. Write to the task: a prompt continues it."
     ),
     "session_start_stuck": (
-        "The task's session has waited on its device for more than ten minutes without its prompt reaching the agent"
-        " (the device may still be catching up on the workgroup's events). The hub ends a start that does not finish"
-        " and starts it again by itself; not to wait for that, end the session (`agent-platform session stop"
+        "A session of the task has been starting on its device for unusually long without its prompt reaching the"
+        " agent (the device may still be catching up on the workgroup's events). The hub ends a start that does not"
+        " finish and starts it again by itself; not to wait for that, end the session (`agent-platform session stop"
         " --session <session_id>`) and send the prompt again."
     ),
     "session_start_undecided": (
@@ -292,7 +338,50 @@ REASONS |= {
         " for this state. `agent-platform task show --task <task_id>` shows the pull request and what it lacks; write"
         ' to the task what to do next (`agent-platform task prompt --task <task_id> --text "…"`).'
     ),
+    "ended_early": (
+        "The task's agent stopped before its work was finished, and no later turn finished it, so the platform does not"
+        " close the task. Write to the task: a prompt continues the work. If nothing is left to do, close the task."
+    ),
+    "end_unchecked": (
+        "Unknown whether the work is finished: nobody checked whether the last turn stopped early, so the platform does"
+        " not close the task. Read the last answer; write to the task if work is left, or close the task."
+    ),
+    "result_unread": (
+        "Unknown whether the work is finished: the last turn left an operation or a subagent at work, and its agent has"
+        " not read that result yet. The platform may still wake the agent for it, at the latest 75 minutes after that"
+        " end; a prompt continues the task at once."
+    ),
+    "pull_missing": (
+        "Unknown whether the work is finished: the task changed a repository, and no pull request holds the changes."
+        " Closing the task would lose them. Write to the task to open a pull request, or close the task if the changes"
+        " are not needed."
+    ),
+    "terminal_open": (
+        "The platform does not close the task, because a terminal is attached to its session. Detach the terminal when"
+        " you no longer need it."
+    ),
+    "files_unsaved": (
+        "Unknown whether the work is finished: the task's session holds files git does not, and closing the task would"
+        " lose them. Write to the task to commit and push them, or close the task if they are not needed."
+    ),
+    "files_unknown": (
+        "Unknown whether git holds every file of the task's session: its computer has not said so, or a subagent is"
+        " still open. Check that the computer is on and online (`agent-platform device list`); a prompt starts the next"
+        " turn, after which it reports again."
+    ),
 }
+UNPROVEN = frozenset(
+    {
+        "ended_early",
+        "end_unchecked",
+        "result_unread",
+        "pull_missing",
+        "terminal_open",
+        "files_unsaved",
+        "files_unknown",
+    }
+)
+"""The reasons for which the hub does not close a resting task, because it cannot prove its end (ADR-4681 section 9)."""
 # The next step of a `task_needs_person` whose turn the model provider refused, by the reason of the stop; any other
 # reason gets the step of `REASONS`.
 REFUSED: dict[str, str] = {
@@ -310,7 +399,7 @@ REFUSED: dict[str, str] = {
         " itself."
     ),
 }
-STANDING = frozenset({"pulls_unheard", "pulls_unfinished"})
+STANDING = frozenset({"pulls_unheard", "pulls_unfinished"}) | UNPROVEN
 """The reasons of the task's attention record that are a finding of the same name (module docstring)."""
 TAKING = frozenset({"idle", "suspended", "resuming"})
 """The states of a session that runs no turn and could take a waiting prompt now
@@ -333,27 +422,54 @@ WAKE_RECORDS = {
     "wake_pending": "task_waking",
     "wake_unknown": "task_wake_unknown",
     "wake_undelivered": "task_wake_undelivered",
+    "confirmation": "task_confirmation",
 }
 """The finding of a task whose agent the hub is waking for the end of a step, or could not wake for it, by the reason of
-its attention record (ADR-4685): such a task neither runs nor is it finished (KONZEPT E-106)."""
+its attention record (ADR-4685): such a task neither runs nor is it finished (KONZEPT E-106). `confirmation`: a send of
+the task waits for a person (ADR-4759), also while another part of it works."""
 GOES_ON = frozenset({"task_running", "task_waking"})
-"""The findings of a healthy task."""
+"""The findings of a task that works or whose agent goes on in a moment."""
 PROMPT_WAIT_SECONDS = 120
 """How long a prompt may wait in the queue of a running task while its device is online before diagnose names it: a
 delivery takes seconds (hint, pull, hand-over, typing), and the hub's watchdog acts after five minutes at the earliest
 (`agent_hub.failover.watchdog.PROMPT_SECONDS`, which this package may not import; later while the reports of the
 session's device are late, ADR-371)."""
-_RUNNING = {"starting", "working", "idle", "running"}
-STARTING = frozenset({"agent_starting", "prompt_delivering"})
-"""Session states before the agent has its prompt (`contracts/enums/session-states.json`)."""
+_OF_STATE = {
+    "working": "task_running",
+    "running": "task_running",
+    "pending": "task_pending",
+    "unknown": "device_silent",
+    "starting": "task_starting",
+    "idle": "task_idle",
+}
+"""The finding of an open task that has a place, by its state (`contracts/enums/task-states.json`; `running` of a hub of
+an older release)."""
+UNREPORTED = "test_unreported"
+"""The reason of an `unknown` task that is a finding of its own; every other one is `device_silent`."""
+HEALTHY = GOES_ON | {"task_idle"}
+"""The findings that need nobody."""
 RESUMING = "resuming"
+REQUESTED = "requested"
 STUCK_SECONDS = 600
-"""How long a session may stay in a state of `STARTING`, or `resuming`, before diagnose names it: above a slow but
-working start (5 to 8 minutes for fourteen starts at once, the docstring of `agent_hub.failover.watchdog`) and below
-the watchdog's `MAX_SECONDS` of these states (900 s, and 1200 s also for `resuming`), after which the hub ends the
+"""How long a session may stay in `agent_starting`, `prompt_delivering` or `resuming` before diagnose names it: above a
+slow but working start (5 to 8 minutes for fourteen starts at once, the docstring of `agent_hub.failover.watchdog`) and
+below the watchdog's `MAX_SECONDS` of these states (900 s, and 1200 s also for `resuming`), after which the hub ends the
 session as `stalled` and starts it again (a resumed one only when a prompt or an instruction of it is open).
 That window has another job - ending the session - and this package may not import the hub
 (tests/platform/test_import_boundaries.py); diagnose tells the user in between, while the session may still go on."""
+QUEUED_SECONDS = 300
+"""The same for the steps before: a place, a VM and a sandbox take seconds, and the hub's watchdog ends a session that a
+device took and that stays in one of them after 600 s; one no device took has no limit there, so it is only named here.
+Half of that limit is above every ordinary step and still leaves time to act."""
+START_LIMITS = {
+    REQUESTED: QUEUED_SECONDS,
+    "vm_assigning": QUEUED_SECONDS,
+    "vm_ready": QUEUED_SECONDS,
+    "sandbox_ready": QUEUED_SECONDS,
+    "agent_starting": STUCK_SECONDS,
+    "prompt_delivering": STUCK_SECONDS,
+}
+"""Seconds a session may stay in each state before the agent has its prompt (`contracts/enums/session-states.json`)."""
 UNDECIDED_SECONDS = 30
 """How long a session may stay `requested` without a named reason before diagnose names it: the hub decides a start in
 the request that asks for it or right after its answer, looks for one that got lost every few seconds, and an online
@@ -524,18 +640,28 @@ def _entered(transitions: list[Any], state: object) -> datetime | None:
     return max((at for at in times if at is not None), default=None)
 
 
-def start_stuck(answer: dict[str, Any], now: datetime) -> bool:
-    """The newest session of the task answer sits in a state of `STARTING` longer than `STUCK_SECONDS` (module
-    docstring)."""
-    found = _listed(answer)
-    if not found:
-        return False
-    created, session, transitions = max(found, key=lambda entry: entry[0])
-    state = session.get("state")
-    if state not in STARTING:
-        return False
-    since = _entered(transitions, state) or created
-    return (now - since).total_seconds() > STUCK_SECONDS
+def start_stuck(answer: dict[str, Any], now: datetime) -> dict[str, Any] | None:
+    """The finding of the session of the task answer, the main one or a subagent, that is on its way to its first turn
+    longer than the limit of its state (`START_LIMITS`), the longest waiting one of several; None without one (module
+    docstring). An ended session is in no such state, and one of an earlier main session has ended."""
+    slow: list[tuple[datetime, dict[str, Any]]] = []
+    for created, session, transitions in _listed(answer):
+        limit = START_LIMITS.get(str(session.get("state")))
+        since = _entered(transitions, session.get("state")) or created
+        if limit is not None and (now - since).total_seconds() > limit:
+            slow.append((since, session))
+    if not slow:
+        return None
+    since, session = min(slow, key=lambda entry: entry[0])
+    queued = session.get("state") == REQUESTED and session.get("device_id") is None
+    return {
+        **finding("task", "session_queued" if queued else "session_start_stuck"),
+        "session_id": session.get("session_id"),
+        "agent_path": session.get("agent_path"),
+        "state": session.get("state"),
+        "since": since.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+        "age_seconds": int((now - since).total_seconds()),
+    }
 
 
 def resume_stuck(answer: dict[str, Any], now: datetime) -> bool:
@@ -627,19 +753,11 @@ def prompt_undelivered(queue: dict[str, Any], states: dict[str, tuple[str, bool]
     return False
 
 
-def _running(account: Account, task: str, answer: dict[str, Any]) -> dict[str, Any]:
-    """The finding of a running task: a start that does not finish, a prompt that does not arrive, a resume that does
-    not finish, a turn the model provider refused, a pull request nobody moves on (`STANDING`) or an agent the hub is
-    waking or could not wake (`WAKE_RECORDS`), both with the record's `since`, else running."""
-    now = datetime.now(UTC)
-    if start_stuck(answer, now):
-        return finding("task", "session_start_stuck")
-    queue = account.call("GET", f"/v1/tasks/{segment(task)}/queue")
-    if prompt_undelivered(queue, session_states(answer), now):
-        return finding("task", "prompt_undelivered")
-    if resume_stuck(answer, now):
-        return finding("task", "session_resume_stuck")
-    return _refused(answer) or _recorded(answer) or finding("task", "task_running")
+def waits_of(row: dict[str, Any]) -> list[dict[str, Any]]:
+    """The parts of the task that wait or are unknown, the oldest first, as the hub names them on the task row (`waits`,
+    contracts/changes/TASK-WAITS.md); empty from a hub of an older release."""
+    listed = row.get("waits")
+    return [dict(wait) for wait in listed if isinstance(wait, dict)] if isinstance(listed, list) else []
 
 
 def _refused(answer: dict[str, Any]) -> dict[str, Any] | None:
@@ -671,21 +789,51 @@ def _refused(answer: dict[str, Any]) -> dict[str, Any] | None:
     return {**finding("task", "task_needs_person"), "next": step, "cause": cause}
 
 
-def _recorded(answer: dict[str, Any]) -> dict[str, Any] | None:
-    """The finding the task's attention record names, with the record's `since`: a pull request nobody moves on
-    (`STANDING`), or an agent the hub is waking or could not wake for the end of a step (`WAKE_RECORDS`); None for any
-    other."""
+def _open(account: Account, task: str, answer: dict[str, Any], row: dict[str, Any]) -> dict[str, Any]:
+    """The finding of an open task that has a place: a start that does not finish, a prompt that does not arrive, a
+    resume that does not finish, a pull request nobody moves on (`STANDING`) or an agent the hub is waking or could not
+    wake (`WAKE_RECORDS`), both with the record's `since`, else what its state says (`_OF_STATE`) with everything of it
+    that waits."""
+    now = datetime.now(UTC)
+    slow = start_stuck(answer, now)
+    if slow is not None:
+        return slow
+    queue = account.call("GET", f"/v1/tasks/{segment(task)}/queue")
+    if prompt_undelivered(queue, session_states(answer), now):
+        return finding("task", "prompt_undelivered")
+    if resume_stuck(answer, now):
+        return finding("task", "session_resume_stuck")
+    refused = _refused(answer)
+    if refused is not None:
+        return refused
     record = answer.get("attention")
     reason = str(record.get("reason")) if isinstance(record, dict) else ""
-    named = reason if reason in STANDING else WAKE_RECORDS.get(reason)
-    if named is None:
-        return None
-    since = cast(dict[str, Any], record).get("since")
-    return {**finding("task", named), **({} if _time(since) is None else {"since": str(since)})}
+    standing = reason if reason in STANDING else WAKE_RECORDS.get(reason)
+    if standing is not None:
+        since = cast(dict[str, Any], record).get("since")
+        return {**finding("task", standing), **({} if _time(since) is None else {"since": str(since)})}
+    waits = waits_of(row)
+    unreported = row.get("state") == "unknown" and row.get("state_reason") == UNREPORTED
+    named = UNREPORTED if unreported else _OF_STATE[str(row["state"])]
+    return {**finding("task", named), **({"waits": waits} if waits else {})}
 
 
-def _task(account: Account, task: str, online: set[str]) -> dict[str, Any]:
+def unfinished_beside(answer: dict[str, Any]) -> bool:
+    """The attention record of the task answer names a failure and says beside it that the platform's wakes for an open
+    pull request are used up (ADR-1517 section 10)."""
+    record = answer.get("attention")
+    return isinstance(record, dict) and record.get("pulls_unfinished") is True
+
+
+def _task(account: Account, task: str, online: set[str]) -> list[dict[str, Any]]:
+    """The findings of the task and, of a failed one whose wakes are used up, that one after them."""
     answer = account.call("GET", f"/v1/tasks/{segment(task)}")
+    beside = [finding("task", "pulls_unfinished")] if unfinished_beside(answer) else []
+    return [*_of(account, task, answer, online), *beside]
+
+
+def _of(account: Account, task: str, answer: dict[str, Any], online: set[str]) -> list[dict[str, Any]]:
+    """The findings of the task's state."""
     found_row = answer.get("task")
     row: dict[str, Any] = found_row if isinstance(found_row, dict) else {}
     state = row.get("state")
@@ -693,19 +841,18 @@ def _task(account: Account, task: str, online: set[str]) -> dict[str, Any]:
     last = transitions[-1] if isinstance(transitions, list) and transitions else {}
     reason = last.get("reason") if isinstance(last, dict) else None
     if state == "failed":
-        return finding("task", "task_failed")
+        return [finding("task", "task_failed")]
     if state == "closed":
-        return finding("task", "task_closed")
+        return [finding("task", "task_closed")]
     undecided = start_undecided(answer, online, datetime.now(UTC))
-    if state in _RUNNING:
-        return finding("task", "session_start_undecided") if undecided else _running(account, task, answer)
+    if state in _OF_STATE:
+        return [finding("task", "session_start_undecided")] if undecided else [_open(account, task, answer, row)]
     waiting = row.get("state_reason") if state == "scheduling" else None
     if undecided and waiting is None:
-        return finding("task", "session_start_undecided")
-    for found in (waiting, reason):
-        if isinstance(found, str) and found in WAITING:
-            return finding("task", found)
-    return finding("task", "task_waiting")
+        return [finding("task", "session_start_undecided")]
+    named = next((found for found in (waiting, reason) if isinstance(found, str) and found in WAITING), "task_waiting")
+    slow = start_stuck(answer, datetime.now(UTC))
+    return [finding("task", named), *([] if slow is None else [slow])]
 
 
 def diagnose(account: Account, task: str | None) -> dict[str, Any]:
@@ -727,10 +874,10 @@ def diagnose(account: Account, task: str | None) -> dict[str, Any]:
         findings.append(finding("access", "access_decisions_late"))
     if task is not None:
         try:
-            findings.append(_task(account, task, online))
+            findings += _task(account, task, online)
         except PlatformError as error:
             if error.fields.get("hub_error") != "not_found":
                 raise
             raise PlatformError("invalid_argument", hub_error="not_found") from None
-    ok = all(item["reason"] in GOES_ON for item in findings)
+    ok = all(item["reason"] in HEALTHY for item in findings)
     return {"healthy": ok, "model_access": access, "findings": findings}

@@ -44,6 +44,7 @@ from dataclasses import dataclass, field
 from typing import Any, cast
 from urllib.parse import urlencode
 
+from agent_platform import refusals
 from agent_platform.errors import PlatformError
 from agent_platform.hub import AgentClient, segment
 from agent_platform.state import Home
@@ -449,7 +450,8 @@ class Account:
             try:
                 with self.rate_refusals():
                     self.me()
-            except PlatformError:
+            except PlatformError as error:
+                refusals.not_read("org_unique_names", error)
                 self._unique_names = {}
         return (self._unique_names or {}).get(org)
 
@@ -756,7 +758,11 @@ class Account:
                 continue
             try:
                 found = self.names(str(org["org_id"])).own.get(self.user_id)
-            except (PlatformError, KeyError, TypeError):
+            except PlatformError as error:
+                refusals.not_read("names", error, org_id=str(org["org_id"]))
+                continue
+            except (KeyError, TypeError):
+                refusals.not_read("names", unverified("response_invalid"), org_id=str(org["org_id"]))
                 continue
             if found:
                 return found

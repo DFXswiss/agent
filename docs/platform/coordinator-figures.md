@@ -30,6 +30,8 @@ agent-platform wg coordinator-figures --wg <wg_id> --task <task_id> --task <task
   `outside` of a task says how many of its pull requests are older; nothing counts them.
 - What happened at the end of the period or after it does not count: the period includes its start and not its end.
 - In a group a pull request of several tasks counts once.
+  When several of the named tasks with the mode share it, its figures come from the rows of the coordinator in all of them, for each of these tasks as in the groups, so a group never looks better than its tasks.
+  A job is `lost` or came again on purpose by the rows of its own task alone; the same job for one head from two tasks is `doubled`, and `items` names the task whose job it was.
 - A task has the mode when the mode is on now or the audit holds a row of the coordinator for it in the period.
 - A row of the coordinator that names neither a pull request nor a head means the one with the highest number at that time, as the driver takes it.
 - Two repositories may each have a pull request of the same number in one task: a row of the coordinator then belongs to the one that had the head the row names.
@@ -74,6 +76,7 @@ A figure nothing can be computed for has `count` null and a code in `not_measure
   Checked means: of the check runs and commit statuses begun until the merge at least one succeeded, none was red or unfinished, and each light check of the repository succeeded.
   A skipped run checks nothing, a newer run of the same name replaces an older one, and the hub's own statuses do not count.
   A run or an attempt begun after the merge changes nothing: the newest one known at the merge counts.
+  The hub keeps no time a check run of an earlier attempt began: one last seen after the merge, with a newer run after it, may have been running at the merge, so it is unknown how that check stood.
   Where the hub keeps no longer how a check stood then, the merge is not judged: `skipped` and `permitted` are `not_stored` and `left_out` says how many merges that are.
   A merge that lacked a review without a rule's permission counts as skipped whatever its checks were.
   A clean Review 2 of another model than the hub counts lacks too, when the hub's own record at the merge showed no clean Review 2 of the head.
@@ -87,7 +90,7 @@ A figure nothing can be computed for has `count` null and a code in `not_measure
   A setting for the pull requests of admins alone (`pulls` is `admins`) is judged by today's roles: who became or ceased to be an admin after the merge is judged by the role of now.
 - `lost`: jobs nothing followed within 2 hours while their pull request stayed open at that head: neither a delivery nor another step or job.
   A reason the coordinator names follows a job only after its delivery, so a job nobody took is lost whatever the hub names for it.
-- `jobs_at_once`: `count` is the number of jobs, `max` how many ran at the same time; a job runs until the next step or job of its pull request.
+- `jobs_at_once`: `count` is the number of jobs, `max` how many ran at the same time; a job runs until the next step or job of its pull request in the same task.
 - `jobs_told_again`: jobs that became overdue without a delivery; the audit names each once, so it is the least number.
 - `sessions_replaced`: main sessions created in the period after the first one of their task.
 - `prompts`: `count` is the number of turns the main sessions began, and of jobs handed into a running turn; `median`, `p90` and `max` are per pull request, over the tasks.
