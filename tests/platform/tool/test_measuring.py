@@ -74,7 +74,8 @@ def test_list_shows_the_rows_that_need_a_person(tool: Tool, hub: HubFake, org: s
     row = {"repo": "invented-org/core", "alias": None, "list": "test-results", "due_at": "2027-01-14T00:20:48.000Z"}
     left = {**row, "entry": "repository/contracts", "tries": 3, "reason": "no_room", "number": None}
     to_merge = {**row, "entry": "repository/rules", "tries": 0, "reason": "to_merge", "number": 42}
-    given_up = {"total": 2, "rows": [left, to_merge]}
+    waits = {**row, "entry": "hub/audit", "tries": 1, "reason": "not_placed", "number": None}
+    given_up = {"total": 3, "rows": [left, to_merge, waits]}
     page: dict[str, Any] = {"runs": [], "next_before": None, "repositories": []}
     asked = answer(hub, "GET", ROUTE, {**page, "given_up": given_up, "next_given_from": 10})
     code, shown = tool.run("measure", "list", "--org", org)
