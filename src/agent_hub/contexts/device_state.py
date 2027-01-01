@@ -39,12 +39,12 @@ API = 4
 """4 (ADR-4681 section 8): that audit also takes `attaches`, and the hub holds the task of a main session open from the
 moment its device joins a terminal tunnel (`agent_hub.terminal.routes`); to an older hub a runner never says that git
 holds a session's files (`agent_runner.contexts.rest.BOUND_API`). 3 (ADR-4681 section 8): the hub also takes the outbox
-audit `session.rest` (`agent_hub.contexts.outbox`); a runner sends it only to a hub of at least this `api` (`agent_runner.contexts.rest.takes`). 2 (ADR-072 addendum 2026-12-12): the
-hub also knows the restore outcome of a checkpoint without workspace - audit `session.context_restored` with
-`workspace` `git` or `git_unsaved` and `unsaved` (`agent_hub.contexts.outbox`); a runner names it so only to a hub of at
-least that `api` (`agent_runner.contexts.restore.knows_git_states`). The rule `EXCLUDE` is
-`agent_hub.contexts.exclude.EXCLUDE`, a module that imports nothing, so the guest's tests read it without the hub's
-database stack."""
+audit `session.rest` (`agent_hub.contexts.outbox`); a runner sends it only to a hub of at least this `api`
+(`agent_runner.contexts.rest.takes`). 2 (ADR-072 addendum 2026-12-12): the hub also knows the restore outcome of a
+checkpoint without workspace - audit `session.context_restored` with `workspace` `git` or `git_unsaved` and `unsaved`
+(`agent_hub.contexts.outbox`); a runner names it so only to a hub of at least that `api`
+(`agent_runner.contexts.restore.knows_git_states`). The rule `EXCLUDE` is `agent_hub.contexts.exclude.EXCLUDE`, a module
+that imports nothing, so the guest's tests read it without the hub's database stack."""
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:

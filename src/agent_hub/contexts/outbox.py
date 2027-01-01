@@ -40,14 +40,15 @@ are ordered as the guest saw them, also when one push carries several; and the p
 `agent_hub.sessions.overflow`. The action needs `session_id` too.
 
 What a device proves about a main session at rest (ADR-4681 section 8): for `session.rest
-{workspace, terminal, attaches?}` it stores them on the session row with the seq of the session's newest transition, the rest the report is about
-(`rest_seq`, `rest_workspace`, `rest_terminal`, `rest_attaches`, `rest_at`), and derives the task's attention record
-again. It stores nothing when that transition is no rest: the session works again, and the next rest brings a report of
-its own. A runner that names `attaches` queues the report under the lock its transitions need too, so the order of the
-outbox is the order of the facts; `attaches` is the number of the newest terminal the report covers, and a greater one
-(`terminal_attaches`, `agent_hub.terminal.routes`) keeps the task open. A report without it proves neither: it is of an
-older runner, and its task is not closed on it. A subagent's session is refused. The rules that
-close a task read it (`agent_hub.tasks.pending.unsaved_sql`), and a close that waited for the report is looked at right after the commit (`_WAITED`, `completion.report_holds`).
+{workspace, terminal, attaches?}` it stores them on the session row with the seq of the session's newest transition, the
+rest the report is about (`rest_seq`, `rest_workspace`, `rest_terminal`, `rest_attaches`, `rest_at`), and derives the
+task's attention record again. It stores nothing when that transition is no rest: the session works again, and the next
+rest brings a report of its own. A runner that names `attaches` queues the report under the lock its transitions need
+too, so the order of the outbox is the order of the facts; `attaches` is the number of the newest terminal the report
+covers, and a greater one (`terminal_attaches`, `agent_hub.terminal.routes`) keeps the task open. A report without it
+proves neither: it is of an older runner, and its task is not closed on it. A subagent's session is refused. The rules
+that close a task read it (`agent_hub.tasks.pending.unsaved_sql`), and a close that waited for the report is looked at
+right after the commit (`_WAITED`, `completion.report_holds`).
 """
 
 from __future__ import annotations
