@@ -2660,11 +2660,12 @@ The backup exports none of them: a restored hub projects its audit again.
     A repository removed from the list gets `unlisted_at` and keeps its rows (E-66); every overwrite is kept by `hub.keep_row()` (bump column `read_at`).
 - Table: `core_branch` **(new, ADR-1137)**
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `name`, `listed_at`, `unlisted_at` NULL, `head_sha` NULL, `ci` (`success`, `failure`, `pending`, `none`), `ci_counts` jsonb (counts per conclusion), `read_at` NULL, `pushed_sha` NULL, `linear_since` NULL, `lists_sha` NULL (ADR-2852),
-    `light_state` NULL (`green`, `red`) and `light_since` NULL (both or neither, ADR-4679)
+    `light_state` NULL (`green`, `red`) and `light_since` NULL (both or neither, ADR-4679), `delivered_pushes` (0 or more, default 0)
   - Keys: UNIQUE (`repo_id`, `name`)
   - Notes: a listed branch of a core repository; a branch removed from the repository's row gets `unlisted_at` (E-66); every overwrite is kept by `hub.keep_row()` (bump column `read_at`).
     Its head and CI are written by the reconciliation of the job `pulls.read`; a branch GitHub does not have keeps its last head.
     `pushed_sha` is the commit the newest delivered push left, and `linear_since` since when each delivered push followed the one before it without force (hub migration `20261226095417_core_branch_linear`, written by `agent_hub.pulls.handoff`); a forced push or a gap starts it anew.
+    `delivered_pushes` counts every push the hand-off took for the listed branch, also one that left `pushed_sha` and `head_sha` as they were, so a read of the branches that began before it does not write an older head (hub migration `20270101074000_core_branch_delivered_pushes`).
     `lists_sha` is the head that reconciliation read together with the `seen_sha` of `core_list`; a push moves `head_sha` alone.
     `light_state` is the last verdict of the job `pulls.red_branches` and stays while the checks of a newer head run; NULL until there is one.
 - Table: `core_branch_head` **(new, ADR-4679)**
@@ -4544,6 +4545,8 @@ wipe never changes the identity (legacy rule).
     Partial index `operation_pull_seen` (`lower(params->>'repo')`, `params->>'number'`, `type`, the row's branch, state and head repository ID with '' for none, `task_id`, `created_at`) WHERE `state` = `succeeded` AND `type` IN (`github.update_issue`,`github.get_pull_request`,`github.get_issue`,`github.merge_base`) and a JSON number.
     It serves the rows of a candidate, a long history by its classes (`contexts.store.ENOUGH`).
     Runner migration `20261230234500_operation_pull_unnamed` (follow-up of #4532): partial index `operation_pull_unnamed` (`lower(params->>'repo')`, `params->>'number'`, `type`, the row's state with '' for none, `created_at`) on the rows of `operation_pull_seen` that name no branch and no head repository ID, the rows of a long history the rule reads without their task (`contexts.store._PICKED`).
+    Runner migration `20270101080000_operation_creation` (follow-up of #5010): partial index `operation_undecided` (`id`) WHERE `type` = `github.create_pull_request` AND `state` = `succeeded` AND `result` has the key `undecided_at`, the undecided finds `operations.creations.settle` judges.
+    Partial index `operation_creation` (`lower(params->>'repo')`, `params->>'head'`, `params->>'base'`) WHERE `type` = `github.create_pull_request`, in every state: the operations that may have opened the same pull request (`operations.creations.OTHER`).
 - Table: `guest_cursor`
   - Columns: `vm_id` PK, `journal_seq`
 - Table: `credential_cache`

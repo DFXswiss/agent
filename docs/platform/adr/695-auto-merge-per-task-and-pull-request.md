@@ -1395,7 +1395,9 @@ The new pull request then counted as created by the old task, and the exemption 
 - **Two pull requests of the same number created in the same second**: GitHub's creation time has whole seconds, so when the old repository and its replacement opened the number in the same second, the old mirror's row passes the comparison of the times while `hub.core_repo.github_id` is stale.
   Since the follow-up of #4731 and #4777 the old mirror's row counts, for the author and for the creation's ID alike, only where its login is the reader's author (`hub.core_pull.author`), so a pull request somebody else opened in that second is no longer part of the gap, and the author half of it is closed.
   What is left is the same account opening both pull requests in that second: then the old pull request's ID proves the old creation for the new pull request.
-  It ends with the next successful read of the repository, which moves its GitHub ID.
+  The next successful read of the repository, which moves its GitHub ID, ends only that proof by the ID.
+  Until a delivery of the new pull request is projected, the mirror then holds no row of the number under the new GitHub ID, so the times decide; they fit, and the old creation by the same account still counts for the new pull request.
+  The gap ends only once that delivery is projected, when the mirror's row of the new pull request contradicts the old ID.
   The reader keeps no immutable ID of the present pull request or of the repository at its read that the mirror's row could be compared with: `hub.core_pull.node_id` is GitHub's node ID, which the mirror does not keep, and the reader's row does not keep the repository's GitHub ID it was read under.
   Closing this rest needs such a column and a change of the reader, so it is left open.
 - A creation of somebody else is never part of either gap: it always counts against the exemption, and so does every writing row of anybody else.
