@@ -21,6 +21,7 @@ from agent_hub.audit.chain import (
     AuditRow,
     AuditRowInvalid,
     StoredAudit,
+    append_audit,
     read_audit,
     try_append_audits,
     verify_chain,
@@ -132,7 +133,7 @@ def test_repeats_in_one_window_are_counted(reads: HubHarness) -> None:
     assert reads.flush_read_log() == 1
     first, *_rest, repeat = list_stored(reads)
     assert repeat.row.action == "audit.repeat"
-    assert dict(repeat.row.detail) == {"action": "read.org", "repeats": 3, "first_seq": first.seq, "window_s": 300}
+    assert dict(repeat.row.detail) == {"action": "read.org", "repeats": 3, "first_seq": first.seq, "window_s": 3600}
     assert (repeat.row.actor_id, repeat.row.org_id, repeat.row.target_id) == (
         first.row.actor_id,
         first.row.org_id,
@@ -416,6 +417,49 @@ def test_first_row_repeats_and_windows(hub_pool: ConnectionPool[psycopg.Connecti
     now[0] = 30.0
     assert log.flush(all_windows=False) == 0
     assert log.pending() == 0
+
+
+def test_only_a_read_is_counted_for_the_longer_window(hub_pool: ConnectionPool[psycopg.Connection[Any]]) -> None:
+    """The hub counts a read per hour (`READ_COUNT_SECONDS`); a write's row, a refusal and a read whose row commits
+    without waiting for the disk keep the window of 300 s, whoever opens it."""
+    now = [0.0]
+    log = ReadLog(
+        hub_pool,
+        read_window=readlog.READ_COUNT_SECONDS,
+        monotonic=lambda: now[0],
+        clock=lambda: FIXED_NOW,
+    )
+    read = make_row()
+    write = AuditRow(
+        at=FIXED_NOW,
+        actor_kind="hub",
+        action="request.write",
+        result="ok",
+        detail={"method": "PUT", "route": "/v1/test/orgs/{org}", "status": 200, "code": "ok"},
+    )
+    handed = make_row(resource="me.agents")
+    with hub_pool.connection() as connection:
+        log.opened(append_audit(connection, handed))
+    for _ in range(2):
+        log.admit(read)
+        log.admit(write)
+        log.admit(read, lazy=True)
+    log.count(handed)
+    now[0] = 300.0
+    assert log.flush(all_windows=False) == 2  # the write and the lazy read
+    assert log.repeated(read) is not None
+    assert log.repeat_window(handed) is not None
+    now[0] = 3600.0
+    assert log.repeated(read) is None
+    assert log.repeat_window(handed) is None
+    assert log.flush(all_windows=False) == 2
+    repeats = [dict(item.row.detail) for item in stored(hub_pool) if item.row.action == "audit.repeat"]
+    assert [(item["action"], item["repeats"], item["window_s"]) for item in repeats] == [
+        ("request.write", 1, 300),
+        ("read.me", 1, 300),
+        ("read.me.agents", 1, 3600),
+        ("read.me", 2, 3600),
+    ]
 
 
 def test_the_oldest_windows_are_ended_beyond_max_keys(hub_pool: ConnectionPool[psycopg.Connection[Any]]) -> None:

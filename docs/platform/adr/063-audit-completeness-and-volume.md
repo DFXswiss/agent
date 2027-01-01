@@ -128,7 +128,7 @@ The contracts change additively (`contracts/changes/KOR-40.md`).
 - The first authenticated read of a **read key** – action, result, actor kind and ID, agent, device, the four scope IDs,
   the target and a fingerprint of the query (so paging and filters are distinct keys: reading many pages is many rows;
   the position of a polled feed is not, see the addendum of 2026-12-14 below) – within a window of
-  `READ_WINDOW_SECONDS` (300 s) is appended **before** the response leaves the hub; if that write fails the client gets
+  one hour (`READ_COUNT_SECONDS`, amendment of 2027-01-01 below) is appended **before** the response leaves the hub; if that write fails the client gets
   `503 unavailable` instead of the data (no read without a record).
 - Every further read with the same key in that window only increments a counter in memory.
   When the window ends (a
@@ -295,6 +295,15 @@ The contracts change additively (`contracts/changes/KOR-40.md`).
   meanwhile, so their `seq` order can differ from their `at` order.
   The amendment of ADR-1516 section 2 for V51 states the same; the owner confirms or rejects it before the change is
   merged.
+- Amendment of 2027-01-01 (#5331): the repeats of a read are counted per hour.
+  The reads and their counts were the largest part of the new rows of `hub.audit`: a page that polls one route left two rows every 300 s.
+  The window of a read (`read.*`, over HTTP and from a runner's outbox) lasts `READ_COUNT_SECONDS` (3600 s); `window_s` of `audit.repeat` names the length.
+  The windows of `request.write`, `request.refused` and the accepted pieces keep `READ_WINDOW_SECONDS` (300 s).
+  So do the windows of the reads whose first row commits without waiting for the disk, because `orders.PENDING_SECONDS` confirms such a row at most that long.
+  What holds as before: the first read of a key, every refusal and every read of another target or filter is a row of its own, committed before the answer leaves.
+  What changes: between the first row and the count, which comes up to an hour later, the log does not say how often the same read was repeated.
+  A process that is killed loses the counts of up to one hour; a clean stop writes them all.
+  More windows are open at the same time, still at most `MAX_KEYS`; beyond that the oldest ends early, found without a walk over the windows.
 
 ### 4. Events: the session's own output is summarised by a job
 `event.append` stays one row per event for every kind except the high-volume session kinds `session.output`,
