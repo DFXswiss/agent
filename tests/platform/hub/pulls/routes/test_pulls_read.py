@@ -325,8 +325,6 @@ def test_the_summary_answers_blocked_as_it_is_stored(desk: Desk, seed: Seed) -> 
         assert (body["repos"][0]["blocked"], body["blocked"]) == (stored, int(stored))
 
 
-
-
 def test_the_branches_and_their_verdicts_are_one_state(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch) -> None:
     """A verdict that commits on another connection between the read of the branches and the one of the verdicts is in
     neither; the next read has it in both. Red on the old state: the CI of the old head stood beside the new verdict."""

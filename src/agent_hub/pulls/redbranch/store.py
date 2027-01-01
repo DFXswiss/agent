@@ -252,18 +252,18 @@ _BLOCKED: LiteralString = (
 )
 """A listed branch of `BLOCKING` is red: by the hub's verdict, by its CI only while there is none."""
 UNSETTLED: LiteralString = (
-    "SELECT r.id FROM hub.core_repo r WHERE r.unlisted_at IS NULL"
-    " AND (%(repos)s::uuid[] IS NULL OR r.id = ANY(%(repos)s::uuid[])) AND r.blocked <> " + _BLOCKED + " ORDER BY r.id"
+    "SELECT r.id FROM hub.core_repo r WHERE (%(repos)s::uuid[] IS NULL OR r.id = ANY(%(repos)s::uuid[]))"
+    " AND r.blocked <> " + _BLOCKED + " ORDER BY r.id"
 )
 BLOCK: LiteralString = (
     "UPDATE hub.core_repo r SET blocked = NOT r.blocked"
-    " WHERE r.id = %(repo)s AND r.unlisted_at IS NULL AND r.blocked <> " + _BLOCKED + " RETURNING r.org_id"
+    " WHERE r.id = %(repo)s AND r.blocked <> " + _BLOCKED + " RETURNING r.org_id"
 )
 
 
 def unsettled(connection: Any, repos: Sequence[UUID] | None = None) -> list[UUID]:
-    """The listed repositories, of `repos` or of all, whose stored `blocked` is not what their branches say. It takes no
-    lock."""
+    """The repositories, of `repos` or of all, whose stored `blocked` is not what their branches say: one taken off the
+    list has no listed branch, so it is free, also when it is listed again without any. It takes no lock."""
     asked = {"repos": None if repos is None else list(repos), "blocking": list(BLOCKING)}
     return [row[0] for row in connection.execute(UNSETTLED, asked).fetchall()]
 
@@ -506,12 +506,11 @@ def by_time(one: Standing, verdict: rules.Verdict, since: datetime, now: datetim
     stayed open too long, or a row of a list expired on a head that had its verdict. The job's sweep finds these. Only
     what a clock shows counts so: a row that expired since the last sweep, at `since`, and without which there would be
     nothing new. Everything else - a check, a list, a commit, a pull request named late - an event brought."""
+    if one.kinds is None:  # a run that stays open beside a stopped one is no cause of its own
+        return rules.open_run(one.facts, now)
     held = {(held.kind, held.reason) for held in one.facts.held}
-    stuck = [cause for cause in verdict.causes if cause.reason == rules.UNFINISHED]
-    if stuck and (one.kinds is None or any((cause.kind, cause.reason) not in held for cause in stuck)):
+    if any(cause.reason == rules.UNFINISHED and (cause.kind, cause.reason) not in held for cause in verdict.causes):
         return True
-    if one.kinds is None:
-        return False
     stored = {(row["list"], row["entry"]) for cause in (one.red.causes if one.red else ()) for row in cause.entries}
     left = [
         entry

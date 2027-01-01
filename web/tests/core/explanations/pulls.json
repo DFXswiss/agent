@@ -244,6 +244,7 @@
     "repos.evidence.capped": "state",
     "repos.evidence.empty": "empty",
     "repos.evidence.none": "empty",
+    "repos.evidence.unjudged": "state",
     "repos.ignored": "state",
     "repos.ignored.one": "state",
     "repos.open.empty": "empty",

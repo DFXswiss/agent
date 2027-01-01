@@ -3,8 +3,9 @@
 // of each list and leads here with its branch, its cause and its kind as filters. One row is a red check, a row of the
 // lists of test runs and response times or a pull request in question. The page reads the summary of this one repository
 // with `evidence=all` and again on every live frame `pulls` of the org (`useSummary`); search, filters and order are over
-// rows that are all here. Above them stands the verdict on each red branch (`verdicts.tsx`), also where nothing is behind
-// it, so the page never reads as if a red branch were none.
+// rows that are all here. Above them stands the verdict on each red branch the filters leave (`verdicts.tsx`), or that its
+// checks failed while there is none, also where nothing is behind it, so the page never reads as if a red branch were
+// none, nor as if a green one were red.
 import '../../../core/i18n/lazy/repos';
 import { useMemo } from 'react';
 import { useParams } from 'react-router-dom';
@@ -14,12 +15,13 @@ import { BRANCHES } from '../../../core/repos/overview';
 import type { FilterDef } from '../../calm/FilterBar';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { asGiven } from '../../calm/orders';
+import { useUrlFilters } from '../../calm/useQuery';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { useSummary } from './hooks';
 import { EVIDENCE_KEYS } from './light';
 import { repoPath, Status } from './parts';
-import { Verdicts } from './verdicts';
+import { RED_KEYS, redOf, Verdicts } from './verdicts';
 
 type Item = Evidence & { readonly repo: string };
 
@@ -79,10 +81,13 @@ function Every({ org, repo }: { readonly org: string; readonly repo: string }) {
   const { t } = useI18n();
   const { status, reload } = useSummary(org, { repo, limit: 1, evidence: true });
   const ready = status.kind === 'ready';
-  const lights = ready ? (status.summary.repos[0]?.lights ?? []) : [];
+  const row = ready ? status.summary.repos[0] : undefined;
+  const lights = row?.lights ?? [];
   const items = evidenceOf(lights).map((item) => ({ ...item, repo }));
   const capped = lights.some((light) => light.causes.some((cause) => cause.entriesTotal > cause.entries.length));
-  const red = lights.some((light) => light.red);
+  const { values } = useUrlFilters(RED_KEYS);
+  const red = row === undefined ? { judged: [], unjudged: [] } : redOf(row, values);
+  const isRed = red.judged.length + red.unjudged.length > 0;
   const filters = useMemo(
     (): readonly FilterDef[] => [
       {
@@ -129,10 +134,10 @@ function Every({ org, repo }: { readonly org: string; readonly repo: string }) {
       matches={matches}
       incomplete={capped}
       ready={ready}
-      {...(red && {
+      {...((isRed || capped) && {
         intro: (
           <>
-            <Verdicts lights={lights} />
+            <Verdicts red={red} />
             <Capped lights={lights} />
           </>
         ),
@@ -140,7 +145,7 @@ function Every({ org, repo }: { readonly org: string; readonly repo: string }) {
       empty={
         ready ? (
           <p className="text-sm text-gray-600" data-testid="repos.evidence.empty">
-            {t(red ? 'repos.evidence.none' : 'repos.evidence.empty')}
+            {t(isRed ? 'repos.evidence.none' : 'repos.evidence.empty')}
           </p>
         ) : (
           <Status status={status} reload={reload} />

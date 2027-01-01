@@ -1339,6 +1339,48 @@ describe('the verdict of the hub on the branches (ADR-4679)', () => {
     expect(screen.queryByTestId('repos.verdict.cause')).toBeNull();
   });
 
+  it('calls no green branch red because another one is', async () => {
+    const t = await taskWorld();
+    const red = { ...develop!.light!.red, checks: [], checks_total: 0, causes: [] };
+    const shown = [{ ...develop, light: { ...develop!.light, red } }, staging, { ...main, light: staging!.light }];
+    serveSummary(t, () => summary([summaryRepo({ branches: shown })]));
+    for (const [query, text] of [
+      ['?branch=main', 'stands behind a red branch here'],
+      ['?cause=code', 'stands behind a red branch here'],
+      ['?branch=develop', 'The branch is red, but the hub names no check'],
+    ] as const) {
+      const page = mount(t, `/o/${t.org}/repos/dfxswiss/backend/branches${query}`);
+      expect(await screen.findByTestId('repos.evidence.empty')).toHaveTextContent(text);
+      expect(screen.queryAllByTestId('repos.verdict')).toHaveLength(query === '?branch=develop' ? 1 : 0);
+      page.unmount();
+    }
+  });
+
+  it('names a branch without a verdict whose checks failed, also from an older hub', async () => {
+    const t = await taskWorld();
+    const { light: _light, ...older } = develop!;
+    let shown: readonly unknown[] = [{ ...develop, ci: 'failure', light: null }, staging, main];
+    serveSummary(t, () => summary([summaryRepo({ branches: shown })]));
+    const path = `/o/${t.org}/repos/dfxswiss/backend/branches`;
+    const unjudged = () => screen.queryAllByTestId('repos.verdict.unjudged').map((found) => found.dataset.branch);
+    for (const branches of [shown, [{ ...older, ci: 'failure' }, staging, main]]) {
+      shown = branches;
+      const page = mount(t, path);
+      expect(await screen.findByTestId('repos.verdict.unjudged')).toHaveTextContent(
+        'develop red by the checks of its newest commit; the hub has no verdict on the branch yet',
+      );
+      expect(unjudged()).toEqual(['develop']);
+      expect(screen.getByTestId('repos.evidence.empty')).toHaveTextContent('The branch is red');
+      page.unmount();
+    }
+    for (const query of ['?branch=main', '?cause=code']) {
+      const page = mount(t, `${path}${query}`);
+      expect(await screen.findByTestId('repos.evidence.empty')).toHaveTextContent('stands behind a red branch here');
+      expect(unjudged()).toEqual([]);
+      page.unmount();
+    }
+  });
+
   it('narrows the verdicts of the list page to the branch and the cause of the address', async () => {
     const t = await taskWorld();
     const both = [...branches([rows, code]).slice(0, 1), { ...staging, light: develop!.light }, main];
@@ -1363,7 +1405,7 @@ describe('the verdict of the hub on the branches (ADR-4679)', () => {
       ['?cause=unclear', []],
     ] as const) {
       const page = mount(t, `/o/${t.org}/repos/dfxswiss/backend/branches${query}`);
-      await screen.findByTestId('repos.evidence.all.intro');
+      await screen.findAllByTestId(expected.length > 0 ? 'repos.verdict' : 'repos.evidence.all.none');
       expect(seen()).toEqual(expected);
       page.unmount();
     }

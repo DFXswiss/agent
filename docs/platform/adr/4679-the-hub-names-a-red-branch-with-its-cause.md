@@ -27,7 +27,7 @@ The orders for open pull requests start from pull requests alone, and the note a
    Where a verdict only waits for a known time, the job is woken at that time.
    A sweep every minute stands behind it, because a row expires and a run gets stuck without any event.
    The sweep is a net and no way to the page: what it finds although an event brought it is logged as a defect of the event's path, with IDs only.
-   What time alone brings, the first sweep after a start and an announcement still on its way are none.
+   What time alone brings, the first sweep after a start or after a lost connection to the mirror process, and an announcement still on its way are none.
    Time alone brings only a run that stayed open too long and a row that expired since the last sweep, where nothing else is new.
 2. **Which branches:** the listed branches of a listed core repository in effect.
    The other covered repositories of [ADR-4518](4518-the-pull-requests-page-covers-every-repository-of-every-webhook-owner.md) are none of them: the hub stores neither a branch nor a branch's checks of theirs.

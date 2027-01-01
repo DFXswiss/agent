@@ -4006,7 +4006,8 @@ Each branch shows one state everywhere, the hub's last verdict, so a red branch 
 The card names at most ten red checks, rows and pull requests of each cause.
 With more, "Show all {n}" with the hub's number leads to the list page `/o/:org/repos/:owner/:name/branches`, narrowed to that branch, cause and kind; it reads the summary of this one repository with `evidence=all`.
 Above its list that page names each red branch of the chosen filters with since when it is red and each of its causes with its reason and since when, whether or not a check, a row or a pull request stands behind it.
-Where none does, the list says that the branch is red without one; it never reads as if nothing were red.
+A branch without a verdict whose newest commit failed stands there as well, with that state and without a time or a cause.
+Where a red branch of the chosen filters has none of the three, the list says that it is red without one; it never reads as if nothing were red, nor as if a green branch were.
 Where the hub counts more rows than it keeps by name, the list page says how many it names.
 When a filter changes, the rows of the filter before go at once: the list says that it reads until the hub answered.
 The author is typed by name, because the page reads only a part of the pull requests and so cannot offer every author to choose from.

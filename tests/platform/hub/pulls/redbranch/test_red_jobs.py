@@ -331,6 +331,24 @@ def test_what_time_alone_brings_is_no_missed_event(
     assert missed(caplog) == []
 
 
+def test_a_run_open_too_long_beside_a_stopped_one_is_no_missed_event(
+    world: World, context: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The stopped run names the cause, but time alone brought the verdict. Red on the old state: logged as missed."""
+    world.rule(stuck=60)
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.push("a")
+    world.running("a", "in_progress")
+    world.check("a", types="timed_out")
+    told.announce([world.repo])
+    for _ in range(64):
+        world.clock.advance(60)
+        passes.run(context)
+    assert [(cause.kind, cause.reason) for cause in world.causes().values()] == [("infrastructure", "stopped_run")]
+    assert missed(caplog) == []
+
+
 def test_a_merge_named_late_without_its_announcement_is_a_missed_event(
     world: World, context: Any, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -481,6 +499,46 @@ def test_a_branch_the_hub_no_longer_follows_loses_its_state(
     assert len(frames.items()) == 1  # the green branch had no red phase to end
 
 
+@pytest.mark.parametrize("entries", [(CoreRepo("invented-org/core", None, ("staging", "main")),), ()])
+def test_a_branch_or_a_repository_taken_off_the_list_ends_its_red_phase_at_once(
+    world: World, context: Any, frames: MemoryPublisher, monkeypatch: pytest.MonkeyPatch, entries: tuple[CoreRepo, ...]
+) -> None:
+    """The synchronization announces it after its commit. Red on the old state: only the sweep closed the phase."""
+    world.push("a")
+    world.check("a", types="failure")
+    passes = red_jobs.Passes()
+    passes.run(context)
+    assert state(world) == "red"
+    told.TOLD.take()
+    frames.clear()
+    monkeypatch.setattr(core_repos, "load", lambda: entries)
+    context.config.core_repos_org, context.config.core_repo_aliases = ORG, {}
+    world.clock.advance(1)
+    assert sync.sync_repos(context) is not None
+    passes.run(context)  # no sweep is due
+    assert world.rows("SELECT ended_at FROM hub.core_branch_red") == [(world.clock(),)]
+    assert world.rows("SELECT light_state FROM hub.core_branch WHERE light_state IS NOT NULL") == []
+    assert world.audit()[-1] == ("closed", "unlisted", "code:failed_check", "none")
+    assert [(item.frame, item.data) for item in frames.items()] == [("pulls", {"org_id": ORG})]
+
+
+def test_the_sweep_names_an_unlisted_branch_that_nobody_announced(
+    world: World, context: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    world.push("a")
+    world.check("a", types="failure")
+    passes = red_jobs.Passes()
+    passes.run(context)
+    with world.writer.transaction():
+        sync.write_list(world.writer, ORG, (CoreRepo("Invented-Org/Core", None, ("staging",)),), {}, world.clock())
+    for _ in range(3):
+        world.clock.advance(60)
+        passes.run(context)
+    assert world.audit()[-1][:2] == ("closed", "unlisted")
+    (line,) = missed(caplog)
+    assert f"branch={world.id()} head={sha('a')} " in line
+
+
 def blocked(world: World) -> bool:
     """`blocked` of the repository as it is stored."""
     return bool(world.rows("SELECT blocked FROM hub.core_repo WHERE id = %s", world.repo)[0][0])
@@ -528,17 +586,111 @@ def test_the_ci_blocks_a_repository_only_while_there_is_no_verdict(world: World,
     assert blocked(world) is False
 
 
-def test_a_branch_taken_off_the_list_blocks_no_longer(world: World, context: Any) -> None:
+@pytest.mark.parametrize("entries", [(CoreRepo("invented-org/core", None, ("main",)),), ()])
+def test_a_branch_taken_off_the_list_blocks_no_longer(
+    world: World, context: Any, frames: MemoryPublisher, monkeypatch: pytest.MonkeyPatch, entries: tuple[CoreRepo, ...]
+) -> None:
+    """E-105: the synchronization announces the repository after its commit, and the pass it wakes frees it. Red on the
+    old state: it stayed blocked until the sweep."""
     world.push("a")
     world.check("a", types="failure")
     passes = red_jobs.Passes()
     passes.run(context)
     assert blocked(world) is True
-    with world.writer.transaction():
-        sync.write_list(world.writer, ORG, (CoreRepo("Invented-Org/Core", None, ("main",)),), {}, world.clock())
+    told.TOLD.take()
+    frames.clear()
+    monkeypatch.setattr(core_repos, "load", lambda: entries)
+    context.config.core_repos_org, context.config.core_repo_aliases = ORG, {}
+    assert sync.sync_repos(context) is not None
+    passes.run(context)  # at the same time: no sweep is due
+    assert blocked(world) is False
+    assert [(item.frame, item.data) for item in frames.items()] == [("pulls", {"org_id": ORG})]
+
+
+def test_the_sweep_names_a_blocked_repository_that_nobody_announced(
+    world: World, context: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.push("a")
+    world.running("a", "in_progress")  # no verdict yet, so no branch is named either
+    world.check("a", types="failure")  # nobody announces it
     world.clock.advance(60)
     passes.run(context)
-    assert blocked(world) is False
+    assert (state(world), blocked(world), missed(caplog)) == (None, True, [])  # its announcement may be on its way
+    for _ in range(2):
+        world.clock.advance(60)
+        passes.run(context)
+    assert missed(caplog) == [
+        f"pulls.red_branches repo={world.repo} stored as blocked or free by the sweep, no event announced it"
+    ]
+
+
+def test_an_announced_or_failed_figure_is_no_missed_event(
+    world: World, context: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    passes, block = red_jobs.Passes(), store.block
+    passes.run(context)
+    world.push("a")
+    world.running("a", "in_progress")
+    world.check("a", types="failure")
+    world.clock.advance(60)
+    passes.run(context)  # the sweep comes between the commit and the announcement
+    announced(world, context, passes)
+    world.writer.execute("UPDATE hub.core_repo SET blocked = false")
+
+    def fails(_connection: Any, _repo: UUID) -> Any:
+        raise RuntimeError("invented")
+
+    monkeypatch.setattr(store, "block", fails)
+    announced(world, context, passes)
+    monkeypatch.setattr(store, "block", block)
+    for _ in range(3):
+        world.clock.advance(60)
+        passes.run(context)
+    assert (blocked(world), missed(caplog)) == (True, [])
+
+
+def test_a_verdict_goes_to_the_page_although_the_figure_cannot_be_read(
+    world: World, context: Any, frames: MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red on the old state: the verdict was committed and no page was told."""
+    passes, unsettled = red_jobs.Passes(), store.unsettled
+    passes.run(context)
+    world.push("a")
+    world.check("a", types="failure")
+
+    def fails(_connection: Any, _repos: Any) -> Any:
+        raise RuntimeError("invented")
+
+    monkeypatch.setattr(store, "unsettled", fails)
+    with pytest.raises(RuntimeError, match="invented"):
+        announced(world, context, passes)
+    assert (state(world), blocked(world)) == ("red", False)
+    assert [(item.frame, item.data) for item in frames.items()] == [("pulls", {"org_id": ORG})]
+    monkeypatch.setattr(store, "unsettled", unsettled)
+    world.clock.advance(1)
+    passes.run(context)  # the next pass, whatever woke it
+    assert blocked(world) is True
+    assert len(frames.items()) == 2
+
+
+def test_a_lost_connection_to_the_mirror_process_brings_a_sweep_at_once(
+    world: World, context: Any, woken: list[str], caplog: pytest.LogCaptureFixture
+) -> None:
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.push("a")
+    world.check("a", types="failure")  # announced on a connection that was lost
+    world.clock.advance(1)
+    told.again()
+    assert woken == [red_jobs.JOB.name]
+    assert passes.run(context) == 1
+    assert state(world) == "red"
+    for _ in range(2):
+        world.clock.advance(60)
+        passes.run(context)
+    assert missed(caplog) == []
 
 
 def test_a_pass_without_a_change_waits_for_no_repository_either(
@@ -572,46 +724,6 @@ def test_a_repository_that_cannot_be_written_ends_no_pass(
     monkeypatch.setattr(store, "block", block)
     announced(world, context, passes)
     assert blocked(world) is True
-
-
-@pytest.mark.parametrize("entries", [(CoreRepo("invented-org/core", None, ("staging", "main")),), ()])
-def test_a_branch_or_a_repository_taken_off_the_list_ends_its_red_phase_at_once(
-    world: World, context: Any, frames: MemoryPublisher, monkeypatch: pytest.MonkeyPatch, entries: tuple[CoreRepo, ...]
-) -> None:
-    """The synchronization announces it after its commit. Red on the old state: only the sweep closed the phase."""
-    world.push("a")
-    world.check("a", types="failure")
-    passes = red_jobs.Passes()
-    passes.run(context)
-    assert state(world) == "red"
-    told.TOLD.take()
-    frames.clear()
-    monkeypatch.setattr(core_repos, "load", lambda: entries)
-    context.config.core_repos_org, context.config.core_repo_aliases = ORG, {}
-    world.clock.advance(1)
-    assert sync.sync_repos(context) is not None
-    passes.run(context)  # no sweep is due
-    assert world.rows("SELECT ended_at FROM hub.core_branch_red") == [(world.clock(),)]
-    assert world.rows("SELECT light_state FROM hub.core_branch WHERE light_state IS NOT NULL") == []
-    assert world.audit()[-1] == ("closed", "unlisted", "code:failed_check", "none")
-    assert [(item.frame, item.data) for item in frames.items()] == [("pulls", {"org_id": ORG})]
-
-
-def test_the_sweep_names_an_unlisted_branch_that_nobody_announced(
-    world: World, context: Any, caplog: pytest.LogCaptureFixture
-) -> None:
-    world.push("a")
-    world.check("a", types="failure")
-    passes = red_jobs.Passes()
-    passes.run(context)
-    with world.writer.transaction():
-        sync.write_list(world.writer, ORG, (CoreRepo("Invented-Org/Core", None, ("staging",)),), {}, world.clock())
-    for _ in range(3):
-        world.clock.advance(60)
-        passes.run(context)
-    assert world.audit()[-1][:2] == ("closed", "unlisted")
-    (line,) = missed(caplog)
-    assert f"branch={world.id()} head={sha('a')} " in line
 
 
 def test_the_job_belongs_to_the_pulls_area(world: World, context: Any, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -57,6 +57,7 @@
   "evidence.capped": "Der Hub nennt {count} der {total} Zeilen einer Liste, die nicht bestehen.",
   "evidence.empty": "Hinter einem roten Branch steht hier keine Prüfung, keine Zeile und kein Pull Request.",
   "evidence.none": "Der Branch ist rot, aber der Hub nennt dazu keine Prüfung, keine Zeile und keinen Pull Request.",
+  "evidence.unjudged": "nach den Prüfungen seines neuesten Commits; der Hub hat den Branch noch nicht beurteilt",
   "reason.failed_check": "eine Prüfung des Codes ist fehlgeschlagen",
   "reason.list_check_failed": "die Prüfung der Testläufe oder Antwortzeiten ist fehlgeschlagen",
   "reason.row_expired": "ein Testlauf oder eine Antwortzeit ist zu alt, fehlt oder ist fehlgeschlagen",

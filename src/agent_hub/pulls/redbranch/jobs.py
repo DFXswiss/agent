@@ -17,7 +17,11 @@ whose verdict differs from what is stored is judged again under its lock and wri
 that fails is logged and the pass goes on; the next sweep judges it again.
 
 At its end the pass stores which of these repositories are blocked (`store.block`), so a request only reads it: one
-statement without a lock finds those whose stored value differs, and each is written in a transaction of its own.
+statement without a lock finds those whose stored value differs, and each is written in a transaction of its own. One
+that fails is left to the next pass. A value the sweep corrects although none of its branches changed with it is a
+missed event as well, and it logs that in the same way.
+
+What a pass committed goes to the pages in any case, also where a later part of it fails.
 """
 
 from __future__ import annotations
@@ -39,11 +43,13 @@ QUEUED = timedelta(seconds=10)
 
 
 class Find(NamedTuple):
-    """A verdict, or the end of one, the sweep found first: the repository, the head and when."""
+    """A verdict, or the end of one, the sweep found first: the repository, the head and when. `blocked`: not a verdict
+    but whether the repository is blocked."""
 
     repo: UUID
     head: str | None
     at: datetime
+    blocked: bool = False
 
 
 class Passes:
@@ -52,15 +58,29 @@ class Passes:
     def __init__(self) -> None:
         self.swept_at: datetime | None = None
         self.finds: dict[UUID, Find] = {}
+        self.owed: set[UUID] = set()
+        """The repositories of which a pass could not store whether they are blocked."""
 
     def run(self, context: Any) -> int:
         """One pass (module docstring); the number of branches judged."""
+        changed: set[UUID] = set()
+        try:
+            return self._pass(context, changed)
+        finally:
+            if changed:
+                frames.send(sorted(changed, key=str))
+
+    def _pass(self, context: Any, changed: set[UUID]) -> int:
+        """`run`, which adds the organizations whose page shows something differently to `changed` as it commits."""
         now = context.clock()
+        if told.TOLD.lost():
+            self.swept_at = None  # as after a start: a sweep now, which names nothing
         announced = told.TOLD.take() | told.TOLD.due(now)
         self._report(announced, now)
+        announced |= self.owed
         before = self.swept_at
         sweep = before is None or now - before >= timedelta(seconds=SWEEP_SECONDS)
-        changed: set[UUID] = set()
+        moved: set[UUID] = set()
         found: list[store.Standing] = []
         if sweep:
             self.swept_at = now
@@ -69,6 +89,7 @@ class Passes:
             with transaction(context.pool) as connection:
                 ended = store.close_unlisted(connection, now, asked)
             changed |= {gone.org_id for gone in ended if gone.red}
+            moved |= {gone.repo_id for gone in ended}
             if sweep and before is not None:
                 missed = [gone for gone in ended if gone.repo_id not in announced]
                 self.finds |= {gone.id: Find(gone.repo_id, gone.head, now) for gone in missed}
@@ -88,22 +109,25 @@ class Passes:
                 continue
             if org is not None:
                 changed.add(org)
+                moved.add(one.repo_id)
             if not sweep or before is None or one.repo_id in announced or isinstance(verdict, rules.Wait):
                 continue
             if not store.by_time(one, verdict, before, now):
                 self.finds[one.id] = Find(one.repo_id, one.head, now)
-        changed |= self._block(context, None if sweep else sorted(announced))
-        if changed:
-            frames.send(sorted(changed, key=str))
+        stored = self._block(context, None if sweep else sorted(announced), changed)
+        if sweep and before is not None:
+            self.finds |= {repo: Find(repo, None, now, blocked=True) for repo in stored - moved - announced}
         return len(found)
 
-    def _block(self, context: Any, repos: list[UUID] | None) -> set[UUID]:
-        """Store which of `repos`, or of all, are blocked; the organizations whose page shows it differently now."""
-        orgs: set[UUID] = set()
+    def _block(self, context: Any, repos: list[UUID] | None, changed: set[UUID]) -> set[UUID]:
+        """Store which of `repos`, or of all, are blocked; those whose stored value was another."""
+        stored: set[UUID] = set()
         if repos is not None and not repos:
-            return orgs
+            return stored
+        self.owed.update(repos or ())
         with transaction(context.pool) as connection:
             differ = store.unsettled(connection, repos)
+        self.owed = set(differ)
         for repo in differ:
             try:
                 with transaction(context.pool) as connection:
@@ -111,14 +135,21 @@ class Passes:
             except Exception:
                 LOG.exception("pulls.red_branches repo=%s not stored as blocked or free", repo)
                 continue
+            self.owed.discard(repo)
             if org is not None:
-                orgs.add(org)
-        return orgs
+                changed.add(org)
+                stored.add(repo)
+        return stored
 
     def _report(self, announced: set[UUID], now: datetime) -> None:
         """Log what the sweep found and no event announced since; an announcement in time clears its repository."""
         for branch, find in list(self.finds.items()):
-            if now - find.at > QUEUED:
+            if now - find.at > QUEUED and find.blocked:
+                LOG.warning(
+                    "pulls.red_branches repo=%s stored as blocked or free by the sweep, no event announced it",
+                    find.repo,
+                )
+            elif now - find.at > QUEUED:
                 LOG.warning(
                     "pulls.red_branches repo=%s branch=%s head=%s judged by the sweep, no event announced it",
                     find.repo,
