@@ -267,7 +267,8 @@ class Work:
     """The run and the head of each review that runs."""
     doubled: list[str] = field(default_factory=list)
     """Each step that was done twice: a job given again without a crash, a review of a head that has its record or a
-    running one, a change of the head beside another one."""
+    running one, a change of the head beside another one (`Crew._change_begins`), a job `conflict` in the main session's
+    own turn on the pull request (`Crew._in_own_turn`)."""
     longest_idle: float = 0
     """Virtual seconds the hub named work nobody did (`WORKED`) or a run nobody had open (`CHECKED`), in one stretch no
     disturbance explains (`Crew.idles`). A stretch that was only the wait for ended checks counts for `longest_missed`
@@ -948,6 +949,8 @@ class Crew:
             work.give(given)
             if order.reason == machine.MERGE_RING:
                 self._one_of_the_ring(work)
+            if order.kind == machine.CONFLICT:
+                self._in_own_turn(session, work)
             self.note(work, f"job {order.kind}{'' if order.reason is None else f' ({order.reason})'} delivered")
             session.open += 1
             reads = session.begin(Piece(work, "turn", given))
@@ -1247,10 +1250,20 @@ class Crew:
         self.refuse(f"record {why} {self._of(piece.work, head)}")
         piece.over("the hub refused its record")
 
-    def _change_begins(self, work: Work, what: str) -> None:
-        """Somebody begins to change the head: a second change beside a running one is a doubled step."""
+    def _in_own_turn(self, session: Session, work: Work) -> None:
+        """The main session gets a job `conflict` of `work`. The hub holds it back while that session's own turn is on
+        the pull request (ADR-3486, point 5): while it reads another job of it or merges its base. What its subagents
+        do there is none of its turn."""
+        own = [one.kind for one in session.pieces if one.open and one.work is work]
+        if own:
+            text = f"the job {machine.CONFLICT} came during the main session's own turn ({own[0]}) on the pull request"
+            work.double(self.driver.clock.elapsed(), text)
+
+    def _change_begins(self, work: Work, what: str, *, allowed: bool = False) -> None:
+        """Somebody begins to change the head: a second change beside a running one is a doubled step, but beside a
+        subagent's fix when that is `allowed`."""
         self.note(work, f"{what} begins")
-        beside = [kind for kind in ("fix", "conflict") if work.busy[kind] > 0]
+        beside = [kind for kind in ("fix", "conflict") if work.busy[kind] > 0 and not (allowed and kind == "fix")]
         if beside:
             text = f"{what} began while a {beside[0]} of the same pull request ran"
             work.double(self.driver.clock.elapsed(), text)
@@ -1285,8 +1298,11 @@ class Crew:
         self.told(work, "push")
 
     def resolve(self, session: Session, work: Work, given: Given | None = None) -> None:
-        """The main session merges the base into the head itself."""
-        self._change_begins(work, machine.CONFLICT)
+        """The main session merges the base into the head itself. For a job of the hub it does so also beside the fix of
+        a subagent: a conflict is ordered at once (ADR-1417), and the subagent is told that the branch moved (ADR-1088,
+        amendment of 2026-12-27). One that leads itself has no such job and waits for the fix."""
+        own = any(one.open and one.work is work and one.kind == "fix" for one in session.pieces)
+        self._change_begins(work, machine.CONFLICT, allowed=given is not None and not own)
         piece = session.begin(Piece(work, "conflict", given))
         span = self.draw(f"{work.name}/conflict", self.times.conflict)
         self.driver.after(span, "conflict", lambda: self.merged_base(session, piece))

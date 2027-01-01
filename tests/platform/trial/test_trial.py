@@ -1233,6 +1233,8 @@ def test_the_hubs_own_text_of_each_job_is_right(name: str) -> None:
         ("ask no_verdict", "Repair the cause", "Think of the cause", "the text lacks"),
         ("ask not_merged", "Find what holds it", "Look at it", "the text lacks"),
         ("ask migrations", "give each migration of the branch its place", "rest", "the text lacks"),
+        ("ask migrations before a review", "give each migration of the branch its place", "rest", "the text lacks"),
+        ("ask migrations before a review", "only for the new head", "now", "the text lacks"),
         ("ask pr_text", "correct them with github.update_pull_request", "read them", "the text lacks"),
         ("ask pr_text", "its title or text does not keep", "it does not keep", "the text lacks"),
         ("ask summary_missing", "Add the missing summary", "Read the summary", "the text lacks"),
@@ -1668,13 +1670,85 @@ def test_a_second_review_of_a_head_and_two_changes_at_once_fail() -> None:
     crew.review(main, work, 1, "b" * 40)
     crew.fix(main, work, machine.FIX_REVIEW)
     crew.fix(main, work, machine.FIX_CHECKS)
-    crew.resolve(main, work)
+    crew.resolve(main, work)  # without a job of the hub, as a session that leads itself
     assert [line.partition(": ")[2].partition(": ")[2] for line in _verdict(work, repo)] == [
         "Review 1 of aaaaaaaa began while one of the same head ran",
         "Review 1 of bbbbbbbb began though its record says findings",
         "fix_checks began while a fix of the same pull request ran",
         "conflict began while a fix of the same pull request ran",
     ]
+
+
+def _changing() -> tuple[_Alone, Work]:
+    """A crew with one open pull request that reads a job in a minute and changes the head for hours."""
+    crew, work, _repo = _led(None)
+    crew.times = replace(crew.times, turn=(60, 60), fix=(9000, 9000), conflict=(9000, 9000))
+    return crew, work
+
+
+def _hand(crew: _Alone, work: Work, name: str, ident: int, minutes: int) -> None:
+    """The main session gets a job of a head of its own, and so many minutes pass."""
+    order, text = _job(name, work.number, ident)
+    [told] = jobtext.read(text)
+    crew._begin_jobs(crew.sessions["s"], [(work.number, replace(order, head=f"{ident}" * 40), told)])
+    crew.driver.run(crew.driver.clock.elapsed() + minutes * 60, lambda: False)
+
+
+IN_ITS_TURN = "the job conflict came during the main session's own turn ({}) on the pull request"
+CHANGES: dict[str, tuple[tuple[str, int], tuple[str, int], list[str]]] = {
+    "a conflict beside a subagent's fix": (("fix_review", 2), ("conflict", 2), []),
+    "two fixes": (
+        ("fix_review", 2),
+        ("fix_checks", 2),
+        ["fix_checks began while a fix of the same pull request ran"],
+    ),
+    "two conflicts": (
+        ("conflict", 2),
+        ("conflict", 2),
+        [IN_ITS_TURN.format("conflict"), "conflict began while a conflict of the same pull request ran"],
+    ),
+    "a fix beside a conflict": (
+        ("conflict", 2),
+        ("fix_review", 2),
+        ["fix_review began while a conflict of the same pull request ran"],
+    ),
+    "a conflict while the session reads the job of a review": (
+        ("review_1", 0),
+        ("conflict", 2),
+        [IN_ITS_TURN.format("turn")],
+    ),
+    "a conflict while the session reads the job of a fix": (
+        ("fix_review", 0),
+        ("conflict", 2),
+        [IN_ITS_TURN.format("turn")],
+    ),
+}
+
+
+@pytest.mark.parametrize(("first", "second", "lines"), CHANGES.values(), ids=list(CHANGES))
+def test_only_a_conflict_beside_a_subagents_fix_is_no_second_change(
+    first: tuple[str, int], second: tuple[str, int], lines: list[str]
+) -> None:
+    """Red before: the conflict the hub rightly orders at once counted as a doubled step beside a subagent's fix, and
+    one that came while the main session read another job of the pull request counted for nothing."""
+    crew, work = _changing()
+    _hand(crew, work, first[0], 1, first[1])
+    _hand(crew, work, second[0], 2, second[1])
+    assert (work.doubled, crew.driver.failures) == (lines, {})
+    assert work.busy["conflict"] == [first[0], second[0]].count("conflict")  # each of them began
+
+
+def test_a_conflict_is_held_back_by_the_sessions_own_turn_on_this_pull_request_only() -> None:
+    crew, work = _changing()
+    session, other = crew.sessions["s"], Work("t1p2", "task", Plan(), work.number + 1, 0.0)
+    session.begin(Piece(other, "turn"))
+    session.begin(Piece(other, "fix"))
+    _hand(crew, work, "conflict", 1, 2)
+    assert work.doubled == []
+    crew, work = _changing()
+    crew.sessions["s"].begin(Piece(work, "fix"))  # the main session writes the fix itself
+    _hand(crew, work, "conflict", 1, 2)
+    assert work.doubled == [IN_ITS_TURN.format("fix"), "conflict began while a fix of the same pull request ran"]
 
 
 def test_a_review_recorded_twice_fails() -> None:
