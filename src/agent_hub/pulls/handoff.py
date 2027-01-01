@@ -1078,6 +1078,8 @@ HANDLERS: dict[str, Handler] = {
     "push": _push,
 }
 """The events handed to the reader (module docstring); `workflow_run` and `ping` are not."""
+MOVING = ("opened", "closed", "reopened")
+"""The actions of a `pull_request` delivery that change whether it is open (`Reads.moved`)."""
 
 
 def hand_off(
@@ -1125,7 +1127,8 @@ class Reads(list[Read]):
     GitHub (`unread`: a check of the head ended and the CI state stayed), the repositories of which a listed branch
     got a push, a result of a check or a merged pull request (`branches`, `agent_hub.pulls.redbranch`) and the core
     repositories the delivery is a sign against (`doubted`, `signs`); `enqueue` sends and announces them after the
-    commit, with the reads."""
+    commit, with the reads. `moved`: the delivery opened, closed or reopened a pull request (`MOVING`), listed or named
+    by a link alone, so the stored states of its links are worked out again at once."""
 
     def __init__(
         self,
@@ -1134,12 +1137,15 @@ class Reads(list[Read]):
         unread: Sequence[told.Key] = (),
         branches: Sequence[UUID] = (),
         doubted: Sequence[UUID] = (),
+        *,
+        moved: bool = False,
     ) -> None:
         super().__init__(reads)
         self.frames = Effects() if frames is None else frames
         self.unread = tuple(unread)
         self.branches = tuple(branches)
         self.doubted = tuple(doubted)
+        self.moved = moved
 
 
 def hand_off_safely(
@@ -1173,7 +1179,8 @@ def hand_off_safely(
                 unread=unread,
                 branches=branches,
             )
-        return Reads(reads, frames, unread, branches, doubted)
+        moved = event == "pull_request" and payload.get("action") in MOVING
+        return Reads(reads, frames, unread, branches, doubted, moved=moved)
     except Exception as exc:  # whatever fails, the delivery is stored all the same
         LOG.warning(
             "pulls.handoff event=%s seq=%d failed (%s); the reconciliation reads it", event, seq, type(exc).__name__
@@ -1233,8 +1240,9 @@ def enqueue(
     full queue refuses new keys, the reconciliation reads them). Then the live frames the hand-off queued with them
     (`Reads.frames`) are sent, and the job `pulls.ready` learns which pull requests changed, at once also where the
     read is throttled or none is needed (`Reads.unread`, `agent_hub.pulls.told`). A pull request the delivery closed
-    lets the hub decide the waiting links of its repository again at once (`Read.closed`, `hubdecide.again`). By which
-    level Review 2 follows the merge is stored anew of a pull request whose own delivery it was, and of those of a
+    lets the hub decide the waiting links of its repository again at once (`Read.closed`, `hubdecide.again`), and one it
+    opened or ended lets the stored states of the links follow at once (`Reads.moved`, `contexts.linkstates.wake`). By
+    which level Review 2 follows the merge is stored anew of a pull request whose own delivery it was, and of those of a
     repository the delivery is a sign against (`agent_hub.automerge.asked`)."""
     target = QUEUE if queue is None else queue
     limiter = THROTTLE if throttle is None else throttle
@@ -1269,4 +1277,8 @@ def enqueue(
 
         for repo in sorted(closed, key=str):  # a later pull request that waited for the closed one is decided at once
             hubdecide.again(repo=repo)
+    if isinstance(reads, Reads) and reads.moved:
+        from agent_hub.contexts import linkstates  # noqa: PLC0415 - the contexts area imports the pulls area
+
+        linkstates.wake()
     return taken

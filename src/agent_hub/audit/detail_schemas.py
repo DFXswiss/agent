@@ -3824,6 +3824,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.core_pull": {"properties": {}, "required": []},
     "read.device.core_repos": {"properties": {}, "required": []},
     "read.device.core_reviews": {"properties": {}, "required": []},
+    "read.device.core_writer": {"properties": {}, "required": []},
     "read.device.credential": {"properties": {}, "required": []},
     "read.device.early_stop_rule": {"properties": {}, "required": []},
     "read.device.fix_orders": {"properties": {}, "required": []},
@@ -4879,6 +4880,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["reason", "model_access", "model_id"],
     },
+    "session.rest": {
+        "properties": {
+            "workspace": [{"type": "string", "enum": ["git", "git_unsaved", "unknown"]}],
+            "terminal": [{"type": "boolean"}],
+        },
+        "required": ["workspace", "terminal"],
+    },
     "session.resuming": {
         "properties": {
             "reason": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],
@@ -4982,6 +4990,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
         },
         "required": ["rule", "at"],
+    },
+    "session.turn_checked": {
+        "properties": {"rule": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
+        "required": ["rule"],
     },
     "session.urgency_held": {
         "properties": {
@@ -5256,7 +5268,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "task.close": {
         "properties": {
             "by": [{"type": "string", "enum": ["user", "hub", "system", "agent"]}],
-            "reason": [{"type": "string", "enum": ["pulls_done", "agent_done"]}],
+            "reason": [{"type": "string", "enum": ["pulls_done", "agent_done", "result_delivered"]}],
             "pulls": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
             "tag": [{"type": "string", "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"}],
@@ -5692,6 +5704,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "event": [{"type": "string", "enum": ["woken", "delivered", "escalated", "cleared", "resolved"]}],
             "reason": [{"type": "string", "enum": ["no_progress", "undelivered", "limit"]}, {"type": "null"}],
             "pulls": [{"type": "integer", "minimum": 0, "maximum": 100}],
+            "todos": [{"type": "integer", "minimum": 1, "maximum": 100}],
         },
         "required": ["event", "reason", "pulls"],
     },

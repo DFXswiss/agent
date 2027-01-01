@@ -503,6 +503,7 @@ AUDIT_ACTIONS = frozenset(
         "read.device.early_stop_rule",  # #2194
         "read.org.pulls_auto_fix",  # ADR-1088 section 13
         "read.device.core_local_ci",  # pull request records, `agent_hub.records.device_local_ci`
+        "read.device.core_writer",  # HOT-33 addendum of 2026-12-31, `agent_hub.pulls.device_writer`
         "read.device.core_repos",
         "read.device.core_pull",  # ADR-1417 amendment of 2026-12-21
         "read.device.github_mirror_pull",  # ADR-2032 S9b and S9c, `agent_hub.ghmirror.sessionread`
@@ -684,6 +685,8 @@ AUDIT_ACTIONS = frozenset(
         "session.context_fact",
         "session.target_moved",
         "session.stopped_early",
+        "session.turn_checked",
+        "session.rest",
         "session.context_refused",
         "session.pr_linked",
         "session.pr_resealed",

@@ -21,7 +21,8 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
 - It shows one line of state: the hub merges once every condition holds, the merge waits in its queue, runs, happened (with `merged_at`), or ended at this head with its reason and what happens next.
 - It shows the conditions of the merge as the tree of the hub (below) while the pull request is open: how many of the points hold and which do not, one segment per point, and every point with what lies under it.
 - The approval of a person is a condition only of a release into `main`: for DFXswiss/agent the card points to the production release of the page (ADR-1821), for another repository a person with write access, or an admin of the organization while the workgroup is not archived, approves the shown head there, which sends `POST /v1/workgroups/{wg}/merge-requests` for exactly that target.
-- It reads the pull request, its tree and the list of the workgroup again every 30 seconds while the pull request is open, no merge waits or runs and the page is visible.
+- It reads the pull request, its tree and the list of the workgroup again at once on each live frame `pulls` of the organization, after a reconnect of the live stream and when the page becomes visible again (KONZEPT E-105), one read at a time.
+  Every 30 seconds while the pull request is open, no merge waits or runs and the page is visible it reads them once more, only as the net for a lost frame.
 
 ## The tree of the merge conditions
 
@@ -30,11 +31,18 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
 - An entry has a `state`: `met`, `open`, `running`, `unknown` or `not_needed`; a group is met only when everything under it is met or not needed, and `found` of a group says how many entries are.
 - The state of a rule is the outcome the hub's stored decision of exactly this head and base kept (`hub.core_pull_decision.rules`, ADR-1869); without such a decision `judged` is false and no rule is met.
 - What the hub's own rows hold comes from them as they are now, also without such a decision: whether the pull request is open and a draft, its base, the conflict, the merge blockers and the checks.
-- What was judged or built for another base counts for nothing, as what is of another head: a pull request moved to another base shows neither the stage and the rules of the decision before nor its view, its approvals, its merge commit's checks or a merge request into the old base, only what the hub's own rows and the name of the new base answer, until the next decision.
+- What was judged or built for another base counts for nothing, as what is of another head: a pull request moved to another base shows neither the stage and the rules of the decision before nor its view, its approvals, its merge commit's checks or a merge request into the old base, only what the hub's own rows and the name of the new base answer, until a decision on facts built for the new base.
+  A decision made meanwhile on the facts of the old base, also fresh ones, stores a view without a time of facts, so the page shows nothing of them; that decision itself and the merge are unchanged by it.
 - What only the kept facts hold comes from one view the hub's background stored with its decision (`hub.core_pull_decision.shown_rules`, KONZEPT E-101): the outcomes on the newest facts of exactly this head and base, and the flag that the hub reads these facts again.
   With that flag the entry has `refreshing` true, keeps its finding, and is `running` where the outcome would be met or not needed, so an outdated value never stands as a met condition; the approvals say how many these facts counted (`approvals_read`) and are not judged.
   `facts_built_at` is the stored time of these facts (null: the hub never read any of this head for this base) and `facts_outdated` the stored flag; the client always shows this time.
-  The answer turns to `facts_outdated` with the next pass of the job after the facts grew too old, at most a few minutes later, while the merge itself refuses them at once.
+  The background turns the flag when the facts can no longer decide, for every open pull request and not only when the job decides it again: when they reach 600 s, and when a change of the pull request or its checks, a failed build or a repository that cannot be read outdates them.
+  It begins at most 0.25 s after that, or right after a pass that still runs; after a lost wake or a restart of the hub, within 60 s.
+  Until then the answer may still call these facts current, while the merge itself refuses them at once.
+  The flag turns off with the next decision on newer facts, or on the same ones once their repository can be read again.
+  Every event that changes what the view would say names its pull request to the job after its commit, and the job decides it at once: a build of its facts that was kept or failed, a change of it or its checks, a review record, its end and its reopening.
+  When what is shown changed, the hub sends the live frame `pulls` of the organization after the commit, so an open page reads the change in under one second after the event (KONZEPT E-105); a decision that says the same sends nothing.
+  An event that concerns every pull request of a repository turns the flags of all its views in batches of 100, each told at once; the decisions follow one after the other, each told within 0.25 s of its own.
 - Stored with the view and only read by the request: the outcome and word of every rule, each check the passed rule of all checks excused (its kind, GitHub ID, status and conclusion with the finding shown), the number of approvals and, with the flag, the entries of the workgroup's green checks and approvals.
   For these the request compares no age and no time; it finds an excused check by these four values, so one that changed since shows its own state.
   The view names every excused check, without a bound.

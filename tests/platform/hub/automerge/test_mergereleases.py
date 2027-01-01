@@ -26,7 +26,6 @@ from agent_hub.automerge import (
     mergereleases,
     mergerules,
     mergestore,
-    routes,
     selfmerge,
     unlinked,
 )
@@ -371,14 +370,19 @@ def test_a_later_release_never_stands_beside_an_older_decision(checkpoints: Chec
 def test_a_changed_release_orders_the_next_stored_decision_at_once(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, level: str
 ) -> None:
-    """The job of the stored decisions waits for no timer after a release or a take back; a save that changes nothing
-    orders nothing."""
+    """The job of the stored decisions waits for no timer after a release or a take back: the pass the save wakes names
+    the pull request to it, also where the safety net stored the answer before; a save that changes nothing orders
+    nothing. Red before: the save only woke the job, which decides between two batches what was named alone."""
     waiting_for_review_2(checkpoints)
-    woken: list[str] = []
-    monkeypatch.setattr(routes, "wake", woken.append)
+    told(checkpoints)
+    named: list[tuple[UUID, int]] = []
+    monkeypatch.setattr(decide, "again", lambda repo_id, number: named.append((repo_id, number)))
+    pull = (UUID(str(pull_of(checkpoints)[0])), NUMBER)
     for wanted, count in (("inherit", 0), ("review1", 1), ("review1", 1), ("inherit", 2)):
         assert save(checkpoints, path_of(checkpoints, level), wanted)[0] == 200
-        assert woken == [decide.JOB] * count
+        stored(checkpoints)
+        told(checkpoints)
+        assert named == [pull] * count
     assert [job.wakeable for job in jobs.JOBS if job.name == decide.JOB] == [True]
 
 

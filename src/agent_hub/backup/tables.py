@@ -1015,6 +1015,11 @@ EXCLUDED: Mapping[str, str] = {
         "the figures of the page Pull Requests (migration 20261229140500_pull_figures), derived: the restored hub's job"
         " coordinator.next_steps counts them again within seconds"
     ),
+    "core_pull_person_figure": (
+        "those figures per responsible person over the workgroups a member reads (migration"
+        " 20261231092500_pull_person_figures), derived: the restored hub's job coordinator.next_steps counts them"
+        " again within seconds"
+    ),
     "core_pull_open_slot": (
         "the slots of the chart of open pull requests (migration 20261229140500_pull_figures), derived: the restored"
         " hub's job pulls.open_history settles them again from the restored snapshots"
@@ -1231,6 +1236,11 @@ EXCLUDED: Mapping[str, str] = {
         "the place of the round of the job workflows.moves over every topic (migration 20261223205700_topic_move), a"
         " position of the hub's job: no org's data; no row starts the round at the first topic, so a restored hub"
         " goes round every topic again"
+    ),
+    "step_wake_cursor": (
+        "up to which transition the job notifications.wake_steps looked for the ends of subagents nobody told"
+        " (migration 20270101012500_step_wake_ends), a position of the hub's job: no org's data; without a row the job"
+        " looks back an hour, so a restored hub does"
     ),
     "access_pending": (
         "runtime state: the open model access decisions the hub makes right after the answers of the changes that left"

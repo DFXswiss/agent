@@ -460,6 +460,30 @@ def test_a_pull_request_moved_to_another_base_shows_nothing_of_the_base_before(c
     assert read(checkpoints)["judged"] is True
 
 
+def test_fresh_facts_of_the_old_base_judge_no_constraint_of_the_workgroup(checkpoints: Checkpoints) -> None:
+    """Review 2 of #4664: a pull request retargeted at an unchanged commit, decided anew on the fresh facts of the old
+    base. Red before: the approvals and the checks of these facts met the workgroup's constraints for the new base."""
+    constrained(checkpoints)
+    pull(checkpoints, NUMBER)
+    facts(checkpoints)
+    desk, repo = checkpoints.outbox.desk, repo_id(checkpoints)
+    given = Jsonb({"approvals": 1})
+    desk.execute("UPDATE hub.core_pull_facts SET facts = facts || %s WHERE repo_id = %s", given, repo)
+    decided(checkpoints, rules())
+    store = "UPDATE hub.core_pull_decision SET shown_rules = %s, shown_facts_built_at = %s WHERE number = %s"
+    view = tree.view({**rules(), "approvals": 1}, "develop")
+    desk.execute(store, Jsonb(view), checkpoints.outbox.hub.clock(), NUMBER)
+    assert entry(read(checkpoints), "github_approvals")["state"] == "met"
+    set_pull(checkpoints, NUMBER, base="staging")
+    decided(checkpoints, {**rules(), "base": "staging"})
+    # what the job stores then (`evaluation.decide.view_of`): nothing of the facts of another base
+    desk.execute(store, Jsonb(tree.view(tree.of_branches((), HEAD), "staging")), None, NUMBER)
+    found = read(checkpoints)
+    assert found["facts_built_at"] is None
+    for kind in ("all_checks", "green_checks", "github_approvals"):
+        assert entry(found, kind)["state"] not in ("met", "not_needed"), kind
+
+
 def test_the_same_rows_give_the_same_reviews_whatever_the_time_of_the_request(checkpoints: Checkpoints) -> None:
     """KONZEPT E-101. Red before: the entries of the reviews carried the time of the request."""
     pull(checkpoints, NUMBER)
@@ -490,6 +514,33 @@ def test_the_request_shows_the_stored_flag_and_compares_no_time(checkpoints: Che
     desk.execute(kept, tree.BEFORE, NUMBER)
     fresh = read(checkpoints)
     assert (entry(fresh, "text")["state"], fresh["facts_outdated"], fresh["facts_built_at"]) == ("met", False, built)
+
+
+def test_the_ageing_step_alone_turns_the_answer_and_the_time_of_a_request_never_does(checkpoints: Checkpoints) -> None:
+    """KONZEPT E-101: the same rows give the same answer at any time; what turns it is the row the background stores,
+    without a decision of this pull request."""
+    pull(checkpoints, NUMBER)
+    facts(checkpoints)
+    decided(checkpoints, rules())
+    desk, hub = checkpoints.outbox.desk, checkpoints.outbox.hub
+    built = hub.clock()
+    fresh = "UPDATE hub.core_pull_decision SET shown_rules = %s, shown_facts_built_at = %s WHERE number = %s"
+    desk.execute(fresh, Jsonb(tree.view(rules(), "develop")), built, NUMBER)
+
+    def answer() -> tuple[Any, ...]:
+        found = read(checkpoints)
+        text = entry(found, "text")
+        return text["state"], text["refreshing"], text["read_at"], found["facts_outdated"], found["facts_built_at"]
+
+    at = format_time(built)
+    assert answer() == ("met", False, at, False, at)
+    assert decide.age(hub.pool, hub.clock()) == (0, [])
+    hub.clock.advance(hubfacts.MAX_AGE_S + 1)
+    assert answer() == ("met", False, at, False, at), "the request compares no time"
+    assert decide.age(hub.pool, hub.clock()) == (1, [])
+    assert answer() == ("running", True, at, True, at)
+    hub.clock.advance(3600)
+    assert answer() == ("running", True, at, True, at)
 
 
 @pytest.mark.parametrize("key", [tree.BEFORE, tree.BEFORE_FORMER])

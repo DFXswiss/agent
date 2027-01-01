@@ -533,8 +533,8 @@ def test_the_stored_decision_answers_as_the_executors_own_assessment(
         answers.append((found.passes, found.head_sha, found.method, found.reasons, found.blockers))
         assert bool(pool.written()) is decided
         # the executor's decision runs with `records_decide` on: the read and the guarded write, beside the checks the
-        # view of the page names
-        assert {sql for sql, _params in pool.asked} - {decide._EXCUSED} == (
+        # view of the page names and what is stored so far
+        assert {sql for sql, _params in pool.asked} - {decide._EXCUSED, decide._KEPT_VIEW} == (
             {engine._ROW_RECORDED, decide._ROW_RECORDED, decide._WRITE_GUARDED} if decided else {engine._ROW_RECORDED}
         )
     assert answers[1] == answers[0]
@@ -568,6 +568,16 @@ def test_a_pass_before_review_2_says_that_it_rests_on_what_lets_it_follow(
         setattr(pool, name, tuple(columns))
     found = decided_assessor(pool, decided=decided).assess(request())
     assert (found.passes, found.follows) == (passes, follows)
+
+
+@pytest.mark.parametrize("written", [1, 0])
+def test_the_executors_decision_tells_the_pages_what_it_changed(monkeypatch: pytest.MonkeyPatch, written: int) -> None:
+    """KONZEPT E-105. Red before: the executor stored a decision that says something else, and the job, which then
+    found it stored, told nobody. One that stored nothing tells nothing."""
+    sent: list[set[UUID]] = []
+    monkeypatch.setattr("agent_hub.pulls.frames.send", lambda orgs: sent.append(set(orgs)))
+    decided_assessor(decided_pool(stored(UNREAD_FACTS), written=written), decided=True).assess(request())
+    assert sent == [{ORG_ID}] * written
 
 
 def test_with_decided_a_merge_and_a_persons_head_pass_and_the_decision_is_stored() -> None:

@@ -840,6 +840,42 @@ def test_the_ledger_s_own_bound_stands_in_for_a_missing_reading(scene: Scene, mo
     assert (health["error"], health["walk_cursor"], health["open_failed"]) == (None, None, 100)
 
 
+def test_a_job_that_changes_hands_sends_no_more_than_the_distance_of_its_passes_allows(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without a reading, a walk that never ends and a new holder every 5 seconds for 10 minutes, each with a count of
+    its own that begins at zero while the last one's is at its bound: a pass begins only once the hook rested after the
+    last one, whoever ran it, so the 120 holders send what one process alone would have sent."""
+    monkeypatch.setattr(listing, "PER_PAGE", 1)
+    monkeypatch.setattr(ledger, "WALK_PAGES", 2)
+    monkeypatch.setattr(ledger, "OWN_PER_HOUR", 2)
+    monkeypatch.setattr(sources, "of", lambda config: [scene.source])
+    hub = scene.watch.hub.app.state.hub
+    on = SimpleNamespace(
+        config=SimpleNamespace(features=Switches("prd", frozenset({GITHUB_DELIVERY_LEDGER}))),
+        pool=hub.pool,
+        clock=hub.clock,
+    )
+    scene.push()
+    ledger.run_job(on)
+    scene.down = True
+    for index in range(1, 61):
+        scene.push(after=f"{index:040x}")
+    scene.source.left = None
+    before, at_the_bound = scene.source.pages, 0
+    for _ in range(120):
+        scene.watch.hub.clock.advance(5)
+        ledger.STATS = ledger.Stats()  # the next holder
+        ledger.run_job(on)
+        at_the_bound += ledger.STATS.sent_within_hour(HOOK, hub.clock()) == ledger.OWN_PER_HOUR
+    assert scene.health()["walk_cursor"] is not None  # there was always more to list
+    assert (at_the_bound, scene.source.pages - before) == (20, 40)
+    scene.watch.hub.clock.advance(-10)  # a clock set back keeps no hook from being compared
+    ledger.STATS = ledger.Stats()
+    ledger.run_job(on)
+    assert scene.source.pages - before == 42
+
+
 def test_the_own_requests_are_counted_per_identity_and_forgotten_after_an_hour(stats: ledger.Stats) -> None:
     now = datetime(2026, 12, 26, 12, 0, tzinfo=UTC)
     assert stats.sent_within_hour(HOOK, now) == 0

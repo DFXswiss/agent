@@ -509,7 +509,7 @@
   "reason.act_unanswered": "The platform's central executor did not answer the person's merge in time: look at the pull request before you try again.",
   "reason.act_unconfirmed": "GitHub took the person's merge, but the hub never saw it: look at the pull request before you try again.",
   "reason.writer_unavailable": "The hub got no GitHub token to merge with; the hub tries again in a minute.",
-  "reason.read_failed": "GitHub did not tell the hub whether it merged the pull request; the hub asks again within a few minutes.",
+  "reason.read_failed": "One or more earlier reads from GitHub whether the pull request was merged failed; as long as the merge waits, the hub reads again within a few minutes.",
   "reason.enqueued": "The pull request waits in its base's merge queue; GitHub merges it once the queue's check passed.",
   "reason.unclear": "GitHub's answer to the merge was unclear; the hub checks before it tries again.",
   "reason.github_refused": "GitHub refused the merge.",

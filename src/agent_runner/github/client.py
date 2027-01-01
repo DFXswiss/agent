@@ -185,7 +185,8 @@ class GitHubError(Exception):
     set by `GitHubClient.request` and `items`; `ops.refused_text` names it in the failure of an operation. `moved` is
     the repository (`owner/name`) the failed request named when GitHub answered it with a redirect (`MOVED`): it was
     renamed or transferred, and the client follows no redirect (`reach.renamed`). It stays None for a request that names
-    one issue, branch or commit, which may have moved by itself (`moved_repo`)."""
+    one issue, branch or commit, which may have moved by itself (`moved_repo`). `missing` is the repository a read of
+    the repository itself named when GitHub answered it `404` (`missing_repo`): the token does not see it."""
 
     def __init__(
         self,
@@ -213,6 +214,14 @@ class GitHubError(Exception):
         self.sso_url = sso_url
         self.call = call
         self.moved: str | None = None
+        self.missing: str | None = None
+
+
+def missing_repo(relative: str) -> str | None:
+    """The repository (`owner/name`) a `404` of the read `/repos/{owner}/{name}` or of its list of pull requests says
+    the token does not see; None for any other request, whose `404` is a missing part of the repository."""
+    parts = relative.strip("/").split("/")[1:]
+    return "/".join(parts[:2]) if parts[2:] in ([], ["pulls"]) else None
 
 
 def moved_repo(relative: str) -> str | None:
@@ -954,7 +963,7 @@ class GitHubClient:
 
     async def _asked(self, ask: _Ask) -> tuple[GitHubResponse, quota.Cached | None]:
         """`_ask`, with the request named in a failure it raises (`GitHubError.call`, its endpoint) and the repository
-        GitHub redirects (`GitHubError.moved`)."""
+        GitHub redirects (`GitHubError.moved`) or does not show the token (`GitHubError.missing`)."""
         try:
             return await self._ask(ask)
         except GitHubError as error:
@@ -962,6 +971,8 @@ class GitHubClient:
                 error.call = ask.endpoint
             if ask.repo is not None and error.status in MOVED:
                 error.moved = moved_repo(self._relative(ask.target))
+            if ask.repo is not None and ask.method == "GET" and error.kind == "not_found":
+                error.missing = missing_repo(self._relative(ask.target))
             raise
 
     async def _ask(self, ask: _Ask) -> tuple[GitHubResponse, quota.Cached | None]:

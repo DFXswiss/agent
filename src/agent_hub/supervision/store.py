@@ -2,6 +2,7 @@
 
 - `candidates`: the open tasks that changed a pull request of the hub's state within `LOOKBACK`, and the tasks whose
   newest row is `woken` or `escalated` (so an escalation is cleared also after that window), in turn by their IDs.
+  The newest row is that of its pull requests; the rows of its to-dos have one of their own (`rules.OF_TODOS`).
   The newest row of a task is always its newest row that is not `delivered` (`rules.newest`): a delivery reported
   after the hub escalated that wake is stored (E-66) and never takes the place of the escalation.
 - `step`: one decision of one task in the caller's transaction. The facts are read and decided without a lock first;
@@ -42,7 +43,7 @@ from agent_hub.sessions.taskstate import HUB, ROW_LOCK, Actor, TaskRow, audit, l
 
 from . import facts as reading
 from .facts import HEAD_ROLES
-from .rules import CLEARED, DELIVERED, ENDED, ESCALATED, WOKEN, Case, Decision, Row, decide, newest
+from .rules import CLEARED, DELIVERED, ENDED, ESCALATED, OF_TODOS, WOKEN, Case, Decision, Row, decide, newest
 
 Connection = psycopg.Connection[Any]
 AUDIT = "task.supervision"
@@ -51,12 +52,16 @@ LOOKBACK = timedelta(days=7)
 nothing the decision takes, unless it still has an open row."""
 FIRST = UUID(int=0)
 _COLUMNS = "id, event, key, person_at, session_id, at, wake_id, reason"
-_ROWS = f"SELECT {_COLUMNS} FROM hub.task_supervision WHERE task_id = %s ORDER BY at, id"
+_ROWS = (
+    f"SELECT {_COLUMNS} FROM hub.task_supervision s WHERE s.task_id = %s AND NOT {OF_TODOS.format(row='s')}"
+    " ORDER BY s.at, s.id"
+)
 _CANDIDATES = (
     "SELECT id FROM hub.task t WHERE t.state <> 'closed' AND t.id > %(after)s AND ("
     " EXISTS (SELECT 1 FROM hub.core_pull_task ct WHERE ct.task_id = t.id AND ct.role = ANY(%(roles)s)"
     " AND ct.at > %(since)s)"
     " OR (SELECT s.event FROM hub.task_supervision s WHERE s.task_id = t.id AND s.event <> 'delivered'"
+    f" AND NOT {OF_TODOS.format(row='s')}"
     " ORDER BY s.at DESC, s.id DESC LIMIT 1) IN ('woken', 'escalated'))"
     " ORDER BY t.id LIMIT %(limit)s"
 )
@@ -82,11 +87,11 @@ def candidates(connection: Connection, limit: int, now: datetime, after: UUID = 
 
 
 def rows_of(connection: Connection, task_id: UUID) -> list[Row]:
-    """The task's rows, oldest first."""
+    """The task's rows about its pull requests, oldest first (never those about its to-dos, `OF_TODOS`)."""
     return [Row(*row) for row in connection.execute(_ROWS, (task_id,)).fetchall()]
 
 
-def _append(
+def append(
     connection: Connection,
     task: TaskRow,
     session_id: UUID,
@@ -98,10 +103,13 @@ def _append(
     wake_id: UUID | None = None,
     actor: Actor = HUB,
     device: UUID | None = None,
+    heads: list[dict[str, Any]] | None = None,
 ) -> UUID:
-    """Append the row and its audit row; the row's ID."""
+    """Append the row and its audit row; the row's ID. `heads`: what a row without a case names all the same (the end
+    of a wake or an escalation of to-dos, which stays a row of the to-dos, `OF_TODOS`)."""
     found = decision.case
-    heads = [] if found is None else [pull.json() for pull in found.pulls]
+    if heads is None:
+        heads = [] if found is None else [pull.json() for pull in found.pulls]
     row_id = UUID(uuid7())
     connection.execute(
         "INSERT INTO hub.task_supervision (id, org_id, task_id, session_id, event, key, person_at, heads, wake_id,"
@@ -120,9 +128,23 @@ def _append(
             now,
         ),
     )
-    detail: dict[str, str | int | None] = {"event": decision.event, "reason": decision.reason, "pulls": len(heads)}
+    todos = sum("todo" in head for head in heads)
+    pulls = len(heads) - todos
+    detail: dict[str, str | int | None] = {"event": decision.event, "reason": decision.reason, "pulls": pulls}
+    if todos:
+        detail["todos"] = todos
     audit(connection, actor, AUDIT, task, now, detail=detail, session_id=session_id, device_id=device)
     return row_id
+
+
+def hold(connection: Connection, task_id: UUID) -> TaskRow | None:
+    """The global audit lock, then the task's row, both only tried (module docstring, `step`); None while another
+    transaction holds one of them, or for an unknown task."""
+    taken = cast(tuple[bool], connection.execute(TRY_AUDIT_LOCK, (AUDIT_LOCK,)).fetchone())[0]
+    tried = f"SELECT 1 FROM hub.task WHERE id = %s {ROW_LOCK} SKIP LOCKED"
+    if not taken or connection.execute(tried, (task_id,)).fetchone() is None:
+        return None
+    return lock_task(connection, task_id)  # the row is held since `tried`
 
 
 def _decision(connection: Connection, task_id: UUID, now: datetime, *, guard: bool, records: bool) -> Decision | None:
@@ -155,16 +177,10 @@ def step(
     is written: what changed between the two reads is decided as if the first read had not been."""
     if _decision(connection, task_id, now, guard=guard, records=records) is None:
         return None
-    audit_taken = cast(tuple[bool], connection.execute(TRY_AUDIT_LOCK, (AUDIT_LOCK,)).fetchone())[0]
-    tried = f"SELECT 1 FROM hub.task WHERE id = %s {ROW_LOCK} SKIP LOCKED"
-    if (
-        not audit_taken
-        or connection.execute(tried, (task_id,)).fetchone() is None
-        # the guard decides one of the task's pull requests now: decided on the next pass
-        or (guard and not reading.lock_pulls(connection, task_id))
-    ):
+    task = hold(connection, task_id)
+    # the guard decides one of the task's pull requests now: decided on the next pass
+    if task is None or (guard and not reading.lock_pulls(connection, task_id)):
         return None
-    task = cast(TaskRow, lock_task(connection, task_id))  # the row is held since `tried`
     found = reading.read(connection, task_id, now, guard=guard, records=records)
     rows = rows_of(connection, task_id)
     decision = None if found is None else decide(found, rows, now)
@@ -172,13 +188,13 @@ def step(
         return None
     if decision.event in (CLEARED, ENDED):
         held = cast(Row, newest(rows))  # `decide` clears an escalation and ends a wake, the task's newest row
-        _append(connection, task, held.session_id, decision, person_at=held.person_at, key=held.key, now=now)
+        append(connection, task, held.session_id, decision, person_at=held.person_at, key=held.key, now=now)
         if decision.event == ENDED:
             return Stepped(ENDED, None)  # the attention record never counted the wake: nothing to refresh
     else:
         case = cast(Case, decision.case)  # every other decision names its case (`rules.decide`)
         session = cast(UUID, found.session_id)  # a case has a session (`rules.case`)
-        _append(connection, task, session, decision, person_at=found.person_at, key=case.key, now=now)
+        append(connection, task, session, decision, person_at=found.person_at, key=case.key, now=now)
     if decision.event in (ESCALATED, CLEARED):
         attention.refresh(connection, task_id, now, effects)
         return Stepped(decision.event, None)
@@ -203,7 +219,7 @@ def delivered(
     if was_delivered(connection, wake.id):
         return False
     decision = Decision(DELIVERED)
-    _append(
+    append(
         connection,
         task,
         session_id,

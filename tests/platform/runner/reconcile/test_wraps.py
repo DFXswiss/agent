@@ -11,6 +11,7 @@ from agent_runner.crypto import wrap as wrap_format
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.log import vectors as v
 from agent_runner.crypto.log.entries import entry_hash
+from agent_runner.operations import pipeline
 from agent_runner.orgs.book import OrgBook
 from agent_runner.orgs.db import session
 from agent_runner.orgs.keys import load_scope_key
@@ -62,6 +63,19 @@ def test_wraps_are_verified_unwrapped_and_stored_sealed(rig: Rig) -> None:
             env.sync.pusher.wake.clear()
             assert await wraps.sync_wraps(run) == 0
             assert not env.sync.pusher.wake.is_set()
+
+    asyncio.run(body())
+
+
+def test_a_stored_key_wakes_the_operations_that_wait_for_one(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body() -> None:
+        async with rig.env(standard_world("a")) as env:
+            woken: list[Any] = []
+            monkeypatch.setattr(pipeline, "keys_stored", woken.append)
+            run = await once(env)
+            assert woken == [env.context]
+            assert await wraps.sync_wraps(run) == 0
+            assert woken == [env.context]  # no new key
 
     asyncio.run(body())
 

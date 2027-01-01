@@ -1530,6 +1530,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the figures over the rows of core_pull_shown, replaced in the transaction that changes these"
             " (20261229140500_pull_figures); their course is in core_pull_open_snapshot and core_pull_open_person",
         ),
+        "core_pull_person_figure": (
+            "3c",
+            "the figures per responsible person over the rows of core_pull_shown and covered_pull_shown, replaced as"
+            " core_pull_figure and removed once nothing is counted (20261231092500_pull_person_figures); their course"
+            " is in core_pull_open_person",
+        ),
         "core_pull_open_window": (
             "3c",
             "what the chart of open pull requests says beside its line, replaced when the job pulls.open_history counts"
@@ -1742,6 +1748,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row, how far the job reports.project read the audit chain (ADR-906 section 7), written by its first"
             " step and moved by its steps, put back to seq 0 with the marker reset_at by agent-hub reports-reset;"
             " derived from hub.audit; not exported, so a restored hub projects again",
+        ),
+        "step_wake_cursor": (
+            "cursor",
+            "one row, up to which transition the job notifications.wake_steps looked for the ends of subagents nobody"
+            " told, only moved forward (20270101012500_step_wake_ends, ADR-4685); not exported, so a restored hub looks"
+            " back an hour",
         ),
         "metric_rollup_cursor": ("seeded", "one row, how far the rollup looked; restore replaces the seeded row"),
         "prompt_steps_by_time": ("seeded", "one row of the migration; restore replaces the seeded row"),

@@ -77,6 +77,7 @@ from agent_hub.mergepolicy.constraints import UNREAD, KeptCriteria
 from agent_hub.mergepolicy.inputs import KEY
 from agent_hub.merging import policy
 from agent_hub.merging.policy import FACTS_PENDING, FROZEN, OUTSIDE, Assessment, Generation, Pinned
+from agent_hub.pulls import frames
 
 if TYPE_CHECKING:
     from agent_hub.evaluation.decide import Decision
@@ -442,6 +443,8 @@ class HubAssessor:
                 return Assessment(False, "", VERSION, None, ("pull_unknown",))
             refused = self.criteria(connection, request)
             decision = decide.decided(connection, cast(UUID, row[14]), int(row[15]), self.clock(), switches)
+        if decision is not None and decision.tell is not None:
+            frames.send([decision.tell])  # after the commit: the job finds this decision stored and tells nobody
         generation = None if decision is None else decision.generation
         return replace(judged(decision, request, str(row[0]), refused), generation=generation)
 

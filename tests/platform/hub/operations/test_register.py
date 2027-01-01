@@ -655,6 +655,19 @@ CORE_RECORDS = {
         "value",
         "stored_at",
     ),
+    # ADR-1516 section 16 (migration `20261231092500_pull_person_figures`): the same per responsible person
+    "core_pull_person_figure": (
+        "id",
+        "org_id",
+        "reach",
+        "who",
+        "age",
+        "kind",
+        "name",
+        "key",
+        "value",
+        "stored_at",
+    ),
     "core_pull_open_slot": ("org_id", "slot", "state", "state_aged"),
     "core_pull_open_point": (
         "id",

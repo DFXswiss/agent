@@ -538,6 +538,14 @@
       "group": "runner"
     },
     {
+      "action": "session.turn_checked",
+      "group": "runner"
+    },
+    {
+      "action": "session.rest",
+      "group": "runner"
+    },
+    {
       "action": "runner.task_wiped",
       "group": "runner"
     },
@@ -1283,6 +1291,10 @@
     },
     {
       "action": "read.device.core_local_ci",
+      "group": "read"
+    },
+    {
+      "action": "read.device.core_writer",
       "group": "read"
     },
     {
