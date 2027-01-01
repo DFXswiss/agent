@@ -629,6 +629,11 @@ def test_every_statement_of_the_executors_job_stays_below_the_maximum(
             executor._OUTSIDE_MERGED_KNOWN,
             {"org": org, "repo": "example-org/other", "number": 500, "head": "b" * 40},
         ),
+        # whether the reader's row names a later head than the request's (`executor._head_moved`)
+        "executor._LATER_HEAD": (
+            executor._LATER_HEAD,
+            {"org": org, "repo": "dfxswiss/agent", "number": 500, "head": "c" * 40, "since": now - timedelta(days=9)},
+        ),
         # once per pass while a request waits: whether one still waits for the hub's facts (`executor._settle_overdue`)
         "executor._ANY_WAITING": (executor._ANY_WAITING, None),
         # when the wait after a refusal that may hide a merge began, and the return to that wait, which keeps it

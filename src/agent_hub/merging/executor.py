@@ -273,6 +273,16 @@ _MERGED_KNOWN = (
 """Whether the hub's own facts show the pull request merged at exactly the pinned head, the merge commit the mirror of
 GitHub's deliveries names (KONZEPT E-93 point 8, `agent_hub.personacts.settle.DUE` alike): the unique name of a
 listed `hub.core_repo`, the unique key of `hub.core_pull` and of `hub.gh_pull`, at most one row; no read of GitHub."""
+LATER_SECONDS = 5
+"""How much later than the request GitHub's time of another head must be before it counts (`_head_moved`): GitHub gives
+whole seconds, and its clock and the hub's may differ a little. Below it the request waits for the facts as before."""
+_LATER_HEAD = (
+    "SELECT EXISTS (SELECT 1 FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
+    " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
+    " AND p.head_sha <> %(head)s AND p.updated_at > %(since)s)"
+)
+"""Whether the reader's row names another head, at a GitHub time (`updated_at`) after `since`: the unique name of a
+listed `hub.core_repo` and the unique key of `hub.core_pull`, one row."""
 _OUTSIDE_MERGED_KNOWN = (
     "SELECT state = 'merged' AND facts ->> 'head_sha' = %(head)s, facts ->> 'merge_commit' FROM hub.pull_record_pull"
     " WHERE org_id = %(org)s AND repo = %(repo)s AND number = %(number)s AND state IS NOT NULL"
@@ -744,15 +754,20 @@ def _pull(connection: Connection, row: tuple[Any, ...]) -> requests.Pull | None:
 
 
 def _head_moved(connection: Connection, row: tuple[Any, ...]) -> bool:
-    """Whether the hub reader's row names another head than the pinned one, so the pinned head was not merged and never
-    will be: a request is created only for the head that row names, GitHub keeps the head of a merged pull request as it
-    was, GitHub refuses a write pinned to another head, and a push takes the pull request out of the merge queue. Never
-    for a request of origin `requests.OUTSIDE`, and then no statement: the head of its row may be a push a session
-    registered (`records.outside.NOTE`), not one the hub read at GitHub (follow-up of #5209)."""
+    """Whether the hub reader's row names another head than the pinned one, at a GitHub time later than the request
+    (`_LATER_HEAD`), so the pinned head was not merged by it: a request is created only for the head that row names,
+    GitHub keeps the head of a merged pull request as it was, GitHub refuses a write pinned to another head, and a push
+    takes the pull request out of the merge queue. Another head of an earlier or equal time proves nothing: of two
+    pushes in one second the row may show the first one last, since a late delivery with the same time is stored
+    (`pulls.handoff.write_pull`; Review 2 of #5251). Never for a request of origin `requests.OUTSIDE`, and then no
+    statement: the head of its row may be a push a session registered (`records.outside.NOTE`), not one the hub read at
+    GitHub (follow-up of #5209)."""
     if row[ORIGIN] == requests.OUTSIDE:
         return False
-    found = _pull(connection, row)
-    return found is not None and found.head_sha != row[HEAD]
+    keys = {"org": row[ORG], "repo": row[REPO], "number": row[NUMBER], "head": row[HEAD]}
+    since = row[CREATED] + timedelta(seconds=LATER_SECONDS)
+    found = connection.execute(_LATER_HEAD, {**keys, "since": since}).fetchone()
+    return bool(cast(tuple[bool], found)[0])
 
 
 def _facts(connection: Connection, row: tuple[Any, ...]) -> str | None:
@@ -1655,6 +1670,7 @@ def _unread(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> 
     (`read_failed`), else it waits, longer with every attempt (`_LONGER`). The cancel is read from the request as it
     stands now (`_fresh`), not from the claim: one that came while the read ran is honoured as well, never put back
     with `read_failed` and its mark, where it waited for a writer for ever."""
+    basewait.waits()  # before the read, as in `_unsettled_end`
     with pool.connection() as connection:
         merged, sha = _merge_known(connection, row)
     if merged and sha is not None:
@@ -2035,6 +2051,7 @@ def _unsettled_end(
     reason changes), also on a cancel, which never ends it before the limit, since the facts of a merge GitHub made may
     arrive late (Review 1 of #4445). Its audit row keeps what GitHub said, when it refused just now (`told`)."""
     if not known:
+        basewait.waits()  # before the read: an event right after it begins the next pass (Review 2 of #5251)
         merged, sha = _merge_known(connection, fresh)
         if merged and sha is not None:
             _update(connection, fresh, PROVEN_SETS, (waiting, now))
@@ -2064,8 +2081,7 @@ def _wait_unconfirmed(
     """Back to `queued` with `waiting` (`UNCONFIRMED`), no attempt, looked at again in the executor's passes, as
     `_wait_queued` puts it back; its wait begins now unless it began before (`unconfirmed_at`, kept). Audited
     `requeued` when its reason changes, or when its wait `begins` with this return (after `PROVEN`, whose reason is
-    written already)."""
-    basewait.waits()  # from now on an event that may bring the facts begins a pass
+    written already). Its caller told the wait before it read the facts (`basewait.waits`)."""
     looked = now - timedelta(seconds=RECHECK_SECONDS - FACTS_RECHECK_SECONDS)
     done = _update(connection, fresh, WAIT_SETS, (waiting, now, looked, now))
     if done is not None and (begins or fresh[REASON] != waiting):
@@ -2094,6 +2110,7 @@ def _confirmed(
         fresh = _fresh(connection, row)
         if fresh is None:
             return "lost"
+        basewait.waits()  # before the read, as in `_unsettled_end`
         merged, sha = _merge_known(connection, fresh)
         if not (merged and sha is not None):
             waiting = cast(str, fresh[REASON])

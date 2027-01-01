@@ -547,6 +547,33 @@ def test_one_pass_ends_every_request_of_a_base_whose_merge_is_known(checkpoints:
     assert (off.reads, off.calls) == ([], [])
 
 
+def test_a_proof_right_after_the_first_look_at_the_facts_begins_a_pass(
+    checkpoints: Checkpoints, woken: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5251: the proof of the merge commits after the executor read the facts and before its request was
+    put back to wait. Its event begins the next pass, which ends the request. Red before: no wait was known yet, so the
+    event began none and a timer settled the request."""
+    basewait.clear()
+    engine, known = Engine(), executor._merge_known
+    begun: list[list[str]] = []
+
+    def late(connection: Any, row: tuple[Any, ...]) -> tuple[bool | None, str | None]:
+        found = known(connection, row)
+        if not begun:
+            merged_in_facts(checkpoints, 155, commit="e" * 40)
+            woken.clear()
+            told.announce(())
+            begun.append(list(woken))
+        return found
+
+    monkeypatch.setattr(executor, "_merge_known", late)
+    ident, _answered = waiting(checkpoints, 155, engine)
+    assert begun == [[basewait.EXECUTE_JOB]]
+    later(checkpoints, 0.001)
+    assert run(checkpoints, engine, Counted(on=False)) == 1
+    assert (state(checkpoints, ident), merge_sha(checkpoints, ident)) == (("merged", None, 0), "e" * 40)
+
+
 def test_a_pass_that_stops_at_its_bound_begins_the_next_one(
     checkpoints: Checkpoints, woken: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
