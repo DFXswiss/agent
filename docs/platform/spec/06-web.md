@@ -738,6 +738,12 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/platform/alerts`
   - Screen: every alert rule of the platform with its state, the most urgent first, with search, order and the filter by state (§7.6a, ADR-4754)
   - Right: platform:admin
+- Route: `/platform/operations`
+  - Screen: the state of every item in operation: the number per colour and the worst ones (§7.8, ADR-4753)
+  - Right: platform:admin
+- Route: `/platform/operations/all`
+  - Screen: its full list: every item, by kind or the worst first (§7.8, ADR-4753)
+  - Right: platform:admin
 - Route: `/security`
   - Screen: security page (§10.5)
   - Right: anon
@@ -4556,7 +4562,7 @@ The page states no number of the nights, because the hub names none ([E-101](../
 - Data: only `GET /v1/orgs/{org}/github/{owner}` and `.../entries` of the Agent API, asked in every organization of the user (`core/github/owner.ts`), and again on a live frame `pulls` of one of them.
   The page computes no figure; a figure the hub has no data for is a dash, never 0; one line below the figures says for how many repositories the pull requests, test runs or endpoints are not up to date.
 - Rights: an owner without a repository the user may see and one of an organization the user is no member of show the same sentence, without a name or a number.
-- Head: the owner with "On GitHub" and seven figures, each a link to the rows it counts: maintained repositories, open pull requests, ignored entries, red and due test runs, due endpoints and endpoints over 100 ms.
+- Head: the owner with "On GitHub" and seven figures, each a link to the rows it counts: maintained repositories, open pull requests, ignored entries, red and due test runs, due endpoints and endpoints over their maximum.
   Seven figures and one card per repository are the owner's approved design, an exception to C14 and C2 (ADR-2895 point 12).
   The whole tile is the link; where two tiles stand in a row, the third one takes its row alone, so no spot stays empty.
 - Ignored per repository ([ADR-3234](../adr/3234-ignored-measurements-and-tests-per-repository.md)): a table of the first ten maintained repositories in the order of the hub, the most ignored entries first, and no more are read; then "Show all {n}" to `/github/:owner/ignored/repositories?org=<id>`, the list of all of them.
@@ -4671,6 +4677,7 @@ The page states no number of the nights, because the hub names none ([E-101](../
 - `model.access_none` (2026-12-14, to the admins of an organization once per outage): "No subscription of X is usable until 21:40 – sessions on them wait", the release in the user's zone, opening the organization's home.
   Without a known release it reads "No subscription of X is usable for an unknown time – sessions on them wait".
   It is pushed to the installed app with the variant `no_access` ("No subscription of your organization is usable right now.", `sw.js`).
+- `workgroup.merge_constraints` (ADR-1316 D-7, to the admins of the organization, at most once per workgroup and settings event): the hub cannot merge for workgroup X because the merge rules of its newest settings were not published (`stale`) or two publications differ (`disputed`), opening the settings of the workgroup, where the page offers the repair.
 - `measuring.standstill` (ADR-2852, to the assignee, else the owner, of the task the measuring runs belong to, once per standstill): "A measuring run of X makes no progress – its page says since when and why", opening the page of the measuring runs; not pushed.
 
 ### 6.3 Direct messages (`/o/:org/messages`, ADR-1050)
@@ -5322,6 +5329,34 @@ The value of a backup is the age of the last good one, with the exact time on de
 A retired source is not on the page; `agent-platform platform source list` names it.
 Without a source the page says so.
 It has no form: a visible sentence says that sources are registered and retired with a command of the agent tool and links the guide (§12.3c C11, [hub-operation.md](../runbooks/hub-operation.md#27-the-operations-sources-adr-4755) section 2.7).
+
+### 7.8 Operations page (`/platform/operations`, `platform:admin`)
+
+The page shows at a glance what works and what does not: one row per item the hub stored (`GET /v1/platform/operations`, `08-monitoring.md` §8, ADR-4753).
+
+- **Figures**: how many items are red, yellow, green and grey, as the hub counted them (`summary`).
+  They show a dash while the hub holds no current count, and the page never counts itself.
+- **The ten worst items** follow, red first, and "Show all {n}" leads to the full list `/platform/operations/all` (`FullListPage`, list `platform-operations`).
+  The full list stands by kind, or with the worst first (`?sort=`); both orders are the hub's.
+  The hub answers at most 500 items; beyond them the page says that it shows the first 500 of all items, with the hub's number of them while that is current.
+- **A row** names the item, its kind, its state in words, its colour as a badge with a word, and the age of the value.
+  A colour never stands alone.
+  A kind or a state the client does not know gets a neutral word, never the raw code.
+- **Old or missing data is grey, never green.**
+  A shown row turns grey at its `stale_at` on the hub's clock and then says "No current data" with the last known state; a source whose result has ended says "Out of date".
+- **Live without polling**: the page reads when it opens, on the frame `platform_operations` and after a reconnect.
+  The hub sends the frame for a change and for a renewed measurement (`08-monitoring.md` §8.4), so no timer of the page sends a request.
+  Its one timer turns a row grey at its `stale_at`.
+- **One place** (E-61): a device's name leads to its own page `/platform/fleet/:device`, where its values and the reasons of its state stand.
+  A registered operations source has one line with its worst state, the result that decided it in words and the age of the value; its name leads to `/platform/operations/sources` (§7.7), where every result stands.
+  A firing alert has one line with the name of its rule, what it is about in the words of the page of the rules, since when it fires and the age of the evaluation; where more of its rule fire than the hub lists, the line says so.
+  While none fires, the line "Alert rules" says that, and that nothing is known once the hub stopped evaluating.
+  In the state `not_judged` it is grey and says how many of the rules the hub measures have no data, so it gives no all-clear (`08-monitoring.md` §8.2).
+  In every state it carries a note with the number of further rules the hub does not measure itself, also when it is green; the note is no state and changes no colour.
+  Each of these lines leads to `/platform/alerts` (§7.6a), where every rule stands.
+  That these states stand here as well is the exception recorded at [E-61](../KONZEPT.md#e-61).
+- **Empty and refused**: without a row the page says that there is no item yet.
+  Anyone but a platform admin gets the neutral "not available" page (§12.6) and the client asks for nothing; a refusal of the hub drops what the page read before.
 
 ## 8. Integrations and settings
 
@@ -6725,7 +6760,7 @@ The long-task monitor
    inheritance and did not create the epoch (`compatSkip`).
    An admin's browser also wraps the organization's own credential key, in every epoch it opens, for the admins
    of the verified log and their agents without one, never for a device (`orgCredWraps`, ADR-1892, KM-35).
-   The wraps go out one request after another, at most 20 each, so the hub answers each within 100 ms (ADR-1191).
+   The wraps go out one request after another, at most 20 each, so the hub answers each within its maximum (ADR-4525).
    Right before each request, a run checks that the identity, the organization's verified log and the platform log are
    still the ones it confirmed the wraps with; when one changed meanwhile it sends no more of them and starts again with
    a new offer, at most three runs in all.
@@ -7161,8 +7196,8 @@ The parts are `web/src/ui/screens/topic-settings/` and their reads and writes `w
   A type is not hidden when no offered entry the hub counts would remain: a built-in type or a live own type.
   The change of the workflow and the start of the numbers are not offered and stay the agent tool's: the change of the
   workflow moves no task in its request since #2190 (hub-call inventory `V-PR2190-b`, which replaced `V-PR2182`, until
-  a run of CI measures it within 100 ms) and is offered by the later work package WM-19c; the start of the numbers is
-  over 100 ms (`V-PR2182-b`) until its repair.
+  a run of CI measures it within its maximum) and is offered by the later work package WM-19c; the start of the numbers is
+  over its maximum (`V-PR2182-b`) until its repair.
   A member reads the view and is told that only an admin changes a topic's settings.
 - **The writes.**
   The prefix is the sealed `topic.key` of the topic (`{key, former_keys}`) through the reader's client: the topic's newest
@@ -7415,7 +7450,7 @@ The board is the hub's (`core/work/board.ts`): the client counts nothing of its 
   Each open lane moves its cards on its own, so two moves in two lanes may run side by side; a part of the board takes only its newest read, so the figures at the end are those of a read after the last answer.
   The focus stays on the control the move came from: on a phone the column switch follows the card to the column it waits in and stays there, and after a refusal it shows the card's old column.
   A card holds its handle, its link, the arrows and "Move to …" (three dots, named by the shared menu) in one line where the column is wide enough, else the controls stand below the link, so ten cards of a column keep the desktop page within the height of a calm page (C2).
-- **The hub's routes and the 100 ms rule** ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md)).
+- **The hub's routes and their maximum** ([ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md), [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md)).
   The page reads `GET /v1/orgs/{org}/topics/{topic}/boards` (partly measured, P-PR2817), `GET …/boards/{board}/view` (violation V21), `GET …/columns/{column}/cards` and `GET …/lanes` (violation V32) and `GET /v1/tasks/{task}/transitions` (partly measured, P-PR2900).
   It reads the sealed names through `GET /v1/scopes/{scope}/events` with `kinds=board.profile` (not measured: the route is open in the hub-call inventory, and its measurement M-PR2241 holds only the reads of `rule.profile`) and an epic of a lane through `GET /v1/tasks/{task}` (violation V60).
   A quick filter that names a task by its key has the key resolved by the query module through `GET /v1/orgs/{org}/topics/{topic}/keys/{number}` (partly measured, P-PR2900), on the board and on both of its lists.
@@ -7511,7 +7546,7 @@ The backlog and the sprints are the hub's (`core/work/sprints.ts`, [03-api.md](0
   Where it offers none it says why: the task has no topic, its topic has no Scrum board, or its Scrum boards have no planned or active sprint; a refused sprint is said as the backlog says it (a sub-task with a parent, or a sprint that no longer takes tasks).
   "Create" asks for the points of every task, and for the sprint of a task of the standard level where the topic has such a sprint (an epic takes none, a sub-task its parent's), sends them with the task's fields, and blocks while the points are no whole number from 0 to 999.
   Another topic clears the sprint chosen: the form never sends a sprint of another topic, which the hub refuses with the whole write of the fields.
-- **The hub's routes and the 100 ms rule** ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md)).
+- **The hub's routes and their maximum** ([ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md), [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md)).
   The backlog, its parts, the sprints of a board, one sprint and the acts on a sprint are the violation V31; the board view stays V21, its column lists and lanes with `?sprint=` V32, and the fields route V39.
   `POST /v1/tasks/rank` and `GET /v1/orgs/{org}/topics/{topic}/boards` are partly measured (P-PR2817); the read of the sealed names (`GET /v1/scopes/{scope}/events` with `kinds=sprint.profile`) is not measured.
 
@@ -7629,26 +7664,28 @@ This brings the first load to 188.3 KiB (192859 bytes gzip, measured with `npm r
 The first screen measured 2620 to 2661 ms against 2868 to 2875 ms for develop eebde9ba on one core, with CPU ×4 and "Fast 3G" on the desktop profile.
 `web/tests/build/first-load.test.ts` walks the static imports of the entry and fails when one of these parts or areas returns to the first load.
 
-### 12.2a Page budget: 100 ms
+### 12.2a Page budget
 
-Owner order of 2026-12-14: "alle seiten auf agent sollen innert 100 ms geladen werden".
+Every page has its own maximum load time, 500 ms by default; it stands in the list of the page times, [page-times.csv](../measurements/page-times.csv), and a higher one needs its reason in the same row (owner order of 2026-12-30, [ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md)).
+From 2026-12-14 until that order the budget was 100 ms for every page.
 The budget has three parts.
-A page held to it is measured against each bound, and a time over one is reported and fails no test ([ADR-3753](../adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md)).
+A page held to it is measured against its maximum, and a time over it is reported and fails no test ([ADR-3753](../adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md)).
 
 1. **In-app visit.**
    The person is signed in and opens a page inside the app (a link, back or forward).
-   The page shows its content within **100 ms** of the navigation in the volume gate (the real hub, the volume data set, network time zero) on the desktop profile; the phone profile (CPU ×4) has 400 ms.
-   The page reads everything it shows again at every visit (CONTRIBUTING.md, "The frontend shows what the database holds"), so the 100 ms bind the hub's time and the browser's work together.
-   Every request a page waits for answers within **50 ms** at the hub, the requests a page waits for run side by side (none waits for another one's answer), and the code a page needs is requested beside its data, not after it.
+   The page shows its content within its maximum, measured from the navigation in the volume gate (the real hub, the volume data set, network time zero).
+   The desktop profile and the phone profile (CPU ×4) have a maximum each; the phone's is never below the page's maximum on the desktop and never below 400 ms.
+   The page reads everything it shows again at every visit (CONTRIBUTING.md, "The frontend shows what the database holds"), so the maximum binds the hub's time and the browser's work together.
+   Every request a page waits for stays within the maximum of its endpoint at the hub, the requests a page waits for run side by side (none waits for another one's answer), and the code a page needs is requested beside its data, not after it.
    On production one network round trip comes on top: 28-41 ms from the platform browser to agent.dfx.swiss on 2026-12-14.
 2. **The hub's time of a request** is in the header `Server-Timing: hub;dur=<ms>` of every API answer to a signed-in caller of a route that needs a signed caller (`agent_hub.http.headers`), so the browser's timing of a request tells the hub's share from the network's.
    An anonymous answer, an error before the authentication and every answer of a route open to anonymous callers (the configuration, the sign-in and recovery ceremonies, the invite lookup), also to a signed caller, names none, so its time stays in the noise of the network (ADR-563: an unknown handle answers in the timing class of a real one).
-   The header ends at the start of the response, so it is narrower than the measure of the rule that every call of the hub answers within 100 ms ([E-87](../KONZEPT.md#e-87), [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) section 2).
+   The header ends at the start of the response, so it is narrower than the measure of the rule that every call of the hub stays within the maximum of its endpoint ([E-87](../KONZEPT.md#e-87), [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) section 2).
    That measure runs from the moment the hub's server hands the request (request line and headers) to the application to the last byte of the answer handed to the transport, or, when the client leaves first, to the end of the hub's work on the request, receiving the body and every wait inside the hub included.
-   The rule covers every call, also those no page waits for, while the 50 ms of this section stay the stricter bound for the requests of a held page.
+   The rule covers every call, also those no page waits for.
 3. **Cold load.**
    A new tab loads the document, the scripts and the fonts and needs the passkey and the verified logs before it shows a page with data.
-   That cannot happen in 100 ms: on 2026-12-14 the TLS connection alone took 75 ms and the document 28 ms from the platform browser, and the first load moves the initial scripts (section 12.2, 225 KiB gzip) and the screens chunk (519 KiB gzip).
+   The maximum of a page does not cover it: on 2026-12-14 the TLS connection alone took 75 ms and the document 28 ms from the platform browser, and the first load moves the initial scripts (section 12.2, 225 KiB gzip) and the screens chunk (519 KiB gzip).
    Its bounds are those of section 12.2 (initial JavaScript, time to interactive) and of the volume gate (ADR-086 section 4, `usableMs`).
 
 **The check.**
@@ -7656,18 +7693,20 @@ The volume gate (`web/e2e/volume/page-budget.ts`) holds the pages of `HELD`, eac
 The id is a route (`route:/community`) or, for a page whose tabs are measured one by one, a tab (`tab:details`, the tab "Details" of the task page); the visit opens the path the spec measured, the tab's included.
 After that measurement it opens the page a second time inside the app: from `/settings` (or `/notifications` for a page of the settings) through the app's router, as a link or back and forward do.
 It times the visit in the page, to the frame, until the selector is visible, and reads the hub's time of every API request that started and ended within it from `Server-Timing`.
-A visit that took longer than its bound, and a request that took longer than 50 ms at the hub, both scaled by the calibrated slowdown of the test device like every time bound of the gate (`speed.ts`), are reported and fail no test ([ADR-3753](../adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md)).
-Each visit is printed (`PAGE-BUDGET <project> <page>: in-app <ms> ms (bound <ms>), hub [...]`).
-A time over its bound is also printed as `TIME-OVER-BOUND …` and attached to its test as the annotation `time over bound` (`web/e2e/helpers/time-report.ts`).
-Each visit also prints the line `PAGE-TIME <time> <project> <page> visit=<ms> hub=<ms>` with the visit's time and the slowest hub time of its requests, as measured and not scaled.
-The list of the page times (`docs/platform/measurements/page-times.csv`, `scripts/page_times.py`) takes these lines and judges each held page on each project at the bounds of this section: the visit at 100 ms on the desktop and 400 ms on the phone, the slowest request at 50 ms at the hub.
+A visit that took longer than its maximum, scaled by the calibrated slowdown of the test device like every time bound of the gate (`speed.ts`), and a request that took longer than the maximum of its endpoint at the hub, as measured, are reported and fail no test ([ADR-3753](../adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md)).
+Each visit is printed (`PAGE-BUDGET <project> <page>: in-app <ms> ms (maximum <ms> ms), hub [...]`), with the method and the hub's time of each request.
+A time over its maximum is also printed as `TIME-OVER-BOUND …` and attached to its test as the annotation `time over bound` (`web/e2e/helpers/time-report.ts`).
+Each visit also prints the line `PAGE-TIME <time> <project> <page> visit=<ms>` with the visit's time, as measured and not scaled.
+The list of the page times (`docs/platform/measurements/page-times.csv`, `scripts/page_times.py`) takes these lines and judges each held page on each project by the visit's maximum in its row.
+It has the columns `endpoint,duration_ms,measured_at,ignored_until,max_ms,max_reason` and one row `<project> <page> visit` per page and project; the gate reads the maximum from it (`web/e2e/volume/maximum.ts`).
+A request the visit waits for has no row there: the list of the response times judges it by its endpoint.
 The measurement of a single page is the one volume test that opens it, on both projects, its lines fed into that script.
-A page enters `HELD` with the pull request that brings it under the bound, with its numbers before and after; the pages not yet held are measured with the same visit by that pull request.
+A page enters `HELD` with the pull request that brings it within its maximum, with its numbers before and after; the pages not yet held are measured with the same visit by that pull request.
 A held page reads what it shows at the visit: a visit that reads nothing from the hub, and a request whose answer names no hub time, fail the check, so the hub's time is never measured blindly.
 `/community` is held: a visit of its running client reads `GET /v1/community` and the newest page of messages again, side by side, and the check waits for `data-read` of the screen, set once that read is back (`14-community.md` §6).
 The full list of a task's children (`route:/o/:org/t/:task/children`) is held with work management on (WM-08): each visit reads the children by rank again, and the check waits for a child of the list.
 The list of topics, its full list and the shell of a topic (`route:/o/:org/topics`, `route:/o/:org/topics/all`, `route:/o/:org/topics/:topic`) are held with work management on (WM-18): each visit reads the topics and their key prefixes again, side by side, and the check waits for the page's mark `data-read` and a topic (§12.1a).
-The tab "Details" of the task page (`tab:details`) is measured with the same visit and not held yet: it reads the children beside the base's reads of the page (its links, the GitHub accounts, the scope's events), which side by side take 48 to 58 ms at the hub.
+The tab "Details" of the task page (`tab:details`) is measured with the same visit and not held: it reads the children beside the base's reads of the page (its links, the GitHub accounts, the scope's events), which side by side take 48 to 58 ms at the hub.
 
 **Measuring production.**
 A signed-in member measures a page in any environment with the developer tools of the browser, reading only:

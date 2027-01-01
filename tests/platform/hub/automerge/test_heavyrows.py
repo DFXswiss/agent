@@ -208,6 +208,14 @@ def test_a_branch_older_than_the_check_owes_no_verdict() -> None:
     assert rows(red) == "pending"
 
 
+@pytest.mark.parametrize("ident", [0, -1, 2**63, True, "21"])
+def test_an_attempt_without_an_id_in_form_is_none(ident: Any) -> None:
+    """Red before for a number: one too large stood as the last job of its second."""
+    assert heavyrows._attempt(attempt(21)) is not None
+    assert heavyrows._attempt({**attempt(21), "id": ident}) is None
+    assert heavyrows._attempt({**attempt(21), "check_suite": {"id": ident}}) is None
+
+
 def rerun(*earlier: dict[str, Any], notes: Any, newest: dict[str, Any] | None = None) -> Answers:
     """The head after a re-run of its failed jobs: `newest`, by default a copy without annotations, and the jobs
     `earlier`, whose annotations are `notes`, but those of the job 20: none."""

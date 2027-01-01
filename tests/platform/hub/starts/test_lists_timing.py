@@ -1,7 +1,7 @@
 """E-87 / ADR-1191 for the lists of sessions (#2892): `GET /v1/tasks/{task}/sessions` (first page of ten and of 200, the
 one after it, the last one, the sessions one session started) and `GET /v1/orgs/{org}/session-starts` (without
 parameters, a page of ten, the one after it, the one after the pins, one from the middle and the last one) within
-100 ms, each single request and each statement, at volume.
+the maximum, each single request and each statement, at volume.
 
 The volume, seeded as marked fixture setup (`tests/platform/hub/statement_budget.py`): `OPEN` open and `CLOSED` closed
 tasks of the scene's workgroup, a few of them closed within the day, each with `PER_TASK` sessions, an attention
@@ -217,7 +217,7 @@ def _report_and_judge(clock: Clock, figures: timing.Timings) -> None:
 
 
 @pytest.mark.timing
-def test_the_lists_of_sessions_answer_within_100_ms_at_volume(
+def test_the_lists_of_sessions_answer_within_the_maximum_at_volume(
     situation: Situation, busy: Busy, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     browser = situation.scene.reader.browser

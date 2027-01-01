@@ -1,7 +1,7 @@
 """U-HUB-models (timing, rule E-87, ADR-1191 section 6), ADR-1907: the selection path of a session of an admin's
-private organization answers within 100 ms for every single call - the one rule (`shared.ADMIN_ORGS`, with and without
-the device, and its readings the other way), the release over the private organization and every organization its
-owner is an admin of (`released_in`), a whole decision of the session's access, the model picker of the private
+private organization answers within the maximum for every single call - the one rule (`shared.ADMIN_ORGS`, with and
+without the device, and its readings the other way), the release over the private organization and every organization
+its owner is an admin of (`released_in`), a whole decision of the session's access, the model picker of the private
 organization and a `usage` push of such a session - with the owner an active admin of `ADMIN_ORGS` organizations of
 `RELEASED` released subscriptions each, among `NOISE` other organizations and as many private ones in the membership
 table. The same decision for a session of one of the admin's organizations (the path that exists already) is measured
@@ -61,7 +61,7 @@ from agent_hub.capacity import later
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.device.features import ADMIN_PRIVATE, MODEL_ACCESS_ORDER, TASK_MODEL
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.models import access, jobs
 from agent_hub.operations import placement
 from agent_hub.scheduler import load, reach, sessionvms, settings
@@ -88,8 +88,8 @@ from tests.platform.hub.tasks.test_model import OPUS_48
 
 ANY_LINE = re.compile(r"hub\.request method=\w+ route=(\S+) kind=\w+ status=(\d+) ms=([0-9.]+)")
 """The hub's line of one request of any method (`HUB_LINE` names `POST` only): the picker's `GET` (`_hub_each`)."""
-BOUND = 0.1
-"""ADR-1191 section 1: every call within 100 ms, each single one."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every call within the maximum, each single one."""
 TRIES = 20
 ADMIN_ORGS = 3
 """The organizations the owner is an active admin of (the scene's and two more)."""
@@ -425,7 +425,7 @@ def _selected(
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_the_selection_of_an_admins_private_organization_answers_within_100_ms(
+def test_the_selection_of_an_admins_private_organization_answers_within_the_maximum(
     keys: Keys, estate: tuple[str, list[str], str, str], caplog: pytest.LogCaptureFixture
 ) -> None:
     """`_selected` at the volume of the module docstring, each figure below `BOUND`."""
@@ -498,10 +498,10 @@ def private_estate(keys: Keys, private_cold: str) -> str:
 def test_a_new_task_of_the_private_organization_is_measured(
     keys: Keys, private_estate: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """`POST /v1/tasks` in the private organization's workgroup answers within 100 ms for every single request: while
-    the switch is on its default access kind (`agents.defaults._pooled` through `shared.serving`) reads the rule and a
-    wider `released_in`, and the worker's placement right after the answer (#2763) decides the session's access over the
-    admin organizations' subscriptions (`test_the_placement_after_the_answer_of_the_private_organization`).
+    """`POST /v1/tasks` in the private organization's workgroup answers within the maximum for every single request:
+    while the switch is on its default access kind (`agents.defaults._pooled` through `shared.serving`) reads the rule
+    and a wider `released_in`, and the worker's placement right after the answer (#2763) decides the session's access
+    over the admin organizations' subscriptions (`test_the_placement_after_the_answer_of_the_private_organization`).
     The route is no open call (ADR-1191 section 5), so it carries the whole bound; at this volume (180 candidates) the
     decision is cheap enough with pull request #1942, merged before this test's; at 1,000 candidates it is not, this
     feature's own overrun until option C (#1963, `docs/platform/hub-call-inventory.md`, V7; ADR-1907 section 7). Each
@@ -639,14 +639,14 @@ def ended_tasks(keys: Keys, private_estate: str) -> list[str]:
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_a_follow_up_and_a_subagent_of_the_private_organization_answer_within_100_ms(
+def test_a_follow_up_and_a_subagent_of_the_private_organization_answer_within_the_maximum(
     keys: Keys, ended_tasks: list[str], caplog: pytest.LogCaptureFixture
 ) -> None:
-    """The two other calls whose new session of the private organization gets its access decided, each within 100 ms on
-    every single request (neither is an open call, ADR-1191 section 5): `POST /v1/tasks/{task}/prompts` to a task whose
-    main session stopped (V6 of `docs/platform/hub-call-inventory.md`; since #2763 the scheduler's worker decides it
-    right after the answer) and `POST /v1/device/operations` with a `subagent.request` of such a session (V33, decided
-    in the request). Each new session is placed on one
+    """The two other calls whose new session of the private organization gets its access decided, each within the
+    maximum on every single request (neither is an open call, ADR-1191 section 5): `POST /v1/tasks/{task}/prompts` to a
+    task whose main session stopped (V6 of `docs/platform/hub-call-inventory.md`; since #2763 the scheduler's worker
+    decides it right after the answer) and `POST /v1/device/operations` with a `subagent.request` of such a session
+    (V33, decided in the request). Each new session is placed on one
     of the admin organizations' released subscriptions. Each request is judged by the hub's own measure (`_hub_each`);
     the client's is printed beside it. The tasks whose main session ran and stopped come from the fixture `ended_tasks`,
     whose setup builds them inside `statement_budget.fixture_setup` with the other device offline: a slow statement of
@@ -963,7 +963,7 @@ def test_a_new_task_just_below_and_just_above_the_volume_bound_is_measured(
     """The volume bound (ADR-1907 section 7) around its threshold: just below it (179 candidates) `POST /v1/tasks` of
     the private organization walks the admin organizations' subscriptions; just above it (181) the private organization
     is withheld and its new session gets none of them. The count itself (`shared.candidates_of`, one statement, `TRIES`
-    calls), `POST /v1/tasks` and the private organization's quotas, which name the state, each within 100 ms by the
+    calls), `POST /v1/tasks` and the private organization's quotas, which name the state, each within the maximum by the
     hub's own measure of every single request; the client's is printed beside it."""
     candidates = volume_scene
     below = candidates < shared.ADMIN_PRIVATE_LIMIT
@@ -1011,7 +1011,7 @@ def _key_holder(keys: Keys, orgs: list[str]) -> None:
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_the_second_programs_decision_of_the_private_organization_answers_within_100_ms(
+def test_the_second_programs_decision_of_the_private_organization_answers_within_the_maximum(
     keys: Keys,
     estate: tuple[str, list[str], str, str],
     caplog: pytest.LogCaptureFixture,

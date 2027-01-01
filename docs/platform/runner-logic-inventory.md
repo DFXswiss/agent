@@ -2176,7 +2176,7 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: measure-decide, threshold, local-state, fallback
-  - Where: `src/agent_runner/github/pulls.py` `_own`, `_earlier_span`, `_open_pull`, `create_pull_request` (244-328)
+  - Where: `src/agent_runner/github/pulls.py` `_own`, `_earlier_span`, `_open_pull`, `create_pull_request` (244-328); `src/agent_runner/operations/creations.py` `other`, `settle`
   - Decides: whether an open pull request for the same head and base is the session's own creation or `existing` (adopted), and that a `422` "already exists" is answered with the existing one.
   - Package: WP-27
 - ID: GB-26
@@ -6231,6 +6231,8 @@ covers that.
   - Items: none - format: the stored form of an operation's parameters and result without file contents (sizes, SHA-256, a command's program name; owner decision of 2026-12-12) and its answer form; `PROGRAM_KEPT` is the contract's bound (format, bound)
 - Module: `src/agent_runner/operations/contract.py`
   - Items: none - format: validates the parameters of a type against a part of its contract as it is (`github.workflow_dispatch`: allowlist, hard deny and ref rules of `contracts/workflow-dispatch.json`, ADR-1259), with a shipped byte copy and the guest's validator; the contract decides, and the module names no repository, workflow or branch (rule E-76)
+- Module: `src/agent_runner/operations/creations.py`
+  - Items: GB-24
 - Module: `src/agent_runner/operations/dedupe.py`
   - Items: SE-50
 - Module: `src/agent_runner/operations/drain.py`

@@ -1,5 +1,5 @@
 """U-HUB-notices (timing, ADR-1191, ADR-1316 P4): `GET /v1/device/notices` and every path of
-`POST /v1/device/notices/{id}` answer each call within 100 ms in the hub's process, on a real PostgreSQL, over a
+`POST /v1/device/notices/{id}` answer each call within the maximum in the hub's process, on a real PostgreSQL, over a
 `hub.monitor_notice` of 200,000 delivered notices of other owners and 20,000 delivered ones of the measured owner, with
 the newest undelivered notice of each of 100 monitor tasks of the measured owner listed (the list's maximum). The
 measured device also carries production's volume of sessions: 200,000 ended main sessions of other tasks and 2,000
@@ -14,8 +14,8 @@ restart prompts of ADR-1495 section 1 (channel `session`) and reports one of the
 
 Each call is measured as ADR-1191 section 2 says, by the timer around the hub app's whole ASGI stack of the auto-fix
 timing test (`Timer`): from the hand-over of the request to the app to the hand-over of the answer's last byte. Every
-one of the `CALLS` measured calls of each route stays below 100 ms; the 99th percentile and the median are printed as
-an aid for reports. `delivered` is measured from undelivered notices each time: the reset sets them undelivered again
+one of the `CALLS` measured calls of each route stays below the maximum; the 99th percentile and the median are printed
+as an aid for reports. `delivered` is measured from undelivered notices each time: the reset sets them undelivered again
 through the owner's connection, outside the timer.
 
 Every test run (ADR-3753): `test_one_prompt_takes_the_oldest_open_items_up_to_the_list_s_maximum` proves what one prompt
@@ -200,7 +200,7 @@ def test_one_prompt_takes_the_oldest_open_items_up_to_the_list_s_maximum(
 
 @pytest.mark.timing
 @pytest.mark.parametrize("messages", [False, True], ids=["notices", "with-messages"])
-def test_the_notice_routes_stay_below_100_ms(
+def test_the_notice_routes_stay_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, messages: bool
 ) -> None:
     """With `messages` the owner's prompt also carries its open dead-man messages (ADR-1495), at the same volume."""
@@ -239,7 +239,7 @@ def test_the_notice_routes_stay_below_100_ms(
 
 
 @pytest.mark.timing
-def test_the_test_message_route_stays_below_100_ms(
+def test_the_test_message_route_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`POST /v1/me/telegram/test` (ADR-1495 section 4) of the owner at the volume of `_seed` with messages: a new test
@@ -269,7 +269,7 @@ def test_the_test_message_route_stays_below_100_ms(
 
 
 @pytest.mark.timing
-def test_the_monitor_section_of_the_device_state_stays_below_100_ms(
+def test_the_monitor_section_of_the_device_state_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The section `monitor` of `GET /v1/device/state` of the device that serves the hosted orchestrator, at the same

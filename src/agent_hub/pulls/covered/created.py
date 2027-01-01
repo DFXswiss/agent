@@ -14,8 +14,8 @@ once (`keep`), because the merge, the review records and the start of checks rea
 
 The job `pulls.covered_created` (`run_job`) begins by the event (`wake`): such a row was registered, a link's outcome
 was stored, or the hub can no longer read a repository. Every `PASS_SECONDS` it also runs as the safety net, and what
-such a pass takes in or ends without a wake is logged as a loss of the event path (`LOST_METRIC`), except what the first
-walk after a start of the hub finds.
+such a pass takes in, ends or brings back (`REVIVED`) without a wake is logged as a loss of the event path
+(`LOST_METRIC`, `_lost`), except what the first walk after a start of the hub finds.
 
 1. **Take in** (`_take`): it walks over both tables from the oldest row on, `BATCH` rows a statement, so the pull
    requests from before this job are taken in too; at the end it stays `OVERLAP` behind the present, for a registration
@@ -187,8 +187,9 @@ REVIVED: LiteralString = (
     + ", "
     + _ANEW
     + " WHERE c.state = 'retired' AND EXISTS (SELECT 1 FROM hub.covered_pull p WHERE p.org_id = c.org_id"
-    " AND p.repo_id = c.id AND p.platform AND p.state = 'open' AND p.read_at IS NULL AND p.asked_at IS NULL"
-    " AND p.created_at > %(since)s)"
+    " AND p.repo_id = c.id AND p.platform AND p.state = 'open' AND ((p.read_at IS NULL AND p.asked_at IS NULL"
+    " AND p.created_at > %(since)s) OR (p.due_at > %(since)s AND p.due_at <= %(now)s"
+    " AND (p.asked_at IS NULL OR p.asked_at < p.due_at - make_interval(secs => %(again)s)))))"
     " AND NOT EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = c.org_id AND r.unlisted_at IS NULL"
     " AND (r.full_name = c.full_name OR r.github_id = c.github_id))"
     " AND NOT EXISTS (SELECT 1 FROM hub.covered_repo n WHERE n.org_id = c.org_id AND n.github_id = c.github_id"
@@ -197,7 +198,16 @@ REVIVED: LiteralString = (
 """A retired repository in which a request kept a pull request within `KEPT_WINDOW` that GitHub was never asked for
 (`KEEP_NEW_REPO`) starts anew, as `KEEP_REPO` makes it for the job's own walks: with the state and the flag of a new
 row. Not a listed core repository, whose reader keeps its rows, and not the old name of a renamed one, as in `KNOWN`.
-The window and the first ask end it: a row another job retires again is not brought back for ever."""
+The window and the first ask end it: a row another job retires again is not brought back for ever.
+
+The same holds for a pull request whose row the hub had already, read or asked for before, when the request made it
+one of the platform: `KEEP_PULL` makes that row due at once in a retired repository, and a row that is due within the
+window and was not asked for since brings its repository back. A read the reader itself put off is none of these: its
+claim and its next try are due a fixed time after the ask (`AGAIN_SECONDS`), so a row whose ask lies closer to its
+due time than that counts as asked for. So this ends with the first ask as well, and a read that stays due longer
+than the window brings nothing back any more."""
+AGAIN_SECONDS = max(store.CLAIM_SECONDS, store.READ_SECONDS)
+"""The longest time after an ask at which the reader makes the same pull request due again by itself (`REVIVED`)."""
 KEEP_PULL: LiteralString = (
     "INSERT INTO hub.covered_pull AS p (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
     " created_at, updated_at, changed_at, due_at, platform) SELECT v.id, v.org_id, c.id, v.number, %(title)s,"
@@ -208,9 +218,15 @@ KEEP_PULL: LiteralString = (
     " %(now)s, true FROM "
     + _ROWS
     + " at timestamptz) JOIN hub.covered_repo c ON c.org_id = v.org_id AND c.full_name = v.name"
-    " ORDER BY c.id, v.number ON CONFLICT ON CONSTRAINT covered_pull_number DO UPDATE SET platform = true"
-    " WHERE NOT p.platform RETURNING p.id"
+    " ORDER BY c.id, v.number ON CONFLICT ON CONSTRAINT covered_pull_number DO UPDATE SET platform = true,"
+    " due_at = CASE WHEN (SELECT r.state FROM hub.covered_repo r WHERE r.id = p.repo_id) = 'retired' THEN %(now)s"
+    " ELSE p.due_at END WHERE NOT p.platform RETURNING p.id"
 )
+"""The row of a new pull request, due at once; one the hub has already becomes one of the platform and keeps what was
+read of it. In a repository that is retired such a row is made due at once as well: nothing reads it there, and the
+due read is what brings the repository back (`REVIVED`). The job's own walks bring the repository back before this
+statement (`KEEP_REPO`), so only the row a request keeps (`KEEP_NEW_REPO`) finds its repository retired here. The state
+is read without a lock of the repository's row."""
 UNREADY: LiteralString = (
     "UPDATE hub.covered_pull p SET mergeable_current = false, merge_ready = false, changed_at = %(now)s"
     " FROM hub.covered_repo c WHERE c.id = p.repo_id AND p.platform AND p.state = 'open' AND p.merge_ready"
@@ -375,21 +391,43 @@ def run_job(context: Any) -> int:
         ended = [cast(UUID, row[0]) for row in connection.execute(ENDED, {"now": now}).fetchall()]
     # a transaction of its own: none holds the row of a pull request while it takes that of a repository (`store`)
     with transaction(context.pool) as connection:
-        back = connection.execute(REVIVED, {"now": now, "home": home, "since": now - KEPT_WINDOW}).fetchall()
+        back = [cast(UUID, row[0]) for row in connection.execute(REVIVED, revived_by(now, home)).fetchall()]
         connection.execute(RETIRED)
         if home is not None:
             connection.execute(READERLESS, {"home": home})
     if taken or back:
         wake_job(READ_JOB)
-    late += ended if all(start.caught_up for start in starts) else []
-    if late and STATE.wakes == STATE.seen:
+    settled = all(start.caught_up for start in starts)  # not the first walk after a start of the hub
+    late += ended if settled else []
+    _lost(late, back if settled else [])
+    STATE.seen = wakes  # a wake that came while the pass ran counts for the next one too
+    return len(taken)
+
+
+def revived_by(now: datetime, home: str | None) -> dict[str, Any]:
+    """What `REVIVED` is asked with at `now`."""
+    return {"now": now, "home": home, "since": now - KEPT_WINDOW, "again": AGAIN_SECONDS}
+
+
+def _lost(pulls: Sequence[UUID], repos: Sequence[UUID]) -> None:
+    """Log what a pass found that an event should have brought, when no wake announced it since the pass before
+    (rule E-105 point 6): the pull requests it took in or ended, and the retired repositories it brought back for a
+    pull request a request kept, whose wake (`wake_kept`) never came. By their IDs, never by a repository's name."""
+    if STATE.wakes != STATE.seen:
+        return
+    if pulls:
         LOG.warning(
             "metric %s pulls=%s: a timed pass took in or ended what no wake announced, the event path lost it",
             LOST_METRIC,
-            ",".join(str(pull) for pull in late),
+            ",".join(str(pull) for pull in pulls),
         )
-    STATE.seen = wakes  # a wake that came while the pass ran counts for the next one too
-    return len(taken)
+    if repos:
+        LOG.warning(
+            "metric %s repos=%s: a timed pass brought back a retired repository no wake announced,"
+            " the event path lost it",
+            LOST_METRIC,
+            ",".join(str(repo) for repo in repos),
+        )
 
 
 # ------------------------------------------------------------------------------------- what the other parts ask of them

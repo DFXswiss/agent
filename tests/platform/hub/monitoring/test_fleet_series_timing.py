@@ -1,5 +1,5 @@
 """U-HUB-fleet (timing, rule E-87, ADR-1191 sections 1, 2 and 6): `GET /v1/platform/fleet/series` and
-`GET /v1/platform/fleet/{device}/series` answer every single request of every range within 100 ms, every statement
+`GET /v1/platform/fleet/{device}/series` answer every single request of every range within the maximum, every statement
 behind them as well, and so does every statement of a pass of the background job `monitoring.fleet_steps` that
 recomputes the recent steps and back-fills one longest step, with the 5-minute rollups of the sessions and work VMs.
 
@@ -25,7 +25,7 @@ Measured at the hub as ADR-1191 section 2 says (`HubTime`: from the request hand
 handed to the transport): one pass of the job (`agent_hub.platform.fleet_steps.run`, owned by the job as the hub runs
 it, each statement by the hub's own timing), then `CALLS` requests per route and range after a warm one; each statement
 by the hub's own timing (`agent_hub.http.timing.TIMINGS`); the statement budget of the test run
-(`tests/platform/hub/statement_budget.py`) fails the test on any statement over 100 ms as well. Last the updates of
+(`tests/platform/hub/statement_budget.py`) fails the test on any statement over the maximum as well. Last the updates of
 migration `20261228174450_fleet_step_free` on the same estate (`_fill`), printed without a bound."""
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ import psycopg
 import pytest
 from psycopg import sql
 
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.monitoring import capacity
 from agent_hub.platform import fleet_steps
 from agent_hub.platform.fleet_steps import LONGEST, floor_to
@@ -70,8 +70,8 @@ ROLLUP_ROWS = ROLLUP_DAYS * 288 * ENTITIES
 MARKS = 2 * fleet_steps.LATE_WINDOWS
 BATCH_DEVICES = 5
 CALLS = 20
-BOUND = 0.1
-"""ADR-1191 section 1: every request and every statement within 100 ms, each single one."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every request and every statement within the maximum, each single one."""
 ROUTES = ("/v1/platform/fleet/series", "/v1/platform/fleet/{device}/series")
 JOB = "monitoring.fleet_steps"
 
@@ -209,7 +209,7 @@ def _statements(owner: str) -> dict[str, tuple[int, float]]:
 
 @pytest.mark.timing
 @pytest.mark.timeout(1800)
-def test_the_fleet_series_and_their_pass_stay_within_100_ms(
+def test_the_fleet_series_and_their_pass_stay_within_the_maximum(
     watch: Watch, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     reader = admin(watch)

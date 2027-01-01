@@ -1,5 +1,6 @@
 """ADR-1191 for the reads of the central executors (`agent_hub.central.store`): every single execution of `EXECUTORS`
-and `EXECUTOR_FACTS`, and every single call of `executors`, stays below 100 ms beside a long history of certificates.
+and `EXECUTOR_FACTS`, and every single call of `executors`, stays below the maximum beside a long history of
+certificates.
 
 Both statements read every stored certificate, and the hub never deletes one (E-66), so their cost grows with that
 history. `CERTIFICATES` certificates of `DEVICES` devices that are no executors stand beside the one valid executor, as

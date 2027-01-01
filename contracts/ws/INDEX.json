@@ -91,8 +91,16 @@
           "data": "ws/sse/ci_waits.json"
         },
         {
+          "type": "platform_operations",
+          "data": "ws/sse/platform_operations.json"
+        },
+        {
           "type": "org",
           "data": "ws/sse/org.json"
+        },
+        {
+          "type": "merge_constraints",
+          "data": "ws/sse/merge_constraints.json"
         },
         {
           "type": "platform_alerts",

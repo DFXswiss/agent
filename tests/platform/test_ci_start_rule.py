@@ -160,13 +160,13 @@ CONTROL_SCRIPTS = {
     "scripts/release-ancestry.sh": "4c4beee89914e9cf149ad5b603d83dfab8402876c178db0bc32a364779b54d6c",
     "scripts/heavy_results_check.py": "075c63ef24d07aeedd43554b1f045c1c9239006fd8364173d131f68e0f63a854",
     "scripts/heavy_tests.py": "d78681529f85fd2fa65d5f0668e75a473808f99994a52caa9cd8f2d3bd9f4f34",
-    "scripts/last_test_results.py": "1bd3b5ac26ce22ffbdc7259afc34fa395381151cb5560b234f090d1f8fd2f137",
-    "scripts/list_entries.py": "8d84a73c92d72d1d516fdfb3cbe318d59b852ea29c6e992b7e7b92b6329a10ce",
-    "scripts/measure_response_time.py": "fa884ae322d6c7e3845caf7577fd2d9857a6ca93adf1f15f6ca8b95d964d0966",
-    "scripts/response_times.py": "e375fcd6d3b5498dba32c557b1920acae32e216df5fa91a3f6a42287e2fbff3d",
-    "scripts/response_times_check.py": "fef7290c5e0836a501bac7f302d0aef993904a0c938ef0e89a601d4be661fc37",
+    "scripts/last_test_results.py": "229a41e1d7bcdf2cb0bcc994ef08612675634aa6b3dd918065666651f686ea36",
+    "scripts/list_entries.py": "669ce725f693d4e0b9052d23d904f9253c7abb2a07cbb6cf136487e5d45f2930",
+    "scripts/measure_response_time.py": "a39aa51c4f3354bc2f17e093ba49404488f7eb122c9c26194bbc8dcfc33ae1b2",
+    "scripts/response_times.py": "8dc8b5e772b354bf50cb743c29afb8c199628f4e86b572a388ac5922b8b84829",
+    "scripts/response_times_check.py": "d6fa92acfbab26b60b9e22c1d1e054c31195fde8fa459a061418e5bf87cb5b0e",
     "scripts/response_times_recorder.py": "ae0ff8daa49cbc85df47765c07333a8897f068419f136f21c622b6ed91acf246",
-    "tests/platform/hub_call_inventory.py": "8d8ee7e8d92ad339f0bf4b65df84bed44cab756d20d14119bd1e8b241665190e",
+    "tests/platform/hub_call_inventory.py": "aab52faa18286f2b609b46baa7e39f297216dce63c8a2344057e7a922e128707",
 }
 """SHA-256 of every repository script a control job runs, and of every script such a script names (Review 2 of #895):
 the pin of `CONTROL_PINS` covers the workflow file, not the script a control job runs from the pull request's head, so
