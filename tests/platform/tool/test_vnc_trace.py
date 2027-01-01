@@ -197,6 +197,32 @@ def test_a_line_that_cannot_be_written_is_left_out(traced: Traced) -> None:
     assert traced.lines() == []
 
 
+def test_a_file_that_was_there_is_emptied_and_its_users_alone(tmp_path: Path) -> None:
+    path = tmp_path / "trace"
+    path.write_text("older", encoding="utf-8")
+    path.chmod(0o644)
+    os.close(create(str(path)))
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert path.read_bytes() == b""
+
+
+def test_a_file_whose_rights_cannot_be_set_is_refused_and_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    held: list[int] = []
+
+    def refused_by_the_system(descriptor: int, mode: int) -> None:
+        held.append(descriptor)
+        raise PermissionError("another user's file")
+
+    monkeypatch.setattr(os, "fchmod", refused_by_the_system)
+    with pytest.raises(PlatformError) as refused:
+        create(str(tmp_path / "trace"))
+    assert refused.value.fields["reason"] == "output_unwritable"
+    with pytest.raises(OSError, match="Bad file descriptor"):
+        os.fstat(held[0])
+
+
 def test_a_file_that_cannot_be_made_is_refused_by_name(tmp_path: Path) -> None:
     link = tmp_path / "link"
     link.symlink_to(tmp_path / "other")

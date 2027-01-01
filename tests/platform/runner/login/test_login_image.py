@@ -35,7 +35,10 @@ SERVER = IMAGE_DIR / "server.js"
 NODE_MODULES = REPO_ROOT / "web" / "node_modules"
 REQUIRED_ENV = "LOGIN_IMAGE_TEST_REQUIRED"
 TOKEN = "0123456789abcdef0123456789abcdef"
-TEST_DISPLAY = ":98"
+WORKER = int(os.environ.get("PYTEST_XDIST_WORKER", "gw0").removeprefix("gw"))
+"""The xdist worker: the heavy run gives the tests of this file to several at once, and each needs a display and a port
+of its own."""
+TEST_DISPLAY = f":{98 - WORKER}"
 LONG_PAGE = (
     "<!doctype html><html><body style='margin:0'><div style='height:3000px;width:100%'>"
     "<input type='email' name='email'><button type='submit'>Continue with email</button></div></body></html>"
@@ -143,7 +146,7 @@ def display() -> Iterator[str]:
         started.wait(10)
 
 
-VNC_PORT = 5998
+VNC_PORT = 5998 - WORKER
 FAKE_SERVER = """#!/usr/bin/env python3
 import socket, sys, time
 args = sys.argv[1:]

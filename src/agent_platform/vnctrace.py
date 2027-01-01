@@ -245,8 +245,15 @@ class TracedWriter:
 
 
 def create(path: str) -> int:
-    """The trace's file, created or replaced, for its user alone; `output_unwritable` when it cannot be."""
+    """The trace's file, created or replaced, for its user alone, also one that was there with wider rights;
+    `output_unwritable` when it cannot be."""
     try:
-        return os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        try:
+            os.fchmod(descriptor, 0o600)  # the mode above holds only for a file that is new
+        except OSError:
+            os.close(descriptor)
+            raise
+        return descriptor
     except OSError:
         raise PlatformError("invalid_argument", reason="output_unwritable", file=path) from None

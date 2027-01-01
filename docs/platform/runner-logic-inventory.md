@@ -3996,7 +3996,7 @@ covers that.
   - Verdict: moves
   - Kind: threshold
   - Where: `src/agent_runner/vnc/requests.py` `VncOptions` (61), `serve` (159), `_join` (188)
-  - Decides: a connection ends after 120 s without input, 120 s without a client, and the offer is rechecked every 5 s.
+  - Decides: a connection ends after 900 s without input (the request's whole time), 120 s without a client, and the offer is rechecked every 5 s.
   - Package: WP-04
 - ID: WV-16
   - Risk: low
