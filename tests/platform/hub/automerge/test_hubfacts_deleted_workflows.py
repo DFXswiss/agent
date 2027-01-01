@@ -514,8 +514,8 @@ def test_a_tip_that_does_not_read_at_the_end_holds_the_head(app: Rules) -> None:
 
 
 def test_the_facts_hold_only_at_the_tip_a_run_was_left_out_at(app: Rules) -> None:
-    """Red before: where the platform runs no light checks the facts named no tip, so after a second push that brings the
-    workflow back they were decidable until they aged."""
+    """Red before: where the platform runs no light checks the facts named no tip, so after a second push that brings
+    the workflow back they were decidable until they aged."""
     facts = built.build(head(GONE)).facts
     assert (facts["checks"], facts[hubfacts.BASE_TIP]) == ("success", TIP)
     assert hubfacts.at_tip(facts, built.REPO, TIP)
@@ -1042,7 +1042,7 @@ def test_a_read_every_head_needs_is_learned_whoever_asked_it_first(order: tuple[
     token = hubfacts.ASKS.set(asks)
     try:
         for alone in order:
-            with hubfacts._alone(alone):
+            with hubfacts._only_here(alone):
                 hubfacts._note(hubfacts.Ask("one", tip_at()))
     finally:
         hubfacts.ASKS.reset(token)

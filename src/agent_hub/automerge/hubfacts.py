@@ -1285,17 +1285,17 @@ class Ask:
     key: str | None = None
     max_pages: int = 0
     alone: bool = field(default=False, compare=False)
-    """Every time the build asked it, only what stands at its own head was the reason (`_alone`)."""
+    """Every time the build asked it, only what stands at its own head was the reason (`_only_here`)."""
 
 
 ASKS: contextvars.ContextVar[dict[Ask, None] | None] = contextvars.ContextVar("hubfacts_asks", default=None)
 """The reads of the build that runs in this context, in their order; None outside one."""
 ALONE: contextvars.ContextVar[bool] = contextvars.ContextVar("hubfacts_alone", default=False)
-"""Whether only what stands at the head of this build is the reason of its reads in this context (`_alone`)."""
+"""Whether only what stands at the head of this build is the reason of its reads in this context (`_only_here`)."""
 
 
 @contextlib.contextmanager
-def _alone(alone: bool) -> Iterator[None]:
+def _only_here(alone: bool) -> Iterator[None]:
     """The reads within are asked, where `alone`, only because a check run of this very head is skipped: they say
     nothing of what the build of another head will ask, so they are not learned (`learn`)."""
     token = ALONE.set(alone)
@@ -1440,8 +1440,8 @@ def _ahead(ask: Ask) -> bool:
 def learn(repo: str, number: int, pull: Mapping[str, Any], asks: Iterable[Ask]) -> None:
     """Keep the reads of a build as the shape of the repository's next one (`SHAPES`); a read that names any other
     commit, a git blob or the jobs of a skipped run (`_jobs_of`) belongs to that pull request alone and is left out, and
-    so is one asked only because a check run of its head is skipped (`_alone`) and a page after the first of a list read
-    page by page (`_ahead`)."""
+    so is one asked only because a check run of its head is skipped (`_only_here`) and a page after the first of a list
+    read page by page (`_ahead`)."""
     base = f"/repos/{repo}"
     own = f"{base}/pulls/{number}"
     values = _pull_values(pull)
@@ -2109,7 +2109,7 @@ async def _suites_left_out(
     named = _ignored_suites(ignored_names, runs, others)
     if named is None or runs is None or cut:  # a cut list may lack a failed run of the suite
         return LeftOut(named)
-    with _alone(True):
+    with _only_here(True):
         deleted, tips = await _left_out(
             read, repo, head, pull=pull, base_ref=base_ref, default=default, tip=tip, config=config,
             trusted=partial(rules["guard_config"].trusted, read, repo), ignored=named, runs=[*runs, *others],
@@ -2628,11 +2628,11 @@ async def _runs_of(
     links only to other pull requests (`_commit_runs`, which notes a cut list in `cut`); None, None and none when one
     does not read, and for no `shas`, a build that needs none of them. The rows of the heavy runs belong to the head
     alone, so a run of the merge commit owes no verdict on them. `alone`: only a skipped check run needs them
-    (`_alone`)."""
+    (`_only_here`)."""
     if not shas:
         return None, None, []
     try:
-        with _alone(alone):
+        with _only_here(alone):
             listed = [await _commit_runs(read, repo, sha, number, cut) for sha in shas]
     except GitHubAppError as error:
         _swallow(error)
@@ -3574,12 +3574,12 @@ async def _still(
     if tips and _obj(_obj(again.get("base")).get("repo")).get("default_branch") != default:
         raise Moved
     aggregate = platform and definition is not None
-    with _alone(not aggregate):
+    with _only_here(not aggregate):
         now = await _tip(read, repo, base_ref) if tips or aggregate else None
     moved, judged_at = await _tip_judged(read, repo, now, tip, definition) if platform else (False, tips.get(base_ref))
     if moved:
         raise Moved
-    with _alone(True):
+    with _only_here(True):
         for branch, at in tips.items():
             if at != (now if branch == base_ref else await _tip(read, repo, branch)):
                 raise Moved
