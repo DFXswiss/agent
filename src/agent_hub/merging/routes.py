@@ -207,9 +207,12 @@ async def post_merge_request(
 def _cancel(context: HubContext, principal: Principal, wg: UUID, request: UUID) -> dict[str, Any]:
     with context.pool.connection() as connection, connection.transaction():
         session = session_agent(connection, principal)
-        return requests.cancel(
+        answer = requests.cancel(
             connection, cast(UUID, principal.principal_id), wg, request, now=context.clock(), session=session
         )
+    if answer["state"] == "cancelled":
+        requests.note_ended(context.pool, request)
+    return answer
 
 
 @router.post(REQUESTS + "/{request}/cancel", auth="browser", right=("wg:write", "org:admin"), feature=MERGE_REQUESTS)

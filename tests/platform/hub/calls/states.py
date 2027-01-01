@@ -33,6 +33,7 @@ from tests.platform.hub.centralbuilds import test_routes as builds
 from tests.platform.hub.centralbuilds import test_store as build_rules
 from tests.platform.hub.ciplace import test_routes as ciplace
 from tests.platform.hub.community.conftest import Community
+from tests.platform.hub.contexts import test_core_writer_read as core_writers
 from tests.platform.hub.contexts import test_mirror_session_checks as mirror_checks
 from tests.platform.hub.contexts import test_mirror_session_list as mirror_list
 from tests.platform.hub.contexts import test_mirror_session_read as mirror_read
@@ -100,6 +101,19 @@ def pull(stage: Stage) -> None:
     )
     owner, name = REPO.split("/")
     stage.values.update(owner=owner, name=name, number="7", head=SHA, repo=repo_id)
+
+
+def core_writer(stage: Stage) -> None:
+    """A core repository the platform's GitHub App writes, with an open pull request from a fork whose branch name a
+    task wrote in the repository as well."""
+    repo_id = repo(stage.ops, REPO.lower())
+    stage.core_org()
+    core_writers.reach(stage.ops, REPO.lower())
+    core_writers.pulled(stage.ops, repo_id, fork=True)
+    core_writers.wrote(stage.ops, repo_id, stage.values["task"])
+    core_writers.record(stage.ops)
+    owner, name = REPO.split("/")
+    stage.values.update(owner=owner, name=name)
 
 
 def noted(stage: Stage) -> None:
@@ -611,6 +625,7 @@ STATES: dict[str, Callable[[Stage], None]] = {
         checked,
         community,
         community_empty,
+        core_writer,
         costs,
         deploy,
         guest,

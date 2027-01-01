@@ -692,7 +692,14 @@ constants of `agent_hub/http/limits.py` in v1 (no setting); onboarding a team in
 | a route or statement over 100 ms | slow statement, lock wait, a held request | §7 |
 | alert `agent-hub-start-undecided` | the start of a session is without a decision: the path that should have decided it lost it, or a lock was held | the log lines `first_start.*` and `reschedule.*` name the session and the path; the jobs try again every 5 and 15 s |
 | alert `agent-hub-access-queue-still` | access decisions are due and none is closed | the log line `access.pending_drained`, see below the table |
-| alert `agent-hub-coordinator-standstill` | a led pull request stands still by a hub defect (08-monitoring.md); the attention list shows only late starts | read the hub's log line `coordinator task=… pull=…` with `waits without a reason`, `review_late` or `light_late` |
+| alert `agent-hub-coordinator-standstill` | a led pull request stands still by a hub defect (08-monitoring.md) | read the hub's log line of the cause, named below this table |
+
+The alert `agent-hub-coordinator-standstill` comes when the count of a cause stayed above 0 for 5 minutes, not always for the same pull request.
+The attention list of the task shows only the late starts, so read the hub's log line of the cause:
+
+- `silent`: `coordinator task=… pull=… step=… waits without a reason`.
+- `review_late` and `light_late`: `coordinator task=… pull=…` with that word.
+- `step_failed`: `coordinator task=… pull=… failed` with the error; a failure of the whole task reads `coordinator.sweep task=… failed` or `coordinator.step task=… failed`.
 
 The line `access.pending_drained` names the held rows and the longest decision of each drain, its waits for locks included.
 `more` counts the rows whose second was up and that go on in the next drain: many lines in a row with `more=1` are one row with many sessions.

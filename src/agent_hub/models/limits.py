@@ -18,9 +18,13 @@ step (`agent_hub.models.access.own_step`).
 of it as `effect`):
 
 - an order that was never carried out, or an access without a key: nothing (`none`);
-- within `GRACE` after the order was made: nothing (`grace`) - the request may still have carried the access before;
-  except a `401`/`403` of a session that ran on no other access before (`Observed.before`: every earlier order of it
-  named this access and was carried out - a first placement above all). Such a refusal is judged at once: a token
+- within `GRACE` after the order that put the session on the access was made: nothing (`grace`) - the request may still
+  have carried the access before. A later order that only begins, moves or ends a wait on the same access starts no new
+  `GRACE` (`_ORDERED`): since every `429` is decided at once, each refusal of a session that waits for its only
+  subscription and resumes there would else fall within the grace of its own newest order, and no streak would ever
+  come together. The exception is a `401`/`403` of a session that ran on no other access before (`Observed.before`:
+  every earlier order of it named this access and was carried out - a first placement above all).
+  Such a refusal is judged at once: a token
   that dies before a measuring device reports it and before a session older than `GRACE` is refused is hit only by
   new sessions, each fails within seconds, and every refusal fell within `GRACE` of the session's first order, so
   none blocked the record and the next session was placed on it again (ADR-818 amendment of 2026-12-17); the same
@@ -706,7 +710,8 @@ def renewed(
 @dataclass(frozen=True)
 class Observed:
     """One observation of a session's gateway (module docstring): the access key of the order it was made under
-    (None: none, or the order was never carried out) and the time that order was made."""
+    (None: none, or the order was never carried out) and the time the session was put on that access
+    (`provisioned`, `_ORDERED`): an order that only changes its wait there begins no new `GRACE`."""
 
     session: UUID
     seq: int
@@ -732,23 +737,28 @@ class Observed:
 _ORDERED = (
     "SELECT CASE WHEN o.applied THEN "
     + ACCESS_KEY.format(key="o.chosen", order="o")
-    + " END, o.decided_at, EXISTS (SELECT 1 FROM hub.access_decision p WHERE p.session_id = o.session_id"
+    + " END, (SELECT min(r.decided_at) FROM hub.access_decision r WHERE r.session_id = o.session_id"
+    " AND r.seq <= o.seq AND r.seq > COALESCE(e.seq, 0)), e.seq IS NOT NULL"
+    " FROM hub.access_decision o JOIN hub.session s ON s.id = o.session_id"
+    " JOIN hub.device d ON d.id = s.device_id"
+    + PROGRAM_JOIN
+    + " CROSS JOIN LATERAL (SELECT max(p.seq) AS seq FROM hub.access_decision p WHERE p.session_id = o.session_id"
     " AND p.seq < o.seq AND (NOT p.applied OR (p.kind IS NOT NULL AND "
     + ACCESS_KEY.format(key="p.chosen", order="p")
     + " IS DISTINCT FROM "
     + ACCESS_KEY.format(key="o.chosen", order="o")
-    + ")))"
-    " FROM hub.access_decision o JOIN hub.session s ON s.id = o.session_id"
-    " JOIN hub.device d ON d.id = s.device_id" + PROGRAM_JOIN + " WHERE o.session_id = %s AND o.seq = %s"
+    + "))) e WHERE o.session_id = %s AND o.seq = %s"
 )
-"""The order `seq` of a session: its access key, the time it was made and whether an earlier order of the session
-may have provisioned another access (`Observed.before`) - one that named another access with a kind (an order without
-a kind provisions nothing), or one no runner carried out (that runner chose its access itself)."""
+"""The order `seq` of a session: its access key, the time the session was put on that access and whether an earlier
+order of the session may have provisioned another access (`Observed.before`) - one that named another access with a
+kind (an order without a kind provisions nothing), or one no runner carried out (that runner chose its access itself).
+The time is that of the first order after the newest such earlier one (`e`): an order that only begins, moves or ends a
+wait on the same access provisions no other one, as `placed_at` of `agent_hub.models.access.RECORD`."""
 
 
 def ordered(connection: Connection, session: UUID, seq: int) -> tuple[str | None, datetime] | None:
     """The access key of the session's order `seq` (None for an order no runner carried out, or an access without a
-    key) and the time it was made; None for an order the hub never made."""
+    key) and the time the session was put on it (`_ORDERED`); None for an order the hub never made."""
     found = ordered_before(connection, session, seq)
     return None if found is None else found[:2]
 

@@ -955,6 +955,12 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # 20261222193000_pr_link_pull): a new list is kept, an answer or failed ask that moves only its times is not
         "installation_reach": (Kept(ORG, ("org_id",), bumped=("read_at", "failed_at")),),
         "core_branch": (Kept(ORG, ("id",), bumped=("read_at",)),),
+        # the red branches (ADR-4679, 20261231070500_core_branch_red): the judge writes only what changed
+        "core_branch_head": (Kept(ORG, ("branch_id", "head_sha")),),
+        "core_branch_red": (Kept(ORG, ("id",)),),
+        "core_branch_red_cause": (Kept(ORG, ("id",)),),
+        # the row for every organization has none and is kept as `none`
+        "core_branch_rule": (Kept(ORG, ("id",), events="UPDATE"),),
         # the lists of test runs and response times (ADR-2784, 20261226090000_core_lists): only a changed file or row is
         # written
         "core_list": (Kept(ORG, ("repo_id", "branch", "list"), bumped=("asked_at",)),),
