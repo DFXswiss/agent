@@ -201,20 +201,36 @@ export function keptPlace(before: readonly string[], after: readonly string[]): 
   return kept.reverse();
 }
 
-/** What the reader sees of a list: keys of rows, in any order. */
+/**
+ * The rows a reader's place can be kept by when the rows change from `before` to `after`: those that kept theirs among each
+ * other. In an ascending list only the ones of the `window`: a row that stands beside it, the focused one it left, has the
+ * older lines come in below it.
+ */
+export function stayingRows(
+  before: readonly string[],
+  after: readonly string[],
+  window: readonly string[],
+  newest: NewestAt,
+): ReadonlySet<string> {
+  const kept = new Set(keptPlace(before, after));
+  return newest === 'end' ? new Set(window.filter((key) => kept.has(key))) : kept;
+}
+
+/** What the reader sees of a list (`Eye` of `ui/lists/ends.ts`): keys of rows. */
 export interface Reading {
-  readonly inView: readonly string[];
-  /** The rows in view or so near to it that they are not dropped. */
+  /** The rows in view or so near to it that they are not dropped, in any order. */
   readonly near: readonly string[];
   /** Nothing newer than the rows in view is above or below them: the reader is at the newest end. */
   readonly atNewest: boolean;
+  /** The one of the rows `stays` that keeps its place on the screen; `now`: the positions after the change. */
+  readonly anchor: (stays: ReadonlySet<string>, now: ReadonlyMap<string, number>) => string | undefined;
 }
 
 /**
- * The window after the rows changed from `before` to `keys`: computed from the topmost row in view that kept its place,
- * else from the nearest one that did, first below it, then above. That row keeps as many older rows in the window as it
- * had, within the list and with the rows near the reader. A window that follows the newest end goes on with it while the
- * reader is there or no row near them goes. Without a row near the reader, or without one that stays, nothing is held.
+ * The window after the rows changed from `before` to `keys`: computed from the row that keeps its place on the screen (the
+ * topmost one in view, else the nearest one that stayed: `Reading.anchor`). That row keeps as many older rows in the window
+ * as it had, within the list and with the rows near the reader. A window that follows the newest end goes on with it while
+ * the reader is there or no row near them goes. Without a row near the reader, or without one that stays, nothing is held.
  */
 export function holdWindow(
   before: readonly string[],
@@ -226,7 +242,7 @@ export function holdWindow(
 ): WindowState {
   const settled = keepRow(keys, state, settleWindow(keys, state, config), config, key);
   const was = windowRange(before, state, config);
-  const old = new Map(before.slice(was.from, was.to).map((row, index) => [row, was.from + index]));
+  const old = before.slice(was.from, was.to);
   const next = windowRange(keys, settled, config);
   const now = new Map(keys.map((one, index) => [one, index]));
   // the usual case, a few new rows at the newest end: no row goes, so nothing is measured
@@ -234,28 +250,28 @@ export function holdWindow(
     const place = now.get(row);
     return place === undefined || (next.from <= place && place < next.to);
   };
-  if (state.mode === 'follow' && [...old.keys()].every(holds)) return settled;
+  if (state.mode === 'follow' && old.every(holds)) return settled;
   const reading = read();
-  const near = new Set(reading.near.filter((row) => old.has(row)));
-  if (near.size === 0 || (state.mode === 'follow' && reading.atNewest)) return settled;
-  const inView = reading.inView.filter((row) => near.has(row));
-  const top = Math.min(...(inView.length > 0 ? inView : [...near]).map((row) => old.get(row)!));
-  const places = new Map(before.map((row, index) => [row, index]));
-  const kept = keptPlace(before, keys);
-  const row = kept.find((one) => places.get(one)! >= top) ?? kept.at(-1);
+  const near = new Set(reading.near);
+  if (!old.some((row) => near.has(row)) || (state.mode === 'follow' && reading.atNewest)) return settled;
+  const stays = stayingRows(before, keys, old, config.newest);
+  const row = reading.anchor(stays, now);
   if (row === undefined) return settled;
   const n = keys.length;
   const at = now.get(row)!;
-  const held = [at, ...kept.filter((one) => near.has(one)).map((one) => now.get(one)!)];
+  // a row beside the window, which a person works in, is no row of it
+  const within = old.includes(row);
+  const held = old.filter((one) => one === row || (near.has(one) && stays.has(one))).map((one) => now.get(one)!);
+  if (held.length === 0) return settled;
   const first = Math.min(...held);
   const last = Math.max(...held);
   if (state.mode === 'follow' && next.from <= first && last < next.to) return settled;
   const size = Math.min(n, config.maxRows, Math.max(config.size, state.size));
-  const place = places.get(row)!;
+  const place = before.indexOf(row);
   let from = config.newest === 'end' ? at - (place - was.from) : at + (was.to - place) - size;
   from = Math.min(first, Math.max(from, last + 1 - size));
   // so many rows came in between the rows near the reader that they do not fit together
-  if (at >= from + size) from = at;
+  if (within && at >= from + size) from = at;
   from = Math.min(n - size, Math.max(0, from));
   const lo = config.newest === 'end' ? from : n - from - size;
   return stateOf(keys, { mode: size === n ? 'follow' : 'anchored', lo, hi: lo + size, size }, config);

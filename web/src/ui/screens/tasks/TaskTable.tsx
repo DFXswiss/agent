@@ -22,6 +22,7 @@ import { FIGURE_ORDERS, hubDecides, parseFilter } from '../../../core/tasks/filt
 import { loadTasks, PAGE_SIZE } from '../../../core/tasks/list';
 import {
   clientFiltered,
+  inHubOrder,
   loadOverview,
   loadOverviewMore,
   type OverviewQueryPart,
@@ -176,12 +177,15 @@ export function useLarge(): boolean {
 function GroupedRows({
   group,
   items,
+  merged,
   listId,
   paging,
   place,
 }: {
   readonly group: GroupProps;
   readonly items: readonly TaskItemData[];
+  /** The loaded rows in the hub's order. */
+  readonly merged: readonly TaskRow[];
   readonly listId: ListId;
   readonly paging: ListPaging;
   /** The list's name for the move it keeps while it is not shown (`useDragDrop`). */
@@ -327,6 +331,7 @@ function GroupedRows({
       <WindowedList
         listId={listId}
         items={entries}
+        sent={inHubOrder(entries, merged, ({ row }) => taskKey(row))}
         loaded={items.length}
         // the rows of the filters: the hub names no number of them (KONZEPT E-101)
         uncounted
@@ -679,13 +684,14 @@ export function TaskTable({
           <TaskBoard
             listId={listId}
             items={items}
+            sent={inHubOrder(items, view.merged, taskKey)}
             paging={paging}
             {...(boardCounts !== undefined && { counts: boardCounts })}
             {...(inDialog && { onSelect: setDialogTask })}
           />
         )
       ) : group !== null ? (
-        <GroupedRows place={place} group={group} items={items} listId={listId} paging={paging} />
+        <GroupedRows place={place} group={group} items={items} merged={view.merged} listId={listId} paging={paging} />
       ) : (
         // the card table of the DFX Work design over the rows of the shared window (`TaskCardList`); with the preview
         // from 1100 px the chosen task's facts beside it (the first row until one is chosen)
@@ -693,6 +699,7 @@ export function TaskTable({
           <TaskCardList
             listId={listId}
             items={items}
+            sent={inHubOrder(items, view.merged, taskKey)}
             page={PAGE_SIZE}
             maxRows={LIST_MAX_ROWS}
             paging={paging}
@@ -734,12 +741,15 @@ interface BoardFacts {
 export function TaskBoard({
   listId,
   items,
+  sent = items,
   paging,
   counts,
   onSelect,
 }: BoardFacts & {
   readonly listId: ListId;
   readonly items: readonly TaskItemData[];
+  /** The items in the hub's order, where they stand in another one (a query the browser sorts). */
+  readonly sent?: readonly TaskItemData[];
   readonly paging: ListPaging;
 }) {
   const { t } = useI18n();
@@ -775,6 +785,7 @@ export function TaskBoard({
         key={wide ? 'all' : selected}
         listId={listId}
         items={rows}
+        sent={sent}
         loaded={items.length}
         uncounted
         getKey={taskKey}

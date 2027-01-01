@@ -150,6 +150,17 @@ export function overview(state: StoreState, query: OverviewQuery): Overview {
   return { status: 'ready', merged, rows: ordered, binding: binding?.wg ?? null, locked, ...base };
 }
 
+/** `entries` of rows of an overview in the order the hub sends those rows (`merged`), whatever order or groups they are
+ *  shown in: the rows of a further page stand behind all others there. `task` names the task of an entry. */
+export function inHubOrder<T>(
+  entries: readonly T[],
+  merged: readonly TaskRow[],
+  task: (entry: T) => string,
+): readonly T[] {
+  const places = new Map(merged.map((row, index) => [row.task_id, index]));
+  return [...entries].sort((a, b) => places.get(task(a))! - places.get(task(b))!);
+}
+
 const same = (a: readonly TaskRow[], b: readonly TaskRow[]): boolean =>
   a.length === b.length && a.every((row, index) => row === b[index]);
 

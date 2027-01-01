@@ -55,12 +55,15 @@ export const TaskCardTable = (props: TaskCardTableProps) => <CardTable {...props
 export function TaskCardList({
   listId,
   items,
+  sent = items,
   page,
   maxRows,
   paging,
   ...table
 }: Omit<TaskCardTableProps, 'capped' | 'empty' | 'testId'> & {
   readonly listId: ListId;
+  /** The items in the hub's order, where they stand in another one (a query the browser sorts). */
+  readonly sent?: readonly TaskItemData[];
   readonly page: number;
   readonly maxRows: number;
   readonly paging: ListPaging;
@@ -71,7 +74,7 @@ export function TaskCardList({
       listId={listId}
       items={order.rows}
       {...(order.sort !== undefined && { order: `${order.sort.column} ${order.sort.direction}` })}
-      sent={items}
+      sent={sent}
       // the rows of the filters: the hub names no number of them (KONZEPT E-101)
       uncounted
       getKey={taskKey}

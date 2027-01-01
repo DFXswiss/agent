@@ -58,6 +58,7 @@ import type { Label } from '../../../core/tasks/labels';
 import { loadTasks, PAGE_SIZE, titles } from '../../../core/tasks/list';
 import {
   clientFiltered,
+  inHubOrder,
   loadOverview,
   loadOverviewMore,
   type OverviewQueryPart,
@@ -1234,12 +1235,6 @@ export function TableView(props: TableViewProps) {
   // the browser's sort, and the groups (they count every row, ADR-455 section 5a), want every page: the table reads
   // them by itself, one at a time, until the last one or a failure (06-web.md section 12.4)
   const clientSort = sort !== null && hubOrder(sort) === null;
-  /** The entries in the hub's order, where the table shows them in another one. */
-  const places = useMemo(() => new Map(view.rows.map((row, index) => [row.task_id, index])), [view.rows]);
-  const sent =
-    clientSort || group !== null
-      ? [...entries].sort((a, b) => places.get(a.row.task_id)! - places.get(b.row.task_id)!)
-      : null;
   const reading = view.busy || scan.loading;
   const wanted =
     (clientSort || group !== null) && view.status === 'ready' && view.code === null && !reading ? view.binding : null;
@@ -1547,7 +1542,7 @@ export function TableView(props: TableViewProps) {
       <WindowedList
         listId="tasks.overview"
         items={entries}
-        {...(sent !== null && { sent })}
+        sent={inHubOrder(entries, view.merged, ({ row }) => row.task_id)}
         loaded={view.merged.length}
         // the rows of the filters: the hub names no number of them (KONZEPT E-101)
         uncounted

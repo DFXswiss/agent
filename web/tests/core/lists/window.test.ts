@@ -194,8 +194,10 @@ describe('holdWindow', () => {
   const list = keys(0, 20);
   /** k10 … k15, of which the reader sees k13. */
   const state: WindowState = { mode: 'anchored', anchor: 'k10', at: 10, size: 6 };
-  const reading = (inView: string[], near: string[], atNewest = false) => vi.fn(() => ({ inView, near, atNewest }));
-  const around13 = reading(['k13'], ['k12', 'k13', 'k14']);
+  /** `order`: the rows as they come into question to keep their place, the topmost one in view first. */
+  const reading = (order: string[], near: string[], atNewest = false) =>
+    vi.fn(() => ({ near, atNewest, anchor: (stays: ReadonlySet<string>) => order.find((row) => stays.has(row)) }));
+  const around13 = reading(['k13', 'k14', 'k15', 'k12', 'k11', 'k10'], ['k12', 'k13', 'k14']);
   const after = (row: string, count: number) => {
     const at = list.indexOf(row) + 1;
     return [...list.slice(0, at), ...Array.from({ length: count }, (_, index) => `x${index}`), ...list.slice(at)];
@@ -220,10 +222,29 @@ describe('holdWindow', () => {
     expect(held(without(13, 1))).toEqual(['k9', 'k10', 'k11', 'k12', 'k14', 'k15']);
     expect(held(without(10, 10))).toEqual(keys(4, 6));
     expect(held(keys(30, 5))).toEqual(keys(30, 5));
-    // no row in view: the first one near it
-    expect(held(['x', ...list], state, ASC, reading([], ['k12']))).toEqual(keys(10, 6));
-    // a row beside the window, which a person works in, holds nothing
+    // only a row that is none of the lines is in view (the header of a session)
+    expect(held(after('k11', 1), state, ASC, reading([], ['k12']))).toEqual(keys(10, 2).concat('x0', keys(12, 3)));
+    // a row beside the window holds nothing in an ascending list
     expect(held(['x', ...list], state, ASC, reading(['k2'], ['k2']))).toEqual(keys(10, 6));
+    expect(held(['x', ...list], state, ASC, reading(['k2'], ['k2', 'k12']))).toEqual(keys(10, 6));
+  });
+
+  it('keeps the rows near a row beside the window that a person works in, in a newest-first list', () => {
+    const down = [...list].reverse();
+    const from: WindowState = { mode: 'anchored', anchor: 'k4', at: 4, size: 6 };
+    const read = reading(['k15', 'k9', 'k8'], ['k15', 'k9', 'k8']);
+    const live = ['x', ...down];
+    expect(held(live, from, DESC, read, down)).toEqual(keys(4, 6).reverse());
+    // every row of the window near the reader goes
+    expect(
+      held(
+        live.filter((row) => row !== 'k9' && row !== 'k8'),
+        from,
+        DESC,
+        read,
+        down,
+      ),
+    ).toHaveLength(6);
   });
 
   it('follows again once the window holds every row', () => {

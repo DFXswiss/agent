@@ -7,7 +7,7 @@
 // - In the hub's order a page stands behind the last row known: only live rows land before or in the view.
 // - A page that failed brought no rows: what lands then is live.
 // - During the pause no page is on its way, as the list asks for none: what lands then is live.
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createI18n } from '../../../src/core/i18n';
 import { I18nProvider } from '../../../src/ui/i18n';
@@ -412,6 +412,102 @@ describe('the row the window is computed from', () => {
   });
 });
 
+describe('a chat, whose older lines come in below the header that stands at its top', () => {
+  it.each([50, 90, 100, 200])('keeps the line being read for a page of %i lines', async (count) => {
+    const loadMore = vi.fn();
+    const lines = (name: string, length: number) =>
+      Array.from({ length }, (_, at): Item => ({ id: `${name}${at}`, rank: 0 }));
+    const chat = (items: readonly Item[], loading: boolean) => (
+      <I18nProvider value={createI18n('en')}>
+        <WindowedList<Item>
+          listId="tasks.overview"
+          items={items}
+          getKey={key}
+          newest="end"
+          size={100}
+          page={50}
+          maxRows={150}
+          testId="list"
+          hasMore
+          loading={loading}
+          failed={false}
+          onLoadMore={loadMore}
+          renderWindow={(shown) => (
+            <div data-frame="" style={{ overflowY: 'auto' }}>
+              {shown.map((item) => (
+                <p key={item.id} data-key={item.id} {...(item.id.startsWith('head') && { 'data-standing': true })}>
+                  {item.id}
+                </p>
+              ))}
+            </div>
+          )}
+        />
+      </I18nProvider>
+    );
+    const head = lines('head', 1);
+    const read = lines('line', 90);
+    const list = render(chat([...head, ...read], false));
+    await settle();
+    expect(loadMore).toHaveBeenCalledTimes(1);
+    expect(inView()).toEqual(['head0', 'line0', 'line1']);
+    list.rerender(chat([...head, ...read], true));
+    await holds(() => list.rerender(chat([...head, ...lines('older', count), ...read], false)), 'line0', ['head0']);
+    expect(rows().length).toBeLessThanOrEqual(150);
+    // the reader rests: nothing further is read
+    expect(loadMore).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a board of several columns', () => {
+  // the cards of each column below each other, the columns beside each other and the first one longer than the second
+  const COLUMNS = 2;
+  const columnOf = (id: string) => Number(id.split('-')[1]);
+  const placed = (row: HTMLElement) =>
+    [...row.parentElement!.children].indexOf(row) * ROW - frame().scrollTop + columnOf(row.dataset.key!) * 15;
+  const board = (items: readonly Item[]) => (
+    <I18nProvider value={createI18n('en')}>
+      <WindowedList<Item>
+        listId="tasks.overview"
+        items={items}
+        getKey={key}
+        newest="start"
+        size={MOST}
+        page={PAGE}
+        maxRows={MOST}
+        testId="list"
+        renderWindow={(shown) => (
+          <div data-frame="" style={{ overflowY: 'auto' }}>
+            {Array.from({ length: COLUMNS }, (_, column) => (
+              <div key={column}>{shown.filter(({ id }) => columnOf(id) === column).map(button)}</div>
+            ))}
+          </div>
+        )}
+      />
+    </I18nProvider>
+  );
+  const cards = Array.from({ length: 40 }, (_, at): Item => ({ id: `c${at}-${at % COLUMNS}`, rank: 0 }));
+  const row = (id: string) => rows().find((one) => one.dataset.key === id)!;
+
+  it.each([0, 1])('holds the topmost card in view when cards come in above it in column %i', (column) => {
+    const measure = vi.mocked(Element.prototype.getBoundingClientRect).getMockImplementation()!;
+    vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+      const at = this as HTMLElement;
+      return at.dataset.key === undefined ? measure.call(this) : box(placed(at), ROW);
+    });
+    const list = render(board(cards));
+    // the second column stands 15 px lower: its card at the top edge begins higher on the screen than the first one's
+    frame().scrollTop = 4 * ROW + 10;
+    const inSight = rows().filter((one) => placed(one) + ROW > 0 && placed(one) < VIEW);
+    const top = inSight.sort((a, b) => placed(a) - placed(b))[0]!.dataset.key!;
+    expect(top).toBe('c7-1');
+    const place = placed(row(top));
+    const live = Array.from({ length: 2 }, (_, at): Item => ({ id: `n${at}-${column}`, rank: 0 }));
+    list.rerender(board([...cards.slice(0, 2), ...live, ...cards.slice(2)]));
+    expect(placed(row(top))).toBe(place);
+    for (const one of inSight) expect(row(one.dataset.key!)).toBeDefined();
+  });
+});
+
 describe('the focus that waits at the end', () => {
   /** The reader scrolls the page away from the end below the list, until the returned function is called. */
   const goAway = () => {
@@ -446,8 +542,9 @@ describe('the focus that waits at the end', () => {
     act(() => void fireEvent.focusIn(list.stop()));
     expect(list.stop()).toHaveFocus();
     expect(list.loadMore).toHaveBeenCalledTimes(1);
+    // the reader scrolls the page back; the list hears nothing of it but from the stop itself
     back();
-    list.show();
+    await settle();
     expect(document.activeElement).toHaveTextContent('page0');
   });
 
@@ -460,9 +557,39 @@ describe('the focus that waits at the end', () => {
     list.change((items) => items.filter((item) => !item.id.startsWith('page')));
     list.show();
     back();
-    list.show();
+    await settle();
     expect(list.stop()).toHaveFocus();
     expect(list.loadMore).toHaveBeenCalledTimes(2);
+  });
+
+  it('goes to a page that lies entirely before the rows known, in an order of the browser', async () => {
+    const list = await waiting('ascending');
+    list.show({ loading: true });
+    const known = list.keys();
+    list.change((items) => [...items, ...Array.from({ length: 3 }, (_, at) => ({ id: `page${at}`, rank: -300 + at }))]);
+    list.show({ loading: false });
+    expect(list.keys()).toEqual(['page0', 'page1', 'page2', ...known]);
+    expect(document.activeElement).toHaveTextContent('page0');
+  });
+
+  it('takes a live row in a lower group, or between two known rows, for no answer', async () => {
+    for (const order of ['grouped', 'hub'] as const) {
+      const list = await waiting(order);
+      list.show({ loading: true });
+      const known = list.keys();
+      if (order === 'grouped') list.change((items) => [{ id: 'live', rank: 203 }, ...items]);
+      else list.bring('live', known[5]!, 1, true);
+      list.show({ loading: false });
+      expect(list.keys().findIndex((id) => id.startsWith('live'))).toBeGreaterThan(5);
+      expect(list.stop()).toHaveFocus();
+      // the page that was asked for brought no row: the next one is asked for, and that one answers
+      expect(list.loadMore).toHaveBeenCalledTimes(2);
+      list.show({ loading: true });
+      list.bring('page', known.at(-1)!, 3, false);
+      list.show({ loading: false });
+      expect(document.activeElement).toHaveTextContent('page0');
+      cleanup();
+    }
   });
 
   it('scrolls no reader who is away when the end goes', async () => {

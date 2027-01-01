@@ -228,11 +228,12 @@ describe('a capped table that brings rows while its frame is scrolled', () => {
   it('goes to the lines of a page that stand between the newest known line and a header', () => {
     const paging = { hasMore: true, onLoadMore: vi.fn(), loading: false, failed: false, newest: 'end' } as const;
     const head = { id: 'head' };
-    const list = render(view({ items: [head, ...make(8).slice(6)], ...paging }));
+    const rowAttributes = ({ id }: Item) => (id === 'head' ? { 'data-standing': true } : {});
+    const list = render(view({ items: [head, ...make(8).slice(6)], ...paging, rowAttributes }));
     act(() => screen.getByTestId('list.older').focus());
     expect(paging.onLoadMore).toHaveBeenCalledTimes(1);
-    list.rerender(view({ items: [head, ...make(8).slice(6)], ...paging, loading: true }));
-    list.rerender(view({ items: [head, ...make(9).slice(4)], ...paging }));
+    list.rerender(view({ items: [head, ...make(8).slice(6)], ...paging, rowAttributes, loading: true }));
+    list.rerender(view({ items: [head, ...make(9).slice(4)], ...paging, rowAttributes }));
     expect(document.activeElement).toHaveAttribute('data-key', 'r5');
   });
 

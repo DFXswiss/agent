@@ -138,6 +138,11 @@ export function AttentionGroup({
     );
     return ids.filter((id) => !unreadable.has(id)).map((id) => ({ org, id, state, userId, directory, now }));
   }, [ids, rows, org, state, userId, directory, now]);
+  // in the hub's order, also where they are shown by title
+  const sent = useMemo(() => {
+    const byId = new Map(entries.map((entry) => [entry.id, entry]));
+    return group.ids.flatMap((id) => byId.get(id) ?? []);
+  }, [entries, group.ids]);
 
   const headingId = `attention-group-${category}`;
   return (
@@ -189,6 +194,7 @@ export function AttentionGroup({
       <WindowedList<AttentionItemProps>
         listId="attention.list"
         items={entries}
+        sent={sent}
         // the hub's answer names no number of the rows, and a search or a filter narrows them (KONZEPT E-101)
         uncounted
         getKey={entryKey}

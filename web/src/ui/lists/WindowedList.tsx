@@ -22,8 +22,9 @@
 //   and takes the view with it.
 // - When the rows change (a page, live inflow, a row that moves or goes, a filter), the window is computed from the
 //   topmost row in view, by its key, and that row keeps its place on the screen (`holdWindow`, `ScrollKeeper`). Only when
-//   it is gone, or itself moved elsewhere among the rows, the nearest one that stayed takes over. A reader at the newest
-//   end stays at that end instead. No other state holds the window.
+//   it is gone, or itself moved elsewhere among the rows, the nearest one that stayed takes over. Both the window and the
+//   scroll offset take that row from one place (`Eye.anchor`). A reader at the newest end stays at that end instead. No
+//   other state holds the window.
 // - The window shows the rows in the order of `items`, and so must its presentation (`renderWindow`): a row that stood
 //   elsewhere would be dropped and brought back out of the reader's reach. Who lets a person order the list orders all
 //   loaded items and names the order (`order`): a new one is shown from its first row on. The rows of a page come in
@@ -42,7 +43,7 @@
 //   for is a state of its own (`Waiting`): it ends with the answer to the page it asked for, the rows of that page or its
 //   failure, never with a live row; after a pause, another read or a page without a row it asks again. While no page is
 //   on its way, rows of the list that wait hidden behind the end come first. While the reader is away from that end it
-//   asks for nothing and moves nothing.
+//   asks for nothing and moves nothing; it goes on when the end comes back into view, by whatever scrolled (`watchStop`).
 // - "Jump to the newest" stands at the newest end while newer rows are hidden and stays in view.
 // - The reading position is kept by correcting the scroll offset when rows are added or dropped above the first row in
 //   view (no reliance on `overflow-anchor`, which Safari before 27 lacks). A reader at the start of a newest-first list
@@ -69,7 +70,6 @@ import {
   holdWindow,
   initialWindow,
   keepRow,
-  keptPlace,
   type NewestAt,
   sameWindow,
   settleWindow,
@@ -77,6 +77,7 @@ import {
   showNewest,
   showOlder,
   showRow,
+  stayingRows,
   type WindowConfig,
   windowConfig,
   type WindowState,
@@ -89,14 +90,12 @@ import {
   Eye,
   endMark,
   nearView,
-  rowBelowInserted,
-  rowHeldOn,
   scrollParent,
   settling,
-  viewOf,
   watchEdges,
   watchEnds,
   watchReturn,
+  watchStop,
 } from './ends';
 
 export interface RowProps<T> {
@@ -104,7 +103,7 @@ export interface RowProps<T> {
 }
 
 /** Extra attributes of a row's `<li>`: classes and `data-*` test hooks; `data-standing` marks a row that is shown whatever
- *  page is loaded, so older rows can come in below it (`rowBelowInserted`). */
+ *  page is loaded, so older rows can come in below it: it never holds the reader's place, and no page brought it. */
 export type RowAttributes = Readonly<{ className?: string } & Record<`data-${string}`, string | number | boolean>>;
 
 /** The two ends of the list (they show that a page is read, or why not), "Jump to the newest" and the live region. */
@@ -202,8 +201,9 @@ export type WindowedListProps<T> = Content<T> & {
   readonly frame?: boolean;
   /** The order a person chose for `items`; when it changes, the list stands at its start again (module comment). */
   readonly order?: string;
-  /** The same items in the order the hub sends them, where the caller shows them in another one: the rows of a page are
-   *  the ones behind the last row known there. Without it they are told from live ones by the order shown. */
+  /** The same items in the order the hub sends them: the rows of a page are the ones behind the last row known there, and
+   *  any other new row is a live one. Every caller that shows them in another order, in groups or sorted in the browser,
+   *  gives it; without it `items` stand in the hub's. */
   readonly sent?: readonly T[];
   /** The key of a row that leaves the list and whose focus the caller itself gives its next place (a move into a
    *  collapsed group, whose header takes it): the list moves the focus of this row to no other one. */
@@ -227,14 +227,16 @@ const elsewhere = (box: Element, at: number): boolean =>
 
 interface KeeperProps {
   readonly list: RefObject<HTMLElement | null>;
-  /** Keys of the rows shown after this update. */
+  readonly eye: Eye;
+  /** Keys of the rows of the list, of the ones in the document after this update, and of the ones in the window. */
+  readonly keys: readonly string[];
   readonly shown: readonly string[];
+  readonly window: readonly string[];
   /** The newest row is the first one and the window follows it. */
   readonly follows: boolean;
   /** The list stands below the head of its page (`headAbove`). */
   readonly head: boolean;
-  /** The oldest row is the first one: older rows come in at the top. */
-  readonly ascends: boolean;
+  readonly newest: NewestAt;
   readonly order: string | undefined;
   /** Called before the document changes. */
   readonly onBefore: () => void;
@@ -249,14 +251,10 @@ function sameStart(previous: readonly string[], next: readonly string[]): boolea
 }
 
 /**
- * Keeps the reading position when rows are added or dropped above: before the DOM changes it notes the screen
- * position of the first row that keeps its place among the others and is in view or below it (its bottom below the top
- * edge of the scroll box or window), else of the last one above that does; after the change it scrolls by the distance that row moved. The row in view counts,
- * not the first row of the list: rows may come in below a row above the view (older lines of a session load below its
- * header, pull request #1014), and browsers without scroll anchoring (Safari before 27) move nothing themselves. While
- * that header, another row above the loaded lines or a focused row the window left is still in view, rows that come in
- * below it would push the lines being read out of the view: then the first line below the rows that came in stays
- * (`lineBelow`).
+ * Keeps the reading position when rows are added or dropped above: before the DOM changes it notes the screen position of
+ * the row that keeps its place, the same one the window was computed from (`Eye.anchor`); after the change it scrolls by the
+ * distance that row moved. Browsers without scroll anchoring (Safari before 27) move nothing themselves, and the ones with
+ * it would hold the header of a session, below which older lines come in (pull request #1014).
  *
  * A reader at the start of a newest-first list (its newest row begins in or below the view) stays there: held at the
  * row in view, live inflow would carry the reader down to the oldest row shown, where the window moves on to older rows
@@ -265,61 +263,30 @@ function sameStart(previous: readonly string[], next: readonly string[]): boolea
  */
 class ScrollKeeper extends Component<KeeperProps> {
   override getSnapshotBeforeUpdate(previous: KeeperProps): Snapshot | null {
+    const { eye, order, keys, shown, follows, head, newest } = this.props;
     this.props.onBefore();
-    if (previous.order !== this.props.order || sameStart(previous.shown, this.props.shown)) return null;
-    const stays = new Set(keptPlace(previous.shown, this.props.shown));
-    const now = new Set(this.props.shown);
-    const list = this.props.list.current!;
-    const parent = scrollParent(list);
-    const visible =
-      parent === window ? { top: 0, bottom: window.innerHeight } : (parent as Element).getBoundingClientRect();
-    /** How far the lines stand from their place because a row above the one that is held was drawn since the last
-     *  correction: the hold is carried on from the place itself. */
-    const moved = this.held?.moved() ?? 0;
-    const view = { top: visible.top + moved, bottom: visible.bottom + moved };
-    const edge = view.top;
-    let above: Snapshot | null = null;
-    const rows = [...list.querySelectorAll<HTMLElement>('[data-key]')];
+    if (previous.order !== order || sameStart(previous.shown, shown)) return null;
+    const rows = eye.rows();
+    const first = rows[0];
     // a window of its own may hold no row with a key
-    const start = rows[0]?.getBoundingClientRect();
-    if (start !== undefined && start.top >= edge && previous.follows && this.props.follows) return null;
-    if (this.props.head && start !== undefined && start.top >= edge && !rows[0]!.contains(document.activeElement)) {
-      return null;
+    if (first === undefined) return null;
+    const edge = eye.view(first).top;
+    if (first.getBoundingClientRect().top >= edge) {
+      if (previous.follows && follows) return null;
+      if (head && !first.contains(document.activeElement)) return null;
     }
-    const known = new Set(previous.shown);
-    /** A row above the one that is held goes (older calls may have joined a run), or a hold is carried on: the rows
-     *  before the line may not be drawn yet. */
-    let goes = this.held !== null;
-    for (const row of rows) {
-      const box = row.getBoundingClientRect();
-      if (!stays.has(row.dataset.key!)) {
-        goes ||= this.props.ascends && known.has(row.dataset.key!) && !now.has(row.dataset.key!);
-        continue;
-      }
-      if (box.bottom > edge) {
-        const line = this.props.ascends ? this.lineBelow(rows, known, view) : undefined;
-        if (line === undefined) return { row, top: box.top, between: goes };
-        return { row: line, top: this.held?.place(line) ?? line.getBoundingClientRect().top - moved, between: true };
-      }
-      above = { row, top: box.top, between: this.held !== null };
-    }
-    return above;
-  }
-
-  /** The line in view below the older rows this update puts between two rows in view (`rowBelowInserted`), or the one that
-   *  is held on (`rowHeldOn`): the lower one, above it a row may not be drawn yet. `marked` may hold more than the rows: a
-   *  link inside a row can carry a `data-key` of its own (`KeyText`). */
-  private lineBelow(
-    marked: readonly HTMLElement[],
-    known: ReadonlySet<string>,
-    view: { readonly top: number; readonly bottom: number },
-  ): HTMLElement | undefined {
-    const rows = marked.filter((row) => known.has(row.dataset.key!));
-    const now = new Map(this.props.shown.map((key, index) => [key, index]));
-    const at = (key: string) => now.get(key);
-    const seen = viewOf(rows, view.top, view.bottom);
-    const held = this.held === null ? undefined : rowHeldOn(seen, this.held.row.dataset.key!, at);
-    return rows[Math.max(rowBelowInserted(seen, at)?.index ?? -1, held?.index ?? -1)];
+    const now = new Map(shown.map((key, index) => [key, index]));
+    const stays = [...stayingRows(previous.keys, keys, previous.window, newest)].filter((key) => now.has(key));
+    const anchor = eye.anchor(new Set(stays), (key) => now.get(key));
+    if (anchor === undefined) return null;
+    const known = new Map(previous.shown.map((key, index) => [key, index]));
+    const above = rows.slice(0, rows.indexOf(anchor.row)).filter((row) => known.has(row.dataset.key!));
+    /** A row above it goes (older calls may have joined a run), or rows come in right above it below another one in view. */
+    const opens =
+      above.some((row) => !now.has(row.dataset.key!)) ||
+      (above.some((row) => row.getBoundingClientRect().bottom > edge) &&
+        previous.shown[known.get(anchor.key)! - 1] !== shown[now.get(anchor.key)! - 1]);
+    return { row: anchor.row, top: anchor.top, between: eye.holds || (newest === 'end' && opens) };
   }
 
   override componentDidUpdate(_props: KeeperProps, _state: unknown, snapshot: Snapshot | null): void {
@@ -336,13 +303,6 @@ class ScrollKeeper extends Component<KeeperProps> {
 
   /** Ends the `settle` that runs. */
   private leave: () => void = () => undefined;
-  /** The line that `settle` holds, how far it stands from its place right now, and the place of any line: where it stood
-   *  after the last correction, before a row above it was drawn. */
-  private held: {
-    readonly row: HTMLElement;
-    readonly moved: () => number;
-    readonly place: (line: Element) => number | undefined;
-  } | null = null;
 
   /** Keeps the line below the rows that came in while those get their real height: a new row has the estimated one
    *  (`HEIGHT`) until the browser draws it, which it does before it reports the size of the list, and that before it
@@ -385,7 +345,7 @@ class ScrollKeeper extends Component<KeeperProps> {
       scroller.removeEventListener('scroll', onScroll);
       scroller.removeEventListener('click', leave, { capture: true });
       settling.delete(scroller);
-      this.held = null;
+      this.props.eye.hold(null);
       this.leave = () => undefined;
     };
     end = setTimeout(leave, SETTLED_MS);
@@ -393,11 +353,11 @@ class ScrollKeeper extends Component<KeeperProps> {
     scroller.addEventListener('click', leave, { capture: true });
     settling.add(scroller);
     observer.observe(list);
-    this.held = {
+    this.props.eye.hold({
       row,
       moved: () => (over() ? 0 : moved()),
       place: (line) => (over() ? undefined : places.get(line)),
-    };
+    });
     this.leave = leave;
   }
 
@@ -545,7 +505,7 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
   const shownKeys = shown.map((index) => keys[index]!);
   const windowKeys = keys.slice(range.from, range.to);
   /** Rows in the order of the list from the newest one to the oldest. */
-  const toOldest = (rows: readonly string[]): readonly string[] => (newest === 'end' ? [...rows].reverse() : rows);
+  const toOldest = <R,>(rows: readonly R[]): readonly R[] => (newest === 'end' ? [...rows].reverse() : rows);
 
   const announce = (next: WindowState, by: WindowConfig) => {
     const { from, to } = windowRange(keys, next, by);
@@ -704,14 +664,16 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
     if (first !== null) focusRow(first, { preventScroll: true });
   });
 
-  /** The rows a page brought, in the order the hub sent them: those behind the last known one. Where a row that is there
-   *  whatever page is loaded stands last (the header of a session), those between it and the newest known one. */
+  /** The rows a page brought: those behind the last known one in the order the hub sent them, and no others. A row that is
+   *  there whatever page is loaded (the header of a session) is none of any page. */
   const broughtBy = (known: ReadonlySet<string>): readonly string[] => {
     const there = new Set(keys);
-    const rows = props.sent?.map(getKey).filter((key) => there.has(key)) ?? toOldest(keys);
-    const last = behind(rows, known);
-    if (last.length > 0) return last;
-    return rows.slice(rows.findIndex((key) => known.has(key))).filter((key) => !known.has(key));
+    const ofPages = (item: T) => props.rowAttributes?.(item)['data-standing'] === undefined;
+    const rows = (props.sent ?? toOldest(items)).filter(ofPages).map(getKey);
+    return behind(
+      rows.filter((key) => there.has(key)),
+      known,
+    );
   };
 
   // the answer to a request: its rows are shown (they may lie anywhere in the list), or the caller says that it failed,
@@ -834,7 +796,14 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
       older !== null && head
         ? watchReturn(older, rows.at(-1) ?? null, below, () => current.current('older'))
         : () => undefined;
+    // the focus that waits is served again when its stop comes back into view: `onBefore` reads that before the next commit
+    const leaveStop = olderWaits
+      ? watchStop(olderRef.current!, () => {
+          if (waits.current?.away === true) setRound((value) => value + 1);
+        })
+      : () => undefined;
     return () => {
+      leaveStop();
       leaveEnds();
       leaveEdges();
       leaveHead();
@@ -925,10 +894,13 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
       ) : (
         <ScrollKeeper
           list={list}
+          eye={eye}
+          keys={keys}
           shown={shownKeys}
+          window={windowKeys}
           follows={newest === 'start' && settled.mode === 'follow'}
           head={head}
-          ascends={newest === 'end'}
+          newest={newest}
           order={props.order}
           onBefore={() => {
             if (waits.current === null || olderRef.current === null) return;

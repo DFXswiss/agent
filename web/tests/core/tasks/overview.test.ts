@@ -10,6 +10,7 @@ import { listLoading, listPage, putTasks, type TaskRow } from '../../../src/core
 import { PAGE_SIZE } from '../../../src/core/tasks/list';
 import {
   clientFiltered,
+  inHubOrder,
   loadOverview,
   loadOverviewMore,
   overview,
@@ -65,6 +66,16 @@ describe('readable workgroups', () => {
     expect(readableWorkgroups(state, t.me.id).sort()).toEqual([t.wg, readable].sort());
     expect(readableWorkgroups(state, t.me.id)[0]).toBe(t.wg);
     expect(readableWorkgroups(state, t.ada.id)).toContain(hidden);
+  });
+});
+
+describe('inHubOrder', () => {
+  it('puts entries back into the order of the hub, a task in two groups twice', async () => {
+    const t = await taskWorld();
+    const merged = ['c', 'a', 'b'].map((id) => row(t, id, t.wg, 0));
+    const entries = ['1 a', '1 b', '2 a', '2 c'];
+    expect(inHubOrder(entries, merged, (entry) => entry.slice(2))).toEqual(['2 c', '1 a', '2 a', '1 b']);
+    expect(entries[0]).toBe('1 a');
   });
 });
 

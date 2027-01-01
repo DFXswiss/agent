@@ -53,33 +53,103 @@ function isNear({ top, bottom, height }: DOMRect, view: Part): boolean {
   return height > 0 && bottom > view.top - margin && top < view.bottom + margin;
 }
 
-/** Reads what the reader sees of a list (`holdWindow`). */
+/** The rows of `list` in the order of the document. What carries a key inside a row (the link of a task, `KeyText`) is none. */
+function rowsIn(list: Element | null): HTMLElement[] {
+  return [...(list?.querySelectorAll<HTMLElement>('[data-key]') ?? [])].filter((row) => {
+    const outer = row.parentElement!.closest('[data-key]');
+    return outer === null || !list!.contains(outer);
+  });
+}
+
+/** A row that is shown whatever page is loaded (the header of a session): older lines come in below it. */
+const stands = (row: HTMLElement): boolean => row.dataset.standing !== undefined;
+
+/** The row that is held while rows above it get their real height (`ScrollKeeper.settle` of `WindowedList.tsx`). */
+export interface Hold {
+  readonly row: HTMLElement;
+  /** How far it stands from its place right now, because a row above it was drawn since the last correction. */
+  readonly moved: () => number;
+  /** Where a row stood after the last correction. */
+  readonly place: (row: Element) => number | undefined;
+}
+
+/** The row that keeps its place on the screen when the rows change. */
+export interface Anchor {
+  readonly row: HTMLElement;
+  readonly key: string;
+  /** Its top edge now, or its place where it is held. */
+  readonly top: number;
+}
+
+/** What the reader sees of a list, for the window after a change of the rows (`holdWindow`) and for the scroll offset that
+ *  goes with it (`ScrollKeeper`): both take the same row, `anchor`. */
 export class Eye {
   private list: Element | null = null;
+  private held: Hold | null = null;
 
   /** The element that holds the rows now. */
   look(list: Element | null): void {
     this.list = list;
   }
 
-  reading(newest: NewestAt): Reading {
-    return readingOf(this.list, newest);
+  /** The row that is held from now on, or none. */
+  hold(held: Hold | null): void {
+    this.held = held;
   }
-}
 
-function readingOf(list: Element | null, newest: NewestAt): Reading {
-  const rows = [...(list?.querySelectorAll<HTMLElement>('[data-key]') ?? [])];
-  if (rows.length === 0) return { inView: [], near: [], atNewest: false };
-  const view = visiblePart(rows[0]!);
-  const places = rows.map((row) => ({ key: row.dataset.key!, place: row.getBoundingClientRect() }));
-  const near = places.filter(({ place }) => isNear(place, view));
-  const atNewest =
-    newest === 'start' ? places[0]!.place.top >= view.top : places.at(-1)!.place.bottom <= view.bottom + 1;
-  return {
-    inView: near.filter(({ place }) => place.bottom > view.top && place.top < view.bottom).map(({ key }) => key),
-    near: near.map(({ key }) => key),
-    atNewest,
-  };
+  get holds(): boolean {
+    return this.held !== null;
+  }
+
+  rows(): HTMLElement[] {
+    return rowsIn(this.list);
+  }
+
+  /** The visible part of the box in which `row` scrolls, a capped frame inside the list for one, moved with the held row. */
+  view(row: Element): Part {
+    const { top, bottom } = visiblePart(row);
+    const moved = this.held?.moved() ?? 0;
+    return { top: top + moved, bottom: bottom + moved };
+  }
+
+  /**
+   * The row the reader's place is kept by: the topmost one in view by its place on the screen, in whatever column, if it is
+   * among `stays`; else the nearest one below it that is, else the nearest one above. A row that stands whatever page is
+   * loaded never is: older lines come in between it and the lines being read. While nothing else is in view there is none,
+   * and that row stays where it is by itself. A row that is held is held on (`rowHeldOn`). `now` gives the position of a row
+   * after the change.
+   */
+  anchor(stays: ReadonlySet<string>, now: (key: string) => number | undefined): Anchor | undefined {
+    const rows = this.rows();
+    if (rows.length === 0) return undefined;
+    const view = this.view(rows[0]!);
+    const places = rows.map((row) => ({ row, key: row.dataset.key!, place: row.getBoundingClientRect() }));
+    const seen = places.filter(({ place }) => place.bottom > view.top && place.top < view.bottom);
+    if (seen.length > 0 && seen.every(({ row }) => stands(row))) return undefined;
+    // a row that draws nothing has no place
+    const lines = places
+      .filter(({ row, key, place }) => !stands(row) && stays.has(key) && place.bottom !== place.top)
+      .sort((a, b) => a.place.top - b.place.top);
+    const held = this.held && rowHeldOn(viewOf(rows, view.top, view.bottom), this.held.row.dataset.key!, now)?.key;
+    const found =
+      lines.find(({ key }) => key === held) ?? lines.find(({ place }) => place.bottom > view.top) ?? lines.at(-1);
+    return found && { row: found.row, key: found.key, top: this.held?.place(found.row) ?? found.place.top };
+  }
+
+  reading(newest: NewestAt): Reading {
+    const rows = this.rows();
+    const anchor: Reading['anchor'] = (stays, now) => this.anchor(stays, (key) => now.get(key))?.key;
+    if (rows.length === 0) return { near: [], atNewest: false, anchor };
+    const view = this.view(rows[0]!);
+    const places = rows.map((row) => ({ row, place: row.getBoundingClientRect() }));
+    return {
+      near: places.filter(({ row, place }) => !stands(row) && isNear(place, view)).map(({ row }) => row.dataset.key!),
+      atNewest: places.every(({ place }) =>
+        newest === 'start' ? place.top >= view.top : place.bottom <= view.bottom + 1,
+      ),
+      anchor,
+    };
+  }
 }
 
 /** A row that reaches into the visible part: its position among the rows, its distance from the top edge, and how many of
@@ -192,6 +262,21 @@ export function watchEnds(marks: ReadonlyMap<EndName, Element>, onNear: (end: En
   return () => {
     for (const observer of observers) observer.disconnect();
   };
+}
+
+/** Calls `onBack` when `stop`, the element at which the focus waits, comes near the view: also when the reader scrolls the
+ *  page and the list hears nothing of it. */
+export function watchStop(stop: Element, onBack: () => void): () => void {
+  if (typeof IntersectionObserver === 'undefined') return () => undefined;
+  const box = scrollParent(stop);
+  const observer = new IntersectionObserver(
+    (entries) => {
+      if (entries.at(-1)!.isIntersecting && nearView(stop)) onBack();
+    },
+    { root: box === window ? null : (box as Element), rootMargin: NEAR_END_MARGIN },
+  );
+  observer.observe(stop);
+  return () => observer.disconnect();
 }
 
 /**
