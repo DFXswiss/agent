@@ -568,6 +568,7 @@ def _reserve(now: Any) -> dict[str, Callable[[Any], Any]]:
         "close_content (CLOSE_CONTENT)": closed_content,
         "active_hook (ACTIVE_HOOK)": lambda c: webhooks.active_hook(c, uuid.uuid4(), now),
         "repositories (REPOSITORIES)": lambda c: askstore.repositories(c, 7),
+        "ours (OURS)": lambda c: askstore.ours(c, 7),
         "note_hold": lambda c: askstore.note_hold(c, HOOK, None, now),
     }
 
