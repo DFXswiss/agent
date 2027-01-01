@@ -5,6 +5,7 @@
   "invite-name": "The invitation exists, but the name {about} was not saved. Reason: {reason}",
   "admit-name": "The person is a member, but the name {about} was not saved. Reason: {reason}",
   "admit-invites": "The person is a member, but their open invitation could not be closed. Reason: {reason}",
+  "first": "{count} steps failed; the first {shown} are listed here.",
   "again": "Try again",
   "close": "Close"
 }

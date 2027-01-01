@@ -332,6 +332,29 @@ describe('layout', () => {
     expect(write).toHaveBeenCalledTimes(4);
   });
 
+  it('lists the first ten failed follow-up writes with the number of all, and the next once one is closed', async () => {
+    const harness = await renderApp('/settings', {}, async (made) => {
+      await onboard(made);
+    });
+    await screen.findByTestId('settings.page');
+    const write = async () => {
+      throw new HubError('forbidden', 403);
+    };
+    await act(async () => {
+      for (let n = 1; n <= 11; n += 1)
+        await attempt(harness.app.store, { id: `${n}`, kind: 'ask', about: `org/app#${n}` }, write, errorCode);
+    });
+    await waitFor(() => expect(screen.getAllByTestId('shell.followup')).toHaveLength(10));
+    expect(screen.getByTestId('shell.followups')).not.toHaveTextContent('org/app#11');
+    expect(screen.getByTestId('shell.followups.count')).toHaveTextContent(
+      '11 steps failed; the first 10 are listed here.',
+    );
+    fireEvent.click(screen.getAllByTestId('shell.followup.close')[0]!);
+    await waitFor(() => expect(screen.getByTestId('shell.followups')).toHaveTextContent('org/app#11'));
+    expect(screen.getAllByTestId('shell.followup')).toHaveLength(10);
+    expect(screen.queryByTestId('shell.followups.count')).toBeNull();
+  });
+
   it('opens an old link to the hosted orchestrator below the private org at its own address, keeping the active org', async () => {
     let org = '';
     const harness = await renderApp('/settings', {}, async (made) => {
