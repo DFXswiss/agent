@@ -1087,6 +1087,7 @@ def test_a_new_head_ends_a_request_whose_entry_is_gone_at_once(
     ended = ("cancelled", "cancelled") if cancelled else ("refused", "stale_head")
     assert state(checkpoints, ident) == (*ended, attempts, None)
     assert (writer.dequeued, writer.late) == ([ident], [])
+    desk.execute("UPDATE hub.merge_freeze SET frozen = false WHERE org_id = %s", desk.org)  # it refuses every new one
     status, body = ask(checkpoints, person, 98, head_sha=head)
     assert (status, body.get("state")) == (200, "queued"), body
 

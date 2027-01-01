@@ -712,7 +712,7 @@ def test_a_read_that_shows_the_merge_tells_the_merge_executor_after_its_commit(
     kept(ops)
     told_rows: list[tuple[Any, ...]] = []
     found = "SELECT state, facts ->> 'head_sha', facts ->> 'merge_commit' FROM hub.pull_record_pull"
-    monkeypatch.setattr(outside_read.told, "announce", lambda _keys: told_rows.extend(ops.desk.rows(found)))
+    monkeypatch.setattr("agent_hub.pulls.told.announce", lambda _keys: told_rows.extend(ops.desk.rows(found)))
     on, scope = features.Switches("local", frozenset(features.FEATURES)), Installation(ops.desk.org)
     assert asyncio.run(outside_read.read_due(context(ops, on), Reader(ANSWER), scope)) == 1
     assert told_rows == []
