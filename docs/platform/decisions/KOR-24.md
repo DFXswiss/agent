@@ -217,6 +217,7 @@ hub test suite and while fixing the findings of the second security review.
     seconds for millions of rows.
     Correction of 2026-12-14: a hub migration with the header `-- transaction: none` runs outside the migration transaction and may build an index with `CONCURRENTLY` (`agent_hub.db.migration_files`, migration `20261214164819_routing_indexes`).
     Run the migration in the release window as before.
+    Migration `20270101220501_audit_agent_dropped` drops this index again: the account audit reads `audit_account_agent` and `audit_account_agent_month` ([02-data-model](../spec/02-data-model.md)).
 15. **Revocation closes open streams** (review M5): a stream remembers the key that opened it; after a revocation (one,
     all, or the agent's own session end) and after a browser session end, the internal frame `close_keys`
     (`stream.publish.CLOSE_KEYS`, never sent to a browser) reaches every hub process over the bus and ends the user's
