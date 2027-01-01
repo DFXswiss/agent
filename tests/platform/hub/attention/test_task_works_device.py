@@ -974,8 +974,8 @@ def test_the_stop_of_a_subagent_and_an_ended_main_session_are_no_refused_last_tu
     situation.step(session, "idle")
     situation.step(child, "idle", "model_overloaded")
     body = _get(situation, task)
-    # the runner's report of the continuation is still expected: the task keeps the reason of the stop (ADR-4686)
-    assert (body["task"]["state"], body["task"]["state_reason"]) == ("idle", "model_overloaded")
+    # the runner's report of the continuation is still expected: the task waits for nothing else (ADR-4759)
+    assert (body["task"]["state"], body["task"]["state_reason"]) == ("pending", "model_retry")
     assert body["main_stop"] is None
     # the main session's own refusal is named, and its end takes it away
     situation.step(session, "working")

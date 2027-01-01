@@ -200,6 +200,7 @@ def test_every_statement_of_the_reports_stays_within_100_ms(
     # behind the projector wait far more deliveries than the statement looks at, and the ledger names lost ones
     lost = {
         "head": heads[0], "app": display.app()[0], "name": NAMES[0], "since": now - cireports.SKEW,
+        "phase": "completed", "conclusion": "failure",
         "sha": writer.execute("SELECT head_sha FROM hub.ci_head WHERE id = %s", (heads[0],)).fetchall()[0][0],
         **cireports.whole(now),
     }  # fmt: skip

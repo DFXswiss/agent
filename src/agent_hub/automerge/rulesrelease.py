@@ -3,8 +3,9 @@
 The rules documents of a repository are the files `agent_hub.automerge.rules.paths.rules_document` names. Two conditions
 follow from the changed files of a head (the kept fact `RULES_FILES`):
 
-- `MIXED` (`rules_mixed`): rules documents change together with other files, or the hub has not read the list of files
-  whole. Nothing lifts it.
+- `MIXED` (`rules_mixed`): rules documents change together with other files. Nothing lifts it. A head whose files the
+  hub does not know - it has not read the list whole - is held as strictly, and the reason is then `UNREAD`
+  (`files_unread`, `conditions.FILES_UNREAD`): nobody knows that it changes a rules document.
 - `RELEASE` (`rules_release`): rules documents change alone and nobody with GitHub's right `admin` in the repository
   released exactly this pull request at exactly this head. Only a row of `hub.rules_release` lifts it, which
   `agent_hub.personacts.rules` writes: no grant, order, mode, setting, class or owner.
@@ -38,13 +39,16 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.automerge.rules.paths import RULES_NONE, RULES_ONLY
+from agent_hub.automerge.conditions import FILES_UNREAD as UNREAD
+from agent_hub.automerge.rules.paths import RULES_MIXED, RULES_NONE, RULES_ONLY
 from agent_hub.personacts.rights import MAX_AGE
 
 Connection = psycopg.Connection[Any]
 MIXED, RELEASE = "rules_mixed", "rules_release"
 """The two conditions and reasons (`agent_hub.automerge.conditions`)."""
 REASONS = (MIXED, RELEASE)
+HELD = (*REASONS, UNREAD)
+"""What `held` answers: one of the two conditions, or that the changed files are not known."""
 LIFTED = ("not_admin", "not_eligible")
 """The other conditions the release of exactly the head lifts (module docstring, `conditions.released`)."""
 RULES_FILES = "rules_files"
@@ -89,9 +93,9 @@ def held(
     now: datetime,
     outside: bool = False,
 ) -> str | None:
-    """Which of `REASONS` keeps the merge of exactly `head` into `base` from being written now, None when neither does
+    """Which of `HELD` keeps the merge of exactly `head` into `base` from being written now, None when neither does
     (module docstring): the executor's own check, whose right is judged by its age at `now`, whether the job that marks
-    it runs or not. A build that does not name the fact holds as `MIXED`. Without kept facts of exactly this head and
+    it runs or not. A build that does not name the fact holds as `UNREAD`. Without kept facts of exactly this head and
     base it says nothing: the executor writes no merge without the build it assessed (`executor._facts_moved`)."""
     params = {"org": org, "repo": repo, "number": number, "head": head, "base": base, "since": now - MAX_AGE}
     row = connection.execute(_HELD_OUTSIDE if outside else _HELD, params).fetchone()
@@ -101,5 +105,5 @@ def held(
     if automation is True or files == RULES_NONE:
         return None
     if files != RULES_ONLY:
-        return MIXED
+        return MIXED if files == RULES_MIXED else UNREAD
     return None if released is True else RELEASE

@@ -58,6 +58,25 @@ def test_expected_reason_folds_the_authorization_into_not_eligible() -> None:
     assert expected_reason(_assessment(first_failing="checks")) == "checks"
 
 
+@pytest.mark.parametrize(
+    ("files", "protected", "first", "reason"),
+    [
+        (None, False, "rules_mixed", "files_unread"),
+        (None, True, "protected_path", "files_unread"),
+        ("mixed", False, "rules_mixed", "rules_mixed"),
+        ("none", True, "protected_path", "protected_path"),
+    ],
+)
+def test_unknown_files_agree_under_their_true_name(files: str | None, protected: bool, first: str, reason: str) -> None:
+    """ADR-4767: auto-merge names a hold on the changed files `files_unread` while they are not known, the assessment
+    its rule; a hold on known files keeps its name on both sides."""
+    facts = feature_facts(APP, rules_files=files, protected=protected)
+    found = assess(Inputs(APP.name, 1, "feature/x", "develop", "develop", APP.config(), POLICY, facts, NOW))
+    compared = compare(found, legacy_of(facts, Conditions(), NOW))
+    assert found.first_failing == first
+    assert (compared.kind, compared.legacy_reason, compared.expected_reason) == ("agree", reason, reason)
+
+
 def test_feature_agreement_and_mismatch() -> None:
     agree = compare(_assessment(), Legacy(None, False, False))
     assert (agree.kind, agree.code, agree.expected_reason) == ("agree", None, None)

@@ -669,7 +669,8 @@ def test_the_job_of_a_finished_head_names_the_one_step_that_is_left(reason: str,
 def test_the_machine_knows_every_hold_of_auto_merge() -> None:
     assert conditions.SESSION_ENDS == machine.SESSION_HOLDS
     kept = {finish.SET_OFF, finish.NO_ACCOUNT, finish.FROZEN, finish.UNJUDGED, finish.NO_EXECUTOR}
-    assert {*machine.PERSON_HOLDS, machine.QUIET_TIME} - kept <= {reason for reason, _test in conditions.CHECKS}
+    named = {conditions.FILES_UNREAD, *(reason for reason, _test in conditions.CHECKS)}
+    assert {*machine.PERSON_HOLDS, machine.QUIET_TIME} - kept <= named
     assert not machine.PERSON_HOLDS & set(machine.JOB_HOLDS)
 
 
@@ -858,7 +859,7 @@ def test_the_pages_of_a_wide_ring_are_measured_at_volume(
     `WORK finish.named_page` takes the slowest one (ADR-1191 section 6, `measured-work.csv`)."""
     size = FULL_PAGES * finish.RING_MAX
     _task, _session, repo = rows.finished(ops, after_pulls=rows.WIDE)
-    rows.wide_ring(ops, repo, size)
+    rows.wide_ring(ops, owner, repo, size)
     owner.execute(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
         " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by)"

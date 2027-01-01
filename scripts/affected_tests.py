@@ -140,11 +140,11 @@ TIMING_MARK = re.compile(r"^[ \t]*@?pytest\.mark\.timing\b|^pytestmark\b.*\btimi
 """A test file with a test marked `timing`: a line that starts with the decorator `@pytest.mark.timing`, with the mark
 as an item of a `pytestmark` list, or is a one-line `pytestmark` that names it (a mention inside a string or a comment
 is none)."""
-MAX_SHARDS = 192
-"""The most shards a run gets, also the whole suite (a run in full): three
-quarters of the 256 jobs GitHub allows in one matrix, and about ten rounds of the organization's 20 concurrent GitHub
-jobs; the rest wait for a runner, which no job's time limit counts (ADR-552). It was 128 while a shard ran four workers;
-with two (`SHARD_WORKERS`) the whole suite needs about twice as many (develop 5d985088: 133 instead of 67). No
+MAX_SHARDS = 256
+"""The most shards a run gets, also the whole suite (a run in full): the 256 jobs GitHub allows in one matrix; jobs
+beyond the concurrent ones wait for a runner, which no job's time limit counts (ADR-552). It was 128 while a shard ran
+four workers; with two (`SHARD_WORKERS`) the whole suite needs about twice as many (develop 5d985088: 133 instead of
+67). It was 192 until the measured seconds of the suite outgrew it (develop 4d8a8fd5: 34,569.6 of at most 34,560). No
 constant names the count of the whole suite: `plan` computes it from the committed table on every run
 (`shard_count`), so a new test file raises it by itself. A pinned count goes stale as test files are added: on 14
 December the table renewed from 10 December lacked 388 test files, which put each of twenty-eight shards at up to 672

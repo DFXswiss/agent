@@ -6,12 +6,14 @@ needs a decision other than an open question, and no `task.idle` for a task that
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
 import pytest
 
 from agent_hub import signals as hub_signals
+from agent_hub.attention.derive import QUIET_WAITS
 from agent_hub.notifications import rules, signals
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.attention.support import Situation
@@ -102,6 +104,38 @@ def test_an_idle_task_without_a_decision_still_notifies_idle(situation: Situatio
     situation.hub.clock.advance(30)
     situation.step(session, "idle")
     assert [row[2] for row in _notifications(situation, rules.TASK_IDLE)] == [task]
+    assert _notifications(situation) == []
+
+
+@pytest.mark.parametrize("wait", sorted(QUIET_WAITS))
+def test_an_idle_task_that_waits_is_not_told_as_done(situation: Situation, wait: tuple[str, str]) -> None:
+    """ADR-4783: a wait that ends by itself notifies nobody, neither as an occasion nor as a finished task."""
+    task, session = situation.working()
+    situation.hub.clock.advance(30)
+    situation.step(session, "idle")
+    assert len(_notifications(situation, rules.TASK_IDLE)) == 1  # the same turn without a wait is told
+
+    def told(category: str, reason: str) -> list[str]:
+        situation.desk.execute("DELETE FROM hub.notification")
+        situation.desk.execute(
+            "UPDATE hub.task_attention SET category = %s, reason = %s WHERE task_id = %s", category, reason, task
+        )
+        with situation.hub.pool.connection() as connection, connection.transaction():
+            return [found.kind for found in rules.task_rule(connection, UUID(task), "idle")]
+
+    assert told(*wait) == []
+    assert told("done", "idle") == [rules.TASK_IDLE]
+
+
+def test_a_turn_that_ends_in_a_wait_for_github_is_not_told_as_done(situation: Situation) -> None:
+    """ADR-4783: the way through the signals, from the end of a turn beside an operation that waits for GitHub."""
+    task, session = situation.working()
+    until = situation.hub.clock() + timedelta(minutes=20)
+    situation.desk.execute("UPDATE hub.session SET github_wait_until = %s WHERE id = %s", until, session)
+    situation.hub.clock.advance(30)
+    situation.step(session, "idle")
+    assert situation.kind(task) == ("pending", "github_wait")
+    assert _notifications(situation, rules.TASK_IDLE) == []
     assert _notifications(situation) == []
 
 

@@ -81,7 +81,7 @@ def test_the_check_for_humans_is_taken_over_by_vnc_and_the_login_continues(
             viewers.append(asyncio.ensure_future(view_and_click(port, offered["password"], *BOX, stay=True)))
             return "viewer-double"
 
-        local = await bridge(
+        ended = await bridge(
             f"ws://hub.test/v1/vnc/{vnc_id}",
             {},
             b64u_decode(offered["key"], 32),
@@ -90,7 +90,8 @@ def test_the_check_for_humans_is_taken_over_by_vnc_and_the_login_continues(
             opener=opener,
             connect=wire.connector("client"),
         )
-        assert local == "socket_closed"  # the device ended the connection once the check had passed
+        # the device ended the connection once the check had passed; no handshake of a viewer failed
+        assert ended == ("socket_closed", None)
         assert await viewers[0] == {"width": 1280, "height": 800, "name": "agent-vnc-double"}
         await run.settle()
         assert run.bodies(vnc_id)[-1] == {"step": "done", "reason": "ended"}

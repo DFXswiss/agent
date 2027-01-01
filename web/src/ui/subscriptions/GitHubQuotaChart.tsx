@@ -1,6 +1,6 @@
 // The section "GitHub quota" of the card "Model availability" (06-web.md section 4.0; the owner's orders of 2026-12-27
 // and 2026-12-28), a block of its own below the token use. At its top left the large figure of "Model availability": the
-// share of the hourly GitHub quota of all identities together that is free now, beside it how many identities are
+// product of the free shares of all identities with a live window (ADR-1914), beside it how many identities are
 // usable, when the scarcest one is full again and how many requests were held back in the period; below it one row per
 // identity with its free share and the time until its reset (the exact time on demand, C7), the scarcest first (ten, the
 // others on `/o/:org/github-quota`); then the chart of the free share over the section's period, one line per identity
@@ -220,7 +220,7 @@ export function QuotaNote({ kept: { state, asOf } }: { readonly kept: Kept }) {
   );
 }
 
-/** The large figure of all identities together and what stands beside it (the hub's kept figures). */
+/** The large figure, the product of the free shares of all identities, and what stands beside it (the hub's kept figures). */
 function Figures({ quota: { free, held, kept } }: { readonly quota: GitHubQuota }) {
   const { t, locale, percent } = useTexts();
   return (

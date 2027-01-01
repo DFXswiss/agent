@@ -8,6 +8,7 @@ import os
 import shutil
 import threading
 import time
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -187,7 +188,8 @@ def test_the_maintenance_beside_reads(upstream: Upstream, start: Start) -> None:
     for file in path.glob("objects/pack/*.mtimes"):
         file.unlink()
     assert bench.service.store.maintain(REPO)
-    assert bench.service.store._kinds(REPO, [loose, head]) == {loose: None, head: "commit"}
+    found = bench.service.store._kinds(REPO, [loose, head], time.monotonic() + store.READ_SECONDS)
+    assert found == {loose: None, head: "commit"}
 
 
 def test_when_the_maintenance_is_due() -> None:
@@ -257,6 +259,77 @@ def test_signals_come_first_and_coalesce(tmp_path: Path) -> None:
     scheduler._stop.set()
     assert scheduler._take() is None
     assert not scheduler._claim("acme/z")
+
+
+def test_the_looks_at_the_objects_share_the_bound_of_a_missing_commit(
+    upstream: Upstream, made: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Finding 6 of Review 2 of #4717: a slow look at the objects takes its time from the one bound of the request. The
+    look after the fetch gets what is left, and a look that used the bound up starts no fetch."""
+    first = upstream.create()
+    assert made.sync(REPO, "start")
+    late = upstream.branch("main", {"README.md": "late\n"}, first)
+    run, slow = made.git.run, 0.5
+    given: list[float] = []
+
+    def looked(args: Any, *, timeout: float, **more: Any) -> Done:
+        if "cat-file" in args:
+            given.append(timeout)
+            time.sleep(slow)
+        return run(args, timeout=timeout, **more)
+
+    monkeypatch.setattr(made.git, "run", looked)
+    assert made.settings.miss_fetch_seconds == 10
+    assert made.ensure(REPO, [late]) == "fetched"
+    before, after = given
+    assert before <= 10  # not the 30 s of a look for itself
+    assert after <= before - slow
+    assert made.metrics.value("gitmirror_sync_total", repo=REPO, trigger="miss", result="ok") == 1
+
+    latest = upstream.branch("main", {"README.md": "latest\n"}, late)
+    made.settings = replace(made.settings, miss_fetch_seconds=1)
+    given.clear()
+    slow = 1.2
+    assert made.ensure(REPO, [latest]) == "miss"
+    assert len(given) == 1  # no look after a fetch, for there was none
+    assert made.metrics.value("gitmirror_sync_total", repo=REPO, trigger="miss", result="failed") == 0
+
+
+def test_a_look_after_the_fetch_that_runs_out_of_the_bound_is_a_miss_and_the_next_request_a_hit(
+    upstream: Upstream, made: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reviews of #5173 and #5232: the fetch brought the commit but used the bound up, so the look after it starts no
+    call at all. The request is a miss and the miss is remembered; the commit is here all the same, so the next request
+    finds it without a fetch. No real timing decides: the fetch runs to its end, however long, and ends after the
+    bound."""
+    first = upstream.create()
+    assert made.sync(REPO, "start")
+    late = upstream.branch("main", {"README.md": "late\n"}, first)
+    made.settings = replace(made.settings, miss_fetch_seconds=5)
+    run = made.git.run
+    looks: list[float] = []
+    fetches: list[float] = []
+
+    def ran(args: Any, *, timeout: float, **more: Any) -> Done:
+        if "cat-file" in args:
+            looks.append(timeout)
+        if "fetch" not in args:
+            return run(args, timeout=timeout, **more)
+        fetches.append(timeout)
+        begun = time.monotonic()
+        done = run(args, timeout=store.FETCH_SECONDS, **more)  # it succeeds, and ends after the bound of the request
+        time.sleep(max(timeout - (time.monotonic() - begun), 0) + 0.1)
+        return done
+
+    monkeypatch.setattr(made.git, "run", ran)
+    assert made.ensure(REPO, [late]) == "miss"
+    assert (len(looks), len(fetches)) == (1, 1)  # no look after the fetch: nothing was left of the bound
+    assert made.metrics.value("gitmirror_sync_total", repo=REPO, trigger="miss", result="failed") == 1
+    assert (REPO, late) in made._absent
+    assert made.ensure(REPO, [late]) == "hit"  # the look finds it: the remembered miss only spares a fetch
+    assert (len(looks), len(fetches)) == (2, 1)
+    assert made.metrics.value("gitmirror_sync_total", repo=REPO, trigger="miss", result="failed") == 1
+    assert made.metrics.value("gitmirror_sync_total", repo=REPO, trigger="miss", result="ok") == 0
 
 
 def test_the_log_names_the_failure(upstream: Upstream, made: Store, caplog: pytest.LogCaptureFixture) -> None:

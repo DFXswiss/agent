@@ -11,16 +11,6 @@ const IDLE = { read: 0, stale: false, status: 'idle', code: null } as const;
 const IDLE_PEOPLE: PeopleList = { owners: [], rows: {}, nextAfter: null, ...IDLE };
 const IDLE_AGENTS: AgentList = { ids: [], nextBefore: null, ...IDLE };
 
-let reads = 0;
-
-/** The number of a read that starts now, higher than that of every read before it. A list keeps the number of the read
- *  it started over with, so an answer can tell that the list was replaced since it was asked for: a cursor cannot, two
- *  reads may end at the same one. */
-export function nextRead(): number {
-  reads += 1;
-  return reads;
-}
-
 /** The person rows of `org` (an idle empty list when not loaded yet, the same object every time). */
 export const peopleList = (state: MainAgentsState, org: string): PeopleList => state.people[org] ?? IDLE_PEOPLE;
 
@@ -54,13 +44,18 @@ export function setPersonOpen(store: Store, org: string, owner: string, open: bo
   });
 }
 
-export function peopleLoading(store: Store, org: string): void {
-  setPeople(store, org, (list) => ({ ...list, status: 'loading', code: null }));
+/** What a list becomes while it loads: with `start`, the number of a read that starts it over, its rows are stale until
+ *  that read answers, and a further page asked for before belongs to the old list. */
+const loading = (start: number | null) =>
+  ({ ...(start !== null && { read: start, stale: true }), status: 'loading', code: null }) as const;
+
+export function peopleLoading(store: Store, org: string, start: number | null): void {
+  setPeople(store, org, (list) => ({ ...list, ...loading(start) }));
 }
 
-/** A failed read of person rows (`stale`: the one that starts the list over). */
-export function peopleFailed(store: Store, org: string, code: string, stale: boolean): void {
-  setPeople(store, org, (list) => ({ ...list, stale, status: 'error', code }));
+/** A failed read of person rows; after the one that starts the list over they stay stale. */
+export function peopleFailed(store: Store, org: string, code: string): void {
+  setPeople(store, org, (list) => ({ ...list, status: 'error', code }));
 }
 
 /** A page of person rows (`first`: the list starts over with it, the read number `read`; a person already listed is
@@ -78,13 +73,13 @@ export function peoplePage(
   });
 }
 
-export function agentsLoading(store: Store, org: string, owner: string): void {
-  setAgents(store, org, owner, (list) => ({ ...list, status: 'loading', code: null }));
+export function agentsLoading(store: Store, org: string, owner: string, start: number | null): void {
+  setAgents(store, org, owner, (list) => ({ ...list, ...loading(start) }));
 }
 
 /** As `peopleFailed`, for the main agents of `owner`. */
-export function agentsFailed(store: Store, org: string, owner: string, code: string, stale: boolean): void {
-  setAgents(store, org, owner, (list) => ({ ...list, stale, status: 'error', code }));
+export function agentsFailed(store: Store, org: string, owner: string, code: string): void {
+  setAgents(store, org, owner, (list) => ({ ...list, status: 'error', code }));
 }
 
 /** A page of a person's main agents with the attention records it brought (`first`: the list starts over with it, the
