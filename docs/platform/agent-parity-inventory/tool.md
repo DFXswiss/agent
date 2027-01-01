@@ -151,7 +151,7 @@ No command answers `ok: true` when a part of its effect was refused (`refusals.p
 `tests/platform/tool/test_refusal_guard.py` runs every writing command its hub double can serve with each write refused in turn, in the suite of the tool.
 `tests/platform/tool/test_refusal_sources.py` holds the source to it among the light checks, and a new command fails there until it stands in a table of `refusal_cases.py`.
 
-- `wgsettings.py`: the ledger names a refused `PUT …/merge-constraints` of `wg settings` and `repos allow|disallow`, so the save is no success (U10); #4743 adds the code `constraints_unpublished` and the command that publishes again.
+- `wgsettings.py`: a save of `wg settings` and `repos allow|disallow` whose `PUT …/merge-constraints` the hub refused fails with `constraints_unpublished` and names the stored event, and `wg settings publish` publishes again (U10); **repaired** by #4743.
 
 ### What stays `ok: true`
 
@@ -201,7 +201,7 @@ These raise with what was already done: `credkey.py:595`, `vault.py:514`, `ident
   ADR-1750 section 4 lists them as open gaps.
   Repair: remove the five entries from `relay.SESSION_REFUSED` and `relay.LOCAL_OPTIONS` together with the opened step.
   These are D17 (group A) for `recovery new`, and D13, D12 and D11 (group D) for the screen, the click and the mail provider's login.
-- U10, `wgsettings.py`: no longer a success; what is missing is the step that publishes again, see [Refusals reported as success](#refusals-reported-as-success).
+- U10, `wgsettings.py`: no longer a success, and `wg settings publish` publishes again (#4743), see [Refusals reported as success](#refusals-reported-as-success).
 
 ## Steps kept for the person today
 

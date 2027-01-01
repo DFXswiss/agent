@@ -252,15 +252,6 @@ KEPT: tuple[Kept, ...] = (
         ("hosted",),
         (),
     ),
-    # repaired by another pull request
-    Kept(
-        "#4743",
-        "merge_constraints",
-        ("PUT /v1/workgroups/{wg}/merge-constraints",),
-        "the hub takes the constraints only of settings the person signed",
-        CONFLICT,
-        whole=(),
-    ),
 )
 """Everything the hub still keeps for the person: the one list of the expected failures (module docstring)."""
 
