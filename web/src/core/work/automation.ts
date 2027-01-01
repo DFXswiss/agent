@@ -97,7 +97,8 @@ export interface Trigger {
 /** The condition: the hub part of a query (`where`, a `query_node` kept as the hub sent it) and who caused the change. */
 export interface Condition {
   readonly where?: unknown;
-  /** `person`, `nobody` or one person's ID. */
+  /** `person`, `nobody` or one person's ID. The hub alone evaluates it: a change by the person's agent with full access
+   *  is the person's (ADR-4749); the platform, a session's agent and a rule are nobody. */
   readonly actor?: string;
 }
 

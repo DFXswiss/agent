@@ -467,11 +467,12 @@ session: tasks | id:uuid task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid devic
   turn_failed_at:time turn_finished_at:time answered_at:time context_fact_received_at:time retry_wait_until:time
   retry_wait_at:time requested_by_role:flag@profiles retry_of:uuid active_at:time parent_device_id:uuid
   join_vm_id:code checked_turn_seq:number rest_seq:number rest_workspace:code rest_terminal:flag rest_at:time
+  worked_turn_seq:number
 session_ping: notifications | id:uuid session_id:uuid kind:code level:code ref:code created_at:time
   delivered_at:time attempts:number next_at:time gave_up_at:time gave_up_reason:code step_ended_at:time
 step_wake_cursor: notifications | id:number looked_at:time
 session_transition: tasks | session_id:uuid seq:number state:code reason:code at:time received_at:time
-  reported_by:uuid ready_since:time
+  reported_by:uuid ready_since:time ahead:flag
 session_release: tasks | session_id:uuid seq:number kind:code at:time requested_at:time target:uuid cut:flag
   event_id:uuid need_mib:number@metrics outcome:code closed_at:time
 session_access: tasks | session_id:uuid seq:number kind:code source:code key:code wait:json cause:json applied:flag
@@ -677,7 +678,9 @@ core_branch: corepulls | id:uuid org_id:uuid repo_id:uuid name:clear listed_at:t
   ci:code ci_counts:json read_at:time pushed_sha:code linear_since:time lists_sha:code light_state:code
   light_since:time delivered_pushes:number
 core_branch_head: corepulls | branch_id:uuid org_id:uuid head_sha:code before_sha:code seen_at:time kinds:codes
-  green_at:time unsure:codes
+  green_at:time unsure:codes green_kinds:codes
+core_branch_notice: corepulls | red_id:uuid side:code org_id:uuid at:time ref:clear told:uuids state:code
+  attempts:number tried_at:time
 core_branch_red: corepulls | id:uuid org_id:uuid branch_id:uuid since:time head_sha:code checks:clear ended_at:time
   green_sha:code
 core_branch_red_cause: corepulls | id:uuid org_id:uuid red_id:uuid kind:code reason:code since:time ended_at:time

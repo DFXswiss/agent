@@ -14,6 +14,9 @@ a refusal), and none at all (a stopped push). Then, and every `ASK_S` while an a
 device state (`GET /v1/device/state`): a session it does not list, or lists as ending, was withdrawn; one listed
 at `vm_ready` or later is confirmed. While the hub cannot be reached the start waits: nothing of the session runs yet,
 so nothing is lost, and only the hub knows whether another device took it.
+
+The wait is for the hub's answer, never for the rest of the device's outbox: `outcome` has the steps of the start sent
+ahead of it at once (`ahead`, `Pusher.start_ahead`, ADR-048), and the first answer to one of the two copies counts.
 """
 
 from __future__ import annotations
@@ -28,6 +31,9 @@ from agent_runner.sync.http import HubRefusal, HubTransportError
 
 CONFIRMED_BY = "vm_ready"
 """The transition whose acceptance confirms the start."""
+AHEAD = "starts_ahead"
+"""The field of the device state with which a hub says (`true`) that it takes the steps of a start ahead of the outbox;
+an older hub refuses such a push, so none is sent to it (`SyncRuntime.take`)."""
 ASK_S = 10.0
 """Longest wait for the answer to the push before the device state is read, and between two reads."""
 BEFORE = frozenset({"requested", "vm_assigning"})
@@ -55,8 +61,15 @@ class Confirmations:
     """The starts of this daemon that wait for the hub (module docstring). In memory: a start does not outlive the
     daemon (`SessionService._interrupted`)."""
 
-    def __init__(self, state: Callable[[], Awaitable[Mapping[str, object]]], *, ask_s: float = ASK_S) -> None:
+    def __init__(
+        self,
+        state: Callable[[], Awaitable[Mapping[str, object]]],
+        *,
+        ahead: Callable[[str], Awaitable[None]] | None = None,
+        ask_s: float = ASK_S,
+    ) -> None:
         self._state = state
+        self._ahead = ahead
         self.ask_s = ask_s
         self._waiting: dict[str, _Waiting] = {}
 
@@ -87,16 +100,29 @@ class Confirmations:
 
     async def outcome(self, session_id: str) -> str:
         """Wait for the hub's answer: `CONFIRMED` when it took the start, else the state it ended the session in
-        (`WITHDRAWN` when it named none)."""
+        (`WITHDRAWN` when it named none). The steps of the start go ahead of the outbox at once, and again after a wait
+        of `ask_s` that brought no answer; one such request is on the way at a time, and it ends with the wait."""
         waiting = self._waiting[session_id]
-        while waiting.outcome is None:
-            with contextlib.suppress(TimeoutError):
-                async with asyncio.timeout(self.ask_s):
-                    await waiting.answered.wait()
-            if waiting.outcome is None:
-                waiting.answered.clear()
-                listed = await self._listed(session_id)
-                waiting.outcome = waiting.outcome or listed
+        sending: asyncio.Future[None] | None = None
+        due = True
+        try:
+            while waiting.outcome is None:
+                if self._ahead is not None and due and not waiting.answered.is_set():
+                    if sending is None or sending.done():
+                        sending = asyncio.ensure_future(self._ahead(session_id))
+                    due = False
+                with contextlib.suppress(TimeoutError):
+                    async with asyncio.timeout(self.ask_s):
+                        await waiting.answered.wait()
+                due = due or not waiting.answered.is_set()
+                if waiting.outcome is None:
+                    waiting.answered.clear()
+                    listed = await self._listed(session_id)
+                    waiting.outcome = waiting.outcome or listed
+        finally:
+            if sending is not None:
+                sending.cancel()
+                await asyncio.gather(sending, return_exceptions=True)
         return waiting.outcome
 
     async def _listed(self, session_id: str) -> str | None:

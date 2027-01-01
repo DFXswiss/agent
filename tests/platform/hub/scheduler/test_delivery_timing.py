@@ -79,7 +79,8 @@ def _stored(desk: Desk, owner: psycopg.Connection[Any], crowd: list[UUID]) -> di
     with desk.hub.pool.connection() as connection:
         for name, count in ((f"one step after {LONG_STEPS + 1}", 1), (f"{CROWD} steps at once", CROWD)):
             states = ["resuming" if place % 2 == 0 else "working" for place in range(count)]
-            values = (crowd[:count], states, [None] * count, [now] * count, [now] * count, [None] * count)
+            reported = ([None] * count, [now] * count, [now] * count, [None] * count, [False] * count)
+            values = (crowd[:count], states, *reported)
 
             def store(values: tuple[Any, ...] = values, count: int = count) -> None:
                 with connection.transaction(force_rollback=True):

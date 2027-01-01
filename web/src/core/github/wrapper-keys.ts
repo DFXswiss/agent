@@ -4,15 +4,25 @@
 // code (`github/connection.ts`, which re-exports these functions) into the first load (06-web.md section 12.2).
 import { b64uDecode } from '../encoding/b64u';
 import type { Identity } from '../crypto/keys';
-import { AGENT, type OrgState } from '../log/state';
+import { AGENT, type OrgState, type Principal } from '../log/state';
 import { revokedAgents } from '../log/wraps';
-import type { Store } from '../store/store';
+import type { Store, StoreState } from '../store/store';
+
+const statesOf = (state: StoreState): OrgState[] =>
+  Object.values(state.orgs.byId).flatMap((entry) =>
+    entry.log === null || entry.blocked !== null ? [] : [entry.log.state],
+  );
 
 /** The states of the verified, unblocked logs of the user's organizations. */
 export function verifiedStates(store: Store): OrgState[] {
-  return Object.values(store.getState().orgs.byId).flatMap((entry) =>
-    entry.log === null || entry.blocked !== null ? [] : [entry.log.state],
-  );
+  return statesOf(store.getState());
+}
+
+/** `author` if it is an active, not revoked agent of the user (`activeAgentKey`), else null. */
+function activeAgent(state: StoreState, userId: string, author: unknown): Principal | null {
+  const states = statesOf(state);
+  const agent = states.flatMap((org) => org.activeAgents(userId)).find((found) => found.id === author);
+  return agent === undefined || revokedAgents(states).has(agent.id) ? null : agent;
 }
 
 /**
@@ -21,10 +31,20 @@ export function verifiedStates(store: Store): OrgState[] {
  * or removed other than with its user in any verified, unblocked log), else null.
  */
 export function activeAgentKey(store: Store, userId: string, author: unknown): Uint8Array | null {
-  const states = verifiedStates(store);
-  const revoked = revokedAgents(states);
-  const agent = states.flatMap((state) => state.activeAgents(userId)).find((found) => found.id === author);
-  return agent === undefined || revoked.has(agent.id) ? null : b64uDecode(agent.sig);
+  const agent = activeAgent(store.getState(), userId, author);
+  return agent === null ? null : b64uDecode(agent.sig);
+}
+
+/** Whether what `author` wrote counts as written by the user (ADR-4749): the user, or an active, not revoked agent of
+ *  the user with full access. `fullAccess` are the IDs of those agents as the hub names them (`org/orgname.ts`
+ *  `loadFullAccess`): the logs do not say whether an agent belongs to an ordinary session, which speaks for nobody. */
+export function writesFor(
+  state: StoreState,
+  userId: string,
+  author: unknown,
+  fullAccess: ReadonlySet<unknown>,
+): boolean {
+  return author === userId || (fullAccess.has(author) && activeAgent(state, userId, author) !== null);
 }
 
 /**

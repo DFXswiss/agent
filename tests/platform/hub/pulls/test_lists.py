@@ -25,6 +25,7 @@ from agent_hub.pulls.github_app import GraphQLAnswer, GraphQLIssue
 from agent_hub.pulls.graphql import AnswerInvalid
 from agent_hub.pulls.lists import NEVER, RUN, TESTS, TIMES, UNREADABLE, ListUnreadable, Row, Spec, Wanted
 from agent_hub.pulls.reader import Reader
+from agent_hub.pulls.redbranch import told as red_told
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.pulls.github_double import blob_id
 from tests.platform.hub.pulls.test_pull_reader import (  # noqa: F401 - its fixtures
@@ -530,6 +531,21 @@ def test_a_refused_branch_keeps_no_list_of_the_same_answer(held: Scene, monkeypa
     assert held.one(lists_sha, repo.id)[1] != pushed
 
 
+def test_a_head_with_the_lists_of_the_one_before_is_told_once_its_lists_are_known(
+    held: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A delivered push moved the head; the next read finds neither another head nor another list, but from now on the
+    lists belong to this head, and the judge of the red branches counts their rows (ADR-4679)."""
+    held.run()
+    repo = held.repo()
+    held.writer.execute("UPDATE hub.core_branch SET lists_sha = %s WHERE repo_id = %s", ("9" * 40, repo.id))
+    told: list[Any] = []
+    monkeypatch.setattr(red_told, "announce", told.extend)
+    for _ in range(2):
+        held.run(600)
+        assert told.count(repo.id) == 1
+
+
 def test_an_unchanged_list_is_neither_read_nor_written_again(held: Scene) -> None:
     held.run()
     before = _files(held)
@@ -955,7 +971,7 @@ def test_the_names_that_vanished_are_marked_by_their_keys_alone(held: Scene, mon
     monkeypatch.setattr(lists, "BATCH", 250)
     monkeypatch.setattr(lists, "BATCH_BYTES", 1024 * 1024)
     repo, spec = held.repo(), Spec("develop", TESTS, TEST_PATH)
-    turns = [[Row(f"{turn} {index} {'x' * 100}", NEVER) for index in range(500)] for turn in "abc"]
+    turns = [[Row(f"{turn} {index} {'x' * 100}", NEVER) for index in range(2 * lists.BATCH)] for turn in "abc"]
     read: list[int] = []
 
     class Counted:
@@ -977,9 +993,9 @@ def test_the_names_that_vanished_are_marked_by_their_keys_alone(held: Scene, mon
         for rows in turns:
             lists.write(Counted(), repo, Wanted(spec, SHA), rows, FIXED_NOW)
     found = _rows(held, "develop", TESTS)
-    assert len(found) == 1500
+    assert len(found) == 6 * lists.BATCH
     assert {row[0] for row in found if row[-1] is None} == {row.entry for row in turns[-1]}
-    assert read == [250] * 4
+    assert read == [lists.BATCH] * 4
 
 
 # --- the time of the statements ------------------------------------------------------------------------------------

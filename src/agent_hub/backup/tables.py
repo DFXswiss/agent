@@ -127,7 +127,7 @@ HISTORY_EXPORT: Mapping[str, str] = {
         "CASE WHEN table_name = 'device_vm_queue' AND old_values ? 'entries'"
         f" THEN jsonb_set(old_values, '{{entries}}', {_KEPT_ENTRIES})"
         " WHEN table_name = 'device_presence' THEN old_values - 'inbox_drained' - 'reported_states'"
-        " - 'worked_at'"
+        " - 'worked_at' - 'operations_waiting'"
         " ELSE old_values END"
     ),
 }
@@ -165,6 +165,7 @@ PRESENCE_EXPORT: Mapping[str, str] = {
     "inbox_drained": "NULL::uuid[]",
     "reported_states": "NULL::jsonb",
     "worked_at": "NULL::jsonb",
+    "operations_waiting": "NULL::jsonb",
     "disconnected_at": "COALESCE(disconnected_at, %(now)s)",
 }
 """A device's last contact leaves the hub as ended at the latest at the export: a restored hub counts the device as
@@ -173,7 +174,8 @@ offline until it connects to the restored hub (as without the row). The workgrou
 export of every such org, which the restore compares; the column is read only while the connection lasts
 (`agent_hub.scheduler.load`) and a connect clears it, so the ended restored row needs none. The same holds for the
 session states of its last heartbeat (`reported_states`) and the times its sessions were last named at work
-(`worked_at`): a platform device runs sessions of every org it serves."""
+(`worked_at`): a platform device runs sessions of every org it serves. Its waiting operations (`operations_waiting`) are
+those of every org as well, and the restored hub counts its own."""
 
 
 @dataclass(frozen=True)
@@ -354,10 +356,11 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_repo", ORG_ROWS),
     TableRule("installation_reach", ORG_ROWS),
     TableRule("core_branch", ORG_ROWS),
-    # the heads of a branch, its red phases and then their causes (ADR-4679)
+    # the heads of a branch, its red phases and then their causes (ADR-4679) and notices (ADR-4979)
     TableRule("core_branch_head", ORG_ROWS),
     TableRule("core_branch_red", ORG_ROWS),
     TableRule("core_branch_red_cause", ORG_ROWS),
+    TableRule("core_branch_notice", ORG_ROWS),
     # its lists of test runs and response times, the file before its rows (ADR-2784)
     TableRule("core_list", ORG_ROWS),
     TableRule("core_list_row", ORG_ROWS),
@@ -1370,7 +1373,8 @@ EXCLUDED: Mapping[str, str] = {
     ),
     "alert_state": (
         "the states of the platform's alert rules (ADR-4754), derived from the hub's own figures and the devices'"
-        " samples: a restored hub holds none and its job alerts.evaluate computes them within a minute"
+        " samples: a restored hub holds none and its job alerts.evaluate computes them within a minute; the periods in"
+        " which a rule fired are the platform's alone and name its devices, so no organization's export carries them"
     ),
     "alert_input": (
         "the measured values the windows of the alert rules read (ADR-4754): a restored hub measures again, and a rule"

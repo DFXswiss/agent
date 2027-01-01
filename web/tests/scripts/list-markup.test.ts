@@ -31,6 +31,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/shell/MoreNav.tsx': { count: 1, reason: 'remaining navigation entries of the registry (a handful)' },
   'src/ui/shell/CategoryNav.tsx': { count: 1, reason: 'the pages of one category of the navigation (a handful)' },
   'src/ui/shell/HeaderSignedIn.tsx': { count: 1, reason: 'header items of the registry (a handful)' },
+  'src/ui/shell/FollowUps.tsx': { count: 1, reason: 'at most 10 failed follow-up writes of the person (ADR-4749)' },
   'src/ui/screens/github-pull/PullDeepLinkScreen.tsx': {
     count: 3,
     reason:

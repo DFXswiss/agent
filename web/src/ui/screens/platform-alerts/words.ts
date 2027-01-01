@@ -30,11 +30,15 @@ const SILENT: readonly string[] = ['device', 'statement', 'scope'];
 export const ruleName = (t: T, { rule, title }: Pick<Alert, 'rule' | 'title'>): string =>
   hasRuleName(rule) ? t(`platform-alerts.rule.${rule}`) : title;
 
-/** What a row is about, '' for the rule as a whole. */
-export function subject(t: T, { labels, deviceName }: Pick<Alert, 'labels' | 'deviceName'>): string {
+/** What a row is about, '' for the rule as a whole. `apart` are the labels the caller shows in a way of its own. */
+export function subject(
+  t: T,
+  { labels, deviceName }: Pick<Alert, 'labels' | 'deviceName'>,
+  apart: readonly string[] = [],
+): string {
   const device = labels.device === undefined ? [] : [deviceName ?? t('platform-alerts.device.unnamed')];
   const others = Object.entries(labels)
-    .filter(([name]) => !SILENT.includes(name))
+    .filter(([name]) => !SILENT.includes(name) && !apart.includes(name))
     .map(([name, value]) => {
       const known = NAMED.find((label) => label === name);
       return known === undefined

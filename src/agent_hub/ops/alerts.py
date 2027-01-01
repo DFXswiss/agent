@@ -1,7 +1,9 @@
 """The firing alerts on the operations page (ADR-4753 decision 10, 08-monitoring.md section 8.2), for the job
 `ops.alerts`.
 
-The states are those the job `alerts.evaluate` stored in `hub.alert_state` (ADR-4754); no rule is judged here.
+The states are those the jobs `alerts.evaluate` and `alerts.connections` stored in `hub.alert_state` (ADR-4754); no rule
+is judged here. The last evaluation is that of the oldest listed row, since `alerts.connections` judges one rule alone:
+its pass never makes the other rules look evaluated.
 
 - `alert`: one item per firing series, `critical` red and `warning` yellow. `value` has since when it fires, its labels
   and the name of the device they name. Where more series fire than the hub lists one by one, the rule's own row says so
@@ -29,6 +31,7 @@ from typing import Any
 import psycopg
 
 from agent_hub.alerts import rules
+from agent_hub.alerts.evaluate import DEVICE_ID
 from agent_hub.alerts.figures import labels_of
 from agent_hub.alerts.inputs import labels_key
 from agent_hub.crypto.encoding import format_time
@@ -43,10 +46,10 @@ FIRING, OK, UNKNOWN, NOT_JUDGED = "firing", "ok", "unknown", "not_judged"
 COLOURS = {"critical": RED, "warning": YELLOW}
 FIRING_SQL = (
     "SELECT a.rule, a.labels, a.reason, a.since, a.evaluated_at, a.stale_at, coalesce(d.host_name, d.name_hint)"
-    " FROM hub.alert_state a LEFT JOIN hub.device d ON d.id = (a.labels ->> 'device')::uuid"
+    f" FROM hub.alert_state a LEFT JOIN hub.device d ON d.id = {DEVICE_ID}"
     " WHERE a.listed AND a.state = 'firing' ORDER BY a.rank, a.rule, a.labels"
 )
-EVALUATED_SQL = "SELECT max(evaluated_at), max(stale_at) FROM hub.alert_state"
+EVALUATED_SQL = "SELECT min(evaluated_at), min(stale_at) FROM hub.alert_state WHERE listed"
 NOT_JUDGED_SQL = "SELECT DISTINCT rule FROM hub.alert_state WHERE listed AND state = 'no_data'"
 """The rules with a listed row without data: of a rule without data the evaluation lists the rule's own row."""
 _BY_ID = {rule.id: rule for rule in rules.RULES}

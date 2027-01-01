@@ -17,6 +17,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from agent_platform import refusals
 from agent_platform.account import MEMBER_NAME, Account, unverified
 from agent_platform.batch import build_batch
 from agent_platform.errors import PlatformError
@@ -118,33 +119,42 @@ def _revoke(account: Account, org: str, invite: str) -> None:
 
 
 def close_settled_invites(account: Account, org: str, subject: str) -> list[str]:
-    """Revokes the user invitations the hub lists as `settled` by `subject` (its registered account, a member now)."""
-    log = account.org_log(org)
-    settled = [
-        str(row["invite_id"])
-        for row in invite_states(account, org, log.state)
-        if row["status"] == "settled" and row["registered_user"] == subject
-    ]
+    """Revokes the user invitations the hub lists as `settled` by `subject` (its registered account, a member now);
+    the ones closed. One that stays open, or a list that cannot be read, is named in `refused`."""
+    try:
+        log = account.org_log(org)
+        settled = [
+            str(row["invite_id"])
+            for row in invite_states(account, org, log.state)
+            if row["status"] == "settled" and row["registered_user"] == subject
+        ]
+    except PlatformError as error:
+        refusals.refuse("close_invitations", error, org_id=org)
+        return []
+    closed = []
     for invite in settled:
-        _revoke(account, org, invite)
-    return settled
+        try:
+            _revoke(account, org, invite)
+        except PlatformError as error:
+            refusals.refuse("close_invitation", error, org_id=org, invite_id=invite)
+            continue
+        closed.append(invite)
+    return closed
 
 
 def admit_named(account: Account, org: str, who: str, *, role: str, wgs: dict[str, str], name: str) -> dict[str, Any]:
     """`org admit --name`: the admission, then the name every member sees at once and the invitations it settles.
-    The admission stands when the name fails (`name_saved` false with `name_error`; `org member-name` adds it)."""
+    The admission stands when the name fails (`name_saved` false with `name_error`; `org member-name` adds it) or an
+    invitation stays open; both are part of what was asked, so each is named in `refused`."""
     text = display_name(name)
     result = org_admit(account, org, who, role, wgs)
     try:
         give_name(account, org, result["user_id"], text)
         named: dict[str, Any] = {"name": text, "name_saved": True}
     except PlatformError as error:
+        refusals.refuse("name", error, org_id=org, user_id=result["user_id"])
         named = {"name": text, "name_saved": False, "name_error": error.code}
-    try:
-        closed = close_settled_invites(account, org, result["user_id"])
-    except PlatformError:
-        closed = []
-    return {**result, **named, "closed_invites": closed}
+    return {**result, **named, "closed_invites": close_settled_invites(account, org, result["user_id"])}
 
 
 def invite_named(account: Account, org: str, created: dict[str, Any], name: str | None) -> dict[str, Any]:
@@ -155,6 +165,7 @@ def invite_named(account: Account, org: str, created: dict[str, Any], name: str 
     try:
         give_name(account, org, str(created["invite_id"]), name)
     except PlatformError as error:
+        refusals.refuse("name", error, org_id=org, invite_id=created["invite_id"])
         return {**created, "name": display_name(name), "name_saved": False, "name_error": error.code}
     return {**created, "name": display_name(name), "name_saved": True}
 

@@ -341,11 +341,11 @@ def combined_runtime(**bearer: Any) -> dict[str, Any]:
 
 @pytest.mark.parametrize("fails", [False, True], ids=["stored", "store-fails-once"])
 @pytest.mark.parametrize("session", [True, False], ids=["session", "workgroup"])
-def test_a_combined_runtime_item_a_rolled_back_hub_refuses_goes_again_as_an_item_per_tick(
+def test_a_combined_runtime_item_refused_alone_goes_again_as_an_item_per_tick(
     harness: Harness, monkeypatch: pytest.MonkeyPatch, session: bool, fails: bool
 ) -> None:
-    """The item has its number already when the hub goes back to one that takes no `ticks`: the refusal charged nothing,
-    so every millisecond follows once, behind the items already written, and what is no longer combined is taken."""
+    """A hub that knows `needs` refuses only the item: the refusal charged nothing, so every millisecond follows once,
+    behind the items already written, and what is no longer combined is taken. (`test_push_needs`: an older hub.)"""
 
     async def body() -> None:
         async with harness.env() as env:

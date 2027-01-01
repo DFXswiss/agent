@@ -188,6 +188,7 @@ In the same 24 minutes it sent 1,016 counted comparisons and 1,214 counted reads
    Only a mirror that proves every list and the checks of the head renews anything, and facts it cannot prove younger than `REBUILD_S` are built.
    Each build remembers what it was built from: the mirror's rows, the tips of the branches it read, the shared answers of the repository, and what it took from the hub's own tables.
    It is not remembered when it made any other read, when a read failed, or when GitHub's answer may still change without an event: a merge not computed yet, or a state other than `clean` or `dirty` for one that is no draft.
+   Facts without the state of the base are built once more when the hub's base merge covers the pull request by then ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4, `basestate.owed`).
    A whole build runs at least once an hour all the same, and once after a restart.
    A merge of the hub leaves the base's tip unproven until its push shows, so the next migration is always judged on the base after the merge.
 8. The builds of one pass share only answers about the repository, its branches and what a SHA fixes (`hubfacts.one_build`, follow-up of #3313).
