@@ -1,6 +1,8 @@
 """U-HUB-models (timing, ADR-1191, ADR-4686): the passes over the tasks that wait for a login, with a full page of them
 on one renewed login and `TRANSITIONS` transitions in each of their sessions: a refused try every 22 minutes with a
-suspension in each wait, so every chain is read to its longest bound.
+suspension in each wait, so every chain is read to its longest bound. The owner removed, moved and unmarked
+`CHANGED` records each since the stops, none of them the refused one, and other owners removed or moved `OTHERS`: what
+`refused_login._MARKED_AT` reads to find the record that was marked. A second test measures that statement alone.
 
 The slowest statement of the passes is the row `WORK models.refused_logins` of the list of the response times; the test
 judges no time (ADR-3753)."""
@@ -9,10 +11,15 @@ from __future__ import annotations
 
 import time
 from collections.abc import Iterator
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
 
+import psycopg
 import pytest
 
-from agent_hub.http import timing
+from agent_hub.db.pool import transaction
+from agent_hub.http import maximum, timing
 from agent_hub.models import refused_login
 from agent_hub.scheduler import settings
 from agent_hub.sessions import model_wake
@@ -34,10 +41,42 @@ CROSS JOIN (VALUES (1, 0, 'working', 'platform_prompt'), (2, 1, 'idle', %(reason
   (4, 1200, 'resuming', NULL), (5, 1201, 'idle', NULL)) k(place, seconds, state, reason)
 CROSS JOIN LATERAL (SELECT %(since)s + make_interval(mins => 22 * n, secs => k.seconds) AS at) x
 """
+CHANGED, OTHERS = 200, 100_000
+CALLS = 50
+_ROWS = "INSERT INTO hub.row_history (table_name, op, row_key, old_values, sel_kind, sel_id, changed_at)"
+CHANGES = (
+    # removed further records
+    _ROWS + " SELECT 'credential', 'delete', jsonb_build_object('id', md5('r' || n)::uuid), jsonb_build_object('kind',"
+    " %(kind)s::text, 'is_primary', false), 'user', %(owner)s::uuid, %(at)s FROM generate_series(1, %(changed)s) n",
+    # moved further records, which their new owners removed
+    _ROWS + " SELECT 'credential', k.op, jsonb_build_object('id', md5('m' || n)::uuid), CASE k.op WHEN 'update' THEN"
+    " jsonb_build_object('owner_id', %(owner)s::text) ELSE jsonb_build_object('kind', %(kind)s::text, 'is_primary',"
+    " false) END, 'user', CASE k.op WHEN 'update' THEN %(owner)s::uuid ELSE md5('o' || n)::uuid END,"
+    " %(at)s + k.later FROM generate_series(1, %(changed)s) n"
+    " CROSS JOIN (VALUES ('update', interval '0'), ('delete', interval '1 second')) k(op, later)",
+    # records of another kind that lost their mark and were removed
+    _ROWS + " SELECT 'credential', k.op, jsonb_build_object('id', md5('u' || n)::uuid), CASE k.op WHEN 'update' THEN"
+    " jsonb_build_object('is_primary', true) ELSE jsonb_build_object('kind', 'github', 'is_primary', false) END,"
+    " 'user', %(owner)s::uuid, %(at)s + k.later FROM generate_series(1, %(changed)s) n"
+    " CROSS JOIN (VALUES ('update', interval '0'), ('delete', interval '1 second')) k(op, later)",
+    # records other owners removed or moved
+    _ROWS + " SELECT 'credential', CASE n %% 2 WHEN 0 THEN 'delete' ELSE 'update' END, jsonb_build_object('id',"
+    " md5('x' || n)::uuid), CASE n %% 2 WHEN 0 THEN jsonb_build_object('kind', %(kind)s::text, 'is_primary', true)"
+    " ELSE jsonb_build_object('owner_id', md5('y' || n)::uuid) END, 'user', md5('y' || n)::uuid, %(at)s"
+    " FROM generate_series(1, %(others)s) n",
+)
+
+
+def _changed(keys: Keys, owner: psycopg.Connection[Any]) -> None:
+    """The changes of records since the stops (module docstring)."""
+    values = {"kind": keys.kind, "owner": keys.bill.scene.writer.id, "at": keys.hub.clock()}
+    for statement in CHANGES:
+        owner.execute(statement, {**values, "changed": CHANGED, "others": OTHERS})
+    owner.execute("ANALYZE hub.row_history")
 
 
 @pytest.fixture
-def waiting(keys: Keys) -> Iterator[list[str]]:
+def waiting(keys: Keys, owner: psycopg.Connection[Any]) -> Iterator[list[str]]:
     """A page of tasks that stand still for the same login, which works again."""
     settings.bind(keys.hub.config)
     _restarted()
@@ -52,6 +91,7 @@ def waiting(keys: Keys) -> Iterator[list[str]]:
             keys.bill.meter.desk.transition(session, "working", "platform_prompt")
             keys.bill.meter.desk.transition(session, "idle", refused_login.REASON)
         keys.hub.clock.advance(400)
+        _changed(keys, owner)
         _new_version(keys, keys.bill.scene.writer.id, keys.kind)
         keys.execute("ANALYZE hub.session_transition, hub.session, hub.task")
     yield sessions
@@ -79,3 +119,22 @@ def test_the_passes_over_the_tasks_that_wait_for_a_login_are_measured(
     slowest = max(statements, key=lambda kept: kept.largest)
     print(f"\n{model_wake.LOGIN_JOB}: ms per pass {[round(value * 1000, 1) for value in passes]}")
     measured("models.refused_logins", slowest.largest, slowest.shape.text[:120])
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_the_marked_record_at_a_time_is_read_within_the_maximum(keys: Keys, owner: psycopg.Connection[Any]) -> None:
+    """Every removed, moved and unmarked record is judged, because none of them was the marked one."""
+    at = keys.hub.clock() - timedelta(minutes=1)
+    with statement_budget.fixture_setup("marked_at"):
+        _changed(keys, owner)
+    names = {"owner": UUID(keys.bill.scene.writer.id), "kind": keys.kind, "at": at}
+    spent: list[float] = []
+    for _ in range(CALLS):
+        begun = time.perf_counter()
+        with transaction(keys.hub.pool) as connection:
+            rows = connection.execute(refused_login._MARKED_AT, names).fetchall()
+        spent.append(time.perf_counter() - begun)
+        assert rows == []
+    print(f"\nrefused_login._MARKED_AT: max {max(spent) * 1000:.1f} ms over {CALLS} calls")
+    assert max(spent) < maximum.DEFAULT_SECONDS

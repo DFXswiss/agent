@@ -136,9 +136,10 @@ A confirmed block ("Bounded flapping" below) ends by neither.
 
 The block holds only while its `identity` is the record's version (`_ACTIVE`), so the end concerns that version
 alone; a write that kept the login leaves its block to be ended by the same fact (`_SAME_LOGIN`), which then shows
-that this login works, while the block itself holds no more. **Bounded flapping**: the usage endpoint may
-accept a token whose model requests the provider refuses. Then a reading would end each block and the sessions
-placed there would be refused again, at the cost of a session each time. Two rules bound that,
+that this login works, while the block itself holds no more. The block of an own subscription ends with that write and
+is never changed again: there the kept reading shows it (`agent_hub.models.refused_login`). **Bounded flapping**: the
+usage endpoint may accept a token whose model requests the provider refuses. Then a reading would end each block and
+the sessions placed there would be refused again, at the cost of a session each time. Two rules bound that,
 both read from stored rows only (`ended_by`, `identity`, `at`, `ended_at`, the `success` rows of
 `hub.access_observation`, the placements of `hub.session_access`): the hub answers from its database.
 
@@ -1118,6 +1119,8 @@ def success(connection: Connection, session: UUID, now: datetime) -> bool:
 _SAME_LOGIN = "c.login_kept_version = c.version AND l.at >= c.login_at"
 """SQL over a limit `l` and a record `c` whose last write kept its login (`agent_hub.credentials.records.SAME_LOGIN`):
 the limit is about the login the record holds now, whichever version it was made for."""
+_LOGIN_AT = "CASE WHEN c.login_kept_version = c.version THEN c.login_at ELSE c.updated_at END"
+"""`agent_hub.credentials.records.LOGIN_AT`, whose module imports this one on its way."""
 _WORKS = (
     "UPDATE hub.access_limit l SET ended_at = %(at)s, ended_by = %(cause)s FROM hub.credential c"
     " WHERE l.access_key = %(key)s AND l.kind = 'blocked' AND l.ended_at IS NULL AND l.at < %(at)s"
@@ -1203,12 +1206,11 @@ def read(
 
 _OWN_WORKS = (
     "UPDATE hub.access_limit l SET ended_at = %(at)s, ended_by = %(cause)s FROM hub.credential c"
-    " WHERE l.access_key = %(key)s AND l.kind = 'blocked' AND l.at < %(at)s"
-    " AND (l.ended_at IS NULL OR (l.ended_by IS NULL AND l.ended_at < %(at)s AND " + _SAME_LOGIN + "))"
+    " WHERE l.access_key = %(key)s AND l.kind = 'blocked' AND l.ended_at IS NULL AND l.at < %(at)s"
     " AND c.owner_id = %(owner)s AND c.kind = %(kind)s AND c.is_primary AND c.updated_at < %(at)s"
     " AND NOT EXISTS (SELECT 1 FROM hub.access_limit p WHERE p.access_key = l.access_key AND p.kind = 'blocked'"
     " AND p.ended_by IS NOT NULL AND p.ended_at <= l.at AND p.ended_at > l.at - %(within)s"
-    " AND p.ended_at >= c.updated_at AND (SELECT o.decided_at FROM hub.access_decision o"
+    " AND p.ended_at >= " + _LOGIN_AT + " AND (SELECT o.decided_at FROM hub.access_decision o"
     " WHERE o.session_id = l.session_id AND o.decided_at <= l.at ORDER BY o.decided_at DESC, o.seq DESC LIMIT 1)"
     " >= p.ended_at)"
 )
@@ -1217,21 +1219,36 @@ reading of it, `read`): made before `at`, while that version was written before 
 token of the current version, so a block made of one wrong `401`/`403` keeps no session of the owner away beyond the
 next reading - since the amendment of 2026-12-16 of ADR-818 section 2 the block counts for every session.
 
-A write that kept the login ended the block without showing that the login works (`renewed`, `ended_by` NULL). The
-reading shows it, so it takes that end over, with its time and its cause: what stands still for the refused login goes
-on then (`agent_hub.models.refused_login`). An end by a new login stays: its blocks are older than the login
-(`_SAME_LOGIN`).
-
 Only a block that is not confirmed, by the rule of a record of the organization (`_UNCONFIRMED`, "Bounded flapping"
 of the module docstring): a block made within `CONFIRMED_WITHIN` after a reading ended an earlier block of the same
-version - ended since the record's current version was written, which stands for the version an own block does not
-carry; no answered request ends an own block (`worked` reads records only) - is confirmed when the refused session
-ran on an order the hub made since that end, and only the next version (a renewal or a login, `renewed`) ends it. A
+version - ended since the login it holds was written (`_LOGIN_AT`), which stands for the version an own block does not
+carry: a write that keeps the login proves nothing of it; no answered request ends an own block (`worked` reads
+records only) - is confirmed when the refused session ran on an order the hub made since that end, and only the next
+version (`renewed`) ends it; one that keeps the login leaves the refusal proven (`doubted`). A
 session on an older order may still hold a token a renewal revoked, so its refusal makes an ordinary block that the
 next reading ends. The own key has no probation (`probation` reads records only), so an own subscription whose usage
 endpoint answers while its requests are refused costs, per version and 24 hours, one round: every session placed on
 it between the end by a reading and the first refusal of such a session, which confirms the block - not one round
 after every reading (Review 2 of #1426)."""
+
+
+_DOUBTED = (
+    "SELECT l.at >= %(at)s OR EXISTS (SELECT 1 FROM hub.access_limit p WHERE p.access_key = l.access_key"
+    " AND p.kind = 'blocked' AND p.ended_by IS NOT NULL AND p.ended_at BETWEEN %(login)s AND l.at"
+    " AND p.ended_at > l.at - %(within)s AND (SELECT o.decided_at FROM hub.access_decision o"
+    " WHERE o.session_id = l.session_id AND o.decided_at <= l.at ORDER BY o.decided_at DESC, o.seq DESC LIMIT 1)"
+    " >= p.ended_at) FROM hub.access_limit l WHERE l.access_key = ANY(%(keys)s) AND l.kind = 'blocked'"
+    " AND l.at >= %(login)s AND (%(later)s OR l.at < %(at)s) ORDER BY l.at DESC, l.id DESC LIMIT 1"
+)
+
+
+def doubted(connection: Connection, keys: Sequence[str], login: datetime, at: datetime, *, later: bool) -> bool:
+    """A readable reading at `at` does not show that the login written at `login` works: the newest block of `keys`
+    since then, ended or not, is confirmed (module docstring, "Bounded flapping"; whichever version of the same login
+    it was made for) or, with `later`, was made after the reading. Without `later` the blocks after it are left out."""
+    values = {"keys": list(keys), "login": login, "at": at, "later": later, "within": CONFIRMED_WITHIN}
+    row = connection.execute(_DOUBTED, values).fetchone()
+    return row is not None and bool(row[0])
 
 
 _IN_EFFECT = (
