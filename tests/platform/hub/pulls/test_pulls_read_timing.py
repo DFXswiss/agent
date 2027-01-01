@@ -271,7 +271,8 @@ def sweeps(owner: psycopg.Connection[Any], comments: bool) -> dict[str, Read]:
     assert row is not None
     left = replace(repo, id=UUID(str(row[0])), full_name=LEFT)
     judged = pulls_store.stored_pulls(owner, left, records=True).values()
-    assert {(stored.miscounted, stored.superseded_by) for stored in judged if stored.ci == "failure"} == {(False, 21)}
+    red = {(stored.miscounted, stored.superseded_by) for stored in judged if stored.ci == "failure"}
+    assert red == {(False, frozenset({21}))}
     return {
         "coordinator.store._REVIEWS": lambda c: c.execute(coordinator_store._REVIEWS[True], pull).fetchall(),
         "coordinator.carry.OWN": lambda c: c.execute(carry.OWN[True], pull).fetchall(),
