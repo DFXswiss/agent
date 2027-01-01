@@ -140,10 +140,11 @@ What stays open between the second check and the write (a revoke, a freeze or a 
 is not honoured but for what the write rests on, asked again right before every send (`_proof`), nor is a push of the
 base the hub has not heard of when the write is sent, nor one while the request waits in GitHub's merge queue; GitHub's
 expected head still refuses a moved head. A cancel in that moment is honoured where a check still follows: for a request
-of the hub's own paths in the core repositories the check of the base reads it, and nothing is written (`_based`). The
-check right before the send (`_proof`) does not read it; where that check stops the write for another reason, the send
-never goes out, and the cancel ends the request, or after an attempt leaves it to the hub's facts (`_settle`). One that
-comes after the last of these checks is not honoured for that write. Nothing here
+of the hub's own paths in the core repositories, and not into a release base (`basetake.applies`), the check of the
+base reads it, and nothing is written (`_based`); every other request has no such check. The check right before the send
+(`_proof`) does not read it; where that check stops the write for another reason, the send never goes out, and the
+cancel ends the request, or after an attempt leaves it to the hub's facts (`_settle`). One that comes after the last of
+these checks is not honoured for that write. Nothing here
 runs inside a request; every statement is keyed by an index (`20261218170000_merge_requests`).
 """
 
