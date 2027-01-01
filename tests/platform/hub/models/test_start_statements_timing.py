@@ -174,7 +174,7 @@ def test_the_statements_of_the_queue_and_of_the_limits_are_measured_at_volume(ke
 @pytest.fixture
 def starts(keys: Keys, parent: str, migrated_db: HubDatabase) -> datetime:
     """The volume of the sessions; the time their rows were made for."""
-    now = keys.hub.clock()
+    now: datetime = keys.hub.clock()
     with statement_budget.fixture_setup("starts"):
         [(task,)] = keys.rows("SELECT task_id FROM hub.session WHERE id = %s", parent)
         with keys.hub.pool.connection() as connection, connection.transaction():
