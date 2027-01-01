@@ -12,7 +12,7 @@ the workgroup key, which the hub never holds. The hub keeps a copy in the clear 
   `20270101120000_merge_constraints_selected_event`), and every statement here reads it from there (`NEWEST`,
   `SELECTED`), so the hub never keeps or applies the constraints of another event than the one every member reads.
   The trigger of the kept row holds the stored state to that for every write of the row, also one of the hub code of
-  the release before or of a restore (migration `20270101161500_merge_constraints_kept_follow_selected`): kept
+  the release before or of a restore (migration `20270101170500_merge_constraints_kept_follow_selected`): kept
   constraints of another event than the selected one make the workgroup `stale` at once and leave the selected event
   as it is, so its admins are told and its constraints are published again; while no event is selected only the
   constraints of no event (`scope_seq` 0) are `current`. The check reads the same (`SELECTED`): without a selected

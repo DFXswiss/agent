@@ -1,4 +1,4 @@
--- 20270101161500_merge_constraints_kept_follow_selected: the stored state of the kept merge constraints follows every write of the kept row by the selected settings event (ADR-1316 D-7)
+-- 20270101170500_merge_constraints_kept_follow_selected: the stored state of the kept merge constraints follows every write of the kept row by the selected settings event (ADR-1316 D-7)
 -- requires: 20270101124100_merge_constraints_dispute_told
 --
 -- `hub.wg_merge_constraints_state` says what the one kept row of a workgroup (`hub.wg_merge_constraints`) is worth for

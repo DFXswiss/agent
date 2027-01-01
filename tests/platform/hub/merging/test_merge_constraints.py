@@ -1021,12 +1021,12 @@ def test_without_a_selected_event_only_the_constraints_of_no_event_are_current(
 def test_the_existing_workgroups_follow_the_selected_event_after_the_migration(
     hub_db: HubDatabase, tmp_path: Path
 ) -> None:
-    """MIG-01 for migration `20270101161500_merge_constraints_kept_follow_selected`: on the schema before it, a kept
+    """MIG-01 for migration `20270101170500_merge_constraints_kept_follow_selected`: on the schema before it, a kept
     row of another event than the selected one leaves the stored state as it was, and one of a numbered event is
     current without a selected event. Afterwards each such workgroup is stale since that row was written and to be
     told, with the selected event it had or the number of none; every other row is untouched, and the trigger holds
     the same for what is written from then on."""
-    name = "20270101161500_merge_constraints_kept_follow_selected"
+    name = "20270101170500_merge_constraints_kept_follow_selected"
     source = Path(migrate.__file__).with_name("migrations")
 
     def migrated(*, through: bool) -> int:
