@@ -21,6 +21,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.audit import turns
+from agent_hub.audit.recorder import unchanged
 from agent_hub.operations.register import RegistrationRequest
 
 Answer = dict[str, Any]
@@ -48,6 +49,7 @@ async def joined(
     running = _RUNNING.get(key)
     if running is not None:
         if running.body == body:
+            unchanged()  # the registration it joins is audited with the request that began it (ADR-063)
             return await asyncio.shield(running.work)
         return await turns.kept(registered())
     found = _RUNNING[key] = _Registration(body.model_copy(deep=True), loop.create_task(registered()))
