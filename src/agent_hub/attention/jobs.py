@@ -115,8 +115,8 @@ _RECHECK = (
     f" AND {silent('a.task_id', 'a.ref_id')} IS NULL"
     " ORDER BY 1"
 )
-"""The tasks, each with whether an event should have brought the change before (module docstring): the records time alone
-moves, and those stored as `blocked/model_refused` before that stop became a wait for a person (ADR-4686).
+"""The tasks, each with whether an event should have brought the change before (module docstring): the records time
+alone moves, and those stored as `blocked/model_refused` before that stop became a wait for a person (ADR-4686).
 
 Among them the records that say the wakes of a pull request are used up after that pull request ended or somebody
 moved on (`agent_hub.openpulls.wakes.limited`): nothing else is written to the task when its pull request is closed. A
