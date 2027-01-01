@@ -824,6 +824,17 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "at most 12 per organization with an overview setting: three windows times four ages (ADR-1516 section 13)",
         ),
+        "pull_life": (
+            "entity",
+            "at most one per pull request of a counted repository, when it was open (ADR-1516 section 17)",
+        ),
+        "pull_life_repo": ("entity", "at most one per counted repository, when GitHub was asked for it"),
+        "pull_course": ("entity", "at most one per organization with a counted repository (ADR-1516 section 17)"),
+        "pull_course_line": (
+            "entity",
+            "per organization and set of workgroups its members read at most one per person and age, each of at most"
+            " 1,440 points (ADR-1516 section 17)",
+        ),
         "core_pull_acts": ("entity", "at most one per core pull request, what a person may do on it (ADR-3726)"),
         "core_head_light": ("record", "one per head of a pull request whose light checks the hub starts (PR-2915)"),
         "core_run_check": ("record", "one per dispatched workflow run on a head of a core pull request (ADR-3794)"),
@@ -1228,6 +1239,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "community_request": ("entity", "one per open request to join, removed when decided"),
         "community_reject": ("entity", "one per rejected request"),
         "community_member": ("entity", "one per community member"),
+        "community_reader": (
+            "latest",
+            "one per person or session's agent that joined or posted, and one for everybody else (KONZEPT E-101,"
+            " 20270101140428_community_reader)",
+        ),
         "community_moderator": ("entity", "one per moderator"),
         "community_message": ("entity", "one per community message"),
         "direct_message": ("entity", "one per direct message between two members, rate-limited per person (ADR-1050)"),

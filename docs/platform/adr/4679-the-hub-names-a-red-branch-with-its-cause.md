@@ -28,8 +28,12 @@ The orders for open pull requests start from pull requests alone, and the note a
    Where a verdict only waits for a known time, the job is woken at that time.
    A sweep every minute stands behind it, because a row expires and a run gets stuck without any event.
    The sweep is a net and no way to the page: what it finds although an event brought it is logged as a defect of the event's path, with IDs only.
-   What time alone brings, the first sweep after a start and an announcement still on its way are none.
-   Time alone brings only a run that stayed open too long and a row that expired since the last sweep, where nothing else is new.
+   What time alone brings, the first sweep after a start or after a lost connection to the mirror process, and an announcement still on its way are none.
+   Time alone brings only the end of a wait and a row that expired, each since the last sweep and where nothing else is new.
+   A run first seen after its time and a pull request named late beside a timeout are the work of an event.
+   A merge names its pull request in an open cause at once, also while the newest commit has no verdict yet.
+   A branch another transaction holds is not waited for: the job takes its repository again after 1, 2, 4, 8 and 16 seconds, and then with the sweep.
+   A change of the listed branches also goes to the organization's pages with its commit, whatever the verdict on them was.
 2. **Which branches:** the listed branches of a listed core repository in effect.
    The other covered repositories of [ADR-4518](4518-the-pull-requests-page-covers-every-repository-of-every-webhook-owner.md) are none of them: the hub stores neither a branch nor a branch's checks of theirs.
 3. **No verdict without a result:** while a check or a workflow run of the head has not ended, the state before stays.
@@ -119,7 +123,8 @@ The orders for open pull requests start from pull requests alone, and the note a
 10. **Where it shows:** `GET /v1/orgs/{org}/pulls/summary` answers it per branch, so the page of the repositories, the page of one repository and `agent-platform repo overview` show it without a new route of the API.
     A page shows one state per branch, the verdict, and the CI of the newest commit only while there is no verdict; `blocked` follows the same state.
     Of the checks, rows and pull requests a page shows ten each with their number; `evidence=all` answers all of them for the list page `/o/:org/repos/:owner/:name/branches`.
-    No request computes anything.
+    That list page also names each red branch with since when and its causes, so a branch red without any check, row or pull request shows why as well.
+    `blocked` and the numbers of the checks and pull requests are stored with the verdict (hub migration `20270101073000_core_branch_stored_figures`), so no request works out a verdict or one of them.
 11. **What it does not do:** it orders nothing and holds no merge.
     Whom the hub tells is the matter of [ADR-4979](4979-the-responsible-people-hear-once-of-a-red-branch.md).
     It reads no setting of a workgroup and no working mode.

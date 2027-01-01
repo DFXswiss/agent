@@ -68,9 +68,10 @@ describe('people', () => {
     // no further page: nothing is requested
     expect(await loadPeople(t.context, t.org, true)).toBe(0);
     expect(t.client.calls).toHaveLength(2);
-    // the first page again starts the list over
-    expect(await loadPeople(t.context, t.org)).toBe(2);
-    expect(people(t).owners).toEqual(['me', 'b']);
+    // from its first page again: the list held every person, so it is read to its end before it is replaced
+    expect(await loadPeople(t.context, t.org)).toBe(4);
+    expect(people(t)).toMatchObject({ owners: ['me', 'b', 'c'], nextAfter: null });
+    expect(t.client.calls).toHaveLength(4);
   });
 
   it('read every page the list holds again after a reconnect, and drop a page asked for before that', async () => {
@@ -385,6 +386,24 @@ describe.each(LISTS)('late answers of the list of $name', ({ route, read, page, 
     retried.resolve(page(t, ['b'], null));
     await retried.done;
     expect(list(t)).toEqual({ ids: ['new', 'a', 'b'], next: null, status: 'ready', code: null });
+  });
+
+  it('starts over while a further page loads, whose answer or failure is dropped', async () => {
+    for (const ends of ['answers', 'fails']) {
+      const { t, ask } = await asked();
+      const late = await ask(true);
+      const again = await ask(false);
+      if (ends === 'answers') late.resolve(page(t, ['gone'], null));
+      else late.reject(new HubError('unavailable', 503));
+      expect(await late.done).toBe(0);
+      expect(list(t)).toEqual({ ids: ['a', 'b'], next: 'b', status: 'loading', code: null });
+      // while it starts over, nothing else is asked for
+      expect(await read(t, false)).toBe(0);
+      expect(await read(t, true)).toBe(0);
+      again.resolve(page(t, ['new', 'a'], 'a'));
+      expect(await again.done).toBe(2);
+      expect(list(t)).toEqual({ ids: ['new', 'a'], next: 'a', status: 'ready', code: null });
+    }
   });
 
   it('keeps the later of two reads that start the list over', async () => {

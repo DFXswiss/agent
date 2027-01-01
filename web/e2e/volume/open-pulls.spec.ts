@@ -2,7 +2,8 @@
 // owner's decision of 2026-12-19 the landing page of the one entry "Pull Requests". The seed gives the volume org a
 // setting of the most repositories it may hold (`pull_overview` of `scripts/hub_test_volume.py`), and the lane runs no
 // GitHub reader, so most repositories are uncounted: the landing page with its bars per responsible person (ADR-1516
-// section 16), which add up to its total and span their card at every width, the sub-page with the whole
+// section 16), which add up to its total and span their card at every width, and its chart over time (section 17), the
+// sub-page with the whole
 // table, the open pull requests of the first repository (the core repository, whose read the seed keeps current: more
 // than one page), the former addresses that lead there and the setting page with the long list, beside the org's
 // membership, workgroups and devices at volume.
@@ -71,6 +72,12 @@ test('route:/o/:org/pulls', async ({ volume }, info) => {
   const counts = await bars.evaluateAll((all) => all.map((bar) => Number((bar as HTMLElement).dataset.count)));
   expect(counts[1]).toBe(2);
   await expect(page.getByTestId('pulls.one.total')).toHaveAttribute('data-count', String(counts[0]! + counts[1]!));
+  // the chart over time stands below the bars once the hub counted the past (section 17)
+  const history = page.getByTestId('open-pulls.history');
+  await expect(history).toHaveAttribute('data-state', 'ready', { timeout: 60_000 });
+  // the chart library draws on a wide screen only, below it an SVG (`ui/charts/Chart.tsx`)
+  const plot = history.locator('.uplot, [data-testid="monitoring.chart.sparkline"] svg').first();
+  await expect(plot).toBeVisible();
   // on a phone, a tablet and a desktop the bars span their card, each with its number inside it (ADR-3757)
   const before = page.viewportSize()!;
   for (const width of [360, 735, 1280]) {
@@ -83,6 +90,12 @@ test('route:/o/:org/pulls', async ({ volume }, info) => {
       }
       const number = (await bars.first().locator('.tabular-nums').boundingBox())!;
       expect(number.x + number.width).toBeLessThanOrEqual(card.x + card.width);
+      // the chart spans the page as the bars do, below them and with a readable height (ADR-3670)
+      const chart = (await history.boundingBox())!;
+      const line = (await plot.boundingBox())!;
+      expect(line.y).toBeGreaterThan(card.y + card.height);
+      expect(line.width).toBeGreaterThan(chart.width - 48);
+      expect(line.height).toBeGreaterThanOrEqual(width < 861 ? 64 : 120);
     }).toPass();
     // the bell of the header alone is left out: with this seed it shows "99+" and names the exact number
     const found = await layoutProblems(page);

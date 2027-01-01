@@ -38,7 +38,9 @@ the one merge executor carries it out.
    `hub_self_merge`) - and with the merge blockers of the head's records; `engine.passes` and `engine.failing` read the
    verdict as for a core pull request. A head without any check run or status fails the rule `checks` and is named
    `no_checks` (`NO_CHECKS`): nothing is green without a check, so the hub asks for its merge only once checks of
-   it passed, and until then only a person merges it.
+   it passed, and until then only a person merges it. A head whose read names no check gets no build (`BUILD_DUE` asks
+   for green ones), so the read itself holds it with that reason once nothing else is missing, and takes the hold back
+   when a check appears (`unchecked`, `UNCHECKED`).
 3. **The request** (`run_pass`, the job `records.outside_merge` every `INTERVAL_SECONDS`): a row with a build of its
    current head that was not asked yet (`CANDIDATES`, one range of `pull_record_pull_merge_ready`) is held by its
    primary key without waiting (`HELD`); when the installation still reaches its repository, the organization does not
@@ -79,8 +81,9 @@ Until #2550 is on the base branch, `conditions()` finds neither `agent_hub.autom
 `Conditions.self_merge` and answers the conditions without it (`SELF_MERGE`); the to-do of #2558 replaces that with the
 direct call once #2550 is merged.
 
-Statements (none while GitHub is called; ADR-1191): `BUILD_DUE` per pass of the reader, `PREVIOUS` and `KEEP` per row
-and, for a build, `HELD`, `REQUESTED` of an asked head, `outside.LISTED`, `ROW` and `HOLD`; `CANDIDATES`, `HELD`,
+Statements (none while GitHub is called; ADR-1191): `UNCHECKED` per read of a row, with `PREVIOUS`, `BARE` or `CHECKED`,
+`HELD`, `ROW` and `HOLD` only where it changes the hold; `BUILD_DUE` per pass of the reader, `PREVIOUS` and `KEEP` per
+row and, for a build, `HELD`, `REQUESTED` of an asked head, `outside.LISTED`, `ROW` and `HOLD`; `CANDIDATES`, `HELD`,
 `outside.LISTED`, `ROW`, the statements of `requests.enqueue_automatic`, and `ASKED` or `HOLD` per pass of the job;
 `AGAIN` with `ROW` and `JUDGED` per row it finds, `requests.RELEASE`, `outside_follow.ADMIT`, `outside_follow.FOLLOW`
 and `outside_follow.LEFT` per pass of the job `records.outside_follow`; and `ROW` with the workgroup's criteria per
@@ -242,6 +245,32 @@ rules documents alone, which has no release here, `LEFT_TO_A_PERSON`)."""
 ASKED_BEFORE = "asked"
 """The reason of a build that passes although the hub asked for the merge of its head before and that request ended: the
 hub asks once per head, so a person merges it (`_judge`)."""
+UNCHECKED: LiteralString = (
+    "SELECT CASE WHEN COALESCE(p.state = 'open' AND (p.facts ->> 'draft') = 'false'"
+    " AND (p.facts ->> 'checks') = 'none' AND (p.facts ->> 'mergeable') = 'clean'"
+    " AND (p.facts ->> 'head_sha') = p.head_sha AND (p.facts ->> 'base_ref') IS NOT NULL AND p.open_blockers = 0"
+    " AND p.merge_asked IS DISTINCT FROM p.head_sha"
+    " AND " + outside.BLOCKERS_1 + " = 0 AND " + outside.BLOCKERS_2 + " = 0, false)"
+    " THEN CASE WHEN COALESCE(p.merge_failure = 'held:no_checks' AND p.merge_head = p.head_sha"
+    " AND p.merge_base = (p.facts ->> 'base_ref'), false) THEN NULL ELSE 'hold' END"
+    " WHEN p.merge_failure = 'held:no_checks' AND p.merge_facts = '{}'::jsonb AND p.facts IS NOT NULL"
+    " AND (p.facts ->> 'checks') <> 'unknown' AND (p.facts ->> 'mergeable') <> 'unknown' THEN 'end' END"
+    " FROM hub.pull_record_pull p WHERE p.id = %s"
+)
+"""What the hub's newest read says of a row that gets no build because GitHub names no check at its head (module
+docstring, step 2), by its primary key: `hold` while everything else `BUILD_DUE` asks is there and the row does not say
+so yet, `end` when such a hold (`BARE`) is no longer true, else null. A read that failed or cannot tell the checks or
+the mergeability changes nothing, so a hold does not come and go while GitHub computes them."""
+BARE: LiteralString = (
+    "UPDATE hub.pull_record_pull SET merge_head = head_sha, merge_base = facts ->> 'base_ref',"
+    " merge_facts = '{}', merge_failure = NULL, merge_built_at = %(now)s WHERE id = %(id)s"
+)
+"""The head and the base of the newest read in place of a build, with no facts: what the hold `no_checks` stands on."""
+CHECKED: LiteralString = (
+    "UPDATE hub.pull_record_pull SET merge_head = NULL, merge_base = NULL, merge_facts = NULL, merge_failure = NULL,"
+    " merge_built_at = NULL WHERE id = %s"
+)
+"""The end of that hold: the row is as never built, so the job asks nothing for it and green checks build it first."""
 PREVIOUS: LiteralString = "SELECT merge_head, merge_failure FROM hub.pull_record_pull WHERE id = %s FOR NO KEY UPDATE"
 """The head and the outcome of the build `KEEP` replaces, by the row's primary key, held to the end of the transaction:
 read after GitHub answered, so a hold the job kept meanwhile is known."""
@@ -465,6 +494,11 @@ def _left_to_a_person(row: Any, repo: str) -> bool:
     read = row[10] if isinstance(row[10], Mapping) else {}
     if row[16] == row[1] or released(str(row[3] or "")) or released(str(read.get("base_ref") or "")):
         return True
+    if row[4] == {}:  # no build (`BARE`): the read tells a fork and, without the guard file, the base and the path
+        path = {branch for pair in STAND_IN_PATH for branch in pair}
+        bare = read.get("guard_file") is False
+        other = read.get("base_ref") not in hubfacts.DEFAULT_BASES or read.get("head_ref") in path
+        return read.get("head_ref") is None or (bare and other)
     # judged as an admin's pull request without an `off`: the two change without a build (`by_person`)
     fresh = (*row[:5], None, row[6], row[6], *row[8:ADMIN], True, *row[ADMIN + 1 : OFF], False)
     try:
@@ -683,6 +717,31 @@ def _hold(connection: Any, row: Any, reason: str, now: datetime, before: str | N
             detail={"number": int(row[4]), "reason": held.removeprefix(HELD_PREFIX), "merged_by": who},
         ),
     )
+
+
+def unchecked(context: Any, row_id: Any) -> None:
+    """After a read of the row `row_id` (`outside_read.read_due`): hold a head that lacks nothing but a check, or take
+    that hold back (`UNCHECKED`), without a call of GitHub and without a build. Nothing under the switches of `sweep`; a
+    failure is logged and left to the next read."""
+    if not outside_read.acting_in(context) or not merge_inputs.enabled(context.config.features):
+        return
+    try:
+        with transaction(context.pool) as connection:  # most reads change nothing, so they take no audit lock
+            if connection.execute(UNCHECKED, (row_id,)).fetchone() in (None, (None,)):
+                return
+        with outside_hold.announced(context.pool) as connection:
+            wait_audit_lock(connection)  # before the row (`_one`)
+            previous = connection.execute(PREVIOUS, (row_id,)).fetchone()
+            found = connection.execute(UNCHECKED, (row_id,)).fetchone()
+            if found == ("end",):
+                connection.execute(CHECKED, (row_id,))
+            elif found == ("hold",):
+                now = context.clock()
+                connection.execute(BARE, {"id": row_id, "now": now})
+                row = connection.execute(HELD, (row_id,)).fetchone()
+                _hold(connection, row, NO_CHECKS, now, previous[1] if previous[0] == row[5] else None)
+    except Exception:  # one row's failure never stops the reads
+        LOG.exception("records.outside_merge unchecked row=%s failed", row_id)
 
 
 def base_refusal(read: object, base: str) -> str | None:

@@ -18,10 +18,12 @@ once GitHub answered that the branch is there. Neither ID serves for anything el
 That authorization (`Recovery`) serves for these two writes, once each and in this order. Every write of the client
 takes it away before anything is checked (`Seen.taken`), and it comes back only for the text and only after GitHub
 confirmed the move. So a refusal, a failure, any other write or the finished text ends it, and the provider asks the
-hub's record again before each of the two writes. A recovery also takes away every ID the client had (`Seen.begins`),
-the commit it made among them. So a refused or a finished one leaves no write to the branch and none to the text: both
-need a new start with the reads of the ordinary way, the heads for a new tree and a new commit, and the open pull
-request for its text.
+hub's record again before each of the two writes, and before it repeats one GitHub answered with `401`. A recovery also
+takes away every ID the client had (`Seen.begins`), the commit it made among them. So a refused or a finished one leaves
+no write to the branch and none to the text, until the client reads anew in the ordinary way. The branch needs the heads
+again, for a new tree and a new commit. The text needs no commit: one read of the list of the open pull requests
+(`pulls`) names the open pull request of the branch again and gives the text back. Only that list read does; a read of
+the single pull request (`pulls/<number>`) gives nothing back (`Seen._read`).
 """
 
 from __future__ import annotations

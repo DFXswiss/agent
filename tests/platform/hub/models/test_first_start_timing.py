@@ -16,7 +16,7 @@ import pytest
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER
 from agent_hub.http import timing
-from agent_hub.models import access, pending
+from agent_hub.models import access, limits, pending
 from agent_hub.models.occasions import SUBSCRIPTION
 from agent_hub.scheduler import settings
 from agent_hub.scheduler import signals as scheduler_signals
@@ -28,6 +28,7 @@ from tests.platform.hub.models.pending_support import open_count
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import FABLE, _settings
 from tests.platform.hub.models.test_access_candidate_rows_timing import HUB_LINE, ROOM, SEEDED, _build
+from tests.platform.hub.models.test_occasions import _mark
 from tests.platform.hub.models.test_pinned import _desk, _obeying
 from tests.platform.hub.models.test_program_limits_timing import clone
 from tests.platform.hub.models.test_review_child import _features
@@ -50,6 +51,8 @@ CONVOY, HOLD_SECONDS = 8, 0.005
 """Other writers at the lock of the audit chain and how long each holds it: on 2026-12-31 production showed 7 and 10
 connections waiting for that lock. They hold it briefly here, so that the wait of the registration for all of them stays
 under the budget of a statement; what holders of 0.1 s cost it stands in the inventory of #4724."""
+HELD_SECONDS = 10.0
+"""The longest hold of a task row by another transaction, far over the maximum of the endpoint."""
 _LIVE = {
     "id": _v7("'live' || i"),
     "task_id": _v7("'task' || i"),
@@ -206,6 +209,65 @@ def test_a_subscription_stored_again_delays_a_row_behind_it_by_one_piece(  # noq
     assert registered <= MAXIMUM_MS
     stored = [access.RELEASE, access.STORED]
     assert keys.rows("SELECT count(*) FROM hub.access_decision WHERE trigger = ANY(%s)", stored) == [(0,)]
+
+
+@contextlib.contextmanager
+def _held_task(database: HubDatabase, session: str) -> Iterator[threading.Event]:
+    """Another transaction holds the task row of `session` until the end of the block, at most `HELD_SECONDS`, so that
+    a registration that waits for it is measured and does not stand for ever; set once it is free."""
+    taken, ended, free = threading.Event(), threading.Event(), threading.Event()
+
+    def holder() -> None:
+        with database.admin() as connection:
+            with connection.transaction():
+                connection.execute(
+                    "SELECT 1 FROM hub.task WHERE id = (SELECT task_id FROM hub.session WHERE id = %s) FOR UPDATE",
+                    (session,),
+                )
+                taken.set()
+                ended.wait(HELD_SECONDS)
+            free.set()
+
+    thread = threading.Thread(target=holder)
+    thread.start()
+    try:
+        assert taken.wait(10)
+        yield free
+    finally:
+        ended.set()
+        thread.join()
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(3600)
+@pytest.mark.parametrize("busy", [False, True], ids=["alone", "behind other writers"])
+def test_a_login_that_ends_a_block_holds_no_registration_up(
+    keys: Keys, parent: str, migrated_db: HubDatabase, caplog: pytest.LogCaptureFixture, busy: bool
+) -> None:
+    """#5159: the owner of hundreds of live sessions stores the own login again, which really ends a block, while
+    another transaction holds the task row of one of these sessions. A child registered meanwhile answers within the
+    maximum of the endpoint, and the worker ends the block, both before that row is free."""
+    caplog.set_level(logging.INFO, logger=timing.LOGGER)
+    [(owner,)] = keys.rows("SELECT owner_id::text FROM hub.session WHERE id = %s", parent)
+    [(other,)] = keys.rows("SELECT id::text FROM hub.session WHERE id <> %s ORDER BY id LIMIT 1", parent)
+    registered, ends = list[float](), list[float]()
+    with _convoy(migrated_db) if busy else contextlib.nullcontext():
+        for _ in range(FILLED_TRIES):
+            _mark(keys, limits.own_key(owner), "blocked", parent)
+            effects = Effects()
+            with keys.hub.pool.connection() as connection, connection.transaction():
+                pending.credential(connection, effects, UUID(owner), SUBSCRIPTION, keys.hub.clock())
+            with _held_task(migrated_db, other) as free, real_decisions(keys.hub):
+                begun = time.perf_counter()
+                effects.flush()
+                registered.append(_registered(keys, parent, caplog))
+                while keys.rows("SELECT 1 FROM hub.access_limit WHERE kind = 'blocked' AND ended_at IS NULL"):
+                    assert not free.is_set(), f"the block holds on: {registered}"
+                    time.sleep(0.01)
+                ends.append(round(time.perf_counter() - begun, 2))
+                assert not free.is_set(), registered
+    print(f"\na login that ends a block, busy={busy}: child registered meanwhile, ms: {registered}; ended s: {ends}")
+    assert max(registered) <= MAXIMUM_MS
 
 
 @contextlib.contextmanager

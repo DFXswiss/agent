@@ -31,6 +31,11 @@ code skips, and reads one (ADR-3234, `agent_hub.pulls.skips`).
 repositories, and `pulls.covered_read` reads their open pull requests, one pass every five seconds, in lanes and within
 the budget of each installation (ADR-4518, `agent_hub.pulls.covered`).
 
+`pulls.lives` reads, within the same budget, when the pull requests of the counted repositories were open, and
+`pulls.course` counts from it the course of the open ones over time for the page Pull Requests. Both are woken by the
+event, and look every five seconds as the safety net whether there is something to do (ADR-1516 section 17,
+`agent_hub.pulls.lives`, `agent_hub.pulls.course`).
+
 `pulls.red_branches` judges the listed branches from the stored checks and lists, at once after an event, with a
 sweep every minute behind it: which one is red, since when and why (ADR-4679, `agent_hub.pulls.redbranch`).
 
@@ -42,7 +47,7 @@ when a link's outcome is stored or a repository can no longer be read (ADR-4675,
 from __future__ import annotations
 
 from agent_hub.jobs import Job
-from agent_hub.pulls import history, linked, page_link, ready, reconciler, skips
+from agent_hub.pulls import course, frames, history, linked, lives, page_link, ready, reconciler, skips
 from agent_hub.pulls.covered import created as covered_created
 from agent_hub.pulls.covered import reader as covered_reader
 from agent_hub.pulls.covered import repos as covered_repos
@@ -87,5 +92,7 @@ JOBS = (
         wakeable=True,
     ),
     Job(covered_created.JOB, covered_created.PASS_SECONDS, covered_created.run_job, wakeable=True),
+    Job(lives.JOB, lives.PASS_SECONDS, lives.run_job, initial_delay_seconds=lives.PASS_SECONDS, wakeable=True),
+    Job(frames.COURSE, course.PASS_SECONDS, course.run_job, initial_delay_seconds=course.PASS_SECONDS, wakeable=True),
     redbranch.JOB,
 )

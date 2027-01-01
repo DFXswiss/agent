@@ -354,6 +354,17 @@ def test_a_repository_is_blocked_by_the_verdict_on_its_branch(desk: Desk, seed: 
     assert [repo["blocked"] for repo in get(desk, "/summary")["repos"]] == [False, True, True, False]
 
 
+def test_the_summary_answers_blocked_as_it_is_stored(desk: Desk, seed: Seed) -> None:
+    """KONZEPT E-101: the request reads the figure and works nothing out. Red on the old state: each request judged the
+    branches again."""
+    repo = seed.repo("dfxswiss/agent", reader="ok", reconcile_seconds=60)
+    seed.branch(repo, "develop", head_sha=SHA_A, ci="failure", light_state="red", light_since=seed.now)
+    for stored in (False, True):
+        seed.run("UPDATE hub.core_repo SET blocked = %(stored)s WHERE id = %(repo)s", {"stored": stored, "repo": repo})
+        body = get(desk, "/summary")
+        assert (body["repos"][0]["blocked"], body["blocked"]) == (stored, int(stored))
+
+
 def test_the_branches_and_their_verdicts_are_one_state(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch) -> None:
     """A verdict that commits on another connection between the read of the branches and the one of the verdicts is in
     neither; the next read has it in both. Red on the old state: the CI of the old head stood beside the new verdict."""
