@@ -224,8 +224,8 @@ def waiting(connection: store.Connection, org_id: UUID, lead: timedelta, now: da
 
 def _missed(kept: Sequence[Any], rows: Sequence[Any], earlier: Sequence[Any]) -> int:
     """How many rows changed since they were stored for another reason than the time: what is known now already gave
-    another answer when the hub last looked (`earlier`) than the one stored, however long ago that was. A row whose lists
-    are not read begins with the time alone (`plan.LISTS_WITHIN`), so it is none of them."""
+    another answer when the hub last looked (`earlier`) than the one stored, however long ago that was. A row whose
+    lists are not read begins with the time alone (`plan.LISTS_WITHIN`), so it is none of them."""
     before, after, then = (
         {(row["repo"], row["alias"], row["list"], row["entry"]): row for row in some} for some in (kept, rows, earlier)
     )

@@ -12,9 +12,9 @@
   `total` and ten a page, the first that is too old first. With the `reason` `to_merge` the new result waits in the open
   pull request `number`, to be merged by `due_at`. With `lists_refused` or `lists_not_read` no run can start, because
   the hub refused a list of the repository or could not read its lists. For the others the hub starts no further run
-  after the `tries`, and `reason` is that of the last one. `next_given_from` is the `--given-from` of their next page. A run with neither
-  `night` nor `started_by` renews rows before they are too old. `note` says that no run starts while the organization
-  has measured repositories and no setting.
+  after the `tries`, and `reason` is that of the last one. `next_given_from` is the `--given-from` of their next page.
+  A run with neither `night` nor `started_by` renews rows before they are too old. `note` says that no run starts while
+  the organization has measured repositories and no setting.
 - `measure stop --org ORG RUN`: an org admin stops a run; the results it has stay.
 - `measure setting --org ORG --task TASK [--free PERCENT]`: an org admin names the task the VMs belong to and are billed
   to, without which no run starts, and the share of each device's VM memory they leave free for other work.

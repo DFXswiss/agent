@@ -353,7 +353,7 @@ describe('the page of the measuring runs', () => {
       'Kein Lauf kann starten: Der Hub konnte die Listen des Repositorys nicht lesen.',
       'Kein Lauf kann starten: Der Hub hat eine Liste des Repositorys abgelehnt, weil er ihre Form nicht kennt oder sie zu lang ist.',
     ],
-  ] as const)('says in %s, on both pages, that no run can start without the lists', async (locale, unread, refused) => {
+  ] as const)('says in %s, on both pages, that no run starts without the lists', async (locale, unread, refused) => {
     const rows = [
       givenUpRow('hub/1', { tries: 0, reason: 'lists_not_read' }),
       givenUpRow('hub/2', { tries: 0, reason: 'lists_refused' }),
@@ -464,7 +464,8 @@ describe('the page of the measuring runs', () => {
   ] as const)('reads every page shown again on %s, and the rows stay meanwhile', async (_, news) => {
     const page = (entry: string, next: number | null) =>
       runPage([], { given_up: { total: 2, rows: [givenUpRow(entry)] }, next_given_from: next });
-    const { t, answer, further, reads } = await open(page('hub/1', 10), {}, 'en', '/given/all', () => page('hub/2', null));
+    const older = () => page('hub/2', null);
+    const { t, answer, further, reads } = await open(page('hub/1', 10), {}, 'en', '/given/all', older);
     expect(await screen.findAllByTestId('measuring.given')).toHaveLength(1);
     readOn('measuring.given.all.rows');
     await waitFor(() => expect(screen.getAllByTestId('measuring.given')).toHaveLength(2));

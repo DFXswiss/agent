@@ -489,6 +489,7 @@ def test_the_end_of_the_writing_names_its_row_at_once(
     core: str,
     sent: publish_frames.MemoryPublisher,
     monkeypatch: pytest.MonkeyPatch,
+    *,
     written: bool,
 ) -> None:
     def ends(_context: Any, _run: publish.Run) -> writer.Written:
@@ -600,7 +601,7 @@ def test_a_merge_takes_its_rows_off_the_page_at_once(
 @WRITERS
 @pytest.mark.parametrize("known", [True, False])
 def test_a_pull_request_into_another_base_takes_its_rows_off_the_page_at_once(
-    desk: Desk, seed: Seed, core: str, sent: publish_frames.MemoryPublisher, written: Written, known: bool
+    desk: Desk, seed: Seed, core: str, sent: publish_frames.MemoryPublisher, *, written: Written, known: bool
 ) -> None:
     """One the hub knew as one into develop, and one it hears of for the first time: neither brings the row there."""
     now = tries_failed(desk, seed, 0)
@@ -623,6 +624,7 @@ def test_rows_that_cannot_be_stored_leave_the_pull_request_as_it_was_written(
     core: str,
     sent: publish_frames.MemoryPublisher,
     monkeypatch: pytest.MonkeyPatch,
+    *,
     caplog: pytest.LogCaptureFixture,
     written: Written,
 ) -> None:
@@ -672,6 +674,7 @@ def test_a_new_list_of_develop_takes_its_rows_off_the_page_at_once(
     core: str,
     sent: publish_frames.MemoryPublisher,
     monkeypatch: pytest.MonkeyPatch,
+    *,
     branch: str,
 ) -> None:
     now = tries_failed(desk, seed, 3)
@@ -785,6 +788,7 @@ def test_a_repository_that_leaves_the_list_takes_its_rows_off_the_page_at_once(
     core: str,
     sent: publish_frames.MemoryPublisher,
     monkeypatch: pytest.MonkeyPatch,
+    *,
     job: str,
     overview: list[str],
 ) -> None:
