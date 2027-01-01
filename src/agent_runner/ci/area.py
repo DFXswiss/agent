@@ -840,15 +840,24 @@ class Area:
         return {"state": state, "automatic": automatic}
 
     async def hub_reports(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
-        """What the controller reported on the commit `sha` of `repo`, as the hub holds it (`ci.reports.HubReports`), so
-        the controller never reads GitHub for it (KONZEPT E-93); `unknown_op` while the device is not enrolled,
-        `hub_unavailable` when the hub did not answer, `request_invalid` for another body."""
+        """What the controller reported on the commit `sha` of `repo`, as the hub holds it, and the hub's decisions on
+        its `creations` without an answer and on the report GitHub `refused` as a check run (`ci.reports.HubReports`),
+        so the controller never reads GitHub for it (KONZEPT E-93); `age`: the seconds the controller runs. A
+        controller from before them names none of these and gets the record alone. `unknown_op` while the device is not
+        enrolled, `hub_unavailable` when the hub did not answer, `request_invalid` for another body."""
         if self.reports is None:
             raise LinkRefused("unknown_op")
         repo, sha = repo_name(body.get("repo")), body.get("sha")
         if repo is None or not isinstance(sha, str) or ci_reports.SHA.fullmatch(sha) is None:
             raise LinkRefused("request_invalid")
-        found: Mapping[str, Any] = await self.reports.read(repo.lower(), sha)
+        age, creations, refused = body.get("age", 0), body.get("creations", []), body.get("refused")
+        if type(age) is not int or age < 0 or not isinstance(creations, list):
+            raise LinkRefused("request_invalid")
+        if refused is not None and not isinstance(refused, Mapping):
+            raise LinkRefused("request_invalid")
+        if len(creations) > ci_reports.CREATIONS_MAX:
+            raise LinkRefused("request_invalid")
+        found: Mapping[str, Any] = await self.reports.read(repo.lower(), sha, age, creations, refused)
         return found
 
     async def release(self, body: Mapping[str, Any]) -> Mapping[str, Any]:

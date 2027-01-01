@@ -12,6 +12,8 @@
   on every item.
 - `bookings(desired)`: the hub takes the booking of a dedicated Mac on its `runtime` items (`billing.api >= 4`,
   `BOOKING_API`, ADR-1106).
+- `ticks(desired)`: the hub takes the single measurements of a combined `runtime` item (`billing.api >= 5`, `TICKS_API`,
+  ADR-062 section 3).
 - `exhausted(desired, org_id)`: the organization's credit is used up (only while active; an org the hub does not list
   is not exhausted).
 - `origin(conn, session)`: whose model access a session uses (AUD-04 W10): `platform` (the platform key; also a
@@ -44,6 +46,10 @@ recorded."""
 BOOKING_API = 4
 """From this level the hub takes the booking of a dedicated Mac on its `runtime` items (`booking_id`, ADR-1106,
 contracts/changes/MAC-BOOKING-RUNTIME.md); an older hub refuses the field, so the runner names it to none."""
+TICKS_API = 5
+"""From this level the hub takes the `ticks` of a combined `runtime` item (ADR-062 section 3,
+contracts/changes/ADR-062-ticks-of-a-runtime-item.md); an older hub refuses the field and could not charge a combined
+item exactly, so the runner sends it an item per tick, as before."""
 
 
 def level(desired: Mapping[str, Any] | None) -> int:
@@ -68,6 +74,11 @@ def bearers(desired: Mapping[str, Any] | None) -> bool:
 def bookings(desired: Mapping[str, Any] | None) -> bool:
     """The hub takes `booking_id` on a `runtime` item of a dedicated Mac (`BOOKING_API`)."""
     return level(desired) >= BOOKING_API
+
+
+def ticks(desired: Mapping[str, Any] | None) -> bool:
+    """The hub takes `ticks` on a `runtime` item (`TICKS_API`)."""
+    return level(desired) >= TICKS_API
 
 
 def active(desired: Mapping[str, Any] | None) -> bool:

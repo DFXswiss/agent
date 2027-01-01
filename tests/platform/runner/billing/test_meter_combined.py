@@ -1,9 +1,11 @@
-"""U-RUN-billing (ADR-062 section 3, combined items): the meter measures every tick and writes few `runtime` items. The
-sums per session, person and hour equal those of one item per tick, a crash between or within ticks loses and doubles
-nothing, and 60 sessions on one device send less than a tenth of the items."""
+"""U-RUN-billing (ADR-062 section 3, combined items): the meter measures every tick and writes few `runtime` items. They
+hold every tick as one item per tick gave it, so whatever the hub divides them by comes out the same; a crash between or
+within ticks loses and doubles nothing, 60 sessions on one device send less than a tenth of the items, and a hub that
+does not take the ticks gets an item per tick."""
 
 from __future__ import annotations
 
+import json
 import random
 from collections import Counter
 from datetime import UTC, datetime, timedelta
@@ -12,6 +14,8 @@ from typing import Any
 
 import pytest
 
+from agent_hub.billing import ticks
+from agent_hub.consumption import prices
 from agent_hub.costs.record import hour_parts
 from agent_runner import registry
 from agent_runner.billing import meter
@@ -20,6 +24,7 @@ from agent_runner.sessions.records import time_text
 from ..prompts.kit import run, setup
 from ..reconcile.rig import Rig
 from .test_meter import ACTIVE, T0, Recorder
+from .test_meter_triggered import SCHEMAS
 
 TICK = timedelta(seconds=meter.TICK_S)
 CPUS = (4, 8192, 60)
@@ -35,6 +40,8 @@ class Device:
         self.vms: list[meter.MeteredVm] = []
         self.sent = Recorder()
         self.before: list[dict[str, Any]] = []
+        self.combined = True
+        """The hub takes the ticks of an item (`billing.api` 5)."""
         self._through: dict[str, datetime] = {}
 
         async def source(_context: Any, _conn: Any) -> list[meter.MeteredVm]:
@@ -59,6 +66,7 @@ class Device:
                 vm_class="M6",
                 device_id="d",
                 bookings=True,
+                combined=self.combined,
             )
 
     async def stop(self, now: datetime) -> None:
@@ -76,6 +84,19 @@ def vm(name: str, *holders: tuple[str, str | None]) -> meter.MeteredVm:
 
 def moment(text: str) -> datetime:
     return datetime.fromisoformat(text)
+
+
+def in_ticks(item: dict[str, Any]) -> list[ticks.Tick]:
+    """The ticks of an item, as the hub reads them."""
+    found = ticks.of(moment(item["from"]), moment(item["to"]), item["runtime_ms"], item.get("ticks"))
+    assert found is not None, item
+    assert sum(tick.runtime_ms for tick in found) == item["runtime_ms"]
+    return found
+
+
+def by_tick(items: list[dict[str, Any]]) -> list[tuple[Any, ...]]:
+    """Every tick the items hold, with all they say about it."""
+    return sorted((*tick, *meter._bearing(item, 0)) for item in items for tick in in_ticks(item))
 
 
 def by_hour(items: list[dict[str, Any]]) -> Counter[tuple[Any, ...]]:
@@ -123,6 +144,7 @@ def test_the_sums_per_session_person_and_hour_equal_those_of_an_item_per_tick(ri
         assert len({key[3] for key in by_hour(device.before)}) == 3
         assert by_hour(device.sent.items) == by_hour(device.before)
         assert by_booking_hour(device.sent.items) == by_booking_hour(device.before)
+        assert by_tick(device.sent.items) == by_tick(device.before)
         assert len(device.sent.items) < len(device.before) / 2  # also with a change every few ticks
         for item in device.sent.items:
             length = (moment(item["to"]) - moment(item["from"])) / timedelta(milliseconds=1)
@@ -143,11 +165,14 @@ def test_sixty_sessions_send_less_than_a_tenth_of_the_items(rig: Rig, monkeypatc
             most = max(most, await device.tick(start + step * TICK))
         during = len(device.sent.items)
         await device.stop(start + 121 * TICK)
+        size = [len(json.dumps(items)) for items in (device.before, device.sent.items)]
         print(f"items: {len(device.before)} before, {during} after, {len(device.sent.items)} with the end")
+        print(f"bytes of their bodies: {size[0]} before, {size[1]} after")
         assert len(device.before) == 7200
         assert len(device.sent.items) <= 720
+        assert size[1] < size[0] / 5
         assert most <= meter.MAX_ITEMS
-        assert by_hour(device.sent.items) == by_hour(device.before)
+        assert by_tick(device.sent.items) == by_tick(device.before)
 
     run(rig, body)
 
@@ -167,8 +192,8 @@ def test_a_crash_between_or_within_ticks_loses_and_doubles_nothing(rig: Rig, mon
         service = SimpleNamespace(env=session_env)
         crash = {"on": False, "wrote": 0}
 
-        async def failing(*args: Any) -> int:
-            written = await combine(*args)
+        async def failing(*args: Any, **options: Any) -> int:
+            written = await combine(*args, **options)
             if crash["on"]:
                 crash["wrote"] += written
                 raise RuntimeError("the daemon died")
@@ -186,9 +211,14 @@ def test_a_crash_between_or_within_ticks_loses_and_doubles_nothing(rig: Rig, mon
                 await meter.tick(env.context, service)
         assert crash["wrote"] == 2  # an item was in the outbox of the transaction that died, twice
         crash["on"] = False
+        # an older hub that switched billing off: the nine ticks measured since are written, one by one
         session_env.desired = {"billing": {"api": 1, "active": False}}
-        assert await meter.tick(env.context, service) == 1  # metering switched off: what was measured is written
+        assert await meter.tick(env.context, service) == 9
         items = [found for kind, found in await pk.kit.outbox() if kind == "runtime"]
+        # the tick after a crash holds the time of those that died, so the two items have 23 ticks: 130 s and 120 s
+        assert [len(item.get("ticks", [])) for item in items] == [23, 23, *[0] * 9]
+        assert [item["runtime_ms"] for item in items[:2]] == [130_000, 120_000]
+        assert all(SCHEMAS.errors("outbox/objects.json#/$defs/body_runtime", item) == [] for item in items)
         assert {item["session_id"] for item in items} == {sid}
         assert [items[0]["from"], *(item["to"] for item in items)] == [
             *(item["from"] for item in items),
@@ -225,29 +255,61 @@ def mac(name: str, *sessions: str) -> meter.MeteredVm:
     return meter.MeteredVm(name, "mac", "mac", sessions, ("alice",) * len(sessions), (10, 32768, 1024))
 
 
-def test_the_time_of_an_item_is_spread_evenly_while_sessions_come_and_go(rig: Rig, monkeypatch: Any) -> None:
-    """The hub splits a Mac's item at the end of its minimum period, and every item where a price begins, in proportion
-    to time (`agent_hub.billing`). So wherever such a moment lies, the parts must be those of an item per tick."""
+def test_a_price_or_a_minimum_divides_the_items_as_it_divides_an_item_per_tick(rig: Rig, monkeypatch: Any) -> None:
+    """The hub divides an item where a price begins or a Mac's minimum period ends. Wherever such a moment lies, on a
+    tick or within one, each session has to the millisecond what an item per tick gives it, also when the ticks are not
+    of one length: 12 of 5,001 ms and 12 of 5,000 ms, by two holders, are no 24 of 5,000.5 ms."""
 
-    def after(items: list[dict[str, Any]], moment_: datetime) -> Counter[str]:
-        """The milliseconds per session after `moment_`, split in proportion as the hub does."""
-        sums: Counter[str] = Counter()
+    def after(items: list[dict[str, Any]], border: datetime) -> Counter[tuple[str, str]]:
+        """The milliseconds per VM and session after `border`, divided as the hub does."""
+        sums: Counter[tuple[str, str]] = Counter()
         for item in items:
             begin, end = moment(item["from"]), moment(item["to"])
-            sums[item["session_id"]] += round(item["runtime_ms"] * max(min((end - moment_) / (end - begin), 1), 0))
+            periods = [(0, begin, border), (1, border, end)] if begin < border < end else [(0, begin, end)]
+            parts = prices.spread(in_ticks(item), periods)
+            if end > border:
+                sums[item["vm_id"], item["session_id"]] += sum(tick.runtime_ms for tick in parts[-1])
         return sums
 
     async def body(env: Any) -> None:
         device = Device(env, monkeypatch)
         holders = [("a",), ("a", "b"), ("a", "b", "c"), ("a", "b"), ("a",)]
+        now, moments = T0, []
         for step in range(50):
-            device.vms = [mac("mac-1", *holders[step // 5 % 5])]
-            await device.tick(T0 + step * TICK)
-        await device.stop(T0 + 50 * TICK)
-        for step in range(1, 49):
-            border = T0 + step * TICK
-            sent, before = after(device.sent.items, border), after(device.before, border)
-            assert all(abs(sent[name] - before[name]) <= 5 for name in "abc"), step  # one tick is split to whole ms
+            device.vms = [mac("mac-1", *holders[step // 5 % 5]), vm("vm-1", ("a", "alice"), ("b", "alice"))]
+            await device.tick(now)
+            moments.append(now)
+            now += timedelta(milliseconds=5001 if step % 24 < 12 else 5000)
+        await device.stop(now)
+        assert len(device.sent.items) < len(device.before) / 4
+        for tick in moments:
+            for border in (tick, tick + timedelta(milliseconds=1300)):
+                assert after(device.sent.items, border) == after(device.before, border), border
+
+    run(rig, body)
+
+
+def test_a_hub_that_does_not_take_the_ticks_gets_an_item_per_tick(rig: Rig, monkeypatch: Any) -> None:
+    """An older hub refuses the field `ticks` and could only guess how a combined item is made up. So it gets what it
+    got before the items were combined, without the limit of a tick, and so does a hub that went back to an older
+    release while items were kept."""
+
+    async def body(env: Any) -> None:
+        device = Device(env, monkeypatch)
+        device.combined = False
+        device.vms = [vm(f"vm-{n:02}", ("a", "alice"), ("b", "bob"), ("c", None)) for n in range(5)]
+        assert [await device.tick(T0 + step * TICK) for step in range(3)] == [0, 15, 15]
+        assert device.sent.items == device.before
+        device.combined = True
+        assert [await device.tick(T0 + step * TICK) for step in range(3, 6)] == [0, 0, 0]
+        device.combined = False
+        assert await device.tick(T0 + 6 * TICK) == 60  # the three ticks kept and this one
+        assert await env.rows("SELECT id FROM runner.billing_item") == []
+
+        def in_order(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            return sorted(items, key=lambda item: (item["from"], item["vm_id"], item["session_id"]))
+
+        assert in_order(device.sent.items) == in_order(device.before)
 
     run(rig, body)
 
@@ -284,17 +346,22 @@ def test_a_mac_metered_before_the_update_is_written_at_once_and_only_once(rig: R
     run(rig, body)
 
 
-def test_an_item_kept_since_before_the_sharers_is_written_as_it_is(rig: Rig, monkeypatch: Any) -> None:
+@pytest.mark.parametrize("older", ["sharers = DEFAULT", "body = body - 'ticks'"])
+def test_an_item_kept_since_before_the_sharers_or_the_ticks_is_written_as_it_is(
+    rig: Rig, monkeypatch: Any, older: str
+) -> None:
     async def body(env: Any) -> None:
         device = Device(env, monkeypatch)
         device.vms = [vm("vm-1", ("a", "alice"))]
         for step in range(3):
             await device.tick(T0 + step * TICK)
         async with env.pool.connection() as conn, conn.transaction():
-            await conn.execute("UPDATE runner.billing_item SET sharers = DEFAULT")
+            await conn.execute(f"UPDATE runner.billing_item SET {older}")
         assert [await device.tick(T0 + step * TICK) for step in (3, 4)] == [1, 0]
         await device.stop(T0 + 5 * TICK)
         assert [item["runtime_ms"] for item in device.sent.items] == [10_000, 10_000]
+        whole = [[5000, 5000], [5000, 5000]]
+        assert [item.get("ticks") for item in device.sent.items] == [None if "ticks" in older else whole, whole]
 
     run(rig, body)
 

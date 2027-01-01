@@ -367,6 +367,38 @@ def test_a_price_that_begins_within_a_macs_item_leaves_its_minimum_alone(bill: B
     assert found == [(0, 14_400, 1), (1, 20_736_000, 1), (2, 14_400, 2)]
 
 
+@pytest.mark.parametrize(
+    ("later_minimum", "held", "charged_ms"),
+    [
+        (0, timedelta(hours=2), 0),  # a later list without a minimum: the 24 hours are paid, so they cover the hour
+        (0, timedelta(hours=24, minutes=30), HOUR_MS // 2),
+        (48, timedelta(hours=24, minutes=30), HOUR_MS // 2),  # one with a longer minimum: 24 hours were paid, not 48
+        (48, timedelta(hours=25), HOUR_MS),
+    ],
+)
+def test_a_later_list_leaves_the_minimum_an_assignment_paid(
+    bill: Bill, later_minimum: int, held: timedelta, charged_ms: int
+) -> None:
+    first, later = package_list(), package_list()
+    first["runtime"]["mac_minimum_hours"] = 24
+    later["runtime"]["mac_minimum_hours"] = later_minimum
+    session = _scene(bill, first)
+    assigned = bill.hub.clock()
+    _mac_request(bill, session, assigned)
+    mac: dict[str, Any] = {"vm_kind": "mac", "vm_id": "mac-0a1b2c3d", "size": "mac"}
+    bill.meter.until(assigned + timedelta(seconds=1))
+    assert bill.runtime(session, 1000, **mac) == ("ok", None)
+    bill.add_prices(later, bill.hub.clock(), version=2)
+    bill.meter.until(assigned + held)
+    assert bill.runtime(session, HOUR_MS, **mac) == ("ok", None)
+    found = bill.rows(
+        "SELECT price_version, quantity ? 'mac_request', (quantity->>'runtime_ms')::int, amount_micro_usd"
+        " FROM hub.charge ORDER BY origin_seq, part"
+    )
+    minimum = (1, True, 24 * HOUR_MS, 20_736_000)
+    assert found == [minimum, *([(2, False, charged_ms, charged_ms * 12 * PER // HOUR_MS)] if charged_ms else [])]
+
+
 def test_a_mac_without_a_minimum_or_a_request_is_charged_by_its_hours(bill: Bill) -> None:
     session = _scene(bill, package_list())  # no mac_minimum_hours
     _mac_request(bill, session, bill.hub.clock() - timedelta(hours=2))

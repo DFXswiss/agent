@@ -117,6 +117,8 @@
   (`release_gate.FACTS_MISSING`) take it out as well, since nothing may be written without them, but refuse nothing
   before their limit (`_facts_limit`): out of the queue it waits for them as above (`facts_pending`).
 - **Audited**: every transition is one `pr.merge_request` row (`requests.audit`).
+- **An end is an event**: once the end of a request is committed, the coordinator's next step of its pull request is due
+  (`requests.note_ended`), so what now holds the merge becomes a job without waiting for a sweep (ADR-3487 point 5).
 - **Outside the core repositories** (switch `pull_records_outside_hub`): a request of the origin `requests.OUTSIDE`
   takes the same claim, checks, assessment and write; only its pull request's facts are the row of
   `hub.pull_record_pull` (`requests.OUTSIDE_PULL` in `_facts`), and the assessor judges it on the hub's own build of
@@ -124,8 +126,10 @@
 
 What stays open between the second check and the write (a cancel, a revoke, a freeze or a merge blocker recorded in that
 moment) is not honoured, nor is a push of the base the hub has not heard of when the write is sent, nor one while the
-request waits in GitHub's merge queue; GitHub's expected head still refuses a moved head. Nothing here runs inside a
-request; every statement is keyed by an index (`20261218170000_merge_requests`).
+request waits in GitHub's merge queue; GitHub's expected head still refuses a moved head. Where the check right before
+the send stops the write, that send never goes out, and a cancel that came meanwhile ends the request, or after an
+attempt leaves it to the hub's facts (`_settle`). Nothing here runs inside a request; every statement is keyed by an
+index (`20261218170000_merge_requests`).
 """
 
 from __future__ import annotations
@@ -680,7 +684,22 @@ def revalidate(connection: Connection, row: tuple[Any, ...], now: datetime, asse
 def _settle(
     connection: Connection, row: tuple[Any, ...], reason: str, now: datetime, reasons: tuple[str, ...] = ()
 ) -> str:
-    """Settle the claimed request a check stopped with `reason`; what it came to (`_conclude`)."""
+    """Settle the claimed request a check stopped with `reason`; what it came to (`_conclude`). The request `row` is
+    the one its caller read under the row lock (`_fresh`): a cancel it carries comes first, as in `revalidate`, also
+    where the reason was found before the cancel came - by `_look` before `_out_of_queue`, or by the check right before
+    the send (`_proof`, `_proof_lost`). Without an attempt no write of it can have merged - every send of this claim
+    before the stopped one got GitHub's definite refusal -, so it ends `cancelled`, as the check would have ended it.
+    With an attempt (`_hides`) an earlier write may merge, or a person merge by hand, after this claim read GitHub's
+    answer (`_retried`), and that merge may be the very reason the send was stopped: the hub's facts settle it
+    (`_unsettled_end`; Review 1 of #4907) - `merged` with the proof (`PROVEN`, which the caller ends with `_proven`),
+    else it waits for them as every request a cancel stops after an attempt. Where the check itself saw the cancel
+    (`reason` `cancelled`), GitHub's answer of this claim still ends it at once, unless the reader's row shows the
+    merge by now. Before the follow-up of #4837 (point 1), a freeze, an exemption that went or facts that moved put
+    the request back to `queued` with its mark, and without a writer and without proof it never ended."""
+    if row[CANCEL]:
+        if _hides(row) and (reason != "cancelled" or _merge_known(connection, row)[0]):
+            return _unsettled_end(connection, row, now, MERGE_UNCONFIRMED, begins=True)
+        reason = "cancelled"
     if reason == REQUEUED:
         _requeue(connection, row, reason, now, attempt=False)
         return reason
@@ -1411,8 +1430,10 @@ def _out_of_queue(
             return "lost"
         out = cast(tuple[Any, ...], _update(connection, fresh, "enqueued_at = NULL", ()))
         now = clock()
-        if reason == release_gate.FACTS_MISSING and cast(datetime, out[CREATED]) > now - timedelta(
-            seconds=_facts_limit(connection, out)
+        if (
+            reason == release_gate.FACTS_MISSING
+            and not out[CANCEL]  # a cancel that came after the look ends it (`_settle`)
+            and cast(datetime, out[CREATED]) > now - timedelta(seconds=_facts_limit(connection, out))
         ):
             reason = policy.FACTS_PENDING
             _wait_queued(connection, out, now, reason)
@@ -1947,6 +1968,7 @@ def _settle_waiting(pool: Pool, clock: Callable[[], datetime]) -> int:
             _confirmed(pool, clock, claimed)
         except Exception:  # one request's failure never stops the pass; `_EXPIRED` keeps its waiting reason
             LOG.exception("merging.execute waiting request failed")
+        requests.note_ended(pool, claimed[ID])
         moved += 1
     return moved
 
@@ -1979,6 +2001,7 @@ def _settle_tried(pool: Pool, clock: Callable[[], datetime]) -> int:
         except Exception:  # one request's failure never stops the pass; its lease returns it to the queue
             LOG.exception("merging.execute proven request failed")
             continue
+        requests.note_ended(pool, claimed[ID])
         moved += ended == "merged"  # a claim fenced meanwhile (`lost`) or a failure carried nothing to a new state
     return moved
 
@@ -2021,6 +2044,8 @@ def run_pass(
             except Exception:  # one request's failure never stops the pass; its lease returns it to the queue
                 LOG.exception("merging.execute request failed")
                 break
+            finally:  # every claimed request, also one whose run failed after its end was committed
+                requests.note_ended(pool, claimed[ID])
             if not _goes_on(claimed, ended):
                 break
     return moved

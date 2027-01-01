@@ -51,6 +51,7 @@ A merge into `main` of `dfxswiss/agent` is never asked here (ADR-1821 section 5)
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -59,10 +60,12 @@ from uuid import UUID
 
 import psycopg
 from psycopg.types.json import Jsonb
+from psycopg_pool import ConnectionPool
 
 from agent_hub.audit.chain import AuditRow, hold
 from agent_hub.audit.recorder import unchanged
 from agent_hub.automerge import release_hold
+from agent_hub.coordinator import noted
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
@@ -76,6 +79,7 @@ from agent_hub.records import outside as outside_records  # imports nothing of t
 from agent_hub.release import text as release_text
 
 Connection = psycopg.Connection[Any]
+LOG = logging.getLogger("agent_hub.merging")
 AUDIT = "pr.merge_request"
 READ_AUDIT = "read.workgroup.merge_requests"
 OUTSIDE = policy.OUTSIDE
@@ -1381,6 +1385,29 @@ def facts_kept(connection: Connection, org: UUID, repo: str, number: int) -> boo
     one (the unique index `merge_request_live`); one the executor holds right now is left to its own recheck."""
     done = connection.execute(_FACTS_KEPT, (org, repo, number, policy.FACTS_PENDING))
     return bool(done.rowcount)
+
+
+_ENDED_PULL = (
+    "SELECT r.id, m.number FROM hub.merge_request m JOIN hub.core_repo r ON r.org_id = m.org_id"
+    " AND r.full_name = m.repo AND r.unlisted_at IS NULL AND r.coordinated"
+    " WHERE m.id = %s AND m.ended_at IS NOT NULL"
+)
+"""The core pull request of a merge request that ended: its primary key and the unique name of a listed repository."""
+
+
+def note_ended(pool: ConnectionPool[Connection], request: UUID) -> None:
+    """After the commit of what may have ended the merge request, of any origin, also without a link: the coordinator's
+    next step of its pull request is due (`agent_hub.coordinator.noted`), so it does not wait for the sweep. A request
+    that did not end, or of no core repository, notes nothing. A failed read is only logged: the caller's own work is
+    committed, and the sweep takes the step then."""
+    try:
+        with pool.connection() as connection:
+            found = connection.execute(_ENDED_PULL, (request,)).fetchone()
+    except psycopg.Error:
+        LOG.exception("merge request=%s: its end could not be noted", request)
+        return
+    if found is not None:
+        noted.note_pull((found[0], int(found[1])))
 
 
 _WRITTEN = (

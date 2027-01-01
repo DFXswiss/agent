@@ -1202,7 +1202,7 @@ def test_whose_pull_requests_the_rule_reaches_is_what_the_hub_keeps(world_: Worl
     task, _session = world_.checkpoints.outbox.session()
     involve(world_.checkpoints, 1, task, "A" * 43, "pushed")
     assert not _covered(world_)
-    involve(world_.checkpoints, 1, task, "B" * 43, "created")
+    involve(world_.checkpoints, 1, task, "E" * 43, "created")
     assert _covered(world_)
     set_pull(world_.checkpoints, 1, author="another-account")  # the sessions act with another account from now on
     assert _covered(world_)
@@ -1212,7 +1212,7 @@ def test_a_foreign_author_stays_foreign_after_the_repository_was_replaced(world_
     """The creation of the old pull request of the number says nothing about the new one under the same name."""
     world_.open(1, "a.py", author="dev-one")
     task, _session = world_.checkpoints.outbox.session()
-    involve(world_.checkpoints, 1, task, "B" * 43, "created")
+    involve(world_.checkpoints, 1, task, "E" * 43, "created")
     assert _covered(world_)
     [(created,)] = world_.desk.rows("SELECT created_at FROM hub.core_pull WHERE number = 1")
     set_pull(world_.checkpoints, 1, created_at=created + timedelta(hours=1))  # somebody else's, opened later
@@ -1241,7 +1241,7 @@ def test_the_pull_request_of_a_merge_owner_s_own_account_is_reached(world_: Worl
 def test_a_task_s_pull_request_of_any_account_gets_its_base_merge(world_: World) -> None:
     ident = _behind(world_, "a.py", author="another-account")
     task, _session = world_.checkpoints.outbox.session()
-    involve(world_.checkpoints, 1, task, "B" * 43, "created")
+    involve(world_.checkpoints, 1, task, "E" * 43, "created")
     world_.step()
     assert _ended(world_, ident) == ("queued", basetake.TAKING)
 

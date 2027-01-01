@@ -43,7 +43,10 @@ account, or whose task ended, has no link auto-merge would still take and so was
   place of a finished older one and are not decided again under the audit lock with every pass (as `hubdecide.WAITING`
   does for the link path, kept apart from it).
 - **Why it waits**: audited `pr.merge_held` on the pull request (`target_kind` `pull`) with the reason and who can merge
-  it, once per head and reason in this process (`TOLD`, memory only: a restart audits a standing reason once more).
+  it, once per head and reason in this process (`TOLD`, memory only: a restart audits a standing reason once more). A
+  draft waits for the hub (`draft`) only while a further Ready may follow: a person's hold (`draft_hold`), used up
+  attempts (`attempts_exhausted`) and a written Ready the reader saw no way back from (`ready_final`) wait for a
+  person (`readying.PERSON_GOES_ON`).
 - **Bounds**: each hubdecide statement reads and asks whose of a window of at most `hubdecide.UNLINKED_ASKED_LIMIT`
   pull requests after its cursor, in the order of their keys, and the cursor never passes one of this path the pass did
   not go through (`hubdecide._UNLINKED_AFTER`), so none is hidden behind the others; at most `PER_PASS` are
@@ -273,8 +276,8 @@ WAITS_FOR_THE_HUB = frozenset(  # `link_conditions` waits for a person: the link
 )
 """The reasons after which the hub goes on by itself once they pass (`merged_by` `hub`), `busy` among them (the
 executor's queue was locked when the pass asked, `_hand_over`: the next pass asks again); every other one waits for a
-person's step (an `off`, a draft hold, the switch, a missing merge account, a release base, a conflict, a review with a
-defect)."""
+person's step (an `off`, a draft the hub marks ready no more, `readying.PERSON_GOES_ON`, the switch, a missing merge
+account, a release base, a conflict, a review with a defect)."""
 
 
 def _hand_over(connection: Connection, row: tuple[Any, ...], number: int, now: datetime, attempt: int) -> str | None:
@@ -360,8 +363,8 @@ def _decide_one(
             outcome = readying.ordered(
                 connection, repo_id, number, str(head), head_key=decided.head_key, now=now, paced=True
             )
-            if outcome == readying.HELD:
-                missing = "draft_hold"
+            # no further Ready of the head follows by itself: the audit names why, and that a person goes on
+            missing = readying.PERSON_GOES_ON.get(outcome, missing)
         _told(connection, row, number, missing, now, causes=causes)
         return False, built
     reason = _hand_over(connection, row, number, now, int(attempts) + 1)
