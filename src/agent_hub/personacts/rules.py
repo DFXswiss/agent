@@ -13,7 +13,8 @@ It is refused with `409 conflict` and a reason, in this order:
   own record yet (`rights`).
 - `right_unread`, `right_missing`: the hub has no read of their right in the repository within `rights.MAX_AGE`, or
   GitHub gives them less than `admin`. The role in the organization of the platform plays no part.
-- `facts_missing`: the hub has not read the changed files of exactly this head yet.
+- `facts_missing`: the hub does not know the changed files of exactly this head: it has not read them yet, or could not
+  read all of them, as with the 3,000 or more files of which GitHub lists no more.
 - `rules_mixed`: the head changes other files too; no release helps.
 - `rules_unchanged`: the head changes no rules document, so there is nothing to release.
 

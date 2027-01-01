@@ -213,3 +213,23 @@ def test_every_page_of_the_ci_runs_of_a_task_stays_below_the_maximum(
         assert "ci_head_open_task" in plan, plan
         assert "ci_placement_open" not in plan, plan  # never the queue of the whole hub
         assert "Seq Scan on ci_" not in plan, plan
+    # one task bears the whole queue: the most checks a page can be picked from
+    with migrated_db.admin() as admin, admin.transaction():
+        volume.ci_waits_of_one(admin, source)
+    quiet(migrated_db, "hub.ci_head", "hub.ci_check", "hub.ci_placement")
+    whole = volume.WAITING_HEADS * volume.WAITING_CHECKS
+    queue = owner.execute("SELECT id::text FROM hub.ci_placement ORDER BY priority, created_at, id").fetchall()
+    assert len(queue) == whole
+    last = queue[whole - waits.WAITING_PAGE - 1][0]
+    alone = measure(
+        ops,
+        monkeypatch,
+        {
+            "the last of a whole queue": f"{waiting}&waiting_before={last}",
+            "the first of a whole queue": waiting,
+        },
+        "ci-runs",
+    )
+    assert alone["the first of a whole queue"]["waiting_next_before"] == queue[waits.WAITING_PAGE - 1][0]
+    assert alone["the last of a whole queue"]["waiting_next_before"] is None
+    assert [len(answer["waiting"]) for answer in alone.values()] == [waits.WAITING_PAGE] * 2

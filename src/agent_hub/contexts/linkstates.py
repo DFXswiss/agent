@@ -941,7 +941,9 @@ def _settle_sql() -> str:
         " INSERT INTO hub.pr_link_watch AS w (wg_id, epoch, tag, state, checked_at, polled_at)"
         ' SELECT wg_id, epoch, tag, state, %(now)s, %(now)s FROM free ORDER BY wg_id, epoch, tag COLLATE "C"'
         " ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET state = EXCLUDED.state, conflict_key = NULL,"
-        " conflict_since = NULL, conflict_at = NULL, reason = NULL, checked_at = EXCLUDED.checked_at,"
+        " conflict_since = NULL, conflict_at = NULL, reason = NULL,"
+        # never back: a report that locked the row first may have stored a later time (`watch`, module docstring)
+        " checked_at = GREATEST(EXCLUDED.checked_at, w.checked_at),"
         " polled_at = EXCLUDED.polled_at WHERE w.state NOT IN ('merged', EXCLUDED.state) RETURNING w.epoch, w.tag"
     )
 

@@ -1457,6 +1457,9 @@
   "src/agent_hub/notifications/routes.py": {
    "LIST_MAX": "page"
   },
+  "src/agent_hub/notifications/signals.py": {
+   "LAPS_MAX": "retry"
+  },
   "src/agent_hub/notifications/steps.py": {
    "MAX_ATTEMPTS": "retry",
    "OFFLINE_LIMIT": "time"
@@ -1662,6 +1665,7 @@
   },
   "src/agent_hub/prflow/plan.py": {
    "LIMITED_TRIES": "retry",
+   "RERUNS_LIMIT": "answer",
    "STATUS_LIMIT": "external",
    "UNSENT_WAIT_MAX": "time"
   },
@@ -2000,7 +2004,6 @@
    "TASKS_MAX": "page"
   },
   "src/agent_hub/sessions/work.py": {
-   "OPERATIONS_MAX": "page",
    "WAITS_MAX": "answer"
   },
   "src/agent_hub/sessions/work_cap.py": {
@@ -2411,7 +2414,8 @@
    "MAX_ROWS": "answer"
   },
   "src/agent_runner/ci/measuring_program.py": {
-   "LINE_MAX": "size"
+   "LINE_MAX": "size",
+   "READY_LIMIT_S": "time"
   },
   "src/agent_runner/ci/placed.py": {
    "RESULT_MAX": "size",

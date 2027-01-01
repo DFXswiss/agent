@@ -1432,8 +1432,8 @@ def test_a_task_that_handed_the_pull_request_back_goes_after_the_one_that_drives
 
 def test_a_delivered_job_shows_what_the_machine_counts_for_it(desk: Desk, seed: Seed) -> None:
     """The field `work` of a delivered fix job (ADR-3364, ADR-3368): the time the machine orders it again at, later with
-    a check run that ended after the delivery; until then a running check run of the head, or a subagent at work on
-    another pull request of the task, is what it waits for."""
+    a check run that ended after the delivery; until then a running check run of the head, or a subagent that pushed
+    nothing yet, is what it waits for. Work of another pull request never holds it (ADR-3364, decision 1)."""
     world = work_world(desk, seed)
     given, repeat = seed.now - timedelta(minutes=5), timedelta(minutes=30)
     times = {"at": format_time(given), "delivered_at": format_time(given)}
@@ -1462,15 +1462,18 @@ def test_a_delivered_job_shows_what_the_machine_counts_for_it(desk: Desk, seed: 
     ended = seed.now - timedelta(minutes=1)
     seed.run("UPDATE hub.core_check SET status = 'completed', completed_at = %(at)s", {"at": ended})
     assert works(desk)[3] == {**resting, "until": format_time(ended + repeat), "overdue": False}
-    # only a push tells what a subagent writes, so its work on number 8 may be for this job
+    # only a push tells what a subagent writes: before its first one it may be for this job
     seed.child(world["led"], desk.scene.wg, str(desk.scene.writer.id), "working")
     helper = str(desk.fleet.rows("SELECT id FROM hub.session WHERE task_id = %s AND depth = 1", world["led"])[0][0])
-    row = {"id": seed.id(), "org_id": seed.org, "repo_id": world["app"], "number": 8, "task_id": world["led"]}
+    by = {"kind": "session", "id": helper}
+    found = works(desk)[3]
+    assert (found["kind"], found["step"], found["by"]) == ("waiting", "work_running", by)
+    # once it pushed number 8 it works there, and holds this job no longer
+    row ={"id": seed.id(), "org_id": seed.org, "repo_id": world["app"], "number": 8, "task_id": world["led"]}
     link = {"operation_id": seed.id(), "role": "pushed", "source": "operation", "at": seed.now, "session_id": helper}
     seed.insert("core_pull_task", {**row, **link})
     rows = works(desk)
-    by = {"kind": "session", "id": helper}
-    assert (rows[3]["kind"], rows[3]["step"], rows[3]["by"]) == ("waiting", "work_running", by)
+    assert rows[3] == {**resting, "until": format_time(ended + repeat), "overdue": False}
     assert (rows[8]["kind"], rows[8]["by"]) == ("running", by)
 
 

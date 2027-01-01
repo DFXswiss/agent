@@ -2124,6 +2124,7 @@ def test_a_stale_answer_after_the_delivery_is_corrected(scene: Scene) -> None:
     and GitHub's right answer turns the CI green."""
     pull, branch = first_checks_alone(scene, FAIL_21, LEFT, check_run("lint", 30))
     delivered(scene, pull.head_sha, 22, "success")
+    ended = scene.clock()
     unfinished = ran(22, "SUCCESS") | {"status": "IN_PROGRESS", "conclusion": None, "completedAt": None}
     pull.contexts = [unfinished, LEFT, check_run("lint", 30)]
     branch.contexts = [ran(22, "SUCCESS"), LEFT, check_run("lint", 30)]
@@ -2131,6 +2132,9 @@ def test_a_stale_answer_after_the_delivery_is_corrected(scene: Scene) -> None:
     scene.run(60)
     assert scene.pull(11, "ci") == ("pending",)
     assert reads_of_11(scene, count) == 1
+    # awaited with the result and the end the delivery stored (`store.stored_pulls`)
+    awaited = [row for last in scene.reader.answers.values() for row in last.awaited]
+    assert [(row.github_id, row.conclusion, row.completed_at) for row in awaited] == [(22, "success", ended)]
     pull.contexts = branch.contexts
     for _ in range(8):
         scene.run(60)

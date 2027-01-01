@@ -31,13 +31,14 @@ from .plan import Assessment, Intent
 SETTLE = timedelta(minutes=5)
 """How long after its opening a pull request without a task counts as unled; its entry on GitHub waits as long
 (`cistatus`)."""
-IS_ONE = (
-    f"p.created_at <= now() - interval '{SETTLE.total_seconds():.0f} seconds'"
-    " AND NOT EXISTS (SELECT 1 FROM hub.core_pull_task ct JOIN hub.task t ON t.id = ct.task_id"
+NO_TASK = (
+    "NOT EXISTS (SELECT 1 FROM hub.core_pull_task ct JOIN hub.task t ON t.id = ct.task_id"
     " WHERE ct.repo_id = p.repo_id AND ct.number = p.number"
     f" AND t.state <> 'closed' AND {coordinator._TASK_LINK})"
 )
 """Over the rows `p` of `hub.core_pull` and `r` of `hub.core_repo`, by the index `core_pull_task_pull`."""
+IS_ONE = f"p.created_at <= now() - interval '{SETTLE.total_seconds():.0f} seconds' AND {NO_TASK}"
+"""Over the same rows."""
 WAIVED = frozenset({"missing", "invalid"})
 """The states of Review 1 that say nobody reviewed the head; one with defects waits for its fix, which is a new head."""
 WANTED = frozenset({"missing", "failed"})
