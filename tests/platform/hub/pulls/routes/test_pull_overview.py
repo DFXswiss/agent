@@ -1096,8 +1096,11 @@ def test_a_save_shows_the_new_setting_with_its_counts_by_its_own_event(
     put(desk, ["example-org/docs", "example-org/app"], counted=False)
     assert len(frames(published)) == before + 1
     assert saved[-1] == (nextstore.SAVED_JOB, 0.0)
-    # the save's frame alone: the stored row still holds the old setting
-    assert plain(get(desk, counts_path(desk)))["repos"] == [{"repo": "example-org/app", "open": 2}]
+    # the save's frame alone: the stored row still holds the old setting, the other repository after it (ADR-4518)
+    assert plain(get(desk, counts_path(desk)))["repos"] == [
+        {"repo": "example-org/app", "open": 2},
+        {"repo": "example-org/docs", "open": 1},
+    ]
     assert nextstore.settle_saved(desk.hub.app.state.hub) == 1
     assert len(frames(published)) == before + 2
     found = get(desk, counts_path(desk))
