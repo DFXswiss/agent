@@ -365,7 +365,9 @@ def _mirrored(ops: Ops, kind: str, number: int, conclusion: str, at: datetime, *
     `workflow`, None while the mirror does not know it, or another `app`, whose run has none."""
     columns = "sha, context, state" if kind == "status" else "head_sha, name, status, conclusion, suite_id, app_slug"
     app, workflow = changes.get("app", "github-actions"), changes.get("workflow", "ci")
-    values = ["ci", conclusion] if kind == "status" else ["ci", "completed", conclusion, number, app]
+    values: list[str | int] = ["ci", conclusion]
+    if kind != "status":
+        values = ["ci", "completed", conclusion, number, app]
     digest = ("", "") if kind == "status" else (", fact_digest", ", sha256('x')")
     ops.desk.execute(
         f"INSERT INTO hub.gh_{kind} (id, repository_id, {columns}, as_of, written_at, source, seq, owner{digest[0]})"

@@ -33,9 +33,13 @@ agent-platform wg coordinator-figures --wg <wg_id> --task <task_id> --task <task
   When several of the named tasks with the mode share it, its figures come from the rows of the coordinator in all of them, for each of these tasks as in the groups, so a group never looks better than its tasks.
   A job is `lost` or came again on purpose by the rows of its own task alone; the same job for one head from two tasks is `doubled`, and `items` names the task whose job it was.
   A hand-over is the one exception: the hub leads an open pull request in one task at a time, so a task whose every row about it came after the last one of another task took it over from that one.
-  The same job ordered once more by the new task is then `repeated`, unless the review it asks for was there already, and its first row follows a job the other task left behind.
+  The rows `start` and `closed` do not count for this, because a task writes them without leading the pull request: a task that stays open after the hand-over goes on with `start`.
+  The same job ordered once more by the new task is then `repeated` when no session had got it, when its delivery was at least 15 minutes ago, or when it has another cause; before that it is `doubled`, as within one task.
+  It is `doubled` as well when the review it asks for was there already.
+  That the hub started a session for the new task does not make it `repeated`, because another session had the job before.
+  The first row of the new task follows a job the other task left behind.
   What the new task doubles or loses itself counts as everywhere, and rows of two tasks by turns are no hand-over.
-  Only a question that names both tasks shows a hand-over; without the new task a job left behind stays `lost`.
+  Only a question that names both tasks shows a hand-over; without the new task a job left behind stays `lost`, unless the other task wrote a further step within the 2 hours.
 - A task has the mode when the mode is on now or the audit holds a row of the coordinator for it in the period.
 - A row of the coordinator that names neither a pull request nor a head means the one with the highest number at that time, as the driver takes it.
 - Two repositories may each have a pull request of the same number in one task: a row of the coordinator then belongs to the one that had the head the row names.
@@ -67,7 +71,7 @@ A figure nothing can be computed for has `count` null and a code in `not_measure
 - `repeated`: the same done again on purpose, which is no error:
   - a job whose delivery was at least 15 minutes ago, or whose session ended so that the hub started another one for it, or that nobody had taken when another step replaced it;
   - a job `hand_back` nobody had taken, given once more after its decision failed (`step_failed`);
-  - a job of a task that took the pull request over from the one that ordered it first;
+  - a job of a task that took the pull request over from the one that ordered it before, when no session had got it or its delivery was at least 15 minutes ago;
   - a job `fix_checks` or `write_back` for another cause than the one before;
   - a review of a head whose review of the same run before was not clean or did not count;
   - as many further review sessions of a head as its review jobs came again on purpose;

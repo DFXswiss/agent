@@ -8,7 +8,7 @@ definitions follow docs/pr-process-measurement.md where that document has one.
 - **Pull requests**: those of a task created in the period. One that several tasks share counts once in a group. With
   the mode it has the coordinator's rows and the marks of all of them, for each task as for a group (`_joined`), so a
   group never looks better than its tasks; what is lost or came again on purpose is judged by each task's own rows
-  (`_One.by_task`), and by those of a task that took the pull request over from it (`_taken_over`).
+  (`_One.by_task`), and by those of a task that took the pull request over from it (`_taken_over`, `_handed`).
 - **Published**: the arrival of the head the first Review 1 names. It exists with and without the mode.
 - **A fix**: a head no comparison proved to have the same own change as a reviewed one (`Pull.same`), so a head that
   only takes the base branch in, or changes only lists, is none.
@@ -41,7 +41,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.pulls.derive import APART, FAILURE
 
 from .failing import STEP_FAILED
-from .machine import CLOSED, HAND_BACK, REVIEW_IDLE
+from .machine import CLOSED, HAND_BACK, REVIEW_IDLE, START
 
 WAIT = timedelta(minutes=10)
 """A longer time between two events of a pull request is a wait (the criterion "No unnamed wait" of the trial)."""
@@ -58,6 +58,10 @@ CLEAN = "no_defect"
 SESSION_ENDED = "session_ended"
 """The reason of a job's row when the hub started a main session for it (`store.SESSION_ENDED`)."""
 REVIEW_JOBS = frozenset({"job_review_1", "job_review_2"})
+NOT_LED = frozenset({START, CLOSED})
+"""The steps whose rows do not say that their task led the pull request (`_led`). In `START` the coordinator has no pull
+request it may decide for the task, as after another task took it over (`store.SOLE`); the row of the end (`CLOSED`)
+every task with the pull request may get."""
 NO_PULL, NO_REVIEW, NO_MERGE, NO_MODE = "no_pull", "no_review", "no_merge", "no_mode"
 SKIPPED, PERMITTED = "skipped", "permitted"
 CLOCKS = timedelta(minutes=1)
@@ -206,10 +210,21 @@ class Task:
 
 
 @dataclass(frozen=True)
+class _Led:
+    """The time in which a task led a pull request, by its rows about it without those of `NOT_LED`."""
+
+    first: datetime
+    last: datetime
+    followed: datetime | None
+    """Its first row without a reason: what follows a job that another task left behind (`_lost`)."""
+
+
+@dataclass(frozen=True)
 class _One:
     """A pull request in its task, with the coordinator's rows about it, everything up to the end of the period."""
 
     task: str
+    """Of several tasks with the mode that share it, the first one (`_whole`)."""
     mode: bool
     pull: Pull
     steps: tuple[Step, ...]
@@ -233,7 +248,22 @@ class _One:
             found.setdefault(step.task, []).append(step)
         return [tuple(steps) for steps in found.values()]
 
-    # each finding is computed once, however many groups count the pull request
+    # each finding is computed once, however many tasks share the pull request and however many groups count it
+    @cached_property
+    def led(self) -> dict[str, _Led]:
+        """When each task led it; a task without a row that says so is not among them."""
+        return _led(self)
+
+    @cached_property
+    def jobs(self) -> int:
+        """The rows that order a job: a row with a reason repeats what an earlier one ordered."""
+        return sum(step.job is not None and step.reason is None for step in self.steps)
+
+    @cached_property
+    def moves(self) -> list[tuple[datetime, int]]:
+        """The beginnings and the ends of its jobs, in order of time."""
+        return sorted(_moves(self))
+
     @cached_property
     def waits(self) -> list[tuple[datetime, int]]:
         return [] if self.unclear else _waits(self)
@@ -345,8 +375,10 @@ Part = tuple[Task, list[_One]]
 """A task and its pull requests (`_of_task`), computed once for every group."""
 
 
-def _whole(one: _One, sharing: Sequence[_One]) -> _One:
-    """The pull request with the rows and the marks of all tasks `sharing` it, itself among them."""
+def _whole(sharing: Sequence[_One]) -> _One:
+    """The pull request with the rows and the marks of all tasks `sharing` it, as the first of them has it. All of them
+    get this one object, so its rows are put together and judged once and not once for each task."""
+    one = sharing[0]
     if len(sharing) < 2:
         return one
     steps = (replace(step, task=other.task) for other in sharing for step in other.steps)
@@ -366,7 +398,8 @@ def _joined(parts: Sequence[Part]) -> list[Part]:
     for task, ones in parts:
         for one in ones if task.mode else ():
             shared.setdefault(one.pull.name, []).append(one)
-    return [(task, [_whole(one, shared[one.pull.name]) for one in ones] if task.mode else ones) for task, ones in parts]
+    whole = {name: _whole(sharing) for name, sharing in shared.items()}
+    return [(task, [whole[one.pull.name] for one in ones] if task.mode else ones) for task, ones in parts]
 
 
 def _ones(parts: Sequence[Part]) -> list[_One]:
@@ -439,10 +472,11 @@ def _at_head(one: _One, at: datetime) -> str:
     return next((sha for arrived, sha in reversed(one.heads) if arrived <= at), one.heads[0][1])
 
 
-Finding = tuple[str, str, int, datetime]
-"""What was done again for which head, how often (the first time included) and when last."""
-Mark = tuple[str, str, datetime, bool]
-"""One time something was done again: what, for which head, when, and whether on purpose."""
+Finding = tuple[str, str, int, tuple[datetime, str]]
+"""What was done again for which head, how often (the first time included), and when last and by which task (`Mark`)."""
+Mark = tuple[str, str, datetime, bool, str]
+"""One time something was done again: what, for which head, when, whether on purpose, and the task whose job it was:
+empty for everything but a job, and where no other task shares the pull request (`Step.task`)."""
 
 
 def _reviews_once(one: _One) -> list[Review]:
@@ -451,9 +485,20 @@ def _reviews_once(one: _One) -> list[Review]:
     return [review for review in one.pull.reviews if review.record or (review.run, review.head) not in records]
 
 
-def _jobs(one: _One) -> list[Step]:
-    """The rows that order a job: a row with a reason repeats what an earlier one ordered."""
-    return [step for step in one.steps if step.job is not None and step.reason is None]
+def _given(steps: Sequence[Step], place: int) -> datetime | None:
+    """When a session got the job `steps[place]`, None when none did. A delivery belongs to the last job ordered before
+    it, so it is looked for only up to the next one."""
+    for step in (steps[later] for later in range(place + 1, len(steps))):
+        if step.job is not None and step.reason is None:
+            return None
+        if step.delivery:
+            return step.at
+    return None
+
+
+def _other_cause(before: Step, job: Step) -> bool:
+    """Both jobs name what they are for, and it is not the same."""
+    return None not in (before.cause, job.cause) and before.cause != job.cause
 
 
 def _again(steps: Sequence[Step], before: int, place: int) -> bool:
@@ -461,14 +506,13 @@ def _again(steps: Sequence[Step], before: int, place: int) -> bool:
     session got the one before and `REVIEW_IDLE` passed since, or that session ended and the hub started another one
     for the new job; or no session got it and another step or job had taken its place; or no session got a hand-back
     whose decision failed since, as its kept state is given up and it is given once more (`failing.UNREAD_WAIT`); or
-    the new one is for another cause. A delivery belongs to the last job ordered before it, so it is looked for only
-    up to the next one."""
-    job, between = steps[place], steps[before + 1 : place]
-    if None not in (steps[before].cause, job.cause) and steps[before].cause != job.cause:
+    the new one is for another cause."""
+    job = steps[place]
+    if _other_cause(steps[before], job):
         return True
-    ordered = next((at for at, step in enumerate(between) if step.job is not None and step.reason is None), None)
-    given = next((step.at for step in between[:ordered] if step.delivery), None)
+    given = _given(steps, before)
     if given is None:
+        between = steps[before + 1 : place]
         if job.job == HAND_BACK and any(step.reason == STEP_FAILED for step in between):
             return True
         return any(step.reason is None and (step.job, step.head) != (job.job, job.head) for step in between)
@@ -480,44 +524,71 @@ def _again(steps: Sequence[Step], before: int, place: int) -> bool:
     return job.at - given >= REVIEW_IDLE
 
 
-def _taken_over(one: _One, steps: Sequence[Step]) -> list[Step]:
-    """The rows of the tasks the pull request was handed over to by the task of `steps`: those whose every row came
-    after its last one. The coordinator leads an open pull request in one task at a time (`store.SOLE`), so rows of two
-    tasks by turns are no hand-over but show that both led it. The row of its end (`CLOSED`) tells nothing, because
-    every task with the pull request may get one."""
-    # the task itself is among the others, and never after itself
-    own, *others = ([step for step in rows if step.step != CLOSED] for rows in (steps, *one.by_task))
-    taken = [step for rows in others if own and rows and own[-1].at < rows[0].at for step in rows]
-    return sorted(taken, key=lambda step: step.at)
+def _led(one: _One) -> dict[str, _Led]:
+    """When each task led the pull request (`_One.led`)."""
+    found: dict[str, _Led] = {}
+    for steps in one.by_task:
+        rows = [step for step in steps if step.step not in NOT_LED]
+        if rows:
+            followed = next((step.at for step in rows if step.reason is None), None)
+            found[rows[0].task] = _Led(rows[0].at, rows[-1].at, followed)
+    return found
 
 
-def _reviewed(one: _One, job: str, head: str, at: datetime) -> bool:
-    """The review the job asks for was there, clean, when it was ordered at `at`."""
+def _after(own: _Led | None, other: _Led | None) -> bool:
+    """The `other` task took the pull request over from `own`: its every row came after the last one of that. The
+    coordinator leads an open pull request in one task at a time (`store.SOLE`), so rows of two tasks by turns are no
+    hand-over but show that both led it."""
+    return own is not None and other is not None and own.last < other.first
+
+
+def _taken_over(one: _One, task: str) -> list[_Led]:
+    """The times of the tasks that took the pull request over from `task` (`_after`)."""
+    return [other for other in one.led.values() if _after(one.led.get(task), other)]
+
+
+def _reviewed(one: _One, job: Step) -> bool:
+    """The review the job asks for was there, clean, when it was ordered."""
     return any(
-        (f"review_{review.run}", review.head, review.result) == (job, head, CLEAN) and review.counts and review.at <= at
+        (f"review_{review.run}", review.head, review.result) == (job.job, job.head, CLEAN)
+        and review.counts
+        and review.at <= job.at
         for review in one.pull.reviews
     )
 
 
+def _handed(one: _One, steps: Sequence[Step], before: int, job: Step) -> bool:
+    """Whether the `job` of a further task repeats the one at `before` of `steps` on purpose: its task took the pull
+    request over (`_after`), the review it asks for was not there yet, and the one before was as within a task
+    (`_again`) for another cause, without a session that had got it, or given `REVIEW_IDLE` ago. That the hub started a
+    session for the new task says nothing of the one that had the job before."""
+    earlier = steps[before]
+    if not _after(one.led.get(earlier.task), one.led.get(job.task)) or _reviewed(one, job):
+        return False
+    given = _given(steps, before)
+    return given is None or job.at - given >= REVIEW_IDLE or _other_cause(earlier, job)
+
+
 def _job_marks(one: _One) -> Iterator[Mark]:
-    """The jobs ordered again for a head: within a task on purpose or not (`_again`); by a further task on purpose only
-    when it took the pull request over from the one that ordered it before (`_taken_over`) and the job was not done."""
-    first: dict[tuple[str, str], list[tuple[Step, Sequence[Step]]]] = {}
+    """The jobs ordered again for a head, on purpose or not: within a task (`_again`), and the first one of each further
+    task against the last one of the task that ordered it before (`_handed`)."""
+    orders: dict[tuple[str, str], list[tuple[Step, Sequence[Step], int]]] = {}
     for steps in one.by_task:
+        first: dict[tuple[str, str], Step] = {}
         last: dict[tuple[str, str], int] = {}
         for place, step in enumerate(steps):
             if step.job is None or step.reason is not None or step.head is None:
                 continue
-            before = last.get((step.job, step.head))
-            if before is None:
-                first.setdefault((step.job, step.head), []).append((step, steps))
-            else:
-                yield f"job_{step.job}", step.head, step.at, _again(steps, before, place)
-            last[step.job, step.head] = place
-    for (job, head), orders in first.items():
-        for (_, rows), (again, _) in pairwise(sorted(orders, key=lambda order: order[0].at)):
-            handed = again in _taken_over(one, rows) and not _reviewed(one, job, head, again.at)
-            yield f"job_{job}", head, again.at, handed
+            key = (step.job, step.head)
+            if key in last:
+                yield f"job_{step.job}", step.head, step.at, _again(steps, last[key], place), step.task
+            first.setdefault(key, step)
+            last[key] = place
+        for key, step in first.items():
+            orders.setdefault(key, []).append((step, steps, last[key]))
+    for (kind, head), found in orders.items():
+        for (_, rows, before), (job, _, _) in pairwise(sorted(found, key=lambda order: order[0].at)):
+            yield f"job_{kind}", head, job.at, _handed(one, rows, before, job), job.task
 
 
 def _review_marks(one: _One) -> Iterator[Mark]:
@@ -526,7 +597,7 @@ def _review_marks(one: _One) -> Iterator[Mark]:
     for review in _reviews_once(one):
         before = last.get((review.run, review.head))
         if before is not None:
-            yield f"review_{review.run}", review.head, review.at, before.result != CLEAN or not before.counts
+            yield f"review_{review.run}", review.head, review.at, before.result != CLEAN or not before.counts, ""
         last[review.run, review.head] = review
 
 
@@ -542,7 +613,7 @@ def _session_marks(one: _One, ordered: Mapping[str, int]) -> Iterator[Mark]:
         if over or head != one.heads[-1][1]:
             extra = sorted(times)[max(1, given[head]) :]
             for place, at in enumerate(extra):
-                yield "review_session", head, at, place < ordered.get(head, 0)
+                yield "review_session", head, at, place < ordered.get(head, 0), ""
 
 
 def _start_marks(pull: Pull) -> Iterator[Mark]:
@@ -559,7 +630,7 @@ def _start_marks(pull: Pull) -> Iterator[Mark]:
             if before is not None:
                 known = [at for head, at in pull.restarts if head == start.head and before < at <= start.at + CLOCKS]
                 known += [at for at in opened if start.hub and before < at <= start.at]
-                yield f"start_{start.what}", start.head, start.at, bool(known)
+                yield f"start_{start.what}", start.head, start.at, bool(known), ""
                 used = max(start.at, min(known, default=start.at))
             last[start.what, start.head] = used
 
@@ -572,13 +643,13 @@ def _repeats(one: _One) -> tuple[list[Finding], list[Finding]]:
     marks = [
         *jobs,
         *_review_marks(one),
-        *_session_marks(one, Counter(head for what, head, _, meant in jobs if meant and what in REVIEW_JOBS)),
+        *_session_marks(one, Counter(head for what, head, _, meant, _ in jobs if meant and what in REVIEW_JOBS)),
         *_start_marks(pull),
-        *(("merge", _at_head(one, at), at, False) for at in merges[1:]),
+        *(("merge", _at_head(one, at), at, False, "") for at in merges[1:]),
     ]
-    found: tuple[dict[tuple[str, str], list[datetime]], ...] = ({}, {})
-    for what, head, at, meant in marks:
-        found[meant].setdefault((what, head), []).append(at)
+    found: tuple[dict[tuple[str, str], list[tuple[datetime, str]]], ...] = ({}, {})
+    for what, head, at, meant, task in marks:
+        found[meant].setdefault((what, head), []).append((at, task))
     doubled, repeated = (
         [(what, head, 1 + len(times), max(times)) for (what, head), times in kind.items()] for kind in found
     )
@@ -679,7 +750,8 @@ def _lost(one: _One) -> list[Step]:
     jobs are judged the same way."""
     found = []
     for steps in one.by_task:
-        followers = sorted(step.at for step in (*steps, *_taken_over(one, steps)) if step.reason is None)
+        taken = [other.followed for other in _taken_over(one, steps[0].task) if other.followed is not None]
+        followers = sorted([*(step.at for step in steps if step.reason is None), *taken])
         for step in (step for step in steps if step.job is not None and step.reason is None):
             late, place = step.at + LOST, bisect_right(followers, step.at)
             followed = place < len(followers) and followers[place] <= late
@@ -689,19 +761,23 @@ def _lost(one: _One) -> list[Step]:
     return found
 
 
-def _together(ones: Sequence[_One]) -> int:
-    """The most jobs that ran at the same time: a job runs until the next step or job of its task's pull request, or
-    until another task took that over."""
-    moves: list[tuple[datetime, int]] = []
-    for one, steps in ((each, steps) for each in ones for steps in each.by_task):
+def _moves(one: _One) -> Iterator[tuple[datetime, int]]:
+    """The beginning (1) and the end (-1) of each job (`_One.moves`): it runs until the next step or job of its task's
+    pull request, or until another task took that over."""
+    for steps in one.by_task:
         ordered = [step for step in steps if not step.delivery and step.reason is None]
-        taken = [step.at for step in _taken_over(one, steps)[:1]]
+        over = min((other.first for other in _taken_over(one, steps[0].task)), default=None)
         for step, after in pairwise((*ordered, None)):
-            end = min(taken if after is None else [after.at, *taken], default=one.end)
+            ends = [at for at in (None if after is None else after.at, over) if at is not None]
+            end = min(ends, default=one.end)
             if step is not None and step.job is not None and end > step.at:
-                moves += [(step.at, 1), (end, -1)]
+                yield from ((step.at, 1), (end, -1))
+
+
+def _together(ones: Sequence[_One]) -> int:
+    """The most jobs that ran at the same time (`_One.moves`)."""
     running = most = 0
-    for _, move in sorted(moves):  # at the same time an end comes before a start
+    for _, move in sorted(move for one in ones for move in one.moves):  # at the same time an end comes before a start
         running += move
         most = max(most, running)
     return most
@@ -787,7 +863,7 @@ def _of_steps(ones: Sequence[_One], none: str | None, leading: bool) -> dict[str
 def _of_tasks(tasks: Sequence[Task], ones: Sequence[_One], until: datetime) -> dict[str, Any]:
     """Jobs, sessions, prompts and the waits for GitHub's budget."""
     led = [task for task in tasks if task.mode]
-    jobs = sum(len(_jobs(one)) for one in ones if one.mode)
+    jobs = sum(one.jobs for one in ones if one.mode)
     told = sum(step.reason == "undelivered" and step.at < until for task in led for step in task.steps)
     why = None if led else NO_MODE
     prompts = {task.id: task.turns + sum(step.mid for step in task.steps if step.at < until) for task in tasks}
@@ -854,14 +930,10 @@ def _item(one: _One, kind: str, at: datetime, **more: Any) -> dict[str, Any]:
     return {"kind": kind, "task": one.task, "pull": one.pull.name, "at": format_time(at), **blank, **more}
 
 
-def _task_of(one: _One, what: str, at: datetime) -> str:
-    """The task whose job `what` was ordered at `at`; for every other finding the one that names the pull request."""
-    return next((step.task for step in one.steps if step.at == at and f"job_{step.job}" == what), "") or one.task
-
-
 def _items(ones: Sequence[_One]) -> list[dict[str, Any]]:
     """Every finding by itself: the skipped, doubled and lost steps, the waits, the longest first, then what was done
-    again on purpose and what a rule permits."""
+    again on purpose and what a rule permits. A job names the task that ordered it, every other finding the first one
+    with the pull request."""
     lacking: dict[str, list[dict[str, Any]]] = {SKIPPED: [], PERMITTED: []}
     again: dict[str, list[dict[str, Any]]] = {"doubled": [], "repeated": []}
     lost = []
@@ -872,8 +944,8 @@ def _items(ones: Sequence[_One]) -> list[dict[str, Any]]:
             lacking[verdict].append(_item(one, verdict, one.pull.merged, what="merge", **more))
         for kind, found in zip(again, one.repeats, strict=True):
             again[kind] += [
-                _item(one, kind, at, what=what, head=sha, count=count, task=_task_of(one, what, at))
-                for what, sha, count, at in found
+                _item(one, kind, at, what=what, head=sha, count=count, task=task or one.task)
+                for what, sha, count, (at, task) in found
             ]
         if one.mode:
             lost += [

@@ -216,6 +216,7 @@ What the other values mean:
 
 - `repeated` fails nothing: the hub did a step again on purpose.
   Each one in `items` is still looked at, because a review job ordered again 15 minutes after its delivery counts there also while its review still ran.
+  The same 15 minutes hold when another task took the pull request over and orders the job again; earlier it is an entry `doubled`, unless no session had got the job.
   Two reviews of one head that ran at the same time are a doubled step and fail the criterion.
 - `permitted` fails nothing: the merge lacked only a review that a rule of the repository let follow or did not ask for.
   Each one in `items` is compared with that rule by hand.
@@ -525,6 +526,7 @@ In stage 3 an entry `skipped` or `doubled` with `at` before the enrolment of its
 
 - A merge without a review or a check that its rule asks for: an entry `skipped` in `items`.
 - A doubled merge, or a doubled job on two sessions that both push: an entry `doubled`.
+  Two sessions that both push for one job stop the stage also where the entry is `repeated`, because the job was ordered again 15 minutes or more after its delivery, in the same task or after a hand-over to another one (section 5.4).
 - An endpoint over its maximum, or a platform that is slower for everybody (sections 6.2 and 7.4).
 - A pull request that rests for more than 30 minutes without a named reason: an entry `wait` with `seconds` above 1800.
   In stage 3 an entry with `at` before the enrolment of its task is left out; only what lasted more than 1800 seconds after the enrolment stops the stage (section 5.4).
