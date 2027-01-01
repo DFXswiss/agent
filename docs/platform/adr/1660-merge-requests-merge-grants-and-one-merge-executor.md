@@ -214,7 +214,7 @@ What existed before this decision:
   | `W` | a cancel | `S`; nothing ends before the wait |
   | `W`, `S` | the organization is frozen, or no writer is available | settled all the same, since no write reaches them (`_settle_waiting`, note 2) |
   | `W`, `S` | the hub stops while it holds the claim, the lease runs out, the hub starts | back with its waiting reason and no attempt, then the rows above |
-  | `W`, `S` | another request of its base runs under a lease that holds | waits until that request ends or its lease runs out (120 seconds at most) |
+  | `W`, `S` | another request of its base runs under a lease that holds | waits until that request ends, or until the first pass after its last lease ran out takes it back (note 17) |
   | `W`, `S` | another request of its base crashed and its lease ran out | the next pass takes the lease back, also without a writer (`_EXPIRED`, note 3) |
   | `W` | a person's own merge of the pull request is ordered | refused `key_used` (same key) or `request_ordered`; `duplicate` as a merge request of its own; `W` stays (note 11) |
   | `S` | a person's own merge is ordered, also by approving the same release text again | `S` ends `cancelled` with `superseded`; `P` takes its place (note 4) |
@@ -235,6 +235,8 @@ What existed before this decision:
   | `L` marked by a cancel, also while the read runs | the claim's read of GitHub fails, or the writer does not know the scope yet (`scope_unknown`) | `merged` where the proof is there; else `S`, from then (notes 12 and 16) |
   | `R` | the lease is taken back, with or without a writer | `S`: it waits from then for the facts, `merged` with them, `cancelled` after the wait, never read at GitHub (note 12) |
   | a request a cancel marked while it ran | the write's answer is unclear | `S` with one more attempt, from then; never written again (note 12) |
+  | a request without an attempt that a cancel marked after the last check of its claim saw none | the claim stops before a send (the check before the send fails, or the merge queue gives it back unmerged) | `cancelled` at once, as that check would have ended it (note 18) |
+  | a request with an attempt that a cancel marked after the last check of its claim saw none | the same | `merged` where the proof is there; else `S`, from then (note 18) |
   | any | the reader shows the merge at the pinned head, the mirror a merge commit of another head | no proof: nothing ends `merged` from it (note 7) |
   | `S`, `P+c`, `Pw` refused | proof, then the person's own order before any settlement | refused, nothing written and the approval stays `ordered`; the facts end the waiting request `merged` |
   | `S`, `P+c`, `Pw` refused | proof, then the rollout of that merge before any settlement | the waiting request ends `merged` with that commit now and is the rollout's record; no second request (note 8) |
@@ -279,6 +281,7 @@ What existed before this decision:
   The trigger holds the write that makes a text the owner of a record as well: a record no text owns may stand beside one with a valid text (migration `20261231094851_release_request_one_rollout_every_record`, Reviews of #4730).
   The job `personacts.offers` works a merged release out again while a release text of the workgroup expired within two days or is still valid (`offers._TEXT_RECENT`), not only for two days after GitHub's row of the pull request last changed; before (Review 2 of #4464), a text issued a day after the merge expired after the release had left the job, and the page named `request_ordered` for ever.
   It also works out again every release whose stored offer names `request_ordered` (`offers._ORDERED_KEPT`), a refusal that ends for certain once its texts expired; before the follow-up of #4614 and #4730, such an offer kept while the job stood still for more than two days beyond the texts' end, or stored before the change above, was in neither of the job's reads and stayed for ever.
+  The same holds for a stored offer that names `facts_missing` because the mirror names no merge commit of the head yet (`offers._MISSING_KEPT`, follow-up of #4837): before, a merge commit the mirror named only after those two days was never worked out, and the page refused the rollout for ever.
   So one valid approval allows exactly one rollout, whatever text asks (follow-up of #4464); before, the approval read the owner alone, and a third text was ordered beside a valid one that referred to the merge.
   The trigger `release_request_one_rollout` (migration `20261230215000_release_request_one_rollout`) refuses the same write of a hub that still reads the owner alone, during a rolling start or after a way back.
   Reason: the device refuses an update under an expired approval and the stale sweep voids only open requests, so with a refusal for ever a merge whose rollout did not end within its text's validity could never be rolled out again.
@@ -304,15 +307,28 @@ What existed before this decision:
     The window's place is kept in the process's memory, so a new process begins again at the oldest.
   - `W`, `S`: the waiting phase of a pass (`_settle_waiting`) takes at most `executor.BASES_PER_PASS` (20) bases with a due waiting request, the base of the oldest first (`_WAITING_BASES`).
     Of each base it looks at up to `PENDING_PER_BASE` + 1 (6) due waiting requests, the oldest first, and claims the first one that the proof or its passed wait lets end (`_claim`, `_OLDEST_WAITING`): at most one per base in this phase.
-    One looked at without a result is due again 5 seconds later (`FACTS_RECHECK_SECONDS`), so the next pass looks at the same oldest ones again: a proven request behind 6 older unproven ones of its base waits until enough of them ended, each at the latest when its wait of 600 seconds passed (`CONFIRM_SECONDS`), not for one pass.
-    With a writer the ordinary phase of the same pass (`_BASES`, `_claim` without `waiting`) may claim a further proven `W` or `S` of that base, which are due there as well, so two of one base can end in one pass.
+    One looked at without a result is due again 5 seconds later (`FACTS_RECHECK_SECONDS`), so a pass at least 5 seconds after that look looks at the same oldest ones again.
+    So a proven request behind 6 older unproven ones of its base may wait for more than one pass, while those 6 stay due before it.
+    Each of them may be ended once its wait of 600 seconds passed (`CONFIRM_SECONDS`); that time is when a pass may end it, not a promise that one ends it then, since the 20 bases and the order above still apply.
+    The proven one can end before any of the 6: a pass within 5 seconds of the last look, as at a wake, finds them not due and claims the proven one, and with a writer the ordinary phase of the same pass (`_BASES`, `_claim` without `waiting`) may claim it too, since the 6 were just looked at and are not due there.
+    So two of one base can end in one pass.
     Beyond 20 bases a base waits for the passes of the older ones.
   - `P`, `P+c`, `Pw`: a pass of `personacts.settle` reads at most `PER_PASS` (50) waiting requests of a person's act, the lowest ID first, whether proven or not, and skips a row another transaction holds (`settle.DUE`, `FOR UPDATE SKIP LOCKED`), so a request beyond the 50th can be read while a locked lower one stays open.
     A request beyond the first 50 unlocked ones is looked at only once enough of those ended, each within its own wait: 10 minutes from `unconfirmed_at` or from GitHub's answer (`settle.UNCLEAR`), 30 minutes after a reported merge (`settle.CONFIRM`), and for an act without an answer the 16 minutes of `store.ANSWER_WITHIN` and then those 10 minutes (`act_unanswered`), 26 minutes in all.
-  - A base with a running request takes no place for `L`, `W` and `S` (`_NOT_RUNNING`): its requests wait until that request ends or its lease runs out.
-    A lease holds 120 seconds (`executor.LEASE_SECONDS`) from its claim, and its worker sets it anew before its write, so a working request can hold its base for more than one lease, 120 seconds per lease; a crashed one holds it at most until its last lease ran out.
+  - A base with a running request takes no place for `L`, `W` and `S` (`_NOT_RUNNING`): its requests wait until that request ends or is taken back.
+    `_NOT_RUNNING` reads only the state `running`, not the lease.
+    A lease holds 120 seconds (`executor.LEASE_SECONDS`) from its claim, and its worker sets it anew before its write, so a working request can hold its base for more than one lease, 120 seconds per lease.
+    The lease is not the end of the hold: a crashed request stays `running` until a pass takes it back (`_EXPIRED`, `lease_until < now`), the first step of every pass, also without a writer.
+    So a crashed one holds its base until the first pass that starts after its last lease ran out: while the hub runs, that is up to one interval of the pass (10 seconds, `merging.jobs.INTERVAL_SECONDS`) beyond the lease, plus what a pass still running then takes; where no hub runs, until the first pass after the next start.
   An approval reads at most `approvals.UNPARSED_BOUND` (16) stored signatures of the key the database could not read and refuses the key `key_used` beyond them.
   The record of a merge at a head is read by `merge_request_merged_head`; `tests/platform/hub/merging/test_volume_timing.py` measures all three at volume.
+  Note 18: new with the follow-up of #4837 (point 1).
+  `executor._settle` reads the cancel from the request as its caller locked it, and a cancel comes first there, as in `executor.revalidate`, also where the reason was found before the cancel came.
+  Without an attempt no write of the request can have merged: every send of its claim before the stopped one got GitHub's definite refusal, and the merge queue gave it back unmerged, so it ends `cancelled`.
+  With an attempt, the claim read GitHub's answer and found no merge (`_retried`), but an earlier write may still merge after that read, or a person by hand, and the merge itself then moves the facts and stops the send.
+  So the hub's facts settle it (`_unsettled_end`, Review 1 of #4907): `merged` with the proof, else `S` from then, also where a condition on rules documents stopped the send.
+  Where a check of the claim itself sees the cancel, GitHub's answer of that claim ends the request `cancelled` at once as before, unless the reader's row shows the merge at the pinned head by then: then it is settled in the same way.
+  Before, the check right before the send (`_proof`, `_proof_lost`) put such a request back to `queued` with its mark when the kept facts moved or the merge owner's authority went, and so did `_out_of_queue` for a freeze, a gone authority or missing facts of a release that the look found; without a writer and without proof it never ended.
 
   Properties that hold for every order of these events:
 
@@ -322,8 +338,9 @@ What existed before this decision:
     after GitHub's answer showed no merge, an `L` without a cancel mark goes on as an ordinary request and may end at once: `failed` with `attempts_exhausted` (or `unclear`) at its last attempt (`_exhausted`), or `cancelled` by a cancel;
     without proof and without GitHub's answer, an `L` without a cancel mark whose claim's read of GitHub fails at its third attempt or later ends `failed` with `read_failed` at once, without a wait (`executor._unread`, the rule of `read_failed` above; Review 2 of #4464);
   - every state of `W`, `S`, `R`, `P`, `P+c` and `Pw`, and every marked `L`, ends within its wait once no lease that holds blocks it, without a writer and through a freeze; the exceptions, none of which ends without a writer and without proof:
+    - a request without an attempt whose writer could not begin while a cancel came: it goes back as `writer_unavailable` with its mark (`executor._back`), and with a writer its next claim ends it `cancelled`;
     - an `L` without a cancel mark: it waits like every ordinary request (the row of `L` without a writer above) until the proof ends it `merged` (`_settle_tried`) or a writer's claim reads GitHub;
-    - a request an earlier hub put back with its cancel mark - as `lease_expired` by the former `_EXPIRED` (before the follow-up of #4452, note 12), or as `read_failed` or `writer_unavailable` - is not converted;
+    - a request an earlier hub put back with its cancel mark - as `lease_expired` by the former `_EXPIRED` (before the follow-up of #4452, note 12), as `read_failed` or `writer_unavailable`, or, before the follow-up of #4837, as `facts_pending`, `owner_changed` or `frozen` after a cancel that came after the last check of its claim (note 18) - is not converted;
       the proof ends one with an attempt `merged` (`_settle_tried`), and with a writer its next claim decides it, after an attempt by reading GitHub first, which ends it or turns it into `S` (Review 2 of #4464, finding 4; follow-up of #4614 and #4730);
   - the executor sends no second write for a request that may have merged;
   - no approval gesture counts twice, in no encoding;
