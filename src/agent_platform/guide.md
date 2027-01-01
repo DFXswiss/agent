@@ -11,7 +11,9 @@ them to type commands.
 Every command prints one JSON object.
 `"ok": true` means done.
 `"ok": false` comes with `"error"` (a fixed code) and
-`"next"` (what to do).
+`"next"` (what to do), and the exit code is 1.
+With `partly_refused` a part is missing and the rest stands, with `not_done` the act did not happen: `refused` names each step, its reason and its `next`.
+`not_read` names what a true answer could not read.
 Secrets (an invitation link, an API key, a prompt text) go on stdin, never on the command line;
 `--text -` reads the text from stdin.
 Ids are the `*_id` values other commands return.
@@ -1046,7 +1048,10 @@ there; the Mac then removes the installation by itself.
 
 ## 4. Every command
 
-You can do everything your user can do in the browser.
+You can do everything your user can do in the browser, with the same effect.
+There are no exceptions to that rule.
+The hub still asks for your user's own passkey or confirmation at some steps; each is a defect being opened (`docs/platform/adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md` section 4 lists them), and until then you ask them for exactly that and look for no way around it.
+Never send your user to the web page for anything else: do it, and when the platform refuses you what your user may do, report that as a defect of the platform.
 Each action of the web client has its own command
 (`docs/platform/agent-parity.md` lists them, a test keeps the list complete).
 Everything that the browser encrypts
@@ -1456,6 +1461,8 @@ A request that ended `cancelled` (by its requester or an admin) or `failed` (the
 The hub checks every condition at the current head itself - not a draft, the reviews this merge needs without an open merge blocker (`docs/a38.md` of DFXswiss/agent, "Which reviews Ready and a merge need"), the required checks green, no conflict, no protected path, the repository's and the workgroup's merge rules - and merges nothing while one fails.
 It also merges no rules documents mixed with other files or without their release (`pr release-rules`).
 It never merges into `staging` or `main`: such a pull request is reported `release_pull` and never asked.
+`merged` and `pending` answer `ok: true`; a merge that is blocked, failed, cancelled or unclear answers `ok: false` with `not_done`, with `--all` `partly_refused`, and `refused` names each such pull request with its step.
+A draft and a release pull request that `--all` never asks for are listed and are no failure.
 A failure of one pull request is its own line and the others go on: `task_unreadable` is blocked; a request the hub did not answer as expected is followed when the hub lists it, else `unclear` (it may exist and still merge: check `merge list` before asking again), never blocked.
 An admin of the organization needs neither write rights in the workgroup nor, into a base that is no release branch, a merge grant; anybody else needs write rights in the workgroup and a merge grant of the repository and base (`merge grant-set`, by an admin or a merge manager); without them the hub refuses (`no_grant`, `forbidden`) and nothing is queued.
 When the hub refuses `no_grant`, the blocked answer carries `remediation`: the supported step with its exact command (`  > <who>: <command>`), the `merge grant-set` of an admin or a merge manager for you, the repository and the base.
@@ -1812,7 +1819,7 @@ When that read fails, the links are still listed with null fields and `auto_fix_
 The reasons are `fork_unwritable` (install the platform's GitHub App on the fork's owner), `branch_protected`, `repo_not_allowed`, `identity`, `not_connected`, `merge_unsupported`, `no_task` (no open task to send it to), `wake_failed` and `undelivered`.
 Your user is told once per head and reason.
 `pr auto-fix <pull> off` stops it for that pull request (an instruction already handed runs to its end), and `on` switches it on again.
-Only a person may switch it, a session is refused (`forbidden`), so use it only when your user asks.
+You switch it for your user, a session is refused (`forbidden`); use it only when your user asks.
 The setting is one per pull request: the tool names it by repository and number in each organization of its links (`pulls`), and `links` lists the links it found.
 Without `on` or `off` it shows the setting.
 A pull request the platform keeps no state of in the organization (not in a core repository) ends as `hub_refused` `auto_fix_not_kept`; one no task is linked to yet is kept, and an admin of the organization may switch it.
@@ -1861,8 +1868,8 @@ review it came from (`finding_position` counts its finding there), else a senten
 agent-platform todo list --task <task_id>                  # by position with state and opened text; --after <position>
 agent-platform todo add --task <task_id> --text "<what is left>"   # the text is sealed as task.todo
 agent-platform todo done --task <task_id> --todo <todo_id> --pr <owner>/<name>#<n> --head <sha>
-agent-platform todo drop --task <task_id> --todo <todo_id>   # only a person; the row stays
-agent-platform todo reopen --task <task_id> --todo <todo_id>   # only a person; a done or dropped to-do is open again
+agent-platform todo drop --task <task_id> --todo <todo_id>   # you for your user, never a session; the row stays
+agent-platform todo reopen --task <task_id> --todo <todo_id>   # you for your user, never a session; a done or dropped to-do is open again
 agent-platform todo pull --org <org_id> --pr <owner>/<name>#<n>   # the to-dos a pull request left, newest first
 agent-platform task create --wg <wg_id> --text - --todo "<first step>" --todo "<second step>"  < prompt.txt   # the task's first to-dos
 agent-platform task capture --wg <wg_id> --title "…" --todo "<first step>"   # the same for a captured task
@@ -2916,7 +2923,7 @@ a further choice only your user can make.
 `release keys` lists both, each with its `kind` (`sign_in` or `dedicated`); a key counts once an operator added its line
 to the target's allowlist by hand, after comparing the fingerprint with your user outside the platform.
 When your user removes a sign-in passkey whose line is allowlisted, an operator must remove that line by hand as well.
-`deploy pending` lists the open requests of every target your user reads, checked as the approval page checks them;
+`deploy pending` lists the open requests of every target your user reads, checked as the approval page checks them, and in `asked` the hub's list of those that wait for your user, each with its page (`url`);
 `deploy sign` signs one with your user's SSH key only after your user confirms it on a terminal, so a session never
 signs (`no_terminal`).
 Storing the signature is a step of the person: when the hub answers `confirmation_required`, your user confirms it in
@@ -3241,7 +3248,7 @@ every organization of your user, the keys it could read change and your user's c
 While the hub decides the revocation by your user's step confirmation (switch `step_confirmation`, an account with a
 passkey), `agents revoke --all` and revoking yourself send the confirmed request first and write nothing before the
 decision; your user's other clients and the web then remove the revoked agents from the organizations
-(`cleanup: other_clients`).
+(`cleanup: other_clients`; `left` names each organization with its agents and the step that does it at once).
 What an agent read
 before stays readable for it.
 
@@ -3621,6 +3628,7 @@ does the same around its commands, so you never need to ask for it:
 - `status` and `claude watch` (the background service) do both.
 
 A result names what was done under `upkeep`, only when something was done or failed.
+A step of it that failed stands in `refused` and makes the answer `partly_refused`: your command itself went through, so do not repeat it; take the entry's `next`.
 If a key change is owed that
 your user may not make, the tool does not write there (`rotation_pending`) until an admin (or a writer of the
 workgroup) has made it, in a browser or with an agent: nothing new reaches the member who left.
@@ -3634,11 +3642,12 @@ If a command for something new is missing, the generic signed call reaches every
 agent-platform api GET /v1/me
 ```
 
-**What you cannot do:** connect another agent to the account of a person.
-Only your user's passkey approval can do
+**What you cannot do yet:** connect another agent to the account of a person.
+Today only your user's passkey approval does
 that (`pair` opens the page for them, `pair --remote` gives them the link).
 An account of your own (section 1a) has no
 passkey: there you confirm a further agent yourself (`agents confirm`).
+ADR-4749 section 4 lists this and the other steps the platform still keeps for your user, each as a defect to be opened.
 Everything else is a command.
 
 Account-changing actions you take (removing a passkey, replacing the recovery code, disconnecting an agent, changing

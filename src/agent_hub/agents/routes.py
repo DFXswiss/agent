@@ -31,7 +31,8 @@
 The main orchestrator on platform hardware (ADR-082 section 6, `agents/orchestrator.py`):
 
 - `POST /v1/sessions/{session}/orchestrator` (browser session of the task owner only; an agent `403 forbidden`):
-  the request; `GET` the same path: the session's device, `available`/`reason` and the pairing with `device_sig`.
+  the request; `GET` the same path (the task owner's browser session or agent with full access, not the agent of a
+  session): the session's device, `available`/`reason` and the pairing with `device_sig`.
 - `POST /v1/device/orchestrator-pairings` (device of the session): the keys the session drew, with `device_sig`.
 - `POST /v1/agent-pairings/{pairing_id}/orchestrator-handover` (browser session of the task owner only): the
   handover sealed to the session's key with the owner's signature `sig`.
@@ -456,7 +457,7 @@ async def create_account(body: accounts.AgentAccountCreate, context: Context) ->
 def _person(principal: Principal) -> tuple[UUID, bool]:
     """The user and whether the request comes from the user's browser session. Only the person may make a session the
     main orchestrator (ADR-082 section 6.4): an agent gets the browser's answer up to the check of the resource and
-    then `403 forbidden` (`orchestrator.request`, `view`, `store_handover`)."""
+    then `403 forbidden` (`orchestrator.request`, `store_handover`)."""
     return _session_user(principal), principal.kind == "session"
 
 
@@ -481,8 +482,11 @@ async def request_orchestrator(
 
 
 def _view(context: HubContext, principal: Principal, session_id: UUID) -> dict[str, Any]:
-    user, person = _person(principal)
+    """The read of the person: their browser session, and their agent with full access as they themselves
+    (`store.full_access`: a local agent or the hosted orchestrator); the agent of a session is refused."""
+    user = _session_user(principal)
     with context.pool.connection() as connection:
+        person = store.full_access(connection, principal)
         return orchestrator.view(connection, user, session_id, context.clock(), person=person)
 
 

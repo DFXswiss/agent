@@ -419,7 +419,7 @@ While it is off, the rules above hold as written.
 - **Where Review 2 follows the merge**, the hub takes the draft out of draft once its checks passed.
   Review 2 stays mandatory for the same head, and what it finds after the merge is repaired in one follow-up pull request.
 - **A person still holds a merge back**, each with a reason the pull request's page shows: the merge freeze of the organization, `off` on the pull request, the workgroup's switch, and the draft hold (a person sets the pull request back to draft).
-  A pull request that must stay open although it is finished, for example one that switches a feature on at a chosen time, is set to `off`, not kept as a draft; a session may set `off` too, and only a person takes it back.
+  A pull request that must stay open although it is finished, for example one that switches a feature on at a chosen time, is set to `off`, not kept as a draft; a session may set `off` too, and only a person or their agent with full access takes it back.
   Each holds the hub and the sessions; the merge a person makes through their own GitHub account names it as a condition and goes past it.
 - **A wait for a person the hub keeps, or an earlier pull request, holds Ready and the merge** ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-25), whichever way the hub was asked.
   The wait holds until a person ends it on agent.dfx.swiss; a label on GitHub holds nothing.

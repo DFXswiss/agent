@@ -55,7 +55,7 @@ from typing import Any
 
 import httpx
 
-from agent_platform import mainagents
+from agent_platform import mainagents, refusals
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -236,14 +236,14 @@ def passkey_remove(account: Account, credential_id: str) -> dict[str, Any]:
 def passkey_add(account: Account, environ: Any) -> dict[str, Any]:
     url = f"{account.origin}/settings#settings-passkeys"
     open_browser(environ, url, f"agent-platform: open {url} and choose 'Add passkey'")
-    return {"opened": url}
+    return {"opened": url, "added": False}  # an act of the person, offered: nothing exists before they did it
 
 
 def recovery_new(account: Account, environ: Any) -> dict[str, Any]:
     if account.identity is None:
         url = f"{account.origin}/settings#settings-passkeys"
         open_browser(environ, url, f"agent-platform: open {url} and choose 'New recovery code'")
-        return {"opened": url}
+        return {"opened": url, "created": False}  # an act of the person, offered: no code exists before they did it
     raw = generate_recovery_code()
     code = format_recovery_code(raw)
     body = {
@@ -258,6 +258,7 @@ def recovery_new(account: Account, environ: Any) -> dict[str, Any]:
         stored = account.call("GET", "/v1/me/bundles/recovery")
         if stored.get("bundle_ct") != body["bundle_ct"]:
             raise
+        refusals.settled(error)  # the hub holds exactly this bundle: a lost answer, and the repetition was refused
     return {"recovery_code": code, "secret_fields": ["recovery_code"]}
 
 

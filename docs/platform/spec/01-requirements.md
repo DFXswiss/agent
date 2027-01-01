@@ -1525,7 +1525,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-49
   - Ref: [E-49](../KONZEPT.md#e-49)
   - Rule (short): An AI agent acting for a user has the same standing as that user: whatever the user may do on the platform, the agent may do in the same way and with the same effect (same rights, same checks, same attribution in audit, consumption and GitHub), also under an own identity of the agent;
-    an inequality is allowed only where a written exception names the case and the reason (WebAuthn ceremonies, the person's passkey approval of a new main orchestrator, solving a check for humans), any other is a defect.
+    there is no exception, and every inequality is a defect ([ADR-4749](../adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md), E-107).
   - Status: teils
   - Where: [ADR-056](../adr/056-delegated-agent-access.md), `agent_hub/agents/scope.py`, [agent-parity.md](../agent-parity.md); open: consumption per person for an agent with its own identity ([KONZEPT part D](../KONZEPT.md#d-offen))
 - ID: E-50
@@ -1921,6 +1921,12 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): The state "working" of a task, a session or a subagent needs proof that a turn or an operation is running at that moment; a wait appears as a wait, with its cause and its beginning, never as work, as idle or as finished; what the platform does not know appears as unknown; and all surfaces agree.
   - Status: offen
   - Where: `CONTRIBUTING.md` ("Hard rule: a wait is never presented as work", "Priority 1 owner rules"), `REVIEW.md` ("Hard rule: a wait is never presented as work (E-106)")
+- ID: E-107
+  - Ref: [E-107](../KONZEPT.md#e-107)
+  - Rule (short): An agent with full access is never refused, limited, delayed or silently ignored where its person is not; the same action has the same effect with its follow-up effects, no step goes back to the person, and no command reports success when a part was refused.
+    There are no exceptions, the agent's own signature takes the place of a gesture, and parity is measured by the effect.
+  - Status: offen
+  - Where: [ADR-4749](../adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) (rule, guards, the steps still to be opened); [agent-parity-inventory](../agent-parity-inventory/README.md); the rule texts of `CONTRIBUTING.md` and `REVIEW.md` come with pull request #4876
 - ID: E-108
   - Ref: [E-108](../KONZEPT.md#e-108)
   - Rule (short): The rules documents of a repository (every file in the top-level `rules/`, `CONTRIBUTING.md`, `REVIEW.md`, `AGENTS.md`) change only in a pull request that changes no file that is no rules document, and each such pull request needs an admin's release of exactly its head; there is no general release.

@@ -30,3 +30,7 @@ local stores of runners, guests, browsers and the agent tool) are not the hub's 
 
 Rule [E-105](../KONZEPT.md#e-105) (2026-12-30) amends every ADR that lets an event the user sees reach the hub or a page by an interval, a periodic job or a polling loop: an event path has to be the way, and the interval may stay only as a safety net beside it.
 Where the built state still depends on such an interval, the ADR describes a defect against that rule and no permission (points 6 and 8).
+
+Rule [E-107](../KONZEPT.md#e-107) (2026-12-31, [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md)) amends every ADR that refuses, limits or delays an agent with full access where its person may act, or that sends the person to the web page for it.
+There are no exceptions: such a passage describes a defect to be opened (ADR-4749 section 4) and no permission.
+Limits of a session or subagent without full access are not affected.

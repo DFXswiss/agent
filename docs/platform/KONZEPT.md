@@ -1517,6 +1517,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ungleichbehandlung ist ein Fehler und wird behoben.
   Dass ein Eingriff über den Agenten kam, darf angezeigt werden;
   es mindert seine Wirkung nicht.
+- **Changed by [E-107](#e-107)** (2026-12-31): There is no exception any more.
+  The sentence that a written exception allows a difference is lifted, and with it every list of exceptions in this entry.
+  What still lies with the person today is a defect and stands with its group in [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4.
 - **Wortlaut:** „prüfe bitte mit einem eigenen agenten ob es im agent repo nicht unmissverständlich klar geregelt
   ist, dass ein ki agent gleichberechtigt mit einem menschen sein muss, ich bin der meinung das haben wir klar als
   anfgorderung definiert, wenn das nicht klar als regel drinsteht dann muss das ergänzt werden“
@@ -1760,6 +1763,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   wer ein Passwort oder eine Passphrase setzt, liest einen schlichten Hinweis, dass das Konto bei Verlust nicht
   wiederhergestellt werden kann – nichts weiter.
   Die Einladung bleibt Voraussetzung jeder Registrierung.
+- **Changed by [E-107](#e-107)** (2026-12-31): A step on sign-in, keys or agents that asks for a fresh proof of a sign-in method also takes the own signature of an agent with full access.
+  Until that is built, the built state is a defect of [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4, group A.
 - **Wortlaut:** die Anforderungen vollständig (2026-12-04), danach die Entscheide des Auftraggebers vom selben Tag
   (englisch, „[…]“ kürzt die Namen von Repositories anderer Produkte):
   > # DFX Agent – Anforderungen an Authentifizierung und Verschlüsselung
@@ -2100,6 +2105,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Bisher ist das **nur ein Konzept**
   ([ADR-640](adr/640-business-agent.md), Status „Proposed“); gebaut wird erst nach den Entscheiden des Owners dort
   (§10).
+- **Changed by [E-107](#e-107)** (2026-12-31): No step of the platform stays with the owner against their own agent with full access.
+  The limits of this entry are those of the business task, which is a session without full access and keeps them.
 - **Wortlaut:** „Ich brauche einen Agent, der 24/7 in Betrieb ist und der sich ausschließlich um die
   Business-Erfolge von agent.dfx.swiss kümmert.
   Also er ist dafür zuständig, dass wir mit agent.dfx.swiss effektiv
@@ -3043,6 +3050,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   ([ADR-908](adr/908-telegram-pictures-and-files-as-attachments.md); der Auftraggeber entschied D-835-2 am 2026-12-10:
   „ich will bilder und dateien senden können"); angehängte Bilder kann der Orchestrator seit
   [ADR-912](adr/912-orchestrator-reads-code-and-web-pages.md) mit `Read` in seinem Workspace selbst ansehen.
+- **Carried out by [E-107](#e-107)** (2026-12-31): it extends the supplement below to every step of the platform.
 - **Nachtrag 2026-12-10 (Auftraggeber, Regel zum eigenen Agenten):** „everything a user can do on the platform, the
   user's own agent must be able to do as well; a step only a person can do is a bug.“
   Der eigene Agent des Nutzers
@@ -4330,6 +4338,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      The person's own steps stay the person's: passkeys, the account's security, personal approvals, merges into production branches and releases.
      This replaces, for the hosted orchestrator, the limit to capturing tasks, managing sessions and looking things up.
      Supplement of 2026-12-27: of the releases only the merge into a production branch stays the person's own step; either orchestrator may have the hub merge the release pull request `develop` -> `staging` under a release grant of the person ([E-60](#e-60), supplement of the same day).
+- **Changed by [E-107](#e-107)** (2026-12-31): Both kinds of agent are also equal to their person.
+  The written exceptions of E-49 and E-55 that the reference below names no longer exist for either.
+  Point 2 and the last sentence of the rule no longer ask an agent with full access for the person's confirmation: the agent's own signature takes that place, for both kinds alike, and no control is dropped for anybody else.
+  Point 4 no longer keeps passkeys, the account's security, approvals and releases for the person; that a person merges into a production branch stays as a working rule.
+  Until each step is opened the built state stays, as a defect of [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4.
 - **Wortlaut:** „Owner decision: full parity on agent.dfx.swiss between a user's locally connected agents (including Codex) and their hosted platform orchestrator.“
   Dazu der normative Text oben und die Grenzen „Scope platform actions only, not unrelated local computer functions“ und „Mark conflicting historical restrictions (including ADR-1528, merge rules if applicable) as implementation gaps against the target, not permanent exceptions or authorization to bypass controls.“
   (Auftrag vom 2026-12-19, über den Agenten erteilt.)
@@ -4721,6 +4734,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Where the owner, as an administrator, can bypass or skip a check on GitHub, the owner can do the same on the Agent platform.
   3. **Never stricter.**
      The Agent platform is never stricter than GitHub for carrying out merges and comparable actions.
+- **Changed by [E-107](#e-107)** (2026-12-31): The person's agent with full access gives such an act itself, with its own signature.
+  That the person confirms it with the passkey is the built state and a defect of [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4, entry C1.
 - **Wortlaut:** Anweisung des Auftraggebers vom 2026-12-28: „nimm das als regel auf! alles was ich auf github.com direkt tun kann, muss auch über agnet.dfx.swiss technisch möglich sein.
   wenn ich als admin eine prüfung umgehebn bzw überspringen kann, dann muss ich das auch auf der agent plattform tun können.
   die agent plattform darf niemals strenger sein als die github plattofrm für das ausführen von merges und so.“
@@ -4892,6 +4907,49 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** offen – the rule texts are `CONTRIBUTING.md` and `REVIEW.md` ("Hard rule: a wait is never presented as work").
   Where the built state differs stands under [Offene Abweichungen](#d-offen).
   A later pull request brings the code; its ADR gives every state of a session and of an operation one meaning: work, a wait with its cause, rest after an ended turn, an end, or unknown.
+
+<a id="e-107"></a>
+
+### E-107 – An agent with full access is never restricted compared with its person
+
+- **Datum:** 2026-12-31
+- **Rule:**
+  1. **Never less than the person.**
+     When a person gave an agent full access, the platform never refuses, limits, delays or silently ignores an action of that agent that the person may do with the same rights.
+  2. **Being an agent is no reason.**
+     That an agent asks is never by itself a reason for a refusal or for another result.
+  3. **The same effect.**
+     The same action has the same effect, follow-up effects included: what the hub accepts, keeps and applies later counts from the agent wherever it counts from the person.
+  4. **No step back to the person.**
+     A person is never sent to the web page, to a click or to another manual step for something they asked their agent to do.
+  5. **No false success.**
+     A command never reports success when a part of its effect was refused.
+  6. **Limits.**
+     An agent has exactly its person's rights, never more, and never the rights of another person.
+     Full access have the locally connected agent and the hosted orchestrator of the same person ([E-91](#e-91)); a session or a subagent without it keeps its own limits ([E-72](#e-72)), and a revoked or replaced agent has no access.
+     The audit names the agent and the person.
+     The person is informed of security-relevant acts and can revoke the agent at any time; informing never delays or blocks the act.
+  7. **No exceptions.**
+     An agent with full access can do everything on the platform that its person can do.
+     A step that only the person can do is a defect and a merge blocker, whatever an older text says.
+  8. **The agent's own signature.**
+     Where a step is a WebAuthn gesture, the hub and any device that verifies the approval accept the agent's own signature, made with its key under full access.
+     A person's passkey or hardware key is never copied or exported, a gesture is never imitated, and an agent's act is never recorded as the person's own gesture.
+  9. **Able is not told.**
+     The agent acts on its person's order; working rules on when it should act, for example who merges into `main`, stay as they are.
+     What a third party or hardware outside the platform demands is not in the platform's power and is named with the closest possible way.
+  10. **Measured by the effect.**
+     Parity is proven by the same outcome of the same action, never by the existence of a command.
+- **Bezug:** Changes [E-49](#e-49): a written exception no longer allows a difference.
+  Changes [E-91](#e-91) and [E-55](#e-55) where they keep a step for the person, and keeps the equality of the two kinds of agent.
+  Changes [E-102](#e-102): the person's agent with full access gives an act on GitHub as well.
+  Carries out for every step what the supplement of 2026-12-10 to [E-69](#e-69) already says of a user's own agent.
+  Leaves the limits of the business task of [E-57](#e-57), a session without full access, as they are.
+  Sharpens [E-04](#e-04) and [E-27](#e-27), and leaves the working rule of [E-60](#e-60) on who merges into a production branch as it is.
+  Leaves [E-39](#e-39) as it is where a provider asks for a human.
+- **Umsetzung:** offen – [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md).
+  A later pull request, #4876, brings the rule texts of `CONTRIBUTING.md` and `REVIEW.md`, because rules documents change only in a pull request of their own ([E-108](#e-108)); the rule holds from this entry on.
+  The [inventory](agent-parity-inventory/README.md) names what the built state still does differently, see [Offene Abweichungen](#d-offen).
 
 <a id="e-108"></a>
 
@@ -5359,7 +5417,11 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Von G1 offen bleiben `recovery new`, `vnc` (öffnet das VNC-Programm auf dem Computer der Person, den eine Session nicht hat), die Befehle des KAS-Zugangs der Organisation
     (`credentials show-kas`, `reveal-kas`, `move-kas`, `delete-kas`, `set-kas`, solange `org_kas` und `org_subscriptions` beide eingeschaltet sind, und `subscriptions org-rotate` einer Organisation mit KAS-Zugang; ADR-418 in der Fassung vom 2026-12-23: nie an eine Session) und die Abo-Optionen `--vnc`, `--click` und `--from-kas` des Werkzeugs.
     Gap G8 is open: the hosted orchestrator writes a note about a pull request with `pull.note`, and a local agent has no command for it ([ADR-2925](adr/2925-notes-about-a-pull-request-stay-on-the-platform.md)).
-  - Schließt: die Lücken G1 bis G8 von [ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) Abschnitt 4, je mit einer eigenen Änderung, die keine Bestätigung und keinen hardwaregestützten Nachweis abschwächt; `AGENTS.md` ergänzt eine Person
+  - Schließt: die Lücken G1 bis G8 von [ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) Abschnitt 4, je mit einer eigenen Änderung, die keine Bestätigung und keinen hardwaregestützten Nachweis abschwächt; für einen Agenten mit Vollzugriff tritt seit [E-107](#e-107) seine eigene Signatur an die Stelle der Bestätigung; `AGENTS.md` ergänzt eine Person
+- Regel / Stelle: [E-107](#e-107) An agent with full access is never restricted compared with its person
+  - Gebauter Stand heute: The hub, the agent tool, the web client and the runner still treat such an agent differently from its person in many places; the [inventory](agent-parity-inventory/README.md) lists them as "unintended" or "kept for the person today, to be opened".
+    [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4 names every step still kept for the person with its group.
+  - Schließt: the repair of every place the inventory calls "unintended", the guards of ADR-4749 section 3, and one pull request per group A to D of its section 4
 - Regel / Stelle: [E-92](#e-92) In sich geschlossene VMs und unabhängige Platzierung
   - Gebauter Stand heute (`develop` 0e570ae): Die VMs einer Session hängen an deren Gerät: die Arbeits-VM (ihr Spiegel kommt vom Gerät der Session), die Browser-VM und, solange es nicht stärker belegt ist, der Subagent; eine Arbeits-VM, die dort nicht passt, kommt nur auf ein anderes Gerät, wenn die ganze Session umzieht, sonst bleibt sie auf dem Gerät der Session.
     Den `test.run` platziert der Hub auf dem am wenigsten belasteten geeigneten Gerät ([ADR-1776](adr/1776-placed-test-runs.md)), solange der Schalter `placed_test_runs` an ist (`src/agent_hub/features.json`); solange er aus ist, läuft der `test.run` wie bisher auf dem Gerät der Session.

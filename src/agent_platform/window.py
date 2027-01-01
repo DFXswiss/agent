@@ -75,7 +75,7 @@ from pathlib import Path
 from typing import Any
 from xml.parsers.expat import ExpatError
 
-from agent_platform import screenlink, sessions, tasks, terminal, weblinks, windowfiles
+from agent_platform import refusals, screenlink, sessions, tasks, terminal, weblinks, windowfiles
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.devicereq import device_keys
@@ -569,6 +569,7 @@ def _create(account: Account, local: Local, wg: str, title: str, model: str | No
             if told and error.fields.get("hub_error") == "id_conflict":
                 # an earlier send was still in flight when the lookup answered `not_found`: the task is there
                 if _stored(account, local, task):
+                    refusals.settled(error)  # exactly this task is there
                     return {"task_id": task}
                 raise
             if not unanswered(error):
@@ -576,8 +577,11 @@ def _create(account: Account, local: Local, wg: str, title: str, model: str | No
             if not told:
                 local.say(f"{problem(error)}\n")
                 told = True
+            failure = error
         if _stored(account, local, task):
+            refusals.settled(failure)  # only the answer was lost: the task is there
             return {"task_id": task}
+        refusals.again(failure)
 
 
 def _stored(account: Account, local: Local, task: str) -> bool:
@@ -664,6 +668,7 @@ class Window:
             self.local.say(line)
             self.shown = line
 
+    @refusals.apart()  # the window says each failure to the person and tries again
     def run(self, answer: dict[str, Any]) -> dict[str, Any]:
         """Attach until the person detaches (module docstring)."""
         while True:

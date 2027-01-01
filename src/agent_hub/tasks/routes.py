@@ -36,7 +36,7 @@ of origin `order` (`CreateTaskWithTodos`, `agent_hub.tasks.service.create_task`)
 without it, so the field is refused as every unknown field.
 It takes `release_request`: the task is the canary of that release request (ADR-1821 section 13,
 `agent_hub.release.canary`). It takes `release_review`: the task is this review of a release pull request, started by a
-person's click and never by an agent (`agent_hub.release.review_page`).
+person or their agent with full access and never by a session's agent (`agent_hub.release.review_page`).
 """
 
 from __future__ import annotations

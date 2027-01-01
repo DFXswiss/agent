@@ -305,7 +305,9 @@ A person starts both reviews, the release review and the security review, on the
   Amended on 2026-12-28 ([ADR-3765](adr/3765-the-platform-decides-who-reaches-a-repository.md), not built yet): from its package RA-07 on it answers only who reaches the repository, and everybody else as for an unknown pull request.
 - The button creates one ordinary task with `release_review` (`POST /v1/tasks`): the repository, the pull request, the type, the head, the tip of `main` and the start of the reviewed range, exactly as the page showed them.
   A release review reads from the tip of `main`; a security review builds on the newest finished security review of the pull request at another head and reads from that head, else from the tip of `main`.
-- Only a person with a live grant to merge the repository into `main` starts one, never an agent of any kind, and nothing starts by itself.
+- Only a person with a live grant to merge the repository into `main` starts one, and nothing starts by itself.
+  The person's agent with full access, connected by the person or the hosted orchestrator, starts one like the person and with the person's grant ([ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md)).
+  The agent of a session starts none (`403 mode_needs_instruction`), so that no session orders its own review.
 - A pull request of a fork is no release, also when its branch is named `staging`.
   The hub knows it from the facts it kept of any head; before it has any, a review starts only while the head is the tip of the repository's own `staging`.
 - One review of a type runs per pull request and head: a second click, a second person or a reload finds the first (`409 conflict`, `exists`).
@@ -630,7 +632,7 @@ Operations, the same for a session, a local agent and the hosted orchestrator, a
 | `task.todo_list` | returns the to-dos of a task | every session of the task and every review of one of its pull requests |
 | `task.todo_add` | adds one to-do | the same, and a person with write rights |
 | `task.todo_done` | marks one done, with pull request and head | a session of the task, and a person |
-| `task.todo_drop` | drops one | a person only |
+| `task.todo_drop` | drops one | a person or their agent with full access, never a session |
 
 A review does not call `task.todo_add` for its findings: while the switches `finding_classes` and `task_todos` are both on, the hub writes the to-dos of a review record itself, in the transaction that stores the record, for the task responsible for the pull request (ADR-2294 point 6).
 With either switch off a review record opens and reopens no to-do, and its findings are stored as before the switches.
@@ -680,7 +682,7 @@ The details this concept left open, decided in its sense when the list was built
 - A person's add, done, drop and reopen take the global audit lock before the task's row, the order of every writer of `hub.task` ([data model](spec/02-data-model.md), `hub.core_pull`).
 - A person reopens a done or dropped to-do (#2411) beside done and drop, with the same rights: `POST /v1/tasks/{task}/todos/{todo}/reopen`, the action "Reopen" of a done or dropped row in the web, and `agent-platform todo reopen`.
   It takes the audit lock, then the task's row with its count within 200 open to-dos, then the to-do, and writes one audit row `task.todo_reopen` naming the person.
-  An open to-do is a conflict (`todo_state`); a session has no operation for it, because only a person undoes what was done or dropped.
+  An open to-do is a conflict (`todo_state`); a session has no operation for it, because only a person or their agent with full access undoes what was done or dropped.
 - A repetition reads the list only while the switch is on, refuses a clear field its type cannot have (`params_invalid`, `/task_todo`), and carries the first registration's field unchanged.
   Its digest is kept in the detail of the operation's audit row `operation.accepted` (`task_todo`), the place where the hub already keeps what a repetition is checked against, so no table is added; another field is `id_conflict`.
   The work runs before that audit row, which also keeps whether this operation's work was refused (`task_todo_refused`), so a repetition answers what its own operation did, never another operation's success.
