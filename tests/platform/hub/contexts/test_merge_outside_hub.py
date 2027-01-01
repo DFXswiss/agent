@@ -592,7 +592,7 @@ def test_a_persons_inherit_takes_back_no_off_of_a_group_tied_to_another_pull_req
     ready(ops)
     [(task,)] = ops.desk.rows("SELECT task_id::text FROM hub.pull_record_pull")
     own = created_link(ops)
-    named, elsewhere, unnamed = (another_link(ops, task, number=number) for number in (NUMBER, NUMBER, None))
+    named, elsewhere, unnamed = (another_link(ops, task, number=name, wg=own[0]) for name in (NUMBER, NUMBER, None))
     for key in (elsewhere, unnamed):
         marked(ops, key, named)
     for key in (named, unnamed):

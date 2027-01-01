@@ -530,9 +530,8 @@ def test_the_opt_out_of_any_link_outside_the_core_repositories_stays_below_100_m
 ) -> None:
     """The statements that look for an `off` of any link: `outside_merge.ROW`, the merge executor's
     `requests.PULL_OFF`, `outside_merge.BUILD_DUE` and `requests.RELEASE` over every row held for an `off` (Review 1
-    of #4723), the settings of
-    50 links as a report reads them (`store.links`) and a person's take-back (`store._TAKE_BACK_NAMED`), each on another
-    pull request per round."""
+    of #4723), the settings of 50 links as a report reads them (`store.links`) and a person's take-back
+    (`store._TAKE_BACK_NAMED`), each on another pull request per round."""
     task, _session = ops.session()
     tasks = [ops.session()[0] for _ in range(LINK_TASKS)]
     now = ops.hub.clock()

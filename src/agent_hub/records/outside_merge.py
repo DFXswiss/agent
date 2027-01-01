@@ -78,8 +78,8 @@ direct call once #2550 is merged.
 
 Statements (none while GitHub is called; ADR-1191): `BUILD_DUE` per pass of the reader, `PREVIOUS` and `KEEP` per row
 and, for a build, `HELD`, `REQUESTED` of an asked head, `outside.LISTED`, `ROW` and `HOLD`; `requests.RELEASE`,
-`CANDIDATES`, `HELD`, `outside.LISTED`, `ROW`, the statements of `requests.enqueue_automatic`, and `ASKED` or `HOLD` per pass of the
-job, and `ROW` with the workgroup's criteria per assessment of the executor.
+`CANDIDATES`, `HELD`, `outside.LISTED`, `ROW`, the statements of `requests.enqueue_automatic`, and `ASKED` or `HOLD` per
+pass of the job, and `ROW` with the workgroup's criteria per assessment of the executor.
 """
 
 from __future__ import annotations

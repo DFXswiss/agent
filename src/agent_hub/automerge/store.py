@@ -2778,10 +2778,10 @@ def set_link(
     A person's `on` or `inherit` also takes back the `off` of every other link of the same pull request in the
     workgroup (`_TAKE_BACK`), each audited as that link's setting: an `off` holds for the pull request
     (`PULL_OFF`). The hold `held:opt_out` of a pull request outside the core list that no `off` holds any more ends in
-    the same transaction (`merging.requests.RELEASE`); the caller announces it (`records.outside_hold`). It ends the wait of the pull request for a person as well
-    (`agent_hub.personwaits.end`), also when the setting stays as it is. The changed links go into `touched`: the caller
-    stores what the lists show of them and the figures after the commit, when the audit lock is not held any more
-    (`agent_hub.contexts.linkstates.store_later`)."""
+    the same transaction (`merging.requests.RELEASE`); the caller announces it (`records.outside_hold`). It ends the wait
+    of the pull request for a person as well (`agent_hub.personwaits.end`), also when the setting stays as it is. The
+    changed links go into `touched`: the caller stores what the lists show of them and the figures after the commit,
+    when the audit lock is not held any more (`agent_hub.contexts.linkstates.store_later`)."""
     merge_grants.require_ask(connection, wg, user)
     found = connection.execute(
         "SELECT task_id FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s FOR KEY SHARE", (wg, epoch, tag)
