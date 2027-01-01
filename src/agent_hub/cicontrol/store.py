@@ -222,17 +222,21 @@ def bearers(connection: Connection, found: Iterable[Pull]) -> dict[tuple[UUID, i
 
 def _audit(connection: Connection, head: UUID, now: datetime, detail: Mapping[str, Any], check: UUID | None) -> None:
     """One `ci.job` row; its target is the opaque ID of the head, or of a check of it. Its basis is the one the head was
-    taken on, whoever is responsible for the pull request by now; only a head from before the column
-    (`20270101171500_ci_head_basis`) is judged by the pull request as it stands."""
+    taken on, whoever is responsible for the pull request by now. A head from before the column
+    (`20270101171500_ci_head_basis`) has it in the row of its acceptance; only without that one the pull request as it
+    stands decides."""
+    taken = f"ci:{head.hex[-24:]}"
     row = connection.execute(
-        "SELECT h.org_id, h.wg_id, h.task_id, h.session_id, coalesce(h.basis, CASE WHEN h.priority = %s"
+        "SELECT h.org_id, h.wg_id, h.task_id, h.session_id, coalesce(h.basis, (SELECT a.detail ->> 'basis'"
+        " FROM hub.audit a WHERE a.org_id = h.org_id AND a.target_id = %s AND a.action = 'ci.job'"
+        " ORDER BY (- a.seq) DESC LIMIT 1), CASE WHEN h.priority = %s"
         " OR p.responsible_task IS NULL THEN 'repository_task' ELSE 'pull_request' END)"
         " FROM hub.ci_head h LEFT JOIN hub.core_pull p ON p.repo_id = h.repo_id AND p.number = h.number"
         " WHERE h.id = %s",
-        (RELEASE, head),
+        (taken, RELEASE, head),
     ).fetchone()
     org, wg, task, session, basis = cast(tuple[Any, ...], row)
-    target = f"ci:{head.hex[-24:]}" + ("" if check is None else f":{check.hex[-8:]}")
+    target = taken + ("" if check is None else f":{check.hex[-8:]}")
     append_audit(
         connection,
         AuditRow(

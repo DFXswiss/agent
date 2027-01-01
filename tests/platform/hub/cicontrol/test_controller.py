@@ -54,6 +54,8 @@ from tests.platform.hub.quiet import quiet
 from tests.platform.hub.tasks.support import audit_rows
 
 __all__ = ["github", "scene"]
+OPEN_PULLS, KEPT_ROWS = 1_000, 100_000
+"""Far more open pull requests than a repository whose checks the platform runs has, and audit rows of checks."""
 
 
 def test_a_reviewed_head_runs_its_light_checks_on_a_device_and_shows_them(scene: Scene) -> None:
@@ -707,6 +709,73 @@ def test_the_statements_that_keep_why_checks_wait_stay_within_100_ms(scene: Scen
     _each_call("a decision without room", judged)
 
 
+@pytest.mark.timing
+def test_the_statements_that_take_a_head_stay_within_100_ms(scene: Scene, migrated_db: HubDatabase) -> None:
+    """ADR-1191, each call on a real PostgreSQL: `OPEN_PULLS` open pull requests nobody leads, half of them too young
+    to count as one, beside the audit rows of `KEPT_ROWS` checks of the organization."""
+    fixed = nobody_leads(scene)
+    org = str(scene.desk.org)
+    with migrated_db.admin() as admin, admin.transaction():
+        admin.execute("SET LOCAL session_replication_role = replica")
+        admin.execute(
+            "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+            " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by)"
+            " SELECT gen_random_uuid(), %s, %s, 1000 + n, 'Invented change', 'dev-one', false, 'open', 'develop',"
+            " 'feature', lpad(to_hex(n), 40, '0'), now() - (n %% 2) * interval '10 minutes', now(), 'waiting', true,"
+            " false, false, now(), 'reconcile' FROM generate_series(1, %s::integer) AS n",
+            (org, scene.repo, OPEN_PULLS),
+        )
+        admin.execute(
+            "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+            " SELECT gen_random_uuid(), %s, %s, 1000 + n, %s, 'title', now() FROM generate_series(1, %s::integer) AS n",
+            (org, scene.repo, scene.task, OPEN_PULLS),
+        )
+        admin.execute(
+            "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+            " source_read_at) SELECT %s, 1000 + n, %s, lpad(to_hex(n), 40, '0'), 'develop', '{\"fork\": false}', true,"
+            " now(), now() FROM generate_series(1, %s::integer) AS n",
+            (scene.repo, org, OPEN_PULLS),
+        )
+        admin.execute(
+            "INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, task_id, target_kind, target_id, detail,"
+            " prev_hash, hash) SELECT h.seq + n, date_trunc('milliseconds', now()), 'hub', 'ci.job', 'ok', %s, %s,"
+            " 'ci_job', 'ci:' || lpad(to_hex(n / 3), 24, '0') || CASE n %% 3 WHEN 0 THEN '' ELSE ':0000000' || n %% 3"
+            " END, '{\"stage\": \"ended\", \"basis\": \"pull_request\"}', repeat('0', 64),"
+            " encode(sha256(('row-' || n)::bytea), 'hex') FROM (SELECT coalesce(max(seq), 1) AS seq FROM hub.audit) h,"
+            " generate_series(1, %s::integer) AS n",
+            (org, fixed, KEPT_ROWS),
+        )
+    quiet(migrated_db, "hub.core_pull", "hub.core_pull_task", "hub.core_pull_facts", "hub.audit")
+    definition = scene.github.at("", "", "")
+    assert definition is not None
+    now = scene.hub.clock()
+    with scene.hub.pool.connection() as connection:
+        found = store.pulls(connection, True)
+        bearers = store.bearers(connection, found)
+        _each_call("the end of the next wait", lambda: store.settles(connection))
+        assert store.settles(connection) is not None
+        _each_call("the open pull requests", lambda: store.pulls(connection, True))
+        _each_call("one of them", lambda: store.pull(connection, True, found[-1].key))
+    free = [pull for pull in found if pull.unled]
+    assert (len(found), len(free)) == (OPEN_PULLS + 1, OPEN_PULLS // 2 + 1)
+    waiting = iter(free)
+
+    def taken() -> None:
+        pull = next(waiting)
+        with scene.hub.pool.connection() as connection:
+            assert store.open_head(connection, pull, bearers[pull.key], definition, now) == []
+
+    _each_call("a head with its checks and its audit row", taken)
+    scene.desk.execute("UPDATE hub.ci_head SET basis = NULL")
+    head = scene.desk.rows("SELECT id FROM hub.ci_head LIMIT 1")[0][0]
+
+    def booked() -> None:
+        with scene.hub.pool.connection() as connection:
+            store._audit(connection, head, now, {"stage": "accepted"}, None)
+
+    _each_call("an audit row of a head from before its ground was kept", booked)
+
+
 def test_a_judgement_stands_for_a_while_when_the_next_round_gets_no_lock(
     scene: Scene, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1208,13 +1277,17 @@ def test_every_audit_row_of_a_head_names_the_ground_it_was_taken_on(scene: Scene
     assert kept == [("accepted", basis), ("ended", basis), ("ended", basis)]
 
 
-def test_a_head_from_before_its_ground_was_kept_is_booked_by_its_pull_request(scene: Scene) -> None:
+def test_a_head_from_before_its_ground_was_kept_is_booked_as_it_was_accepted(scene: Scene) -> None:
+    """A task takes the pull request over between the acceptance and the end of the checks."""
     nobody_leads(scene)
     scene.turn()
     scene.desk.execute("UPDATE hub.ci_head SET basis = NULL")
+    scene.desk.execute("UPDATE hub.task SET state = 'idle', closed_at = NULL WHERE id = %s", scene.task)
+    scene.set(responsible_task=scene.task)
     scene.carry()
     scene.turn()
-    assert {row[3]["basis"] for row in audit_rows(scene.desk, "ci.job")} == {"repository_task"}
+    kept = [(row[3]["stage"], row[3]["basis"]) for row in audit_rows(scene.desk, "ci.job")]
+    assert kept == [(stage, "repository_task") for stage in ("accepted", "ended", "ended")]
 
 
 def test_a_held_head_is_let_go_without_a_review_only_while_the_hub_leads(scene: Scene) -> None:
