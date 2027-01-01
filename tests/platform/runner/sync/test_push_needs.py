@@ -521,7 +521,8 @@ def test_a_conflict_whose_receipt_is_gone_stays_fatal_when_nothing_settles_it(
 @pytest.mark.parametrize("pruned", [False, True], ids=["receipt-there", "receipt-deleted"])
 def test_a_first_tick_with_items_behind_it_is_never_charged_again(harness: Harness, pruned: bool, behind: int) -> None:
     """The store lost the division, the other ticks and the acknowledgements, and the hub has an item behind the first
-    tick. While the receipt is there a conflict of the combined item proves that the first tick was compared."""
+    tick. While the receipt is there a conflict of the combined item proves that the first tick was compared. The item
+    is compared alone, so the conflict is its own also with another one behind it."""
 
     async def body() -> None:
         async with harness.env() as env:
@@ -536,18 +537,16 @@ def test_a_first_tick_with_items_behind_it_is_never_charged_again(harness: Harne
             await env.enqueue("runtime", sent)
             for _ in range(behind):
                 await env.enqueue("metrics", METRICS)
-            fatal = pruned and not behind  # while a conflict is narrowed an old item is `replayed` like any other
             if pruned:
                 await written_ago(env, 3601)  # before the receipt, which is an hour old
                 prune_at_a_conflict(env)
-            if fatal:
                 with pytest.raises(SyncFatal, match="origin_seq_conflict"):
                     await env.sync.pusher.drain()
             else:
                 await env.sync.pusher.drain()
-                assert ("runner.sync runtime_taken origin_seq=1 as=first\n" in env.log()) is not pruned
+                assert "runner.sync runtime_taken origin_seq=1 as=first\n" in env.log()
             assert charged() == expected(sent)[:1]
-            assert await state(env) == ((0, "origin_seq_conflict") if fatal else (1 + behind, None))
+            assert await state(env) == ((0, "origin_seq_conflict") if pruned else (1 + behind, None))
 
     run(body)
 
@@ -658,7 +657,7 @@ def test_a_hub_restored_to_the_item_after_its_answer_charges_it_once(harness: Ha
 
 
 @pytest.mark.parametrize("lost", [False, True], ids=["answered", "answer-lost"])
-def test_a_hub_restored_after_it_named_its_position_never_stores_the_combined_item(harness: Harness, lost: bool) -> None:
+def test_a_hub_restored_after_it_named_its_position_never_stores_the_item(harness: Harness, lost: bool) -> None:
     """The finding of Review 2 of #5019: the older hub named a position at the combined item and was restored to the one
     before it. It must not refuse the item alone, which a lost answer would hide for good."""
 

@@ -212,7 +212,7 @@ CHECK = "check"
 BACK = "back"
 """The first measurement of a divided item met a conflict: the item is sent with its combined body again."""
 NEVER = 2**53 - 1
-"""The highest `origin_seq` the contract knows: behind an item that is only compared it makes the hub refuse the push."""
+"""The highest `origin_seq` of the contract: behind an item that is only compared it makes the hub refuse the push."""
 PROVED = (AGAIN, CHECK)
 """The questions whose conflict proves the `replayed` before it, as the other body is compared with the same receipt."""
 STATUSES = frozenset({"ok", "replayed", "rejected", "reseal"})
@@ -796,16 +796,16 @@ class Pusher:
         try:
             answer = await self._post(body)
         except HubRefusal as refusal:
-            if "needs" in body and (refusal.status, refusal.code) == (400, resync.SCHEMA_REFUSAL):
-                return await self._divide()
-            if refusal.code == CONFLICT:
-                return await self._conflict(pushed, batch)
             compared = self._compared(refusal, batch)
-            if compared is not None:
-                return await self._apply(compared, pushed, batch)
-            if refusal.code == GAP:
-                return await self._gap(refusal, pushed)
-            raise
+            if compared is None:
+                if "needs" in body and (refusal.status, refusal.code) == (400, resync.SCHEMA_REFUSAL):
+                    return await self._divide()
+                if refusal.code == CONFLICT:
+                    return await self._conflict(pushed, batch)
+                if refusal.code == GAP:
+                    return await self._gap(refusal, pushed)
+                raise
+            answer = compared
         return await self._apply(answer, pushed, batch)
 
     def hedge_after(self) -> float | None:
