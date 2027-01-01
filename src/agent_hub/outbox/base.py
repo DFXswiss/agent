@@ -77,6 +77,12 @@ class AuditFirst(Exception):
     again with the audit lock before its first item (`process(..., audited=True)`)."""
 
 
+class SavepointsFirst(Exception):
+    """A part that runs its items without a savepoint each (`PushContext.bare`) met an item that is refused for its
+    content: what the item wrote before its refusal cannot be undone alone. The caller rolls the part back and runs it
+    again with a savepoint per item (`process(..., bare=False)`), which rejects exactly that item."""
+
+
 @dataclass
 class PushContext:
     """What every item of one push shares: the transaction, the device, the receive time and the device's view."""
@@ -131,6 +137,10 @@ class PushContext:
     and 2c) or without waiting behind a shared row (`behind_shared_row`)."""
     shared: bool = False
     """Whether the part may hold a row that pushes of other devices write as well (`took_shared_row`)."""
+    bare: bool = False
+    """Whether the part runs its items without a savepoint each (`agent_hub.outbox.process`, rule 3): a savepoint costs
+    two statements per item while the part holds the audit lock the pushes of all devices wait for, and it is needed
+    only for an item that is refused, which ends such a part (`SavepointsFirst`)."""
     _device_row: DeviceRow | None = None
     _device_read: bool = False
 

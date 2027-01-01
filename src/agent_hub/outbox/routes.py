@@ -42,7 +42,7 @@ from agent_hub.http.context import Context
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.notifications.rules import publish_rows_async
 from agent_hub.outbox import ahead, parts
-from agent_hub.outbox.base import AuditFirst, EventsFirst
+from agent_hub.outbox.base import AuditFirst, EventsFirst, SavepointsFirst
 from agent_hub.outbox.bodies import OutboxRequest, RawItem
 from agent_hub.outbox.chains import chains
 from agent_hub.outbox.copies import run_push
@@ -67,7 +67,7 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
         return await turns.kept(_answered(context, storing))
 
     def attempt(
-        before: Outcome | None, *, apart: bool, audited: bool, limit: int | None, refused: tuple[int, ...]
+        before: Outcome | None, *, apart: bool, audited: bool, bare: bool, limit: int | None, refused: tuple[int, ...]
     ) -> Outcome:
         with context.pool.connection() as connection, connection.transaction():
             return process(
@@ -81,6 +81,7 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
                 admin=context.config.features.enabled(ADMIN_PRIVATE_ACCESSES),
                 apart=apart,
                 audited=audited,
+                bare=bare,
                 limit=limit,
                 refused=refused,
                 before=before,
@@ -89,13 +90,17 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
 
     def part(before: Outcome | None) -> Outcome:
         """The next part of the push, run again at most once as a deadlock's victim, once with its events apart and once
-        with the audit lock first, and with half of its new items each time the database refuses their common rows."""
+        with the audit lock first, and with half of its new items each time the database refuses their common rows. It
+        runs its items without a savepoint each until one of them is refused, then once more with them."""
         apart = audited = repeated = False
+        bare = True
         limit: int | None = None
         refused: tuple[int, ...] = ()
         while True:
             try:
-                return attempt(before, apart=apart, audited=audited, limit=limit, refused=refused)
+                return attempt(before, apart=apart, audited=audited, bare=bare, limit=limit, refused=refused)
+            except SavepointsFirst:  # the same items again, each in its savepoint: the refused one is rejected alone
+                bare = False
             except psycopg.errors.DeadlockDetected:
                 if repeated:
                     raise
