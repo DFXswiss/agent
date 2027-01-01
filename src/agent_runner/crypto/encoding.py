@@ -14,6 +14,7 @@ import json
 import re
 from collections.abc import Iterator
 from datetime import UTC, datetime
+from typing import cast
 
 from agent_runner.crypto.errors import fail
 
@@ -95,16 +96,37 @@ def _types_valid(value: object) -> bool:
     return False
 
 
+def _plain(value: object) -> bool:
+    """True for a value `canonical` accepts, in one pass and without a list of its texts; False for every value it
+    refuses, and for one of a subclass, which the two checks of `canonical` then judge."""
+    kind = type(value)
+    if kind is str:
+        text = cast(str, value)
+        return text.isascii() and text.isprintable()  # of ASCII exactly 0x20-0x7E is printable
+    if kind is dict:
+        for key, item in cast(dict[object, object], value).items():
+            if type(key) is not str or not (key.isascii() and key.isprintable() and _plain(item)):
+                return False
+        return True
+    if kind is int:
+        return -MAX_SAFE_INTEGER <= cast(int, value) <= MAX_SAFE_INTEGER
+    if kind is list or kind is tuple:
+        return all(map(_plain, cast(list[object], value)))
+    return kind is bool or value is None
+
+
 def canonical(value: object) -> bytes:
     """Canonical JSON (section 1): sorted keys, `,` and `:`, printable ASCII only, integers only.
 
     A string or key outside 0x20-0x7E is `non_ascii` (checked first, over the whole value); then a float, a
-    non-string key, an integer outside the JavaScript safe range or any other type is `header_invalid`.
+    non-string key, an integer outside the JavaScript safe range or any other type is `header_invalid`. A value that
+    `_plain` passes needs neither check (ADR-1191: a batch of the platform log encodes thousands of values).
     """
-    if not all(is_printable_ascii(text) for text in _strings(value)):
-        fail("non_ascii")
-    if not _types_valid(value):
-        fail("header_invalid")
+    if not _plain(value):
+        if not all(is_printable_ascii(text) for text in _strings(value)):
+            fail("non_ascii")
+        if not _types_valid(value):
+            fail("header_invalid")
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
 
 

@@ -191,7 +191,7 @@ def test_a_proof_from_contents_alone_ends_with_the_restart_of_the_update(rig: Ri
         await says(ck, sid, "git")
         assert await rest.round(ck.contexts) == 1
         async with env.pool.connection() as conn:  # the restart with the update
-            await conn.execute((MIGRATIONS_DIR / "20270101213000_rest_modes_proof.sql").read_bytes())
+            await conn.execute((MIGRATIONS_DIR / "20270101234653_rest_modes_proof.sql").read_bytes())
         assert await rest.round(ck.contexts) == 1
         assert await reports(ck) == [("git", False), ("unknown", False)]
         async with env.pool.connection() as conn:

@@ -316,6 +316,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("core_pull_merge_state",),
             # the stored size of an overview setting (KONZEPT E-101, migration 20261231082400_pull_overview_size)
             ("core_pull_overview_size",),
+            # the stored entries of an overview setting no pass has settled yet (KONZEPT E-101, migration
+            # 20270101235000_pull_overview_unsettled)
+            ("core_pull_overview_unsettled",),
             # the stored responsible task (ADR-1191 V47, migration 20261222190503_core_pull_responsible_task)
             ("core_pull_responsible_now",),
             ("core_pull_title_lock",),
@@ -386,6 +389,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # which stored totals a change moves (KONZEPT E-101, migration 20261229204500_list_totals)
             ("list_total_mark",),
             ("list_total_mark_member",),
+            # which totals of the releases a change moves (KONZEPT E-101, migration 20270101203000_release_total)
+            ("release_total_mark",),
             # the revision of a freeze, moved by every change (ADR-2363 point 5, migration
             # 20261223215905_merge_freeze_revision)
             ("merge_freeze_revision",),
@@ -873,6 +878,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "release_own_conditions_total",
         "core_pull_decision_blockers_total",  # migration 20261229125830_decision_blockers_total
         "core_pull_overview_size",  # migration 20261231082400_pull_overview_size
+        "core_pull_overview_unsettled",  # migration 20270101235000_pull_overview_unsettled
         "core_branch_red_checks_total",  # migration 20270101073000_core_branch_stored_figures
         "core_branch_red_cause_pulls_total",
         "core_pull_merge_state",  # migration 20261231145500_core_pull_merge_state
@@ -890,6 +896,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "vm_upgrade_shown",  # migration 20261229181000_vm_upgrade_shown
         "list_total_mark",  # migration 20261229204500_list_totals
         "list_total_mark_member",
+        "release_total_mark",  # migration 20270101203000_release_total
         "release_gesture_kept",  # migration 20261230080000_release_gesture
         "release_gesture_r",
         "release_request_one_rollout",  # migration 20261230215000_release_request_one_rollout

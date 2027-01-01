@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner forgets the lost delivery report of a notice of an open pull request once the hub lists the notice no more"}

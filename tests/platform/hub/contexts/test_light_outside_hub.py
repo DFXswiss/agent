@@ -22,9 +22,10 @@ from typing import Any, cast
 import pytest
 
 from agent_hub import features, github_access
+from agent_hub.jobs import wakes
 from agent_hub.operations import limits
 from agent_hub.pulls import reader
-from agent_hub.records import outside_light, outside_read, outside_ready, outside_write
+from agent_hub.records import outside_hold, outside_light, outside_read, outside_ready, outside_write
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_core_pull_task import core_org
 from tests.platform.hub.contexts.test_ready_outside_hub import (
@@ -128,7 +129,11 @@ def test_a_clean_review1_record_marks_the_start_and_the_job_dispatches_each_ligh
     marked(ops)
     client = Client()
     provider = Provider(ops.desk.org, client)
+    woken = wakes(outside_hold.FOLLOW_JOB)
+    assert started(ops, None) == {"wait": 1}
+    assert wakes(outside_hold.FOLLOW_JOB) == woken
     assert started(ops, provider) == {"done": 1}
+    assert wakes(outside_hold.FOLLOW_JOB) > woken  # a hold for a head without checks ends with the start
     inputs = {"ref": BRANCH, "inputs": {"head": HEAD, "pr": str(NUMBER)}}
     workflows = f"/repos/{REPO.lower()}/actions/workflows"
     assert client.sent == [

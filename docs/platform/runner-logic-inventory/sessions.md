@@ -1023,6 +1023,21 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - adr538: none
 - risk: low
 
+### SE-67  Until when the answer about a child whose refused turn waits names the time of its next try
+- where: `src/agent_runner/subagents/retries.py` `STARTS_S` (96), `turn_refused` (269-296)
+- names: agent_runner.subagents.retries:STARTS_S
+- kind: threshold
+- decides: that the answer of `get_subagent_result` about a local child whose refused turn waits names the time of the next try only until 60 s after that time, and none afterwards.
+- inputs: the time of the next try and of a hold behind another session's answer in `runner.turn_retry`, the host clock.
+- hub knows today: the time of the try, which the device reports (`session_wait` with the cause `model_retry`); it applies the same bound itself for a parent on another device (`agent_hub.sessions.child_wait.wait_of` with `derive.RETRY_STARTS_S`).
+  `STARTS_S` copies that value.
+- two devices differ: the copied bound can drift from the hub's, so a parent on the child's device and one on another device are told different things about the same wait.
+- verdict: moves
+- why: the bound is a rule about what a session is told, not a property of the device, and the hub already holds it; the hub should name the wait of a local child as it names the one of a child on another device.
+  The decision exists on `develop` since 9bf092c5 (#5063), and the inventory had missed it.
+- adr538: none
+- risk: low
+
 ## Notes
 
 **Which items belong to the two running tasks**
