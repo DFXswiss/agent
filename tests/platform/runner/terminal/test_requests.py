@@ -29,10 +29,12 @@ from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.model import gateways
 from agent_runner.prompts import deliver
 from agent_runner.prompts.verify import UNREADABLE, PromptRefused
-from agent_runner.requests.service import FollowUp, Incoming, RequestClosed
+from agent_runner.requests.service import Flow as RequestFlow
+from agent_runner.requests.service import FollowUp, Incoming, RequestClosed, RequestService
 from agent_runner.sessions import records
 from agent_runner.subagents import controller as subagent_controller
 from agent_runner.subagents import guest_features
+from agent_runner.sync.http import HubTransportError
 from agent_runner.sync.ws import OPEN_TIMEOUT_S
 from agent_runner.terminal import attached
 from agent_runner.terminal import requests as terminal
@@ -914,6 +916,37 @@ def test_a_request_the_hub_no_longer_serves_places_nothing() -> None:
     assert _answers(flow, "write", placed, FILES)[0][1] == {"step": "failed", "code": "forbidden"}
     assert placed.asked == []
     assert "runner.terminal files_refused code=not_found" in flow.log()
+
+
+@pytest.mark.parametrize("lost", [1, 2], ids=["root", "follow_up"])
+def test_a_lost_question_to_the_hub_is_no_refusal_and_the_next_files_are_placed(
+    lost: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-4880: the hub is asked about the root and about the follow-up, and the GET number `lost` gets no answer. Red
+    before: the window read `forbidden`, as if its connection could only read, although nobody had refused it."""
+    asked: list[str] = []
+
+    async def request(method: str, path: str) -> dict[str, Any]:
+        asked.append(f"{method} {path}")
+        if len(asked) == lost:
+            raise HubTransportError("hub_unreachable")
+        return {}
+
+    flow = Flow(dict(BODY))
+    context: Any = SimpleNamespace(host=SimpleNamespace(clock=None, sleep=None))
+    sync: Any = SimpleNamespace(client=SimpleNamespace(request=request))
+    root = Incoming(flow.id, "alice", "terminal.attach", "", 0.0, dict(BODY), b"", "alice")
+    # the real question of the request service, over a hub connection that loses one GET
+    monkeypatch.setattr(flow, "confirm", RequestFlow(RequestService(context, sync, {}), root, 0.0).confirm)
+    placed = Placed()
+    answers = _answers(flow, "write", placed, FILES, FILES)
+    first, second = (f"0193a000-0000-7000-8000-00000000f00{number}" for number in (1, 2))
+    assert answers[0] == (first, {"step": "failed", "code": "upstream_unreachable"}, False)
+    assert (answers[1][0], answers[1][1]["step"], answers[1][2]) == (second, "files", False)
+    assert placed.asked == [(SESSION, f"attachments/window-{second}", [REF])]  # nothing for the first
+    served = [f"GET /v1/device/requests/{request_id}" for request_id in (flow.id, first, flow.id, second)]
+    assert asked == (served if lost == 2 else [served[0], *served[2:]])
+    assert "runner.terminal files_refused code=hub_unreachable" in flow.log()
 
 
 def test_a_follow_up_outside_the_contract_places_nothing() -> None:
