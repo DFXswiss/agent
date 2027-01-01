@@ -756,6 +756,9 @@ The details this concept left open, decided in its sense when the list was built
 ### After the merge
 
 - The task stays open with its to-dos, and its session goes on with them: it opens the next pull request of the same task.
+- A session that rests while to-dos are open and no pull request of the task is gets woken by the job `supervision.todos`, once for each state of the list, with a prompt that names them ([ADR-4681](adr/4681-the-hub-closes-delivered-tasks.md) section 3).
+  After two wakes under one input of a person, or a wake that changed nothing or never arrived, the task shows `blocked/pulls_unfinished` to people.
+- A to-do that is no longer valid is marked done with the merged pull request that settled it, so it keeps no task open for ever; the hub itself never drops one.
 - The page of the merged pull request shows the to-dos it left, with their state.
 - A to-do with a switch: the switch is turned on by its own pull request only when the to-dos that name it are done.
 
@@ -1096,14 +1099,17 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   An auto-merge `off` of any link of the pull request holds the merge as in the core repositories (#4723): of every task, session, workgroup and key epoch, except a link booked `merged` (`requests.OUTSIDE_OFF`).
   The links are found by their names (`hub.pr_link_pull`).
   A link tied to another core pull request by what its task did there is that one's, whatever its name says (`requests.tie_allows`), so its `off` holds only there.
+  One tied to this very pull request, from when the organization listed the repository, holds it also without a name.
   An `off` of a link without a name holds as well while that link is marked same as a named one or belongs to a task the hub knows worked on the pull request, since the hub cannot tell which pull request it is.
   Such a task is the row's, the one of a named link, one in a working role under a named link (created, adopted, pushed, rebased, resolved its conflicts, or asked by a person, `requests.OWNING_ROLES`), or one that gave a record of it.
   Once the organization lists the repository, only the named links of the old row count beside the core pull request's own.
   Once nothing else is open the row is held `held:opt_out` and a person can still merge it.
-  That hold ends with the last such `off`: in the transaction of the setting that takes it back, else at the start of the next pass of `records.outside_merge`, also while the pull request is not ready for its merge (`requests.RELEASE`, at most 100 pull requests at once).
+  That hold ends with the last such `off`: in the transaction of the setting that takes it back, else right after the change by the job `records.outside_follow`, also while the pull request is not ready for its merge (`requests.RELEASE`, at most 50 pull requests in one transaction).
+  Whoever changed a name, a mark, an outcome or the tasks of a link, or removed it, wakes that job after the commit (`outside_hold.wake`), and it goes on until nothing is left.
   The open page hears of it at once, and no build of the hour's budget is needed.
-  A person's `on` or `inherit` of a link takes back the `off` of the other links named as the same pull request or marked same in the workgroup, also when the link itself has no name.
-  Where the names of links marked same contradict each other, or the hub's own records tie one of them to another pull request, a link without a name is no pull request for certain, so its setting reaches no other link (`requests.LINK_PULL`).
+  A head the hub asked for before turns `held:asked` then, since the hub asks once per head and a person merges it.
+  A person's `on` or `inherit` of a link takes back the `off` of the other links named as the same pull request, tied to it or marked same in the workgroup, also when the link itself has no name.
+  Where the names of links marked same contradict each other, or the hub's own records tie one of them to another pull request or several of them to different ones, a link without a name is no pull request for certain, so its setting reaches no other link (`requests.LINK_PULL`).
   Every link of the pull request shows an `off` that holds through names or marks as its own setting.
   It leaves the `off` of a link without a name that only shares the task: a person sets that link itself, or names it first (`agent-platform pr name`).
   The merge executor asks the same again right before every send of its write, also after it renewed its token, and refuses with `opt_out`; the hub asks once per head, so a person merges that head then.
@@ -1113,6 +1119,9 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   Right after the commit of a write that changed a hold the hub sends the live frame `pulls` (`agent_hub.records.outside_hold`), and an open page shows the new hold at once, without a click.
   The reason names the first open condition and does not say who merges in the end (`outside_merge.merger`): a person does for a release base, a head the hub asked for before, a pull request the hub cannot confirm as an admin's, one in no class while the class counts, a pair of branches off the profile's path, a fork, a base outside `auto_merge.bases` and a protected path, whatever else is open.
   A person also does while a link of the pull request is set `off`.
+  Who can merge follows the settings and the roles (#4956): the setting of a link and the entry that makes another person an admin, or takes that role, write it again in their own transaction for at most 50 held pull requests, and the open page hears of it at once.
+  A setting that ends holds writes only these, and the job does the rest.
+  The job `records.outside_follow` writes what is left and what a name, a mark or a merged link changed right after it (`agent_hub.records.outside_follow.settle`), and each pass of `records.outside_merge` does it again for a wake a restart lost.
   Each hold is audited `pr.merge_held {number, reason, merged_by}` on the row, in its workgroup and task: once while the next builds find the same reason again.
   The transaction that keeps a build writes that reason already, so the status of a resting task never loses it between two builds (#3178); while a request of the head lives nothing is held, and the executor judges the build itself.
   A fork, a base outside `auto_merge.bases` and a protected path keep only the hub from merging, so each is named only while nothing else is open.

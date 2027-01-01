@@ -16,7 +16,11 @@ keeps of a closed task's link (`watch.reader_ended`: its end, or open again once
 
 `contexts.pulls_done` (HOT-53, "Reconciliation" of `agent_hub.tasks.completion`), every `UNTOLD_INTERVAL_SECONDS`,
 applies that rule again to the open tasks whose pull requests all ended and on which no agent works, so a task closes
-also when no report arrives after its agent went idle (`completion.pulls_ended`).
+also when no report arrives after its agent went idle (`completion.pulls_ended`). Then it closes the tasks without a
+pull request, and those reopened after their last one ended, whose result is delivered (`agent_hub.tasks.delivered`,
+ADR-4681). An event that may have finished a task begins the pass at once (`agent_hub.tasks.looks`).
+Every step of both rules bounds its wait for a lock, and a refused one is repeated soon (`agent_hub.jobs.turns`,
+ADR-4716 section 7).
 
 `contexts.pr_outcomes_compare` (ADR-1316 P8, first slice), every `hub_outcomes.INTERVAL_SECONDS` while the switch
 `pr_outcomes_compare` or `pr_outcomes_book` is on, derives the outcome of every covered link from the hub's own state
@@ -33,17 +37,21 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from datetime import datetime
 from functools import partial
 from typing import Any
+from uuid import UUID
 
 from agent_hub.attention import store as attention
 from agent_hub.contexts import linkstates, watch
 from agent_hub.contexts.store import expire as expire_uploads
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
+from agent_hub.jobs.turns import REFUSED, Turns, bound
 from agent_hub.pulls.covered import created as created_pulls
+from agent_hub.records import outside_hold
 from agent_hub.sessions.effects import Effects
-from agent_hub.tasks import completion, hub_outcomes
+from agent_hub.tasks import completion, delivered, hub_outcomes, looks
 
 LOG = logging.getLogger("agent_hub.contexts")
 EXPIRE_INTERVAL_SECONDS = 600.0
@@ -133,37 +141,99 @@ def pr_watch_outcomes(context: Any) -> int:
             linkstates.wake()  # before the next link, whose task another transaction may hold
             booked += 1
         effects.flush()
+        if settles:
+            completion.link_ended(*link[:3])
     if booked:
         created_pulls.wake()  # where the hub cannot read the repository, the outcome ends the kept pull request
+        outside_hold.wake()  # the `off` of a merged link holds nothing any more
         LOG.info("contexts.pr_watch_outcomes booked=%d", booked)
     return booked
 
 
 def pulls_done(context: Any) -> int:
     """One pass of the reconciliation (`completion.pulls_ended`): the rule of `POST /v1/device/pr-outcomes` applied to
-    each candidate in its own transaction (`completion.complete_if_done`, which locks the task first); the number of
-    tasks it booked completed (logged when there were some)."""
+    each candidate in its own transaction (`completion.complete_if_done`, which locks the task first), then the rule of
+    the delivered results (`_delivered`); the number of tasks both closed (each logged when there were some). A task
+    whose close fails is logged with its ID and keeps neither the other tasks nor the second rule from their turn."""
     now = context.clock()
     completion.bind(context.config.features)  # the switch `task_todos` of this process
     with transaction(context.pool) as connection:
-        tasks = completion.pulls_ended(connection)
+        tasks = completion.pulls_ended(connection, now)
     completed = 0
-    for task_id in tasks:
-        effects = Effects()
-        with transaction(context.pool) as connection:
-            verdict = completion.complete_if_done(connection, task_id, now, effects)
-        effects.flush()
-        completed += verdict.state == completion.COMPLETED
+    with _ENDED.round() as pass_:
+        for task_id in pass_.turns(tasks):
+            effects = Effects()
+            with pass_.step(task_id) as wait_ms:
+                try:
+                    with transaction(context.pool) as connection:
+                        bound(connection, wait_ms)
+                        verdict = completion.complete_if_done(connection, task_id, now, effects)
+                except REFUSED:
+                    raise  # no failure of the task: `pass_` takes it again soon
+                except Exception:
+                    LOG.exception("contexts.pulls_done task=%s failed", task_id)
+                    continue
+                effects.flush()
+                completed += verdict.state == completion.COMPLETED
     if completed:
         LOG.info("contexts.pulls_done completed=%d", completed)
-    return completed
+    return completed + _delivered(context, now)
+
+
+_after: list[UUID] = [delivered.FIRST]
+"""The last task `_delivered` looked at, so its next pass goes on after it: a position of this process only, never a
+fact; a new process starts at the first task."""
+_HOURLY = looks.Hourly(looks.CLOSES.job)
+_ENDED: Turns[UUID] = Turns(looks.CLOSES.job)
+"""The tasks of ended pull requests whose step another transaction's lock left over."""
+_DELIVERED: Turns[UUID] = Turns(looks.CLOSES.job)
+"""As `_ENDED`, of `_delivered`."""
+_late: set[UUID] = set()
+"""The tasks of the newest pass only the hourly look named, so one a lock left over is still logged as such."""
+
+
+def _delivered(context: Any, now: datetime) -> int:
+    """The tasks whose result is delivered (`agent_hub.tasks.delivered`), those an event named first
+    (`agent_hub.tasks.looks`), each in its own transaction; how many it closed (logged when there were some). A task
+    whose decision fails is logged with its ID, and the pass goes on. What only the hourly look finds is logged as a
+    defect (`looks.Hourly`)."""
+    _HOURLY.begins(now)
+    with transaction(context.pool) as connection:
+        found = delivered.candidates(connection, now, _after[0])
+    _after[0] = list(found)[-1] if len(found) == delivered.LIMIT else delivered.FIRST
+    named = dict.fromkeys(looks.CLOSES.take(delivered.LIMIT), True)
+    left = {task_id: task_id not in _late for task_id in _DELIVERED.left()}
+    due = {**named, **left, **found, **named}
+    _late.clear()
+    _late.update(task_id for task_id, moved in due.items() if not moved)
+    closed = 0
+    with _DELIVERED.round() as pass_:
+        for task_id in pass_.turns(due):
+            effects = Effects()
+            with pass_.step(task_id) as wait_ms:
+                try:
+                    with transaction(context.pool) as connection:
+                        bound(connection, wait_ms)
+                        outcome = delivered.close_if_delivered(connection, task_id, now, effects)
+                except REFUSED:
+                    raise  # no failure of the task: `pass_` takes it again soon
+                except Exception:
+                    LOG.exception("contexts.pulls_done task=%s failed", task_id)
+                    continue
+                effects.flush()
+                closed += outcome == delivered.CLOSED
+                if outcome is not None and task_id in _late:
+                    _HOURLY.found(task_id, outcome, now)
+    if closed:
+        LOG.info("contexts.pulls_done delivered=%d", closed)
+    return closed
 
 
 JOBS = (
     Job("contexts.expire", EXPIRE_INTERVAL_SECONDS, expire),
     Job("contexts.pr_watch_untold", UNTOLD_INTERVAL_SECONDS, pr_watch_untold),
     Job("contexts.pr_watch_outcomes", UNTOLD_INTERVAL_SECONDS, pr_watch_outcomes),
-    Job("contexts.pulls_done", UNTOLD_INTERVAL_SECONDS, pulls_done),
+    Job(looks.CLOSES.job, UNTOLD_INTERVAL_SECONDS, pulls_done, wakeable=True),
     Job("contexts.pr_outcomes_compare", hub_outcomes.INTERVAL_SECONDS, hub_outcomes.sweep),
     Job(linkstates.JOB, linkstates.SECONDS, linkstates.LinkStates(), wakeable=True),
     Job(linkstates.FILL_JOB, linkstates.FILL_SECONDS, linkstates.fill, at_start=True),

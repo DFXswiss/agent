@@ -939,17 +939,20 @@ def test_the_job_reads_the_links_of_a_pull_request_by_their_key_without_statisti
     task, _session = ops.session()
     with migrated_db.admin() as admin:
         admin.execute("ALTER TABLE hub.pr_link SET (autovacuum_enabled = off)")
-    ops.desk.execute(
-        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, linked_by, created_at, outcome, outcome_at,"
-        " outcome_seen_at) SELECT %s, 1, lpad(i::text, 42, '0') || 'A', %s, %s, now(),"
-        " CASE WHEN i > %s THEN 'merged' END, CASE WHEN i > %s THEN now() END, CASE WHEN i > %s THEN now() END"
-        " FROM generate_series(1, %s) i",
-        ops.scene.wg,
-        task,
-        ops.scene.writer.id,
-        *[OPEN + WATCHED] * 3,
-        OPEN + WATCHED + ENDED,
-    )
+        # the fill is no statement of the hub, so it has no time limit
+        admin.execute(
+            "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, linked_by, created_at, outcome, outcome_at,"
+            " outcome_seen_at) SELECT %s, 1, lpad(i::text, 42, '0') || 'A', %s, %s, now(),"
+            " CASE WHEN i > %s THEN 'merged' END, CASE WHEN i > %s THEN now() END, CASE WHEN i > %s THEN now() END"
+            " FROM generate_series(1, %s) i",
+            (
+                ops.scene.wg,
+                task,
+                ops.scene.writer.id,
+                *[OPEN + WATCHED] * 3,
+                OPEN + WATCHED + ENDED,
+            ),
+        )
     ops.desk.execute(
         "UPDATE hub.pr_link l SET same_epoch = 1, same_tag = lpad((i - 1)::text, 42, '0') || 'A'"
         " FROM generate_series(2, %s, 2) i WHERE l.wg_id = %s AND l.tag = lpad(i::text, 42, '0') || 'A'",

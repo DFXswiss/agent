@@ -586,6 +586,57 @@ final class MenuBarStoreTests: XCTestCase {
         XCTAssertEqual(store.counts.value?.questions, 3)
     }
 
+    /// The early reads of a refresh that failed or was stopped are still on their way. An opening begins the next refresh,
+    /// which asks once they ended, and only once however often something opens; the page waits for its check.
+    func testAnOpeningWhileARefreshStillEndsStartsANewCheck() async throws {
+        enum Moment: CaseIterable { case failed, stopped, stoppedDuringTheCheck }
+        for moment in Moment.allCases {
+            let client = Numbered()
+            let store = store(client)
+            defer { store.stop() }
+            await store.refreshAll()
+            let check = Gate(), reads = Gate(), again = Gate()
+            await client.pair(moment == .stopped ? "first" : nil, answering: check,
+                              turns: [.init(read: .summary, gate: reads), .init(read: .counts, gate: reads)])
+            let refresh = Task { await store.refreshAll() }
+            try await client.began(2)
+            if moment != .failed { store.stop() }
+            if moment != .stoppedDuringTheCheck { await check.release() }
+            for _ in 0..<400 where moment == .failed && !store.offline { try await Task.sleep(for: .milliseconds(5)) }
+            try await Task.sleep(for: .milliseconds(50))
+            if moment != .failed { store.start() }
+            store.opened()
+            if moment == .stoppedDuringTheCheck { await check.release() }
+            try await Task.sleep(for: .milliseconds(50))
+            await client.pair("first", answering: again)
+            store.showTasks(TaskQuery())
+            store.opened()
+            try await Task.sleep(for: .milliseconds(50))
+            var started = await [client.checks, client.pages]
+            XCTAssertEqual(started, [2, 0], "\(moment)")
+
+            await reads.release()
+            for _ in 0..<400 where await client.checks < 3 { try await Task.sleep(for: .milliseconds(5)) }
+            store.opened()
+            try await Task.sleep(for: .milliseconds(50))
+            started = await [client.checks, client.pages]
+            XCTAssertEqual(started, [3, 0], "\(moment)")
+            XCTAssertEqual(store.summary.value?.free, 1, "\(moment)")
+
+            await again.release()
+            for _ in 0..<400 where store.tasks.value == nil || store.summary.value?.free != 3 {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            await refresh.value
+            try await Task.sleep(for: .milliseconds(50))
+            started = await [client.checks, client.pages]
+            XCTAssertEqual(started, [3, 1], "\(moment)")
+            XCTAssertEqual(store.summary.value?.free, 3, "\(moment)")
+            XCTAssertEqual(store.counts.value?.questions, 3, "\(moment)")
+            XCTAssertFalse(store.offline, "\(moment)")
+        }
+    }
+
     /// The lists of an open page hold all three slots, so the early reads still wait for one when the check fails.
     func testAFailedCheckDoesNotWaitForAnEarlyReadWithoutASlot() async throws {
         let tool = Tool()
