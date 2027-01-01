@@ -211,9 +211,11 @@ def test_only_a_stored_own_login_waits_long_while_its_sessions_are_found(
     assert (open_count(keys), pending.LEFT.left()) == (0, {})
 
 
-def test_a_stored_login_is_looked_at_for_a_session_seen_before_it(keys: Keys) -> None:
-    """A row of a stored login ends blocks itself, so what the same read of rows saw before it no longer holds: a
-    session looked at for an earlier row, without an access because of the block, is decided for the login."""
+OPEN_BLOCKS = "SELECT count(*) FROM hub.access_limit WHERE kind = 'blocked' AND ended_at IS NULL"
+
+
+def _blocked(keys: Keys) -> tuple[str, str]:
+    """The writer and a session of theirs that has no access, because their own subscription is blocked."""
     writer = keys.bill.scene.writer.id
     _record(keys, writer, SUBSCRIPTION)
     _settings(keys, "subscription")
@@ -221,12 +223,56 @@ def test_a_stored_login_is_looked_at_for_a_session_seen_before_it(keys: Keys) ->
     _mark(keys, OWN(writer), "blocked", session)
     _decide(keys, session, _now(keys), applied=True)
     assert _current(keys, session)[1] is None
+    assert keys.rows(OPEN_BLOCKS) == [(1,)]
+    return writer, session
+
+
+def _looks(monkeypatch: pytest.MonkeyPatch) -> list[UUID]:
+    """The sessions the drain looks at from here on (`access.changes`), in their order."""
+    looked: list[UUID] = []
+    real_changes = access.changes
+
+    def changes(connection: Any, found: UUID, *args: Any, **options: Any) -> Any:
+        looked.append(found)
+        return real_changes(connection, found, *args, **options)
+
+    monkeypatch.setattr(access, "changes", changes)
+    return looked
+
+
+def test_a_stored_login_alone_leads_to_the_look_at_its_session(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No earlier row of the queue names the session: the row of the stored login finds it, looks at it once, gives it
+    its own subscription again with the login as the recorded trigger, and writes the end of the block."""
+    writer, session = _blocked(keys)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        pending.credential(connection, Effects(), UUID(writer), SUBSCRIPTION, _now(keys))
+    looked = _looks(monkeypatch)
+    assert pending.drain(keys.hub) == 1
+    assert looked == [UUID(session)]
+    assert _current(keys, session)[1:3] == ("subscription", "own")
+    assert _log(keys, session)[-1][1] == access.STORED
+    assert keys.rows(OPEN_BLOCKS) == [(0,)]
+    assert open_count(keys) == 0
+
+
+def test_a_stored_login_is_looked_at_for_a_session_seen_before_it(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A row of a stored login ends blocks itself, so what the same read of rows saw before it no longer holds: a
+    session looked at for an earlier row is looked at again for the login, not combined with that earlier look. The
+    block holds no more from the commit of the login (`limits._RENEWING`), so the earlier row already gives the access
+    and the decision carries its trigger; the look for the login then finds nothing to change, and its row writes the
+    end of the block."""
+    writer, session = _blocked(keys)
     with keys.hub.pool.connection() as connection, connection.transaction():
         pending.sessions(connection, Effects(), [UUID(session)], access.READING, _now(keys))
         pending.credential(connection, Effects(), UUID(writer), SUBSCRIPTION, _now(keys))
+    decisions = len(_log(keys, session))
+    looked = _looks(monkeypatch)
     assert pending.drain(keys.hub) == 2
+    assert looked == [UUID(session)] * 2  # once for the earlier row, once more for the login itself
     assert _current(keys, session)[1:3] == ("subscription", "own")
-    assert _log(keys, session)[-1][1] == access.STORED
+    assert [row[1] for row in _log(keys, session)[decisions:]] == [access.READING]  # one decision, by the earlier row
+    assert keys.rows(OPEN_BLOCKS) == [(0,)]
+    assert open_count(keys) == 0
 
 
 def test_many_readings_look_at_a_waiting_session_once(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
