@@ -8,6 +8,7 @@ starts against the fake guest over a real store; the deliverer of the prompt are
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -15,11 +16,12 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from agent_hub.models import device_state as hub_state
 from agent_runner.billing import pause as credit
 from agent_runner.credentials import acting
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestUnreachable
-from agent_runner.model import fallback, limits, ordered, retry
+from agent_runner.model import fallback, limits, ordered, policy, retry
 from agent_runner.model import session_state as model_state
 from agent_runner.orchestrator import gate
 from agent_runner.prompts import speaker
@@ -79,6 +81,18 @@ FIRST = retry.BACKOFF_S[0]
 
 def at(seconds: float) -> datetime:
     return datetime.fromtimestamp(seconds, UTC)
+
+
+LOGIN_WAITS = tuple(float(seconds) for seconds in hub_state.CHILD_LOGIN_BACKOFF_S)
+"""The hub's waits after a refused login of a subagent, as it really sends them."""
+
+
+def orders_login(found: FKit, waits_s: Sequence[int] | None = hub_state.CHILD_LOGIN_BACKOFF_S) -> None:
+    """The hub orders the continuations after a refused login after `waits_s`; None: it sends no such schedule."""
+    given: dict[str, Any] = {"api": 1}
+    if waits_s is not None:
+        given["child_login"] = {"backoff_s": list(waits_s)}
+    found.set_desired({**dict(found.kit.session_env.desired or {}), "model_fallback": given})
 
 
 def test_the_observer_is_registered() -> None:
@@ -327,9 +341,10 @@ def test_a_subagent_whose_login_was_refused_is_continued_on_the_ordered_access(s
     order waits it follows that wait, and it goes on once an order names an access that works."""
 
     async def body(found: FKit) -> None:
+        orders_login(found)
         child = await child_of(found)
         await failed(found, child, retry.LOGIN_REFUSED)
-        first = retry.BACKOFF_S[0]
+        first = LOGIN_WAITS[0]
         assert await row(found, child) == (retry.LOGIN_REFUSED, 0, at(T0 + first), None)
         session = await found.stored(child)
         waits_until = {"until": records.time_text(T0 + 3600), "dfx_choice": False}
@@ -347,30 +362,264 @@ def test_a_subagent_whose_login_was_refused_is_continued_on_the_ordered_access(s
     run(store_dsn, body)
 
 
-def test_a_refused_login_has_a_count_of_its_own_and_ends(store_dsn: str) -> None:
+async def counts(found: FKit, sid: str) -> tuple[int, int] | None:
+    """The continuations after the other errors and after a refused login."""
+    rows = await found.env.rows("SELECT attempts, login_attempts FROM runner.turn_retry WHERE session_id = %s", sid)
+    return (rows[0][0], rows[0][1]) if rows else None
+
+
+def ends_of(patch: pytest.MonkeyPatch) -> list[str]:
+    """The sessions whose instruction's turn the retry ends from now on, one entry per end."""
+    ended: list[str] = []
+
+    async def turn_ended(_conn: Any, child_id: str, _at: datetime) -> None:
+        ended.append(child_id)
+
+    patch.setattr(instructions, "turn_ended", turn_ended)
+    return ended
+
+
+def test_a_refused_login_has_a_count_of_its_own_and_ends(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     async def body(found: FKit) -> None:
+        ended = ends_of(monkeypatch)
+        orders_login(found)
         child = await child_of(found)
         await failed(found, child)
         async with found.env.pool.connection() as conn:  # a rate limit that was waited for a day
             await conn.execute("UPDATE runner.turn_retry SET attempts = 96 WHERE session_id = %s", (child,))
-        for attempt, delay in enumerate(retry.BACKOFF_S):
+        for attempt, delay in enumerate(LOGIN_WAITS):
             await failed(found, child, retry.LOGIN_REFUSED)
-            assert (await row(found, child) or ())[:3] == (retry.LOGIN_REFUSED, attempt, at(found.wall.now + delay))
+            assert (await row(found, child) or ())[2] == at(found.wall.now + delay)
+            assert await counts(found, child) == (96, attempt)
             found.wall.now += delay
             await retry.run_once(found.deliverer)
-        assert found.guest.texts() == [retry.LOGIN_CONTINUATION] * retry.MAX_ATTEMPTS
-        ended: list[str] = []
-
-        async def turn_ended(_conn: Any, child_id: str, _at: datetime) -> None:
-            ended.append(child_id)
-
-        with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(instructions, "turn_ended", turn_ended)
-            await failed(found, child, retry.LOGIN_REFUSED)
+        assert found.guest.texts() == [retry.LOGIN_CONTINUATION] * len(LOGIN_WAITS)
+        assert ended == []
+        await failed(found, child, retry.LOGIN_REFUSED)
         assert ended == [child]
         assert await row(found, child) is None
 
     run(store_dsn, body)
+
+
+@pytest.mark.parametrize("first", [retry.LOGIN_REFUSED, "server_error"])
+def test_errors_that_alternate_use_up_both_counts_and_end_the_turn_once(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, first: str
+) -> None:
+    """Review 2 of #4729: with one count, each change between a refused login and a server error started it again at 0
+    and the turn never came to an end."""
+
+    async def body(found: FKit) -> None:
+        ended = ends_of(monkeypatch)
+        orders_login(found)
+        child = await child_of(found)
+        errors = [first, "server_error" if first == retry.LOGIN_REFUSED else retry.LOGIN_REFUSED]
+        for turn in range(len(LOGIN_WAITS) + retry.MAX_ATTEMPTS):
+            error = errors[turn % 2]
+            waits_of = LOGIN_WAITS if error == retry.LOGIN_REFUSED else retry.BACKOFF_S
+            await failed(found, child, error)
+            assert (await row(found, child) or ())[2] == at(found.wall.now + waits_of[turn // 2])
+            found.wall.now += waits_of[turn // 2]
+            await retry.run_once(found.deliverer)
+        assert await counts(found, child) == (retry.MAX_ATTEMPTS, len(LOGIN_WAITS))
+        assert len(found.guest.sent()) == len(LOGIN_WAITS) + retry.MAX_ATTEMPTS
+        assert ended == []
+        await failed(found, child, first)
+        assert ended == [child]
+        assert await row(found, child) is None
+
+    run(store_dsn, body)
+
+
+def test_a_turn_that_ends_normally_gives_both_counts_back(store_dsn: str) -> None:
+    async def body(found: FKit) -> None:
+        orders_login(found)
+        child = await child_of(found)
+        await failed(found, child, retry.LOGIN_REFUSED)
+        found.wall.now += LOGIN_WAITS[0]
+        await retry.run_once(found.deliverer)
+        assert await counts(found, child) == (0, 1)
+        await failed(found, child, None)
+        await failed(found, child, retry.LOGIN_REFUSED)
+        assert await counts(found, child) == (0, 0)
+
+    run(store_dsn, body)
+
+
+def test_the_hub_orders_how_often_a_refused_login_is_continued(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """KONZEPT E-76: the device carries the hub's schedule out, whatever it says, and has none of its own."""
+
+    async def body(found: FKit) -> None:
+        ended = ends_of(monkeypatch)
+        orders_login(found, [42])
+        child = await child_of(found)
+        await failed(found, child, retry.LOGIN_REFUSED)
+        assert (await row(found, child) or ())[2] == at(T0 + 42)
+        # the hub stops ordering it while the continuation waits: the time it ordered stays, also under a wait's end
+        orders_login(found, None)
+        async with found.env.pool.connection() as conn:
+            await retry.align(found.kit.session_env, conn, child, T0 + 3600)
+        assert (await row(found, child) or ())[2] == at(T0 + 42)
+        found.wall.now = T0 + 42
+        await retry.run_once(found.deliverer)
+        assert found.guest.texts() == [retry.LOGIN_CONTINUATION]
+        assert ended == []
+        orders_login(found, [42])
+        await failed(found, child, retry.LOGIN_REFUSED)
+        assert ended == [child]
+
+    run(store_dsn, body)
+
+
+def test_without_the_hubs_schedule_a_refused_login_ends_the_turn_at_once(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body(found: FKit) -> None:
+        ended = ends_of(monkeypatch)
+        orders_login(found, None)
+        child = await child_of(found)
+        await failed(found, child, retry.LOGIN_REFUSED)
+        assert ended == [child]
+        assert await row(found, child) is None
+        await failed(found, child, "server_error")  # its schedule needs no order
+        assert (await row(found, child) or ())[2] == at(T0 + FIRST)
+
+    run(store_dsn, body)
+
+
+async def refused_before_the_first_state(found: FKit) -> str:
+    """A subagent whose refused login is read from the journal before the first device state after a restart."""
+    child = await child_of(found)
+    found.kit.session_env.desired = None
+    await failed(found, child, retry.LOGIN_REFUSED)
+    await retry.run_once(found.deliverer)  # nothing is decided without the hub, however long it is away
+    found.wall.now += 5
+    await retry.run_once(found.deliverer)
+    async with found.env.pool.connection() as conn:
+        await retry.align(found.kit.session_env, conn, child, T0 + 3600)
+        assert await retry.waiting(conn, child)
+    assert (await row(found, child) or ())[2:] == (at(T0), None)
+    assert found.guest.texts() == []
+    return child
+
+
+def test_a_login_refused_before_the_first_device_state_waits_for_the_hubs_schedule(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #4843: the journals are read before the first device state after a restart, and the missing state
+    was taken for a hub without a schedule, so the subagent failed although the hub orders its continuation."""
+
+    async def body(found: FKit) -> None:
+        ended = ends_of(monkeypatch)
+        child = await refused_before_the_first_state(found)
+        orders_login(found)
+        await retry.run_once(found.deliverer)
+        assert await row(found, child) == (retry.LOGIN_REFUSED, 0, at(T0 + LOGIN_WAITS[0]), None)
+        assert ended == []
+        found.wall.now = T0 + LOGIN_WAITS[0]
+        await retry.run_once(found.deliverer)
+        assert found.guest.texts() == [retry.LOGIN_CONTINUATION]
+        assert await counts(found, child) == (0, 1)
+
+    run(store_dsn, body)
+
+
+def test_a_login_refused_before_the_first_device_state_ends_once_without_a_schedule(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body(found: FKit) -> None:
+        ended = ends_of(monkeypatch)
+        child = await refused_before_the_first_state(found)
+        assert ended == []
+        orders_login(found, None)
+        await retry.run_once(found.deliverer)
+        await retry.run_once(found.deliverer)
+        assert ended == [child]
+        assert await row(found, child) is None
+        assert f"runner.model decision_missing field=model_fallback.child_login session_id={child}" in found.log()
+
+    run(store_dsn, body)
+
+
+def test_an_undecided_turn_keeps_its_count_and_no_run_continues_it_undecided(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body(found: FKit) -> None:
+        ended = ends_of(monkeypatch)
+        child = await refused_before_the_first_state(found)
+        async with found.env.pool.connection() as conn:  # one continuation went before the restart
+            await conn.execute("UPDATE runner.turn_retry SET login_attempts = 1 WHERE session_id = %s", (child,))
+        # a run that listed the row before it became undecided
+        await retry._continue(found.deliverer, child)
+        assert found.guest.texts() == []
+        assert await counts(found, child) == (0, 1)
+        orders_login(found)
+        await retry.run_once(found.deliverer)
+        assert (await row(found, child) or ())[2] == at(T0 + LOGIN_WAITS[1])
+        assert ended == []
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("observed", [4, None])
+def test_an_undecided_turn_keeps_the_providers_time_until_a_newer_order(store_dsn: str, observed: int | None) -> None:
+    """The provider's `Retry-After` outlasts the first device state: it holds the continuation the hub's schedule gives
+    until an order newer than the refusal's, or than the first one seen after an unknown one, releases it."""
+
+    async def body(found: FKit) -> None:
+        child = await child_of(found)
+        env = found.kit.session_env
+        env.desired = None
+        retry.note(env, child, 7200, observed)
+        await failed(found, child, retry.LOGIN_REFUSED)
+        orders_login(found)
+        await retry.run_once(found.deliverer)
+        assert (await row(found, child) or ())[2] == at(T0 + 7200)
+        for seq, due in ((4, 7200), (5, LOGIN_WAITS[0])):
+            async with found.env.pool.connection() as conn:
+                await retry.align(env, conn, child, None, seq)
+            assert (await row(found, child) or ())[2] == at(T0 + due)
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("person", [False, True])
+def test_an_undecided_turn_whose_session_moved_on_is_dropped(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, person: bool
+) -> None:
+    """The session stopped, or a prompt of a person waits and starts its next turn anyway."""
+
+    async def body(found: FKit) -> None:
+        ended = ends_of(monkeypatch)
+        child = await refused_before_the_first_state(found)
+        if person:
+            async with found.env.pool.connection() as conn:
+                await conn.execute(
+                    "INSERT INTO runner.prompt_delivery (event_id, session_id, state) VALUES (%s, %s, 'pending')",
+                    ("01a21df5-0000-7000-8000-0000000000aa", child),
+                )
+        else:
+            await found.state(child, "stopped")
+        orders_login(found)
+        await retry.run_once(found.deliverer)
+        assert await row(found, child) is None
+        assert ended == []
+        await retry._follow_first_state(found.deliverer.env, child)  # no row: nothing
+        assert ended == []
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("given", [[], [10] * 10, [3601], [-1], [True], [1.5], ["10"], None, 10])
+def test_a_schedule_the_contract_does_not_allow_is_none(given: object) -> None:
+    assert policy.child_login({"model_fallback": {"api": 5, "child_login": {"backoff_s": given}}}) == ()
+
+
+def test_the_schedule_of_the_device_state() -> None:
+    assert policy.child_login({"model_fallback": hub_state.fallback()}) == LOGIN_WAITS
+    for without in (None, {}, {"model_fallback": 1}, {"model_fallback": {"api": 5}}):
+        assert policy.child_login(without) == ()
+    assert policy.child_login({"model_fallback": {"api": 5, "child_login": 1}}) == ()
 
 
 def test_a_main_session_whose_login_was_refused_is_left_to_the_revocation(store_dsn: str) -> None:
@@ -782,7 +1031,7 @@ def test_the_hub_hears_when_a_continuation_is_no_longer_due(store_dsn: str) -> N
 def hub_orders(found: FKit, *entries: Any) -> None:
     """The device state lists `entries` with their access orders, from a hub that takes the retry's report."""
     desired = state(*entries)
-    desired["model_fallback"] = {"api": retry.REPORT_API}
+    desired["model_fallback"] = {**hub_state.fallback(), "api": retry.REPORT_API}
     found.set_desired(desired)
 
 

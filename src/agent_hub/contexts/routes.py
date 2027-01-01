@@ -56,6 +56,7 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.automerge import hubdecide, metrics
 from agent_hub.automerge import store as automerge
 from agent_hub.automerge.models import ReportModel
+from agent_hub.cicontrol import waits
 from agent_hub.contexts import ci_runs, involvement, linkstates, same, store, took_part, watch, who
 from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.crypto.errors import CryptoError
@@ -536,6 +537,8 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
     ]
     core_org = context.config.core_repos_org
     counted: list[str] = []
+    acted: list[tuple[tuple[UUID, int], list[str]]] = []
+    renamed: set[tuple[UUID, UUID]] = set()
     for index, item in enumerate(items):
         if (item.state == "conflict") != (item.conflict_key is not None):
             raise HubError("request_invalid", detail={"pointers": [f"/items/{index}/conflict_key"]})
@@ -568,6 +571,8 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
             online_seconds=online,
             effects=effects,
             counted=counted,
+            acted=acted,
+            renamed=renamed,
             core_org=core_org,
         )
         return found, writelog.append_first(connection, context.read_log, row)
@@ -575,12 +580,16 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
     answer, first = await _device_work(context, principal, work)
     if first is not None:
         context.read_log.opened(first)  # after the commit: a report that is rolled back opens no window
-    if counted or any(frame == watch.FRAME for _to, frame, _data, _wg in effects.frames):
+    if renamed:
+        linkstates.wake_to_tell(renamed)  # as below, and the lists' pages learn of the new reason, event or not
+    elif counted or any(frame == watch.FRAME for _to, frame, _data, _wg in effects.frames):
         linkstates.wake()  # what the report changed of a link is in the lists after the next pass: begin it now
     effects.flush()
     for result in counted:
         metrics.count(result)  # after the commit (agent_hub.automerge.metrics)
     hubdecide.wake_writers(counted)
+    for pull, events in acted:
+        hubdecide.note_end(pull, events)
     return answer
 
 
@@ -616,15 +625,28 @@ def _named_count(text: str | None, name: str, default: int, maximum: int) -> int
         raise HubError("request_invalid", detail={"pointers": [f"/{name}"]}) from None
 
 
+def _named_id(text: str | None, name: str) -> UUID | None:
+    """The ID of the parameter `name`, else `400 request_invalid` at its pointer."""
+    if text is not None and UUID7_RE.fullmatch(text) is None:
+        raise HubError("request_invalid", detail={"pointers": [f"/{name}"]})
+    return None if text is None else UUID(text)
+
+
 def _run_place(before: str | None) -> UUID | None:
     """The run a page newest first goes on behind: its ID alone (`400 request_invalid` at `/before` for other text)."""
-    if before is not None and UUID7_RE.fullmatch(before) is None:
-        raise HubError("request_invalid", detail={"pointers": ["/before"]})
-    return None if before is None else UUID(before)
+    return _named_id(before, "before")
 
 
 def _task_ci_runs(
-    context: HubContext, user: UUID, task: UUID, before: str | None, *, limit: int, events: int, asked: views.View
+    context: HubContext,
+    user: UUID,
+    task: UUID,
+    before: str | None,
+    *,
+    limit: int,
+    events: int,
+    asked: views.View,
+    waiting: waits.Asked,
 ) -> dict[str, Any]:
     after, oldest = views.id_after(asked, before, _run_place), asked.sort == views.OLDEST
 
@@ -633,7 +655,9 @@ def _task_ci_runs(
         if found is None:
             raise HubError("not_found")
         rights.require(connection, user, rights.TASK_READ, wg_id=found[0])
-        page = ci_runs.task_runs(connection, task, found[0], before=after, limit=limit, events=events, oldest=oldest)
+        page = ci_runs.task_runs(
+            connection, task, found[0], before=after, limit=limit, events=events, oldest=oldest, waiting=waiting
+        )
         return {**page, "next_before": asked.id_cursor(page["next_before"])}
 
     return snapshot.read(context.pool, work)
@@ -649,8 +673,11 @@ async def get_task_ci_runs(
     limit: str | None = None,
     events: str | None = None,
     sort: str | None = None,
+    waiting_run: str | None = None,
+    waiting_before: str | None = None,
 ) -> dict[str, Any]:
-    """One page of the runs of the platform's own CI of a task (`agent_hub.contexts.ci_runs`)."""
+    """One page of the runs of the platform's own CI of a task (`agent_hub.contexts.ci_runs`), and one of its checks
+    that wait for a device (`agent_hub.cicontrol.waits`)."""
     return await asyncio.to_thread(
         _task_ci_runs,
         context,
@@ -660,6 +687,9 @@ async def get_task_ci_runs(
         asked=views.view(sort),
         limit=_named_count(limit, "limit", ci_runs.PAGE_DEFAULT, ci_runs.PAGE_MAX),
         events=_named_count(events, "events", ci_runs.EVENTS_DEFAULT, ci_runs.EVENTS_MAX),
+        waiting=waits.Asked(
+            run=_named_id(waiting_run, "waiting_run"), before=_named_id(waiting_before, "waiting_before")
+        ),
     )
 
 

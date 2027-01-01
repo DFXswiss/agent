@@ -84,7 +84,7 @@ from agent_hub.sessions.taskstate import TaskRow
 
 from . import machine, store
 from .failing import readable
-from .machine import CARRIED, CHANGED, PATCH_ID, TREE, UNPROVEN, Carry, State
+from .machine import CARRIED, CHANGED, PATCH_ID, TREE, UNPROVEN, Carry
 
 Connection = psycopg.Connection[Any]
 MAX_FILES = 300
@@ -431,7 +431,9 @@ def keep(
     row = connection.execute(store.ROW, (task_id, store.MODE)).fetchone()
     if row is None:
         return False
-    state = State.of(row[0])
+    state = readable(row[0])  # None: the coordinator's own pass counts and shows it; the reader's pass goes on
+    if state is None:
+        return False
     new = tuple(found for found in judged if state.judged(found.run, found.record_id is not None) is None)
     if (state.repo, state.number, state.head) != at or not new:
         return False

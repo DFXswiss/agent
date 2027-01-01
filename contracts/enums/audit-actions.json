@@ -438,6 +438,14 @@
       "group": "read"
     },
     {
+      "action": "read.platform.alerts",
+      "group": "read"
+    },
+    {
+      "action": "branch.red",
+      "group": "pr"
+    },
+    {
       "action": "github.quota_wait",
       "group": "platform"
     },

@@ -53,8 +53,10 @@ the one merge executor carries it out.
    can merge it (`merger`: the first open condition does not say that, so the base, an earlier ask and every condition
    of the build do), and it is audited `pr.merge_held` with the same: once while a rebuild finds the same hold of the
    head again (`_judge`, against the hold the row has when the build is kept, `PREVIOUS`), and at most once per build
-   for one the job itself meets (`_ask`). While a build of its head waits without a hold, the read counts the row busy
-   (`outside_read._BUSY`), so a retarget is read within a minute.
+   for one the job itself meets (`_ask`). A pull request whose queue another work holds (the executor, a person's
+   cancel) is asked again by the next pass (`BUSY`): the ask waits 20 ms at most and keeps nothing. While a build of its
+   head waits without a hold, the read counts the row busy (`outside_read._BUSY`), so a retarget is read within a
+   minute.
 4. **The executor** claims, revalidates and writes the request as any other: its pull request's facts are the row
    (`requests.OUTSIDE_PULL`, whose base is the build's only while the hub's newest read names the same base, so a
    retarget after the request is refused `base_mismatch` on revalidation), its assessment is `assessed` (the executor's
@@ -90,12 +92,14 @@ from datetime import datetime, timedelta
 from typing import Any, LiteralString
 from uuid import UUID
 
+import psycopg
 from psycopg.types.json import Jsonb
 
 from agent_hub import github_access, personwaits
 from agent_hub.attention.pulls import only_a_person
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AuditRow, append_audit, wait_audit_lock
 from agent_hub.automerge import admins, holds, hubfacts, owners
+from agent_hub.automerge import store as automerge
 from agent_hub.automerge.conditions import CHECKS, Conditions, Facts
 from agent_hub.automerge.rules.read import is_holding
 from agent_hub.db.pool import transaction
@@ -110,7 +114,7 @@ from agent_hub.mergepolicy.profile import Profile
 from agent_hub.merging import is_release, requests
 from agent_hub.merging.policy import FACTS_PENDING, Assessment, Pinned
 from agent_hub.pulls.github_app import GitHubAppError
-from agent_hub.records import outside, outside_read, outside_ready, store
+from agent_hub.records import outside, outside_hold, outside_read, outside_ready
 
 LOG = logging.getLogger("agent_hub.records")
 PER_PASS = 1
@@ -125,6 +129,8 @@ NO_CHECKS = outside_ready.NO_CHECKS
 SELF_MERGE = "agent_hub.automerge.selfmerge"
 """The module of #2550 that keeps the switch `hub_self_merge` (`conditions`)."""
 HELD_PREFIX = "held:"
+BUSY = "busy"
+"""The outcome of an ask that met another work on the pull request's queue (`_enqueued`); never kept as a hold."""
 AUDIT = "pr.merge_held"
 LEFT_TO_A_PERSON = ("fork", "base_not_allowed", "protected_path", "rules_release")
 """The failing rules that keep the hub from merging the head, and no person (`named`); the hub knows nobody's right in
@@ -292,9 +298,10 @@ ASKED: LiteralString = (
 )
 """The head the merge executor was asked for, on the row by its primary key."""
 HOLD: LiteralString = (
-    "UPDATE hub.pull_record_pull SET merge_failure = %(failure)s WHERE id = %(id)s AND merge_head = %(head)s"
+    "UPDATE hub.pull_record_pull SET merge_failure = %(failure)s, merge_by = %(who)s"
+    " WHERE id = %(id)s AND merge_head = %(head)s"
 )
-"""Why the hub asks nothing for the build of the row's head, until its next build (`KEEP`)."""
+"""Why the hub asks nothing for the build of the row's head, until its next build (`KEEP`), and who can merge it."""
 
 
 def _code(text: object) -> str:
@@ -449,15 +456,12 @@ def merger(row: Any, repo: str, hold: str) -> str:
     return "person" if only_a_person(hold) or _left_to_a_person(row, repo) else "hub"
 
 
-def merger_of(connection: Any, org: UUID, pull: store.Outside) -> str | None:
-    """`merger` of the hold the page of `pull` shows (`ROW` by its key), None without a hold; a person for a write
-    GitHub refused the hub (`store.WRITE_REFUSED`), without a statement."""
-    if pull.hold is None:
-        return None
-    if pull.hold in store.WRITE_REFUSED:
-        return "person"
-    row = connection.execute(ROW, (org, pull.repo, pull.number)).fetchone()
-    return None if row is None else merger(row, pull.repo, pull.hold)
+def merger_at(connection: Any, org: UUID, repo: str, number: int, hold: str) -> str | None:
+    """`merger` of `hold` for the pull request `number` of `repo` (`ROW` by its key), None without its row. After a
+    write GitHub or the hub's writer refused (`held:ready_refused`, `held:light_refused`) a person does that one step,
+    and the hub merges like any other head it may merge."""
+    row = connection.execute(ROW, (org, repo, number)).fetchone()
+    return None if row is None else merger(row, repo, hold)
 
 
 def _withheld(found: merge_contract.Assessment) -> str:
@@ -578,7 +582,9 @@ async def build_due(context: Any, app: Any, scope: Any, budget: outside_read.Bud
         if _in_scope(scope, row):  # a row out of scope reads nothing of GitHub, so it spends none of the budget
             budget.spend(now)
             built, failure = await _build(read, row, now)
-        with transaction(context.pool) as connection:
+        with outside_hold.announced(context.pool) as connection:
+            if built is not None:  # its judgement may audit a hold: the audit lock comes before the row (`_one`)
+                wait_audit_lock(connection)
             previous = connection.execute(PREVIOUS, (row[0],)).fetchone()
             connection.execute(KEEP, keep_params(row, built, failure, context.clock()))
             if built is not None:
@@ -608,13 +614,13 @@ def _judge(connection: Any, row_id: Any, now: datetime, scope: Any, before: str 
 
 
 def _hold(connection: Any, row: Any, reason: str, now: datetime, before: str | None = None) -> None:
-    """Keep on the held `row` why the hub asks nothing for its build (`HOLD`), audited `pr.merge_held` with who can
-    merge it (`merger`, from the row by key) unless the hold is the one `before` the build."""
+    """Keep on the held `row` why the hub asks nothing for its build and who can merge it (`HOLD`; `merger`, from the
+    row by key), audited `pr.merge_held` with the same unless the hold is the one `before` the build."""
     held = _code(HELD_PREFIX + reason)
-    connection.execute(HOLD, {"id": row[0], "head": str(row[5]), "failure": held})
+    who = merger(connection.execute(ROW, (row[1], row[3], row[4])).fetchone(), str(row[3]), held)
+    connection.execute(HOLD, {"id": row[0], "head": str(row[5]), "failure": held, "who": who})
     if held == before:
         return
-    who = merger(connection.execute(ROW, (row[1], row[3], row[4])).fetchone(), str(row[3]), held)
     append_audit(
         connection,
         AuditRow(
@@ -678,33 +684,45 @@ def _refusal(connection: Any, row: Any, now: datetime, scope: Any) -> str | None
 
 def _enqueued(connection: Any, row: Any, now: datetime) -> str | None:
     """Ask the merge executor for the held `row`'s head once (`requests.enqueue_automatic`); its refusal's reason, None
-    when it was asked."""
+    when it was asked.
+
+    The caller holds the audit lock (`_one`), and the executor and a person's cancel take the lock of the pull request
+    before it. So the ask waits for no lock longer than `automerge.HAND_OVER_LOCK_TIMEOUT`, as the hand-over of
+    auto-merge: a pull request another one works on is `BUSY`, and its savepoint leaves nothing behind."""
     head = str(row[5])
     key = f"o{UUID(str(row[0])).hex}{head[:20]}"
+    previous = connection.execute("SELECT current_setting('lock_timeout')").fetchone()[0]
     try:
-        requests.enqueue_automatic(
-            connection,
-            UUID(str(row[2])),
-            origin=requests.OUTSIDE,
-            repo=str(row[3]),
-            number=int(row[4]),
-            base=str(row[6]),
-            head_sha=head,
-            key=key,
-            now=now,
-        )
+        with connection.transaction():
+            connection.execute("SELECT set_config('lock_timeout', %s, true)", (automerge.HAND_OVER_LOCK_TIMEOUT,))
+            requests.enqueue_automatic(
+                connection,
+                UUID(str(row[2])),
+                origin=requests.OUTSIDE,
+                repo=str(row[3]),
+                number=int(row[4]),
+                base=str(row[6]),
+                head_sha=head,
+                key=key,
+                now=now,
+            )
+            connection.execute("SELECT set_config('lock_timeout', %s, true)", (previous,))
+    except (psycopg.errors.LockNotAvailable, psycopg.errors.DeadlockDetected):
+        return BUSY
     except HubError as error:
         return _code((error.detail or {}).get("reason") or error.code)
     return None
 
 
 def _ask(connection: Any, row: Any, now: datetime, scope: Any) -> str:
-    """Step 3 of the module docstring for a held row: `asked`, the reason it keeps, or `gone` when the build or the ask
-    changed since the pass read it."""
+    """Step 3 of the module docstring for a held row: `asked`, the reason it keeps, `gone` when the build or the ask
+    changed since the pass read it, or `BUSY`, which keeps nothing: the next pass asks again."""
     head = str(row[5])
     if row[7] != head or row[8] == head or row[9] is not None:
         return "gone"
     reason = _refusal(connection, row, now, scope) or _enqueued(connection, row, now)
+    if reason == BUSY:
+        return BUSY
     if reason is not None:
         _hold(connection, row, reason, now)
         return reason
@@ -713,9 +731,12 @@ def _ask(connection: Any, row: Any, now: datetime, scope: Any) -> str:
 
 
 def _one(pool: Any, pending: Any, now: datetime, scope: Any) -> str:
-    """Step 3 of the module docstring for one row; the name it is counted by."""
+    """Step 3 of the module docstring for one row; the name it is counted by. The audit lock comes before the row, as in
+    a registration and in `outside_write.settle`: the other order could end in a deadlock that loses a hold or a
+    refusal."""
     try:
-        with transaction(pool) as connection:
+        with outside_hold.announced(pool) as connection:
+            wait_audit_lock(connection)
             row = connection.execute(HELD, (pending[0],)).fetchone()
             return "locked" if row is None else _ask(connection, row, now, scope)
     except Exception:  # one row's failure is logged and never stops the others

@@ -54,10 +54,10 @@ that an open question (rule 3a) comes before the record of every other rule but 
    2026-12-21), so the task is "In progress" and its text names the time of the next check; a time that has
    passed counts as no wait (`store.read_inputs_all`: a runner restarted during a wait never reports its end);
 3d. task `working` or `idle` and the platform continues by itself a turn of a live session of the task that a model
-   rate limit, an overload or a server error ended (the item `session_wait` with `cause: model_retry`, FIX-02
-   amendment 2026-12-11) → `working/model_retry` with the earliest such time: the session is idle, but nobody needs
-   to write to it, so the task is "In progress" and its text names the time; a time that has passed counts as no wait,
-   as in 3c;
+   rate limit, an overload, a server error or, of a subagent, a refused login ended (the item `session_wait` with
+   `cause: model_retry`, FIX-02 amendment 2026-12-11) → `working/model_retry` with the earliest such time: the session
+   is idle, but nobody needs to write to it, so the task is "In progress" and its text names the time; a time that has
+   passed counts as no wait, as in 3c;
 4. task `scheduling` → a waiting reason of `SCHEDULING_REASONS` (KOR-41) → its record, except `device_offline`
    (`WG_DEVICE_REASONS`), which yields to a missing assignment; else no active device assigned to the workgroup →
    `needs_decision/device_missing`; otherwise the reason's record or `working/queued`;
@@ -147,8 +147,12 @@ PULL_LATE = (
 )
 """The hub did not start the review or the light checks of a pull request in time: one reason per cause of
 `agent_hub.coordinator.machine.LATE_CAUSES`, in the order of the steps to the merge."""
+PULL_REPEATS = ("pull_many_rounds", "pull_job_again")
+"""What repeats without an end on a pull request the hub leads: one reason per word of
+`agent_hub.coordinator.machine.REPEATS`."""
 PULL_LACKS = (
     *PULL_LATE,
+    *PULL_REPEATS,
     "pull_draft",
     "pull_conflict",
     "pull_checks_red",
@@ -164,8 +168,8 @@ PULL_LACKS = (
 )
 """Rule 6: what an open pull request of an idle task lacks when it does not wait for a person's merge, the furthest
 from its merge first (`agent_hub.attention.pulls` finds the code): the hub did not start its review or its light checks
-in time (an error of the hub, so it stands before everything the task's agent does), it is a draft, conflicts, has a
-failed check, a
+in time (an error of the hub, so it stands before everything the task's agent does), its rounds or its job repeat
+without an end, it is a draft, conflicts, has a failed check, a
 review with defects, a missing review, checks that did not run or still run, waits for a named person, is held by
 another condition, has no decision of the hub yet, is not read by the hub, or lacks nothing and the hub merges it."""
 CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(
@@ -840,8 +844,10 @@ def _by_state(inputs: Inputs) -> Attention:
 
 
 CONTINUED_STOPS = frozenset({"model_rate_limit", "model_overloaded", "model_server_error"})
-"""The stops by the model provider the runner continues by itself (`agent_runner.model.retry`); it never continues a
-refused sign-in or a billing refusal."""
+"""The stops by the model provider the runner continues by itself in every session (`agent_runner.model.retry`); it
+never continues a billing refusal."""
+LOGIN_STOP = "model_authentication_failed"
+"""The refused login, which the runner continues in a subagent only: never in a main session."""
 STOP_REPORT_WAIT = timedelta(seconds=60)
 """How long after such a stop the hub expects the runner's report of its continuation (ADR-4581): the runner reports
 the `idle` transition first and the wait of the continuation in a later item, maybe of a later push, and its first
@@ -850,10 +856,13 @@ continuation follows 10 seconds after the stop. Until then the record is `workin
 when the time has passed."""
 
 
-def continuation_expected(state: str, reason: str | None, stopped_at: datetime, now: datetime) -> datetime | None:
+def continuation_expected(
+    state: str, reason: str | None, stopped_at: datetime, now: datetime, *, subagent_login: bool = False
+) -> datetime | None:
     """Until when the report of a continuation is expected for an `idle` task with the stop `reason` since
-    `stopped_at` (`STOP_REPORT_WAIT`), None for every other task and once that time has passed."""
-    if state != "idle" or reason not in CONTINUED_STOPS:
+    `stopped_at` (`STOP_REPORT_WAIT`), None for every other task and once that time has passed. `subagent_login`: a
+    subagent of the task rests with a refused login (`LOGIN_STOP`)."""
+    if state != "idle" or not (reason in CONTINUED_STOPS or (reason == LOGIN_STOP and subagent_login)):
         return None
     until = stopped_at + STOP_REPORT_WAIT
     return until if until > now else None

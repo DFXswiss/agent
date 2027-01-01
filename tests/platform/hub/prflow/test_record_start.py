@@ -1195,7 +1195,7 @@ def test_a_start_that_brought_no_run_is_recovered_once_where_retries_are_a_perso
     monkeypatch.setattr(noted, "NOTED", noted.Noted())
     monkeypatch.setattr(noted, "wake", lambda *_, **__: told.append(_asked(owner, scene).count("ci_lost")))
     _passes(hub_pool, now, monkeypatch, dispatcher, first=2430, last=4200)
-    assert (told, noted.NOTED.take()) == ([1], ({(scene.repo, NUMBER)}, set()))
+    assert (told, noted.NOTED.take()) == ([1], ([(scene.repo, NUMBER)], []))
     assert _asked(owner, scene).count("ci_lost") == 1
     assert _kinds(owner) == {"ci_dispatch": 1, "ci_recover": 1}
     assert len(dispatcher.writes) == 1

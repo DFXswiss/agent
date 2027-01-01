@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner reads past model_fallback.child_login and keeps no count of its own for a refused login"}

@@ -431,6 +431,9 @@ operator_newest: metrics | device_id:uuid label:operator read:flag at:time start
   fable:numbers
 subscription_overview: metrics | user_id:uuid org_ids:uuids releases:json tenths:numbers paused:codes
   lowest_free_percent:number low_runs_again_at:time zone:code day:time tokens:json tokens_prepared:flag computed_at:time
+alert_state: metrics | rule:code labels:json state:code rank:number listed:flag since:time value:number reason:code
+  evaluated_at:time stale_at:time
+alert_input: metrics | metric:code at:time labels:json value:number
 subscription_course: metrics | credential_id:uuid step:number owner_id:uuid since:time at:times general:numbers
   fable:numbers
 operator_course: metrics | device_id:uuid label:operator step:number since:time at:times read:flags general:numbers
@@ -621,6 +624,9 @@ automation_rule: automations | id:uuid org_id:uuid topic_id:uuid trigger:code tr
   archived_at:time since_seq:number
 automation_run: automations | id:uuid rule_id:uuid rule_version:number org_id:uuid wg_id:uuid task_id:uuid trigger:code
   seq:number event_key:clear chain_id:uuid depth:number outcome:code acted_as:uuid at:time
+base_take: corepulls | id:uuid org_id:uuid pull_id:uuid request_id:uuid repo:code number:number base:clear
+  head_sha:code base_tip:code merge_base:code common:clear own:clear round:number state:code reason:code taken_at:time
+  held_until:time sent_at:time
 board: workflows | id:uuid org_id:uuid topic_id:uuid mode:code swimlane:code position:number version:number
   created_by:uuid created_at:time updated_by:uuid updated_at:time archived_at:time estimate_unit:code
 board_column: workflows | id:uuid board_id:uuid org_id:uuid position:number wip_max:number archived_at:time
@@ -655,6 +661,8 @@ ci_placement: cichecks | id:uuid source_id:uuid ticket:code session_id:uuid wg_i
   memory_mib:number order_sealed:code@ciphertext target_id:uuid refused:uuids state:code reason:code cancel:code
   result_sealed:code@ciphertext created_at:time placed_at:time started_at:time ended_at:time check_id:uuid
   priority:number result:json waits:json
+ci_creation: cichecks | id:uuid org_id:uuid device_id:uuid repo:code head_sha:code name:code sent_at:time
+  attempts:number attempted_at:time sent:code granted:number reason:code unproven:codes
 ci_report: cichecks | id:uuid head_id:uuid org_id:uuid name:code n:number check_run_id:number phase:code said:clear
   asked_at:time ended_at:time failure:code
 ci_start: corepulls | id:uuid org_id:uuid wg_id:uuid repo:code number:number head_sha:code checks:clear actor_id:uuid
@@ -665,7 +673,17 @@ context_start_failure: contexts | session_id:uuid task_id:uuid object_id:uuid fa
 coordinator_figures: modes | id:uuid org_id:uuid wg_id:uuid question:code tasks:uuids since:time until:time
   asked_by:uuid asked_at:time state:code attempts:number computed_at:time figures:json
 core_branch: corepulls | id:uuid org_id:uuid repo_id:uuid name:clear listed_at:time unlisted_at:time head_sha:code
-  ci:code ci_counts:json read_at:time pushed_sha:code linear_since:time lists_sha:code
+  ci:code ci_counts:json read_at:time pushed_sha:code linear_since:time lists_sha:code light_state:code
+  light_since:time
+core_branch_head: corepulls | branch_id:uuid org_id:uuid head_sha:code before_sha:code seen_at:time kinds:codes
+  green_at:time unsure:codes
+core_branch_red: corepulls | id:uuid org_id:uuid branch_id:uuid since:time head_sha:code checks:clear ended_at:time
+  green_sha:code
+core_branch_red_cause: corepulls | id:uuid org_id:uuid red_id:uuid kind:code reason:code since:time ended_at:time
+  entries:json entries_total:number first_red_sha:code last_good_sha:code unjudged:number pulls:numbers
+  pulls_unnamed:number checks:clear before_lists:flag late_checks:clear
+core_branch_rule: corepulls | id:uuid org_id:uuid repo:code tests_check:clear times_check:clear list_branches:clear
+  carriers:clear ignored_checks:clear stuck_minutes:number lists_after_checks:flag set_at:time
 core_check: corepulls | id:uuid org_id:uuid repo_id:uuid head_sha:code kind:code workflow:clear name:clear status:code
   conclusion:code github_id:number started_at:time completed_at:time updated_at:time heavy:flag read_at:time
 core_default_answer: corepulls | org_id:uuid repo_id:uuid base:code wanted_at:time number:number cycle:number
@@ -741,14 +759,14 @@ covered_pull: coveredpulls | id:uuid org_id:uuid repo_id:uuid number:number titl
   closed_at:time mergeable:code mergeable_current:flag ci:code rollup:code comments:number review1_result:code
   review1_head_sha:code review1_on_head:flag review2_result:code review2_head_sha:code review2_on_head:flag
   merge_ready:flag release:flag responsible_task:uuid changed_at:time read_at:time asked_at:time due_at:time
-  platform:flag
+  platform:flag generation:number
 covered_pull_shown: coveredpulls | pull_id:uuid org_id:uuid repo_id:uuid number:number counted:flag state:code
   rank:number blockers:codes next:code age_hours:number release:flag task_id:uuid wg_id:uuid person_id:uuid
   created_at:time changed_at:time wgs:uuids work:json outside:json stored_at:time merge_hold:clear
 covered_repo: coveredpulls | id:uuid org_id:uuid full_name:code github_id:number private:flag archived:flag
   default_branch:clear state:code read_at:time read_error:code read_failure:code reconciled_at:time
   interval_seconds:number due_at:time first_seen_at:time incomplete_since:time
-  only_created:flag
+  only_created:flag archive_told_at:time
 core_repo: corepulls | id:uuid org_id:uuid full_name:code alias:code github_id:number private:flag default_branch:clear
   listed_at:time unlisted_at:time read_at:time read_error:code open_issues:number reader:code reader_reset_at:time
   reconcile_seconds:number one_review_authors:clear read_failure:code read_failure_status:number
@@ -821,6 +839,7 @@ gh_hook_health: webhooks | hook:code kind:code created_at:time updated_at:time l
   listed_at:time error:code error_at:time budget_unknown:flag import_reason:code import_at:time import_since:time
   import_until:time import_before:time open_failed:number open_signature:number open_unstored:number accepted_at:time
   ask_hold_until:time ask_holds:number address_state:code address_at:time armed_through:time unlisted_until:time
+  signing:json
 gh_label: webhooks | id:number repository_id:number name:clear color:code deleted:flag fact_digest:bytes seq:number
   written_at:time source:code owner:code
 gh_owner_map: webhooks | id:uuid owner:code org_id:uuid requested_by:uuid requested_at:time confirmed_by:uuid
@@ -956,7 +975,7 @@ merge_request: corepulls | id:uuid org_id:uuid wg_id:uuid repo:code number:numbe
   actor_kind:code actor_id:uuid origin:code grant_id:uuid order_id:uuid policy_version:code idempotency_key:code
   state:code reason:code cancel_requested:flag attempts:number lease_until:time merge_sha:code created_at:time
   updated_at:time ended_at:time claim_id:uuid enqueued_at:time looked_at:time blockers:clear person_act:uuid
-  owner_exempt:flag unconfirmed_at:time
+  owner_exempt:flag unconfirmed_at:time waits_for:uuid facts_since:time base_since:time
 merge_review: corepulls | wg_id:uuid epoch:number tag:code seq:number at:time review1:code review2:code
 metric_latest: metrics | entity_kind:code entity_id:code ts:time device_id:uuid session_id:uuid state:code
   mem_used_bytes:number guest_mem_available_bytes:number mem_reserve_bytes:number load1:number
@@ -1066,7 +1085,8 @@ pull_record_pull: outsidepulls | id:uuid org_id:uuid wg_id:uuid repo:code number
   light_at:time light_outcome:code read_due_at:time merge_head:code merge_base:clear merge_facts:clear
   merge_failure:code merge_built_at:time merge_asked:code head_read_at:time head_seen_at:time
   head_confirmed_at:time head_moved_at:time left_read_at:time registered_at:time noted_by:uuid
-  head_observed:code head_observed_at:time
+  head_observed:code head_observed_at:time hold:code hold_at:time hold_by:code merge_by:code refused_by:code
+  hold_moved_at:time
 pull_record_wait: corepulls | operation_id:uuid org_id:uuid first_at:time
 push_key: notifications | id:number private_key:bytes public_key:bytes created_at:time
 push_subscription: notifications | id:uuid user_id:uuid endpoint:clear service:code p256dh:bytes auth:bytes lang:code

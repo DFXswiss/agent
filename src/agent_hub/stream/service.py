@@ -38,6 +38,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import functools
 import logging
 import math
 import threading
@@ -65,6 +66,7 @@ from agent_hub.features import PLACED_TEST_RUNS, WORK_VM_ANYWHERE
 from agent_hub.http import timing
 from agent_hub.http.context import HubContext
 from agent_hub.http.limits import MAX_STREAMS_PER_USER
+from agent_hub.jobs import wake as wake_job
 from agent_hub.jobs.turns import bound
 from agent_hub.relay import paths as relay_paths
 from agent_hub.runplace import store as runplace_store
@@ -72,7 +74,7 @@ from agent_hub.runplace import stream as runstream
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream import browser, presence
 from agent_hub.stream.backlog import Asked, Backlog, Rows
-from agent_hub.stream.bus import Bus, BusMessage, Connect, encode
+from agent_hub.stream.bus import RELAY_JOB, Bus, BusMessage, Connect, encode
 from agent_hub.stream.publish import (
     BROWSER_LIVE_REF,
     CLOSE_KEYS,
@@ -147,6 +149,13 @@ def work_failed(socket: DeviceSocket, error: BaseException) -> None:
     socket.close(INTERNAL)
 
 
+def go_on(running: set[asyncio.Task[None]], backlog: Backlog) -> None:
+    """Keep in `running` that work of `backlog` is still open, until it has ended."""
+    task = asyncio.create_task(backlog.drained())
+    running.add(task)
+    task.add_done_callback(running.discard)
+
+
 def ended_keys(context: HubContext, keys: Collection[str]) -> set[str]:
     """Those of the keys the signature gate would refuse now (`agent_hub.auth.gate`), each looked up by its resolver
     (in a worker thread)."""
@@ -208,6 +217,8 @@ class StreamService:
         """The ends that wait for their admission, of all device sockets (`_admitted_peer`)."""
         self._rows = Rows(ROWS_OWNER, self._write_rows)
         """The audit rows of the streams that are not written yet (`_audit_run_stream`)."""
+        self._beats: set[asyncio.Task[None]] = set()
+        """The heartbeats of sockets that ended, still being recorded (`_serve`)."""
         self._renewer: asyncio.Task[None] | None = None
         self._keys_asked = False
         """Whether a gap waits for its lookup of the open keys, and whether a check runs (`_ask_key_check`)."""
@@ -224,6 +235,8 @@ class StreamService:
             on_message=self._on_message,
             on_gap=self._on_gap,
             connect=connect,
+            # a committed webhook delivery of GitHub: this process's relay hands it on now (`agent_hub.webhooks.jobs`)
+            on_delivery=functools.partial(wake_job, RELAY_JOB),
         )
 
     # --- lifecycle ---
@@ -252,6 +265,8 @@ class StreamService:
             self._renewer.cancel()
             await asyncio.gather(self._renewer, return_exceptions=True)
         await asyncio.gather(*self._tasks, return_exceptions=True)
+        if self._beats and (late := (await asyncio.wait(self._beats, timeout=FLUSH_SECONDS))[1]):
+            LOG.error("live service: the last heartbeats of %d sockets are not recorded", len(late))
         await self._rows.flushed(FLUSH_SECONDS)
         try:
             await asyncio.to_thread(self._transaction, browser.release_instance, self.instance, self.context.clock())
@@ -711,7 +726,7 @@ class StreamService:
         await websocket.accept()
         self_pull = SELF_PULL in features
         socket = DeviceSocket(
-            device_id, websocket, now, buffer=self.hint_buffer, self_pull=self_pull, clock=self.context.clock
+            device_id, websocket, now, buffer=self.hint_buffer, self_pull=self_pull, clock=self._arrival
         )
         socket.run_relay = RUN_RELAY in features
         previous = self.devices.get(device_id)
@@ -742,6 +757,13 @@ class StreamService:
         self._connected[device_id] = now
         return now
 
+    def _arrival(self) -> datetime:
+        """The time of a heartbeat that arrives now. Its arrival shows that the hub is reachable, not its record, which
+        may follow long after: a lease of a placed run is judged only after a whole lease of this (in memory)."""
+        now = self.context.clock()
+        runplace_store.served(now)
+        return now
+
     async def _relayed(self, socket: DeviceSocket, frame: Any) -> bool:
         """Handle a `run.*` frame of a stream that goes through the relay process (`agent_hub.relay.paths`); False for
         one that belongs to the device sockets, whose handling is unchanged. With the switch `work_vm_anywhere` off the
@@ -756,12 +778,12 @@ class StreamService:
             known = None if self.relay is None else self.relay.ended(socket.device_id, placement, phase)
             if known is not None:
                 if known.unrecorded:  # it was paired, only the word of its beginning got lost
-                    await self._audit_run_stream("run_stream.connect", socket.device_id, placement, {"phase": phase})
-                await self._audit_run_stream("run_stream.close", socket.device_id, placement, detail)
+                    await self._record(socket, "run_stream.connect", socket.device_id, placement, {"phase": phase})
+                await self._record(socket, "run_stream.close", socket.device_id, placement, detail)
             return True
         if kind == "run.began":
             if self.relay is not None and self.relay.began(socket.device_id, placement, phase):
-                await self._audit_run_stream("run_stream.connect", socket.device_id, placement, {"phase": phase})
+                await self._record(socket, "run_stream.connect", socket.device_id, placement, {"phase": phase})
             return True
         if kind == "run.renew":
             await self._renewed(socket, placement, phase, role)
@@ -906,10 +928,13 @@ class StreamService:
         )
         self._rows.add(prepare(entry))
 
+    async def _record(self, socket: DeviceSocket, action: str, device: UUID, placement: UUID, detail: Any) -> None:
+        """`_audit_run_stream` for a frame of `socket`, which is then read no further while too many rows wait."""
+        socket.wrote_rows = True
+        await self._audit_run_stream(action, device, placement, detail)
+
     async def _serve(self, socket: DeviceSocket, window: float) -> None:
         async def on_heartbeat(capacity: dict[str, Any], states: dict[str, str] | None, arrived: datetime) -> bool:
-            # the hub is reachable: a lease of a placed run is judged only after a whole lease of this (in memory)
-            runplace_store.served(self.context.clock())
             result = await asyncio.to_thread(
                 self._transaction,
                 presence.heartbeat,
@@ -922,8 +947,6 @@ class StreamService:
             )
             if result.revoked:
                 self._end_relayed(socket.device_id)
-            if result.returned:  # the heartbeat cleared an offline time: the device is back for what depends on it
-                await asyncio.to_thread(presence.announce_presence, socket.device_id, True)
             if result.capacity_changed:
                 await asyncio.to_thread(presence.announce_capacity, socket.device_id)
             return result.current
@@ -935,7 +958,7 @@ class StreamService:
                 socket,
                 frame,
                 admit=self._admit_run_end,
-                audit=self._audit_run_stream,
+                audit=partial(self._record, socket),
                 calls=self.context.config.features.enabled(WORK_VM_ANYWHERE),
             )
 
@@ -946,14 +969,15 @@ class StreamService:
             kind, key = frame.get("type"), (str(frame.get("placement")), str(frame.get("phase")))
             if kind == "run.data":
                 await backlog.settled(key)
-            elif kind in ("run.open", "run.renew") or backlog.waits(key):
+            if kind in ("run.open", "run.renew") or (kind != "run.data" and backlog.waits(key)):
                 await backlog.add(key, partial(handle, frame))
-                return
-            await handle(frame)
-            # after the frame, whose rows are handed over by now: a socket that ends here loses none of them
-            await self._rows.room()
+            else:
+                await handle(frame)
+            if socket.wrote_rows:  # by this frame, or by one that waited; a socket that ends here loses none of them
+                socket.wrote_rows = False
+                await self._rows.room()
 
-        backlog = Backlog(partial(work_failed, socket))
+        backlog = Backlog(partial(work_failed, socket), kept=BEATS)
         sender = asyncio.create_task(socket.send_loop())
         receiver = asyncio.create_task(socket.receive_loop(window, on_heartbeat, on_frame, backlog))
         try:
@@ -962,7 +986,6 @@ class StreamService:
             # first, unless it ends with a code already: `left` waits for its audit rows, and an end the receiver joined
             # meanwhile would stay on a socket that sends nothing more
             socket.close(INTERNAL)
-            backlog.cancel(BEATS)  # they would hold up the word that the device is offline
             await runstream.CHANNELS.left(socket, audit=self._audit_run_stream)
         if backlog.broken in done or (receiver in done and receiver.exception() is None):
             with contextlib.suppress(Exception):
@@ -979,7 +1002,10 @@ class StreamService:
         if socket.close_code is not None and not gone:
             with contextlib.suppress(Exception):
                 await socket.websocket.close(socket.close_code)
-        await backlog.drained()  # what the device reported of its streams before it left is still recorded
+        # what the device reported of its streams before it left is recorded first; its heartbeats would hold up the
+        # word that it is offline, so they go on beside it (`end_channels`)
+        go_on(self._beats, backlog)
+        await backlog.drained(without=BEATS)
 
 
 def service_of(app: FastAPI) -> StreamService | None:

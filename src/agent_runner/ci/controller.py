@@ -432,6 +432,9 @@ RUNNER_SLOW_ANSWER_S = 30.0
 admission under its transaction (a CPU sample takes up to `admission.TOP_TIMEOUT_S`), `check` books the check under its
 key before it answers, `pull` asks the hub for the links of other devices' sessions."""
 SLOW_OPS = frozenset({"capacity", "check", "pull"})
+MISSED_AT_ONCE = 16
+"""The most missed pull requests one tick takes again (`Controller._ask_missed`), so a slow hub gets no more questions
+about a Review 1 at once."""
 WAIT_BEHIND, WAIT_ROOM, WAIT_RUNNER, WAIT_GITHUB, WAIT_OWNER = "behind", "room", "runner", "github", "owner"
 WAIT_LEDGER = "ledger"
 WAITS = (WAIT_BEHIND, WAIT_ROOM, WAIT_RUNNER, WAIT_GITHUB, WAIT_OWNER, WAIT_LEDGER)
@@ -1830,6 +1833,9 @@ class Controller:
     list of open pull requests replaces it."""
     asking_missed: bool = False
     """`_ask_missed` runs: its `pull` waits only `answer_s` (`_call`)."""
+    foreseen: dict[tuple[str, int], bool | None] = field(default_factory=dict)
+    """What the runner answered `_ask_missed` about the Review 1 of its pull requests (`_review1_recorded`), for this
+    round alone."""
     told: dict[str, str] = field(default_factory=dict)
     """Start ID -> what the hub was told the start waits for (`_start_blocked`); told once more after a restart."""
     bearers: dict[tuple[str, int], tuple[str, dict[str, str | None]]] = field(default_factory=dict)
@@ -1903,7 +1909,7 @@ class Controller:
         `LinkTimeout`: the controller works on and asks again on a later tick, so one runner operation that hangs never
         stalls the loop. A call the runner does not answer (`LinkDown`, also `LinkTimeout`) is counted by its op
         (`agent_ci_link_failures_total`). A `pull` of `_ask_missed` waits `answer_s`: it holds a tick, and the runner
-        keeps the answer that comes later for the next question (`ci.beside`)."""
+        keeps a later answer that names an owner for the next question (`ci.beside`)."""
         slow = op in SLOW_OPS and not (op == "pull" and self.asking_missed)
         wait = self.slow_answer_s if slow else self.answer_s
         try:
@@ -1916,11 +1922,15 @@ class Controller:
             self.metrics.link[op] += 1
             raise
 
-    async def mirrored(self, repo: str, sha: str) -> dict[str, Any] | None:
-        """What the hub holds of the controller's own reports on a commit (op `reports`, `ci.reports`); None while the
-        runner or the hub does not say, as an older one never does: `AppGitHub` then waits."""
+    async def mirrored(
+        self, repo: str, sha: str, age: int, creations: list[dict[str, Any]], refused: dict[str, str] | None
+    ) -> dict[str, Any] | None:
+        """What the hub holds of the controller's own reports on a commit and decides on its creations without an answer
+        and on the report GitHub refused as a check run (op `reports`, `ci.reports`); None while the runner
+        or the hub does not say: `AppGitHub` then waits, as it does for an answer without a decision, which is all an
+        older one gives."""
         try:
-            return await self._call("reports", repo=repo, sha=sha)
+            return await self._call("reports", repo=repo, sha=sha, age=age, creations=creations, refused=refused)
         except (LinkDown, LinkRefused) as error:
             self.log(f"ci.reports_unknown error={getattr(error, 'code', type(error).__name__)}")
             return None
@@ -3976,17 +3986,26 @@ class Controller:
 
     async def _ask_missed(self) -> None:
         """Take the pull requests again whose Review 1 or owner the runner did not answer for (`missed`), so a runner
-        that was slow once costs a head seconds and not a poll. The first that gets no answer again ends the tick's
-        round and goes behind the others, so a round waits for the runner once and every pull request has its turn."""
+        that was slow once costs a head seconds and not a poll. The Review 1 of the first `MISSED_AT_ONCE` is asked for
+        at once (`foreseen`), so the round waits once for all of them, and drafts without a Review 1 keep no reviewed
+        head waiting. The first whose owner gets no answer again ends the round. So does the end of `TICK_S`, since the
+        checks are neither started nor followed meanwhile. Who got no answer goes behind the others, so every pull
+        request has its turn."""
+        began = self.clock()
+        waiting = list(self.missed.items())[:MISSED_AT_ONCE]
+        drafts = {key: found for key, found in waiting if not light_allowed(found[1])}
         self.asking_missed = True
         try:
-            for key, (repository, pull) in list(self.missed.items()):
+            answers = await asyncio.gather(*(self._review1_recorded(*found) for found in drafts.values()))
+            self.foreseen = dict(zip(drafts, answers, strict=True))
+            for key, (repository, pull) in waiting:
+                unread = key in self.foreseen and self.foreseen[key] is None
                 await self._pull(repository, pull)
                 self._note_unfollowed(repository, pull)
-                if key in self.missed:
+                if (key in self.missed and not unread) or self.clock() - began >= TICK_S:
                     return
         finally:
-            self.asking_missed = False
+            self.asking_missed, self.foreseen = False, {}
 
     async def _pull(self, repository: Repository, pull: Pull) -> None:
         key = (repository.key, pull.number)
@@ -4061,16 +4080,22 @@ class Controller:
         head = self.heads.get((repository.key, pull.number))
         if head is not None and head.sha == pull.head_sha and head.recorded:
             return True
+        key = (repository.key, pull.number)
+        found = self.foreseen[key] if key in self.foreseen else await self._review1_recorded(repository, pull)
+        if found is None:
+            self.missed[key] = (repository, pull)
+        return found is True
+
+    async def _review1_recorded(self, repository: Repository, pull: Pull) -> bool | None:
+        """The runner's answer to `review` for `_recorded`; None without one, or when its read of the hub failed."""
         try:
             answer = await self._call("review", repo=repository.repo, sha=pull.head_sha, number=pull.number)
         except (LinkDown, LinkRefused) as error:
             self.log(f"ci.review_unknown number={pull.number} error={type(error).__name__}")
-            if not isinstance(error, LinkRefused) or error.code != "unknown_op":  # an older runner never answers it
-                self.missed[(repository.key, pull.number)] = (repository, pull)
-            return False
+            # an older runner never answers it
+            return False if isinstance(error, LinkRefused) and error.code == "unknown_op" else None
         if answer.get("unread") is not None:
-            self.missed[(repository.key, pull.number)] = (repository, pull)
-            return False
+            return None
         return answer.get("records") is True and answer.get("first") is True
 
     def _orphaned(self, repository: Repository, pull: Pull, version: str | None) -> bool:

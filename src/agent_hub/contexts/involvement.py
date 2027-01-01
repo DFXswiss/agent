@@ -78,7 +78,7 @@ from agent_hub.errors import HubError
 from agent_hub.models.names import label_sql
 from agent_hub.pulls import linked, tasks
 from agent_hub.pulls.covered import created
-from agent_hub.records import contained, outside
+from agent_hub.records import contained, outside, outside_hold
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import obligations
 
@@ -312,6 +312,8 @@ def register(
             now=now,
             pull_id=pull_id,
         )
+        if head is not None and effects is not None:
+            outside_hold.tell(connection, effects)  # a new head ends the hold of the one before
     _audit(
         connection,
         at=now,

@@ -30,8 +30,9 @@ on a thread of their own (`CHILDREN`), all others on another one (`DECISIONS`). 
 the order they were opened (`pos`), so the facts of one push are decided in their order; a `subagent.request` is a
 request of its own and shares no push with another row. One earlier row does change what a first decision finds: a
 stored own login ends the blocks of the former one only in its own row (`occasions.credential_sessions`). The child's
-lane ends those blocks itself before it decides the child (`_stored_before`); the row stays open for the sessions it
-names.
+lane ends those blocks itself before it decides the child, also those of a login stored after the child was requested
+(`_stored_logins`); the row stays open for the sessions it names. When such a login cannot be looked at, the child waits
+for one more try, so a passing failure does not decide it by a block that is over; a lasting one holds it no longer.
 
 **No work twice.** Each lane has one drain at a time in a hub process (`_DRAINS`): the job leaves a lane alone while the
 worker drains it, so no row is decided by both. Every row of one read was committed with its fact before that read, so
@@ -148,9 +149,9 @@ _OPEN = (
 _STORED = (
     "SELECT occasion, subject, trigger, user_id, kind, record_id, removed, pos, requested_at, attempts"
     " FROM hub.access_pending WHERE user_id = %s AND decided_at IS NULL AND occasion = 'credential' AND NOT removed"
-    " AND record_id IS NULL AND pos < %s ORDER BY pos"
+    " AND record_id IS NULL ORDER BY pos"
 )
-"""The open rows of a person's own stored logins before a position, by `access_pending_user_open`."""
+"""The open rows of a person's own stored logins, by `access_pending_user_open`."""
 _DECIDED = "UPDATE hub.access_pending SET decided_at = %s WHERE pos = %s AND decided_at IS NULL"
 """Close the version a drain decided (a later request gave the row a new `pos` and keeps it open)."""
 _FAILED = "UPDATE hub.access_pending SET attempts = attempts + 1, retry_at = %s WHERE pos = %s AND decided_at IS NULL"
@@ -383,7 +384,7 @@ def _find(
         return None
 
 
-def _stored_before(
+def _stored_logins(
     context: Any,
     connection: Connection,
     child: Pending,
@@ -392,13 +393,18 @@ def _stored_before(
     *,
     seen: occasions.Seen,
     wait_ms: int | None,
-) -> None:
-    """End the blocks that the owner's logins stored before the request of `child` end (module docstring, "Two
-    lanes"). Their rows stay open; the end of a block is written once, whoever comes first."""
+) -> bool:
+    """End the blocks that the logins the owner of `child` stored until now end (module docstring, "Two lanes"), none
+    of them at a time before its store. Their rows stay open; the end of a block is written once, whoever comes
+    first. False when one of them could not be looked at (logged)."""
     with connection.transaction():
-        found = connection.execute(_STORED, (child.user_id, child.pos)).fetchall()
+        found = [Pending(*row) for row in connection.execute(_STORED, (child.user_id,)).fetchall()]
+    done = True
     for stored in found:
-        _find(context, connection, Pending(*stored), now, verified, seen=seen, wait_ms=wait_ms)
+        at = max(now, stored.requested_at)
+        if _find(context, connection, stored, at, verified, seen=seen, wait_ms=wait_ms) is None:
+            done = False
+    return done
 
 
 def _decide_session(
@@ -461,8 +467,14 @@ def decide(
     now = max(row.requested_at, context.clock() - timedelta(seconds=GRACE_SECONDS))
     seen = occasions.Seen() if seen is None else seen
     done: list[UUID] = []
-    if row.trigger == access.CHILD:
-        _stored_before(context, connection, row, now, verified, seen=seen, wait_ms=wait_ms)
+    if (
+        row.trigger == access.CHILD
+        and not _stored_logins(context, connection, row, now, verified, seen=seen, wait_ms=wait_ms)
+        and row.attempts == 0
+    ):
+        with _transaction(connection, wait_ms):
+            connection.execute(_FAILED, (retry_at(context.clock(), 1), row.pos))
+        return done
     asked_now = _find(context, connection, row, now, verified, seen=seen, wait_ms=wait_ms)
     found, failed = asked_now or [], asked_now is None
     if row.occasion == CREDENTIAL:
