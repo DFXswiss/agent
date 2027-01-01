@@ -482,9 +482,10 @@ A lost delivery is judged only by the hook of the hub whose signing held when Gi
 Amended on 2027-01-01 (#4959), after the second review of #4715, in two points.
 
 - A refusal for the owner settles only what the hub does not read.
-  An open gap whose later attempt or whose content is refused with `403` closes `settled` with the reason `owner` only where the mirror holds no row of the repository it names (`hub.gh_repo`, `store.OURS`), or where it names none.
+  An open gap whose later attempt or whose content is refused with `403` closes `settled` with the reason `owner` only where it names a repository and the mirror holds no row of that one (`hub.gh_repo`, `store.OURS`).
   Where the mirror holds that repository a delivery of it was stored before, so the hub reads it and the refusal came from a binding that was missing then or from a hook that did not speak for it.
-  That gap closes `expired` with the reason it had while open, counts as lost for every reader, and after the read of its content the pull reader reads its repository once more.
+  Where GitHub's list named no repository nobody knows whose the delivery is; the hub takes the repository from that list and nothing proves that a delivery of a check always names one.
+  Such a gap closes `expired` with the reason it had while open, counts as lost for every reader, one without a repository for every repository, and after the read of its content the pull reader reads the repository it names once more.
   Before, it took the reason `owner`, which the readers of `ghmirror/losses.py` leave out, so a lost failed check could hide behind a newer pass of its name.
   A gap listed with `403` on its first attempt is settled at once as before.
 - A gap closes when its delivery is stored, and the projector writes what it says only afterwards.

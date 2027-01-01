@@ -265,6 +265,33 @@ def test_a_refused_content_hides_no_loss_of_a_repository_the_mirror_holds(scene:
     assert reader.keys == [(queue.Key.repo(found), "reconcile")]
 
 
+@pytest.mark.parametrize("spent", [False, True])
+def test_a_refusal_for_the_owner_hides_no_loss_of_a_delivery_that_names_no_repository(
+    scene: Scene, owner: psycopg.Connection[Any], reader: Queue, spent: bool
+) -> None:
+    """GitHub's list named no repository for the lost delivery, so nobody knows whose it is: refused for its owner, by a
+    listed attempt or by the read of its content (`spent`), it stays a loss, for every repository. Red before
+    2027-01-01: it closed `settled` with the reason `owner` and was no loss for the readers of `ghmirror.losses`."""
+    if spent:
+        before(scene)
+    lost = foreign(scene)
+    if spent:
+        spend(scene, lost)
+    else:
+        scene.run()
+    owner.execute("UPDATE hub.gh_delivery_gap SET repository_id = NULL")  # the hub's writer may not
+    if spent:
+        scene.run()
+    else:
+        scene.later()
+    assert scene.gaps() == [(lost.delivery.delivery_id, "failed", 502, "expired")]
+    assert lost_for(scene, OWN)
+    assert lost_for(scene, FOREIGN)
+    assert scene.health()["open_failed"] == 0
+    assert ledger.STATS.closed == {(HOOK, "expired"): 1}
+    assert reader.keys == []  # no repository to read again: the regular reconciliation reads every one
+
+
 def test_a_refusal_for_the_owner_of_a_repository_the_mirror_does_not_hold_is_no_loss(scene: Scene) -> None:
     """The production case stays: the hub does not read that repository, so nothing of it is lost for a reader."""
     lost = foreign(scene)
