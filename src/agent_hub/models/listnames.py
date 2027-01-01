@@ -6,8 +6,13 @@ A write that changes what `GET /v1/orgs/{org}/models` shows calls `named` after 
 - `orgs`, `users`: the rows of these organizations and of these people;
 - `keys`: the rows whose computation read these access keys (`agent_hub.models.limits.ACCESS_KEY`: a reading, a limit
   or the end of one names the key it is kept under; each row keeps the keys it read, `org_model_list.access_keys`);
-- `devices`: the rows of the organizations these devices are or were a member of (their presence, their DFX key);
-- `everyone`: every row (a record or its use, the platform log).
+- `devices`: the rows of the organizations these devices are or were a member of (their presence, what their runner
+  announced, their DFX key), and every row for a platform device;
+- `everyone`: every row (a record or its use, a key of an owner, the platform log, a central certificate).
+
+An organization, named by itself or by its device, also stands for the rows its members have in a private
+organization (`agent_hub.models.lists.NAMED`). ADR-5092 lists every input of a stored list with the write that
+changes it, its event and the rows it names.
 
 `named` keeps the names (`ASKED`) and begins the pass of the job that computes them at once (`agent_hub.jobs.wake`):
 `NAMED` for named rows, `SWEEP` for every row. It runs no statement and never waits. In a hub process that runs no
@@ -18,8 +23,9 @@ wakes its job. What nobody takes here stays bounded: beyond `MOST_KEPT` names ev
 process that runs the job keeps what it was told to itself: its own job computes the rows, and the frame `org_models`
 of each stored row reaches the streams of every process anyway.
 
-The names live in the memory of the process. A process that stops between a commit and the pass loses them; the
-sweep of `agent_hub.models.lists` finds such a row after its 60 s and logs it (`models.lists_event_missed`)."""
+The names live in the memory of the process. A process that stops between a commit and the pass loses them; its
+next start computes every row, and the sweep of `agent_hub.models.lists` in another process finds such a row after its
+60 s and logs it (`models.lists_event_missed`)."""
 
 from __future__ import annotations
 
@@ -36,6 +42,10 @@ NAMED = "models.lists_named"
 """The job that computes the rows a write named, at once."""
 SWEEP = "models.lists"
 """The job that computes every row, a missing one and an old one."""
+SIGNAL = "models.lists_changed"
+"""The internal signal of a write that names its rows through its `Effects` (`agent_hub.sessions.effects`), sent after
+its commit: `user` a person, `org` an organization, neither every row (`agent_hub.models.lists.on_changed`). A write
+without `Effects` calls `named` itself after its commit."""
 MOST = 40
 """The most names of one kind in one bus message: it stays far below the limit of a notification."""
 MOST_KEPT = 10_000

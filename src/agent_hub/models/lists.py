@@ -16,27 +16,34 @@ wakes the job; its pass begins at once, and a burst of wakes is one pass every `
 
 - the person's own settings and records: the request keeps them in `hub.access_pending` (occasions `owner` and
   `credential`, `PERSONAL`) and sends the signal `access.pending` (`on_personal`). The pass finds the rows in the
-  database, `MARGIN` before the row's time, so that a change committed while the row was computed counts;
-- an entry of an organization's log (a member, a device, a grant) and a new epoch of an owner: the signal
-  `access.candidate_rows` names the organization or the person (`on_moved`);
-- a reading of a quota, a limit the hub makes or ends from what a session's gateway observed, an answered request that
-  ends a block: the outbox handler names the access key (`agent_hub.models.outbox`), and the rows that read that key
-  are computed (`access_keys`);
-- a device that goes online or offline, is certified, decertified, paused or retired, and a DFX key that is issued or
-  revoked: the signals of the device (`on_device`) and the key's writers name the device or the organization, and the
-  rows of the organizations the device is or was a member of are computed;
+  database, `MARGIN` before the row's time, so that a change committed while the row was computed counts. A write of
+  the own record that keeps nothing there, and one of the person's record for the central relay, names the person
+  (`listnames.SIGNAL`, `on_changed`; `agent_hub.model_credentials.routes`);
+- an entry of an organization's log (a member, a device, a workgroup, a grant): the signal `access.candidate_rows`
+  names the organization (`on_moved`), which also stands for the rows its members have in a private organization
+  (`NAMED`);
+- a reading of a quota, what a subscription needs, a limit the hub makes or ends from what a session's gateway
+  observed, an answered request that ends a block: the outbox handler names the access key
+  (`agent_hub.models.outbox`), and the rows that read that key are computed (`access_keys`);
+- a device that goes online or offline, connects anew with other features or another runner, is certified,
+  decertified, paused or retired, and a DFX key that is issued or revoked: the signals of the device (`on_device`) and
+  the key's writers name the device or the organization, and the rows of the organizations the device is or was a
+  member of are computed - for a platform device every row;
 - a time the row names has passed (`due_at`: the earliest release of a used-up quota or end of a deferral among its
-  `until`): the pass asks its loop for its next pass at the earliest such time of all rows (`agent_hub.jobs.next_pass`,
-  one wait of the loop, no polling), so the state that follows is computed at that moment.
+  `until`, and the day a model is retired): the pass asks its loop for its next pass at the earliest such time of all
+  rows (`agent_hub.jobs.next_pass`, one wait of the loop, no polling), so the state that follows is computed at that
+  moment.
 
 In a hub process that runs no jobs the names go to the processes that do, over the PostgreSQL bus (`listnames`).
+ADR-5092 holds the table of every input of a row with the write that changes it, its event and the rows it names.
 
 **Every row, and the safety net** (the job `models.lists`, `Pass`). It computes, in this order: a pair without a row
 (a hub that was restored; a new member is named by the entry of the log as well); every row after the start of the hub
-and after a write that may concern every row (`everyone`: a record or its use, the platform log - the catalog of a
-release and its switches are read at the start); and every row older than `EVERY`. The last one is the safety net of
-the events above and no path of its own: a row it finds changed although no event named it is logged as a defect of the
-event path (`models.lists_event_missed`). What still has no event and so depends on it is named in ADR-5092.
+and after a write that may concern every row (`everyone`: a record or its use, a new epoch of an owner's key, the
+platform log, a central certificate, a platform device - the catalog of a release, its switches and the least runner
+version are read at the start); and every row older than `EVERY`. The last one is the safety net of the events above
+and no path of its own: a row it finds changed although no event named it is logged as a defect of the event path
+(`models.lists_event_missed`). The two inputs that have no event of their own are named in ADR-5092, decision 13.
 
 **A stored list reaches the open pages at once** (KONZEPT E-105). After the commit of a row that is new, says something
 else than the row before it, or takes the place of one too old to be answered, the job sends the frame `org_models`
@@ -61,7 +68,7 @@ import logging
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -128,20 +135,31 @@ DUE = (
 )
 """The next pairs of the sweep (module docstring) with the time of the row each has and its reason: a missing row
 first, then every row while all are asked for, then the old ones, the oldest first."""
+_NAMED_ORGS = (
+    "(SELECT n.id FROM unnest(%(orgs)s::uuid[]) n(id) UNION"
+    " SELECT d.org_id FROM hub.org_member d WHERE d.principal_id = ANY(%(devices)s::uuid[]))"
+)
+"""The organizations that were named: by themselves, or by a device that is or was a member of them."""
 NAMED = (
     "SELECT m.org_id, m.principal_id, l.computed_at"
     + _PAIRS
     + "(((l.computed_at IS NULL OR l.computed_at < %(asked)s::timestamptz)"
-    " AND (m.org_id = ANY(%(orgs)s::uuid[]) OR m.principal_id = ANY(%(users)s::uuid[])"
-    " OR l.access_keys ?| %(keys)s::text[]"
-    " OR m.org_id IN (SELECT d.org_id FROM hub.org_member d WHERE d.principal_id = ANY(%(devices)s::uuid[]))))"
+    " AND (m.principal_id = ANY(%(users)s::uuid[]) OR l.access_keys ?| %(keys)s::text[]"
+    " OR m.org_id IN " + _NAMED_ORGS + " OR (m.principal_id IN (SELECT a.principal_id FROM hub.org_member a"
+    " WHERE a.kind = 'user' AND a.org_id IN " + _NAMED_ORGS + ")"
+    " AND EXISTS (SELECT 1 FROM hub.org o WHERE o.id = m.org_id AND o.private))))"
     " OR l.due_at <= %(now)s OR EXISTS (SELECT 1 FROM hub.access_pending p WHERE p.user_id = m.principal_id"
     " AND p.occasion IN ('owner', 'credential') AND p.requested_at >= l.computed_at - %(margin)s::interval))"
     " ORDER BY l.computed_at NULLS FIRST, m.org_id, m.principal_id LIMIT %(count)s"
 )
 """The pairs a write named, a kept change of the person concerns or whose time has passed (module docstring), with the
-time of the row each has. A named device stands for the organizations it is or was a member of; the kept changes of a
-person are found by `access_pending_personal`."""
+time of the row each has. A named device stands for the organizations it is or was a member of. A named organization
+also stands for the rows its human members, present and former, have in a private organization: the private
+organization of an admin is served with the records, the devices and the log of the organizations that person is an
+admin of (`shared.admin_orgs`), so a change there changes that row as well. The kept changes of a person are found by
+`access_pending_personal`."""
+PLATFORM_DEVICE = "SELECT EXISTS (SELECT 1 FROM hub.device WHERE id = ANY(%s::uuid[]) AND kind = 'platform')"
+"""Whether one of some named devices is a platform device (`Named._due`)."""
 NEXT_DUE = "SELECT min(due_at) FROM hub.org_model_list WHERE due_at > %s"
 """The earliest time a stored row names that is still to come."""
 KEEP = (
@@ -164,13 +182,25 @@ SERVED = (
 
 def on_moved(_name: str, ids: Mapping[str, Any]) -> None:
     """`access.candidate_rows` (`agent_hub.models.signals`): the rows the committed write concerns are computed again
-    now. `org` names an organization; `owner` a person or, for the records an organization holds, an organization; a
-    record, its use and the platform log may concern every organization."""
+    now. `org` names an organization. `owner` names a person or an organization whose key has a new epoch or whose
+    records were sealed anew: its own rows at once, and every row, because its records may be released to any
+    organization. A record, its use and the platform log may concern every organization."""
     if "org" in ids:
         listnames.named(orgs=(UUID(str(ids["org"])),))
     elif "owner" in ids:
         owner = UUID(str(ids["owner"]))
-        listnames.named(orgs=(owner,), users=(owner,))
+        listnames.named(orgs=(owner,), users=(owner,), everyone=True)
+    else:
+        listnames.named(everyone=True)
+
+
+def on_changed(_name: str, ids: Mapping[str, Any]) -> None:
+    """`listnames.SIGNAL` (`agent_hub.models.signals`), recorded by a write on its `Effects` and sent after its commit:
+    `user` names a person, `org` an organization; without either every row is computed again."""
+    if "user" in ids:
+        listnames.named(users=(UUID(str(ids["user"])),))
+    elif "org" in ids:
+        listnames.named(orgs=(UUID(str(ids["org"])),))
     else:
         listnames.named(everyone=True)
 
@@ -182,9 +212,11 @@ def on_personal(_name: str, _ids: Mapping[str, Any]) -> None:
 
 
 def on_device(_name: str, ids: Mapping[str, Any]) -> None:
-    """A signal of a device (`device.presence`, `device.certified`, `device.decertified`, `device.pause`,
-    `device.retired`): whether DFX access is there for an organization, and which subscriptions its devices open,
-    depends on it, so the rows of the device's organizations are computed again now."""
+    """A signal of a device (`device.presence`, `device.renewed`, `device.certified`, `device.decertified`,
+    `device.pause`, `device.retired`): whether DFX access is there for an organization, and which subscriptions its
+    devices open, depends on its presence, its state and what its runner announced with its connection (the features
+    and the version), so the rows of the device's organizations are computed again now. A platform device stands for
+    every row (`Named._due`)."""
     device = ids.get("device_id", ids.get("device"))
     if device is not None:
         listnames.named(devices=(UUID(str(device)),))
@@ -219,13 +251,18 @@ def compute(connection: Connection, org: UUID, user: UUID, shared: Shared) -> di
 
 def due_at(answer: Mapping[str, Any], now: datetime) -> datetime | None:
     """The earliest time after `now` that `answer` names as the end of a state: the `until` of a model, of its result
-    for a task without a pin and of each of its accesses. None when it names none."""
+    for a task without a pin and of each of its accesses, and the beginning (UTC) of the day its provider retires a
+    model (`retires`, `agent_hub.agents.retirement`: from that day on no access offers it). None when it names none."""
     named: list[Any] = []
+    days: set[str] = set()
     for model in answer["models"]:
         named.append(model["until"])
         named.append(model.get("unpinned", {}).get("until"))
         named.extend(entry["until"] for entry in model["access"])
+        if model.get("retires") is not None:
+            days.add(str(model["retires"]))
     moments = [parse_time(text) for text in named if text is not None]
+    moments += [datetime.fromisoformat(day).replace(tzinfo=UTC) for day in days]
     return min((moment for moment in moments if moment > now), default=None)
 
 
@@ -384,11 +421,20 @@ class Named:
         """The hub clock of the pass that last took something named."""
 
     def _due(self, context: Any, now: datetime) -> list[tuple[UUID, UUID, datetime | None]]:
-        """The pairs of this pass with the time of the row each has (`NAMED`)."""
+        """The pairs of this pass with the time of the row each has (`NAMED`). A named platform device stands for
+        every row as well: the central executors among them serve the model traffic of every organization, so what
+        one of them announces, and whether it is certified, decides what the devices of any organization open
+        (`shared.TAKES_OWN`, `RELAY_ADMITS`, `model_credentials.store.has_usable`). The job asks its own database for
+        the kind of the device; the signal that named it ran no statement."""
         taken = ASKED.take()
         if taken:
             self.names.add(taken)
             self.asked = now
+        if taken.devices:
+            with context.pool.connection() as connection, connection.transaction():
+                row = connection.execute(PLATFORM_DEVICE, (list(taken.devices),)).fetchone()
+            if row is not None and row[0]:
+                listnames.named(everyone=True)
         named = {
             "now": now,
             "asked": self.asked,

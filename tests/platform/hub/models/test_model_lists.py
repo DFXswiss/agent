@@ -17,6 +17,7 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from psycopg import Rollback
 from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.encoding import format_time, parse_time
@@ -66,6 +67,21 @@ def _pass(keys: Keys, job: lists.Pass | lists.Named | None = None) -> int:
 
 def _pairs(keys: Keys) -> list[Pair]:
     return [(org, user) for org, user in keys.rows(ACTIVE)]
+
+
+CONCERNED = (
+    "SELECT m.org_id, m.principal_id FROM hub.org_member m WHERE m.kind = 'user' AND m.removed_seq IS NULL"
+    " AND (m.org_id = ANY(%s::uuid[]) OR (m.principal_id IN (SELECT a.principal_id FROM hub.org_member a"
+    " WHERE a.kind = 'user' AND a.org_id = ANY(%s::uuid[]))"
+    " AND EXISTS (SELECT 1 FROM hub.org o WHERE o.id = m.org_id AND o.private)))"
+    " ORDER BY m.org_id, m.principal_id"
+)
+
+
+def _concerned(keys: Keys, *orgs: Any) -> list[Pair]:
+    """The pairs a named organization stands for: its own, and those its members have in a private organization."""
+    named = [str(org) for org in orgs]
+    return [(org, user) for org, user in keys.rows(CONCERNED, named, named)]
 
 
 def _computed_now(keys: Keys) -> list[Pair]:
@@ -217,7 +233,8 @@ def test_changed_settings_of_a_person_make_the_persons_rows_due(keys: Keys) -> N
 
 def test_the_signal_of_a_committed_write_makes_the_rows_it_concerns_due(keys: Keys) -> None:
     """`access.candidate_rows`: an organization's rows for an entry of its log and a person's for a new epoch of the
-    person, by the named job; every row for a record, its use or the platform log, by the sweep."""
+    person, by the named job; every row for a record, its use or the platform log, by the sweep - and for a new epoch
+    of an owner as well, whose records may be released to any organization."""
     writer = UUID(keys.bill.scene.writer.id)
     pairs = _pairs(keys)
     sweep = _settled(keys)
@@ -230,9 +247,15 @@ def test_the_signal_of_a_committed_write_makes_the_rows_it_concerns_due(keys: Ke
     assert _computed_now(keys) == [pair for pair in pairs if pair[1] == writer]
     assert _pass(keys, job) == 0  # taken and done
     keys.hub.clock.advance(1)
+    assert _pass(keys, sweep) == len(pairs)  # the owner's records may serve any organization
+    assert _pass(keys, sweep) == 0
+    keys.hub.clock.advance(1)
     lists.on_moved(SIGNAL, {"org": keys.org})
-    assert _pass(keys, job) == len([pair for pair in pairs if pair[0] == UUID(keys.org)])
-    assert _computed_now(keys) == [pair for pair in pairs if pair[0] == UUID(keys.org)]
+    theirs = _concerned(keys, keys.org)
+    assert {pair for pair in pairs if pair[0] == UUID(keys.org)} <= set(theirs)
+    assert _pass(keys, job) == len(theirs) > 0
+    assert _computed_now(keys) == theirs
+    assert _pass(keys, sweep) == 0  # an entry of one organization's log asks for no other row
     for ids in ({"record": new_id()}, {"platform": 7}):
         keys.hub.clock.advance(1)
         lists.on_moved(SIGNAL, ids)
@@ -460,8 +483,9 @@ def test_a_removed_member_and_a_device_have_no_row(keys: Keys) -> None:
     # a signal that names the organization computes no row for either of them
     keys.hub.clock.advance(1)
     lists.on_moved(SIGNAL, {"org": keys.org})
-    assert _pass(keys, lists.Named()) == len([pair for pair in left if pair[0] == UUID(keys.org)])
+    assert _pass(keys, lists.Named()) == len(_concerned(keys, keys.org)) > 0
     assert gone not in _computed_now(keys)
+    assert set(_computed_now(keys)) >= {pair for pair in left if pair[0] == UUID(keys.org)}
 
 
 def test_one_full_pass_takes_a_missing_row_first_also_while_every_row_is_asked_for_and_then_the_oldest(
@@ -508,7 +532,7 @@ def test_one_full_pass_takes_a_missing_row_first_also_while_every_row_is_asked_f
 def test_what_a_signal_named_is_kept_while_a_pass_is_full(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
     """A pass that took as many pairs as it may has not got through what was named: the next pass goes on with it,
     and the pass that finds nothing more forgets it."""
-    mine = [pair for pair in _pairs(keys) if pair[0] == UUID(keys.org)]
+    mine = _concerned(keys, keys.org)
     assert len(mine) > 1
     sweep = _settled(keys)
     job = lists.Named()
@@ -536,7 +560,14 @@ def test_what_a_signal_named_is_kept_while_a_pass_is_full(keys: Keys, monkeypatc
     assert sweep.everyone is False
 
 
-DEVICE_SIGNALS = ("device.presence", "device.certified", "device.decertified", "device.pause", "device.retired")
+DEVICE_SIGNALS = (
+    "device.presence",
+    "device.renewed",
+    "device.certified",
+    "device.decertified",
+    "device.pause",
+    "device.retired",
+)
 
 
 def _waker(woken: list[str]) -> Callable[[str], bool]:
@@ -564,15 +595,26 @@ def test_the_signals_of_the_models_area_and_of_a_device_wake_the_jobs(monkeypatc
     assert woken == [lists.NAMED_NAME]
     assert (listnames.ASKED.take(), listnames.ASKED.take_everyone()) == (Names(), False)
     lists.on_moved(candidate_rows.SIGNAL, {"org": str(org)})
+    assert woken == [lists.NAMED_NAME] * 2
+    assert (listnames.ASKED.take(), listnames.ASKED.take_everyone()) == (Names(orgs={org}), False)
+    # a new epoch of an owner: its own rows at once, and every row, since its records may serve any organization
     lists.on_moved(candidate_rows.SIGNAL, {"owner": str(owner)})
-    assert woken == [lists.NAMED_NAME] * 3
-    assert (listnames.ASKED.take(), listnames.ASKED.take_everyone()) == (Names(orgs={org, owner}, users={owner}), False)
-    lists.on_moved(candidate_rows.SIGNAL, {"record": new_id()})
     assert woken == [*[lists.NAMED_NAME] * 3, lists.NAME]
+    assert (listnames.ASKED.take(), listnames.ASKED.take_everyone()) == (Names(orgs={owner}, users={owner}), True)
+    lists.on_moved(candidate_rows.SIGNAL, {"record": new_id()})
+    assert woken == [*[lists.NAMED_NAME] * 3, lists.NAME, lists.NAME]
     assert (listnames.ASKED.take(), listnames.ASKED.take_everyone()) == (Names(), True)
-    # a device that goes online or offline, and every change of its state
+    # a write that names its rows through its effects: a person, an organization, or every row
+    assert signals.SUBSCRIBERS[listnames.SIGNAL] == [lists.on_changed]
+    lists.on_changed(listnames.SIGNAL, {"user": str(owner)})
+    assert (listnames.ASKED.take(), listnames.ASKED.take_everyone()) == (Names(users={owner}), False)
+    lists.on_changed(listnames.SIGNAL, {"org": org})
+    assert (listnames.ASKED.take(), listnames.ASKED.take_everyone()) == (Names(orgs={org}), False)
+    lists.on_changed(listnames.SIGNAL, {})
+    assert (listnames.ASKED.take(), listnames.ASKED.take_everyone()) == (Names(), True)
+    # a device that goes online or offline, connects anew with another runner, and every change of its state
     assert signals.DEVICE_SIGNALS == DEVICE_SIGNALS
-    assert presence.PRESENCE_SIGNAL in DEVICE_SIGNALS
+    assert {presence.PRESENCE_SIGNAL, presence.RENEWED_SIGNAL} <= set(DEVICE_SIGNALS)
     woken.clear()
     for name in DEVICE_SIGNALS:
         assert signals.SUBSCRIBERS[name] == [lists.on_device]
@@ -692,13 +734,116 @@ def test_a_named_device_stands_for_the_organizations_it_is_or_was_a_member_of(ke
     member = "SELECT org_id FROM hub.org_member WHERE principal_id = %s"
     orgs = {org for (org,) in keys.rows(member, keys.device.id)}
     assert orgs
-    theirs = [pair for pair in _pairs(keys) if pair[0] in orgs]
+    theirs = _concerned(keys, *orgs)
+    assert {pair for pair in _pairs(keys) if pair[0] in orgs} <= set(theirs)
     lists.on_device("device.presence", {"device_id": new_id(), "online": 1})
     assert _pass(keys, job) == 0
     keys.hub.clock.advance(1)
     lists.on_device("device.presence", {"device_id": keys.device.id, "online": 0})
     assert _pass(keys, job) == len(theirs) > 0
     assert _computed_now(keys) == theirs
+    # a new connection of a device that is still online may announce other features or another runner version
+    keys.hub.clock.advance(1)
+    lists.on_device("device.renewed", {"device_id": keys.device.id})
+    assert _pass(keys, job) == len(theirs)
+
+
+def test_a_named_platform_device_stands_for_every_row(keys: Keys) -> None:
+    """A central executor serves the model traffic of every organization, so what a platform device announces, and its
+    state, may change any row: the named job asks for every row, by a statement of its own."""
+    sweep = _settled(keys)
+    job = lists.Named()
+    device = keys.device.id
+    [(kind,)] = keys.rows("SELECT kind FROM hub.device WHERE id = %s", device)
+    lists.on_device("device.renewed", {"device_id": device})
+    _pass(keys, job)
+    assert listnames.ASKED.take_everyone() is (kind == "platform")
+    keys.execute("UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = %s", device)
+    keys.hub.clock.advance(1)
+    lists.on_device("device.retired", {"device_id": device})
+    _pass(keys, job)
+    keys.hub.clock.advance(1)
+    assert _pass(keys, sweep) == len(_pairs(keys))
+    assert _pass(keys, sweep) == 0
+
+
+def test_a_named_organization_stands_for_the_private_organizations_of_its_members(keys: Keys) -> None:
+    """The private organization of an admin is served with the records, the devices and the log of the organizations
+    that person is an admin of: a write that names one of them computes the row of the private organization too, and
+    no row of anybody else."""
+    writer = keys.bill.scene.writer
+    private = new_id()
+    keys.execute(
+        "INSERT INTO hub.org (id, private, default_wg, created_by, created_at, log_head_seq, log_head_hash)"
+        " VALUES (%s, true, %s, %s, %s, 0, '')",
+        private,
+        new_id(),
+        writer.id,
+        keys.hub.clock(),
+    )
+    keys.execute(
+        "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq) VALUES (%s, %s, 'user', 'admin', 0)",
+        private,
+        writer.id,
+    )
+    own = (UUID(private), UUID(writer.id))
+    _settled(keys)
+    job = lists.Named()
+    lists.on_moved(SIGNAL, {"org": new_id()})
+    assert _pass(keys, job) == 0
+    keys.hub.clock.advance(1)
+    lists.on_moved(SIGNAL, {"org": keys.org})
+    theirs = _concerned(keys, keys.org)
+    assert own in theirs
+    assert _pass(keys, job) == len(theirs)
+    assert _computed_now(keys) == theirs
+    # and so does a device of that organization
+    member = "SELECT 1 FROM hub.org_member WHERE org_id = %s AND principal_id = %s"
+    if keys.rows(member, keys.org, keys.device.id):
+        keys.hub.clock.advance(1)
+        lists.on_device("device.presence", {"device_id": keys.device.id, "online": 1})
+        _pass(keys, job)
+        assert own in _computed_now(keys)
+
+
+def test_a_write_of_a_further_subscription_names_every_row_through_its_effects(keys: Keys) -> None:
+    """`pending.credential`: the owner's own record is found by the kept row; a further subscription, which may be
+    released to any organization, records the signal once on the effects of its write, sent after the commit."""
+    from agent_hub.models import pending  # noqa: PLC0415 - the writer of the kept rows
+    from agent_hub.sessions.effects import Effects  # noqa: PLC0415 - what a write sends after its commit
+
+    owner, now = UUID(keys.bill.scene.writer.id), keys.hub.clock()
+    kind = "claude_subscription"
+    effects, other = Effects(), Effects()
+    with keys.hub.pool.connection() as connection, connection.transaction() as kept:
+        pending.credential(connection, effects, owner, kind, now)
+        assert (listnames.SIGNAL, {}) not in effects.signals
+        pending.credential(connection, effects, owner, kind, now, record=UUID(new_id()))
+        pending.credential(connection, effects, owner, kind, now, record=UUID(new_id()), removed=True)
+        pending.credential(connection, other, owner, "github", now, record=UUID(new_id()))  # no model access
+        raise Rollback(kept)  # the rows are not the subject here
+    assert other.signals == []
+    assert effects.signals.count((listnames.SIGNAL, {})) == 1
+    assert listnames.ASKED.take_everyone() is False  # nothing before the signal is sent
+    for name, ids in effects.signals:
+        if name == listnames.SIGNAL:
+            lists.on_changed(name, ids)
+    assert listnames.ASKED.take_everyone() is True
+
+
+def test_the_day_a_model_is_retired_is_a_time_the_row_names() -> None:
+    """From the day (UTC) its provider retires a model no access offers it: the row is due at the beginning of that
+    day, so the list without the model is computed at that moment."""
+    now = parse_time("2027-01-01T12:00:00.000Z")
+    soon = format_time(now + timedelta(days=3))
+    models = [
+        {"until": None, "access": [], "retires": "2027-01-02"},
+        {"until": soon, "access": [], "retires": None},
+        {"until": None, "access": [], "retires": "2026-12-31"},  # passed: the end of nothing that is still to come
+        {"until": None, "access": []},
+    ]
+    assert lists.due_at({"models": models}, now) == parse_time("2027-01-02T00:00:00.000Z")
+    assert lists.due_at({"models": models[1:]}, now) == now + timedelta(days=3)
 
 
 def test_the_outbox_handlers_name_the_access_key_after_the_commit() -> None:

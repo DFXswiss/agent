@@ -30,13 +30,19 @@ Status: Accepted (2027-01-01), to repair a finding by rule E-101 that a later re
 3. **A row is computed again when the write that changes it is committed** (E-105), by the job `models.lists_named`.
    Every such write names the rows it concerns after its commit (`agent_hub.models.listnames.named`), in memory and without a statement, and wakes the job, whose pass begins at once; a burst of wakes is one pass every 0.2 s.
    - The person's own settings and records: the request keeps the change in `hub.access_pending` and sends the signal `access.pending`; the pass finds those rows in the database.
-   - An entry of an organization's log (a member, a device, a grant) and a new epoch of an owner: the signal `access.candidate_rows` names the organization or the person.
+     A write of the own record that keeps nothing there (new words of the same login) and a write of the person's record for the central relay name the person.
+   - An entry of an organization's log (a member, a device, a workgroup, a grant): the signal `access.candidate_rows` names the organization.
+     A named organization also stands for the rows its members have in a private organization, whose list reads the organizations an administrator serves.
    - A stored reading of a quota, a limit the hub makes from what a session's gateway observed, and a block an answered request ends: the outbox handler names the access key the fact is kept under.
      Each row keeps the access keys its computation read (`access_keys`, collected where the limits of an access are read), so exactly the rows that depend on the key are computed: the owner's for an own subscription, those of every organization whose pool holds the record for a further one.
-   - A device that goes online or offline, is certified, decertified, paused or retired, and a DFX key that is issued or revoked: the signals of the device and the writers of the key name the device or the organization; a device stands for the organizations it is or was a member of.
-   - A record or its use and an entry of the platform log may concern every organization: every row is computed again, by the job `models.lists`, woken at once (at least 2 s after its last pass); so are all rows after the start of the hub, which reads the catalog of a release and its switches.
+   - A device that goes online or offline, connects anew while online (its features and its runner version are stored then, signal `device.renewed`), is certified, decertified, paused or retired, and a DFX key that is issued or revoked: the signals of the device and the writers of the key name the device or the organization.
+     A device stands for the organizations it is or was a member of, and a platform device for every row.
+   - A record or its use, a new epoch of an owner's key, an entry of the platform log and a central certificate may concern every organization: every row is computed again, by the job `models.lists`, woken at once (at least 2 s after its last pass).
+     So are all rows after the start of the hub, which reads the configuration, the catalog of a release, its switches and the least runner version.
+   - A write that announces its change through the effects of its transaction sends the signal `models.lists_changed` after the commit, which names a person, an organization or every row.
+   - Decision 13 holds the table of every input with its write, its event and the rows it names.
 4. **A state does not stay beyond its time.**
-   The row keeps the earliest `until` its answer names, as `due_at`.
+   The row keeps the earliest time its answer names, as `due_at`: an `until`, or 00:00 UTC of the day a model is retired (`retires`).
    The named job asks its loop for its next pass at the earliest such time of all rows (`agent_hub.jobs.next_pass`: one wait of the loop set to that moment, not a poll) and computes the row then.
    So `quota_used_up` with a past `until`, or a deferral that has ended, is replaced at that moment, and `computed_at` says from when the answer is.
 5. **A choice is never decided from the stored list.**
@@ -67,14 +73,36 @@ Status: Accepted (2027-01-01), to repair a finding by rule E-101 that a later re
 12. **What the person changed is computed outside every other pass.**
     The named job is a job of its own, so its pass waits neither for the 2 s spacing nor for a running pass of the job that computes every row.
     A test runs the job's loop and measures the time from the answer of `PUT /v1/me/settings` to the stored row and the frame: below one second.
-13. **What still depends on the safety net**, stated as E-105 point 7 asks, for the owner to decide before the merge.
-    Each is a source without an event today; the fastest way that remains is the pass after 60 s, which logs the change it finds.
-    - The silence of a device: a device that stops sending counts as offline once its last heartbeat is older than the online window.
-      Nothing is written at that moment; the existing job of the presence ends the connection a few seconds later and sends `device.presence`, which the lists follow at once.
-    - Whether a device of the organization runs sessions on a further subscription or opens a login of the second program (`shared.own_startable`, `shared.takes_further`, `opening.yields_in`): read from the sessions and the features of the devices, whose writers send no signal that names an organization for this.
-    - A refusal of the runner of one device (`access_refused`): it holds for sessions on that device and is not part of the state of a subscription the list shows; it is not named.
-    - The day the provider retires a model: the catalog names the day, and no write happens on it.
-    - A process that stops between the commit of a write and the pass of its job loses the names it held in memory.
+13. **Every input of a stored list has its event; two have none of their own**, stated as E-105 point 7 asks.
+    The table names everything `choice.org_models` and the functions it calls read, built from the code line by line: the write or moment that changes the input, the event that wakes the job, and the rows the event names.
+    "Named after the commit" is a call of `listnames.named` in the request or the handler, which tells the other hub processes over the bus where the process runs no jobs (decision 11).
+
+    | Input | Changed by | Event | Rows |
+    | --- | --- | --- | --- |
+    | Settings of the person (`hub.user_settings`: kind of access, default model, both fallbacks) | `PUT /v1/me/settings` | signal `access.pending`, kept in `hub.access_pending` | the person's |
+    | Own primary record of the person and the state of its login (`hub.credential`, an open renewal) | `PUT` and `DELETE /v1/me/credentials/{kind}`, the put of a device, the item of a transfer | signal `access.pending`; for new words of the same login the signal `models.lists_changed` | the person's |
+    | Further subscriptions and records of an organization: record, owner, use, release, lending (`hub.credential`, `hub.subscription_use`) | `PUT` and `DELETE /v1/subscriptions/{id}`, the put of a device, the item of a transfer, the removal of an unfinished one | signal `access.candidate_rows` (record) or `models.lists_changed` | every row |
+    | Epoch of an owner's key and the verdict on the records under it (`hub.scope_epoch`) | the rotation of a person's or an organization's key and its finish | signal `access.candidate_rows` (owner); the finish names after the commit | every row |
+    | Projection of an organization's log: members, workgroups, their devices, grants, epoch (`hub.org_member`, `hub.wg`, `hub.wg_device`) | every entry of the log | signal `access.candidate_rows` (organization) | the organization's, and those of its members in a private organization |
+    | Projection of the platform log: devices and their certification, the operator role, the platform fields of an organization | `POST /v1/platform/log` | signals `access.candidate_rows` (platform), `device.certified`, `device.decertified` | every row |
+    | Central certificate (`hub.central_certificate`) | `POST /v1/platform/central` | named after the commit | every row |
+    | Features and runner version of a device (`hub.device`) | the connection of a device, which alone stores them | signal `device.presence` (first connection) or `device.renewed` (while online) | the device's organizations; every row for a platform device |
+    | Presence of a device (`hub.device_presence`) | connection, disconnection, the end the presence job sets | signal `device.presence` | the device's organizations; every row for a platform device |
+    | A device that is retired | the entry of the log | signal `device.retired` | the device's organizations |
+    | DFX key (`hub.dfx_key`) | the issue and the revocation of a key | the outbox handler of the issue and the pass over the keys name after the commit | the organization's; the device's organizations |
+    | Readings of a quota and what a subscription needs (`hub.subscription_quota`, `hub.quota_snapshot`, `hub.quota_unreadable`, `hub.quota_limit`, `hub.subscription_need`) | the outbox item `quota`; the removal of a need gone stale | the handler names the access key; signal `access.candidate_rows` (record) | those that read the key; every row |
+    | Limits of an access: blocked, used up, deferred (`hub.access_limit`) | the outbox items `access_observation` and `usage`, a reading | the handler names the access key | those that read the key |
+    | Record of the person for the central relay (`hub.central_credential`) | `PUT` and `DELETE /v1/me/model-credentials/{kind}`, the put of a device | named after the commit | the person's |
+    | Clock: the `until` of a used-up quota, a limit or a deferral, and the day a model is retired | the passing of time | the timer of the named job at the earliest `due_at` | the row that names the time |
+    | Clock: the online window of a device's last heartbeat | the passing of time | none of its own (exception 1) | the device's organizations |
+    | Configuration, catalog, switches, models of a family, least runner version | a deploy | the start of the hub | every row |
+
+    Read by nothing the list computes, and so no input: a refusal of the runner of one device and a refused model (kinds of `hub.access_limit` the list does not read), a failed or unopened reading, the pause of a device (its signal is followed all the same), the records uploaded for a rotation before its finish.
+    The two exceptions, each with its reason and what bounds the delay:
+    - The silence of a device. A device that stops sending counts as offline once its last heartbeat is older than the online window; that is the passing of time alone, it names no moment a row could keep, and nothing is written.
+      The existing job of the presence ends such a connection within its interval of 5 s and sends `device.presence`, which the lists follow at once; the delay is bounded by those 5 s and one pass.
+    - A process that stops between the commit of a write and the pass of its job loses the names it held in memory, because a name is kept by no statement in the request (E-101).
+      Its next start computes every row, and the pass after 60 s of every other process finds the row and logs it; the delay is bounded by 60 s and one pass.
 
 ## Consequences
 

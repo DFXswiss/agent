@@ -100,7 +100,7 @@ import psycopg
 from agent_hub.audit.chain import BRIEF_WAIT_MS, AuditHeld
 from agent_hub.crypto.encoding import format_time
 from agent_hub.jobs import turns
-from agent_hub.models import access, limits, occasions
+from agent_hub.models import access, limits, listnames, occasions
 from agent_hub.models.pending_claim import claimed
 from agent_hub.models.pending_figures import PROGRESS
 from agent_hub.notifications import signals as worker
@@ -316,12 +316,18 @@ def credential(
 ) -> None:
     """A record of the owner's model access was stored, or `removed` - so is the login of a primary one its owner logged
     out - (`occasions.credential_sessions`): `record` names a
-    further subscription, None the owner's own record of `kind`. Nothing for a kind that is no model access."""
+    further subscription, None the owner's own record of `kind`. Nothing for a kind that is no model access.
+
+    The stored model lists follow the same write (ADR-5092): the owner's own lists by the kept row itself
+    (`agent_hub.models.lists.NAMED`), and for a further subscription every list, because it may be released to any
+    organization - recorded on `effects` and sent after the commit (`listnames.SIGNAL`), no statement."""
     if kind not in occasions.KINDS:
         return
     subject = f"{user}/{kind}/{'' if record is None else record}/{'removed' if removed else 'stored'}"
     trigger = access.STORED if record is None else access.RELEASE
     _write(connection, effects, CREDENTIAL, [subject], trigger, at, user, kind, record, removed)
+    if record is not None and (listnames.SIGNAL, {}) not in effects.signals:
+        effects.signal(listnames.SIGNAL)
 
 
 def _open(count: Any, oldest: datetime | None) -> dict[str, Any]:
