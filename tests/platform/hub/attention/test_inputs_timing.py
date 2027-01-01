@@ -40,7 +40,7 @@ from psycopg_pool import ConnectionPool
 
 from agent_hub.attention import pulls, store
 from agent_hub.http import maximum
-from tests.platform.hub import statement_budget
+from tests.platform.hub import resting_sessions, statement_budget
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.quiet import quiet
 
@@ -127,11 +127,10 @@ _MERGED = (
     " status_at, rank) SELECT md5('merged-' || n)::uuid, %(org)s, %(wg)s, %(owner)s, 'idle', %(now)s, %(now)s, %(now)s,"
     f" n, %(now)s, 'a' FROM generate_series(1, {BATCH}) AS n",
     "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, created_at, active_at,"
-    " checked_turn_seq, worked_turn_seq, rest_seq, rest_workspace, rest_terminal, rest_attaches, rest_at)"
-    # the device's report of the rest covers every terminal the session had, here none: without that number nothing says
-    # that a close loses nothing (`agent_hub.tasks.pending.unsaved_sql`, `files_unknown`)
+    " checked_turn_seq, worked_turn_seq)"
     " SELECT md5('merged-session-' || n)::uuid, md5('merged-' || n)::uuid, %(org)s, %(wg)s, %(owner)s, 0, 'idle',"
-    f" %(now)s, %(now)s, 2, 2, 2, 'git', false, 0, %(now)s FROM generate_series(1, {BATCH}) AS n",
+    f" %(now)s, %(now)s, 2, 2 FROM generate_series(1, {BATCH}) AS n",
+    # the device's report of each rest follows from these transitions (`merged`)
     "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at)"
     " SELECT md5('merged-session-' || n)::uuid, k, CASE WHEN k = 1 THEN 'working' ELSE 'idle' END, %(now)s, %(now)s"
     f" FROM generate_series(1, {BATCH}) AS n CROSS JOIN generate_series(1, 2) AS k",
@@ -204,13 +203,17 @@ def seeded(migrated_db: HubDatabase) -> tuple[UUID, UUID]:
 @pytest.fixture
 def merged(migrated_db: HubDatabase) -> list[UUID]:
     """`_MERGED` before the test's call as marked fixture setup, then its vacuum, analyze and checkpoint (`quiet`); the
-    idle tasks."""
+    idle tasks. What the devices report of the resting sessions comes from the trigger every other hub scene has
+    (`resting_sessions`), the only one that runs for these rows: the hub closes no task without that report
+    (`agent_hub.tasks.pending.unsaved_sql`), and a scene with a copy of its columns misses the next one it needs."""
     values = {"org": _v7(), "wg": _v7(), "owner": _v7(), "repo": _v7(), "now": FIXED_NOW}
     with (
         statement_budget.fixture_setup("merged"),
         migrated_db.admin(autocommit=False) as admin,
         admin.transaction(),
     ):
+        admin.execute(resting_sessions.FIXTURES)
+        admin.execute("ALTER TABLE hub.session_transition ENABLE ALWAYS TRIGGER fixture_rest")
         admin.execute("SET LOCAL session_replication_role = replica")
         for statement in _MERGED:
             admin.execute(statement, values)
