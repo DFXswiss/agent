@@ -95,7 +95,7 @@ def test_the_locks_are_taken_in_the_one_order_and_nothing_runs_between_the_heads
     events = _events(outbox, session, 2)
     items = [*_mix(outbox, session, events), outbox.usage(7, new_id())]  # the last one is refused: an audit row
     assert [status for _seq, status, _error in outbox.statuses(*items)] == ["ok"] * 6 + ["rejected"]
-    assert runs.last == [True]
+    assert runs.last == [True, True]  # without savepoints, then with them for the refused item (#5136)
     heads = runs.at("INSERT INTO hub.scope_head")
     assert runs.all[heads] == store.HEADS_AND_EVENTS
     organization = max(at for at, text in enumerate(runs.all) if "FOR SHARE" in text)
@@ -302,6 +302,8 @@ def test_a_part_without_events_never_waits_for_the_audit_lock_behind_a_shared_ro
         "usage": outbox.usage(2, session),
     }[behind]
     status = "rejected" if behind == "refused" else "ok"
+    # a refused item ends the run without savepoints before anything waits: the part runs again with them (#5136)
+    early = [False] if behind == "refused" else []
     answers: list[Any] = []
     push = threading.Thread(target=lambda: answers.append(outbox.statuses(first, second)))
     waits = taken and behind != "usage"
@@ -311,7 +313,7 @@ def test_a_part_without_events_never_waits_for_the_audit_lock_behind_a_shared_ro
         push.start()
         if waits:
             _waits_for_a_lock(outbox)
-            assert held_at == [False]  # it waits before its first item, without the row
+            assert held_at == [*early, False]  # it waits before its first item, without the row
         else:
             # stored while another holds the lock; the decision that follows the commit takes the lock by itself
             until = time.monotonic() + 10
@@ -320,7 +322,7 @@ def test_a_part_without_events_never_waits_for_the_audit_lock_behind_a_shared_ro
                 time.sleep(0.005)
     push.join(30)
     assert [found for _seq, found, _error in answers[0]] == ["ok", status]
-    assert held_at == ([False, True] if waits else [False])
+    assert held_at == [*early, *([False, True] if waits else [False])]
     assert runs.last == [True] * len(held_at)
     assert outbox.position() == 2
 

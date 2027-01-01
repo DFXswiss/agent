@@ -180,8 +180,9 @@ def test_a_value_the_database_refuses_in_the_pipeline_rejects_its_item_alone(
         (4, "rejected", "not_found"),
         (5, "ok", None),
     ]
-    # three parts: four items, two, item 2 alone; the three behind it, item 3 alone and refused; the last two
-    assert sent.runs == [WHOLE, (2, ()), (1, ()), WHOLE, (1, ()), (1, (3,)), WHOLE]
+    # three parts: four items, two, item 2 alone; the three behind it, item 3 alone and refused; the last two. Each
+    # part holds item 4, which its handler refuses: it runs once without savepoints and then again with them (#5136)
+    assert sent.runs == [WHOLE, WHOLE, (2, ()), (1, ()), WHOLE, WHOLE, (1, ()), (1, (3,)), WHOLE, WHOLE]
     assert outbox.desk.rows(f"SELECT requests FROM hub.{table} WHERE session_id = %s", session) == [(FULL + 4,)]
     # the rejected item left nothing in the other tables either, and each rejection its one audit row
     assert outbox.desk.rows("SELECT requests FROM hub.usage_counter WHERE session_id = %s", other) == [(3,)]
@@ -389,7 +390,7 @@ def test_a_usage_item_with_an_impossible_date_is_refused_alone(
     impossible["body"]["at"] = "2026-02-31T00:00:00.000Z"
     items = [outbox.usage(1, session), impossible, outbox.usage(3, session)]
     assert outbox.statuses(*items) == [(1, "ok", None), (2, "rejected", "request_invalid"), (3, "ok", None)]
-    assert sent.runs == [WHOLE]
+    assert sent.runs == [WHOLE, WHOLE]  # without savepoints, then with them for the refused item (#5136)
     assert outbox.desk.rows("SELECT requests FROM hub.usage_counter WHERE session_id = %s", session) == [(2,)]
     assert outbox.rejected_audit() == [{"origin_seq": 2, "item_kind": kind, "code": "request_invalid"}]
     assert outbox.statuses(*items) == [(seq, "replayed", None) for seq in (1, 2, 3)]
@@ -443,7 +444,7 @@ def test_any_other_failure_inside_the_pipeline_fails_the_push_and_stores_nothing
     with monkeypatch.context() as patch:
         _failing(patch, "23503", 1)  # a foreign key: the hub's own state, never an item's content
         assert outbox.push(*items).status_code >= 500
-    assert sent.runs == [WHOLE]
+    assert sent.runs == [WHOLE, WHOLE]  # the refused item ended the run without savepoints; the second one failed
     assert (outbox.position(), outbox.receipts(), outbox.rejected_audit()) == (0, [], [])
     assert outbox.desk.rows("SELECT count(*) FROM hub.usage_counter WHERE session_id = %s", session) == [(0,)]
     # the connection went back to the pool usable, and the retry stores the items

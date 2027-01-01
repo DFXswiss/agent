@@ -68,6 +68,9 @@ class _Run:
     """Whether the call has a turn, so a part may wait for the audit lock (rule 2d)."""
     sent_back: bool = False
     """The part that runs next ended the call before: it takes the audit lock before its first item."""
+    guarded: bool = False
+    """The part that runs next met an item that is refused (`SavepointsFirst`): it runs with a savepoint per item, also
+    when the call ends for a turn before it is stored."""
     outcome: Outcome | None = None
     ran: int = 0
     stored: int = 0
@@ -113,17 +116,24 @@ class _Run:
         with the audit lock first, and with half of its new items each time the database refuses their common rows. It
         runs its items without a savepoint each until one of them is refused, then once more with them."""
         apart = repeated = False
-        bare = True
         audited, self.sent_back = self.sent_back, False
         limit: int | None = None
         refused: tuple[int, ...] = ()
         while True:
             try:
-                return self.attempt(
-                    before, apart=apart, audited=audited, bare=bare, turn=self.turn, limit=limit, refused=refused
+                found = self.attempt(
+                    before,
+                    apart=apart,
+                    audited=audited,
+                    bare=not self.guarded,
+                    turn=self.turn,
+                    limit=limit,
+                    refused=refused,
                 )
+                self.guarded = False
+                return found
             except SavepointsFirst:  # the same items again, each in its savepoint: the refused one is rejected alone
-                bare = False
+                self.guarded = True
             except psycopg.errors.DeadlockDetected:
                 if repeated:
                     raise
