@@ -1091,12 +1091,15 @@ def test_only_news_of_a_coordinators_pull_request_is_a_step(
     monkeypatch: pytest.MonkeyPatch, coordinated: bool, changed: bool, repaired: bool, steps: int
 ) -> None:
     stepped: list[Any] = []
+    guarded: list[Any] = []
     monkeypatch.setattr(noted, "note_pull", stepped.append)
+    monkeypatch.setattr("agent_hub.openpulls.noted.note_pulls", guarded.extend)
     repo = UUID(int=3)
     pull = SimpleNamespace(coordinated=coordinated, changed=changed, repo_id=repo, number=7)
     job: Any = SimpleNamespace(pull=pull)
     hubfacts._step(job, repaired=repaired)
     assert stepped == [(repo, 7)] * steps
+    assert guarded == [(repo, 7)] * (changed or repaired)  # the guard waits for the facts in every mode
 
 
 @pytest.mark.parametrize("told", [True, False], ids=["event", "reader"])

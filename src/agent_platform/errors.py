@@ -264,6 +264,13 @@ NEXT: dict[str, str] = {
         "`ssh-keygen` could not read the key or sign with it (see `reason`), so nothing was stored: check the key file "
         "of `--key` (its passphrase, or the agent that holds it) and that the OpenSSH client is installed."
     ),
+    # a save of the workgroup settings and the publication of its merge constraints (`wgsettings`, ADR-1316 D-7)
+    "constraints_unpublished": (
+        "The workgroup settings are stored at the hub (event `seq`; 0: none was ever saved), but their merge "
+        "constraints are not published (`reason`), and the hub merges nothing for this workgroup until they are. Do "
+        "not save again: publish them with `agent-platform wg settings publish --wg <wg_id>`. `agent-platform wg "
+        "settings --wg <wg_id>` shows the state in `merge_constraints`."
+    ),
 }
 CODES = frozenset(NEXT)
 # The next step of a code for a failure of one organization's command (`org_id`, `for_org`): its own text with
@@ -294,6 +301,42 @@ NEXT_FOR_ORG: dict[str, str] = {
 }
 # A different next step for one reason of a code (the texts are fixed here as well).
 NEXT_FOR_REASON: dict[tuple[str, str], str] = {
+    ("constraints_unpublished", "settings_stale"): (
+        "The hub holds a newer save of the workgroup settings than this one (event `seq`), so it takes no merge "
+        "constraints for this one; whoever made the newer save publishes its own. Read `agent-platform wg settings "
+        "--wg <wg_id>` and make your change again if it is missing there. While its `merge_constraints` is not "
+        "`current`, the hub merges nothing for this workgroup: run `agent-platform wg settings publish --wg <wg_id>`, "
+        "and when that is refused with this reason too, save the settings once more (`agent-platform wg settings "
+        "--wg <wg_id> --pr-draft-default <true|false>` with the present value)."
+    ),
+    ("constraints_unpublished", "constraints_mismatch"): (
+        "The hub got different merge constraints for the same save of the workgroup settings (event `seq`). It trusts "
+        "none of them, never sets them again for this event and merges nothing for this workgroup, so publishing again "
+        "does not help. Save the settings again, which makes a new event and publishes it: `agent-platform wg settings "
+        "--wg <wg_id> --pr-draft-default <true|false>` with the present value changes nothing else."
+    ),
+    ("constraints_unpublished", "not_settings_author"): (
+        "The hub takes the merge constraints of a save (event `seq`) only from the person who made it, also through "
+        "their connected agent, and merges nothing for this workgroup until they are published. That person or their "
+        "agent runs `agent-platform wg settings publish --wg <wg_id>`; or "
+        "save the settings again as your own: `agent-platform wg settings --wg <wg_id> --pr-draft-default "
+        "<true|false>` with the present value changes nothing else."
+    ),
+    ("constraints_unpublished", "state_unconfirmed"): (
+        "The workgroup settings are stored at the hub (event `seq`; with `changed` false this command left them as "
+        "they were), but the hub did not confirm that their merge constraints are published (`cause`), and it merges "
+        "nothing for this workgroup while they are not. Do not save again: run `agent-platform wg settings publish "
+        "--wg <wg_id>`, which publishes them and changes nothing when they are published already."
+    ),
+    ("constraints_unpublished", "settings_invalid"): (
+        "The newest workgroup settings (event `seq`) do not fit their contract, so no merge constraints are published "
+        "from them, and the hub merges nothing for this workgroup. Save the settings again with every value they are "
+        "to have (`agent-platform wg settings --wg <wg_id>` shows the defaults that apply now, `--help` the options)."
+    ),
+    ("invalid_argument", "publish_options"): (
+        "`agent-platform wg settings publish --wg <wg_id>` publishes the stored settings as they are and takes no "
+        "option that sets one: nothing was saved or published. Leave out `publish` to save, which publishes as well."
+    ),
     ("install_failed", "admin_dialog_over_ssh"): (
         "Over ssh macOS shows no administrator dialog, and this account may not use `sudo` without a password: run the "
         "command as an account that may (a `NOPASSWD` rule), as root through `sudo` is refused; or run it in a "
@@ -1041,6 +1084,19 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "and nothing merges. They are switched per environment by the platform, not by a setting of yours: a pull "
         "request still merges as before (`agent-platform pr show <pull>` shows its auto-merge), and run the command "
         "again once they are switched on."
+    ),
+    ("hub_refused", "merge_release_not_core"): (
+        "Only a pull request of a repository the hub coordinates for the organization takes a release to merge after "
+        "Review 1; nothing was changed. `agent-platform repo overview --org <org_id> --summary` lists these "
+        "repositories."
+    ),
+    ("hub_refused", "merge_release_release_pull"): (
+        "A release pull request always waits for both reviews, so it takes no release to merge after Review 1; "
+        "nothing was changed."
+    ),
+    ("hub_refused", "merge_release_release_base"): (
+        "A pull request into staging or main always waits for both reviews, so it takes no release to merge after "
+        "Review 1; nothing was changed."
     ),
     ("hub_refused", "ci_start_action_off"): (
         "Starting light checks as a platform action is switched off on this hub, or the hub does not have it yet; "

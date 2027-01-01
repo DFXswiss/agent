@@ -1,5 +1,5 @@
 """ADR-1191 section 6 for ADR-1316 P5 (`agent_hub.automerge.reads`): the reports of `POST /v1/device/pr-watch` -
-without facts, with facts and the two in turn - answer every single request within 100 ms at a volume like
+without facts, with facts and the two in turn - answer every single request within the maximum at a volume like
 production's. The volume, the measured link and the measurement are those of
 `tests/platform/hub/automerge/reasons_timing.py` (its module docstring); each route is measured on its own seed. Marked
 `timing`: it runs only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
@@ -18,7 +18,7 @@ from tests.platform.hub.contexts.support import Checkpoints
 
 @pytest.mark.timing
 @pytest.mark.parametrize("route", REPORTS)
-def test_the_reports_of_the_reasons_without_facts_stay_below_100_ms(
+def test_the_reports_of_the_reasons_without_facts_stay_below_the_maximum(
     checkpoints: Checkpoints,
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,

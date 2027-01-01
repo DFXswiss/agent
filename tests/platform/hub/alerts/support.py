@@ -85,7 +85,7 @@ class Hub:
         now = EPOCH + timedelta(minutes=minute)
         figures = Figures(now.timestamp(), frozenset(series), series)
         for kept in rules.KEPT:
-            for labels, value in kept.pick(figures.of(kept.metric)).items():
+            for labels, value in kept.values(figures).items():
                 self.past.setdefault(kept.metric, {}).setdefault(labels, []).append((figures.at, value))
         self.judge(now, rules.Inputs(figures, self.past, devices or rules.Devices()))
 

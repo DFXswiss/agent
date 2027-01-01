@@ -66,6 +66,7 @@ from websockets.exceptions import WebSocketException
 
 from agent_guest.attach import ACCESS, KEY_RE
 from agent_runner import spawner
+from agent_runner.contexts.env import existing as contexts_of
 from agent_runner.crypto import attachment as crypto_attachment
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.crypto.errors import CryptoError
@@ -443,8 +444,19 @@ async def terminal_attach(flow: Flow) -> None:
         await _fail(flow, "no_terminal")
         return
     # from here on a person is connecting: the idle suspension leaves the session alone (wake, host key, pairing)
-    with attached.held(session):
-        await _attach(flow, session, public_key, opts)
+    try:
+        with attached.held(session):
+            _report_rest(flow)
+            await _attach(flow, session, public_key, opts)
+    finally:
+        _report_rest(flow)
+
+
+def _report_rest(flow: Flow) -> None:
+    """The context area reports at once that a terminal is attached to the session, or that it left (ADR-4681)."""
+    found = contexts_of(flow.context)
+    if found is not None:
+        found.wake.set()
 
 
 async def _attach(flow: Flow, session: str, public_key: str, opts: TerminalOptions) -> None:

@@ -188,6 +188,15 @@ class MergeRuleRequest(BaseModel):
         return value
 
 
+class MergeReleaseRequest(BaseModel):
+    """Body of `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release` and of
+    `PUT /v1/tasks/{task}/merge-release`: `review1` releases, `inherit` takes back
+    (`agent_hub.automerge.mergereleases`)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    merge_after: Literal["review1", "inherit"]
+
+
 class MergeOwnerRequest(BaseModel):
     """Body of `PUT /v1/orgs/{org}/merge-owners`: one person, and whether the hub merges their finished pull requests at
     once (`agent_hub.automerge.owners`)."""

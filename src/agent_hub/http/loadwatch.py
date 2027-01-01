@@ -14,7 +14,7 @@ its own wait. So the watch, from its own thread, every `TICK_SECONDS`:
   of them the device lane's and the report lane's busy and queued, `agent_hub.http.timing.TimedExecutor`), the pool
   (connections open, available, borrowers waiting, its maximum), the open HTTP connections and the loop's lag. The
   load is high (`reasons`) when a borrower waits for the pool, work waits for a worker thread, a request has waited
-  longer than the slow bound, or the loop's lag is over the owner's bound of 100 ms. A high load writes `hub.load`
+  longer than the slow bound, or the loop's lag is over the default maximum of a request. A high load writes `hub.load`
   (WARNING) with its reasons and the activity of the hub's database (`ACTIVITY`: counts of its sessions that are
   active, idle in a transaction or waiting for a lock, and the age of its oldest open transaction - counts and times,
   never a query text); otherwise one `hub.load reason=heartbeat` (INFO) every `HEARTBEAT_SECONDS`, the first at the
@@ -41,7 +41,7 @@ from typing import Any, LiteralString
 import psycopg
 from psycopg_pool import ConnectionPool, PoolTimeout
 
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 
 LOG = logging.getLogger(timing.LOGGER)
 TICK_SECONDS = 0.5
@@ -108,7 +108,7 @@ def reasons(load: Load, slow_seconds: float) -> list[str]:
         found.append("threads_queued")
     if load.in_flight.oldest_seconds > slow_seconds:
         found.append("slow_request")
-    if load.lag_seconds > timing.BUDGET_SECONDS:
+    if load.lag_seconds > maximum.DEFAULT_SECONDS:
         found.append("loop_lag")
     return found
 

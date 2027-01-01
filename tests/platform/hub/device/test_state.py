@@ -38,8 +38,23 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "github_enablement": [],
     # KOR-50, 3: session_wait cause (HOT-52), 4: cause model_retry (FIX-02), 5: record_version of a refusal (ADR-818
     # section 6 amendment 2026-12-14); dfx_keys only for the issuer, dfx_key_held
-    # child_login: the schedule of a subagent's turn a refused login ended (contracts/changes/CHILD-LOGIN-RETRY.md)
-    "model_fallback": {"api": 5, "child_login": {"backoff_s": [10, 180, 600]}},
+    # 6: the schedule of the continuations after a refusal of the model provider (ADR-4686)
+    "model_fallback": {
+        "api": 6,
+        "retry": {
+            "waits": [
+                {"after_s": 10, "spread_s": 60},
+                {"after_s": 180, "spread_s": 180},
+                {"after_s": 600, "spread_s": 600},
+                {"after_s": 900, "spread_s": 900},
+            ],
+            "attempts": {"rate_limit": 515, "overloaded": 67, "server_error": 67, "authentication_failed": 515},
+            "worked_s": 900,
+            "pace": {"answer_s": 60, "refused_s": 300},
+        },
+        # child_login: the schedule of a subagent's turn a refused login ended (contracts/changes/CHILD-LOGIN-RETRY.md)
+        "child_login": {"backoff_s": [10, 180, 600]},
+    },
     # only for org devices
     "prompt_queue": {"via_agent": [], "withdrawn": []},
     "failover_seconds": 300,  # ADR-087
@@ -116,8 +131,9 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "mac_bookings": [],  # ADR-1106: the switch `mac_booking` (`src/agent_hub/features.json`)
     # ADR-111 addendum "a refused checkpoint stores nothing": the object limits; `size` of a chunk is accepted
     # ADR-072 addendum 2026-12-12: api 2, the restore outcome from git; what a checkpoint leaves out (no pictures)
+    # ADR-4681 section 8: api 3, the report of a session at rest
     "contexts": {
-        "api": 2,
+        "api": 3,
         "max_object_bytes": 32 * 1024 * 1024,
         "log_max_object_bytes": 8 * 1024**3,
         "exclude": dict(contexts_state.EXCLUDE),
@@ -182,6 +198,7 @@ PLATFORM_DECISIONS: dict[str, Any] = {
         "claude-opus-5-6": "CLI-355-default-models",
         "claude-sonnet-5-6": "CLI-355-default-models",
     },
+    "vm_held_warn_s": 86_400,
 }
 """The decisions of a platform device without a class (ADR-820, migration 20261221211500_device_decision), with the
 first program's default models of the test catalog and the guest changes its models need (`agent_hub.models.decisions`,
@@ -396,7 +413,7 @@ def test_the_contexts_section_carries_the_object_limits(fleet: Fleet) -> None:
     finally:
         app_state.hub = original
     assert answer["contexts"] == {
-        "api": 2,
+        "api": 3,
         "max_object_bytes": 1000,
         "log_max_object_bytes": 2000,
         "exclude": {

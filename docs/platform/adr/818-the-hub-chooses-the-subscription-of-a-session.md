@@ -80,6 +80,8 @@ decides
 *Amended 2026-12-27 by #3318: the second point holds for a child on its parent's device.
 For a child its registration places on another device the hub decides right after the answer, and for one that waits without a device in the transaction that places it (section 5).*
 
+*Amended 2026-12-31 by #4724: the second point holds again for a child on any device, since a start waits behind no other work of the hub (section 5).*
+
 **A resume and a continuation make no decision of their own.**
 The runner provisions the order that is current when
 the session resumes or continues (section 14, steps 3 to 5); the hub is not asked at that moment.
@@ -352,13 +354,32 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   For a child that waits without a device it decides in the transaction that places it (`agent_hub.sessions.child_retry.place`).
   The first answer names `child_access: null` for either, a repeated registration the order as it stands then, and the state of its device lists the child only once the order exists.*
 
-  *Amended 2026-12-31 by #4719: this first decision waits for no decision made again for a live session.
-  The open rows of `hub.access_pending` are decided in two lanes, each with a thread and a job of its own: the first decisions of subagents, and all others.
-  Within a lane the rows keep the order in which they were opened, and the lock order of a decision is unchanged.
-  An own login stored until the first decision counts for it, also one stored after the child was requested.
-  A decision made again first looks without a lock whether the session's order would change, as the periodic review does, and only then takes the locks.
+  *Amended 2026-12-31 by #4719: a decision made again first looks without a lock whether the session's order would change, as the periodic review does, and only then takes the locks.
+  An own login stored until a child's first decision counts for it, also one stored after the child was requested.
   A session looked at for one row is not looked at again for a later row of the same read whose fact that look already saw.
-  While a child's first decision is open the hub names it: in `access_decisions` of `GET /v1/me`, and as the reason `access_pending` of the child for its parent's device.*
+  The decisions made again have a thread of their own beside the notifications.
+  While a child's first decision is open the hub names it: in `access_decisions` of `GET /v1/me`, and as the reason `access_pending` of the child for its parent's device.
+  The lane, the signal and the job this amendment gave the first decisions of subagents ended with #4724 (below): no such decision is left for after an answer any more, and the two names show only a row an older hub left.*
+
+  *Amended 2026-12-31 by #4724: the step after the answer shared one queue and one worker with every other decision, and children waited 14 to 24 minutes behind them in production.
+  The registration therefore decides the access of a child on another device in its own transaction again, as for one on its parent's device, and its first answer names that order.
+  The job `sessions.first_start` (`agent_hub.sessions.first_start`) finds a placed child without an order at the hub's start and every five seconds, starts it and logs it as a defect; it also carries out the starts an older hub left open.
+  A child that waits without a device keeps its named reason and is decided where it is placed.
+  The queue of the other decisions keeps up (`agent_hub.models.pending`): a drain reads its list once and decides each row at the version the row has when its turn comes, claimed so that no second drain decides it as well;
+  it looks at a session without a lock first and takes the lock of the audit chain only when the order would change; it judges a session once for all rows of its list; and every wait for a lock is bounded.
+  The thread of these decisions tries a row up to three times, with waits of 80, 320 and 2,000 ms: PostgreSQL grants a lock in the order of the waits, and a wait took about a second in production, so brief waits alone would decide nothing under that load.
+  Once a holder stopped three decisions in a row, the rest of that try takes only locks that are free.
+  A row takes its turn for at most a second; what is left of its sessions goes on in the next drain, behind the rows not begun yet.
+  Without that bound a subscription stored again, which names every live session of its owner, held up the whole queue three times on 2026-12-31, for 11 to 18 minutes each, although it changed no order.
+  Its sessions are found once.
+  A renewed own subscription still ends the blocks of the one before under the lock of the audit chain and the task rows, in the order of before, but whether there is one to end is read without a lock first, so a login that ends none takes neither.
+  A login stored before a child counts for the child's first decision also while its row is open: whoever decides the child ends those blocks first (`agent_hub.models.occasions.end_stored`).
+  When such a login cannot be looked at, it is tried once more in the same transaction, in place of the further try after 30 seconds for which #4915 held the child, so a passing failure does not decide the child by a block that is over; a lasting one is logged and holds no start.
+  What a drain read of the hub's state holds for the rows that were open before it read it; a row opened later is decided by a new reading.
+  The job `models.access_pending` keeps the shorter bounds of [ADR-4716](4716-the-mirror-runs-in-a-process-of-its-own.md) section 7.
+  Until then a drain worked through a list whose rows the devices' reports had opened again meanwhile, so it decided the sessions and closed none of the rows.
+  The claim is an advisory lock and no row lock: a report writes the rows of the queue while it holds the lock of the audit chain, so a decision that held a row and waited for that lock would close a circle.
+  The hub's textfile names how long a start is without a decision and how long the queue closes nothing, and an alert fires on each (`08-monitoring.md` section 3); `diagnose` names both.*
 
   *Amended 2026-12-23 with the Review 2 fallback of [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md):
   the model the hub decides for may differ from the request's - the hub puts the base's `review2_model` in place of

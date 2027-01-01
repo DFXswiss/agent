@@ -38,6 +38,13 @@ one), so the facts
 are ordered as the guest saw them, also when one push carries several; and the push's receive time in
 `context_fact_received_at`, from which the hub counts its grace. The decision is the hub's own,
 `agent_hub.sessions.overflow`. The action needs `session_id` too.
+
+What a device proves about a main session at rest (ADR-4681 section 8): for `session.rest {workspace, terminal}` it
+stores both on the session row with the seq of the session's newest transition, the rest the report is about
+(`rest_seq`, `rest_workspace`, `rest_terminal`, `rest_at`), and derives the task's attention record again. It stores
+nothing when that transition is no rest: the session works again, and the next rest brings a report of its own. A
+subagent's session is refused. The rules that close a task read it (`agent_hub.tasks.pending.unsaved_sql`), and a close
+that waited for the report is looked at right after the commit (`_WAITED`, `completion.report_holds`).
 """
 
 from __future__ import annotations
@@ -46,13 +53,18 @@ import logging
 import threading
 from collections import Counter
 from collections.abc import Mapping
+from functools import partial
 from typing import cast
 from uuid import UUID
 
+from agent_hub.attention import store as attention
 from agent_hub.errors import HubError
+from agent_hub.jobs import wake
 from agent_hub.outbox.base import Handler, ItemContext, moment
 from agent_hub.outbox.bodies import AuditBody
 from agent_hub.sessions import rows
+from agent_hub.tasks import completion, looks
+from agent_hub.tasks.pending import REST
 
 LOG = logging.getLogger("agent_hub.contexts")
 METRIC = "agent_hub_session_context_total"
@@ -78,6 +90,21 @@ WORKSPACE_REASONS = {
 checkpoint without workspace (the hub stores no copies of code, ADR-072 addendum 2026-12-12)."""
 MOVED_REASON = "golden_switch"
 """`context_reason` of a complete restore after the session's VM was switched to a newer golden (ADR-093 section 4)."""
+SESSION_REST = "session.rest"
+REST_STATES = ("idle", "suspended", "stopped", "failed")
+_REST = (
+    "UPDATE hub.session s SET rest_seq = t.seq, rest_workspace = %(workspace)s, rest_terminal = %(terminal)s,"
+    " rest_at = %(now)s FROM (SELECT seq, state FROM hub.session_transition WHERE session_id = %(session)s"
+    " ORDER BY seq DESC LIMIT 1) t WHERE s.id = %(session)s AND t.state = ANY(%(states)s)"
+)
+"""The report is about the rest the session's newest transition says it is in (module docstring)."""
+_WAITED = (
+    "SELECT t.state = 'idle' AND t.open_todos = 0 AND (t.state_at <= %(rested)s OR (SELECT true FROM hub.pr_link l"
+    " WHERE l.task_id = t.id AND l.session_id IS NOT NULL AND l.outcome IS NOT NULL LIMIT 1) IS NOT NULL)"
+    " FROM hub.task t WHERE t.id = %(task)s"
+)
+"""Only the report may have been missing for the close of the task: it rested long enough, or a pull request of it
+ended."""
 COUNTS: Counter[tuple[str, str]] = Counter()
 _lock = threading.Lock()
 
@@ -140,11 +167,44 @@ def context_fact(item: ItemContext, body: AuditBody) -> None:
     )
 
 
+def _book_reports() -> None:
+    """The job that books the agents' own reports runs now (`agent_hub.attention.jobs`)."""
+    wake("attention.recheck")
+
+
+def session_rest(item: ItemContext, body: AuditBody) -> None:
+    """Keep what the device proved about a main session at rest (module docstring)."""
+    if body.action != SESSION_REST:
+        return
+    if body.session_id is None:
+        raise HubError("request_invalid")
+    row = item.connection.execute("SELECT task_id, depth FROM hub.session WHERE id = %s", (body.session_id,)).fetchone()
+    if row is None or row[1] != 0:
+        raise HubError("request_invalid")
+    parameters = {
+        "session": body.session_id,
+        "states": list(REST_STATES),
+        "workspace": body.detail["workspace"],
+        "terminal": body.detail["terminal"],
+        "now": item.push.now,
+    }
+    if item.connection.execute(_REST, parameters).rowcount:
+        task = cast(UUID, row[0])
+        attention.refresh(item.connection, task, item.push.now, item.effects)
+        waited = item.connection.execute(_WAITED, {"task": task, "rested": item.push.now - REST}).fetchone()
+        if waited is not None and waited[0]:
+            item.after.append(partial(looks.CLOSES.add, [task]))
+        if completion.report_holds(item.connection, task):
+            item.after.append(_book_reports)
+
+
 def audit(item: ItemContext, body: AuditBody) -> None:
-    """The audit actions of this area: the restore outcomes, the "no PR" mark and the facts of a conversation."""
+    """The audit actions of this area: the restore outcomes, the "no PR" mark, the facts of a conversation and what a
+    device proved about a session at rest."""
     restore_outcome(item, body)
     pr_missing(item, body)
     context_fact(item, body)
+    session_rest(item, body)
 
 
 HANDLERS: Mapping[str, Handler] = {"audit": audit}

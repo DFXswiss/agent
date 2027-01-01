@@ -15,7 +15,8 @@ deliveries; it never reads GitHub for it. The CI area relays the question over t
 
 The controller carries out what the hub answers and holds no time and no rule for it: without an answer it creates
 nothing, says nothing in another form and asks again. That a report goes out as a commit status instead is a decision
-of the hub as well (`status`, `ci.github.AppGitHub.status`). Log lines carry codes only, never the repository."""
+of the hub as well (`status`, `ci.github.AppGitHub.status`), and a check run GitHub refused is not written again before
+the hub answered (`check_runs.Place.refused`). Log lines carry codes only, never the repository."""
 
 from __future__ import annotations
 

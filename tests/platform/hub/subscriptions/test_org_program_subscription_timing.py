@@ -1,7 +1,7 @@
 """U-HUB-subscriptions (timing, rule E-87, ADR-1191 sections 2 and 6), ADR-1882 as amended on 2026-12-21 and
 2026-12-23: the hub calls and statements the organization's subscription of the second program adds to or changes
-answer within 100 ms for each single call, at a volume like production's - also the move of a person's own login of it
-to the organization and back (`POST /v1/orgs/{org}/subscription-transfers` and its item).
+answer within the maximum for each single call, at a volume like production's - also the move of a person's own login of
+it to the organization and back (`POST /v1/orgs/{org}/subscription-transfers` and its item).
 
 The volume: the organization holds 200 subscriptions of the first program (`test_org_owned_timing._seed`) and its
 record of the second program; `RECORDS` records of other owners (`hub.credential`, half of them other organizations'
@@ -465,7 +465,7 @@ def _at_hub(at_hub: timing.Timings) -> dict[str, float]:
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_the_calls_of_the_organizations_subscription_of_the_second_program_answer_within_100_ms(
+def test_the_calls_of_the_organizations_subscription_of_the_second_program_answer_within_the_maximum(
     desk: Any, owner: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     studio = Studio(desk)
@@ -545,12 +545,12 @@ def test_the_calls_of_the_organizations_subscription_of_the_second_program_answe
 
 @pytest.mark.timing
 @pytest.mark.timeout(300)
-def test_a_write_that_waited_for_an_owners_lock_ends_within_100_ms_after_it(desk: Any) -> None:
+def test_a_write_that_waited_for_an_owners_lock_ends_within_the_maximum_after_it(desk: Any) -> None:
     """ADR-1191 for the contended writes of a transfer (`orgowned._lock_owners`): each write below waits on an owner's
     row while another one's transaction holds it (`test_org_program_subscription._concurrent` shows the wait in
-    `pg_locks` before the first one commits), and ends within 100 ms after that commit - a second start of the login,
-    an item after a renewal of the login, a rotation of the organization's key after an item, and an item back after
-    an item forth of another record of the same person."""
+    `pg_locks` before the first one commits), and ends within the maximum after that commit - a second start of the
+    login, an item after a renewal of the login, a rotation of the organization's key after an item, and an item back
+    after an item forth of another record of the same person."""
     from tests.platform.hub.subscriptions import test_org_program_subscription as moves  # noqa: PLC0415
 
     studio = Studio(desk)

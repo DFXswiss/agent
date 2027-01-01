@@ -1,0 +1,544 @@
+"""U-HUB-ops (jobs): the passes that fill the operations page (`agent_hub.ops.jobs`, ADR-4753) and everything that
+wakes the collection, so a change the hub learns of reaches an open page at once (KONZEPT E-105): a device that came
+or went, has another capacity or changed whether it is reachable, an enrolment, an operator's change, a new state of
+the backup or of the waiting subscriptions, whose count is woken itself, and the end of a stored measurement; and the
+items of the registered operations sources and of the firing alerts with what wakes their own jobs. That a release
+closes or opens a device wakes the collection as well is tested with the release
+(`tests/platform/hub/monitoring/test_release_rollout.py`) and the bus."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub import signals
+from agent_hub.alerts import rules
+from agent_hub.alerts.evaluate import STALE_SECONDS
+from agent_hub.config import LokiLogin
+from agent_hub.crypto.encoding import format_time
+from agent_hub.health import backup, subscriptions
+from agent_hub.health import jobs as health_jobs
+from agent_hub.health import signals as health_signals
+from agent_hub.health.backup import BackupState
+from agent_hub.health.subscriptions import SubscriptionState, Waiting
+from agent_hub.loki import client
+from agent_hub.models import candidate_rows, pending
+from agent_hub.ops import ALERTS_JOB, COLLECT_JOB, SOURCES_JOB, SPACING_SECONDS, collect, jobs, store
+from agent_hub.ops import signals as ops_signals
+from agent_hub.ops.store import GREEN, GREY, RED, YELLOW
+from agent_hub.outbox.handlers_metrics import REACHABLE
+from agent_hub.registry import JOBS, SIGNAL_SUBSCRIBERS, discover
+from agent_hub.storage import textfile
+from agent_hub.stream.publish import MemoryPublisher
+from agent_hub.usage.outbox import REPORTED
+from tests.platform.hub.alerts.test_alerts import FAILING, USED, VOLUME, evaluate, figures
+from tests.platform.hub.conftest import HubHarness
+from tests.platform.hub.device.support import new_device
+from tests.platform.hub.loki.support import PASSWORD, URL, USER, LogStore, streams_body
+from tests.platform.hub.monitoring.support import Watch
+from tests.platform.hub.monitoring.test_device_pause import close
+from tests.platform.hub.monitoring.test_fleet import admin
+from tests.platform.hub.ops.support import colours, item, person, read, told, write
+from tests.platform.hub.opssources.test_ops_sources import PATH as SOURCES_PATH
+from tests.platform.hub.opssources.test_ops_sources import Network, add, healthy, host, live, log_access, send
+from tests.platform.hub.opssources.test_ops_sources import job as probe_pass
+from tests.platform.hub.orgs.support import Actor
+
+
+@pytest.fixture
+def woken(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, float]]:
+    """Every wake of the collection and of the count of the waiting subscriptions, with its delay."""
+    found: list[tuple[str, float]] = []
+
+    def record(name: str, after: float = 0.0) -> bool:
+        found.append((name, after))
+        return True
+
+    places = ("device.routes", "health.jobs", "health.signals", "ops.jobs", "ops.signals", "platform.routes")
+    for place in (*places, "opssources.store", "alerts.jobs"):
+        monkeypatch.setattr(f"agent_hub.{place}.wake", record)
+    return found
+
+
+NOW = [(COLLECT_JOB, 0.0)]
+SOURCES = [(SOURCES_JOB, 0.0)]
+ROUTE = "/v1/platform/operations"
+
+
+def context_of(hub: HubHarness, **settings: Any) -> Any:
+    """The hub's own context with these settings."""
+    found = hub.app.state.hub
+    return replace(found, config=replace(found.config, **settings))
+
+
+def test_the_jobs_and_the_subscriber_are_discovered() -> None:
+    found = {job.name: job for job in dict(discover(JOBS))["ops"]}
+    assert set(found) == {"ops.collect", "ops.sources", "ops.alerts", "ops.log_access"}
+    for name in ("ops.sources", "ops.alerts"):
+        assert (found[name].interval_seconds, found[name].wakeable) == (60.0, True)
+        assert found[name].spacing_seconds == SPACING_SECONDS
+    assert (found["ops.collect"].interval_seconds, found["ops.collect"].wakeable) == (15.0, True)
+    assert found["ops.log_access"].interval_seconds == 300.0
+    names = ("device.presence", "device.capacity", REACHABLE)
+    assert dict(discover(SIGNAL_SUBSCRIBERS))["ops"] == {name: [ops_signals.on_device] for name in names}
+    # many wakes are few passes, and a change that takes the count and the collection still stays under a second
+    assert found["ops.collect"].spacing_seconds == SPACING_SECONDS
+    assert 2 * SPACING_SECONDS < 1
+    # a measurement outlives a late pass of its job, and every regular pass renews it
+    assert store.FRESH_SECONDS >= 4 * jobs.COLLECT_SECONDS
+    assert store.RENEW_SECONDS < jobs.COLLECT_SECONDS
+    assert collect.LOG_ACCESS_FRESH_SECONDS >= 2 * collect.LOG_ACCESS_SECONDS + client.TIMEOUT_SECONDS
+
+
+def test_a_pass_fills_the_page_and_a_device_that_went_is_told(
+    watch: Watch, published: MemoryPublisher, woken: list[tuple[str, float]]
+) -> None:
+    operator = UUID(admin(watch).id)
+    published.clear()
+    woken.clear()
+    context = context_of(watch.hub)
+    count = jobs.collect_items(context)
+    found = colours(watch.hub)
+    assert len(found) == count == read(watch.hub)["summary"]["total"]
+    assert found[f"device:{watch.own.id}"] != RED
+    assert told(published) == [operator]
+    watch.hub.clock.advance(15)
+    watch.desk.execute("UPDATE hub.device_presence SET last_heartbeat_at = %s", watch.now())
+    jobs.collect_items(context)
+    assert told(published) == [operator]  # measured again: the new ends reach an open page by the event
+    jobs.collect_items(context)
+    assert told(published) == []  # woken again at once: nothing to say
+    watch.desk.offline(watch.own)
+    jobs.collect_items(context)
+    assert colours(watch.hub)[f"device:{watch.own.id}"] == RED
+    assert told(published) == [operator]
+    assert woken == []  # no row ends before the next pass
+
+
+def test_the_next_pass_comes_at_the_end_of_a_measurement(
+    hub: HubHarness, published: MemoryPublisher, woken: list[tuple[str, float]]
+) -> None:
+    """A row of a writer that stopped turns grey in time, not up to one interval later."""
+    write(hub, [item("a", GREEN, hub.clock(), seconds=5)])
+    context = context_of(hub)
+    jobs.collect_items(context)
+    ((name, after),) = woken
+    assert name == COLLECT_JOB
+    assert after == pytest.approx(5 + jobs.EXPIRY_MARGIN_SECONDS)
+    operator = person(hub)
+    told(published)
+    hub.clock.advance(after)
+    jobs.collect_items(context)
+    assert colours(hub)["a"] == GREY
+    assert told(published) == [operator]
+    assert len(woken) == 1
+
+
+def test_a_pass_without_a_coloured_item_wakes_nothing(
+    hub: HubHarness, monkeypatch: pytest.MonkeyPatch, woken: list[tuple[str, float]]
+) -> None:
+    """A grey row has no end, so no pass is due before the interval."""
+    monkeypatch.setattr(collect, "items", lambda *_args: [collect.not_measured("backup")])
+    assert jobs.collect_items(context_of(hub)) == 1
+    assert colours(hub) == {"backup": GREY}
+    assert woken == []
+
+
+def test_the_log_access_is_stored_by_its_own_job(
+    hub: HubHarness, monkeypatch: pytest.MonkeyPatch, published: MemoryPublisher
+) -> None:
+    operator = person(hub)
+    logs = LogStore(body=streams_body([], "matrix"))
+    monkeypatch.setattr(client, "transport", logs.transport())
+    assert jobs.check_log_access(context_of(hub, loki=None)) == "not_measured"
+    assert colours(hub) == {"log_access": GREY}
+    configured = context_of(hub, loki=LokiLogin(URL, USER, PASSWORD))
+    assert jobs.check_log_access(configured) == "ok"
+    assert colours(hub) == {"log_access": GREEN}
+    assert told(published) == [operator, operator]
+    logs.status = 503
+    failed_at = hub.clock.advance(300)
+    assert jobs.check_log_access(configured) == "failed"
+    jobs.collect_items(configured)  # the other job leaves this item alone
+    assert colours(hub)["log_access"] == RED
+    hub.clock.advance(300)
+    assert jobs.check_log_access(configured) == "failed"
+    logs.status = 200
+    assert jobs.check_log_access(configured) == "ok"
+    # the row holds the newest state alone; when it changed stays in the audit, a repeated state adds nothing
+    with hub.pool.connection() as connection:
+        rows = connection.execute(
+            "SELECT at, actor_kind, detail FROM hub.audit WHERE action = 'ops.log_access' ORDER BY seq"
+        ).fetchall()
+    states = [None, "not_measured", "ok", "failed", "ok"]
+    changes = zip(states[1:], states[:-1], strict=True)
+    assert [row[1:] for row in rows] == [("hub", {"state": new, "from_state": old}) for new, old in changes]
+    assert rows[2][0] == failed_at
+
+
+# --- the registered operations sources --------------------------------------------------------------------------------
+
+
+def lines(user: Actor) -> dict[str, dict[str, Any]]:
+    """The items of the page by their names, as the route answers this person."""
+    response = user.browser.get(ROUTE)
+    assert response.status_code == 200, response.text
+    return {found["name"]: found for found in response.json()["items"]}
+
+
+def test_every_live_source_has_one_line_from_its_stored_results(watch: Watch, network: Network) -> None:
+    context, operator = context_of(watch.hub), admin(watch)
+    assert jobs.store_sources(context) == 0
+    assert lines(operator) == {}  # an empty database stays empty
+    env, tests = add(operator), add(operator, "live-a", "live_tests")
+    assert jobs.store_sources(context) == 2
+    begun = lines(operator)
+    assert {(found["state"], found["colour"], found["measured_at"]) for found in begun.values()} == {
+        ("not_reported", GREY, None)
+    }
+    assert {name: found["kind"] for name, found in begun.items()} == {"hub-env-a": "hub_env", "live-a": "live_tests"}
+    network(healthy)
+    assert probe_pass(watch)
+    for token, body in ((env["token"], host(watch)), (env["token"], log_access(watch)), (tests["token"], live(watch))):
+        assert send(watch, token, body).json() == {"status": "stored"}
+    jobs.store_sources(context)
+    good = lines(operator)
+    assert {name: (found["state"], found["colour"], found["value"]) for name, found in good.items()} == {
+        "hub-env-a": ("ok", GREEN, {}),
+        "live-a": ("passed", GREEN, {}),
+    }
+    assert good["hub-env-a"]["measured_at"] == format_time(watch.now())
+    assert good["hub-env-a"]["stale_at"] == format_time(watch.now() + timedelta(minutes=3))
+    watch.hub.clock.advance(60)
+    assert send(watch, env["token"], log_access(watch, ok=False)).status_code == 200
+    jobs.store_sources(context)
+    failed = lines(operator)["hub-env-a"]
+    assert (failed["state"], failed["colour"], failed["value"]) == ("failed", RED, {"result": "log_access"})
+    refused = watch.admin.browser.get(ROUTE)  # no platform role: nothing of a source is said
+    assert (refused.status_code, refused.json()) == (403, {"error": "forbidden"})
+    assert operator.browser.post(f"{SOURCES_PATH}/{env['id']}/retire", json={}).status_code == 200
+    assert jobs.store_sources(context) == 1
+    assert set(lines(operator)) == {"live-a"}
+
+
+def test_an_old_report_is_grey_and_said_once(
+    watch: Watch, published: MemoryPublisher, woken: list[tuple[str, float]]
+) -> None:
+    context, operator = context_of(watch.hub), admin(watch)
+    tests = add(operator, "live-a", "live_tests")
+    assert send(watch, tests["token"], live(watch)).status_code == 200
+    jobs.store_sources(context)
+    key = f"live_tests:{tests['id']}"
+    assert colours(watch.hub) == {key: GREEN}
+    woken.clear()
+    watch.hub.clock.advance(26 * 3600 - 30)
+    jobs.store_sources(context)
+    ((name, after),) = woken  # the next pass is due when the result ends
+    assert name == SOURCES_JOB
+    assert after == pytest.approx(30 + jobs.EXPIRY_MARGIN_SECONDS)
+    watch.hub.clock.advance(30)
+    assert colours(watch.hub) == {key: GREY}  # also before any pass
+    told(published)
+    woken.clear()
+    jobs.store_sources(context)
+    (old,) = read(watch.hub)["items"]
+    assert (old["state"], old["colour"]) == ("outdated", GREY)
+    assert old["measured_at"] is not None
+    assert told(published) == [UUID(operator.id)]
+    watch.hub.clock.advance(1)
+    jobs.store_sources(context)
+    assert told(published) == []  # it stays as it is: nothing to say
+    assert woken == []
+
+
+def test_every_stored_result_and_every_change_of_the_sources_wakes_their_job(
+    watch: Watch, network: Network, woken: list[tuple[str, float]]
+) -> None:
+    network(healthy)
+    operator = admin(watch)
+    woken.clear()
+    assert not probe_pass(watch)
+    assert woken == []  # nothing stored, nothing woken
+    env = add(operator)
+    assert woken == SOURCES
+    woken.clear()
+    first = host(watch)
+    watch.hub.clock.advance(1)
+    for body, wakes in ((host(watch), SOURCES), (first, [])):  # the second is superseded
+        assert send(watch, env["token"], body).status_code == 200
+        assert woken == wakes
+        woken.clear()
+    assert probe_pass(watch)
+    assert woken == SOURCES  # once for all results of the pass
+    woken.clear()
+    assert operator.browser.post(f"{SOURCES_PATH}/{env['id']}/retire", json={}).status_code == 200
+    assert woken == SOURCES
+
+
+# --- the firing alerts ------------------------------------------------------------------------------------------------
+
+STATE = (
+    "INSERT INTO hub.alert_state (rule, labels, state, rank, listed, since, value, reason, evaluated_at, stale_at)"
+    " VALUES (%s, %s::jsonb, %s, %s, %s, %s, 1, %s, %s, %s)"
+)
+ALERTS = {"alert", "alerts"}
+
+
+def state(watch: Watch, rule: str, labels: dict[str, str], word: str, rank: int, *, reason: str | None = None) -> None:
+    """One listed row of the evaluation of now, in its state for an hour."""
+    now = watch.now()
+    end = now + timedelta(seconds=STALE_SECONDS)
+    values = (rule, json.dumps(labels), word, rank, True, now - timedelta(hours=1), reason, now, end)
+    watch.desk.execute(STATE, *values)
+
+
+def alerts(watch: Watch) -> list[tuple[str, str | None, str, str]]:
+    """The kind, rule, state and colour of each line of the alerts, in the order of the page."""
+    found = [line for line in read(watch.hub)["items"] if line["kind"] in ALERTS]
+    return [(line["kind"], line["ref"], line["state"], line["colour"]) for line in found]
+
+
+def test_every_firing_series_is_one_line_for_platform_admins(watch: Watch) -> None:
+    context, operator, device = context_of(watch.hub), admin(watch), watch.shared
+    watch.desk.execute("UPDATE hub.device SET host_name = 'device-a' WHERE id = %s", device.id)
+    state(watch, FAILING, {"device": device.id}, "firing", 1)
+    state(watch, FAILING, {}, "ok", 4)
+    state(watch, VOLUME, {"scope": "platform"}, "firing", 0)
+    state(watch, "agent-hub-database-growth", {"scope": "platform"}, "pending", 2)
+    state(watch, "agent-hub-former", {"scope": "platform"}, "firing", 0)  # no rule of the catalogue any more
+    assert jobs.store_alerts(context) == 2
+    found = lines(operator)
+    since = format_time(watch.now() - timedelta(hours=1))
+    assert set(found) == {"Starts keep failing on a device", "Agent hub data volume above 90 percent"}
+    failing = found["Starts keep failing on a device"]
+    assert [failing[name] for name in ("kind", "ref", "state", "colour")] == ["alert", FAILING, "firing", YELLOW]
+    assert failing["value"] == {"since": since, "labels": {"device": device.id}, "device_name": "device-a"}
+    assert failing["measured_at"] == format_time(watch.now())
+    assert failing["stale_at"] == format_time(watch.now() + timedelta(seconds=STALE_SECONDS))
+    assert alerts(watch)[0] == ("alert", VOLUME, "firing", RED)  # the critical one first
+    refused = watch.admin.browser.get(ROUTE)  # no platform role: nothing of an alert is said
+    assert (refused.status_code, refused.json()) == (403, {"error": "forbidden"})
+    watch.desk.execute("UPDATE hub.alert_state SET state = 'ok', rank = 4, listed = false WHERE rule = %s", VOLUME)
+    assert jobs.store_alerts(context) == 1
+    assert alerts(watch) == [("alert", FAILING, "firing", YELLOW)]  # an alert that is over loses its line
+
+
+def test_more_series_than_the_hub_lists_are_a_note_and_no_further_alert(watch: Watch) -> None:
+    for route in ("/v1/example/a", "/v1/example/b"):
+        state(watch, FAILING, {"route": route}, "firing", 1)
+    state(watch, FAILING, {}, "firing", 1, reason=rules.MORE_SERIES)
+    assert jobs.store_alerts(context_of(watch.hub)) == 2
+    assert alerts(watch) == [("alert", FAILING, "firing", YELLOW)] * 2
+    assert [line["value"].get("more") for line in read(watch.hub)["items"]] == [True, None]
+
+
+def test_that_nothing_fires_is_said_only_while_the_hub_evaluates(
+    watch: Watch, published: MemoryPublisher, woken: list[tuple[str, float]]
+) -> None:
+    context = context_of(watch.hub)
+    unknown = [("alerts", None, "unknown", GREY)]
+    jobs.store_alerts(context)
+    assert alerts(watch) == unknown  # never evaluated
+    assert read(watch.hub)["items"][0]["measured_at"] is None
+    state(watch, VOLUME, {}, "ok", 4)
+    woken.clear()
+    jobs.store_alerts(context)
+    assert alerts(watch) == [("alerts", None, "ok", GREEN)]
+    assert woken == []  # the evaluation outlives the interval
+    evaluated = format_time(watch.now())
+    watch.hub.clock.advance(STALE_SECONDS - 20)
+    jobs.store_alerts(context)
+    ((name, seconds),) = woken
+    assert name == ALERTS_JOB
+    assert seconds == pytest.approx(20 + jobs.EXPIRY_MARGIN_SECONDS)
+    watch.hub.clock.advance(20)
+    assert alerts(watch) == [("alerts", None, "ok", GREY)]  # also before any pass
+    operator = UUID(admin(watch).id)
+    told(published)
+    jobs.store_alerts(context)
+    assert alerts(watch) == unknown  # the evaluation stopped
+    assert read(watch.hub)["items"][0]["measured_at"] == evaluated
+    assert told(published) == [operator]
+
+
+MEASURED = [rule.id for rule in rules.RULES if rule.measure is not None]
+"""The rules of the catalogue the hub measures itself."""
+ELSEWHERE = [rule for rule in rules.RULES if rule.measure is None]
+"""The rules only a device or the monitoring of the CI measures: without data in the hub for good."""
+NOTE = {"elsewhere": len(ELSEWHERE)}
+GROWTH = "agent-hub-database-growth"
+OTHER = next(name for name in MEASURED if name not in {VOLUME, FAILING, GROWTH})
+JUDGED_SQL = "UPDATE hub.alert_state SET state = 'ok', rank = 4, reason = NULL WHERE rule = %s"
+"""What the next evaluation stores for a rule it could judge and found in order."""
+
+
+@pytest.mark.parametrize("reason", [rules.FIGURES_OLD, rules.NO_SERIES, rules.NO_HISTORY])
+def test_a_rule_that_was_not_judged_is_no_all_clear(watch: Watch, reason: str) -> None:
+    """Whatever kept the hub from judging a rule it measures: nobody knows that it does not fire."""
+    not_judged = ("alerts", None, "not_judged", GREY)
+    elsewhere = ELSEWHERE[0]
+    assert {VOLUME, GROWTH} <= set(MEASURED)
+    state(watch, VOLUME, {}, "no_data", 3, reason=reason)
+    state(watch, GROWTH, {}, "ok", 4)
+    state(watch, "agent-hub-former", {}, "no_data", 3, reason=reason)  # no rule of the catalogue any more
+    state(watch, elsewhere.id, {}, "no_data", 3, reason=elsewhere.missing)  # measured elsewhere: it decides nothing
+    jobs.store_alerts(context_of(watch.hub))
+    assert alerts(watch) == [not_judged]
+    (line,) = read(watch.hub)["items"]
+    assert line["value"] == {"not_judged": 1, "rules": len(MEASURED), **NOTE}
+    assert line["stale_at"] == format_time(watch.now() + timedelta(seconds=STALE_SECONDS))
+    state(watch, OTHER, {}, "no_data", 3, reason=rules.NO_HISTORY)
+    state(watch, OTHER, {"device": watch.shared.id}, "no_data", 3, reason=rules.NO_HISTORY)  # its series: unlisted
+    watch.desk.execute("UPDATE hub.alert_state SET listed = false WHERE labels <> '{}'::jsonb")
+    jobs.store_alerts(context_of(watch.hub))
+    assert read(watch.hub)["items"][0]["value"]["not_judged"] == 2  # rules, not rows
+    watch.desk.execute(JUDGED_SQL, OTHER)
+    state(watch, FAILING, {"device": watch.shared.id}, "firing", 1)
+    jobs.store_alerts(context_of(watch.hub))
+    assert alerts(watch) == [("alert", FAILING, "firing", YELLOW), not_judged]  # beside an alert as well
+    watch.desk.execute(JUDGED_SQL, VOLUME)
+    jobs.store_alerts(context_of(watch.hub))
+    assert alerts(watch) == [("alert", FAILING, "firing", YELLOW)]  # every measured rule judged: the alerts speak
+
+
+@pytest.mark.parametrize("reason", [rules.DEVICE_ONLY, rules.CI_CONTROLLER])
+def test_the_rules_the_hub_does_not_measure_are_a_note_and_no_state(watch: Watch, reason: str) -> None:
+    """The real catalogue: its rules without a measure in the hub never have data, and the line is green anyway."""
+    assert MEASURED
+    assert reason in {rule.missing for rule in ELSEWHERE}
+    for name in MEASURED:
+        state(watch, name, {}, "ok", 4)
+    for rule in ELSEWHERE:
+        state(watch, rule.id, {}, "no_data", 3, reason=rule.missing)
+    jobs.store_alerts(context_of(watch.hub))
+    assert alerts(watch) == [("alerts", None, "ok", GREEN)]
+    (line,) = read(watch.hub)["items"]
+    assert line["value"] == NOTE  # their number stands at the green line too
+    one = next(rule.id for rule in ELSEWHERE if rule.missing == reason)
+    watch.desk.execute("UPDATE hub.alert_state SET reason = %s WHERE rule = %s", rules.NO_SERIES, one)
+    jobs.store_alerts(context_of(watch.hub))
+    assert alerts(watch) == [("alerts", None, "ok", GREEN)]  # the rule decides, not the words of the reason
+    no_data = "UPDATE hub.alert_state SET state = 'no_data', rank = 3, reason = %s WHERE rule = %s"
+    watch.desk.execute(no_data, reason, VOLUME)
+    jobs.store_alerts(context_of(watch.hub))
+    assert alerts(watch) == [("alerts", None, "not_judged", GREY)]
+    (line,) = read(watch.hub)["items"]
+    assert line["value"] == {"not_judged": 1, "rules": len(MEASURED), **NOTE}
+
+
+def test_an_alert_of_an_ended_evaluation_is_only_the_last_known(watch: Watch) -> None:
+    context = context_of(watch.hub)
+    state(watch, VOLUME, {"scope": "platform"}, "firing", 0)
+    jobs.store_alerts(context)
+    assert alerts(watch) == [("alert", VOLUME, "firing", RED)]
+    watch.hub.clock.advance(STALE_SECONDS)
+    assert alerts(watch) == [("alert", VOLUME, "firing", GREY)]
+    jobs.store_alerts(context)
+    assert alerts(watch) == [("alert", VOLUME, "firing", GREY), ("alerts", None, "unknown", GREY)]
+
+
+def test_every_evaluation_wakes_their_job(
+    watch: Watch, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, woken: list[tuple[str, float]]
+) -> None:
+    monkeypatch.setitem(textfile.LATEST, "text", "")  # the figures belong to the process
+    woken.clear()
+    for minute, used in enumerate((0.4, *[0.95] * 6)):
+        figures(watch, f"{USED} {used}")
+        evaluate(watch, tmp_path)
+        assert woken == [(ALERTS_JOB, 0.0)] * (minute + 1)
+        watch.hub.clock.advance(60)
+    jobs.store_alerts(context_of(watch.hub))
+    assert ("alert", VOLUME, "firing", RED) in alerts(watch)
+
+
+# --- what wakes the collection ---------------------------------------------------------------------------------------
+
+
+def test_a_device_that_came_or_went_or_has_another_capacity_wakes_it(
+    hub: HubHarness, woken: list[tuple[str, float]]
+) -> None:
+    signals.configure({name: list(found) for name, found in ops_signals.SUBSCRIBERS.items()})
+    signals.emit("device.presence", device_id=UUID(int=1), online=0)
+    signals.emit("device.capacity", device_id=UUID(int=1))
+    signals.emit(REACHABLE, device_id=UUID(int=1))
+    assert woken == NOW + NOW + NOW
+
+
+def test_what_the_number_of_waiting_subscriptions_depends_on_wakes_its_count(
+    hub: HubHarness, monkeypatch: pytest.MonkeyPatch, woken: list[tuple[str, float]]
+) -> None:
+    """A report about another owner's subscription counts nothing again once the job has said whose it counts."""
+    monkeypatch.setattr(subscriptions, "STATES", subscriptions.StateStore())
+    signals.configure({name: list(found) for name, found in health_signals.SUBSCRIBERS.items()})
+    counted, other = UUID(int=1), UUID(int=2)
+    count = [(subscriptions.JOB, 0.0)]
+    signals.emit(REPORTED, owner_id=other)
+    assert woken == count  # the job has not run yet
+    subscriptions.STATES.begin(str(counted))
+    cases: list[tuple[str, dict[str, UUID], list[tuple[str, float]]]] = [
+        (REPORTED, {"owner_id": other}, []),
+        (REPORTED, {"owner_id": counted}, count),
+        (candidate_rows.SIGNAL, {"record": other}, count),
+        (pending.SIGNAL, {}, count),
+    ]
+    for name, ids, wakes in cases:
+        woken.clear()
+        assert signals.emit(name, **ids) == 0
+        assert woken == wakes
+
+
+def test_an_enrolment_and_an_operators_change_wake_it(watch: Watch, woken: list[tuple[str, float]]) -> None:
+    device = new_device()
+    invite = watch.fleet.platform_invite()
+    operator = admin(watch)
+    woken.clear()
+    assert watch.fleet.enroll_platform(device, invite).status_code == 200
+    assert woken == NOW
+    woken.clear()
+    watch.fleet.certify(device, invite)  # an entry of the platform log, on which the verdict of a subscription depends
+    assert woken == [(subscriptions.JOB, 0.0), *NOW]
+    woken.clear()
+    assert close(operator, watch.own.id)["changed"]
+    assert woken == NOW
+    woken.clear()
+    assert not close(operator, watch.own.id)["changed"]
+    assert woken == []
+
+
+def test_a_new_state_of_the_backup_wakes_it(
+    hub: HubHarness, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, woken: list[tuple[str, float]]
+) -> None:
+    monkeypatch.setattr(backup, "STATES", backup.StateStore())
+    context = context_of(hub, backup_status_dir=tmp_path)
+    last = hub.clock() - timedelta(hours=1)
+    for status, success, wakes in (
+        ("ok", last, NOW),
+        ("ok", last, []),
+        ("ok", hub.clock(), NOW),  # a newer good backup
+        ("failed", hub.clock(), NOW),
+    ):
+        woken.clear()
+        state = BackupState(status, (), success, None, None)
+        monkeypatch.setattr(backup, "compute", lambda _directory, clock, found=state: (clock(), found))
+        assert health_jobs.refresh_backup_state(context) is True
+        assert woken == wakes
+
+
+def test_a_new_number_of_waiting_subscriptions_wakes_it(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch, woken: list[tuple[str, float]]
+) -> None:
+    monkeypatch.setattr(subscriptions, "STATES", subscriptions.StateStore())
+    context = context_of(watch.hub, health_subscription_org=watch.mine.id)
+    one = Waiting("unreadable", "manual", None)
+    for waiting, wakes in (((), NOW), ((), []), ((one,), NOW), ((one, one), NOW), ((one, one), []), ((), NOW)):
+        woken.clear()
+        state = SubscriptionState("waiting" if waiting else "ok", watch.now(), waiting)
+        monkeypatch.setattr(subscriptions, "compute", lambda *_args, found=state, **_options: found)
+        assert health_jobs.refresh_subscription_state(context) is True
+        assert woken == wakes

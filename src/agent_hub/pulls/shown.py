@@ -32,7 +32,8 @@ it settles each organization (`settle`) under the same lock. The reads of `agent
   repository and without a responsible task (`figures`). The figures of an organization are written in the transaction
   that writes its rows, one such transaction at a time (`held`), so a list and its total are the same fact in every
   state of the database. A figure without a row is 0. The state `REVIEW` of a client from before the split of
-  `REVIEWS` has its own figure.
+  `REVIEWS` has its own figure. The same transaction writes `hub.core_pull_person_figure`, the figures per responsible
+  person over every workgroup a reader reads (`agent_hub.pulls.persons`).
 
 A repository becomes counted, or is no longer, in one step for all of its rows (`settle`), so no reader meets a sum of
 some of them.
@@ -484,27 +485,51 @@ FIGURES: LiteralString = (
 )
 
 
+def places(row: Sequence[Any]) -> tuple[list[str], tuple[str, str], list[tuple[str, str]]]:
+    """The ages, the kinds and the figures (name and key) a row of `_cells` counts in, from its columns after the person
+    and before the count: every age it is older than, all and its own kind."""
+    hours, release, state, actor, repo, no_task = row
+    ages = [ALL, *(choice for choice, least in age.AGES.items() if hours >= least)]
+    names = [(OPEN, ""), (STATE, state), (ACTOR, actor), (REPO, str(repo)), *([(NO_TASK, "")] if no_task else [])]
+    names += [(STATE, REVIEW)] if state in REVIEWS else []
+    return ages, (ALL, KINDS[release]), names
+
+
 def figures(cells: Iterable[Sequence[Any]]) -> Counter[Key]:
     """Every figure over the rows of `_cells`: each counts in the whole setting, in the workgroup of its responsible
-    task and for that task's person in it; in every age it is older than; in all and in its kind."""
+    task and for that task's person in it, there in all of its `places`."""
     found: Counter[Key] = Counter()
-    for wg, person, hours, release, state, actor, repo, no_task, count in cells:
+    for wg, person, *rest, count in cells:
         scopes = [(None, None)] if wg is None else [(None, None), (wg, None), (wg, person)]
-        ages = [ALL, *(choice for choice, least in age.AGES.items() if hours >= least)]
-        names = [(OPEN, ""), (STATE, state), (ACTOR, actor), (REPO, str(repo)), *([(NO_TASK, "")] if no_task else [])]
-        names += [(STATE, REVIEW)] if state in REVIEWS else []
+        ages, kinds, names = places(rest)
         for scope in scopes:
             for older in ages:
-                for kind in (ALL, KINDS[release]):
+                for kind in kinds:
                     for name, key in names:
                         found[(*scope, older, kind, name, key)] += count
     return found
 
 
+def _all_cells(connection: Connection, org_id: UUID) -> list[Sequence[Any]]:
+    """The rows of `_cells` of both tables."""
+    return list(chain.from_iterable(connection.execute(_cells(one), (org_id,)).fetchall() for one in SOURCES))
+
+
+def refigure_persons(connection: Connection, org_id: UUID, now: datetime) -> int:
+    """`refigure` for the figures per person over several workgroups alone, after a change of who reads which of them
+    (`agent_hub.coordinator.readers`): no other figure depends on that. The caller holds `held`."""
+    from agent_hub.pulls import persons  # noqa: PLC0415 - it reads the words and the places of this module
+
+    return persons.keep(connection, org_id, _all_cells(connection, org_id), now)
+
+
 def refigure(connection: Connection, org_id: UUID, now: datetime) -> int:
-    """Count the rows of the organization in both tables again and write each figure that changed; how many did. The
-    caller holds `held`."""
-    wanted = figures(chain.from_iterable(connection.execute(_cells(one), (org_id,)).fetchall() for one in SOURCES))
+    """Count the rows of the organization in both tables again and write each figure that changed, those per person over
+    several workgroups included (`agent_hub.pulls.persons`); how many did. The caller holds `held`."""
+    from agent_hub.pulls import persons  # noqa: PLC0415 - it reads the words and the places of this module
+
+    cells = _all_cells(connection, org_id)
+    wanted = figures(cells)
     kept: dict[Key, int] = {tuple(row[:6]): row[6] for row in connection.execute(STORED, (org_id,)).fetchall()}
     changed = [key for key in {**wanted, **kept} if wanted[key] != kept.get(key, 0)]
     for start in range(0, len(changed), WRITE):
@@ -521,7 +546,9 @@ def refigure(connection: Connection, org_id: UUID, now: datetime) -> int:
             for wg, person, older, kind, name, key in changed[start : start + WRITE]
         ]
         connection.execute(FIGURES, {"org": org_id, "rows": Jsonb(rows), "now": now})
-    return len(changed)
+    whole = (None, ALL, ALL, OPEN, "")  # the total of a workgroup: which ones had a counted pull request before
+    before = [key[0] for key in kept if key[0] is not None and key[1:] == whole]
+    return len(changed) + persons.keep(connection, org_id, cells, now, before)
 
 
 # -------------------------------------------------------------------------------------------------------- the setting
@@ -644,6 +671,16 @@ OPENED: LiteralString = (
 )
 """One page of the open pull requests of a repository after the number `after`, by the partial index
 `core_pull_open_number`."""
+PRESENT: LiteralString = (
+    "SELECT p.number, CASE WHEN s.pull_id IS NOT NULL"
+    " AND s.changed_at IS NOT DISTINCT FROM coalesce(p.changed_at, p.read_at) THEN p.id END"
+    " FROM hub.core_pull p LEFT JOIN hub.core_pull_shown s ON s.pull_id = p.id WHERE p.repo_id = %(repo)s"
+    " AND p.state = 'open' AND p.number > %(after)s ORDER BY p.number LIMIT %(limit)s"
+)
+"""`OPENED` with the ID only of a pull request that has a stored row of its present facts, else null: the test of
+`settle` after a save (`after_save`), beside the pull requests the last pass worked out. A row alone proves nothing:
+a pass that could not work a pull request out keeps its last row, whose facts may still be the present ones (Review 1
+of #4932)."""
 COUNTED: LiteralString = (
     "INSERT INTO hub.core_pull_counted AS c (org_id, repos, size, uncounted, known, counted_at)"
     " VALUES (%(org)s, %(repos)s, %(size)s, %(uncounted)s, %(known)s, %(at)s)"
@@ -677,10 +714,10 @@ def first(connection: Connection, org_id: UUID, names: Sequence[str]) -> bool:
     and its stored size with nothing counted, the state this insert stores, so the page reads that state after the
     save's frame `pulls`. When the holding pass commits, the row is the pass's, written from a snapshot without the new
     setting, as after a wait; `counted` reads that row, and so it does when a pass stored the row before any setting,
-    which `FIRST` leaves as it is (`ON CONFLICT DO NOTHING`). In these two cases the page reads the row without the new
-    setting until the next pass of `coordinator.next_steps` that begins after the save settles it: at most the rest of
-    a running pass, the job's interval of 5 s and that pass's own time, an open gap (ADR-1191 V51). The caller's own
-    `lock_timeout` holds again afterwards."""
+    which `FIRST` leaves as it is (`ON CONFLICT DO NOTHING`). In these two cases, as after every other save, the job
+    the save wakes after its commit (`agent_hub.coordinator.nextstore.saved`) settles the organization from the stored
+    rows and sends the frame `pulls`, so the page reads the new setting with its counts within one second (CONTRIBUTING
+    E-105). The caller's own `lock_timeout` holds again afterwards."""
     repos = [{"name": name, "id": None, "current": False, "worked_at": None} for name in names]
     found = connection.execute(_BOUND_FIRST, (f"{FIRST_WAIT_MS}ms",)).fetchone()
     assert found is not None
@@ -822,14 +859,15 @@ def outside(connection: Connection, org_id: UUID, names: bool) -> dict[str, Any]
     }
 
 
-def _whole(connection: Connection, repo: UUID, worked: Collection[UUID]) -> bool:
+def _whole(connection: Connection, repo: UUID, worked: Collection[UUID], *, after_save: bool = False) -> bool:
     """Whether every open pull request of the repository is in `worked`, read `WRITE` per statement (`OPENED`). One is
     not when its page failed or was left to another hub, or when it was opened or reopened after the pass had listed the
-    open ones."""
-    after = 0
+    open ones. `after_save`: and every one still has the stored row of its present facts (`PRESENT`), so none changed
+    since the pass that worked it out."""
+    after, statement = 0, PRESENT if after_save else OPENED
     while True:
-        rows = connection.execute(OPENED, {"repo": repo, "after": after, "limit": WRITE}).fetchall()
-        if any(pull not in worked for _number, pull in rows):
+        rows = connection.execute(statement, {"repo": repo, "after": after, "limit": WRITE}).fetchall()
+        if any(pull is None or pull not in worked for _number, pull in rows):
             return False
         if len(rows) < WRITE:
             return True
@@ -847,9 +885,15 @@ def _flip(connection: Connection, statement: LiteralString, asked: Mapping[str, 
         after = max(row[0] for row in rows)
 
 
-def settle(connection: Connection, org_id: UUID, now: datetime, *, worked: Collection[UUID]) -> bool:
+def settle(
+    connection: Connection, org_id: UUID, now: datetime, *, worked: Collection[UUID], after_save: bool = False
+) -> bool:
     """Store which repositories of the setting have a current count, which rows count, and the figures; True when any of
-    it changed. `worked` are the pull requests of the core repositories this pass worked out and stored.
+    it changed. `worked` are the pull requests of the core repositories this pass worked out and stored. `after_save`:
+    no pass runs, a save of the setting asks for its figures (`agent_hub.coordinator.nextstore.settle_saved`); `worked`
+    and `now` are then those of the last pass that ended, and a core repository is whole only when that pass worked out
+    every open pull request of it and each still has the row of its present facts (`_whole`, `PRESENT`). So a save
+    moves no `worked_at` or `counted_at` past that pass and counts no repository that pass did not count whole.
 
     A repository gets a current count only here, with a current read and every open pull request of it in `worked` - of
     a covered one, which a pass works out only when it is due, with a row of its present facts and none later than
@@ -866,9 +910,11 @@ def settle(connection: Connection, org_id: UUID, now: datetime, *, worked: Colle
     present = _with_created(present, own)
     before = connection.execute("SELECT repos FROM hub.core_pull_counted WHERE org_id = %s", (org_id,)).fetchone()
     kept = {repo["id"]: repo for repo in before[0] if repo["id"] is not None} if before is not None else {}
-    done = frozenset(worked)
     read = [(one.repo, one.source) for one in present if one.repo is not None and one.current and not one.only_created]
-    behind = {repo for repo, source in read if source is CORE and not _whole(connection, repo, done)}
+    done = frozenset(worked)
+    behind = {
+        repo for repo, source in read if source is CORE and not _whole(connection, repo, done, after_save=after_save)
+    }
     asked = {
         "repos": [repo for repo, source in read if source is COVERED],
         "old": now - timedelta(seconds=LATE_SECONDS),
@@ -992,7 +1038,8 @@ def counted(connection: Connection, org_id: UUID) -> Counted:
     lock was brief, or the pass that held it rolled back -, so without this the page would read the empty state after
     the save's frame `pulls` until a later pass settles it (CONTRIBUTING E-105). A row that exists is answered as it
     is, also when it does not hold the newest setting yet (`first`: a row stored before any setting, or one a held pass
-    commits after the save); a later pass settles it. It reads only stored rows and figures and counts nothing
+    commits after the save); the job the save wakes settles it (`agent_hub.coordinator.nextstore.saved`), within a
+    second and with a second frame `pulls`. It reads only stored rows and figures and counts nothing
     (KONZEPT E-101, Review 2 of #4672)."""
     row = connection.execute(COUNTED_OR_SET, (org_id,)).fetchone()
     assert row is not None  # the subquery gives one row

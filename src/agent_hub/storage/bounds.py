@@ -767,6 +767,17 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_repo": ("entity", "one per core repository of docs/a38.md and organization, an unlisted one kept (E-66)"),
         "installation_reach": ("entity", "one per organization with an installation of the hub (ADR-1316 D-2)"),
         "core_branch": ("entity", "one per listed branch of a core repository, an unlisted one kept (E-66)"),
+        "core_branch_head": ("record", "one per head of a listed branch the hub saw, kept (E-66, ADR-4679)"),
+        "core_branch_red": ("record", "one per red phase of a listed branch, at most one open (E-66, ADR-4679)"),
+        "core_branch_red_cause": (
+            "record",
+            "one per cause of a red phase, at most one open per kind, at most 200 rows, checks and pull requests each"
+            " (E-66, ADR-4679)",
+        ),
+        "core_branch_rule": (
+            "entity",
+            "at most one per org and repository and one for every org: what its check names mean (ADR-4679)",
+        ),
         "core_list": ("entity", "at most four per core repository: two lists on two branches (ADR-2784)"),
         "core_list_row": ("entity", "one per row of such a list, a vanished one kept (E-66, ADR-2784)"),
         "core_skip_read": ("entity", "at most one per core repository (ADR-3234)"),
@@ -797,6 +808,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "per organization with an overview setting at most one per scope (the setting, a workgroup, a person in"
             " it), age, kind and figure (ADR-1516 section 13)",
+        ),
+        "core_pull_person_figure": (
+            "entity",
+            "per organization with an overview setting and set of workgroups its members read, of those with an open"
+            " pull request, at most one per person, age, kind and figure (ADR-1516 section 16)",
         ),
         "core_pull_open_window": (
             "entity",
@@ -832,6 +848,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_pull_overview": ("entity", "at most one per org: its repositories of the open pull request overview"),
         "pull_person_wait": ("entity", "at most one per pull request the hub keeps, an ended one kept (E-66)"),
         "core_merge_rule": ("entity", "at most 100 per org: when the hub merges, one per repository and base"),
+        "core_pull_merge_release": ("entity", "at most one per core pull request: released after Review 1 (ADR-1153)"),
+        "core_pull_merge_after": ("entity", "at most one per core pull request: what lets Review 2 follow (ADR-1153)"),
+        "task_merge_release": ("entity", "at most one per task: its pull requests released after Review 1 (ADR-1153)"),
         "org_merge_owner": ("entity", "at most 100 per org: whose pull requests the hub merges at once (E-66)"),
         "core_head_write": ("record", "one per push, rebase or base merge of the hub in a core repository (ADR-695)"),
         "core_default_head": (
@@ -958,6 +977,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "report_scope_wg": ("entity", "one per topic or sprint and workgroup of its tasks (WM-12)"),
         "report_worklog": ("entity", "one per work log booked on a sprint, at most one per row of work_log (WM-12)"),
         "report_cursor": ("latest", "one row: how far the job reports.project read the audit chain"),
+        "step_wake_cursor": ("latest", "one row: how far the job notifications.wake_steps looked at the subagents"),
         "credential": ("entity", "one per sealed credential record"),
         "central_credential": (
             "entity",
@@ -1092,6 +1112,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per step of a case of the early-stop check: a guest's report of an early stop of a main session,"
             " the hub's one decision and at most one delivery, kept by decision (E-66, #2194), append-only",
         ),
+        "model_wake": (
+            "record",
+            "one per step of the hub's continuation of a main session the model provider refused: the plan or the end"
+            " of a stop and at most one delivery, kept by decision (E-66, ADR-4686), append-only",
+        ),
         "merge_freeze": ("latest", "one per organization: its merge freeze (ADR-1660)"),
         "access_pending": (
             "latest",
@@ -1110,6 +1135,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "wg_merge_constraints": (
             "latest",
             "one per workgroup: the merge constraints of its newest settings event (ADR-1316 D-7)",
+        ),
+        "wg_merge_constraints_state": (
+            "latest",
+            "one per workgroup: what its kept merge constraints are worth now (KONZEPT E-101,"
+            " 20261231214800_merge_constraints_state)",
         ),
         "merge_manager": (
             "entity",
@@ -1152,11 +1182,17 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "one per ignored entry of a core repository's lists, 50 open ones among a task's newest 200 (ADR-2778)",
         ),
-        "measuring_run": ("record", "one per core repository and night, and one per start by hand (ADR-2852)"),
+        "measuring_run": (
+            "record",
+            "one per core repository and night, one per start by hand and one per renewal of a few rows (ADR-2852)",
+        ),
         "measuring_job": ("record", "one per VM of a measuring run: per test run or batch of endpoints (ADR-2852)"),
         "measuring_row": ("record", "one per row of the two lists a measuring run renews (ADR-2852)"),
         "measuring_source": ("record", "one per VM of a measuring run that asked for its source (ADR-2852)"),
-        "measuring_setting": ("record", "one per organization that measures (ADR-2852)"),
+        "measuring_setting": (
+            "record",
+            "one per organization that measures, with the rows that need a person, about 0.2 KB each (ADR-2852)",
+        ),
         "measuring_night": ("record", "one per measured repository and night (ADR-2852)"),
         "pull_note": ("entity", "one per note a session wrote about a pull request (ADR-2925)"),
         "release_canary": ("entity", "at most one per release request: its canary task (ADR-1821 section 13)"),
@@ -1327,6 +1363,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per start and per orderly stop of the hub process, a few a day, kept by decision (E-66,"
             " agent_hub.health.restarts), append-only",
         ),
+        "hub_wait": (
+            "latest",
+            "a ring of 2,000 rows, one per minute, lock or queue waited for and holder; a new row takes the place of"
+            " the oldest (agent_hub.db.lockwatch, 20261231143000_hub_wait)",
+        ),
         # the mirror of ADR-2032 S3a: one row per GitHub object and owner whose hook spoke for it (S3b), replaced by its
         # newer fact (the facts of every repository whose deliveries the hub stores; O-2 decided yes on 2026-12-23)
         "gh_repo": ("latest", "one row per GitHub repository and bound owner, replaced by its newer fact (ADR-2032)"),
@@ -1413,6 +1454,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "github_quota_phase": ("latest", "at most three rows per resource the quota chart shows (ADR-1914)"),
         "github_quota_row": ("latest", "one row per GitHub identity and resource, today core alone (ADR-1914)"),
         "github_quota_scarcest": ("latest", "one row per resource the quota chart shows, today core alone (ADR-1914)"),
+        "ops_item": (
+            "latest",
+            "one row per item of the operations page: a runner device of the platform overview, a part of the hub's own"
+            " environment, a kind another writer adds, and the summary (ADR-4753); a gone item's row is removed",
+        ),
         "github_held_total": (
             "record",
             "the held GitHub requests of all identities: one row per resource and hour or minute with one - at most 24"

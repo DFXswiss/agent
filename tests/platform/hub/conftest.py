@@ -77,7 +77,7 @@ from agent_hub.scheduler import occupancy as scheduler_occupancy
 from agent_hub.scheduler import reach
 from tests.platform.conftest import hard_limit
 from tests.platform.contracts.harness import CONTRACTS, Contracts
-from tests.platform.hub import io_figures, statement_budget, subscription_addresses
+from tests.platform.hub import io_figures, resting_sessions, statement_budget, subscription_addresses
 from tests.platform.hub.contract_checks import held
 from tests.platform.hub.scheduler_hold import SCHEDULER_HELD
 from tests.platform.hub.seeding import storing
@@ -246,7 +246,7 @@ def work_starts_judged_in_their_request() -> Iterator[None]:
     """The hub suites read the judgement of a work start in the answer to its request. The hub itself never judges there
     (V23 of the hub call inventory): its worker makes the judgement after the answer, by the same `starts.judge_start`,
     and the next poll tells it. Here that call stands in the request, in place of `later.left`, and waits for the
-    placement lock (`occupancy.TRY_WAIT_MS`, within the 100 ms of every statement), so a background writer of the test
+    placement lock (`occupancy.TRY_WAIT_MS`, within the maximum of every statement), so a background writer of the test
     hub that holds the lock for a moment leaves no judgement to the worker. The tests of a held lock use
     `work_start_tries`, those of the hub's own answers and of their time `work_starts_left`."""
     asked = thread_state()
@@ -371,7 +371,7 @@ def unsigned_records(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def slow_statements(request: pytest.FixtureRequest) -> statement_budget.SlowStatements:
     """The collector of the running test (`statement_budget.Plugin`, registered by `tests/platform/conftest.py` for
-    every platform test: a hub statement over 100 ms in a test is named, and fails it in a measuring run of the
+    every platform test: a hub statement over the maximum in a test is named, and fails it in a measuring run of the
     response times), for a test of the timing machinery that
     makes a statement slow on purpose and takes exactly that record (`SlowStatements.take`); refused in every other
     test file (`statement_budget.TAKERS`)."""
@@ -738,9 +738,10 @@ def switches() -> Switches | None:
 @pytest.fixture
 def scene_db(migrated_db: HubDatabase) -> HubDatabase:
     """The migrated test database that completes the addresses of the subscriptions a test writes itself
-    (`subscription_addresses`); every `hub_config` is built on it, also one a suite defines itself."""
+    (`subscription_addresses`) and what the devices report of the sessions a test lets rest (`resting_sessions`);
+    every `hub_config` is built on it, also one a suite defines itself."""
     with migrated_db.connect(migrated_db.owner_role, autocommit=True) as connection:
-        connection.execute(subscription_addresses.FIXTURES)  # one round trip
+        connection.execute(subscription_addresses.FIXTURES + resting_sessions.FIXTURES)  # one round trip
     return migrated_db
 
 

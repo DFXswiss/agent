@@ -1,5 +1,5 @@
-"""U-HUB-modes (timing, ADR-1191): `PUT /v1/device/tasks/{task}/modes/{mode}/driver` answers each call within 100 ms
-in the hub's process, on a real PostgreSQL, at the volume of the notices' timing test
+"""U-HUB-modes (timing, ADR-1191): `PUT /v1/device/tasks/{task}/modes/{mode}/driver` answers each call within the
+maximum in the hub's process, on a real PostgreSQL, at the volume of the notices' timing test
 (`tests/platform/hub/monitorops/test_notices_timing.py`: 202,000 ended main sessions, 220,000 delivered monitor
 notices, 2,000 hosted orchestrators of other users): the report of a mode with a device driver (the test mode, kept
 and answered `{on: true}`) and of a mode without one (`auto_merge`, refused `404` before any database statement,
@@ -23,7 +23,7 @@ from tests.platform.hub.quiet import quiet
 
 
 @pytest.mark.timing
-def test_the_driver_report_stays_below_100_ms(
+def test_the_driver_report_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _seed(ops, owner, monkeypatch)

@@ -357,11 +357,18 @@ async def sync_wraps(run: Run, *, counting: bool = False, lent: AsyncConnection[
             ):
                 stored += 1
     if stored:
-        run.sync.pusher.notify()
-        from agent_runner.inbox.pull import keys_stored  # noqa: PLC0415 - the inbox imports this step
-
-        keys_stored(run.context)
+        _wake(run)
     return stored
+
+
+def _wake(run: Run) -> None:
+    """Keys were stored: what waits for one goes on at once."""
+    from agent_runner.inbox import pull  # noqa: PLC0415 - the inbox imports this step
+    from agent_runner.operations import pipeline  # noqa: PLC0415 - as the inbox
+
+    run.sync.pusher.notify()
+    pull.keys_stored(run.context)
+    pipeline.keys_stored(run.context)
 
 
 async def step(run: Run) -> None:

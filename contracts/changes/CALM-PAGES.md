@@ -27,9 +27,12 @@ converted with that rule get these routes:
   - Sub-pages: `/o/:org/pulls/people` and `/o/:org/w/:wg/pulls/people` (every responsible person of the open pull requests older than 24 hours, PR-STALE-BY-PERSON; under the view type `pulls`)
   - Sub-pages: `/o/:org/pulls/obligations` and `/o/:org/w/:wg/pulls/obligations` (the merged pull requests of the workgroup whose reviews or fixes are pending, `GET …/pr-links?state=obligation`, ADR-1153; under the view type `pulls`)
   - Sub-page: `/o/:org/w/:wg/pulls/release-keys` (every key the person can approve a production release with, `GET /v1/me/approval-passkeys`, ADR-1821 section 2; under the view type `pulls`)
+- Landing page: `/o/:org/repos/:owner/:name`
+  - Sub-page: `/o/:org/repos/:owner/:name/branches` (every red check, row and pull request behind its red branches with search and filters, ADR-4679; under the view type `other`)
 - Landing page: `/o/:org/repos/measuring`
   - Sub-page: `/o/:org/repos/measuring/runs/all` (every measuring run of develop with search and filters, ADR-2852; under the view type `other`, as the repository overview)
   - Sub-page: `/o/:org/repos/measuring/nights/all` (every night without a measuring run with search and filters, ADR-2852; under the view type `other`)
+  - Sub-page: `/o/:org/repos/measuring/given/all` (every row of develop that needs a person before it is too old, with search and filters, ADR-2852; under the view type `other`)
 
 - `enums/ui-views.json`: the patterns of the sub-pages, each under the view type of its landing page (`settings` for
   the pages of "AI subscriptions", `platform-fleet` for the platform overview), so the UI health report names them instead of counting them as `other`.
