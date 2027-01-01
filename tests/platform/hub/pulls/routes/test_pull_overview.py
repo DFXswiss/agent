@@ -1169,6 +1169,10 @@ def test_a_save_counts_no_repository_of_a_pull_request_the_last_pass_could_not_w
         " FROM jsonb_array_elements(repos) WITH ORDINALITY AS t(e, n)) WHERE org_id = %(org)s",
         {"docs": docs, "org": seed.org},
     )
+    seed.run(  # and so does the note of that pass for a settlement after a save (`shown.PROVEN`)
+        "UPDATE hub.core_repo_worked SET worked_at = '2000-01-01T00:00:00+00:00' WHERE repo_id = %(docs)s",
+        {"docs": docs},
+    )
     keep = nextstore.keep
 
     def refusing(connection: Any, pulls: Any, now: Any, *, records: bool) -> Any:
@@ -1248,6 +1252,47 @@ def test_a_save_works_out_no_pull_request_that_changed_after_the_last_pass(
     assert desk.fleet.rows(WORKED_AT, seed.org, app) != [(earlier,)]
 
 
+def test_a_first_save_counts_what_a_pass_of_any_hub_worked_out(
+    desk: Desk, seed: Seed, saved: list[tuple[str, float]]
+) -> None:
+    """Review 1 of #5163: at the first save of a setting the organization's row holds no count, and no pass settled the
+    organization before, since it had no page. Each pass notes the core repositories of which it worked out every open
+    pull request (`hub.core_repo_worked`, on any hub), so the settlement after the save counts each of them whose open
+    pull requests all still have a row of their present facts (`shown.PROVEN`), with that pass's time as `worked_at`;
+    one with a pull request that changed since waits for the next pass. `counted_at` stays null: no pass checked the
+    figures of this setting yet."""
+    del saved
+    app = seed.repo("example-org/app", read_at=seed.now, reconciled_at=seed.now)
+    docs = seed.repo("example-org/docs", read_at=seed.now, reconciled_at=seed.now)
+    seed.pull(app, 1)
+    seed.pull(app, 2)
+    changed = seed.pull(docs, 1)
+    count(desk)  # a pass before any setting: it works out every open pull request, and the organization has no row
+    assert desk.fleet.rows("SELECT count(*) FROM hub.core_pull_counted WHERE org_id = %s", seed.org) == [(0,)]
+    noted = desk.fleet.rows("SELECT repo_id::text, worked_at FROM hub.core_repo_worked WHERE org_id = %s", seed.org)
+    assert sorted(repo for repo, _at in noted) == sorted([app, docs])
+    worked_at = dict(noted)[app]
+    seed.run(
+        "UPDATE hub.core_pull SET title = 'changed', read_at = %(at)s WHERE id = %(id)s",  # moves its `changed_at`
+        {"at": seed.now + timedelta(seconds=1), "id": changed},
+    )
+    put(desk, ["example-org/app", "example-org/docs"], counted=False)
+    assert nextstore.settle_saved(desk.hub.app.state.hub) == 1
+    found = get(desk, counts_path(desk))
+    assert plain(found) == {
+        "repos": [{"repo": "example-org/app", "open": 2}, {"repo": "example-org/docs", "open": None}],
+        "total": 2,
+        "uncounted": 1,
+    }
+    assert found["counted_at"] is None
+    assert desk.fleet.rows(WORKED_AT, seed.org, app) == [(worked_at.isoformat(),)]
+    count(desk)  # the next pass works the changed one out and counts all
+    assert plain(get(desk, counts_path(desk)))["repos"] == [
+        {"repo": "example-org/app", "open": 2},
+        {"repo": "example-org/docs", "open": 1},
+    ]
+
+
 def test_an_unchanged_or_refused_save_wakes_nothing(desk: Desk, saved: list[tuple[str, float]]) -> None:
     put(desk, ["example-org/app"], counted=False)
     put(desk, ["example-org/app"], counted=False)
@@ -1302,23 +1347,34 @@ def test_the_saved_settings_job_notes_again_what_another_hub_holds_and_keeps_all
 
 
 PAGE_SECONDS = 0.03
-"""How long each page of the running pass below holds the organization, back to back: below `shown.WAIT_MS`."""
+"""How long each page of the running pass below holds the organization, back to back."""
+QUEUE_MS = 20_000
+"""The wait of the settlement in the lock's queue in the test below: longer than any page there, so the test judges the
+hand-off and no time (ADR-3753, Review 1 of #5163); `shown.WAIT_MS` against the measured page is the timing test's."""
 
 
 def test_a_save_during_a_running_pass_settles_between_two_of_its_pages(
-    desk: Desk, seed: Seed, saved: list[tuple[str, float]]
+    desk: Desk, seed: Seed, saved: list[tuple[str, float]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review 1 of #4932 (to-do 01a2cf44): a pass of `coordinator.next_steps`, on this hub or another one, holds the
     organization page after page (`shown.held`) and gives it back only between two of its transactions. A lock that is
     only tried would meet a page almost always, and the save would wait for the end of the pass. The settlement after
     the save waits in the lock's queue (`shown.WAIT_MS`), so the pass hands it the lock at the end of its page: it
-    settles in its first run, and the pass goes on after it. Its time is measured by the timing test of the overview
-    (ADR-3753)."""
+    settles in its first run, and the pass, which meets the settlement's lock once, goes on after it. Whether one page
+    fits into `shown.WAIT_MS` is measured by the timing test of the overview (ADR-3753)."""
     app = seed.repo("example-org/app", read_at=seed.now, reconciled_at=seed.now)
     seed.pull(app, 1)
     put(desk, ["example-org/app"])
     org = UUID(str(desk.scene.org))
-    stop, pages, yielded = threading.Event(), [0], [0]
+    stop, met, pages, yielded = threading.Event(), threading.Event(), [0], [0]
+    settle = pulls_shown.settle
+
+    def settling(connection: Any, org_id: UUID, now: datetime, *, worked: Any) -> bool:
+        assert met.wait(timeout=10)  # holds the lock until the pass met it, so neither order depends on a time
+        return settle(connection, org_id, now, worked=worked)
+
+    monkeypatch.setattr(pulls_shown, "WAIT_MS", QUEUE_MS)
+    monkeypatch.setattr(pulls_shown, "settle", settling)
 
     def running() -> None:
         while not stop.is_set():
@@ -1332,6 +1388,7 @@ def test_a_save_during_a_running_pass_settles_between_two_of_its_pages(
                 pages[0] += 1
             except Contended:
                 yielded[0] += 1
+                met.set()
                 time.sleep(nextstore.PAUSE_SECONDS)
 
     runner = threading.Thread(target=running, daemon=True)

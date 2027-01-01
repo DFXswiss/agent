@@ -42,7 +42,9 @@ among them (ADR-4675), and one GitHub did not answer for has that as its step.
 A save of an organization's setting does not wait for the next pass: it wakes `SAVED_JOB` after its commit (`saved`),
 which settles that organization alone from what the passes of any hub stored (`settle_saved`) and sends the frame
 `pulls`, so the page reads the saved setting with its counts within one second of the save (CONTRIBUTING E-105). It
-waits for a running pass at most one page (`shown.held` with `shown.WAIT_MS`).
+waits for a running pass at most one page (`shown.held` with `shown.WAIT_MS`). For it each pass notes the core
+repositories of which it worked out every open pull request it listed (`_note_worked`, `hub.core_repo_worked`), so a
+first save counts them as well.
 """
 
 from __future__ import annotations
@@ -302,9 +304,27 @@ def run_job(context: Any) -> int:
             changed |= set(found)
             for pull in done if source is shown.CORE else ():
                 worked[page[pull]].add(pull)
+    _note_worked(context, rows, worked)
     for org in orgs:
         _settle(context, org, worked[org])
     return len(changed)
+
+
+def _note_worked(context: Any, rows: Sequence[Sequence[Any]], worked: Mapping[UUID, Collection[UUID]]) -> None:
+    """Note each core repository of which this pass worked out every open pull request it listed (`rows` of `OPEN`),
+    for the settlement after a save on any hub (`shown.worked_out`, `settle_saved`). A failure other than a lost
+    connection is logged: those settlements then wait for the next pass, as before it."""
+    listed: defaultdict[UUID, list[UUID]] = defaultdict(list)
+    for pull, _org, repo, _number in rows:
+        listed[repo].append(pull)
+    done = {pull for pulls in worked.values() for pull in pulls}
+    try:
+        with transaction(context.pool) as connection:
+            shown.worked_out(connection, listed, done, context.clock())
+    except Exception as error:
+        if _lost(error):
+            raise
+        LOG.exception("coordinator.next_steps could not note the core repositories it worked out")
 
 
 JOB = Job("coordinator.next_steps", INTERVAL_SECONDS, run_job)

@@ -2383,7 +2383,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: the list of every open pull request, which reads the stored answer
 - Data: What the next step of an own open pull request waits for (ADR-1517 section 10, `hub.core_pull_wait`): the head commit, one word for the step or the ID of the session or operation that has it, and since when the hub sees that; never a title or a text
   - Purpose: the guard of open pull requests, which counts a wait of more than an hour as lost
-- Data: What the page "Pull Requests" shows of the open pull requests (ADR-1516 sections 13 and 16, `hub.core_pull_shown`, `hub.core_pull_counted`, `hub.core_pull_figure`, `hub.core_pull_person_figure`, `hub.core_pull_open_slot`, `hub.core_pull_open_point`, `hub.core_pull_open_window`):
+- Data: What the page "Pull Requests" shows of the open pull requests (ADR-1516 sections 13 and 16, `hub.core_pull_shown`, `hub.core_pull_counted`, `hub.core_repo_worked`, `hub.core_pull_figure`, `hub.core_pull_person_figure`, `hub.core_pull_open_slot`, `hub.core_pull_open_point`, `hub.core_pull_open_window`):
   state, blockers, the condition word of the merge that holds one with what was found, next actor, age class, the IDs of the responsible task, its workgroup and person, the names of the setting's repositories, and counts per workgroup and person, also per person over the workgroups a member reads; never a title or a text
   - Purpose: the lists, figures and charts of that page, which reads the stored values
 - Data: When each pull request of the repositories that page counts was open (ADR-1516 section 17, `hub.pull_life`, `hub.pull_life_repo`, `hub.pull_course`, `hub.pull_course_line`), also of a private one:

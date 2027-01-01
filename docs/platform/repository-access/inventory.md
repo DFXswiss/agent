@@ -811,7 +811,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
 - `hub.core_pull_next`, since #4386 `hub.core_pull_shown`: the next step of a pull request, computed by the hub; the column `wgs` hides details from readers of other workgroups, and the filter of Part 3 comes before it.
 - `hub.core_pull_merge_after` (ADR-1153): by which level Review 2 follows the merge of a pull request, worked out by the hub; the filter of Part 3 comes before it.
 - `hub.core_pull_wait` (#4684): what the next step of an own open pull request waits for and since when, worked out by the hub for its guard; no route shows it.
-- `hub.core_pull_shown`, `hub.core_pull_counted`, `hub.core_pull_figure`, `hub.core_pull_open_slot`, `hub.core_pull_open_point`, `hub.core_pull_open_window` (#4386): what the page of the open pull requests shows, worked out by the hub from rows examined here.
+- `hub.core_pull_shown`, `hub.core_pull_counted`, `hub.core_repo_worked`, `hub.core_pull_figure`, `hub.core_pull_open_slot`, `hub.core_pull_open_point`, `hub.core_pull_open_window` (#4386): what the page of the open pull requests shows, worked out by the hub from rows examined here.
   Their scopes are the setting, a workgroup and a person in it; the figures per reach of Part 3 become one more scope.
 - `hub.core_pull_person_figure` (#4725): the figures of the same page per responsible person, already per reach, here the workgroups a member reads; the repositories of Part 3 become a second part of that reach.
 - `hub.pull_life`, `hub.pull_life_repo`, `hub.pull_course`, `hub.pull_course_line` (#4735): when the pull requests of the repositories that page counts were open, and its chart over time per the same reach; Part 3 changes that reach alone.

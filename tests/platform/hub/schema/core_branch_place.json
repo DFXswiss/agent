@@ -9,6 +9,7 @@
   ],
   "primary_key": ["repo_id", "name"],
   "plaintext_allowed": [
+    "repo_id",
     "name"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
@@ -19,7 +20,8 @@
       "was later (migration 20270101150500_core_branch_place_unknown)"
     ],
     "plaintext_allowed": [
-      "the name of a branch at GitHub, as `hub.core_branch.name`, no text"
+      "the repository's row ID, as every core table names it (ADR-1137), and the name of a branch at GitHub, as",
+      "`hub.core_branch.name`, no text"
     ]
   }
 }

@@ -10,8 +10,10 @@ the maximum per request are printed as the figures of ADR-1191 section 6."""
 from __future__ import annotations
 
 import statistics
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime
 from types import SimpleNamespace
@@ -95,6 +97,9 @@ SETTING = [f"example-org/repo-{r}" for r in range(1, REPOS + 1)]
 FACTS = ("hub.core_pull_shown", "hub.core_pull_figure", "hub.core_pull_person_figure", "hub.core_pull_counted")
 """The tables `counted` fills."""
 BATCH = 1000
+REPOS_OF = "SELECT id, repo_id FROM hub.core_pull WHERE org_id = %s AND state = 'open'"
+SAVES = 20
+"""The saves during a running pass (`test_a_save_during_a_running_pass_is_settled_within_one_second`)."""
 
 
 def settled(
@@ -151,8 +156,12 @@ def counted(owner: psycopg.Connection[Any], database: HubDatabase, org: str, now
             work = nextstep.Next(nextstep.IDLE, nextstep.NO_TASK).json(now)
             step = shown.Step(actor="author", work=work, outside=work, wgs=())
             shown.store(owner, facts, dict.fromkeys(facts, step), now)
+        listed: dict[UUID, list[UUID]] = {}
+        for pull, repo in owner.execute(REPOS_OF, (org,)).fetchall():
+            listed.setdefault(repo, []).append(pull)
+        shown.worked_out(owner, listed, pulls, now)  # the pass's note for a settlement after a save (`shown.PROVEN`)
         shown.settle(owner, ident, now, worked=pulls)
-    quiet(database, *FACTS)
+    quiet(database, *FACTS, "hub.core_repo_worked")
     return pulls
 
 
@@ -280,6 +289,85 @@ def test_every_statement_of_the_end_of_a_pass_stays_below_the_maximum(
     job_summary(f"`routes/test_pull_overview_timing.py` (settlement after a save), the whole in ms: {wholes}")
     assert max(took.values()) < LIMIT_SECONDS, took
     assert max(whole) < 1.0, whole  # CONTRIBUTING E-105: within one second of the save
+
+
+def timed_holds(held: Callable[..., Any], holds: list[float]) -> Callable[..., Any]:
+    """`shown.held` that adds the seconds each hold of a page lasted to `holds`, from the lock taken to its release; a
+    hold with a wait in the queue, the settlement's, is measured whole by its caller."""
+
+    @contextmanager
+    def timed(connection: Any, orgs: Any, *, wait_ms: int = 0) -> Iterator[None]:
+        with held(connection, orgs, wait_ms=wait_ms):
+            began = time.perf_counter()
+            try:
+                yield
+            finally:
+                if not wait_ms:
+                    holds.append(time.perf_counter() - began)
+
+    return timed
+
+
+def running_pass(hub: Any, pulls: list[UUID], org: UUID, stop: threading.Event) -> None:
+    """The pages of passes of `coordinator.next_steps` over the open pull requests `pulls` of the organization, back to
+    back (`nextstore._page`), until `stop`."""
+    while not stop.is_set():
+        for start in range(0, len(pulls), nextstore.PAGE):
+            if stop.is_set():
+                return
+            nextstore._page(hub, dict.fromkeys(pulls[start : start + nextstore.PAGE], org))
+
+
+@pytest.mark.timing
+def test_a_save_during_a_running_pass_is_settled_within_one_second(
+    desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """Review 1 of #5163: a pass of `coordinator.next_steps` works out the pull requests of the volume page after page
+    (`nextstore._page`, `nextstore.PAGE` each), back to back, and holds the organization during each (`shown.held`).
+    `SAVES` saves of the setting come in the middle of it, each followed by the run of `coordinator.saved_settings` it
+    wakes, which waits in the lock's queue for at most `shown.WAIT_MS`. Each page holds the organization for less than
+    `shown.WAIT_MS`, measured from the lock taken to its release, so each settlement takes the lock at the end of a page
+    in its first run; and each save, from its request to the end of that run, ends within one second (CONTRIBUTING
+    E-105) while the pass goes on."""
+    now, org = desk.hub.clock(), desk.scene.org
+    seeded(desk, owner, migrated_db)
+    admin, path = desk.scene.admin.browser, f"/v1/orgs/{org}/pull-overview"
+    assert admin.put(path, json={"repos": SETTING}).status_code == 200
+    pulls = counted(owner, migrated_db, org, now)
+    hub, ident = desk.hub.app.state.hub, UUID(str(org))
+    holds: list[float] = []
+    saves: list[float] = []
+    stop = threading.Event()
+    runner = threading.Thread(target=running_pass, args=(hub, pulls, ident, stop), daemon=True)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(shown, "held", timed_holds(shown.held, holds))
+        patch.setattr(nextstore, "wake", lambda name, after=0.0: False)  # no job loop runs in a test
+        nextstore.SAVED.take()
+        runner.start()
+        try:
+            while len(holds) < 20:  # the pass runs
+                time.sleep(0.01)
+            for step in range(1, SAVES + 1):
+                began = time.perf_counter()
+                response = admin.put(path, json={"repos": SETTING[step:] + SETTING[:step]})
+                assert response.status_code == 200, response.text
+                nextstore.settle_saved(hub)
+                saves.append(time.perf_counter() - began)
+                assert nextstore.SAVED.take() == []  # settled in its first run, not noted again
+        finally:
+            stop.set()
+            runner.join(timeout=60)
+    found = owner.execute("SELECT repos->0->>'name' FROM hub.core_pull_counted WHERE org_id = %s", (org,)).fetchall()
+    assert found == [(SETTING[SAVES],)]  # the last saved order, settled
+    pages = {"most": round(max(holds) * 1000, 1), "count": len(holds), "wait_ms": shown.WAIT_MS}
+    wholes = {"most": round(max(saves) * 1000, 1), "count": len(saves)}
+    print("a page of the running pass holds the organization, in ms:", pages)
+    print("a save during the pass, from its request to its settlement, in ms:", wholes)
+    job_summary(f"`routes/test_pull_overview_timing.py` (page of a running pass), its hold in ms: {pages}")
+    job_summary(f"`routes/test_pull_overview_timing.py` (save during a running pass), to settled in ms: {wholes}")
+    measured("coordinator.next_steps_page", max(holds), "the longest hold of the organization by a page of a pass")
+    assert max(holds) < shown.WAIT_MS / 1000, pages
+    assert max(saves) < 1.0, wholes  # CONTRIBUTING E-105: within one second of the save
 
 
 @pytest.mark.timing
