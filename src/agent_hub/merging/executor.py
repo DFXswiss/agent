@@ -700,13 +700,13 @@ def _settle(
     before the check of the next send stopped it, `github_writer._answered`) -, so it ends `cancelled`, as the check
     would have ended it. With an attempt (`_hides`) an earlier write may merge, or a person merge by hand, after this
     claim read GitHub's answer (`_retried`), and that merge may be the very reason the send was stopped: the hub's
-    facts settle it (`_unsettled_end`; Review 1 of #4907) - `merged` with the proof (`PROVEN`, which the caller ends with
-    `_proven`), else it waits for them as every request a cancel stops after an attempt. So does one whose check saw
-    the cancel itself (`reason` `cancelled`): GitHub's answer this claim read says nothing of the earlier write landing
-    after it, and before the hub's reader learns of that merge its row cannot show it (follow-up of #4907, point 1;
-    before, it ended `cancelled` at once for good). Before the follow-up of #4837 (point 1), a freeze, an exemption
-    that went or facts that moved put the request back to `queued` with its mark, and without a writer and without
-    proof it never ended."""
+    facts settle it (`_unsettled_end`; Review 1 of #4907) - `merged` with the proof (`PROVEN`, which the caller ends
+    with `_proven`), else it waits for them as every request a cancel stops after an attempt. So does one whose check
+    saw the cancel itself (`reason` `cancelled`): GitHub's answer this claim read says nothing of the earlier write
+    landing after it, and before the hub's reader learns of that merge its row cannot show it (follow-up of #4907,
+    point 1; before, it ended `cancelled` at once for good). Before the follow-up of #4837 (point 1), a freeze, an
+    exemption that went or facts that moved put the request back to `queued` with its mark, and without a writer and
+    without proof it never ended."""
     if row[CANCEL]:
         if _hides(row):
             return _unsettled_end(connection, row, now, MERGE_UNCONFIRMED, begins=True)

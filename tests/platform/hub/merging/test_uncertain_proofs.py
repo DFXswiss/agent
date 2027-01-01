@@ -1400,8 +1400,8 @@ def test_a_cancel_while_a_release_leaves_the_merge_queue_for_missing_facts_ends_
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Follow-up of #4907, point 6: a release request waits in the merge queue, well within its wait for facts
-    (`executor._facts_limit`), and the look finds the facts of the release missing (`gate.FACTS_MISSING`), which takes it
-    out of the queue to wait for them (`_out_of_queue`). The cancel comes while the writer takes it out. It ends
+    (`executor._facts_limit`), and the look finds the facts of the release missing (`gate.FACTS_MISSING`), which takes
+    it out of the queue to wait for them (`_out_of_queue`). The cancel comes while the writer takes it out. It ends
     `cancelled` in that pass and never goes back to wait as `facts_pending` with its mark. Red without the check of the
     cancel in `_out_of_queue`: it waited `facts_pending`, where a freeze never tested that check."""
     release = Reviewed(checkpoints)
