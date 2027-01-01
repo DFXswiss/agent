@@ -114,10 +114,12 @@ device can therefore neither cause nor avoid a charge.
   The runner keeps this in the item's row of the outbox, so neither a restart nor a long time without a connection changes anything.
   Should a power cut take the commit of a division although it was confirmed, the ticks are not charged twice: before a combined item in conflict gets another number, the runner asks in turn with its first tick and with itself, each only compared.
   `replayed` from a hub whose position is the item settles it, because that receipt is always there.
-  Otherwise three answers in a row that agree, within 10 s, decide: three conflicts are a foreign item, and a conflict between two `replayed` proves the body that was `replayed`.
-  A hub that is restored is away for longer than that, so a push that was still under way and is stored after the restore cannot make the runner give a charged item a new number.
-  When all three are `replayed`, the receipt was deleted: an item written less than half an hour ago cannot be the one it belonged to, and the conflict is repaired or fatal like any other; an older one stops the outbox for an operator, so nothing is left out or charged twice unseen.
+  Otherwise three answers in a row that agree decide, when at most 10 s lie between the start of each request and the answer to the next, the time a host sleeps included: three conflicts are a foreign item, and a conflict between two `replayed` proves the body that was `replayed`.
+  After three conflicts the same time holds for the hub's position, which the new number follows.
+  A hub that is restored is taken to be away for longer than that, so a push that was still under way and is stored after the restore cannot make the runner give a charged item a new number.
+  When all three are `replayed`, the receipt was deleted: an item written less than half an hour ago cannot be the one it belonged to, and the conflict is repaired or fatal like any other; an older one that met a conflict stops the outbox for an operator, so nothing is left out or charged twice unseen.
   The exception is an older item that meets no conflict of its own, also while one of several items is narrowed: answered `replayed`, it counts as acknowledged, because its receipt may have gone long before the conflict.
+  The same holds for an item that was asked for without any conflict and grew old meanwhile, such as during an hour without a connection.
   Ticks that were written and not yet pushed when such a commit is lost may stay uncharged, as nothing proves which of them the hub has.
   They are never charged twice, and the runner's log names the item.
   An item is written when it covers 120 s, and at the tick that does not continue it (another person, capacity, booking or number of sharers, a session that let go of the VM, a stopped VM, metering switched off).
