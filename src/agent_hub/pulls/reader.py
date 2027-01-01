@@ -221,8 +221,8 @@ def _settles(check: Check, run: derive.CheckRow) -> bool:
 def _awaiting(awaited: frozenset[derive.CheckRow], news: Collection[derive.CheckRow]) -> frozenset[derive.CheckRow]:
     """The runs to wait for once the stored runs `news` came beside the `awaited` ones: of each workflow and name the
     newest, because GitHub's answer holds no older one beside it, and a run of both as `news` stores it, but with the
-    awaited result where `news` has none: a run that ended is unfinished in an outdated listing alone. The same rows
-    again change nothing."""
+    awaited result where `news` has none: a run that ended is unfinished in an outdated listing, or it was opened again
+    and ends with the result an answer names then (`_left`). The same rows again change nothing."""
     results = {row.github_id: row.conclusion for row in awaited}
     told = [row._replace(conclusion=row.conclusion or results.get(row.github_id)) for row in news]
     stored = {row.github_id for row in news}
@@ -233,12 +233,18 @@ def _awaiting(awaited: frozenset[derive.CheckRow], news: Collection[derive.Check
 def _left(awaited: frozenset[derive.CheckRow], checks: Collection[Check]) -> frozenset[derive.CheckRow]:
     """The `awaited` runs to wait for after an answer that lists `checks`: none once it settles all of them, else every
     one, also those it settles. Of two outdated answers each may list another run as unfinished, and the later one
-    takes back what the earlier one settled. A run the answer lists is awaited under the workflow it names there, so a
-    later run of that workflow settles it."""
+    takes back what the earlier one settled. A run the answer lists is awaited as the answer names it: under its
+    workflow there, so a later run of that workflow settles it, and with its result there once it has one, so a run
+    that ended since, or was opened again and ended anew, is awaited with the result it ended with."""
     if all(any(_settles(check, run) for check in checks) for run in awaited):
         return frozenset()
-    workflows = {check.github_id: check.workflow for check in checks if check.kind == "check_run"}
-    named = [run._replace(workflow=workflows.get(run.github_id, run.workflow)) for run in awaited]
+    listed = {check.github_id: check for check in checks if check.kind == "check_run"}
+    named = [
+        run._replace(workflow=check.workflow, conclusion=check.conclusion or run.conclusion)
+        if (check := listed.get(run.github_id))
+        else run
+        for run in awaited
+    ]
     return _awaiting(frozenset(), named)
 
 

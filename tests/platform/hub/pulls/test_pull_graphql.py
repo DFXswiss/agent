@@ -710,9 +710,11 @@ def test_every_one_of_two_re_runs_is_awaited(says: tuple[str, str], pages: tuple
 
 @pytest.mark.parametrize("pages", list(product((True, False), repeat=2)), ids=str)
 @pytest.mark.parametrize("first", [0, 1])
-def test_two_answers_that_cross_settle_no_re_run(first: int, pages: tuple[bool, bool]) -> None:
+@pytest.mark.parametrize("ended", [True, False])
+def test_two_answers_that_cross_settle_no_re_run(ended: bool, first: int, pages: tuple[bool, bool]) -> None:
     """Review 2 of #5018: an answer lists one re-run as passed and the other as unfinished, and the next one the other
-    way round. Each settled one run, none was awaited any more, and the CI stayed `pending` for good."""
+    way round. Each settled one run, none was awaited any more, and the CI stayed `pending` for good. Review 1 of
+    #5061: also where the run the first answer lists as passed had not `ended` when the waiting began."""
     names = ("test", "lint")
     failed = [run_of(21 + 2 * at, "CI", "failure", name) for at, name in enumerate(names)]
     passed = [run_of(22 + 2 * at, "CI", "success", name) for at, name in enumerate(names)]
@@ -720,7 +722,10 @@ def test_two_answers_that_cross_settle_no_re_run(first: int, pages: tuple[bool, 
     try:
         model = Model(list(zip(failed, pages, strict=True)))
         model.remember(found)
-        model.write([run_of(run.github_id, "", "success", run.name) for run in passed])
+        told: list[str | None] = ["success", "success"]
+        if not ended:
+            told[first] = None
+        model.write([run_of(run.github_id, "", told[at], run.name) for at, run in enumerate(passed)])
         for right in (first, 1 - first):
             said = [run_of(run.github_id, "CI", None, run.name) for run in passed]
             said[right] = passed[right]
@@ -731,6 +736,28 @@ def test_two_answers_that_cross_settle_no_re_run(first: int, pages: tuple[bool, 
         model.answer(list(zip(passed, pages, strict=True)))
         reads, _extra = model.reads(found)
         assert (model.ci, reads) == ("success", 1)
+        assert not found.answers[KEY].awaited
+    finally:
+        found.loop.close()
+
+
+@pytest.mark.parametrize("listed", [True, False])
+def test_a_run_opened_again_settles_with_the_result_it_ends_with(listed: bool) -> None:
+    """Review 1 of #5061: a re-run was awaited as passed, opened again under its ID and then failed. No answer settled
+    it, so the red head was read every ten minutes. The first answer lists it as unfinished, or not at all."""
+    found = reader.Reader(None)
+    failed = run_of(21, "CI", "failure")
+    try:
+        model = Model([(failed, False)])
+        model.remember(found)
+        model.write([run_of(22, "", "success")])
+        model.answer([(run_of(22, "CI", None) if listed else failed, False)])
+        assert model.reconcile(found)
+        assert [run.conclusion for run in found.answers[KEY].awaited] == ["success"]
+        model.write([run_of(22, "CI" if listed else "", None)])
+        model.answer([(run_of(22, "CI", "failure"), False)])
+        reads, _extra = model.reads(found)
+        assert (model.ci, reads) == ("failure", 2), "one that names the new result and one that confirms it"
         assert not found.answers[KEY].awaited
     finally:
         found.loop.close()
