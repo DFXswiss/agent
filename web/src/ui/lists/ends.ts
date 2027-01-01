@@ -30,7 +30,8 @@ export function endMark(list: Element | null, end: Element, first: boolean): Ele
   return box !== window && list!.contains(box as Element) ? row : end;
 }
 
-/** Whether `row` is in view or within one height of the visible part above or below it: such a row is never dropped. */
+/** Whether `row` is in view or within one height of the visible part above or below it: such a row is never dropped,
+ *  except by a table in an order of its own (`reorders` of `WindowedList.tsx`). */
 export function nearView(row: Element): boolean {
   const { top, bottom, height } = row.getBoundingClientRect();
   if (!(height > 0)) return false;

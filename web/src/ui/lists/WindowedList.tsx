@@ -444,8 +444,8 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
   const lastShown = useRef<readonly string[]>([]);
   /** The rows shown when the focus came to the older end, while it waits there. */
   const waits = useRef<ReadonlySet<string> | null>(null);
-  /** The end at which the window of a table in an order of its own moved on, until the reader leaves it. */
-  const stood = useRef<EndName | null>(null);
+  /** The ends at which the window of a table in an order of its own moved on, each until the reader leaves it. */
+  const stood = useRef(new Set<EndName>());
   /** The removed focused row focus was already moved away from (once per row). */
   const moved = useRef<string | null>(null);
   // a focused row whose item left the list holds nothing any more (the effect below moves focus on)
@@ -523,7 +523,7 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
         setExtra(extra + page);
       }
     }
-    if (dropped.size > 0) stood.current = end;
+    if (dropped.size > 0) stood.current.add(end);
     // back at the newest end the window follows new items again; not while it left the focused row behind, which a
     // following window would go back to (`keepRow`)
     const { from, to } = windowRange(keys, next, used);
@@ -559,7 +559,7 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
 
   /** One step towards an end the reader is near, or whose focus came to `at`; whether there was one to take. */
   const step = (end: EndName, at?: Element): boolean => {
-    if (at === undefined && stood.current === end && reordered()) return false;
+    if (at === undefined && stood.current.has(end) && reordered()) return false;
     if (end === 'newer') return range.newer > 0 && move(showNewer, end, at);
     if (range.older > 0) return move(showOlder, end, at);
     if (!reads || loading || failed || pending.current !== null || pause.current !== null) return false;
@@ -578,7 +578,7 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
   const toNewest = () => {
     const base = windowConfig({ size: props.size ?? page * 2, page, maxRows, newest });
     jump.current = true;
-    stood.current = null;
+    stood.current.clear();
     setExtra(0);
     setFocused(null);
     setState(showNewest(base));
@@ -706,9 +706,7 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
     const leaveEnds = watchEnds(
       marks,
       (end) => current.current(end),
-      (end) => {
-        if (stood.current === end) stood.current = null;
-      },
+      (end) => stood.current.delete(end),
     );
     // a row marks an end only as long as it stands there
     const byRow = [older, ...marks.values()].some((mark) => mark !== null && list.current?.contains(mark));

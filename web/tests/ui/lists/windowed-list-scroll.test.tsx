@@ -213,6 +213,42 @@ describe('a capped table that brings rows while its frame is scrolled', () => {
     expect(shown()).toEqual(span(4, 10));
   });
 
+  it('stands at each end for itself, and at none after a jump to the newest', async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    const place = laidOut();
+    render(capped(make(14)));
+    await act(async () => fireEvent.click(screen.getByTestId('turn')));
+    place.scrolled = 300;
+    edge(-1);
+    place.scrolled = 500;
+    edge(-1);
+    edge(-1, false);
+    edge(-1);
+    expect(shown()).toEqual(span(4, 10).reverse());
+    // at the other end the window goes back once, and the end it stood at before is still no new visit
+    place.scrolled = 0;
+    edge(0);
+    edge(0);
+    expect(shown()).toEqual(span(2, 8).reverse());
+    place.scrolled = 500;
+    edge(-1);
+    expect(shown()).toEqual(span(2, 8).reverse());
+    // the jump puts the focus on the row at the top, the last one of the list's window, which brings a page
+    fireEvent.click(screen.getByTestId('list.newest'));
+    expect(shown()).toEqual(span(0, 6).reverse());
+    edge(-1);
+    expect(shown()).toEqual(span(2, 8).reverse());
+  });
+
+  it('counts the row at the edge of the frame also where the focused end stands far below it', () => {
+    const place = laidOut();
+    place.scrolled = 200;
+    place.end = 5000;
+    render(capped(make(8), { maxRows: 4 }));
+    act(() => screen.getByTestId('list.older').focus());
+    expect(shown()).toEqual(span(0, 6));
+  });
+
   it('brings the page for the focus that waits below the frame, which is scrolled to its top', () => {
     const place = laidOut();
     const paging = { hasMore: true, onLoadMore: vi.fn(), loading: false, failed: false };
@@ -349,6 +385,21 @@ describe('a list that brings rows while scrolling', () => {
     expect(paging.onLoadMore).toHaveBeenCalledTimes(1);
     list.rerender(view({ items: make(6), ...paging, loading: true }));
     list.rerender(view({ items: make(8), ...paging }));
+    expect(shown()).toEqual(span(0, 8));
+  });
+
+  it('brings the page that the focus on the first row of an ascending list asked for', () => {
+    const place = laidOut();
+    place.end = -5000;
+    window.innerHeight = 1000;
+    const paging = { hasMore: true, onLoadMore: vi.fn(), loading: false, failed: false };
+    const ascending = (from: number, loading: boolean) =>
+      view({ items: make(8).slice(from), newest: 'end', size: 6, ...paging, loading });
+    const list = render(ascending(2, false));
+    act(() => screen.getAllByTestId('row')[0]!.focus());
+    expect(paging.onLoadMore).toHaveBeenCalledTimes(1);
+    list.rerender(ascending(2, true));
+    list.rerender(ascending(0, false));
     expect(shown()).toEqual(span(0, 8));
   });
 
