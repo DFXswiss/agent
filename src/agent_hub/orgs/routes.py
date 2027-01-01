@@ -13,7 +13,8 @@ the size of its session VM (`session_vm_cpus`, `agent_hub.workgroups.session_vm`
 After a committed change the route publishes, through `agent_hub.stream.publish` only (ADR-027): the `log` frame
 `{org_id, head}` to the org's browsers and the `log` hint `{org_id, seq}` to every active device of the org, the
 `wraps` frame/hint `{}` to every recipient of a new wrap, and the announcement of every stored event
-(`agent_hub.events.notify.announce`: `event` frame, `events` hints, signal `event.appended`); and it emits the signal
+(`agent_hub.events.notify.announce`: `event` frame, `events` hints, signal `event.appended`), the frame `pulls` when
+another admin changed who can merge a held pull request (`AppendResult.holds_moved`); and it emits the signal
 `log.appended` (`org_id`, `seq`) for the other areas (e.g. the scheduler after a `device_assign`).
 """
 
@@ -55,6 +56,7 @@ from agent_hub.orgs.append import (
     trust_entry,
 )
 from agent_hub.orgs.genesis import Created, create_org
+from agent_hub.pulls import frames
 from agent_hub.stepconfirm.gate import BODY_KEY, Outcome, Step, admit, raw_path
 from agent_hub.stream.publish import Audience, AudienceKind, close_keys, publish
 from agent_hub.workgroups import session_vm
@@ -153,6 +155,8 @@ def _publish_log(result: AppendResult) -> None:
 
 
 def _publish_after_rows(result: AppendResult) -> None:
+    if result.holds_moved:
+        frames.send([result.org_id])
     for user, agent in result.revoked:
         close_keys(user, [agent_key_id(agent)])
     orchestrator.publish_hints(result.hints)

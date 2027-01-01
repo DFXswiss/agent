@@ -2778,7 +2778,8 @@ def set_link(
     A person's `on` or `inherit` also takes back the `off` of every other link of the same pull request in the
     workgroup (`_TAKE_BACK`), each audited as that link's setting: an `off` holds for the pull request
     (`PULL_OFF`). The hold `held:opt_out` of a pull request outside the core list that no `off` holds any more ends in
-    the same transaction (`merging.requests.RELEASE`); the caller announces it (`records.outside_hold`). It ends the
+    the same transaction (`merging.requests.RELEASE`), and with every changed setting who can merge one held for another
+    reason follows it (`records.outside_follow.FOLLOW`); the caller announces both (`records.outside_hold`). It ends the
     wait of the pull request for a person as well (`agent_hub.personwaits.end`), also when the setting stays as it is.
     The changed links go into `touched`: the caller stores what the lists show of them and the figures after the commit,
     when the audit lock is not held any more (`agent_hub.contexts.linkstates.store_later`)."""
@@ -2825,8 +2826,14 @@ def set_link(
         )
         _write(connection, key, state, replace(current, restarted=True) if current.state == MERGING else fresh, now)
     taken_back = [] if session or setting == OFF else _take_back_offs(connection, key, user, setting, now)
-    if not session and setting != OFF:  # outside the core list the hold it ends goes with it, before any build
-        connection.execute(merge_requests.RELEASE, {"org": rights.wg_org(connection, wg)})
+    freed = not session and setting != OFF
+    if freed or changed:
+        org = rights.wg_org(connection, wg)
+        if freed:  # outside the core list the hold it ends goes with it, before any build
+            connection.execute(merge_requests.RELEASE, {"org": org})
+        from agent_hub.records import outside_follow  # noqa: PLC0415 - it imports the merging area, which imports this
+
+        outside_follow.follow(connection, org)  # and who can merge a pull request held for another reason
     # a person's `on` or `inherit` is the word that ends the wait for a person as well (`agent_hub.personwaits`)
     woken = (
         not session and setting != OFF and personwaits.end(connection, wg=wg, epoch=epoch, tag=tag, user=user, now=now)

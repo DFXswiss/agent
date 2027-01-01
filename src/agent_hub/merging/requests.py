@@ -1024,7 +1024,7 @@ LINK_PULL = (
 marked same with it agree on - none where they contradict each other, as `agent_hub.pulls.linked` spreads none, and none
 where the hub's own records tie a link of the group to another pull request (`held.TIED`). So a setting of one link
 never reaches a pull request the link may not be."""
-_AMONG = _outside_off(
+OFF_AMONG: LiteralString = _outside_off(
     f"EXISTS (SELECT 1 FROM {_NAMED} WHERE (fm.wg_id, {_ROOT.format(a='fm')})"
     " IN (SELECT o.wg_id, o.root_epoch, o.root_tag FROM offs o))",
     # every task is one lookup here, so none is worth the sort that leaves the double ones out
@@ -1033,19 +1033,24 @@ _AMONG = _outside_off(
 )
 """`OUTSIDE_OFF` over the unnamed links set `off` that `offs` read once, for a statement that asks it of many rows: the
 links of a task are not walked again for each row."""
-
-
-RELEASE_ROWS = 100
-"""The most holds one `RELEASE` ends: it runs in a person's request under the global audit lock as well."""
-RELEASE = (
+OFFS: LiteralString = (
     "WITH offs(wg_id, root_epoch, root_tag, task_id) AS MATERIALIZED"
     f" (SELECT fl.wg_id, {_ROOT.format(a='fl')}, fl.task_id FROM hub.pr_link_auto_merge fs"
     " JOIN hub.pr_link fl ON fl.wg_id = fs.wg_id AND fl.epoch = fs.epoch AND fl.tag = fs.tag"
     " WHERE fs.setting = 'off' AND fs.repo_id IS NULL AND fl.outcome IS DISTINCT FROM 'merged'"
     " AND NOT EXISTS (SELECT 1 FROM hub.pr_link_pull fx"
-    " WHERE fx.wg_id = fl.wg_id AND fx.epoch = fl.epoch AND fx.tag = fl.tag)),"
-    " free AS MATERIALIZED (SELECT p.id FROM hub.pull_record_pull p WHERE p.org_id = %(org)s AND p.state = 'open'"
-    f" AND p.merge_failure = 'held:opt_out' AND NOT {_AMONG}"
+    " WHERE fx.wg_id = fl.wg_id AND fx.epoch = fl.epoch AND fx.tag = fl.tag))"
+)
+"""The start of a statement that asks `OFF_AMONG` of many rows: the unnamed links set `off`, by
+`pr_link_auto_merge_off`."""
+
+
+RELEASE_ROWS = 50
+"""The most holds one `RELEASE` ends: it runs in a person's request under the global audit lock as well."""
+RELEASE = (
+    OFFS
+    + ", free AS MATERIALIZED (SELECT p.id FROM hub.pull_record_pull p WHERE p.org_id = %(org)s AND p.state = 'open'"
+    f" AND p.merge_failure = 'held:opt_out' AND NOT {OFF_AMONG}"
     f" ORDER BY p.id LIMIT {RELEASE_ROWS} FOR NO KEY UPDATE OF p SKIP LOCKED)"
     " UPDATE hub.pull_record_pull u SET merge_failure = NULL FROM free WHERE u.id = free.id RETURNING u.id"
 )

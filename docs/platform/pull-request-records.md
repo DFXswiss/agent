@@ -1100,7 +1100,7 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   Such a task is the row's, the one of a named link, one in a working role under a named link (created, adopted, pushed, rebased, resolved its conflicts, or asked by a person, `requests.OWNING_ROLES`), or one that gave a record of it.
   Once the organization lists the repository, only the named links of the old row count beside the core pull request's own.
   Once nothing else is open the row is held `held:opt_out` and a person can still merge it.
-  That hold ends with the last such `off`: in the transaction of the setting that takes it back, else at the start of the next pass of `records.outside_merge`, also while the pull request is not ready for its merge (`requests.RELEASE`, at most 100 pull requests at once).
+  That hold ends with the last such `off`: in the transaction of the setting that takes it back, else at the start of the next pass of `records.outside_merge`, also while the pull request is not ready for its merge (`requests.RELEASE`, at most 50 pull requests at once).
   The open page hears of it at once, and no build of the hour's budget is needed.
   A person's `on` or `inherit` of a link takes back the `off` of the other links named as the same pull request or marked same in the workgroup, also when the link itself has no name.
   Where the names of links marked same contradict each other, or the hub's own records tie one of them to another pull request, a link without a name is no pull request for certain, so its setting reaches no other link (`requests.LINK_PULL`).
@@ -1113,6 +1113,8 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   Right after the commit of a write that changed a hold the hub sends the live frame `pulls` (`agent_hub.records.outside_hold`), and an open page shows the new hold at once, without a click.
   The reason names the first open condition and does not say who merges in the end (`outside_merge.merger`): a person does for a release base, a head the hub asked for before, a pull request the hub cannot confirm as an admin's, one in no class while the class counts, a pair of branches off the profile's path, a fork, a base outside `auto_merge.bases` and a protected path, whatever else is open.
   A person also does while a link of the pull request is set `off`.
+  Who can merge follows the settings and the roles (#4956): the setting of a link and the entry that makes another person an admin, or takes that role, write it again in their own transaction for at most 50 held pull requests, and the open page hears of it at once.
+  The next pass of `records.outside_merge` writes what is left and what a name, a mark or a merged link changed (`agent_hub.records.outside_follow.FOLLOW`).
   Each hold is audited `pr.merge_held {number, reason, merged_by}` on the row, in its workgroup and task: once while the next builds find the same reason again.
   The transaction that keeps a build writes that reason already, so the status of a resting task never loses it between two builds (#3178); while a request of the head lives nothing is held, and the executor judges the build itself.
   A fork, a base outside `auto_merge.bases` and a protected path keep only the hub from merging, so each is named only while nothing else is open.

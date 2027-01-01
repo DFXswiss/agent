@@ -440,6 +440,80 @@ def test_the_open_page_hears_at_once_that_the_hold_ended(ops: Ops, monkeypatch: 
     assert frames_sent == [str(ops.desk.org)]
 
 
+@pytest.fixture
+def frames_sent(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The organizations told with the frame `pulls` by the writers themselves (the lists send the same one later)."""
+    sent: list[str] = []
+    monkeypatch.setattr(frames, "send", lambda orgs: sent.extend(str(org) for org in orgs))
+    monkeypatch.setattr(linkstates, "store_later", lambda *_args, **_kwargs: None)
+    return sent
+
+
+@pytest.mark.parametrize("named", [True, False], ids=["named", "unnamed"])
+def test_who_can_merge_a_held_build_follows_the_setting_of_any_link(
+    ops: Ops, frames_sent: list[str], named: bool
+) -> None:
+    """Review 1 of #4788: the page went on to say that the hub merges it after a person had set a link `off`. The
+    setting writes it again in its own transaction, both ways, and tells the open page."""
+    ready(ops, guardless(wording=False))
+    [(task,)] = ops.desk.rows("SELECT task_id::text FROM hub.pull_record_pull")
+    key = created_link(ops) if named else another_link(ops, task, number=None)
+    assert merged(ops) == {"pr_text": 1}
+    assert shown(ops) == ("pr_text", "hub")
+    path = f"/v1/workgroups/{key[0]}/pr-links/{key[1]}/{key[2]}/auto-merge"
+    for setting, merger in (("off", "person"), ("inherit", "hub")):
+        frames_sent.clear()
+        assert ops.scene.writer.browser.put(path, json={"setting": setting}).status_code == 200
+        assert shown(ops) == ("pr_text", merger)
+        assert frames_sent == [str(ops.desk.org)]
+    frames_sent.clear()
+    assert ops.scene.writer.browser.put(path, json={"setting": "inherit"}).status_code == 200
+    assert frames_sent == []
+    assert holds_audited(ops) == [("pr_text", "hub")]  # the reason is the same hold, audited once
+
+
+def test_who_can_merge_a_held_build_follows_the_role_of_its_person(ops: Ops, frames_sent: list[str]) -> None:
+    """Review 1 of #4788: the role counts with the entry that gives it, and the open page is told; a change the hub
+    wrote no entry for is taken over by the next pass of the job."""
+    task, _session = kept(ops, admin=False)
+    read(ops, READ)
+    built(ops, guardless(wording=False))
+    assert merged(ops) == {"pr_text": 1}
+    assert shown(ops) == ("pr_text", "person")
+    frames_sent.clear()
+    draft, admin = ops.scene.draft, ops.scene.admin
+    draft.add("role", admin, subject=ops.scene.writer.id, role="admin")
+    answer = draft.post(admin)
+    assert answer.status_code == 200, answer.text
+    assert shown(ops) == ("pr_text", "hub")
+    assert frames_sent == [str(ops.desk.org)]
+    by_admin(ops, task, admin=False)
+    assert shown(ops) == ("pr_text", "hub")
+    assert merged(ops) == {}
+    assert shown(ops) == ("pr_text", "person")
+    assert frames_sent == [str(ops.desk.org)] * 2
+
+
+def test_an_entry_that_changes_no_admin_tells_nobody(ops: Ops, frames_sent: list[str]) -> None:
+    ready(ops, guardless(wording=False))
+    assert merged(ops) == {"pr_text": 1}
+    frames_sent.clear()
+    draft, admin = ops.scene.draft, ops.scene.admin
+    draft.add("grant", admin, subject=ops.scene.reader.id, wg=ops.scene.wg, access="write")
+    answer = draft.post(admin)
+    assert answer.status_code == 200, answer.text
+    assert (shown(ops), frames_sent) == (("pr_text", "hub"), [])
+
+
+def test_what_only_a_person_merges_stays_with_a_person_after_any_setting(ops: Ops) -> None:
+    """A protected path is no matter of a link or a role: no setting hands such a pull request to the hub."""
+    ready(ops, guardless(protected=True))
+    assert merged(ops) == {"protected_path": 1}
+    for setting in ("off", "inherit"):
+        person_sets(ops, created_link(ops), setting)
+        assert shown(ops) == ("protected_path", "person")
+
+
 @pytest.mark.parametrize("off", ["older", "newer"])
 @pytest.mark.parametrize("named", [True, False], ids=["named", "unnamed"])
 def test_an_off_of_any_link_holds_the_whole_pull_request(ops: Ops, off: str, named: bool) -> None:
@@ -1530,7 +1604,8 @@ def test_a_build_whose_facts_do_not_read_still_names_who_can_merge(
     ops.desk.execute("UPDATE hub.pull_record_pull SET merge_facts = %s, merge_failure = 'held:pr_text'", Jsonb(whole))
     org = UUID(str(ops.desk.org))
     with ops.hub.pool.connection() as connection:
-        assert outside_merge.merger_at(connection, org, REPO.lower(), NUMBER, "held:pr_text") == merger
+        found = outside_merge.merger_at(connection, org, REPO.lower(), NUMBER, "held:pr_text")
+    assert found == (merger, "hub", not admin)  # the admin is the part that follows a role (`by_person`)
 
 
 def test_a_hold_the_job_kept_while_github_answered_is_audited_once(

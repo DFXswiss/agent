@@ -7,6 +7,8 @@ every writer asks the same one question at the end of its transaction (`moved`),
 however many rows it changed, and sends the live frame `pulls` of the organizations after the commit
 (`agent_hub.pulls.frames`): the page reads the stored hold again. `announced` does both for a writer with a transaction
 of its own; a request hands the frames to its other effects (`tell`), which go out after its commit.
+
+Who can merge a held pull request follows its links and persons as well (`agent_hub.records.outside_follow`).
 """
 
 from __future__ import annotations
