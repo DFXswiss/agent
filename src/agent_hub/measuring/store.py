@@ -44,7 +44,10 @@ device has ended it (`agent_hub.measuring.place`). It joins those the job gave u
 may still run when the hub gives up the repetition. A job without a started VM keeps what it had."""
 _LATE = "(r.created_at <= CASE WHEN j.kind = %(enter)s THEN %(entered)s ELSE %(measured)s END)"
 """Whether the run `r` of the job `j` is past its last limit (`_limits`): such a job is ended and never placed."""
-NONE_URGENT: tuple[str, Mapping[str, Any]] = ("SELECT NULL::uuid AS job_id, NULL::timestamptz AS due_at WHERE false", {})
+NONE_URGENT: tuple[str, Mapping[str, Any]] = (
+    "SELECT NULL::uuid AS job_id, NULL::timestamptz AS due_at WHERE false",
+    {},
+)
 """The statement of `waiting` that names no job as urgent."""
 
 

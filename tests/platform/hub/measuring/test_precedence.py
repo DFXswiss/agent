@@ -446,9 +446,7 @@ def test_an_organization_without_credit_holds_nothing(scene: Moves, monkeypatch:
 SECOND = "invented-org/second"
 
 
-def renews(
-    scene: Moves, hours: dict[str, int], *, name: str = CORE, cores: int = 2, night: date | None = None
-) -> UUID:
+def renews(scene: Moves, hours: dict[str, int], *, name: str = CORE, cores: int = 2, night: date | None = None) -> UUID:
     """A run the hub started, for a `night` or to renew rows: one VM per row of develop, which is too old in so many
     hours."""
     run = run_of(scene, *(vm(cores, ("test-results", entry)) for entry in hours), name=name)
@@ -480,7 +478,7 @@ def measured(scene: Moves) -> dict[str, str]:
         "SELECT r.entry, j.device_id::text FROM hub.measuring_job j JOIN hub.measuring_row r ON r.job_id = j.id"
         " WHERE j.state = 'placed'"
     )
-    return {entry: device for entry, device in found}
+    return {row[0]: row[1] for row in found}
 
 
 def test_an_urgent_renewal_is_placed_next_beside_many_waiting_test_runs(scene: Moves) -> None:
@@ -602,7 +600,8 @@ def test_the_waits_of_checks_and_of_test_runs_are_told_apart(scene: Moves) -> No
         assert (len(found.devices), found.runs) == (2, found.devices)
         started(scene, "ci")
         found = precedence.held(connection, place.FEATURE, scene.now())
-    assert (found.checks, found.runs) == ({scene.short.id}, {scene.room.id})
+    assert found.checks == {scene.short.id}
+    assert found.runs == {scene.room.id}
 
 
 @pytest.mark.parametrize(
