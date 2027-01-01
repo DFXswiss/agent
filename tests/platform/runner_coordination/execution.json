@@ -175,6 +175,9 @@
     "agent_runner.contexts.prlinks": {
       "/v1/device/pr-links": "execution:support"
     },
+    "agent_runner.contexts.rest": {
+      "/v1/device/state": "execution:session"
+    },
     "agent_runner.contexts.restore": {
       "/v1/device/contexts/{}": "execution:session",
       "/v1/device/contexts/{}/chunks/{}": "execution:session",

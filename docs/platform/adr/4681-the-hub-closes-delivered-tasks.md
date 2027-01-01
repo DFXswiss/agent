@@ -200,13 +200,22 @@ The first of these that holds keeps the task open and is the reason of its recor
   The hold ends with a report that covers the number (`attaches`), which the runner sends only after the terminal is gone and the workspace was checked again.
   So clean reports that wait in the outbox of the device, a short terminal and a restart of the runner close nothing.
   A time limit for the hold was not chosen, since a person may think longer than any limit.
+- The device grants the terminal only once the hub holds the task: it joins the tunnel first, and the hub's answer names the stored number (header `Agent-Terminal-Held`).
+  A hub that does not answer so may still keep `git` from before the runner was updated, which closes the task while the person types.
+  The device then reports the terminal at once, waits until the hub acknowledged it, and reads in the device state that the session still runs and its task is open, all within 20 seconds.
+  Without that proof, or when the hub cannot be reached, nobody gets the terminal: the window names the reason (`upstream_unreachable`) and tries again by itself.
+  A hub with `contexts.api` below 3 closes no task on a report, so there the terminal is granted without a proof; refusing it would lock everybody out until the hub is updated.
+- A stored hold changes what the record says, so the join announces it (`terminal.held`) and the record and its frame follow after the commit, outside the request ([ADR-4783](4783-a-task-says-why-it-stands-still.md) section 6).
+  The report that ends the hold derives the record itself.
 - Git holds a file only with its content, its execute bit and its type: a tracked file whose execute bit changed, or that became a link, is unsaved like one whose content changed (`files_unsaved`).
   The runner keeps the executable files of the commit a directory stands on and sends them with the export.
   Where the modes cannot be compared - a guest without `CONTEXT-TREE-MODES`, a directory imported without git's modes, or a commit recorded before the runner kept them - equal contents prove nothing, and the rest is `unknown` (`files_unknown`).
   This holds for the checkpoint and for the refused export alike, and only for the rest: a switch of the VM is not held by unknown modes.
 - A session without a repository has nothing in git to compare: an empty workspace counts as saved, and files it left count as unsaved.
   Such a task closes when it left none, and names the reason otherwise.
-- A task whose main sessions never worked has no files and needs no proof.
+- A task whose main sessions never worked and never had a terminal has no files and needs no proof.
+  A terminal changes that: its person may leave files in a session that never worked, so the session counts until a report that covers the terminal says that git holds them all.
+  After that report it counts no more, so it hides no unsaved files of an earlier session.
 - The booking of the agent's own report at the end of its turn needs no proof: the agent named the end while its session still ran, and no checkpoint of that rest can exist yet.
   Only the transition that ends the reporting turn itself is that booking (`working` to `idle`, and not a turn that was cut).
   Every later refresh of the task asks for the proof, whatever caused it: a suspension of the resting session, the end of an operation or of a subagent, or the end of a wait for a pull request.

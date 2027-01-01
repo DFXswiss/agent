@@ -30,10 +30,16 @@ round, the latest first; one with nothing new takes no place. The report goes on
 at least `REST_API`: an older one would reject it, and the session would never be reported again. A hub below
 `BOUND_API` knows no `attaches` and would close a task while a person types: it gets none, and `unknown` instead of
 `git`, until it is updated.
+
+**A terminal waits for the hub's proof.** Such a hub may still keep a `git` from before this runner, so a terminal is
+granted only once the hub holds the task (`terminal.requests`). When its answer to the join does not say so, `confirmed`
+reports the terminal at once, waits until the hub acknowledged everything queued, and then reads the device state: the
+close may have come before the report. A hub below `REST_API` closes nothing on a report, so nothing is waited for.
 """
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import timedelta
@@ -42,9 +48,15 @@ from typing import Any
 from agent_runner.contexts import store
 from agent_runner.contexts.env import ContextEnv, audit_body
 from agent_runner.orgs.db import session
+from agent_runner.sync import outbox
+from agent_runner.sync.confirm import ENDING
+from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.terminal import attached
 
 ACTION = "session.rest"
+STATE_TARGET = "/v1/device/state"
+PAUSE_S = 0.5
+"""The pause between two looks of `confirmed` at the device's own store."""
 REST_API = 3
 """The `contexts.api` of the desired state from which a hub takes `session.rest`."""
 BOUND_API = 4
@@ -146,6 +158,45 @@ async def _report(env: ContextEnv, session_id: str, *, bound: bool) -> int:
             (row.workspace + (TERMINAL if row.terminal else ""), row.session_id),
         )
     return 1
+
+
+async def confirmed(env: ContextEnv, session_id: str, *, seconds: float) -> bool:
+    """Whether the hub keeps the session's task open for the terminal `store.terminal_attached` counted, asked when its
+    answer to the join did not say so (module docstring). False when it did not prove it within `seconds`."""
+    try:
+        async with asyncio.timeout(seconds):
+            return await _confirmed(env, session_id)
+    except (HubRefusal, HubTransportError, TimeoutError):
+        return False
+
+
+async def _confirmed(env: ContextEnv, session_id: str) -> bool:
+    while env.sessions.desired is None:  # the daemon just started: which reports the hub takes is not known yet
+        await asyncio.sleep(PAUSE_S)
+    if not takes(env.sessions.desired):
+        return True
+    await _report(env, session_id, bound=_api(env.sessions.desired) >= BOUND_API)
+    last, numbering = 0, -1
+    while True:
+        async with session(env.db) as conn:  # none is kept over the pause
+            pushed = await outbox.pushed_origin_seq(conn)
+            found, now = await outbox.position(conn)
+        if now != numbering:
+            last, numbering = found, now  # the first look, or the items got other numbers: wait for all of them
+        if pushed is not None and pushed >= last:
+            break
+        await asyncio.sleep(PAUSE_S)
+    state = await env.hub.request("GET", STATE_TARGET)
+    sessions = state.get("sessions")
+    if state.get("state") != "active" or not isinstance(sessions, list):
+        return False
+    return any(
+        isinstance(item, Mapping)
+        and item.get("session_id") == session_id
+        and item.get("task_closed") is not True
+        and item.get("state") not in ENDING
+        for item in sessions
+    )
 
 
 async def round(env: ContextEnv) -> int:

@@ -3889,6 +3889,7 @@ covers that.
   - Kind: schedule, threshold, choose
   - Where: `src/agent_runner/terminal/requests.py` `ready`, `wake`, `_attach` (145-187, 410); `src/agent_runner/prompts/deliver.py` `wake_session` (972)
   - Decides: that a suspended session is resumed (with the VM choice of SE-35) when a person's window asks for it, how long its pane is awaited (180 s), and that it goes back to `suspended` when the wake could not be sent.
+    Whether the terminal is granted is the hub's answer: the device waits at most 20 s for the proof that the hub holds the task (`CONFIRM_SECONDS`, ADR-4681 section 8).
   - Package: WP-07
 - ID: SE-56
   - Risk: low

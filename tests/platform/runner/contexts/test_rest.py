@@ -16,13 +16,14 @@ from agent_runner.contexts.checkpoint import Checkpointer
 from agent_runner.crypto.ids import uuid7
 from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.subagents import guest_features
+from agent_runner.sync import outbox
 from agent_runner.sync.outbox import open_item
 from agent_runner.terminal import attached
 from agent_runner.terminal import requests as terminal
 
 from ..prompts.kit import run
 from ..reconcile.rig import Rig
-from .kit import CKit
+from .kit import CKit, transport_error
 from .test_checkpoint import AT, due_rows, guest_changes, idle_for, observe, prepared, turn_start
 
 
@@ -377,6 +378,80 @@ def test_a_hub_that_holds_no_task_for_a_terminal_never_hears_that_git_holds_the_
         assert await rest.round(ck.contexts) == 1
         assert await reports(ck) == [("unknown", False), ("git", False)]
         assert await attaches(ck) == [None, 0]
+
+    run(rig, body)
+
+
+def listed(ck: CKit, sid: str, **changes: Any) -> None:
+    """The hub's next device state lists the session, as `changes` say."""
+    session = {"session_id": sid, "state": "idle", **changes}
+    ck.hub.answers[rest.STATE_TARGET] = [{"state": "active", "sessions": [session]}]
+
+
+async def pushed(ck: CKit) -> None:
+    """The hub acknowledged everything the device queued."""
+    async with ck.pk.env.pool.connection() as conn:
+        await outbox.acknowledge(conn, await outbox.last_origin_seq(conn))
+
+
+def test_an_older_hubs_clean_report_is_replaced_before_a_terminal_is_granted(rig: Rig) -> None:
+    """Red before: nothing waited for the hub, which had `git` from before the runner was updated and closed the task
+    until the report of the terminal reached it."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        api(ck, rest.REST_API)
+        await observe(ck, sid, state="idle", at=AT)
+        await says(ck, sid, "git")
+        async with env.pool.connection() as conn:  # what the runner before the update reported
+            await conn.execute("UPDATE runner.context_session SET rest_reported = 'git' WHERE session_id = %s", (sid,))
+        async with granted(ck, sid):
+            listed(ck, sid)
+            waiting = asyncio.ensure_future(rest.confirmed(ck.contexts, sid, seconds=30))
+            await asyncio.sleep(3 * rest.PAUSE_S)
+            assert not waiting.done()
+            assert await reports(ck) == [("unknown", True)]
+            assert ("GET", rest.STATE_TARGET) not in ck.hub.targets  # only after the report arrived
+            await pushed(ck)
+            assert await asyncio.wait_for(waiting, 30) is True
+            assert await reports(ck) == [("unknown", True)]
+
+    run(rig, body)
+
+
+def test_a_terminal_is_proven_only_by_a_hub_that_still_runs_the_session(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        api(ck, rest.REST_API)
+        await observe(ck, sid, state="idle", at=AT)
+        async with granted(ck, sid):
+            assert await rest.confirmed(ck.contexts, sid, seconds=1) is False  # the hub acknowledged nothing in time
+            await pushed(ck)
+            for changes in ({"session_id": uuid7()}, {"state": "stopping"}, {"task_closed": True}):
+                listed(ck, sid, **changes)  # the close came before the report
+                assert await rest.confirmed(ck.contexts, sid, seconds=30) is False
+            ck.hub.answers[rest.STATE_TARGET] = [{"state": "revoked"}]
+            assert await rest.confirmed(ck.contexts, sid, seconds=30) is False
+            ck.hub.target_errors[rest.STATE_TARGET] = [transport_error()]
+            assert await rest.confirmed(ck.contexts, sid, seconds=30) is False
+            listed(ck, sid, task_closed=False)
+            assert await rest.confirmed(ck.contexts, sid, seconds=30) is True
+
+    run(rig, body)
+
+
+def test_a_hub_that_closes_nothing_on_a_report_has_nothing_to_prove(rig: Rig) -> None:
+    """It must not lock everybody out of the terminal; a hub that did not say yet what it takes proves nothing."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        await observe(ck, sid, state="idle", at=AT)
+        async with granted(ck, sid):
+            api(ck, rest.REST_API - 1)
+            assert await rest.confirmed(ck.contexts, sid, seconds=30) is True
+            assert await reports(ck) == []
+            ck.contexts.sessions.desired = None
+            assert await rest.confirmed(ck.contexts, sid, seconds=1) is False
 
     run(rig, body)
 
