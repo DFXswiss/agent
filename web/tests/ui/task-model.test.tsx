@@ -223,7 +223,9 @@ describe('the field "Model" of a new task', () => {
     );
     // not sent: the picker shows the default, and the form says so and holds the start (never a silent drop)
     expect(screen.getByTestId('composer.model')).toHaveValue('');
-    expect(screen.getByTestId('composer.model.lost')).toHaveTextContent('The model “Opus 5.5” you chose cannot be used');
+    expect(screen.getByTestId('composer.model.lost')).toHaveTextContent(
+      'The model “Opus 5.5” you chose cannot be used',
+    );
     fireEvent.change(screen.getByTestId('composer.prompt'), { target: { value: 'Build' } });
     expect(screen.getByTestId('composer.send')).toBeDisabled();
     // a model the next organization offers stays chosen
