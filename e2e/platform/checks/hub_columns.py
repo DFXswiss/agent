@@ -363,7 +363,7 @@ operation: operations | id:uuid org_id:uuid wg_id:uuid task_id:uuid session_id:u
   type:code state:code error_code:code retryable:flag dedupe_epoch:number dedupe_tag:code duplicate_of:uuid
   attempt:number params_event_id:uuid result_event_id:uuid created_at:time decided_at:time started_at:time
   finished_at:time github_identity:uuid triggered_by:uuid executor_id:uuid boot_key:bytes boot_sig:bytes
-  handed_to:uuid handed_object:uuid handed_mib:number mirror_target:bytes
+  handed_to:uuid handed_object:uuid handed_mib:number mirror_target:bytes test_vm:code
 operation_transition: operations | operation_id:uuid seq:number state:code error_code:code at:time by_id:uuid
 org: logs | id:uuid@ids private:flag platform_access:flag default_wg:uuid created_by:uuid created_at:time
   log_head_seq:number log_head_hash:code rotation_pending:json platform_access_grant:flag
@@ -466,8 +466,8 @@ session: tasks | id:uuid task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid devic
   outside_claim_position:number overflow_at:time compaction_started_at:time compaction_finished_at:time
   turn_failed_at:time turn_finished_at:time answered_at:time context_fact_received_at:time retry_wait_until:time
   retry_wait_at:time requested_by_role:flag@profiles retry_of:uuid active_at:time parent_device_id:uuid
-  join_vm_id:code checked_turn_seq:number rest_seq:number rest_workspace:code rest_terminal:flag rest_at:time
-  worked_turn_seq:number
+  join_vm_id:code meaning:json checked_turn_seq:number rest_seq:number rest_workspace:code rest_terminal:flag
+  rest_at:time worked_turn_seq:number
 session_ping: notifications | id:uuid session_id:uuid kind:code level:code ref:code created_at:time
   delivered_at:time attempts:number next_at:time gave_up_at:time gave_up_reason:code step_ended_at:time
 step_wake_cursor: notifications | id:number looked_at:time
@@ -494,6 +494,7 @@ task: tasks | id:uuid org_id:uuid wg_id:uuid owner_id:uuid state:code state_reas
   model_id:word status_id:uuid@workflows resolution_id:uuid@workflows status_at:time@workflows handling:code
   model_by_role:flag issue_type:code@issuetypes type_id:uuid@issuetypes parent_id:uuid@issuetypes
   color:code@issuetypes rank:code count_xid:number open_todos:number opener_id:uuid agent_program:code
+  waits:json
 task_link: tasks | id:uuid org_id:uuid from_task_id:uuid to_task_id:uuid kind:code created_by:uuid created_at:time
 task_pin: tasks | id:uuid user_id:uuid task_id:uuid org_id:uuid pinned_at:time unpinned_at:time
 task_watcher: watchers | id:uuid task_id:uuid org_id:uuid user_id:uuid since:time source:code ended_at:time

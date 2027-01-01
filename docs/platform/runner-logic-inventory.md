@@ -6314,6 +6314,8 @@ covers that.
   - Items: none - crypto only
 - Module: `src/agent_runner/operations/tasks.py`
   - Items: none - listener wiring only
+- Module: `src/agent_runner/operations/test_vm.py`
+  - Items: none - format: the field `test_vm` of a transition of a `test.run`, whether its command runs in its VM, towards a hub that takes it (`limits.api`); the hub derives the state of the task (ADR-4759)
 - Module: `src/agent_runner/orchestrator/__init__.py`
   - Items: none - docstring only
 - Module: `src/agent_runner/orchestrator/env.py`

@@ -513,7 +513,9 @@ A session of the task reads the same events with its platform tool `get_task` an
 Who may read the task reads its CI.
 
 `task show` carries the task at a glance in `glance` (null from a hub whose feature `task_glance` is off).
-It holds the one state word (`working`, `waiting`, `done`, `failed`, `unknown`) with `state_since`, the `last_step`, what a waiting task waits for (`waiting`), the `model_id` and the `subagents` at work.
+Its `state_word` is `working`, `waiting` (at rest or for a person), `pending` (goes on by itself), `unknown`, `done` or `failed`, and `wait` names the cause and the beginning of a `pending` or `unknown` task; an older hub sends neither.
+It also holds the older word `state`, which says `waiting` for these two as well, with `state_since`, the `last_step`, what a waiting task waits for (`waiting`), the `model_id` and the `subagents` at work.
+Both words are `unknown` while the computer of a resting agent takes no notice of the platform; `wait` is then null, and `state_since` is the beginning of that silence.
 Its `pulls` are the task's pull requests of the core repositories, newest first, with `pulls_total`.
 Each one names `state` (`draft`, `open`, `merged`, `closed`), `review1` and `review2` (`done`: the review names the current head and reports no defect), `ci` and `mergeable` (`clean`, `conflict`, `unknown`).
 A merged one lists its `stages`: each branch of its repository's release flow (for example `develop`, `staging`, `main`) as `reached`, `outstanding` or `unknown` with its `reason`.
@@ -1286,13 +1288,19 @@ While the task no longer works and waits for that answer (`next_action` `answer`
 A prompt still in the task's queue is waited for also then, as for every waiting task: `prompt_pending` is true when the time runs out first.
 While the agent still works with the question open, `task wait` waits as for every task and names the two fields once the task settled.
 
-What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581; the hub derives each of them once, the web shows the same values):
-- `task.state` says whether the task works: `scheduling` (it waits for a device), `starting`, `working`, `idle`, `failed` or `closed`.
-- `working` holds as long as any session of the task works, a subagent of it starts or resumes, or an operation of it runs whose end wakes it (a test run, a review, a wait for checks).
+What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581, ADR-4759; the hub derives each of them once, the web shows the same values):
+- `task.state` says whether the task works: `scheduling` (it waits for a device), `starting`, `working`, `pending`, `unknown`, `idle`, `failed` or `closed`.
+- `working` holds only while something demonstrably runs: a turn of any session of the task, or a machine that carries out an operation of it, such as a test run whose VM runs it.
+- `pending` means that nothing of the task runs now and that it goes on by itself: `task.state_reason` names the cause of the oldest wait (for example `queued`, `starting`, `test_vm`, `checks` or `github_wait`) and `task.state_at` its beginning.
+  A task whose refused turn the platform continues stays `idle` with the class of the stop as its reason: its wait is listed in `task.waits` with the cause `model_retry`, and its record is `blocked/model_retry`.
+- `unknown` with the reason `device_silent` means that the device which carries the work does not answer: nobody knows whether the task still runs.
+  With the reason `test_unreported` the runner of a test is of an older version and does not report whether the test runs or still waits for its VM.
+- `task.waits` lists every part that waits or is unknown, the oldest first, also while another part of the task works.
 - `idle` without a `state_reason` means that nothing of the task works and nothing pending wakes it: only a new prompt, a person or an event from outside moves it on.
-- `idle` with a stop by the model provider as `state_reason` is one exception: read `stop.continues` to know whether the platform continues the turn by itself.
-- `idle` with `agent_reason` `wake_pending` is the other one: a step the task waited for has ended and the platform is waking its agent, usually within seconds (`agent_state` `paused`, ADR-4685).
+- `idle` with a stop by the model provider as `state_reason` means that the provider refused the turn and no continuation is due: the task waits for a person.
+- `idle` with `agent_reason` `wake_pending` is the one exception: a step the task waited for has ended and the platform is waking its agent, usually within seconds (`agent_state` `paused`, ADR-4685).
 - `agent_reason` `wake_unknown` says the same while the device of the agent is not reachable: whether the agent works is unknown.
+- `agent_reason` `confirmation` (`agent_state` `question`) says that a mail or a Telegram message of the task waits until the person in `waits_for` confirms it (`agent-platform vault held`, `vault decide`); undecided after 15 minutes it is not sent.
 - `agent_reason` `wake_undelivered` says that the platform gave that wake up: a new prompt starts the next turn.
 - For 60 seconds after a rate limit, an overload or a server error the platform expects the report of a continuation, so `stop.continues` is true with that time as `stop.retry_at` until the report or the time decides.
 - A main session that ended its turn while a subagent still works leaves the task `working`, never `idle`.
@@ -1301,7 +1309,7 @@ What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581
 - `agent_state` is the one word a person reads on the task's card, and `agent_reason` the reason of the attention record behind it.
 - A task that works for its subagents has `agent_state` `working` with `agent_reason` `subagents`, one that works for an operation `operation`.
 - `stop` is null, or `{reason, at, retry_at, continues}` when the model provider refused the request.
-- `stop.reason` is `model_rate_limit` (a rate limit, HTTP 429), `model_overloaded`, `model_server_error`, `model_authentication_failed` or `model_billing_error` on an `idle` task, and `model_access_unavailable` on a `failed` task whose session got no model access at its start.
+- `stop.reason` is `model_rate_limit` (a rate limit, HTTP 429), `model_overloaded`, `model_server_error`, `model_authentication_failed` or `model_billing_error` on an `idle` task or on one that is `pending` for the continuation, and `model_access_unavailable` on a `failed` task whose session got no model access at its start.
 - `stop.at` is the time the hub received the stop that still holds, also after a pause and a resume of the session without a turn.
 - `stop.continues` true with `stop.retry_at` says that the platform continues the turn by itself at that time (`agent_state` `paused`, `agent_reason` `model_retry`).
 - The same holds while another state stands in front of the continuation, such as a wait for quota or an operation that waits for a person: `agent_state` and `agent_reason` then name that state, and `stop.retry_at` still names the time of the continuation.
@@ -1317,7 +1325,7 @@ What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581
 - `agent_state` `unknown` with `agent_reason` `pulls_unheard` says that the computer of the task's agent has not taken the platform's reminder about an open pull request, so nobody knows whether the agent still works; `since` is the beginning of that silence.
 - `agent_state` `failed` with `agent_reason` `pulls_unfinished` says that the platform's wakes for an open pull request changed nothing and that it sends no further one for this state: write to the task what to do next.
 - `diagnose --task` names both under the same words.
-- `task wait` returns only when the task no longer works in this sense: it goes on while a subagent or an operation of the task runs and while a continuation of a refused turn is due (`timed_out` true when the time runs out first), and returns at once for a stop nothing continues.
+- `task wait` returns only when the task no longer works in this sense: it goes on while the task is `working`, `pending` or `unknown`, so also while a continuation of a refused turn is due (`timed_out` true when the time runs out first), and returns at once for a stop nothing continues.
 - It also goes on while the platform is waking the agent for the end of a step (`wake_pending`, `wake_unknown`).
 - Whether the refused turn was the main session's own, so that no final message of it is waited for, is the hub's answer (`main_stop` of the task), read over the session's whole history; after a refused turn of a subagent alone the final message of the main turn is waited for as usual.
 - Only against a hub before that answer `task wait` reads the main session's row and its newest 100 transitions instead, and may then wait up to 300 seconds for a final message and answer `timed_out` true.
@@ -3803,7 +3811,8 @@ task (a person, an agent, or the orchestrator session itself), the task's main s
 session that started it, each with its short ID, model, start time and `started`, the rows directly below it (its
 subagents and the main sessions of tasks it created); also the number of sessions per model.
 A creator at the top names the hub's figures of its card: `started` is the number of its distinct tasks (no longer the
-number of rows below it) and `groups` its tasks per group, both null when the hub cut the read or sends no figures.
+number of rows below it) and `groups` its tasks per group (`waiting`, `running`, `pending`, `unknown`, `noagent`, `finished`), both null when the hub cut the read or sends no figures.
+An older hub counts the tasks in `pending` and `unknown` under `noagent`.
 No content of a session is part of it.
 Pinned tasks come first, the newest pin first (pinning again keeps the time): a pinned task stands first among its
 creator's tasks, and the node at the top that holds it comes first - its creator, or, for a creator inside another
