@@ -586,10 +586,10 @@ def audits(item: RawItem) -> bool:
     return item.item_kind not in ("job_memory", "metrics", "usage")
 
 
-LOCK_FREE = frozenset({"central_channel", "dfx_key_state", "operator_quota", "relay_key"})
-"""The kinds outside `REPORTS` whose handlers never take the audit lock (`agent_hub.models.outbox`): they add a row or
-write the device's own one, which its stream row serialises, or write nothing. They may share a part with any item that
-takes the lock first (`own_rows`)."""
+LOCK_FREE = frozenset({"central_channel", "dfx_key_state", "operator_quota", "relay_key", "run_usage"})
+"""The kinds outside `REPORTS` whose handlers never take the audit lock: they add a row or write the device's own one,
+which its stream row serialises, or write nothing (`agent_hub.models.outbox`), or write the rows a `usage` item writes
+(`run_usage`, `agent_hub.central.runs`). They may share a part with any item that takes the lock first (`own_rows`)."""
 
 
 def own_rows(item: RawItem) -> bool:

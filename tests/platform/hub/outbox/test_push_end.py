@@ -503,7 +503,6 @@ def test_the_kinds_with_a_row_of_their_own_before_the_audit_lock() -> None:
         "dfx_key_usage",
         "orchestrator_claim",
         "quota",
-        "run_usage",
         "runtime",
         "session_release",
         "session_wait",
