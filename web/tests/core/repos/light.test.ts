@@ -24,6 +24,7 @@ describe('the verdict on a branch', () => {
       checksTotal: 2,
       causes: [
         {
+          repair: null,
           kind: 'rows',
           reason: 'list_check_failed',
           since: '2026-12-31T00:19:00.000Z',
@@ -37,6 +38,17 @@ describe('the verdict on a branch', () => {
           unnamed: 0,
         },
         {
+          repair: {
+            state: 'ordered',
+            reason: 'failed_check',
+            since: '2026-12-31T01:12:05.000Z',
+            attempt: 1,
+            attempts: 3,
+            task: { id: '01a2742e-0000-7000-8000-000000000002', number: 12 },
+            measured: false,
+            pull: null,
+            shares: null,
+          },
           kind: 'code',
           reason: 'failed_check',
           since: '2026-12-31T01:12:00.000Z',
@@ -86,6 +98,19 @@ describe('the verdict on a branch', () => {
       withCause({ ...code, kind: 'weather', reason: 'storm', pulls: null, pulls_total: null, entries: [1] }),
     );
     expect(found?.causes[0]).toMatchObject({ kind: 'unclear', reason: null, pulls: null, pullsTotal: 0, entries: [] });
+  });
+
+  it('reads the repair of a cause, a state of a newer hub as none', () => {
+    const repair = (change: object) => lightOf('develop', withCause({ ...code, repair: change }))?.causes[0]?.repair;
+    const given = 'repair' in code! ? code.repair! : {};
+    expect(repair({ ...given, state: 'resting' })).toBeNull();
+    const run = { ...given, state: 'measuring', task: null, run_id: 'r', pull: 9, shares: 'develop' };
+    expect(repair(run)).toMatchObject({ state: 'measuring', task: null, measured: true, pull: 9, shares: 'develop' });
+    expect(repair({ ...given, task: { id: 't', number: null } })).toMatchObject({ task: { id: 't', number: null } });
+    for (const bad of [{ reason: null }, { since: 1 }, { attempt: -1 }, { attempts: null }]) {
+      expect(lightOf('develop', withCause({ ...code, repair: { ...given, ...bad } }))).toBeUndefined();
+    }
+    expect(lightOf('develop', withCause({ ...code, repair: 'ordered' }))).toBeUndefined();
   });
 
   it('refuses an answer out of its form', () => {

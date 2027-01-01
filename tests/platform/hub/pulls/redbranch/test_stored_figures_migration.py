@@ -24,9 +24,12 @@ NAME = "core_branch_stored_figures"
 NEWEST = "20270101161500_session_unsettled"
 """The newest migration of the release before the one that brings `NAME`."""
 PENDING = (
+    "20270101030400_core_branch_repair_lock_order",
     "20270101030500_core_branch_lock_order",
     "20270101030518_auto_merge_files_unread",
+    "20270101035000_core_branch_repair",
     f"20270101073000_{NAME}",
+    "20270101115900_merge_constraints_kept_rows_first",
     "20270101124500_ci_check_base",
     "20270101140428_community_reader",
     "20270101164500_step_wake_asleep",
@@ -110,6 +113,8 @@ def _released(hub_db: HubDatabase, tmp_path: Path) -> None:
         ("ci_head", "core_repo"),
         ("core_repo", "auto_merge_state"),
         ("row_history", "core_repo"),
+        ("workflow_run_request", "core_repo"),
+        ("task", "core_repo"),
     ],
     ids=" then ".join,
 )
@@ -119,9 +124,10 @@ def test_the_pending_migrations_end_in_no_deadlock_with_a_running_hub(
     """A hub of the release before takes the tables in any order while the pending migrations run on its schema. Red
     before for every order but the second: the transaction of the migrations held the later table and waited for the
     earlier one, which that hub held. `row_history` is held as every write of a table with a history holds it, for
-    example the one of a new assignee of a pull request."""
+    example the one of a new assignee of a pull request, and `task` as every change of a task holds it."""
     _released(hub_db, tmp_path)
-    first = "LOCK TABLE hub.{} IN ROW EXCLUSIVE MODE" if tables[0] == "row_history" else "SELECT count(*) FROM hub.{}"
+    written = tables[0] in {"row_history", "task"}
+    first = "LOCK TABLE hub.{} IN ROW EXCLUSIVE MODE" if written else "SELECT count(*) FROM hub.{}"
     waiting = (
         "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
         " AND (wait_event = 'PgSleep' OR cardinality(pg_catalog.pg_blocking_pids(pid)) > 0)"
@@ -140,6 +146,30 @@ def test_the_pending_migrations_end_in_no_deadlock_with_a_running_hub(
                 assert not running.done()
                 time.sleep(0.01)
             reader.execute(f"SELECT count(*) FROM hub.{tables[1]}")
+        assert running.result(60) == (f"applied {len(migrate.load_migrations())}", 0)
+
+
+def test_the_pending_migrations_queue_for_a_vacuum(hub_db: HubDatabase, tmp_path: Path) -> None:
+    """PostgreSQL ends an automatic vacuum only for somebody who queues for its table. Red before: the run only tried
+    again and again, so it failed beside a vacuum of more than a minute."""
+    _released(hub_db, tmp_path)
+    queued = (
+        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
+        " AND cardinality(pg_catalog.pg_blocking_pids(pid)) > 0"
+    )
+    with (
+        hub_db.admin() as admin,
+        hub_db.connect(hub_db.owner_role) as vacuum,
+        ThreadPoolExecutor(max_workers=1) as threads,
+    ):
+        with vacuum.transaction():
+            vacuum.execute("LOCK TABLE hub.row_history IN SHARE UPDATE EXCLUSIVE MODE")
+            running = threads.submit(run_migrate, hub_db.migrate_env())
+            end = time.monotonic() + 30
+            while admin.execute(queued).fetchone() == (0,):
+                assert time.monotonic() < end
+                assert not running.done()
+                time.sleep(0.01)
         assert running.result(60) == (f"applied {len(migrate.load_migrations())}", 0)
 
 
