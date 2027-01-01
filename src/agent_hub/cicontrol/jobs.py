@@ -18,7 +18,8 @@ When one comes back, the hub brings the heads it took to their end: it follows t
 into the checks (`store.follow`) and writes the check runs. A start somebody gave (`agent_hub.cistart.routes`) wakes
 `cicontrol.plan`, as does a changed pull request (`agent_hub.pulls.told.announce`) and a task that closed or opened
 again (`signals`). While a pull request without a task is too young to count as one no task leads, a plan wakes the next
-one for the moment it does (`store.settles`). A plan that left a change out because another pass held the lock of the heads wakes the next one after `TAKEN_S`. A plan
+one for the moment it does (`store.settles`). A plan that left a change out because another pass held the lock of the
+heads wakes the next one after `TAKEN_S`. A plan
 tells the open pages of a task whose waiting checks changed (`waits.tell`) right after the commit of that change, and
 wakes `cicontrol.statuses` at its end, also at one by a failure: that job takes the lock of the heads, so a wake in
 between could make the plan leave its next change to a later pass. It wakes `cicontrol.statuses` once more
