@@ -1,6 +1,7 @@
 """U-HUB-attention (timing, ADR-1191 sections 2 and 6): the read of the attention inputs (`agent_hub.attention.store.
 read_inputs_all`, which every refresh of a task's record runs) answers within the maximum in every single run beside
-`ROWS` links and `ROWS` operations of another task, and its statement reads neither table by a sequential scan.
+`ROWS` links, as many watch rows of them and `ROWS` operations of another task, and its statement reads none of these
+tables by a sequential scan (`scanned`).
 
 On develop 57db10d its statement took 120.2 ms in the volume test of #1939, which seeds 1,000,000 links of one other
 task: the task is a parameter of the correlated lookups, so the planner estimated every link to be the task's, expected
@@ -15,6 +16,7 @@ trigger runs for them (history, not writes of the hub), as `tests/platform/hub/v
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -40,9 +42,9 @@ ROWS = 1_000_000
 """Links and operations of the other task: the volume of #1939's test that found the overrun."""
 RUNNING = 3
 """Running operations of the other task among its `ROWS`, so its own lookup finds one."""
-SEEDED = ("hub.task", "hub.session", "hub.pr_link", "hub.operation")
-SCANNED = ("Seq Scan on pr_link", "Seq Scan on operation")
-"""What the statement's plan never holds: a scan of a table that grows with every task's history."""
+SEEDED = ("hub.task", "hub.session", "hub.pr_link", "hub.pr_link_watch", "hub.operation")
+SCANNED = ("pr_link", "pr_link_watch", "operation")
+"""The tables that grow with every task's history: the statement's plan never holds a scan of one (`scanned`)."""
 
 
 def _v7() -> UUID:
@@ -50,6 +52,13 @@ def _v7() -> UUID:
     raw = bytearray(uuid4().bytes)
     raw[6] = (raw[6] & 0x0F) | 0x70
     return UUID(bytes=bytes(raw))
+
+
+def scanned(plan: str) -> list[str]:
+    """The tables of `SCANNED` a text plan reads by a sequential scan, compared by their whole names: `pr_link` is also
+    the beginning of `pr_link_watch`."""
+    read = set(re.findall(r"Seq Scan on (\w+)", plan))
+    return [table for table in SCANNED if table in read]
 
 
 _TASK = (
@@ -65,6 +74,11 @@ _LINKS = (
     " SELECT %(wg)s, 1, rpad(md5('tag-' || n), 42, 'x') || 'A', %(task)s, %(session)s,"
     " %(now)s - make_interval(secs => n) FROM generate_series(1, %(rows)s) AS n"
 )
+_WATCHES = (
+    "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at)"
+    " SELECT l.wg_id, l.epoch, l.tag, 'clean', %(now)s, %(now)s FROM hub.pr_link l"
+)
+"""The hub read each link of the other task as open: an empty table is scanned whatever the statement asks."""
 _OPERATIONS = (
     "INSERT INTO hub.operation (id, task_id, session_id, org_id, wg_id, device_id, actor_id, type, state, created_at,"
     " decided_at)"
@@ -76,7 +90,8 @@ _OPERATIONS = (
 
 def _seed(database: HubDatabase) -> tuple[UUID, UUID]:
     """An organization with two idle tasks, each with its main session: the measured one without links or operations,
-    the other with `ROWS` open links and `ROWS` operations, `RUNNING` of them running. The two task IDs."""
+    the other with `ROWS` open links, a watch row of each, and `ROWS` operations, `RUNNING` of them running. The two
+    task IDs."""
     org, wg, owner = _v7(), _v7(), _v7()
     measured, other = _v7(), _v7()
     sessions = {measured: _v7(), other: _v7()}
@@ -102,6 +117,7 @@ def _seed(database: HubDatabase) -> tuple[UUID, UUID]:
             "running": RUNNING,
         }
         admin.execute(_LINKS, values)
+        admin.execute(_WATCHES, values)
         admin.execute(_OPERATIONS, values)
     return measured, other
 
@@ -153,7 +169,7 @@ def test_the_attention_inputs_read_no_other_tasks_links_or_operations(
             str(row[0])
             for row in connection.execute(f"EXPLAIN (ANALYZE) {query}", {"tasks": [measured], "now": now}).fetchall()
         )
-        assert not [scan for scan in SCANNED if scan in plan], plan
+        assert not scanned(plan), plan
         assert "pr_link_task_open" in plan, plan
         assert "operation_task_running" in plan, plan
         # what the derivation finds: the other task's open link and running operation, none for the measured task
