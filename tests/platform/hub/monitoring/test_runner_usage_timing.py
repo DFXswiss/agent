@@ -13,7 +13,7 @@ Measured at the hub (`HubTime`: from the request handed to the application to th
 per range everybody, the first page of 10, the first page of 200 and the 200 after the first page of 10, `TRIES`
 requests each, the first one after the estate was written included. Each statement of the route is measured by the
 hub's own timing (`agent_hub.http.timing.TIMINGS`), and the statement budget of the test run fails the test on any one
-over 100 ms as well. The bound holds for the slowest single request and statement; no percentile and no average
+over the maximum as well. The bound holds for the slowest single request and statement; no percentile and no average
 decides."""
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from typing import Any, cast
 
 import pytest
 
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.monitoring import capacity, rollup
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
@@ -33,8 +33,8 @@ from tests.platform.hub.monitoring.test_rollup_pass_timing import LIFE, SAMPLES,
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.scheduler.test_runner_version_timing import HubTime
 
-BOUND = 0.1
-"""ADR-1191 section 1: every request and every statement within 100 ms, each single one."""
+BOUND = maximum.of_seconds("GET /v1/monitoring/runner-usage")
+"""ADR-1191 section 1: every request and every statement within the maximum, each single one."""
 ROUTE = "/v1/monitoring/runner-usage"
 TRIES = 20
 PEOPLE = 300
@@ -93,7 +93,7 @@ def usage_estate(watch: Watch, migrated_db: HubDatabase) -> None:
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
 @pytest.mark.usefixtures("usage_estate")
-def test_the_runner_usage_answers_every_request_within_100_ms_at_production_volume(
+def test_the_runner_usage_answers_every_request_within_the_maximum_at_production_volume(
     watch: Watch, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     stack = watch.hub.app.middleware_stack
@@ -103,9 +103,9 @@ def test_the_runner_usage_answers_every_request_within_100_ms_at_production_volu
     runs: dict[str, list[float]] = {}
     record = timing.TIMINGS.statement
 
-    def statement(owner: str, shape: timing.Shape, seconds: float) -> None:
+    def statement(owner: str, shape: timing.Shape, seconds: float, *limit: float) -> None:
         # every single run of each statement shape of the route
-        record(owner, shape, seconds)
+        record(owner, shape, seconds, *limit)
         if ROUTE in owner:
             runs.setdefault(f"{shape.digest} {shape.text}", []).append(seconds)
 

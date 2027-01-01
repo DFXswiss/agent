@@ -532,7 +532,7 @@ def test_the_migration_raises_a_total_below_the_largest_vm(hub_db: HubDatabase, 
 
 
 def test_a_whole_night_of_one_repository_is_planned_and_stopped(writer: psycopg.Connection[Any], repo: UUID) -> None:
-    """The size of the largest repository of today, doubled; a statement over 100 ms fails every hub test."""
+    """The size of the largest repository of today, doubled; a statement over the maximum fails every hub test."""
     tests = [store.Planned(rules.TEST, 4, number, (("test-results", f"run {number}"),)) for number in range(500)]
     times = [("response-times", f"GET /v1/{number}") for number in range(1500)]
     batches = [tuple(times[at : at + rules.MAX_ROWS]) for at in range(0, len(times), rules.MAX_ROWS)]

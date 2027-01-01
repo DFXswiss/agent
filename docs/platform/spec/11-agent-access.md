@@ -1175,7 +1175,7 @@ commands and options as `agent-platform <group> --help` lists them):
     the categories `applescript` and `browser` join `host allow`.
     The agent of a platform session (a hosted orchestrator or hosted session) never switches, polls, answers or releases (`403 personal_agent_only`): only the user's personal agent tool is the bridge.
     Errors: `invalid_argument` (reasons `wg`, `task`, `category`, `minutes`), `state_damaged` (`host.json`).
-    The hub's long poll `POST /v1/me/host/poll` (held up to 20 s) is an open call under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6)
+    The hub's long poll `POST /v1/me/host/poll` (held up to 20 s) has a higher maximum with that reason ([E-87](../KONZEPT.md#e-87), [ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md))
 - Command: `diagnose [--task <id>]`
   - Effect: why a task does not start: device, assignment, model access, credentials (incl. expiry; the subscription logins of every provider, a finding only while none of them can be used; an expired one can be used only when a device renews it: an `oauth_login` with its refresh token), last transition, with `reason` and `next` from fixed lists;
     the logins are judged over every own record, listed or not: one with a valid login that serves a session (as the one of the own sessions or by its use) leaves no finding, a login whose record is only measured is `claude_unused` or `openai_unused`, whose `next` is `subscriptions use` and whose `subscription_ids` name the records, also those the list leaves out;

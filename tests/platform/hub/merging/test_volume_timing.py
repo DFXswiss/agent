@@ -1,5 +1,5 @@
 """U-HUB-merging (timing, ADR-1191 section 6; follow-up of #4452, point 5 of the second analysis): the statements whose
-work had no bound stay below 100 ms on every call at a volume far above production's, and read by their index.
+work had no bound stay below the default maximum on every call at a volume far above production's, and read by index.
 
 - 1,000 requests of ONE pull request (499 `merged` at other heads and at the head asked for, 500 `refused`, one live):
   the record of the merge at a head (`requests._MERGED_AT`, partial index `merge_request_merged_head`), the lock of the
@@ -18,7 +18,7 @@ work had no bound stay below 100 ms on every call at a volume far above producti
 The cost of the gesture migration (`20261230080000_release_gesture`) is printed, not bounded: its parse of 10,000 stored
 signatures (`hub.release_gesture_r`) in one statement, which is how long it holds the approval tables
 (`SHARE ROW EXCLUSIVE` of its triggers) at that many rows. The first execution of every statement, before any plan or
-repeated call, and each of the `CALLS` calls after it stay below 100 ms (ADR-1191 section 1); the 99th percentile and
+repeated call, and each of the `CALLS` calls after it stay below `BOUND_SECONDS` (ADR-4525); the 99th percentile and
 the median are printed only as an aid."""
 
 from __future__ import annotations
@@ -195,7 +195,7 @@ def _planned(writer: psycopg.Connection[Any], statements: dict[str, tuple[str, A
 
 
 @pytest.mark.timing
-def test_the_statements_without_a_bound_stay_below_100_ms_at_volume(
+def test_the_statements_without_a_bound_stay_below_the_default_maximum_at_volume(
     owner: psycopg.Connection[Any], writer: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     for statement in VOLUME.split(";"):

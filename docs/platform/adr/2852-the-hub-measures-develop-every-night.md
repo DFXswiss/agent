@@ -166,14 +166,14 @@ Amended on 2026-12-31 ([#4851](https://github.com/DFXswiss/agent/pull/4851)): th
     That holds for checks that are workflows on GitHub.
     The platform's own CI checks of a repository (`.agent/ci.json`) belong to pull requests of a session, so this pull request gets none of them.
     Such a repository needs no exemption: GitHub demands none of these checks for a merge, and the person who merges sees the results in the text.
-18. A value of production over 100 ms stays when the VM was faster, together with its ignore: the repository's script leaves the row as it was, and the text names it under "Slow value kept" with both values.
+18. A value of production over the maximum of its endpoint stays when the VM was faster, together with its ignore: the repository's script leaves the row as it was, and the text names it under "Slow value kept" with both values.
     A value of the volume scenes stays the same way, and the hub does not know which of the two a row holds, so the text names neither (amendment of 2026-12-30, [#4536](https://github.com/DFXswiss/agent/pull/4536)).
     It stays only while its row holds nothing back until the values of the next night can be merged: its ignore still holds 48 hours ahead, or the value is at most 24 hours old.
     After that the script enters the VM's value (amendment of 2026-12-30, [#4486](https://github.com/DFXswiss/agent/pull/4486)): merging the pull request has to be enough, and no run and no person renewed a kept row, so it would have turned develop and the release red for good.
     The value of production is not lost: `production-values.csv` keeps it, and the check of the response times names it.
     A script may also give a row nobody measured, such as one that left the list and came back, its value of production back before it enters a faster result, and the pull request carries that line (amendment of 2026-12-30, [#4536](https://github.com/DFXswiss/agent/pull/4536)): left out, the row would hold no run and be due again every night.
     Nobody measured a row whose line in the file holds no run, or whose row in develop's list with its entries holds none: after the row left the list and came back, its line may still hold the run from before ([ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) point 3).
-    The hub reads no `production-values.csv` for it and knows the line by what no result of the run can be: nobody measured the row, its new value is over 100 ms and from before the run began, and the VM was not slower.
+    The hub reads no `production-values.csv` for it and knows the line by what no result of the run can be: nobody measured the row, its new value is over the maximum of its endpoint and from before the run began, and the VM was not slower.
     Whether it was says the duration it reported; its verdict says so only when it reported none (amendment of 2026-12-31, [#4596](https://github.com/DFXswiss/agent/pull/4596)).
     Such a line only makes a row worse than its VM found it, so it hides nothing, and the text names it under "Slow value kept" as well.
 19. A VM downloads its source itself: the measured commit and, when it measures, the repositories its entry names in `beside`, each at the head of develop at the start of the run.

@@ -1218,6 +1218,9 @@
    "MAX_BUCKETS": "rate",
    "MAX_STREAMS_PER_USER": "open"
   },
+  "src/agent_hub/http/maximum_table.py": {
+   "MAXIMA": "time"
+  },
   "src/agent_hub/http/readlog.py": {
    "MAX_KEYS": "answer"
   },
@@ -1227,7 +1230,8 @@
   },
   "src/agent_hub/http/timing.py": {
    "MAX_SHAPES": "answer",
-   "MAX_STATEMENT_KEYS": "answer"
+   "MAX_STATEMENT_KEYS": "answer",
+   "limit": "time"
   },
   "src/agent_hub/images/routes.py": {
    "max_bytes": "size"
@@ -1740,12 +1744,17 @@
    "SETTLE_MAX": "page",
    "UNREAD_MAX": "page"
   },
+  "src/agent_hub/pulls/list_entries.py": {
+   "DEFAULT_MAX_MS": "time",
+   "limits": "time"
+  },
   "src/agent_hub/pulls/lists.py": {
    "MAX_CORES": "integer",
    "MAX_DURATION": "integer",
    "MAX_ENTRY_BYTES": "size",
    "MAX_FILES": "answer",
-   "MAX_ROWS": "answer"
+   "MAX_ROWS": "answer",
+   "maximum": "time"
   },
   "src/agent_hub/pulls/overview.py": {
    "MAX_REPOS": "setting",
