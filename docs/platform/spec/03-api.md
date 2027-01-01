@@ -1204,6 +1204,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     A malformed value of one of them is `400 request_invalid` at its name
   - Stored states (contracts/changes/PULLS-LINK-STATES.md, KONZEPT E-101): every row, also of the read of one link, carries `state`, `state_reason`, `opened_at`, `opened_known`, `age`, `stale`, `watch`, `untold`, `auto_merge` and `obligation` as the job `contexts.link_states` stored them (`hub.pr_link_state`, 02-data-model.md); the request computes none of them.
     An open pull request whose branch is in a fork of a coordinated repository also carries `fork: true` (contracts/changes/PR-LINK-FORK.md): the hub starts none of its checks and does not merge it; every other row has no `fork`.
+    The `auto_merge` of the `link` of `pr-involvement` is that stored one too.
     A link no pass has looked at yet carries no `auto_merge` and no `person_id`, and no figure and no list of a workgroup with `state` holds it.
     `open`: the hub holds the pull request as open; `ended` (`state_reason` `merged` or `closed`): it holds it as ended, or a device reported the end; `unknown` (`not_core`, `not_tied`, `not_read_yet`, `read_failed`): it knows neither, and the link is in no open list and no open figure.
     What the hub holds is the newest successful evidence of its reader's row and of its own read of the named pull request, of the same moment the end; a failed read is none.
@@ -2802,6 +2803,7 @@ A device whose runner stays below the minimum version (KONZEPT E-89) is the poin
   start, §4.6.2 point 8, without counting as a start failure).
   Attempt n waits 30 s, 2 min, 10 min (task `scheduling`, reason `recovering`); a
   prompt of a person ends the wait.
+  The job `scheduler.reschedule` places it when that time comes, not only with its next pass of every 15 s.
   After three attempts in a row since the last session a person caused or the last
   session that finished a turn and went on with the next (`working`, an `idle` that is no cut, a later `working`):
   audit `session.recovery_exhausted`,
@@ -4403,7 +4405,7 @@ The kind `model.access_none` (2026-12-14) has the detail `{until}`, the release 
 
 The kind `deploy.attention` (ADR-849 section 7) has the `ref` `deploy:<target>:<request ID>` and the detail `{target, request}`, opens the approval page of the request (target kind `deploy` `{org, deploy_target, request}`) and is pushed with the variant `deploy`.
 
-The kind `workgroup.merge_constraints` (ADR-1316 D-7, to the organization's admins, at most once per workgroup and settings event) has the `ref` `<cause>:<scope_seq>` and the detail `{cause, scope_seq}` (`stale` or `disputed`, the newest settings event), opens the settings of the workgroup (target kind `workgroup_settings`), where the step that repairs it is, and is not pushed.
+The kind `workgroup.merge_constraints` (ADR-1316 D-7, to the organization's admins, at most once per workgroup, settings event and cause) has the `ref` `<cause>:<scope_seq>` and the detail `{cause, scope_seq}` (`stale` or `disputed`, the newest settings event), opens the settings of the workgroup (target kind `workgroup_settings`), where the step that repairs it is, and is not pushed.
 
 The kind `measuring.standstill` (ADR-2852) has a measuring run as its `ref` and the detail `{run}`, and opens the page of the organization's measuring runs (target kind `measuring` `{org}`); it is not pushed.
 
@@ -5356,6 +5358,7 @@ No request contacts an environment: the job `ops.probe` does, and the list reads
   - `kind` is `hub_env`, which needs `origin` (`https`, a lower-case host name with a dot, an optional port, nothing else), or `live_tests`, which has none (`400 request_invalid` otherwise).
   - `log_store` (only `hub_env`, default true) says whether the environment has a log store; without one the source has no item `log_access`.
   - `interval_seconds` (only `live_tests`, 60 to 86400, default a day) says how often the tests run; a run counts for three intervals, at most 26 hours.
+  - An optional field is left out or has a value; a null is `400 request_invalid`.
   - `name` has lower-case letters, digits and hyphens, at most 63; a name a live source has is `409 conflict`, a 21st live source `413 quota_exceeded`.
   - `token` is the report token, answered only here.
 - `GET /v1/platform/ops-sources` (browser, `platform:admin`, read resource `platform.ops_sources`): `{sources:[{id, kind, name, origin, log_store, interval_seconds, created_at, retired_at, items}], truncated}`, live sources first, at most 100.
@@ -5369,7 +5372,7 @@ No request contacts an environment: the job `ops.probe` does, and the list reads
   - `{kind:"host", at, cpu_ratio, mem_used_bytes, mem_total_bytes, disk_used_bytes, disk_total_bytes}` from a `hub_env`; `cpu_ratio` is the busy share of all cores from 0 to 1.
   - `{kind:"log_access", at, ok}` from a `hub_env` with a log store.
   - `{kind:"live_tests", environment, started_at, ended_at, exit_code, passed, failed, tests?}` from a `live_tests` source.
-    `tests` names at most 200 single tests `{name, group, result, duration_ms}`, `name` at most 120 and `group` at most 60 characters without a control character, `result` `passed` or `failed`; more of a result than the run counted are refused.
+    `tests` names at most 200 single tests `{name, group, result, duration_ms}`, `name` at most 120 and `group` at most 60 characters without a control character (U+0000 to U+001F, U+007F to U+009F), `result` `passed` or `failed`; more of a result than the run counted are refused.
   - A missing, unknown or retired token and a kind the source may not send are all `401 unauthorized` without a detail.
   - A body that is none of the three, more used than there is, a run that ended before it started and a time more than 5 minutes ahead are `400 request_invalid` without a detail, a larger body `413 size_exceeded`.
   - The route has the rate class of anonymous requests (§12), and its success is the generic audit row `request.write`.
@@ -6079,8 +6082,11 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     A minute has the lowest share of the words whose window had not ended, so an idle executor's word of an ended window names no consumption; in an hour without a live minute of the identity each step takes the lowest share the hub's own clients saw in the hour (`hub_share_min`), and without a word of theirs it is null while an idle executor repeats such a word.
     An hour names the lowest share left in it, also when GitHub changed the limit within the hour.
     `now` is `{limit, remaining, percent, reset_at}` of the executors' merged view or of the hub's own newest word, whichever shows more used, or null, `scarcest` the identity with the smallest current share before rounding, `held` the requests held for the quota in the window, all lanes, the hub's own included.
-    `free` is `{limit, remaining, percent, usable, live, reset_at}` of all identities with a live word together, or null unless `kept.state` is `current`.
-    `limit` and `remaining` are the sums over those identities, `percent` the free share of them (rounded as `values`), `live` their number and `reset_at` the reset of the scarcest one.
+    `free` is `{limit, remaining, percent, usable, live, reset_at}` of all identities with a live word, or null unless `kept.state` is `current`.
+    `percent` is the product of their free shares, each before its rounding, and only the product is rounded (as `values`): 40.2 % and 92.6 % make 37.2 %.
+    Every identity counts alike whatever its limit, one that is used up makes it 0, and one without a live word is no factor.
+    `limit` and `remaining` are the plain sums over those identities, for information alone: `percent` does not follow from them.
+    `live` is their number and `reset_at` the reset of the scarcest one.
     `usable` counts those with something left and not below the floor under which a read is held (`view.floors`).
     `kept` is `{state, as_of, valid_until, then, read_at}`: whether these kept figures are the current ones, and the time of the job's last pass (null while there was none).
     `current`: a pass of the last 60 seconds found live windows and none has ended since; `none`: such a pass found no identity with a live window; `renewing`: a window the figures count ended since, and the next pass within ten seconds works them out again; `behind`: no pass for 60 seconds.
@@ -6114,7 +6120,7 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     Default `24h`; another `range` or `sort` and an `after` that is no `next_after` are `400 request_invalid`.
 - Method and path: `GET /v1/platform/alerts` **(new, ADR-4754)**
   - Auth, right: browser, `platform:admin`
-  - Answer: `{alerts:[{rule, title, severity, component, operator, threshold, for_seconds, labels, device_name, state, since, value, reason, evaluated_at, stale_at}]}`: every alert rule of the platform (`08-monitoring.md` §6.5) as the jobs `alerts.evaluate` and `alerts.connections` stored it last, at most 1428 rows (read resource `platform.alerts`).
+  - Answer: `{alerts:[{rule, title, severity, component, operator, threshold, for_seconds, labels, device_name, state, since, value, reason, evaluated_at, stale_at}]}`: every alert rule of the platform (`08-monitoring.md` §6.5) as the jobs `alerts.evaluate` and `alerts.connections` stored it last, at most 1449 rows (read resource `platform.alerts`).
     A rule has one row, or one per series that is not in order; the rows stand in the stored order: firing critical, firing warning, pending, no data, in order.
     `state` is `firing`, `pending`, `no_data` or `ok`; `no_data` names its `reason`, and the reason `more_series` says that a rule has more series that are not in order than the list shows.
     From `stale_at` on a reader shows the state as unknown, also an `ok`.
@@ -6350,7 +6356,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - `counted_at` is when the hub last checked the figures against its rows after it worked out every pull request of the organization, null before the first time; every value of the answer is stored by the job `coordinator.next_steps` (`hub.core_pull_counted`, `hub.core_pull_figure`).
   - Query `wg` and `person` (optional, IDs): every count and figure holds only the open pull requests whose responsible task lies in that workgroup, and with `person` whose responsible person is that person; a malformed ID is `400 request_invalid` at its name.
     `person` needs `form`, here, in `open-list`, `open-all` and `open-history`: without it a client from before, which means that person's pull requests of every workgroup, gets `409 client_outdated`.
-  - With `form=3` (ADR-1516 section 16, contracts/changes/PULLS-PERSON-BARS.md), here, in `open-list` and in `open-all`, `person` without `wg` is that person in every workgroup the caller reads.
+  - With `form=3` (ADR-1516 section 16, contracts/changes/PULLS-PERSON-BARS.md), here, in `open-list`, in `open-all` and in `open-history`, `person` without `wg` is that person in every workgroup the caller reads.
     It may also be `none` (without a responsible task) or `hidden` (the responsible task lies in a workgroup the caller does not read), neither with `wg` (`400 request_invalid` at `/person`).
     With `form=2` a person without `wg` is that person in the default workgroup.
   - `people` (`[{person, open}]` or null) are the open pull requests per responsible person, the largest first, `person` an ID, `none` or `hidden`; they add up to `total`.
@@ -6448,6 +6454,15 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - Also in the answer since ADR-4518: `coverage`, `[{slot, repos}]`, how many repositories the points count.
     The first entry holds for the start of the window, each later one for the slot from which another number of repositories counts; it is empty while the hub settled no window with it.
     So a step of the line at such a slot comes from the repositories; a repository counts from its first complete read on, and no earlier slot is counted again.
+  - With `form=3` (ADR-1516 section 17, contracts/changes/PULLS-COURSE.md) the answer is another one: `{slot_seconds, days, counts, state, counted_at, failed_since, held_since, points}`, each point `{at, open}`.
+    - Query: `days` and `age` as above; `person` means what it means in `open-counts` with `form=3`, also `none` and `hidden`; `wg` is `400 request_invalid`.
+    - Every point counts the repositories `open-counts` counts now, for that person and age, at the start of its slot of 1800 seconds; a pull request counts for the person responsible for it today.
+      The last point is the `total` of `open-counts` for the same filter, from the same snapshot of the database.
+    - `state` is `ready`; `building` while the hub counts the past for the present repositories and the workgroups the caller reads; `none` while `total` is null.
+      `points` is empty in the last two, and holds up to 1,441 entries in the first.
+    - `failed_since` is the time since which the hub's read of a past the course waits for fails, null while none does and unless `state` is `building`; the hub tries again every five minutes.
+      `held_since` is the time since which the hub's budget of requests to GitHub holds such a read, null while it holds none and unless `state` is `building`; the read goes on by itself.
+    - The job `pulls.course` stores the lines (`hub.pull_course_line`), from the times the job `pulls.lives` reads from GitHub; the request reads one line and adds up nothing.
 - Method and path: `GET /v1/orgs/{org}/pulls/states` **(new, [ADR-4518](../adr/4518-the-pull-requests-page-covers-every-repository-of-every-webhook-owner.md))**
   - Auth, right: browser, `org:member`; for a program that follows pull requests, such as `agent-platform pr list`, and for the state of a linked pull request in the web client.
   - Query: `after` (optional), the `next` of the page before, which is the `id` of its last pull request.
@@ -6782,7 +6797,8 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     the runner passes it on with every export order to a guest with `CHECKPOINT-EXCLUDE` and orders none without it), and the sign that it takes `size` with a chunk upload and refuses an object declared above its limit at the first chunk (ADR-111, addendum "a refused checkpoint stores nothing"; a runner sends `size` only to a hub that sends it); `contexts.api` 1: the limits and `size` alone;
     2 (ADR-072 addendum 2026-12-12): the hub also takes a checkpoint without workspace in `session.context_restored` - `workspace` `git` or `git_unsaved` with `unsaved` (the number of files git did not hold, null when not counted) - and stores `context_reason` `workspace_from_git` or `workspace_unsaved`;
     a runner names those only to a hub with `api` 2 or more and reports `full` or `partial` without `unsaved` to an older one;
-    3 (ADR-4681 section 8): the hub also takes the outbox audit `session.rest {workspace, terminal}`, which a runner sends to no older one); `context_refused` (instead of `context`, §4.6.3):
+    3 (ADR-4681 section 8): the hub also takes the outbox audit `session.rest {workspace, terminal}`, which a runner sends to no older one;
+    4 (ADR-4681 section 8): that audit also takes `attaches`, and a terminal tunnel the header `Agent-Terminal-Attach`; a hub with 3 gets no `attaches`, and `unknown` instead of `git`); `context_refused` (instead of `context`, §4.6.3):
     the checkpoint a main session must not restore because a start from it failed, or - `reason: "model_family"`, ADR-791 - because its conversation crossed provider families, or - `reason: "context_overflow"`, ADR-064 §1a - because its own session failed `context_overflow` (the runner starts a new conversation, emergency path `context_overflow`);
     `overflowed_sessions` (ADR-064 §1a, main sessions only, whatever is offered or refused): the task's sessions that failed `context_overflow`, none of whose checkpoints the runner restores, cached ones included;
     `context.family` (ADR-791): the provider family of the checkpoint's conversation, so the runner starts a new conversation (`model_family_changed`) when the restoring session is bound to the other family; `restore_reports: true`: this hub reads `restored_object` of a failed `session_transition` (outbox object below), and a runner sends that field only to a hub that sends this one;
@@ -6939,6 +6955,8 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
 - Endpoint: `GET /v1/device/terminal/{request}` (WebSocket)
   - Right: device_addressed: the device of an active `terminal.attach` root
   - Request → Response: the device's end of a terminal tunnel (ADR-544, §4.10): `{"type":"paired","session","access"}` once the person's client joined (the session the client named and the access the hub granted; the device refuses another session than its request's), then binary records relayed unchanged
+    The header `Agent-Terminal-Attach: <session>:<number>` names the main session and the number of its terminal (ADR-4681 section 8): the hub stores it before it pairs anybody, and closes the task by itself only after a `session.rest` whose `attaches` is at least that number.
+    A session that is not a main session of this device, a closed task or a malformed header refuses the join; an older runner sends none.
 - Endpoint: `GET /v1/device/workgroups/{wg}/tasks`
   - Right: device:wg
   - Request → Response: `?state=&before=&limit=` → task metadata as `GET /v1/workgroups/{wg}/tasks`
@@ -7546,6 +7564,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     A task with an early stop nothing settled since is closed by neither rule of this job, and the answer to a mere question settles none; its record says `blocked/ended_early`.
     It says `blocked/end_unchecked` where the guest reported for the last turn neither an early stop nor that it checked its end (`session.turn_checked`), which without an earlier early stop only the second rule takes as a reason to keep it open (ADR-4681 section 7).
     Neither rule closes a task whose close may lose something: the device must have reported for this rest that git holds every file and that no terminal is attached (`session.rest`), no change may wait for a pull request and no live subagent be left; the record then says `blocked/pull_missing`, `terminal_open`, `files_unsaved` or `files_unknown` (section 8).
+    That report must cover every terminal the session's device joined a tunnel for (`attaches`).
     Neither rule closes a task whose agent has not read what its last turn waited for while the wake for it may still come, `blocked/result_unread`: at most 75 minutes after the operation or the subagent ended, and never for one whose end wakes nobody (section 2).
     The state word of these records is `unknown`: they count as stuck, never as a result, and start no notification.
     It books `completed_by` `system` and audits `task.close {by:"system", reason:"result_delivered", at, pulls?}`, `at` the end of that turn.
@@ -7970,10 +7989,11 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
   - Request → Response: `act` `branch` (with `branch` a commit or push to it, without it a new branch), `pull` (`branch` is the head) or `change` (`number`), and the device's facts → `{writer:{identity,login,installed}}` or `{writer:null,reason}`.
     The facts: `fork=1` or `here=1` (the task wrote the branch last in a fork or in the repository), `wrote` (the ID of that write's event, a UUIDv7), `chosen=1`, `login` (the acting account) and `opened` (the record the task opened the pull request with).
     The company account that writes the repository in place of the acting account, which may only read it (`agent_hub.pulls.device_writer`): the platform's own GitHub App, enabled for the session's workgroup, where its installation reaches the repository as the hub keeps it, or for `change` exactly the App of the workgroup that opened the pull request.
-    `installed` is always true.
+    `installed` is always true, and the device takes no account without it.
     `reason` `session` (another device's or an unknown session), `fork` (the branch is in a fork and stays there), `chosen` (a pull request of a chosen account from a branch of the repository), `author` (no account of the workgroup opened the pull request) or `no_writer`: the acting account goes on as before.
     `reason` `unread` (the hub does not know whether an App of the workgroup reaches the repository) or `unknown` (nor whether the head of a pull request is in the repository): nothing is decided, and the device refuses the operation as `upstream_error`, as it does with `session`.
     A branch of a listed core repository is there or gone after its last delivered push or deletion (`hub.core_branch_place`), and unknown after a later push the hub never stored (`hub.gh_delivery_gap`); `here` counts only when `wrote` is not older than the deletion, and always without `wrote`.
+    It is unknown as well while the deliveries do not prove whether a push or a deletion of the same second was later (`present` NULL).
     One statement of indexed reads from the database, no request to GitHub (E-93); the device carries the answer out and decides nothing (`agent_runner.github.branch_home`, E-76).
     A malformed owner or name is `404 not_found`, anything else malformed or missing `400 request_invalid` with its pointer.
     Read audit `read.device.core_writer`
@@ -8539,10 +8559,11 @@ JSON bodies except tar streams.
     Until then, also after a resume on another VM, it sends the registration again without `again`, which the guest takes as at the hand-over (Review 2 of #2335 at 4872965, finding 2).
     Such a registration without `again` creates the continuation anew in two cases only, the first when the guest refused it at the same turn and the runner has not read that refusal yet.
     The second is when it goes to the guest of another VM than the one whose guest took it, whether the runner stored that guest's answer or not.
-    `attempt` (the same change, a UUID, only with `turn`, else `400 request_invalid`): the runner's identity of this registration; the row keeps the one of the newest registration it took and names it as `attempt` in its `prompt_accepted` and `prompt_refused`.
+    `attempt` (the same change, a UUID; without `turn` only since the guest change `COORDINATOR-ATTEMPT`, an older guest answers that `400 request_invalid`): the runner's identity of this registration; the row keeps the one of the newest registration it took and names it as `attempt` in its `prompt_accepted` and `prompt_refused`.
     The runner's attempts of one prompt ascend in the time that opens their UUIDv7; the guest keeps the newest it took after the row went, until the session is forgotten, and answers a registration with an older one `409 state_conflict`, creating and journaling nothing (Review 2 of #2335 at 217e299, point 2).
     The runner sends a new one with every registration that may create the row and the bound one with `again`, and a refusal settles the continuation `held` only when it names the bound one or none (Review 2 of #2335 at 25f020d, finding 3).
     So the refusal of an earlier registration that the runner reads after the row was created anew settles nothing.
+    Without `turn` it goes with every registration of a prompt with jobs of the coordinator, and once such an attempt is bound only the refusal that names it releases those jobs (#4786).
     After a lost VM, a continuation the old guest accepted but whose acceptance the runner had not read is created again on the new VM and can run a second time, as an instruction is handed again there; its effects outside the VM can then happen twice (no at-most-once guarantee, ADR-2194).
 - Endpoint: `POST /v1/sessions/{id}/control`
   - Request → Response: `{action:"interrupt"|"stop"|"suspend"|"end_turn"|"purge",task_id?}` → `{}`; `end_turn` (CHECKPOINT-CAUSE): a `working` session whose Stop hook never came ends its turn (journal `idle`, no key into the pane) only when it waits for input - its conversation ends with a final answer and was quiet for a minute, the pane shows an input box and no running turn -,
@@ -8650,7 +8671,7 @@ JSON bodies except tar streams.
 
 - Kind: `session.state`
   - Body: `{state,reason?,claude_session_id?,at}` incl. `prompt_accepted {prompt_id,attempt?}`, `prompt_refused {prompt_id,reason,attempt?}` and `sandbox_ready {question_rule?,question_attempt?}`.
-    `attempt` of `prompt_accepted` and `prompt_refused`: the runner's attempt of the newest registration with `turn` the row took (#2335, guest change `WORK-THROUGH-HANDOVER`).
+    `attempt` of `prompt_accepted` and `prompt_refused`: the runner's attempt of the newest registration the row took (#2335, guest change `WORK-THROUGH-HANDOVER`; without `turn` #4786, `COORDINATOR-ATTEMPT`).
     `question_rule` of a main session's `sandbox_ready`: the question rule of the start it accepts, null for none (#2310, guest change `WORK-THROUGH-ACCEPTED`).
     `question_attempt` of a main session's `sandbox_ready`: the runner's attempt of that start (#2335, guest change `WORK-THROUGH-HANDOVER`).
 - Kind: `session.output`

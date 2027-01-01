@@ -9,6 +9,8 @@
 //   that followed the same head again (`replaced_by`) may stand on a page not read yet: the page names the cursor it
 //   ends at (`ListPage.meta`), and
 // - `readLaterRuns` reads the newest event of each run behind that cursor, at most `NEWER_PAGES` pages of `NEWER_RUNS`.
+//   It names the runs of each page before their events reach the store, so a run behind the pages is never taken for one
+//   that began meanwhile, also when a later page fails.
 // - `readCiRun`: one run by its ID with every one of its events, and the newest event of the runs that began after it:
 //   one of them may have followed the same head again (`replaced_by`). It reads their pages until it meets the run, at
 //   most `NEWER_PAGES`.
@@ -176,7 +178,9 @@ export async function readCiRuns(
   };
 }
 
-/** The runs of `task` behind the cursor `from` of a page with the oldest first (`view`), the newest event of each. */
+/** The runs of `task` behind the cursor `from` of a page with the oldest first (`view`), the newest event of each.
+ *  `named` takes the runs of a page before their events enter the store; once it returns false nobody waits for this read
+ *  any more, and it ends without them. */
 export async function readLaterRuns(
   context: TasksContext,
   org: string,
@@ -184,12 +188,14 @@ export async function readLaterRuns(
   task: string,
   from: string,
   view: HubView,
+  named: (runs: readonly Pick<LaterRun, 'run'>[]) => boolean = () => true,
 ): Promise<readonly LaterRun[]> {
   const { generation } = context.store;
   const found: LaterRun[] = [];
   let before: string | null = from;
   for (let page = 0; page < NEWER_PAGES && before !== null; page += 1) {
     const read: HubRuns = await askRuns(context, task, before, NEWER_RUNS, 1, view);
+    if (!named(read.runs)) break;
     for (const { run, events } of read.runs)
       found.push({ run, entries: await take(context, org, wg, events, generation) });
     before = read.next;

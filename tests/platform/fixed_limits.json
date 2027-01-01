@@ -1770,6 +1770,10 @@
    "MAX_ROWS": "answer",
    "maximum": "time"
   },
+  "src/agent_hub/pulls/lives.py": {
+   "PAGES_MAX": "page",
+   "PASS_LIMIT_SECONDS": "time"
+  },
   "src/agent_hub/pulls/overview.py": {
    "MAX_REPOS": "setting",
    "OPEN_LIST_MAX": "answer"
@@ -3970,6 +3974,9 @@
   },
   "src/agent_hub/pulls/history.py": {
    "LIMIT 3": "page"
+  },
+  "src/agent_hub/pulls/lives.py": {
+   "LIMIT 2": "answer"
   },
   "src/agent_hub/pulls/tasks.py": {
    "LIMIT 2": "integer"
@@ -6717,6 +6724,9 @@
   "contracts/audit/session.pr_resealed.json": {
    "/properties/epoch/maximum": "integer"
   },
+  "contracts/audit/session.rest.json": {
+   "/properties/attaches/maximum": "integer"
+  },
   "contracts/audit/session.stopped_early.json": {
    "/properties/rule/maximum": "integer",
    "/properties/turn/maximum": "integer"
@@ -7415,6 +7425,7 @@
    "/$defs/body_audit/oneOf/39/properties/detail/properties/rule/maximum": "integer",
    "/$defs/body_audit/oneOf/39/properties/detail/properties/turn/maximum": "integer",
    "/$defs/body_audit/oneOf/40/properties/detail/properties/rule/maximum": "integer",
+   "/$defs/body_audit/oneOf/41/properties/detail/properties/attaches/maximum": "integer",
    "/$defs/body_audit/oneOf/42/properties/detail/properties/hosts/maximum": "answer",
    "/$defs/body_audit/oneOf/43/properties/detail/properties/count/maximum": "answer",
    "/$defs/body_audit/oneOf/44/properties/detail/properties/recipients/maximum": "answer",

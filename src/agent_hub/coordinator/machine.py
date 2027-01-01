@@ -139,6 +139,9 @@ no try. A Review 1 left over after its result holds nothing of Review 2, also wh
 (`Facts.gone`) without its result on the head is offered again - the same kind, run and facts as a new, undelivered job
 (`_interrupted`, kinds `REOFFER_KINDS`, at most `REOFFERS` times) - so `store.wake` starts a main session for exactly
 that job within the driver's interval, instead of the next job the facts would give.
+While the hub leads (ADR-4700 point 10) the same holds for a job whose session another main session took the place of
+(`Facts.lost`): that one is not gone, but it never got the job. It has `REVIEW_IDLE` of its first turn to go on with
+the work it took over; work of the task that cannot be for the job holds nothing.
 
 **A job nobody works on** (ADR-3364, while the hub leads): a delivered fix, conflict or ask job (`REST_KINDS`) whose
 head did not change while nobody works on the pull request - the session's turn ended, and no subagent, operation or
@@ -439,9 +442,9 @@ PARKED, TURN_HUNG = "parked", "turn_hung"
 SESSION_BUSY, SESSION_PAUSED, SESSION_UPDATING = "session_busy", "session_paused", "session_updating"
 SESSION_OFFLINE, NO_DEVICE = "session_offline", "no_device"
 TAKE_HOLDS = (SESSION_BUSY, SESSION_PAUSED, SESSION_UPDATING, SESSION_OFFLINE, NO_DEVICE)
-"""What keeps a session that does not take its job from being replaced (`Order.held`, `untaken`): an operation of its
-own runs, it is paused (a model quota, the credit or the budget), its device gets a new runner, its device is offline or
-came back just now, no device can take the next session."""
+"""What keeps a session that does not take its job from being replaced (`Order.held`, `untaken`): its turn or an
+operation of its own runs, it is paused (a model quota, the credit or the budget), its device gets a new runner, its
+device is offline or came back just now, no device can take the next session."""
 JOB_REASONS = (PARKED, TURN_HUNG, *TAKE_HOLDS)
 """The reasons of a job no session got yet that only a hub that leads or `untaken` names, each in an audit row with the
 job (`store._rows`): `parked` - it waits for the end of the session's turn (`Order.parked`); `turn_hung` - the hub
@@ -921,6 +924,10 @@ class Facts:
     """The task's newest main session ended at least ADR-1517's `GUARD_AFTER` ago, or the task has none
     (`store.gone`): a job delivered to a session that ended is offered again (module docstring, "An interrupted
     job")."""
+    lost: bool = False
+    """The delivered job of this pull request went to a main session another one took the place of since, that one had
+    `REVIEW_IDLE` of its first turn to go on with it, and nothing that can answer it runs (`store._lost`), read only
+    while the hub leads: the job is offered again, whatever else the task works on (`_interrupted`)."""
     operating: bool = False
     """An operation of the task is `accepted` or `executing` (`store.operating`): the session works on its job - a
     `test.run` of the review, for example - although no session runs, so a review run is not judged
@@ -1974,7 +1981,7 @@ def _decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, w
         state = _hiding(facts, state, now)
     elif state.waiting:
         state = _undelivered(facts, state, now)
-    elif facts.gone:
+    elif facts.gone or facts.lost:
         state = _interrupted(facts, state, now, make_id)
     if not facts.turn_ended and state.wait_reason is not None and not state.waiting:
         # a wait without a job whose session's turn runs: nothing is decided now, so the reason before may not hold
@@ -2420,9 +2427,9 @@ def _idle(facts: Facts, state: State, order: Order, now: datetime) -> bool:
     (`Facts.may_work`): a second job beside a running fix is worse than a late one. Work of another pull request does
     not count, and work the hub can tie to none (`Facts.untied`) holds the job no longer than the bound, which is at
     least `REVIEW_IDLE` and which no change of a subagent the hub ties to none starts again (`Facts.rested_since`,
-    ADR-4700)."""
+    ADR-4700). Nobody works on a job lost with its session (`Facts.lost`), whatever else counts as work."""
     working = facts.operating or facts.helping or facts.helper_busy_since is not None
-    if (working and not facts.untied) or facts.checking or facts.may_work:
+    if facts.checking or (((working and not facts.untied) or facts.may_work) and not facts.lost):
         return False
     if not facts.turn_ended or not facts.helpers_read:
         return False
@@ -2573,8 +2580,11 @@ closing, ask or write-back job: their comment or question may have reached GitHu
 
 def _interrupted(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
     """An interrupted job (module docstring): the step's own job was delivered, the session it went to is gone
-    (`Facts.gone`) and the head carries no result of it, so the same job - kind, run and facts - is offered again as a
-    new, undelivered job of the step, at most `REOFFERS` times; `store.wake` starts a main session for it at once. Its
+    (`Facts.gone`), or another one took its place without the job (`Facts.lost`), and the head carries no result of it,
+    so the same job - kind, run and facts - is offered again as a new, undelivered job of the step, at most `REOFFERS`
+    times; `store.wake` starts a main session for it at once where none runs. A conflict that is over needs none. One
+    lost to the session of today waits for a check run of the head that goes on (`Facts.checking`), at the latest
+    `CHECKS_WAIT` after its delivery; a review needs no check, and where no session is left nobody else reads one. Its
     step's wait counts from its new delivery. The light checks a first `review_1` job named are not named again: they
     were dispatched on this head already (ADR-1478, `State.lit`). Test (c) of 2026-12-23: the recovery took 41 minutes
     and the next session got `fix_checks` instead of the interrupted job."""
@@ -2583,8 +2593,12 @@ def _interrupted(facts: Facts, state: State, now: datetime, make_id: MakeId) -> 
         return state
     if state.step != STEP_OF[order.kind] or order.at != state.since or order.reoffered >= REOFFERS:
         return state  # not the step's own job any more, or offered often enough: the step's waits decide
-    if _answered(facts, order) or _rows_over(facts, state):
+    merges = facts.lost and order.kind == CONFLICT and facts.mergeable == CLEAN
+    if merges or _answered(facts, order) or _rows_over(facts, state):
         return state
+    writes = order.kind not in (REVIEW_1, REVIEW_2)
+    if facts.checking and not facts.gone and writes and now - _began(state) <= CHECKS_WAIT:
+        return state  # its result may be on its way, as in `_idle`
     if facts.records and outdated(order):
         return _anew(state, now)
     return _offered(facts, state, replace(order, reoffered=order.reoffered + 1), now, make_id)
@@ -2981,7 +2995,7 @@ def _review(
         return _first_review(facts, state, run, now, make_id, reviews=reviews)
     began = _began(state)
     fresh_invalid = review is not None and review.at >= began  # an invalid record from before the job is no result
-    if not fresh_invalid and _waits_device(facts, run):
+    if not fresh_invalid and _waits_device(facts, run) and not facts.lost:
         return _waiting(state, (REVIEW_WAITS_DEVICE, None, ()))  # its `REVIEW_WAIT` begins with its first turn
     started, refusals = _run_from(facts, run, began), _refusals(state)
     # a limit refused the subagent, so no review ran: no try, and the job comes again after a growing wait
@@ -3037,7 +3051,10 @@ def _run_ended(facts: Facts, run: int, began: datetime, now: datetime, refusals:
     job's delivery and since the newest state change of the task's main session or of a subagent - a subagent whose turn
     ended without an answer (the GitHub quota), or none started at all (a failed start). The session's turn has ended
     too: the machine decides only then (`decide`). An operation of the task that has not ended keeps the run open
-    (`Facts.operating`): the platform wakes the session when it ends, and `REVIEW_WAIT` still bounds the wait."""
+    (`Facts.operating`): the platform wakes the session when it ends, and `REVIEW_WAIT` still bounds the wait. The run
+    of a job lost with its session has ended (`Facts.lost`), also once `_interrupted` offered it often enough."""
+    if facts.lost:
+        return True
     return not _run_open(facts, run) and now > review_again_at(began, facts.helper_quiet_since, refusals)
 
 

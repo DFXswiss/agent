@@ -743,6 +743,17 @@ def test_only_real_work_a_reason_of_the_hub_and_a_fresh_job_are_reasons() -> Non
     assert reason_of(None, work, late) is None
 
 
+@pytest.mark.parametrize("name", [machine.PARKED, machine.SESSION_BUSY])
+def test_what_the_hub_says_on_an_undelivered_job_is_its_reason(name: str) -> None:
+    """Red before: only the reason of the step was read, so a job the hub names as waiting had none."""
+    work, late = Work("t1p1", "task", Plan()), START + timedelta(minutes=16)
+    named = {"parked": True} if name == machine.PARKED else {"held": name}
+    job = replace(_order(machine.CONFLICT), **cast(Any, named))
+    assert reason_of(machine.State(order=job), work, START) == "job: conflict (undelivered)"
+    assert reason_of(machine.State(order=job), work, late) == f"wait: {name}"
+    assert reason_of(machine.State(order=replace(job, delivered_at=START)), work, late) is None
+
+
 def _given(order: str, lost: str | None = None) -> Given:
     return Given(order, "review_1", None, "a" * 40, lost)
 
@@ -820,7 +831,14 @@ class _Hub:
         """What it says of the main session of a lost device (`actors.MOVED`)."""
         self.stored: list[tuple[str, tuple[object, ...]]] = []
         """Each statement the trial ran, and each device it reported as there or gone."""
-        self.scene = SimpleNamespace(device=SimpleNamespace(id="d"), other_device=SimpleNamespace(id="e"))
+        self.scene = SimpleNamespace(
+            device=SimpleNamespace(id="d"),
+            other_device=SimpleNamespace(id="e"),
+            wg_event=lambda _device, kind, ref: {"header": {"id": f"{kind} of {ref}"}},
+        )
+        self.outbox = SimpleNamespace(
+            position=lambda _device: 4, now=lambda: "now", event=lambda seq, _event: {"origin_seq": seq, "body": {}}
+        )
         self.looked = 0
         self.fresh = False
         """Whether it wrote a state since it was asked last."""
@@ -937,6 +955,20 @@ def test_named_work_nobody_does_fails_after_its_bound(reason: str) -> None:
     crew.wait(1)
     assert _judged(work, repo) == ["21 minutes"]
     assert _verdict(work, repo)[0].startswith("nobody does the work the hub names: ")
+
+
+@pytest.mark.parametrize("works", [False, True], ids=["at rest", "in a turn"])
+def test_a_job_that_waits_for_a_turn_nobody_has_fails_after_its_bound(works: bool) -> None:
+    """The name on the job excuses nothing: it says that a turn runs, so without one nobody does that work."""
+    crew, work, repo = _led(None)
+    job = replace(_order(machine.REVIEW_1), held=machine.SESSION_BUSY)
+    crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, order=job)]
+    crew.sessions["s"].state = "working" if works else "idle"
+    crew.wait(16 + 20)  # the sample of minute 16 is the first one after the job's own 15 minutes
+    assert _judged(work, repo) == []
+    work.ended = None
+    crew.wait(1)
+    assert _judged(work, repo) == ([] if works else ["21 minutes"])
 
 
 def test_a_named_wait_that_is_no_work_and_work_that_is_done_break_nothing() -> None:
@@ -1178,6 +1210,36 @@ def test_a_record_the_hub_does_not_take_at_once_is_named_and_given_again(
     assert [one[1:] for one in work.reviewed] == [(1, head, "clean")]
     # the runner sends the same request again after 503; after a refusal the reviewer makes a new one
     assert (len(crew.hub.sent), crew.hub.asked) == (2, requests)
+
+
+@pytest.mark.parametrize("state", ["accepted", "denied"])
+def test_the_operation_of_an_accepted_verdict_ends(state: str) -> None:
+    """Red before: it stayed `accepted` for ever, so the hub saw an operation of the task that went on. A lost review
+    job then came again only after four hours, and no turn of the task ever counted as one that hangs."""
+    work, repo = _merged([])
+    crew = _Alone(work, repo=repo)
+    crew.hub.answers = [
+        httpx.Response(200, json={"state": state, "review_record": {"accepted": state == "accepted"}}),
+        httpx.Response(503, json={}),  # the hub asks to wait: the same report comes a minute later
+        httpx.Response(200, json={"results": []}),
+    ]
+    head = repo.pulls[work.number].head_sha
+    helper = crew.helper(crew.sessions["s"], "review")
+    piece = helper.begin(Piece(work, "review", Given("one", machine.REVIEW_1, None, head), (1, head)))
+    crew.verdict(helper, piece, 1, head, 0)
+    crew.driver.run(AGAIN + 1, lambda: False)
+    if state == "denied":
+        assert len(crew.hub.sent) == 1
+        return
+    [_verdict_sent, _refused_end, end] = crew.hub.sent
+    first, result, last = end["items"]
+    assert [one["origin_seq"] for one in (first, result, last)] == [5, 6, 7]
+    assert [(one["body"]["operation_id"], one["body"]["state"]) for one in (first, last)] == [
+        (1, "executing"),
+        (1, "succeeded"),
+    ]
+    assert last["body"]["result_event_id"] == "operation.result of 1"
+    assert (crew.refusals, crew.driver.failures) == ([], {})
 
 
 def test_a_wait_for_a_head_replaced_meanwhile_is_normal() -> None:
