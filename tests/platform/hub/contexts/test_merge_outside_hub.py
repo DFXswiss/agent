@@ -188,7 +188,7 @@ def shown(ops: Ops) -> tuple[Any, Any] | None:
     with ops.hub.pool.connection() as connection:
         row = store.outside_of(connection, org, REPO.lower(), NUMBER)
         assert row is not None
-        hold = row.api(outside_merge.merger_of(connection, org, row))["hold"]
+        hold = row.api(holds=True)["hold"]
     return None if hold is None else (hold["reason"], hold["merged_by"])
 
 
@@ -1140,6 +1140,7 @@ def test_master_is_a_release_base_of_the_hubs_merge_outside_the_core_list() -> N
         "held:person",
         "held:stage",
         "held:asked",
+        "held:rules_release",
     }
 
 
@@ -1270,13 +1271,15 @@ def test_a_fork_or_a_protected_path_is_left_to_a_person_while_the_file_does_not_
 def test_a_build_whose_facts_do_not_read_still_names_who_can_merge(
     ops: Ops, facts: dict[str, Any], admin: bool, merger: str
 ) -> None:
-    """Red before: a time of another form is an error of its own kind, and the page of the records failed."""
+    """Red before: a time of another form is an error of its own kind, and whoever asked who can merge failed."""
     kept(ops, admin=admin)
     read(ops, READ)
     built(ops)
     whole = {**stored(guardless(), config=NO_FILE), **facts} if facts else {}
     ops.desk.execute("UPDATE hub.pull_record_pull SET merge_facts = %s, merge_failure = 'held:pr_text'", Jsonb(whole))
-    assert shown(ops) == ("pr_text", merger)
+    org = UUID(str(ops.desk.org))
+    with ops.hub.pool.connection() as connection:
+        assert outside_merge.merger_at(connection, org, REPO.lower(), NUMBER, "held:pr_text") == merger
 
 
 def test_a_hold_the_job_kept_while_github_answered_is_audited_once(

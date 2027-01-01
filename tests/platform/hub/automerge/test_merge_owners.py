@@ -50,7 +50,7 @@ from tests.platform.hub.automerge.test_selfmerge import (
 )
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.contexts.test_pr_watch import scene
-from tests.platform.hub.merging.support import Engine
+from tests.platform.hub.merging.support import Engine, ask, grant
 from tests.platform.hub.operations.test_readying_register import CLEAN, EveryOrg, Fixed
 
 __all__ = ["fresh_memory", "owner", "recorded"]  # the fixtures this module takes from its neighbours
@@ -521,7 +521,7 @@ def test_the_author_of_an_older_pull_request_of_the_number_counts_for_nobody(
     until the next read of the repository the mirror still holds the old pull request under the old GitHub ID, and its
     author is the owner's confirmed account. No task created the present one and the owner's task published its head
     (`HEAD_OWN` holds), so only the author decides: the old pull request's author says nothing about the present one,
-    which keeps the protected path (red before: `owners._ACCOUNT` read the mirror's row by its number alone and the
+    which keeps the protected path (red before: `owners.AUTHOR` read the mirror's row by its number alone and the
     hub merged it)."""
     switched(checkpoints, facts(**PROTECTED), repo=OTHER)
     authored(checkpoints, owner_role, "confirmed", earlier=earlier)
@@ -711,6 +711,76 @@ def test_a_lasting_refusal_stops_the_head(checkpoints: Checkpoints, state: str, 
     again()
     assert hub_pass(checkpoints) == 0
     assert len(owner_requests(checkpoints)) == 1
+
+
+def asked(checkpoints: Checkpoints) -> None:
+    """A person with a grant asks for the merge of the scene's head: the hub's queued request gives way."""
+    writer = checkpoints.scene.writer
+    grant(checkpoints, writer.id, repo=OTHER)  # refused where the person holds it already
+    status, body = ask(checkpoints, writer, NUMBER, repo=OTHER, head_sha=sha_of(HEAD))
+    assert status == 200, body
+
+
+def test_a_request_that_gave_way_lets_the_head_be_asked_again(checkpoints: Checkpoints) -> None:
+    """ADR-1660 section 4: the person's request that took the place of the hub's ends by a grant that ended. While it
+    lives nothing is asked beside it, afterwards the next pass asks once, however often that happens (red before: both
+    the hub's cancelled request and the person's ended one stopped the head for good)."""
+    switched(checkpoints, facts(**PROTECTED))
+    named(checkpoints, creator(checkpoints))
+    unlink(checkpoints)
+    for attempt in range(1, store.MAX_REFUSALS + 2):
+        again()
+        assert hub_pass(checkpoints) == 1
+        assert ("owner", key_of(attempt), "queued") in owner_requests(checkpoints)
+        again()
+        assert hub_pass(checkpoints) == 0
+        asked(checkpoints)
+        again()
+        assert hub_pass(checkpoints) == 0
+        assert ("owner", key_of(attempt), "cancelled") in owner_requests(checkpoints)
+        ended(checkpoints, "refused", "grant_revoked")
+    unlink(checkpoints, closed=False)  # a link that appears later orders the head as well
+    again()
+    assert hub_pass(checkpoints) == 1
+    assert [row[0] for row in owner_requests(checkpoints)].count("auto_merge") == 1
+
+
+@pytest.mark.parametrize(
+    ("state", "reason", "stopped"),
+    [
+        ("cancelled", "cancelled", False),  # the person's cancel of the request that took the place
+        ("refused", "github_refused", False),
+        ("refused", "grant_revoked", True),  # a person had cancelled the hub's own request before
+    ],
+)
+def test_a_persons_cancel_or_a_lasting_refusal_after_a_request_gave_way_stops_the_head(
+    checkpoints: Checkpoints, state: str, reason: str, stopped: bool
+) -> None:
+    switched(checkpoints, facts(**PROTECTED))
+    named(checkpoints, creator(checkpoints))
+    unlink(checkpoints)
+    assert hub_pass(checkpoints) == 1
+    asked(checkpoints)
+    ended(checkpoints, state, reason)
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.merge_request SET cancel_requested = %s WHERE origin = 'owner'", stopped
+    )
+    again()
+    assert hub_pass(checkpoints) == 0
+
+
+def test_a_links_request_that_gave_way_leaves_the_head_to_this_path_once_its_task_closed(
+    checkpoints: Checkpoints,
+) -> None:
+    switched(checkpoints, facts(**PROTECTED))
+    named(checkpoints, creator(checkpoints))
+    assert hub_pass(checkpoints) == 1
+    asked(checkpoints)
+    ended(checkpoints, "refused", "grant_revoked")
+    unlink(checkpoints)
+    again()
+    assert hub_pass(checkpoints) == 1
+    assert ("owner", key_of(), "queued") in owner_requests(checkpoints)
 
 
 def test_a_link_after_a_refusal_that_passes_orders_the_head(checkpoints: Checkpoints) -> None:

@@ -34,7 +34,10 @@ account, or whose task ended, has no link auto-merge would still take and so was
   policy version, an assessment that was unavailable or failed, a switch that was off) lets the next pass ask again,
   with the key of the next attempt (`key_of`), at most `store.MAX_REFUSALS` requests per head, so nothing loops. A
   request GitHub gave no answer (`PASSING`) says nothing about the head and is none of them: the next one follows at
-  the pace of the executor's growing waits (`merging.executor`).
+  the pace of the executor's growing waits (`merging.executor`). A request of the hub that gave way to the merge a
+  person asked for (`merging.requests.GAVE_WAY`) says nothing about the head either and is none of them: once the
+  person's request ended without the merge for a reason that says nothing about the head (the grant ended), the next
+  pass asks again; after the person's cancel of it, or a refusal of exactly the head, it asks nothing more, as before.
 - **Left alone** (`LEFT`, `LEFT_OUT`): a pull request decided without an order is left out of the selections of
   `hubdecide` on the same build of its facts for `LEFT_SECONDS`, before their limit, so pull requests that wait take no
   place of a finished older one and are not decided again under the audit lock with every pass (as `hubdecide.WAITING`
@@ -89,7 +92,8 @@ _TOLD_LOCK = threading.Lock()
 
 LASTING: LiteralString = (
     "('github_refused', 'workflows_permission_missing', 'stale_head', 'base_mismatch', 'not_open', 'branch_protected',"
-    " 'checks_not_green', 'approvals_missing')"
+    " 'checks_not_green', 'approvals_missing', 'base_rounds', 'base_unwritable', 'base_unverified', 'base_refused',"
+    " 'base_unknown', 'base_occupied', 'base_unsent', 'base_lost')"
 )
 """The ends of a request that refuse exactly the head (`store.HEAD_REFUSALS`, the same set as SQL): after one of them,
 or a person's cancel, this path asks nothing more for the head. Every other end passes (`policy_changed`,
@@ -103,27 +107,30 @@ PASSING: LiteralString = "('unclear', 'read_failed')"
 
 def head_asked(repo: LiteralString) -> LiteralString:
     """The head of the pull request `p` (with `org_id`, `number` and `head_sha`; `repo` its full name) needs no request
-    of this path (module docstring, "Once per head"): a request of another origin exists, or one of this path waits,
-    runs, merged, was cancelled or refused for a lasting reason (`LASTING`), or `store.MAX_REFUSALS` of this path
-    ended with an answer (not `PASSING`). One range of `merge_request_newest` each: `OFFSET 0` keeps the planner from
-    turning the `EXISTS` into one hashed read of every merge request (it did so in the window of
+    of this path (module docstring, "Once per head"): a request of it waits, runs, merged, was cancelled or refused for
+    a lasting reason (`LASTING`), one of another origin exists, or `store.MAX_REFUSALS` of this path ended with an
+    answer (not `PASSING`). A request of the hub that gave way to the merge a person asked for
+    (`merging.requests.GAVE_WAY`) is none of these, and where the head had one, the request of another origin that took
+    its place needs no other than a live, merged, cancelled or lasting one either: a grant that ended (`grant_revoked`)
+    says nothing about the head. One range of `merge_request_newest`, read by one aggregate, which the planner never
+    turns into a hashed read of every merge request (it did so with an `EXISTS` in the window of
     `hubdecide._UNLINKED_PULLS`, 3,000 rows of the measuring run of #3829, growing with all requests)."""
-    of_head: LiteralString = (
-        "FROM hub.merge_request m WHERE m.org_id = p.org_id AND m.repo = lower(" + repo + ") AND m.number = p.number"
-        " AND m.head_sha = p.head_sha"
-    )
     return (
-        "(EXISTS (SELECT 1 "
-        + of_head
-        + " AND (m.origin <> 'owner' OR m.state IN ('queued', 'running', 'merged', 'cancelled') OR m.reason IN "
+        "(SELECT count(*) FILTER (WHERE m.state IN ('queued', 'running', 'merged') OR (NOT "
+        + merge_requests.GAVE_WAY
+        + " AND (m.state = 'cancelled' OR m.reason IN "
         + LASTING
-        + ") OFFSET 0) OR (SELECT count(*) "
-        + of_head
-        + " AND m.origin = 'owner' AND (m.state = 'failed' AND m.reason IN "
+        + "))) > 0 OR (count(*) FILTER (WHERE m.origin <> 'owner') > 0 AND count(*) FILTER (WHERE "
+        + merge_requests.GAVE_WAY
+        + ") = 0) OR count(*) FILTER (WHERE m.origin = 'owner' AND NOT "
+        + merge_requests.GAVE_WAY
+        + " AND (m.state = 'failed' AND m.reason IN "
         + PASSING
         + ") IS NOT TRUE) >= "
         + _REFUSALS
-        + ")"
+        + " FROM hub.merge_request m WHERE m.org_id = p.org_id AND m.repo = lower("
+        + repo
+        + ") AND m.number = p.number AND m.head_sha = p.head_sha)"
     )
 
 
@@ -160,7 +167,7 @@ its head needs a request (`head_asked`) and it is an owner's (`owners.CORE`). As
 keeps in one expression and ends at the first false: a finished pull request usually has an open link, so the link path
 decides it and neither the merge requests nor the tasks and memberships of `CORE` are read for it. The links are probed
 by the keys of the pull request (`core_pull_task_pull`); with `OFFSET 0` the planner read them from the open tasks
-instead, twice the blocks in the measuring run of #3829, so only `head_asked` carries it."""
+instead, twice the blocks in the measuring run of #3829, so they carry none."""
 
 ROW: LiteralString = (
     "SELECT p.org_id, o.default_wg, r.full_name, p.base, p.head_sha, p.id, f.head_sha, "

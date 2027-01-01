@@ -37,7 +37,7 @@ from agent_hub.merging import policy
 from agent_hub.merging import requests as merge_requests
 from agent_hub.pulls import handoff, told
 from agent_hub.pulls.queue import DirtyQueue, Key
-from tests.platform.hub.automerge.support import NUMBER, creation
+from tests.platform.hub.automerge.support import NUMBER, creation, sha_of
 from tests.platform.hub.automerge.test_decision import (
     HEAD,
     NEW_HEAD,
@@ -71,7 +71,7 @@ from tests.platform.hub.automerge.test_selfmerge import AGENT
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.contexts.test_pr_links import TAG
 from tests.platform.hub.contexts.test_pr_watch import item, watched
-from tests.platform.hub.merging.support import freeze_path, manage
+from tests.platform.hub.merging.support import ask, freeze_path, grant, manage
 
 
 @pytest.fixture(autouse=True)
@@ -894,6 +894,34 @@ def test_a_request_a_person_cancelled_is_not_ordered_again_by_the_hub(checkpoint
         hubdecide.WAITING.clear()
         assert hub_pass(checkpoints) == 0
     assert requests(checkpoints) == 1
+
+
+@pytest.mark.parametrize(("state", "reason"), [("refused", "grant_revoked"), ("cancelled", "cancelled")])
+def test_a_link_whose_request_gave_way_is_ordered_again_once_the_persons_request_ended(
+    checkpoints: Checkpoints, state: str, reason: str
+) -> None:
+    """ADR-1660 section 4: a person's request takes the place of the hub's, then ends without the merge (its grant
+    ended, or the person cancelled it) on unchanged facts. While it lives the hub orders nothing beside it; afterwards
+    the next pass orders the head again, exactly once, and no round counts as a refusal, however many follow (red
+    before: the first one refused the head's facts for good)."""
+    handed(checkpoints)
+    writer = checkpoints.scene.writer
+    assert grant(checkpoints, writer.id)[0] == 200
+    for done in range(1, store.MAX_REFUSALS + 2):
+        status, body = ask(checkpoints, writer, NUMBER, head_sha=sha_of(HEAD))
+        assert status == 200, body
+        for _ in range(2):
+            hubdecide.WAITING.clear()
+            assert hub_pass(checkpoints) == 0
+            assert state_of(checkpoints)[:3] == ("waiting", "outdated", False)
+        assert requests(checkpoints) == 2 * done
+        end(checkpoints, body["id"], state, reason)
+        hubdecide.WAITING.clear()
+        assert hub_pass(checkpoints) == 1
+        hubdecide.WAITING.clear()
+        assert hub_pass(checkpoints) == 0
+        assert requests(checkpoints) == 2 * done + 1
+        assert refusals_of(checkpoints) == ("merging", 0)
 
 
 def refused_by_the_queue(checkpoints: Checkpoints) -> None:
