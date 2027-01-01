@@ -31,7 +31,7 @@ from uuid import UUID
 
 from agent_hub.attention import store as attention
 from agent_hub.audit.agents import session_actor
-from agent_hub.audit.chain import AuditRow, append_audit, hold, wait_audit_lock
+from agent_hub.audit.chain import AuditRow, append_audit, append_held, hold, wait_audit_lock
 from agent_hub.device import decisions
 from agent_hub.errors import HubError
 from agent_hub.http.readlog import read_key
@@ -80,6 +80,7 @@ def _mark_ping(item: ItemContext, body: AuditBody, session: UUID | None) -> None
     # before the ping's row, as every other writer of it (`agent_hub.notifications.steps`, "Lock order"); the audit row
     # of the delivery needs the lock in any case
     wait_audit_lock(item.connection)
+    append_held(item.connection)  # what follows a delivered ping may read the chain (`process`, rule 3c)
     marked = item.connection.execute(
         "UPDATE hub.session_ping SET delivered_at = COALESCE(delivered_at, %s), next_at = NULL"
         " WHERE id = %s AND session_id = %s AND kind = %s RETURNING id",

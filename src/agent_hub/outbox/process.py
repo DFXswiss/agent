@@ -99,9 +99,11 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    item, before the tasks are settled: one lock statement, one read of the chain's head and one insert for all of them
    instead of three statements per item under the lock the whole hub waits for (ADR-1191). A kept row joins an earlier
    append of the part on the same connection, before that one's rows, so every row keeps its place in the chain. The
-   first such row of a part that does not hold the lock yet is appended alone and takes it, as before. When the
-   database refuses a kept row as data, the part runs again with savepoints (`SavepointsFirst`), where every row is
-   appended by its own item.
+   kept rows are appended before every item of another kind and before a delivered ping is marked: what such an item
+   reads of the chain (the refused prompts a failed session leaves, `agent_hub.sessions.prompts`) holds the rows of
+   the items before it, as if each had appended its own. The first such row of a part that does not hold the lock yet
+   is appended alone and takes it, as before. When the database refuses a kept row as data, the part runs again with
+   savepoints (`SavepointsFirst`), where every row is appended by its own item.
 4. **Bookkeeping.** One `outbox.rejected` audit row per rejected item (all of them in one append, in the order of the
    items), then one receipt per stored item (`ok` or `rejected`, ADR-030) and `device_stream.last_origin_seq` = the
    last stored item, in one statement (`RECEIPTS`) - all in the same transaction.
@@ -140,7 +142,15 @@ from uuid import UUID
 import psycopg
 import pydantic
 
-from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, AuditRow, AuditRowInvalid, append_audits, held
+from agent_hub.audit.chain import (
+    AUDIT_LOCK,
+    WAIT_AUDIT_LOCK,
+    AuditRow,
+    AuditRowInvalid,
+    append_audits,
+    append_held,
+    held,
+)
 from agent_hub.audit.eventbatch import BATCHED_KINDS
 from agent_hub.errors import HubError
 from agent_hub.events.store import Ready, StoredEvent, append_events, check_alone, check_events, send_events
@@ -1017,6 +1027,8 @@ def _run_items(
             if not (checked and entry.item.item_kind == "event"):
                 if audits(entry.item):
                     push.behind_shared_row()
+                if entry.item.item_kind != "audit":
+                    append_held(push.connection)  # rule 3c: its handler may read the chain
                 refusal = run_item(item, entry.item, parsed[seq])
             if refusal is None:
                 _leave_rows(item)

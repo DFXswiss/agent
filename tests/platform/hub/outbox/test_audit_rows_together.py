@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from agent_hub.http import timing
+from agent_hub.sessions import transitions
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.outbox.support import Outbox
 
@@ -81,6 +82,29 @@ def test_a_kept_row_keeps_its_place_before_a_row_that_is_appended_at_once(outbox
     assert [status for _seq, status, _error in outbox.statuses(*items)] == ["ok"] * 6
     assert len(appends) <= 3, appends
     assert chain(outbox) == [1, 2, 3, 4, 5, 6]
+
+
+def test_a_failed_session_later_in_the_part_reads_the_rows_kept_before_it(
+    outbox: Outbox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What follows a failure is decided from the chain (`agent_hub.sessions.transitions._next` reads the refused
+    prompts of the session): a row an item before it kept is appended by then, and a row after it is not."""
+    _task, session = outbox.session()
+    assert outbox.statuses(alert(outbox, 1)) == [(1, "ok", None)]
+    seen: list[list[int]] = []
+    decide = transitions._next
+
+    def decided(connection: Any, *found: Any) -> Any:
+        rows = connection.execute("SELECT detail FROM hub.audit WHERE action = %s ORDER BY seq", (ALERT,)).fetchall()
+        seen.append([int(row[0]["value"]) for row in rows])
+        return decide(connection, *found)
+
+    monkeypatch.setattr(transitions, "_next", decided)
+    items = [alert(outbox, seq) for seq in (2, 3, 4)]
+    items += [outbox.transition(5, session, "failed", "agent_exited"), alert(outbox, 6)]
+    assert [status for _seq, status, _error in outbox.statuses(*items)] == ["ok"] * 5
+    assert seen == [[1, 2, 3, 4]]
+    assert chain(outbox) == [1, 2, 3, 4, 6]
 
 
 def test_a_refused_item_leaves_the_rows_of_the_others_once_and_in_order(outbox: Outbox) -> None:
