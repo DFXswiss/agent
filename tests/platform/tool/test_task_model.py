@@ -412,6 +412,38 @@ def test_models_show_the_family_of_each_model(tool: Tool, hub: HubFake, account:
     assert modelaccess.access_text("platform", "google") == "DFX access over OpenRouter"
 
 
+def test_models_show_the_hubs_result_for_a_task_without_a_pinned_combination(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """`unpinned` of a model that only DFX access runs (ADR-1027, amendment of 2026-12-31): the model's own result
+    says what a new task gets, which the model pins to DFX access; a task without a combination walks its owner's
+    settings, and the hub names the result for it. The tool shows it as the hub sends it and leaves a row with a
+    malformed one out; a model without it shows none."""
+    org = private_org(hub, account)
+    dfx = {**MODEL, "provider_family": "openrouter"}
+    barred = {"state": "dfx_setting", "until": None, "selectable": False}
+    waiting = {**barred, "state": "quota_used_up", "until": LATER}
+    model_access(hub).models[org] = {
+        **ANSWER,
+        "models": [
+            MODEL,
+            {**dfx, "model_id": "deepseek/deepseek-v4.1-flash-1214", "unpinned": barred},
+            {**dfx, "model_id": "deepseek/deepseek-v4-pro", "unpinned": waiting},
+            {**dfx, "model_id": "deepseek/x-1", "unpinned": "x"},
+            {**dfx, "model_id": "deepseek/x-2", "unpinned": {**barred, "state": "tired"}},
+            {**dfx, "model_id": "deepseek/x-3", "unpinned": {**barred, "selectable": "no"}},
+            {**dfx, "model_id": "deepseek/x-4", "unpinned": {**barred, "until": "soon"}},
+        ],
+    }
+    code, shown = tool.run("models", "--org", org)
+    assert code == 0, shown
+    plain, flash, pro = shown["models"]
+    assert "unpinned" not in plain
+    assert (flash["state"], flash["selectable"], flash["unpinned"]) == ("available", True, barred)
+    assert pro["unpinned"]["state"] == "quota_used_up"
+    assert pro["unpinned"]["until"] == shown["models"][0]["access"][1]["until"]  # the same form of a time
+
+
 def test_models_refuses_an_answer_without_its_form(tool: Tool, hub: HubFake, account: User) -> None:
     org = private_org(hub, account)
     broken_answers: list[dict[str, Any]] = [

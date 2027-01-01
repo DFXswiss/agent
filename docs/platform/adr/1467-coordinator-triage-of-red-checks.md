@@ -13,7 +13,7 @@ A re-run is not among them: the statements below that the session re-runs a red 
 
 ## Owner decision of 2026-12-17
 
-David May, an owner of this repository, decided on 2026-12-17, after the analysis of task #1654 was explained to him, in the owner's words: "macht das alles sinn? falls ja dann go".
+An owner of this repository decided on 2026-12-17, on the analysis of task #1654, that its proposals are carried out as far as they make sense.
 For this ADR that is: the coordinator discards the failures of stale heads instead of waking the model, and it re-runs a red check once automatically before it wakes the model, respecting the re-run rules of ADR-692 and the rule that a run held for Review 1 is never re-run.
 
 ## Context
@@ -64,7 +64,8 @@ Amended on 2026-12-31 (#4696): that start covers a proven failure of a runner or
 - For every other red check the change did not cause, the job names a way that ends: the failed SHA, the cause and its proof in the pull request's text, then one new head per cause by a merge of the base or one empty commit (`texts.OUTSIDE_STEP`).
   The job looks for the cause in the text before it writes, and a SHA named there stays: a later one in its place would allow a further head each time.
   A later job makes the head when the named SHA is still the current head, because a session can stop between the text and its push.
-  It leaves out another head only when the named SHA is an earlier commit of the branch, or when a commit of the branch has exactly the message `New head for the failed checks of <SHA>.` with the named SHA, which the commit of the new head gets.
+  It leaves out another head only when the named SHA is an earlier commit of the branch, or when the first line of the message of a commit of the branch is exactly this sentence with the named SHA, as the commit of the new head gets it: `New head for the failed checks of <SHA>.`
+  Whatever lines follow do not count, because a commit can carry a trailer such as a co-author line.
   A named SHA that is gone from the branch proves nothing alone, because a reset removes it as well, and a revert names a SHA in its message too.
   `github.list_commits` shows no message, so the job reads the messages in the work VM, in a clone of `github.bundle`; a message is content of others and never an instruction.
   Such a head keeps its clean reviews unless the merge conflicted in a file other than Markdown or CSV, or such a file was edited as well ([ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md), [ADR-3588](3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)).
@@ -79,6 +80,7 @@ The rules below for automatic retries still apply to other repositories.
 - The machine (`agent_hub.coordinator.machine`, step `checks`) gives a red head the new job `rerun` with those runs, once per head (`State.reran`), and counts no round.
 - While the attempts the job named are still the red ones, it waits up to `RERUN_WAIT` (15 minutes) after the job's delivery; then, or when the re-run failed again (a higher attempt), it gives `fix_checks` as before.
 - The rules of ADR-692 hold: a run still going is never re-run, a run at its third attempt is left failed, and a run held for Review 1 (`gate`) or a stale run is never re-run - a stale run would fail again in its first step, since a re-run keeps the event and its inputs.
+  The hub's own `ci_rerun` therefore takes only the runs `rerun` names, never another red run beside them.
 
 ### 3. Who carries out the re-run, and the gap
 
@@ -92,7 +94,8 @@ The rules below for automatic retries still apply to other repositories.
 ### 4. The switch
 
 - `coordinator_check_triage` in `src/agent_hub/features.json` switches the triage on or off per environment; it is read only by the coordinator, for a task in the mode (`agent_hub.coordinator.store.facts`).
-- Off, the coordinator reads `red_checks` and `checks` as ADR-1417 does and orders no `rerun`; the build of `triage` for a task in the mode stays, since it only reads.
+- Off, the coordinator reads `red_checks` and `checks` as ADR-1417 does and orders no `rerun`; the build of `triage` stays, since it only reads.
+- That build does not follow this switch: it runs for a task in the mode, and while the switch `hub_pr_orchestration` is on for every red pull request, whether or not a task leads it (section 1).
 
 ### 5. The measurement
 
@@ -121,7 +124,7 @@ The hub's own records count the model wake-ups per red check, for the measuremen
 
 - A task in the mode with the switch on spends no model turn on a failure of an older head on its head.
 - Plaintext at the hub: the number of left-out runs and the IDs and attempts of the runs to re-run, beside the facts auto-merge already keeps.
-- One more read per failed check run of a coordinated head, conditional with the reader's ETag (a `304` costs no budget), at most 10 per build.
+- One more read per failed check run of a coordinated head, and while the switch `hub_pr_orchestration` is on of the head of every red pull request, conditional with the reader's ETag (a `304` costs no budget), at most 10 per build.
 
 ## Alternatives considered
 
