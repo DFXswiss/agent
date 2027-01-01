@@ -104,8 +104,9 @@ _RECHECK = (
 )
 """Among them the records that say, as their reason or of a failed task beside it (`need`), that the wakes of a pull
 request are used up after that pull request ended or somebody moved on (`agent_hub.openpulls.wakes.limited`): nothing
-else is written to the task when its pull request is closed. A record of the supervision alone (ADR-1490), whose task has no order `limit`, is none of them. And the records of a
-silent device whose silence ended (`agent_hub.openpulls.wakes.silent`)."""
+else is written to the task when its pull request is closed. A record of the supervision alone (ADR-1490), whose task has
+no order `limit`, is none of them. And the records of a silent device whose silence ended
+(`agent_hub.openpulls.wakes.silent`)."""
 
 
 _PULLED = (

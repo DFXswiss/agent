@@ -92,7 +92,9 @@ describe('the shared fixture of the hub, the web client and the tool', () => {
           <AgentStateLine attention={attention} now={NOW} testId="card" />
         </I18nProvider>,
       );
-      expect(screen.getByTestId('card.reason')).toHaveTextContent(EN.t(`attention.reason.${attention.reason}` as never));
+      expect(screen.getByTestId('card.reason')).toHaveTextContent(
+        EN.t(`attention.reason.${attention.reason}` as never),
+      );
       const pulls = screen.queryByTestId('card.pulls');
       if (attention.pulls_unfinished === true)
         expect(pulls).toHaveTextContent(EN.t('attention.reason.pulls_unfinished'));

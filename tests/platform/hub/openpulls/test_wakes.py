@@ -1278,9 +1278,7 @@ def test_a_pass_reads_nothing_of_a_pull_request_another_one_decides(ops: Ops) ->
 def _fails(ops: Ops, scene: Scene) -> None:
     """The newest main session of the task works and then fails, as its device reports it, so the task fails."""
     session = _main_sessions(ops, scene.task)[-1][0]
-    ops.desk.execute(
-        "UPDATE hub.session SET device_id = %s, state = 'working' WHERE id = %s", ops.device.id, session
-    )
+    ops.desk.execute("UPDATE hub.session SET device_id = %s, state = 'working' WHERE id = %s", ops.device.id, session)
     ops.desk.transition(session, "failed", "agent_exited")
     assert _task_state(ops, scene.task) == "failed"
 

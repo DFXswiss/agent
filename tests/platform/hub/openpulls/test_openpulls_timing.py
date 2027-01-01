@@ -32,7 +32,7 @@ from tests.platform.hub.quiet import quiet
 ORDERS = 100
 ENDED_ORDERS = 20_000
 CHANGES, CHECKS = 1_000, 50
-"""The changes and the check runs of the head of each measured pull request, which `wakes` reads beside its next step."""
+"""The changes and the check runs of the head of each measured pull request, read by `wakes` beside its next step."""
 ORDERS_SEEDED = (
     "core_repo",
     "core_pull",
