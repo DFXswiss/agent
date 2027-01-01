@@ -2,14 +2,18 @@
 
 Measured 2026-12-31 at develop 1952a17 with `docs/platform/measurements/device-load/run.sh` in an 8-core test VM with a PostgreSQL of its own (run tr-afd050352cc7).
 The script sends one hub process the device requests of production per minute (phase `1`) and twice as many (phase `2`).
-`lanes` is the hub as it is: reports (`POST /v1/device/outbox`) and work starts (`POST /v1/device/work-start`) have worker lanes of their own (#4744, #4805).
+`lanes` is the hub as it is: reports (`POST /v1/device/outbox`) and work starts (`POST /v1/device/work-start`) have worker lanes of their own (`agent_hub.http.timing.REPORT_ROUTE` and `START_ROUTE`, the lane of the work starts since #4805).
 `one-lane` is the same hub with `--one-lane`: their work shares the device lane.
+On 8 cores the hub with the lanes has 12 device threads, 12 report threads and 6 start threads; with one lane the 12 device threads do all of it.
+Both variants share the device pool of ten database connections (`agent_hub.db.pool.DEVICE_POOL_MAX`).
 
     bash docs/platform/measurements/device-load/run.sh --title lanes --phases 1 2
     bash docs/platform/measurements/device-load/run.sh --title one-lane --one-lane --phases 1 2
 
 All times are in ms.
-`thread` and `connection` are the mean wait for a worker thread and for a database connection; `Longest` is the longest single wait of whichever request had it.
+`thread` and `connection` are the mean wait for a worker thread and for a database connection.
+`Longest thread` and `Longest connection` are the longest single wait of whichever request had it.
+`Longest db` is no wait: it is the largest sum of the statements of one request.
 
 ## Phase 1: the requests of production
 
@@ -23,10 +27,23 @@ All times are in ms.
 | work-start | one-lane | 368 | 1 | 5.8 | 85.7 | 100.5 | 0.5 | 0.1 | 3.8 | 3.1 | 92.2 |
 | pull | lanes | 1511 | 0 | 4.2 | 31.9 | 53.7 | 0.3 | 0.1 | 8.1 | 2.9 | 33.6 |
 | pull | one-lane | 1511 | 0 | 4.2 | 40.7 | 62.1 | 0.3 | 0.1 | 4.3 | 3.7 | 51.2 |
+| chunks | lanes | 407 | 0 | 9.4 | 59.2 | 79.7 | 0.5 | 0.1 | 2.8 | 1.3 | 51.7 |
+| chunks | one-lane | 407 | 0 | 9.7 | 75.1 | 96.3 | 0.6 | 0.1 | 7.5 | 0.9 | 67.5 |
+| github-events | lanes | 406 | 0 | 2.7 | 21.8 | 34.6 | 0.3 | 0.1 | 4.1 | 1.7 | 17.4 |
+| github-events | one-lane | 406 | 0 | 2.6 | 26.7 | 42.1 | 0.4 | 0.1 | 4.0 | 1.0 | 21.0 |
+| github-budgets | lanes | 83 | 1 | 13.3 | 104.7 | 104.7 | 0.6 | 0.1 | 2.6 | 1.1 | 88.0 |
+| github-budgets | one-lane | 83 | 3 | 12.8 | 112.0 | 112.0 | 0.6 | 0.1 | 3.9 | 1.6 | 95.7 |
+| core-pulls | lanes | 70 | 0 | 4.0 | 31.9 | 31.9 | 0.4 | 0.1 | 2.1 | 0.4 | 16.4 |
+| core-pulls | one-lane | 70 | 0 | 4.0 | 30.7 | 30.7 | 0.4 | 0.1 | 2.1 | 0.7 | 19.1 |
+| pr-watch | lanes | 49 | 0 | 7.9 | 32.5 | 32.5 | 0.4 | 0.1 | 2.5 | 0.6 | 22.7 |
+| pr-watch | one-lane | 49 | 0 | 7.4 | 32.4 | 32.4 | 0.3 | 0.1 | 1.9 | 0.4 | 23.3 |
+| state | lanes | 38 | 0 | 10.5 | 67.3 | 67.3 | 0.2 | 0.1 | 0.7 | 0.1 | 49.4 |
+| state | one-lane | 38 | 0 | 11.2 | 33.0 | 33.0 | 0.2 | 0.1 | 0.6 | 0.1 | 27.6 |
 
 - The hub used 45 % of a core with the lanes and 46 % with one lane.
 - No request waited longer than 8.6 ms for a thread or 3.7 ms for a connection in either variant.
-- The requests over 100 ms are reports, and their time is in their statements: the longest sum of the statements of one report was 127.1 ms and 131.2 ms.
+- Of the requests over 100 ms, 15 of 16 are reports with the lanes and 25 of 29 with one lane; the others are GitHub budgets (1 and 3) and one work start at 100.5 ms.
+  Their time is in their statements: the largest sum of the statements of one report was 127.1 ms and 131.2 ms.
   These are single values over the bound of 100 ms, in both variants.
 - Every report was accepted (1176 answers 200) in both variants.
 
@@ -42,19 +59,57 @@ All times are in ms.
 | work-start | one-lane | 718 | 516 | 118.9 | 246.6 | 323.5 | 35.4 | 16.7 | 170.6 | 65.5 | 107.8 |
 | pull | lanes | 3058 | 1843 | 108.9 | 255.4 | 357.3 | 7.1 | 62.1 | 142.8 | 184.2 | 65.6 |
 | pull | one-lane | 3058 | 774 | 80.3 | 171.7 | 226.3 | 20.5 | 16.3 | 123.8 | 61.1 | 79.6 |
+| github-events | lanes | 819 | 356 | 95.2 | 261.4 | 320.1 | 11.0 | 66.8 | 158.8 | 162.5 | 31.1 |
+| github-events | one-lane | 819 | 89 | 62.4 | 152.7 | 191.3 | 22.5 | 16.4 | 142.5 | 46.6 | 28.7 |
+| chunks | lanes | 807 | 753 | 156.3 | 372.1 | 477.0 | 16.9 | 65.5 | 230.8 | 170.4 | 95.1 |
+| chunks | one-lane | 807 | 696 | 134.7 | 295.9 | 329.2 | 33.8 | 16.3 | 179.6 | 47.8 | 131.7 |
+| github-budgets | lanes | 172 | 171 | 204.4 | 451.6 | 485.4 | 17.1 | 68.2 | 207.9 | 177.8 | 200.8 |
+| github-budgets | one-lane | 172 | 170 | 187.3 | 398.2 | 410.7 | 40.0 | 17.2 | 177.6 | 45.6 | 223.8 |
+| core-pulls | lanes | 129 | 66 | 101.5 | 211.1 | 232.8 | 9.7 | 68.6 | 99.0 | 164.0 | 23.7 |
+| core-pulls | one-lane | 129 | 18 | 69.4 | 145.2 | 149.8 | 22.4 | 17.0 | 82.4 | 42.3 | 36.4 |
+| pr-watch | lanes | 98 | 59 | 110.6 | 329.2 | 329.2 | 15.3 | 65.7 | 160.2 | 140.4 | 20.3 |
+| pr-watch | one-lane | 98 | 14 | 79.6 | 160.3 | 160.3 | 24.7 | 15.8 | 80.4 | 37.4 | 23.2 |
+| state | lanes | 79 | 78 | 232.6 | 395.1 | 395.1 | 10.0 | 68.2 | 79.1 | 127.9 | 179.7 |
+| state | one-lane | 79 | 78 | 207.9 | 409.5 | 409.5 | 24.5 | 16.4 | 73.5 | 36.7 | 175.4 |
 
 - The hub's process used 123 % of a core with the lanes and 127 % with one lane: at this rate the one process is full, and most requests are over 100 ms in both variants.
 - With the lanes a report or a work start hardly waits for a thread (mean 1.9 ms and 1.6 ms, longest 12.1 ms and 30.4 ms); with one lane it waits a mean of 30.5 ms and 35.4 ms and up to 216.1 ms and 170.6 ms.
 - With the lanes the wait moves to the database connection: a mean of 61.2 ms per request and up to 184.2 ms, against 15.2 ms and 65.5 ms with one lane.
   More threads work at once on the same pool of ten connections.
-- The pulls were slower with the lanes in this run (median 108.9 ms against 80.3 ms, 1843 against 774 over 100 ms).
+- Every call that is neither a report nor a work start was slower with the lanes in this run, the pulls for example (median 108.9 ms against 80.3 ms, 1843 against 774 over 100 ms).
+- The reports over 100 ms are 2140 of 2332 in both variants; the run's output shows the same number twice, with different medians.
 - Reports refused: with the lanes 23 with 429 and 4 with 409 (`origin_seq_gap`) of 2332; with one lane 18 and 1.
+
+## The longest single statement, and how much the machine decides
+
+Since #4919 the script also tells the longest single statement of a request (`Longest statement`); before, it had only the sum per request.
+Three later runs of the same commands, in three other 8-core test VMs, were about three times slower than the run above.
+The machine is the reason, not the code: the unchanged develop 1952a17 used 124 % of a core at phase 1 in such a VM (run tr-a35b4c056109), against 45 % above.
+The script with and without the new value gave the same figures in one such VM (run tr-b72fb56a3aa9: 124 % and 116 % with it, 120 % without).
+
+Run tr-03c9a5773e98 at bb192ee, phase 1 (all requests, and the reports):
+
+| Call | Variant | Hub CPU | Over 100 ms | Median | p99 | Slowest | Longest thread | Longest connection | Longest db | Longest statement |
+|---|---|---|---|---|---|---|---|---|---|---|
+| all | lanes | 106 % | 2198 of 4108 | 114.3 | 474.8 | 571.1 | 135.5 | 273.8 | 200.1 | 151.5 |
+| all | one-lane | 109 % | 1703 of 4108 | 78.0 | 453.2 | 597.8 | 145.3 | 94.1 | 410.7 | 231.6 |
+| outbox | lanes | | 780 of 1176 | 265.7 | 518.5 | 571.1 | 17.4 | 254.4 | 196.0 | 151.5 |
+| outbox | one-lane | | 768 of 1176 | 190.0 | 520.0 | 597.8 | 145.3 | 74.2 | 410.7 | 231.6 |
+| work-start | lanes | | 204 of 368 | 115.9 | 385.6 | 418.9 | 14.3 | 266.9 | 129.9 | 48.9 |
+| work-start | one-lane | | 182 of 368 | 98.9 | 300.5 | 367.1 | 96.4 | 75.8 | 220.3 | 115.5 |
+
+- In these VMs the one process is already full at the rate of production, and the picture of phase 2 above repeats at phase 1: the lanes take the wait for a thread from reports and work starts and add waits for a connection.
+- The longest single statement was a statement of a report in both variants: 151.5 ms with the lanes and 231.6 ms with one lane.
+  Both are over the bound of 100 ms.
+  The time of a statement is taken in the hub's process, so on a full process it holds the wait of its thread for the interpreter besides the time in the database.
+  No run in a VM as fast as the first one has this value yet.
+- Every report was accepted in this run, in both variants and both phases.
 
 ## What this does and does not show
 
-- At the rate of production the lanes change nothing that this measurement can tell apart: no request waits for a thread or a connection in either variant.
-- At twice that rate the lanes keep reports and work starts from waiting behind other device requests for a thread, and pay for it with waits for a connection; the answers as a whole were not faster in this run.
+- At the rate of production, on a machine where the process has room, the lanes change nothing that this measurement can tell apart: the longest wait is 8.6 ms for a thread and 3.7 ms for a connection in either variant.
+- Where the one process is full, at twice that rate or on a slower machine, the lanes keep reports and work starts from waiting behind other device requests for a thread, and pay for it with waits for a connection; the answers as a whole were not faster in any of these runs.
 - A first run of the same two commands on the same day (run tr-efacdbc33614) gave other figures for `one-lane` at phase 2: median 272.2 ms, p99 928.2 ms, slowest 1373.3 ms, longest wait for a thread 723.6 ms, 309 reports refused with 409 and 11 with 429 of 2332, while the hub with the lanes accepted all 2332.
   Only the end of that run's output was kept, so its other figures are not here.
-  Phase 2 therefore spreads widely from run to run, and two runs do not decide which variant answers faster under overload.
+- The figures spread widely from run to run and from VM to VM, so they compare two variants only within one run, and these runs do not decide which variant answers faster under overload.
 - Nothing here measures production: the scene has one hub process, a database on the same machine and no other work of the process.
