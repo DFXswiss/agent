@@ -527,8 +527,7 @@ def test_the_device_state_of_a_device_with_hundreds_of_sessions_answers_within_t
     # a full page of pings, both kinds among them, and the successors that repeat an instruction
     kinds = [item["kind"] for item in response.json()["pings"]]
     assert (len(kinds), kinds.count("whiteboard.entry")) == (PAGE, PAGE // 2), "\n".join(lines)
-    failovers = response.json()["failovers"]
-    assert len(failovers) == repeated, "\n".join(lines)
+    assert len(response.json()["failovers"]) == repeated, "\n".join(lines)
     for read in (PINGS_READ, FAILOVERS_READ):
         assert any(count and read in shape for shape, (count, _, _) in statements.items()), "\n".join(lines)
     assert (restarts > 0) == (scene == "restarts"), restarts
