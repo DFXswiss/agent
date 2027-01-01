@@ -2602,7 +2602,7 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
     a person's token is never a company account (`github connect --org` without the App options stores only the operator's account and refuses every other token with the error github_app_refused)
   - Kind: built
 - Step: action:person-acts
-  - Way without a person: `merge request`, `workflow-run rerun` (in a repository the hub keeps, the hub merges by a merge grant and re-runs under the platform's conditions; an act past them, or in any other repository, is the person's own on GitHub and needs their passkey, ADR-3819) – defect to be opened, group C, ADR-4749 C1
+  - Way without a person: `merge request`, `workflow-run rerun` (in a repository the hub keeps, the hub merges by a merge grant and re-runs under the platform's conditions; an act past them, or in any other repository, is the person's own on GitHub and needs their passkey, ADR-3819; the operations refuse Ready in a repository the hub keeps no facts of, C3, and a merge into `main` where `main` is the working branch, C4) – defect to be opened, group C, ADR-4749 C1
   - Kind: outside
 - Step: next:not_paired
   - Way without a person: `register --own-account`, `recover --hub`

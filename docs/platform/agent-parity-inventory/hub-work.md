@@ -180,7 +180,19 @@ It rests on searches over every package named below and on reading the code of t
 - `operations/register.py:1159`, `operations/readying.py`, `operations/releases.py:39`, `operations/dispatch.py:67`, `operations/labels.py:48`, `records/operations.py:100`
   - They judge operations that a platform session requests.
   - A person and a connected agent have no such operation; they use the routes of the hub.
-  - Verdict: `not full access`.
+  - Verdict: `not full access`, but for the next two entries, which also keep an agent with full access from an act its person can do.
+- `operations/readying.py:754` `outside_decision` (`github.update_pull_request` with `draft` false)
+  - Agent: in a repository the hub keeps no facts of, the hub refuses Ready with `rights_denied` and the reason `not_coordinated`.
+    The session reads it as `ready_rule=not_coordinated` (`src/agent_runner/github/ready_target.py:117`).
+    The merge is then refused too: `github.merge` takes no draft and answers `merge_unsupported` (`src/agent_runner/github/merge.py:386`).
+  - Person: marks the pull request ready and merges it on GitHub, with the same GitHub account.
+  - Effect: a finished pull request stays a draft until the person takes both steps.
+  - Verdict: `unintended`, to be opened in group C (C3), see [Unintended restrictions](#unintended-restrictions).
+- `operations/releases.py:44` and `:89` `refusal` (`github.merge`)
+  - Agent: a merge into `main` is refused `merge_release_base`, also in a repository that has no `develop` and works on `main` directly.
+  - Person: merges there on GitHub, with the same GitHub account.
+  - Effect: the operation merges no pull request of such a repository, and the person has to do it.
+  - Verdict: `unintended`, to be opened in group C (C4), see [Unintended restrictions](#unintended-restrictions).
 - The hosted orchestrator's session has a narrower profile of operations than a task session, for example without a commit (ADR-2807 section 3).
   - The routes of the hub stay open to its agent, apart from the steps named here.
   - Verdict: `not full access`, because the limit is on what its session requests.
@@ -237,6 +249,22 @@ It rests on searches over every package named below and on reading the code of t
   - Route: `PUT /v1/workgroups/{wg}/merge-constraints`, also when the command that saves the settings of a workgroup calls it.
   - Effect: the constraints an agent with an identity of its own saved never apply, and pull requests wait with `constraints_unjudged`.
   - Repair: resolve the stored author to its person before the comparison, as `tasks/queue.py:259` does, and bring the module's description in line.
+
+- Ready in a repository the hub keeps no facts of, group C (C3): `operations/readying.py:754`
+  - Operation: `github.update_pull_request` with `draft` false, refused with `ready_rule=not_coordinated`; `github.merge` then answers `merge_unsupported`, because the pull request is still a draft.
+  - Reach: the hosted orchestrator asks for Ready with this operation (`profiles/model.py:178`).
+    Its built-in profile has no `github.merge`; its `pr merge`, like `pr ready` and `pr merge` of a connected agent, is the person's own act there, which C1 keeps.
+  - Repair: the executor marks the pull request ready and merges it with the person's own account for their agent with full access, and GitHub judges the right of that account.
+- A merge into `main` where `main` is the working branch, group C (C4): `operations/releases.py:44` and `:89`
+  - Operation: `github.merge`, refused `merge_release_base`.
+    The device only measures the base against the names the hub sends (`src/agent_runner/github/merge_release.py:102`).
+  - The same fixed names decide at `merging/requests.py:1062` (`release_pull`), `records/outside_merge.py:130` (`held:release_base`) and `personacts/store.py:388` (`release_base`).
+  - The hub knows better already: `mergepolicy/profile.py:115` gives such a repository the stage `main_direct`, but the refusal comes before that assessment.
+  - Repair: what a release base is follows from the release path of the repository and not from the name of the branch.
+
+For C3 and C4 the ability has to exist for an agent with full access.
+The written working rules on who merges into `main` without an order stay as they are, and a limit of an ordinary task session stays `not full access`.
+Pull request #4749 names both and repairs neither.
 
 No other place in these packages refuses, limits, delays or ignores an agent with full access without a written decision that names the case.
 

@@ -200,6 +200,22 @@ Paths without a directory of their own lie in `src/agent_hub/`, and line numbers
   Place: `src/agent_platform/personacts.py:76` and `:192`.
   Blocks: approving, closing, reopening and starting a workflow have no command, and an act into a release base of a repository the hub does not keep is refused.
   Set by: ADR-3819 ("The command line").
+- **C3, Ready in a repository the hub keeps no facts of.**
+  Place: `operations/readying.py:754`, `src/agent_runner/github/ready_target.py:117`, `src/agent_runner/github/merge.py:386`.
+  Blocks: `github.update_pull_request` with `draft` false of the hosted orchestrator, `rights_denied` with `ready_rule=not_coordinated`.
+  The pull request stays a draft, so `github.merge` refuses it as well (`merge_unsupported`).
+  On GitHub the person does both with the same account.
+  The only other way is the person's own act, which C1 and C2 keep.
+  Set by: no decision names the agent with full access; [ADR-1939](1939-the-hub-decides-and-writes-ready.md) decides Ready for sessions, from facts the hub has only of the repositories it keeps.
+- **C4, a merge into `main` where `main` is the working branch.**
+  Place: `operations/releases.py:44` and `:89`, `merging/requests.py:1062`, `records/outside_merge.py:130`, `personacts/store.py:388`, `src/agent_runner/github/merge_release.py:102`.
+  Blocks: `github.merge` with `merge_release_base`, and in a repository the hub does not keep also the person's own act with `release_base`.
+  `main` counts as a release base by its name alone, also in a repository that has no `develop` and takes every change on `main`.
+  On GitHub the person merges there with the same account.
+  Set by: no decision names such a repository; [ADR-695](695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-14, means the release path.
+
+C3 and C4 ask for the ability alone.
+The working rules on who merges into `main` without an order stay as they are (section 2).
 
 #### Group D: screens, bridges, secrets and the remaining differences
 
