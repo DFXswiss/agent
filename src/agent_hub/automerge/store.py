@@ -2823,11 +2823,13 @@ def restarts(state: State | None) -> bool:
 
 _TAKE_BACK = (
     "UPDATE hub.pr_link_auto_merge os SET setting = %(setting)s, set_by = %(user)s, set_at = %(now)s"
-    " FROM hub.pr_link ol, hub.pr_link g CROSS JOIN LATERAL ("
+    " FROM (SELECT st.epoch, st.tag FROM hub.pr_link g CROSS JOIN LATERAL ("
     + merge_requests.TIE
-    + ") mp(repo_id, number) WHERE g.wg_id = %(wg)s AND g.epoch = %(epoch)s AND g.tag = %(tag)s"
-    " AND ol.wg_id = os.wg_id AND ol.epoch = os.epoch AND ol.tag = os.tag"
-    " AND os.repo_id = mp.repo_id AND os.number = mp.number AND os.setting = 'off' AND os.wg_id = %(wg)s"
+    + ") mp(repo_id, number) CROSS JOIN LATERAL "
+    + merge_requests.settings_of("mp.repo_id", "mp.number")
+    + " st WHERE g.wg_id = %(wg)s AND g.epoch = %(epoch)s AND g.tag = %(tag)s AND st.wg_id = %(wg)s"
+    " AND st.setting = 'off') k JOIN hub.pr_link ol ON ol.wg_id = %(wg)s AND ol.epoch = k.epoch AND ol.tag = k.tag"
+    " WHERE os.wg_id = ol.wg_id AND os.epoch = ol.epoch AND os.tag = ol.tag AND os.setting = 'off'"
     " AND (os.epoch, os.tag) <> (%(epoch)s, %(tag)s)"
     " RETURNING os.epoch, os.tag, ol.task_id, os.conditions"
 )
@@ -2836,8 +2838,9 @@ workgroup (`PULL_OFF`): an `off` holds for the pull request, so the person's new
 the agent tool's `pr auto-merge ... inherit`, which sets the task's newest link, frees a pull request an older link
 held. An `off` of a link of another workgroup stays, also for an admin, who may set that one as well: the setting names
 one workgroup. The pull request of the set link is the one it is tied to (`merging.requests.TIE`), also by its watch
-row alone, as the link shows the `off` it takes back. The other links are found by the pull request their setting row
-keeps (`merging.requests.off_at`), one probe of the partial index `pr_link_auto_merge_off`."""
+row alone, as the link shows the `off` it takes back. The other links are found by the pull request as the hold finds
+them (`merging.requests.settings_of`), so every `off` that holds it is taken back, also one of a link known by its
+watch row alone."""
 _TAKE_BACK_NAMED = (
     "WITH me AS MATERIALIZED (SELECT * FROM hub.pr_link WHERE wg_id = %(wg)s AND epoch = %(epoch)s AND tag = %(tag)s),"
     # `pull`: the one pull request the link is, none where names or ties contradict each other
@@ -2874,8 +2877,9 @@ _TAKE_BACK_NAMED = (
     + ")"
     " UPDATE hub.pr_link_auto_merge os SET setting = %(setting)s, set_by = %(user)s, set_at = %(now)s"
     " FROM (SELECT epoch, tag FROM named UNION SELECT tl.epoch, tl.tag FROM pull JOIN hub.core_repo tr"
-    " ON tr.org_id = pull.org_id AND tr.full_name = pull.repo JOIN hub.pr_link_auto_merge tl ON tl.repo_id = tr.id"
-    " AND tl.number = pull.number AND tl.setting = 'off' AND tl.wg_id = %(wg)s"
+    " ON tr.org_id = pull.org_id AND tr.full_name = pull.repo CROSS JOIN LATERAL "
+    + merge_requests.settings_of("tr.id", "pull.number")
+    + " tl WHERE tl.setting = 'off' AND tl.wg_id = %(wg)s"
     " UNION SELECT m.epoch, m.tag FROM members m WHERE m.repo IS NULL"
     " AND (m.root_epoch, m.root_tag) NOT IN (SELECT root_epoch, root_tag FROM other)) k"
     " JOIN hub.pr_link ol ON ol.wg_id = %(wg)s AND ol.epoch = k.epoch AND ol.tag = k.tag"
@@ -2889,7 +2893,7 @@ _TAKE_BACK_NAMED = (
 exactly this one from when the organization listed the repository (`merging.requests.tie_allows`, as it holds): those
 named as the same pull request (`pr_link_pull_number`) - a link without a name is the one the links marked same with it
 agree on, by their names or else by their ties (`merging.requests.LINK_PULL`) -, those tied to it from that time, with
-or without a name (`pr_link_auto_merge_off`), and the unnamed ones marked same with the link or with one of those
+or without a name (`merging.requests.settings_of`), and the unnamed ones marked same with the link or with one of those
 (`pr_link_root`). Where the names of a group marked same contradict each other, or the hub's own records tie the group
 to another pull request or to more than one, the word for the link reaches no other pull request: a link without a name
 then names none, and the unnamed links of that group keep their `off` (Review 2 of #4723). An unnamed link that
