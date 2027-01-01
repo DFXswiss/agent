@@ -1048,7 +1048,7 @@ def test_the_table_admits_the_write_log_rows_of_the_overview_save_only(hub_pool:
 def test_the_table_refuses_a_write_log_row_without_its_method_or_route(
     hub_pool: Pool, action: str, detail: dict[str, Any]
 ) -> None:
-    """The check of `hub.audit_read_wait` (migration `20261231083000_ci_creation`) ends in `IS TRUE`: a
+    """The check of `hub.audit_read_wait` (migration `20261231233800_merge_after_stored`) ends in `IS TRUE`: a
     write log row whose detail lacks `method` or `route`, or holds JSON null for one, makes its condition null, which
     the check counts as false, so such a row is refused, never admitted."""
     full = write_row(action=action)

@@ -1611,6 +1611,17 @@ agent-platform repo merge-rule list --org <org_id>                   # the rules
 agent-platform repo merge-rule set --org <org_id> --repo <owner/name> --merge-after review1|both   # org admins; --base (develop), --pulls all|admins, --repair-ignores on|off, --verified-rows on|off, --database-notice on|off
 ```
 
+**Release one pull request or one task to merge after Review 1** (ADR-1153, amendment of 2026-12-30): what `review1` says for a repository, an admin says for one pull request or for every pull request of one task, now and later.
+First the pull request's release counts, then its task's, then the organization's setting; `inherit`, the default, takes a release back.
+Review 2 of the same head still runs and what it finds is repaired in a follow-up pull request; every other condition above stays, and `staging`, `main` and release pull requests take no release.
+Without a value the commands show what holds, on which level, who set it and when; `pr show` names it as `merge_release_line`.
+Release only on your user's order; an agent acting as a session is refused (`mode_needs_instruction`).
+
+```sh
+agent-platform pr merge-after --pr <owner>/<name>#<n> review1        # org admins: release this pull request; inherit takes it back, no value shows it; --org <org_id>
+agent-platform task merge-after --task <task_id> review1             # org admins: release every pull request of this task; inherit takes it back
+```
+
 **The release branches** (ADR-3800, amendment of 2026-12-29) are a setting of the organization: a session never re-runs a workflow run on one of them, unless the run belongs to a pull request of its own task.
 An organization starts with `main`, `master` and `staging`; a branch whose name holds `deploy`, `release`, `prd`, `prod` or `publish` is one with every list, and without a stored setting every branch is one.
 A change counts with the next re-run.

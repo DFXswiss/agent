@@ -1530,6 +1530,18 @@ class Estate:
                 (org, writer.id, now),
             ),
             (
+                # a core pull request an admin released to merge after Review 1 (ADR-1153, amendment of 2026-12-30)
+                "INSERT INTO hub.core_pull_merge_release (repo_id, number, org_id, released, set_by, set_at)"
+                " VALUES (%s, 1, %s, true, %s, %s)",
+                (core_repo, org, writer.id, now),
+            ),
+            (
+                # the same of the task, taken back since
+                "INSERT INTO hub.task_merge_release (task_id, org_id, released, set_by, set_at)"
+                " VALUES (%s, %s, false, %s, %s)",
+                (self.task, org, writer.id, now),
+            ),
+            (
                 # a person whose finished pull requests the hub merged at once until the setting ended (ADR-695,
                 # addendum of 2026-12-28)
                 "INSERT INTO hub.org_merge_owner (org_id, person_id, set_by, set_at, ended_at)"

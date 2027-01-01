@@ -20,6 +20,7 @@ import psycopg
 import pytest
 
 from agent_hub import github_access
+from agent_hub.automerge import asked
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode
 from agent_hub.errors import HubError
 from agent_hub.personacts import jobs, outside, rights, store
@@ -420,6 +421,21 @@ def test_the_proof_writes_the_account_alone_and_the_job_marks_what_it_changes(ch
     assert acts.desk.rows(row) == before
     acts.refresh()
     assert acts.desk.rows(row) == [(acts.hub.clock(), True)]
+
+
+def test_a_persons_account_asks_what_the_pull_request_pages_show(checkpoints: Checkpoints) -> None:
+    """Whose a pull request without a task is rests on the author's confirmed account (ADR-1153): a new name and a proof
+    ask for the stored answers after their commit (`agent_hub.automerge.asked`), the same name again for none."""
+    acts = Outside(checkpoints)
+    client = acts.writer.browser
+    for asks in (True, False):
+        asked.ASKED.clear()
+        assert client.put("/v1/me/github-account", json={"account_id": 303}).status_code == 200
+        assert (asked.ASKED.take() == ((asked.EVERY,), frozenset())) is asks
+    check = acts.check()
+    asked.ASKED.clear()
+    assert acts.prove(check, 303) == (200, {})
+    assert asked.ASKED.take() == ((asked.EVERY,), frozenset())
 
 
 def test_the_proof_and_its_audit_row_are_one_commit(checkpoints: Checkpoints) -> None:

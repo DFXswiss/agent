@@ -1227,7 +1227,7 @@ def _to_live(
     one on an offline device, and the failover sweep continues it on another device (`agent_hub.failover.outdated`)."""
     if main.device_id is None:
         # a person wrote: the platform's automatic attempt waits no longer for its time (HOT-51)
-        recovery.hurry(connection, main.id)
+        recovery.hurry(connection, main.id, task.wg_id, effects)
         return CATEGORIES.get(task.state_reason or "") == WAITING_FOR_DEVICE
     if runner_version.withheld(runner_version.device_below(connection, main.device_id), main.state):
         return True

@@ -266,6 +266,7 @@ from agent_hub.scheduler import settings as bound
 from agent_hub.sessions import rows as session_rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task, refresh_task
+from agent_hub.sessions.taskstate import lock_tasks as lock_rows
 from agent_hub.subscription_kinds import BY_FAMILY, SUBSCRIPTION_KINDS
 from agent_hub.subscriptions import opening, summary
 from agent_hub.subscriptions import shared as shared_rule
@@ -3512,12 +3513,12 @@ TASKS = "SELECT DISTINCT task_id FROM hub.session WHERE id = ANY(%s) ORDER BY ta
 
 
 def lock_tasks(connection: Connection, sessions: Iterable[UUID]) -> None:
-    """Lock the task rows of `sessions`, in the order of the task IDs: two callers never hold them in different
-    orders. A caller that writes audit rows for several sessions takes them all here first, right after the lock of the
-    audit chain (`taskstate.lock_task` takes it before the first row; `decide_again`,
-    `agent_hub.models.occasions.credential_sessions`)."""
-    for (task,) in connection.execute(TASKS, (sorted(set(sessions)),)).fetchall():
-        lock_task(connection, task)
+    """Lock the task rows of `sessions` in one statement, in the order of the task IDs: two callers never hold them in
+    different orders. A caller that writes audit rows for several sessions takes them all here first, right after the
+    lock of the audit chain (`taskstate.lock_tasks` takes it before the first row; `decide_again`,
+    `agent_hub.models.occasions.end_blocks`). Which tasks they are is read before that lock."""
+    found = connection.execute(TASKS, (sorted(set(sessions)),)).fetchall()
+    lock_rows(connection, [task for (task,) in found])
 
 
 def decide_again(
