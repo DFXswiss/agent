@@ -407,6 +407,7 @@ rotation of the user's `CK`; the hub refuses its key at once.
 An agent that still holds the user's identity (paired
 before ADR-082) converts itself on its next command (`POST /v1/agent/identity`) and deletes the copy; a copy made
 earlier keeps its reach (no rekey, ADR-082 §5).
+Its certificate names the access `full` (ADR-4880), so it goes on signing its person's acts on GitHub; while a device of an organization does not read that form (`409 peer_outdated`), the agent stays as it is and a later command converts it.
 The old confirmation form is refused for accounts with a passkey
 (`409 client_outdated`).
 
@@ -491,7 +492,9 @@ A person's own act on GitHub ([ADR-3726](../adr/3726-what-a-person-may-do-on-git
 It sends the device request `github.person_act` it sealed and signed itself (`POST /v1/orgs/{org}/person-acts`, `SELF_SIGNED`): with its own key once a log names its full access, or with the person's identity when it holds that one.
 The hub checks the agent in the transaction of the act, the audit names agent and person, and the person is told (`agent_act`).
 It needs no open browser, no sign-in and no passkey of the person.
-While no log names its full access, or without an executor that takes its key (`409 peer_outdated`), the agent asks instead: `request` is null, the person confirms exactly this act, and their browser signs it; without that confirmation the hub answers `403 forbidden` (`human_only`).
+A log names it since the confirmation at `/connect`, since the agent's own conversion, or since the person's statement under "Connected agents" (an agent connected before, a hosted orchestrator).
+While no log names it, or while the executor is of an older version (`409 peer_outdated`), the agent asks instead: `request` is null, the person confirms exactly this act, and their browser signs it; without that confirmation the hub answers `403 forbidden` (`human_only`).
+Where no executor is reachable at all the tool asks nobody and says `no_device`.
 `POST /v1/orgs/{org}/person-pulls`, `GET /v1/orgs/{org}/person-acts/{act}` and `PUT /v1/me/github-account` are admitted to the person's own agents.
 An agent's name of an account proves nothing: for a repository the hub does not keep, GitHub names the account to the central executor before anything is read or shown.
 The three that change something refuse an agent paired to a session (`mode_needs_instruction`).
@@ -2077,7 +2080,8 @@ index on `(user_id, gen)` may stay); a log that holds an `alongside` entry is un
 client, so a rollback behind ADR-432 is only safe for organizations without such an entry.
 
 The kind of access of an agent ([ADR-4880](../adr/4880-a-full-access-agent-proves-an-act-with-its-own-key.md)) is rolled out readers first: hub, web client, runners (they announce `log.agent_access`) and the agent tool read the certificate `v: 3` and the entry `agent_access`.
-Only the person writes the entry, under "Connected agents" (`06-web.md` §8.3); no pairing issues the certificate yet.
+Only the person's key writes the entry: with the confirmation at `/connect`, or under "Connected agents" (`06-web.md` §8.3).
+No pairing issues the certificate yet; only an agent that converts itself does (§5.3).
 Until every active device of an organization announces the feature, the hub refuses a batch with a kind of access (`409 peer_outdated`).
 Migration `20261231210000_agent_proof.sql` adds the table `hub.agent_proof`; the previous hub ignores it.
 

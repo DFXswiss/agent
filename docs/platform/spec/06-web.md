@@ -182,6 +182,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: anon
 - Route: `/connect` (pairing in fragment `#…`)
   - Screen: confirm the pairing of the user's AI agent with one passkey gesture (`11-agent-access.md` §5.1); shows the agent's request message (`t`) as a quote
+  - Full access: the page says that it includes acts on GitHub with the person's own account; the same confirmation states it in the verified logs (`agent_access`, §8.3), and a refused statement never stops the pairing (`connect.github.later`)
   - Right: anon → user
 - Route: `/login`
   - Screen: login and unlock (§3.4)
@@ -6079,7 +6080,8 @@ read names no source and says so).
   Both are of the whole list: while one is chosen the page reads on to the last page, and until then it keeps the hub's order, shows no result of a search, never says that nothing matches, and names what it waits for.
   Card and list page read again as soon as the client learns that the live agents changed, for example by "Disconnect" of the shell's banner.
 - "Confirm full access" (ADR-4749 group C): the menu of an agent the hub lists with `full_access` offers it while one of the person's verified logs names no kind of access for the agent.
-  Its dialog says what the agent may then do and how to end it; its confirm button alone appends `agent_access` with `full` to each of these logs with the person's own key, and the renewal follows.
+  Its dialog says what the agent may then do and how to end it; its confirm button alone appends `agent_access` with `full` to each of these logs with the person's own key.
+  An agent connected at `/connect` has that statement already; the entry is for one connected before and for a hosted orchestrator.
   It never changes a kind a log already names, and refuses an agent that was disconnected in this browser or removed from any verified log.
   An organization whose devices do not know the entry yet refuses it (`peer_outdated`); the others keep theirs, and asking again goes on with the rest.
 - Renewal of full access (ADR-4880): the job `agents` signs a new renewal (`04-crypto.md` §4.20) without a question when less than 20 hours are left, and sends it with `PUT /v1/me/agents/{id}/renewal`.

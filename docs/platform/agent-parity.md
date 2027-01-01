@@ -620,7 +620,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: (none: only the person's identity key signs it, an agent with an own key holds none; that is what ends a revoked agent at a device)
   - State: n/a
 - Action: agents-full-access
-  - Screen: settings/agents (the person confirms the full access of an agent in the logs, `agent_access`, ADR-4749 group C)
+  - Screen: screens/connect, settings/agents (the person states the full access of an agent in the logs, `agent_access`, with the confirmation of its pairing or later, ADR-4749 group C)
   - Command: (none: only the person's own key states the kind of access of an agent, never an agent for itself or another one, ADR-4880 section 1)
   - State: n/a
 - Action: agents-activity

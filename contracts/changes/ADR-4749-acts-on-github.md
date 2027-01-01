@@ -13,6 +13,8 @@ Additive: every request that was valid before is valid and means the same.
 - `api/me-agents-list.response.json`: the optional `full_access`; a hub from before leaves it out, and the client then offers nothing.
 - `release_base` no longer refuses an act in a repository the hub does not keep when its base is GitHub's default branch and neither `develop` nor `staging` exists; the codes stay.
 - Hub migration `20270101061500_person_pull_working_base` adds the nullable column `hub.person_pull.working_base`, and `20270101150226_person_act_agent` the nullable column `hub.person_act.agent_id`.
+- The web client writes the entry `agent_access` with `full` right after it confirmed a pairing at `/connect`, and an agent that converts itself (`POST /v1/agent/identity`) sends a certificate `v: 3` with `full`; both forms are of [ADR-4880.md](ADR-4880.md).
+  Until every active device of the organization reads them the hub answers `409 peer_outdated`: the pairing stands without the entry, and the agent converts itself later.
 - `label_forbidden` is no longer answered to the main session of a hosted orchestrator for the label `ci`.
 
 ## Runner version

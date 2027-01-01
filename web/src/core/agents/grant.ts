@@ -10,7 +10,10 @@
 //   An organization that refuses (a device that does not know the entry yet: `peer_outdated`) does not keep the others
 //   from it; the first refusal is thrown at the end, and asking again goes on where it stopped.
 //
-// Only the page calls it, after the person confirmed the dialog: no job writes this entry.
+// Only a page calls it, after the person confirmed there: `/connect` with the confirmation of the pairing itself, and
+// the dialog under "Connected agents" for an agent connected before or started by the platform. No job writes this
+// entry: what the hub alone says about an agent (that it is the hosted orchestrator, not one of a session) never makes
+// the browser sign it.
 import type { Prefs } from '../account/prefs';
 import { verifiedLogs } from '../jobs/credential-rewrap';
 import type { OrgState } from '../log/state';

@@ -71,6 +71,7 @@ describe('InviteScreen with the pairing of an agent', () => {
     expect(screen.getByTestId('invite.agent.name')).toHaveTextContent('Claude Code');
     expect(screen.getByTestId('invite.agent.host')).toHaveTextContent('Mac');
     expect(screen.getByTestId('invite.agent.warning')).toHaveTextContent('Only confirm if you have just asked');
+    expect(screen.getByTestId('invite.agent.github')).toHaveTextContent('This includes GitHub');
     expect(screen.queryByTestId('invite.agent.message')).toBeNull();
     expect(screen.getByTestId('invite.proposed-name')).toHaveTextContent('Your display name: Ada Lovelace');
     expect(screen.queryByTestId('invite.display-name')).toBeNull();

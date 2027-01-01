@@ -78,6 +78,8 @@
     "connect.access": "consent",
     "connect.again": "action",
     "connect.cancelled": "action",
+    "connect.github": "consent",
+    "connect.github.later": "error",
     "connect.handover": "state",
     "connect.invalid.body": "error",
     "connect.main": "consent",

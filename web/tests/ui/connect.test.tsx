@@ -2,7 +2,7 @@
 // request shown with its age, the pairing-tagged gesture, the confirmation body, the form handover in the same tab,
 // a cancelled gesture, `pairing_gesture_required` with the same body sent again, other refusals, a lookup that fails,
 // the unlock without PRF through the recovery code, a screen left before the lookup answered, and a new agent added
-// next to an existing orchestrator without a question (ADR-432).
+// next to an existing orchestrator without a question (ADR-432), and the full access stated with the confirmation.
 import { act, configure, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { preparePrivateOrg } from '../../src/core/account/genesis';
@@ -11,6 +11,7 @@ import { register } from '../../src/core/account/register';
 import { fingerprint, sealLabel } from '../../src/core/crypto/agent';
 import { Identity } from '../../src/core/crypto/keys';
 import { formatTime } from '../../src/core/encoding/time';
+import { HubError } from '../../src/core/net/signedFetch';
 import { takeConnectFragment } from '../../src/ui/screens/connect/fragment';
 import { FakeAuthenticator, giveRecoveryCode } from '../core/account/authenticator';
 import { HubFailure, ORIGIN, SimHub } from '../core/account/hub';
@@ -19,6 +20,13 @@ import { renderApp } from './harness';
 // the passkey flows run real WebCrypto: allow them time on a loaded machine
 configure({ asyncUtilTimeout: 10_000 });
 
+// the entry itself is tested in `tests/core/agents/grant.test.ts`
+const grant = vi.hoisted(() => ({
+  grantable: vi.fn(() => false),
+  grantFullAccess: vi.fn(async (_context: unknown, _agentId: string) => undefined),
+}));
+vi.mock('../../src/core/agents/grant', () => grant);
+
 const PAIRING = '01a1ee56-5e00-7242-9e24-f87629ad2977';
 const OLD = '01a1ee56-5e00-7aaa-8d68-1fafbfc5d917';
 const T = '2026-11-23T12:00:00.000Z';
@@ -26,6 +34,7 @@ let submitted: HTMLFormElement[] = [];
 
 beforeEach(() => {
   submitted = [];
+  grant.grantFullAccess.mockReset().mockResolvedValue(undefined);
   vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(function (this: HTMLFormElement) {
     submitted.push(this);
   });
@@ -134,6 +143,29 @@ describe('ConnectScreen', () => {
     expect(JSON.parse(begin.body)).toEqual({ pairing_id: PAIRING });
   });
 
+  it('states the full access with the same confirmation, after it and before the handover (ADR-4749)', async () => {
+    const { confirmations } = await connectPage();
+    expect(await screen.findByTestId('connect.github')).toHaveTextContent('act there with your own account');
+    expect(grant.grantFullAccess).not.toHaveBeenCalled();
+    grant.grantFullAccess.mockImplementation(async () => {
+      expect(confirmations).toHaveLength(1);
+      expect(submitted).toHaveLength(0);
+    });
+    fireEvent.click(screen.getByTestId('connect.confirm'));
+    await waitFor(() => expect(submitted).toHaveLength(1));
+    expect(grant.grantFullAccess.mock.calls.map(([, agentId]) => agentId)).toEqual([PAIRING]);
+    expect(screen.queryByTestId('connect.github.later')).toBeNull();
+  });
+
+  it('hands over all the same when an organization does not take the statement yet, and says so', async () => {
+    await connectPage();
+    grant.grantFullAccess.mockRejectedValue(new HubError('peer_outdated', 409));
+    fireEvent.click(await screen.findByTestId('connect.confirm'));
+    await waitFor(() => expect(submitted).toHaveLength(1));
+    expect(screen.getByTestId('connect.handover')).toBeInTheDocument();
+    expect(screen.getByTestId('connect.github.later')).toHaveAttribute('data-code', 'peer_outdated');
+  });
+
   it("quotes the agent's personal message as plain text (E-28)", async () => {
     const text = '<a href="https://evil.example">Klick</a> **bold**';
     await connectPage({ extra: `&t=${encodeURIComponent(text)}` });
@@ -183,6 +215,7 @@ describe('ConnectScreen', () => {
     expect(await screen.findByTestId('connect.error')).toHaveAttribute('data-code', 'pairing_unknown');
     expect(screen.getByTestId('connect.error')).toHaveTextContent('Connection request expired');
     expect(screen.queryByTestId('connect.request')).toBeNull();
+    expect(grant.grantFullAccess).not.toHaveBeenCalled();
   });
 
   it('shows a refused sign-in', async () => {

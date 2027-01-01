@@ -207,9 +207,15 @@ Opened on 2027-01-01 by pull request #4990; no entry of this group is left.
   No open browser, no sign-in and no passkey of the person is needed, also not once a day.
   An agent that holds its person's identity (paired before [ADR-082](082-agent-own-identity.md), or still on that form) signs with that identity; the act names the agent (`hub.person_act.agent_id`), and the hub judges its access again before the write.
   It writes with the person's GitHub token, which the agent never receives.
-  For an agent with a key of its own that was paired before certificates named a kind, the person states that access once under "Connected agents"; until then it asks for the confirmation as before.
-  The executor does not take such an agent on the hub's word, because of one attack: the certificate of a session's agent from before looks the same, so a compromised hub together with the key of any session's agent would act on GitHub with the person's account.
+  Connecting an agent at `/connect` states that access with the same confirmation, so the agent acts from the start; the page says so before the person confirms.
+  An agent that holds its person's identity and converts itself to a key of its own names the access in its certificate (`src/agent_platform/convert.py`), so the conversion takes nothing from it.
+  Two kinds of agents need one statement of the person under "Connected agents": one connected before 2027-01-01, and a hosted orchestrator, which the browser starts without a dialog.
+  Until then such an agent asks for the confirmation as before.
+  The browser does not make that statement by itself, and the executor does not take such an agent on the hub's word, because of one attack: only the hub says whether an agent runs in an ordinary session, and older certificates look the same for both.
+  A compromised hub could name the agent of an ordinary session, and with that agent's key it would act on GitHub with the person's account.
   The statement is one signature, like the pairing itself; nothing recurs, and it needs no passkey.
+  While the central executor is of an older version, it takes only the person's own signature, so the agent asks for the confirmation until the platform updated it.
+  Where no central executor is reachable, the tool says so at once (`no_device`) and asks nobody, because no signature would reach one.
 - C2, the acts the command line did not offer: `pr approve`, `pr close`, `pr reopen` and `workflow-run start --own-account` give them.
 - C3, Ready in a repository the hub keeps no facts of: the agent reaches it as its person does, with the person's own act (`pr ready`, `pr merge`), which it signs itself since C1.
   The operations `github.update_pull_request` and `github.merge` keep their refusals (`not_coordinated`, `merge_unsupported`), because they are what a session asks for, and a session gains nothing here.

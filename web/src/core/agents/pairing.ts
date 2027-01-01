@@ -117,7 +117,8 @@ export interface PreparedPairing {
 /** The handover secret and the fixed confirmation for `userId` (module comment); `rootKey` is the build's. With `access`
  *  the certificate names the kind of access (`v: 3`, ADR-4880); `NewAgent.access` is read from exactly the bytes the
  *  user signs (`certTextAccess`), so a page that shows it never shows what the hub or the link says. No screen asks for
- *  it yet: an agent tool of an earlier release refuses that form at its claim. */
+ *  it yet: an agent tool of an earlier release refuses that form at its claim. `/connect` states the full access with
+ *  an entry of its own right after the confirmation instead (`grant.ts`), which every release of the tool takes. */
 export async function preparePairing(
   pairing: Pairing,
   link: PairingLink,
