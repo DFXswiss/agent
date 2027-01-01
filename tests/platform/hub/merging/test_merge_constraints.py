@@ -633,7 +633,7 @@ def test_the_hub_keeps_the_constraints_of_the_settings_every_member_reads(checkp
     seq, event = settings_event(checkpoints)
     earlier, old = settings_event(checkpoints, ahead_s=-60)  # received last, signed a minute before the first
     ahead, future = settings_event(checkpoints, ahead_s=121)  # signed out of time
-    assert earlier > seq and ahead > earlier
+    assert seq < earlier < ahead
     listed = error(scene_.reader.browser.get(path(checkpoints)))[1]
     assert (listed["newest_seq"], listed["state"]) == (seq, "stale")
     assert publish(checkpoints, body(earlier, old)) == STALE

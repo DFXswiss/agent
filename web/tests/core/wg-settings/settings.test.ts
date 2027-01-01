@@ -704,7 +704,11 @@ describe('loadCompared', () => {
     for (const [seq, id, newest, entries] of cases) {
       const t = await taskWorld();
       hub(t, seq, id, other, newest);
-      putEvents(t.store, t.wg, entries.map((held) => ({ ...held, org: t.org, scopeId: t.wg })));
+      putEvents(
+        t.store,
+        t.wg,
+        entries.map((held) => ({ ...held, org: t.org, scopeId: t.wg })),
+      );
       await expect(loadCompared(t.context, t.wg, true)).resolves.toMatchObject({ state: 'current' });
       expect(sent(t)).toEqual([]);
     }
