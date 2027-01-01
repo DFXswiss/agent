@@ -5,9 +5,9 @@
 queue are placed whatever the switch says (`store`, "The hub's own checks").
 
 The routes only store a request and read or write their own row (`store.place`, `poll`, `cancel`, `report`); every
-decision is this job's, outside the request path (ADR-1191, the owner's rule that every request answers within 100 ms):
-a round reads the due rows (`store.due`, at most `store.DUE_MAX`: the requests, then the placements whose target has
-been offline past their bound) and decides each in a transaction of its own (`store.decide`).
+decision is this job's, outside the request path (ADR-1191, the owner's rule that every request answers within its
+maximum): a round reads the due rows (`store.due`, at most `store.DUE_MAX`: the requests, then the placements whose
+target has been offline past their bound) and decides each in a transaction of its own (`store.decide`).
 
 **The lock of a step** (ADR-2964, `agent_hub.scheduler.occupancy`, "Lock order"): a step takes the placement lock alone,
 while it holds nothing, and waits in its queue for at most `occupancy.TRY_WAIT_MS`; then it locks its row without

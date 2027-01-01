@@ -12,6 +12,8 @@ from typing import Any
 import psycopg
 import pytest
 
+from agent_hub.http import maximum
+from agent_hub.pulls import owner
 from agent_hub.pulls.redbranch import store
 from agent_hub.pulls.redbranch.origin import Origin
 from tests.platform.hub.pulls.redbranch.support import MAX_AGE, START, TESTS, TIMES, World, sha
@@ -963,3 +965,28 @@ def test_the_answer_of_the_summary_names_each_cause(world: World) -> None:
             ],
         },
     }
+
+
+def test_a_response_time_is_judged_by_the_maximum_of_its_own_row(world: World) -> None:
+    """What the judge hands to `owner.JUDGED` (`store.judging`): a row between the former bound and its maximum is not
+    slow and one above its maximum is, by the default for a row that names none and by its own one else."""
+    world.push("a")
+    rows: dict[str, tuple[float, float | None]] = {"default within": (300.0, None)}
+    rows |= {"default above": (maximum.DEFAULT_MS + 0.1, None)}
+    rows |= {"default at": (maximum.DEFAULT_MS, None), "own within": (900.0, 1000.0), "own above": (1000.1, 1000.0)}
+    rows |= {"lower within": (150.0, 200.0), "lower above": (300.0, 200.0)}
+    world.times(**dict.fromkeys(rows, MINUTE))
+    for entry, (duration, limit) in rows.items():
+        world.writer.execute(
+            "UPDATE hub.core_list_row SET duration = %s, maximum = %s WHERE repo_id = %s AND entry = %s",
+            (duration, limit, world.repo, entry),
+        )
+    statement = (
+        "WITH listed AS MATERIALIZED (SELECT r.* FROM hub.core_repo r WHERE r.id = ANY(%(repos)s::uuid[])), "
+        + owner.JUDGED.replace("{where}", "AND b.id = ANY(%(ids)s::uuid[])")
+        + " SELECT entry, slow FROM judged"
+    )
+    params = store.judging([(world.id(), world.org, world.repo)], world.clock())
+    slow = dict(world.writer.execute(statement, params).fetchall())
+    assert slow == {entry: entry.endswith("above") for entry in rows}
+    world.step(60)  # the judge's own statement takes the same parameters

@@ -1,6 +1,6 @@
 """E-87 / ADR-1191 for the to-do list of a task (docs/platform/pull-request-records.md, "The to-do list of a task";
 switch `task_todos`; inventory entry docs/platform/hub-call-inventory/P-PR2291.md): every call the list adds or
-changes answers within 100 ms, each single request, and so does each of its statements, at a volume beyond
+changes answers within the maximum, each single request, and so does each of its statements, at a volume beyond
 production's (where the list is new and holds nothing yet).
 
 The calls: `GET /v1/tasks/{task}/todos` (first page, a page of 10 and a later page), `GET
@@ -54,7 +54,7 @@ import pytest
 
 from agent_hub.crypto import context
 from agent_hub.crypto.encoding import format_time
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.tasks import completion
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase, SignedClient
@@ -66,8 +66,8 @@ from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.pulls.timing_links import job_summary
 from tests.platform.hub.quiet import quiet
 
-BOUND_MS = 100.0
-"""ADR-1191 section 1: every call and every statement within 100 ms, each single one."""
+BOUND_MS = maximum.DEFAULT_MS
+"""ADR-1191 section 1: every call and every statement within the maximum, each single one."""
 RUNS = 20
 TASKS = 20_000
 PER_TASK = 50
@@ -381,7 +381,7 @@ def _ended_passes(ops: Ops, clock: Clock, task: str) -> None:
 
 
 @pytest.mark.timing
-def test_the_todo_list_answers_within_100_ms_at_volume(
+def test_the_todo_list_answers_within_the_maximum_at_volume(
     ops: Ops, seeded: Seeded, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     task, session = seeded

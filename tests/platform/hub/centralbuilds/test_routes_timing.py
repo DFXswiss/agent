@@ -1,6 +1,6 @@
 """E-87 / ADR-1191 for the reports of the central image builds (ADR-538 section 4c; `agent_hub.centralbuilds`): every
-single request of `POST /v1/device/central-builds/steps` and `POST /v1/device/central-builds/reports` holds the bound
-of 100 ms at a volume far above production's.
+single request of `POST /v1/device/central-builds/steps` and `POST /v1/device/central-builds/reports` holds the maximum
+at a volume far above production's.
 
 `hub.build_rule` is seeded with `RULES` rules of `VERSIONS` versions each (half external, `SEED_RULES`; a `published`
 reads the rule's kind), `hub.central_build` with `BUILDS` builds of `ROWS` rows each per rule (production builds a
@@ -32,6 +32,7 @@ import pytest
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from agent_hub.centralbuilds import loop, store
+from agent_hub.http import maximum
 from tests.platform.hub import statement_budget
 from tests.platform.hub.central.test_central import certificate, features, post
 from tests.platform.hub.central.test_renewals import online
@@ -45,7 +46,7 @@ SEEDED = ("hub.central_build", "hub.audit", "hub.build_rule")
 """The tables `_seed` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 AUDIT_ROWS = 1_000_000
 RUNS = 100
-BOUND_S = 0.100
+BOUND_S = maximum.DEFAULT_SECONDS
 STEPS, REPORTS = "/v1/device/central-builds/steps", "/v1/device/central-builds/reports"
 MEASURED = (STEPS, REPORTS)
 TASK_ID = "01a27e33-0000-7000-8000-0000000000e2"
@@ -242,4 +243,4 @@ def test_the_reports_of_the_builds_hold_the_bound(desk: Desk, seeded: Seeded, mo
         _figures(f"POST {path}", seconds)
         assert len(seconds) == (2 * RUNS if path == STEPS else 3 * RUNS)
         over = [f"{value * 1000:.1f} ms" for value in seconds if value > BOUND_S]
-        assert not over, f"POST {path}: {len(over)} requests over 100 ms: {over}"
+        assert not over, f"POST {path}: {len(over)} requests over the maximum: {over}"

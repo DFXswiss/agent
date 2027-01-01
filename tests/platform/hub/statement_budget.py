@@ -1,5 +1,5 @@
 """Every hub statement over the budget is named with the hub test that ran it (CONTRIBUTING.md, "Priority 1 owner rules"
-and "Every hub call within 100 ms"; ADR-1191).
+and the rule of the maximum response times; ADR-1191).
 
 **Who judges.** A test of the software never fails because a statement took longer than the budget (docs/a38.md,
 ADR-3753): only a measuring run of the response times judges it (`JUDGES`, set by `tests/platform/conftest.py` from
@@ -8,11 +8,11 @@ slow statement exactly as it does in a measuring run, but where it would fail a 
 the warning `SlowStatement` and the user property `SLOW_PROPERTY` of the test, the run's closing list, and a line on
 stderr for one made after the run. What the rest of this text says fails, fails only where `JUDGES` is true.
 
-The hub writes one `hub.statement` warning on the logger `agent_hub.timing` for every statement over
-`agent_hub.http.timing.BUDGET_SECONDS` (`statement_done`). A test never leaves such a line out, filters it or
-tolerates it. One filter of that logger (`ROUTER`) is installed for the whole platform run when
-`tests/platform/conftest.py` configures the run, before any test file is collected, and that conftest registers the
-hooks of `Plugin` for every test of the platform run - also a test outside `tests/platform/hub` that serves a hub in
+The hub writes one `hub.statement` warning on the logger `agent_hub.timing` for every statement over its
+maximum, the budget: the default, or the higher maximum of its request (`agent_hub.http.maximum`). A test never leaves
+such a line out, filters it or tolerates it. One filter of that logger (`ROUTER`) is installed for the whole platform
+run when `tests/platform/conftest.py` configures the run, before any test file is collected, and that conftest registers
+the hooks of `Plugin` for every test of the platform run - also a test outside `tests/platform/hub` that serves a hub in
 its process (`tests/platform/tool/realhub`). They open a test's window before the first fixture of the test is set
 up (`begin`) and close it after the last one is torn down (`end`): every record that names a slow statement while
 the window is open - in the setup and teardown of its fixtures of every scope, in its call, from any thread - fails
@@ -111,7 +111,7 @@ from typing import Any
 import psycopg
 import pytest
 
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_runner.bulkio import GrowingPool
 from tests.platform.hub import server_waits
 
@@ -566,9 +566,9 @@ def report(messages: Iterable[str]) -> str:
     """The failure text: one line per slow statement, the slowest first, with its statement, owner and milliseconds as
     the hub wrote them, each cut to `SHOWN_CHARS`; every statement is listed."""
     lines = ranked(messages)
-    budget = f"{timing.BUDGET_SECONDS * 1000:.0f} ms"
     return (
-        f"{len(lines)} hub statement(s) over the {budget} budget (priority 1, CONTRIBUTING.md"
+        f"{len(lines)} hub statement(s) over the budget (the default {maximum.DEFAULT_MS:.0f} ms, or the higher maximum"
+        " of the request; priority 1, CONTRIBUTING.md"
         ' "Priority 1 owner rules"):\n' + "\n".join(f"  {line}" for line in lines)
     )
 

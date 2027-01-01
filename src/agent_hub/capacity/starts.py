@@ -14,14 +14,14 @@ lock until its commit; a start that waited for it stood behind all of them (prod
 to 99 of 100 samples, a median of 0.6 to 3.1 s per request).
 
 No request judges a start, whether a lock is held or free (V23 of the hub call inventory, ADR-1191): a judgement reads
-every device of the workgroup and took most of the 100 ms of a request. A request that is to be judged answers that its
-ticket waits, with `poll_after_ms`, takes no placement lock and only tries the rows, and the hub's worker judges the
-ticket right after that answer (`agent_hub.capacity.later`): the same `dispatch` with `leave` false (`judge_start`), in
-a transaction of the hub's own. While another transaction holds the lock or a row (`Held`), its savepoint is rolled back
-and the worker tries again. A refusal that met its ticket's row held is kept with the grant it gives back
-(`Request.refuses`, `later.left`), so no later poll renews that grant and no newer grant is ever given back for it.
-Only a judgement gives a grant. A request opens its ticket by `opened`, which settles first polls that arrive at once
-without waiting. Only a request opens a ticket, never the worker (`there`): a first poll that could not write its
+every device of the workgroup and took most of the 100 ms a request had then. A request that is to be judged answers
+that its ticket waits, with `poll_after_ms`, takes no placement lock and only tries the rows, and the hub's worker
+judges the ticket right after that answer (`agent_hub.capacity.later`): the same `dispatch` with `leave` false
+(`judge_start`), in a transaction of the hub's own. While another transaction holds the lock or a row (`Held`), its
+savepoint is rolled back and the worker tries again. A refusal that met its ticket's row held is kept with the grant it
+gives back (`Request.refuses`, `later.left`), so no later poll renews that grant and no newer grant is ever given back
+for it. Only a judgement gives a grant. A request opens its ticket by `opened`, which settles first polls that arrive at
+once without waiting. Only a request opens a ticket, never the worker (`there`): a first poll that could not write its
 row leaves no ticket, a `close` after it finds none and answers `closed`, and nothing may start then; without a `close`
 the runner's next poll opens the ticket.
 
@@ -262,8 +262,8 @@ Eligible = tuple[tuple[int, Candidate, Any], ...]
 """The eligible candidates of a judgement in the scheduler's order (`agent_hub.scheduler.core.Judged.eligible`)."""
 WEIGHED = 4
 """The targets of a move one admission weighs with their bookings at most, the least occupied first, among those with
-room by their reported RAM (ADR-1191: each costs a few statements, so the call stays within 100 ms however many devices
-the workgroup has)."""
+room by their reported RAM (ADR-1191: each costs a few statements, so the call stays within its maximum however many
+devices the workgroup has)."""
 
 
 class Declared(BaseModel):

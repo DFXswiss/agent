@@ -1283,7 +1283,7 @@ def shared_rows(
     # removed or replaced since `usable` was read
     failed = outcomes.failures(connection, [shared.id for shared in usable])
     if readings is None:
-        # every reading in one read (owner rule 2026-12-12: the page loads within 100 ms, also with hundreds of them)
+        # every reading in one read (rule E-87: the page loads within its maximum, also with hundreds of them)
         readings = readings_of(connection, [shared.id for shared in usable])
     rows = []
     for shared in usable:

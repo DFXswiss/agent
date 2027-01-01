@@ -172,7 +172,7 @@ GRANT = (
     " FROM unnest(%(ids)s::uuid[], %(reasons)s::text[], %(unproven)s::text[]) AS g (id, reason, unproven)"
     " WHERE c.id = g.id"
 )
-"""Keep a grant (`_grant`); `unproven` is one text per creation, its `REPORTS` joined by commas."""
+"""Keep a grant (`grant`); `unproven` is one text per creation, its `REPORTS` joined by commas."""
 STATEMENTS = (READ, SERVED, HEAR, HEARD, GRANT)
 """`tests/platform/hub/contexts/test_mirror_ci_reports_timing.py` times them."""
 

@@ -1,5 +1,5 @@
 """U-HUB-merging (timing, ADR-1660, ADR-1191): every route of merge grants, merge requests and the merge freeze answers
-each call within 100 ms in the hub's process, on a real PostgreSQL, over the core pull requests' own timing volume
+each call within the maximum in the hub's process, on a real PostgreSQL, over the core pull requests' own timing volume
 (`tests/platform/hub/pulls/routes/test_pulls_read_timing.py`: 50 repositories with 1,000 pull requests each, about
 303,000 task links) plus 1,000 pull requests of `dfxswiss/agent` linked to the measured task, 100,401 rows of
 `hub.merge_request` (98,000 ended ones of other workgroups, 1,901 ended ones - refused, each with the 20 blockers a
@@ -8,10 +8,10 @@ request keeps at most, ADR-1822 - and 500 live ones of the measured workgroup) a
 the grants of the two measured persons bring them to one below `grants.MAX_OPEN`); 500 live requests are the list's cap.
 
 Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's timer around the hub app's whole ASGI
-stack (`Timer`, `Bench`), every one of `CALLS` calls of each route below 100 ms (section 1); the 99th percentile and the
-median are printed only as an aid for reports. The writes are measured on a fresh state each call, prepared through the
-owner's connection outside the timer: a new request of an admin, who needs no grant, and one of a member under a grant
-(the measured pull request's live request cancelled before), its
+stack (`Timer`, `Bench`), every one of `CALLS` calls of each route below the maximum (section 1); the 99th percentile
+and the median are printed only as an aid for reports. The writes are measured on a fresh state each call, prepared
+through the owner's connection outside the timer: a new request of an admin, who needs no grant, and one of a member
+under a grant (the measured pull request's live request cancelled before), its
 repetition with the same key (unchanged), a cancel of a fresh queued request, the cancel of a fresh request that waits
 in its base's merge queue (marked) and the cancel of a cancelled one (unchanged), the same open grant again, a new
 grant (the timed grant revoked before), the revoke of a revoked grant (unchanged) and of a fresh one, a freeze
@@ -295,7 +295,7 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
 
 
 @pytest.mark.timing
-def test_every_route_of_merge_requests_stays_below_100_ms(
+def test_every_route_of_merge_requests_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     bench = prepare(checkpoints, owner, monkeypatch)
@@ -492,7 +492,7 @@ def _base_waits_found(connection: psycopg.Connection[Any], ran_out: datetime, ke
 
 
 @pytest.mark.timing
-def test_every_statement_of_the_executors_job_stays_below_100_ms(
+def test_every_statement_of_the_executors_job_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-1191 section 6 for the job `merging.execute` (outside every request, held to the same bound): the expired
@@ -502,8 +502,8 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
     statements, the freeze and the live
     requests on the report's pull requests, both once per report and organization (`Link.handed` is read with
     the link's state, the repository and base of the link's pull request with its kept facts, no statement of their
-    own), each of `JOB_CALLS` calls below 100 ms on the volume of `VOLUME` and `JOB_VOLUME`; and the assessor's read of
-    the stored decision with the freeze (`_decided_reads`, ADR-2363)."""
+    own), each of `JOB_CALLS` calls below the maximum on the volume of `VOLUME` and `JOB_VOLUME`; and the assessor's
+    read of the stored decision with the freeze (`_decided_reads`, ADR-2363)."""
     prepare(checkpoints, owner, monkeypatch)
     hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
     values = {"org": str(scene_.org), "wg": str(scene_.wg), "admin": scene_.admin.id, "now": hub.clock()}
