@@ -264,7 +264,7 @@ class Viewers:
         self.retry_seconds = retry_seconds
         self.chosen: asyncio.Future[Viewer] = asyncio.get_running_loop().create_future()
         self.waiting: set[Viewer] = set()
-        self.server: asyncio.Server | None = None
+        self.server: asyncio.Server
         self.started = False
         """Whether the tool started a viewer itself; without one the person may need the whole time for another try."""
         self.failure: Failed | None = None
@@ -340,8 +340,8 @@ class Viewers:
         return "not_opened" if self.failure is None else "handshake_failed"
 
     def stop(self) -> None:
-        if self.server is not None:
-            self.server.close()
+        """End the listening, which `listen` began."""
+        self.server.close()
         self.chosen.cancel()  # a connection that answers later is closed
         for other in list(self.waiting):
             other.writer.close()  # a handshake still open ends
