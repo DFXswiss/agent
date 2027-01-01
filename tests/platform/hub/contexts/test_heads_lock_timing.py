@@ -22,7 +22,8 @@ Each time counts from before the holder's locking statement: a request that reac
 locked waits for that statement too. So a figure is the longest a request can wait for this hold, not the time of the
 request that was sent.
 
-The figures measured on 2026-12-31 in a test VM of 4 cores: see ADR-3826, fourth amendment, point 4.
+The figures measured on 2027-01-01 in a test VM of 2 cores, before and after the holds were shortened: see ADR-3826,
+fourth amendment, point 5.
 
 A test of the software fails for no time (ADR-3753): this one judges what is stored, prints each figure with whether it
 is within the maximum, and hands the slowest route of each round to the row `WORK core_heads.routes_beside_holders` of

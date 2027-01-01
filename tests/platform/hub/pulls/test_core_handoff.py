@@ -1976,7 +1976,14 @@ def test_a_push_writes_the_pull_requests_into_its_base_in_the_same_few_statement
 
 
 UPDATED = "SELECT pg_catalog.pg_stat_get_xact_tuples_updated('hub.core_pull'::regclass)"
-"""How many rows of pull requests the transaction wrote so far, a row written twice counted twice."""
+"""How many rows of pull requests the session wrote that the statistics do not hold yet, a row written twice counted
+twice: what a transaction wrote is the difference between two counts inside it."""
+
+
+def updated(writer: Connection) -> int:
+    found = writer.execute(UPDATED).fetchone()
+    assert found is not None
+    return int(found[0])
 
 
 @pytest.mark.parametrize("platform", [True, False], ids=["the platform runs the light checks", "GitHub runs them"])
@@ -1993,8 +2000,9 @@ def test_a_push_writes_each_pull_request_into_its_base_once(
     payload = gh.push(double(), "refs/heads/develop", DEVELOP, DEVELOP_NEXT, 1100)
     pushed = FIXED_NOW + timedelta(seconds=60)
     with writer.transaction():
+        before = updated(writer)
         handoff.hand_off(writer, "push", payload, 9, pushed)
-        assert writer.execute(UPDATED).fetchone() == (5 if platform else 3,)
+        assert updated(writer) - before == (5 if platform else 3)
     moved = pushed + timedelta(microseconds=1) if platform else pushed
     assert [row(writer, number)["changed_at"] for number in (12, 13, 14)] == [moved] * 3
     assert [row(writer, number)["changed_at"] for number in (15, 16)] == [moved if platform else FIXED_NOW] * 2

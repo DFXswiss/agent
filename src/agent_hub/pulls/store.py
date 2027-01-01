@@ -46,7 +46,7 @@ count for nothing. Which rows count is written once, in `agent_hub.pulls.review_
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from operator import itemgetter
@@ -407,14 +407,46 @@ def _write_checks(
             if row[6] in later or (row[6] in displaced and row[5] not in derive.SUCCESS)
         },
     )
-    # one row per key, the last check of a key as the answer orders them: one statement may not write a row twice
-    written: dict[tuple[str, str, str], tuple[Any, ...]] = {}
+    written = [
+        check
+        for check in checks
+        if check.kind != "check_run"
+        or not (
+            check.github_id in past
+            or (check.workflow, check.name) in taken
+            or check.github_id < newest_of[check.workflow, check.name]
+        )
+    ]
+    changed = changed or any(
+        stored.get((check.kind, check.workflow, check.name)) != (check.status, check.conclusion) for check in written
+    )
+    _put_in(connection, repo, head_sha, written, times, now)
+    heavy = _heavy(connection, repo, head_sha, number, [(check.kind, check.name) for check in checks])
+    beside, left = (apart | later) - keys.keys(), displaced - later
+    if not beside and not left:
+        return changed, *_ci(checks, heavy)
+    runs = [row for row in head_rows(connection, repo.id, head_sha) if row.kind == "check_run"]
+    named = [derive.CheckRow(item.kind, item.workflow, item.name, item.github_id, item.conclusion) for item in checks]
+    # the displaced runs count like checks of the answer, so they supersede none that GitHub names
+    named += derive.newest(row for row in runs if row.github_id in left)
+    return changed, *rollup([row for row in runs if row.github_id in beside], heavy, named)
+
+
+def _put_in(
+    connection: Any,
+    repo: Repo,
+    head_sha: str,
+    checks: Sequence[Check],
+    times: Mapping[int, tuple[datetime | None, datetime]],
+    now: datetime,
+) -> None:
+    """Write the rows of `checks` in one statement (`WRITE_CHECKS`): one row per key, of the last check of it as the
+    answer orders them, since one statement may not write a row twice. `times` holds the newest time and the `read_at`
+    of each check run; a commit status is as old as the read (`now`)."""
+    rows: dict[tuple[str, str, str], tuple[Any, ...]] = {}
     for check in checks:
-        key = (check.workflow, check.name)
-        if check.kind == "check_run" and (check.github_id in past or key in taken or check.github_id < newest_of[key]):
-            continue
         updated_at, read_at = times[check.github_id] if check.kind == "check_run" else (None, now)
-        written[check.kind, check.workflow, check.name] = (
+        rows[check.kind, check.workflow, check.name] = (
             new_id(now),
             check.kind,
             check.workflow,
@@ -427,19 +459,9 @@ def _write_checks(
             updated_at,
             read_at,
         )
-        changed = changed or stored.get((check.kind, check.workflow, check.name)) != (check.status, check.conclusion)
-    if written:
-        columns = [list(column) for column in zip(*written.values(), strict=True)]
+    if rows:
+        columns = [list(column) for column in zip(*rows.values(), strict=True)]
         connection.execute(WRITE_CHECKS, (repo.org_id, repo.id, head_sha, *columns))
-    heavy = _heavy(connection, repo, head_sha, number, [(check.kind, check.name) for check in checks])
-    beside, left = (apart | later) - keys.keys(), displaced - later
-    if not beside and not left:
-        return changed, *_ci(checks, heavy)
-    runs = [row for row in head_rows(connection, repo.id, head_sha) if row.kind == "check_run"]
-    named = [derive.CheckRow(item.kind, item.workflow, item.name, item.github_id, item.conclusion) for item in checks]
-    # the displaced runs count like checks of the answer, so they supersede none that GitHub names
-    named += derive.newest(row for row in runs if row.github_id in left)
-    return changed, *rollup([row for row in runs if row.github_id in beside], heavy, named)
 
 
 def _take_out(connection: Any, gone: Sequence[tuple[UUID, int]]) -> None:

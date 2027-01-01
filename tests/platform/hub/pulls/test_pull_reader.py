@@ -653,13 +653,15 @@ def test_a_reconciliation_writes_each_pull_request_into_a_moved_base_once(scene:
     writes of every row."""
     scene.run()
     branches, moved = (Branch("develop", R_SHA, "SUCCESS", ()),), scene.clock() + timedelta(seconds=30)
+    # what the session wrote and the statistics do not hold yet, so the writes here are the difference
+    updated = "SELECT pg_catalog.pg_stat_get_xact_tuples_updated('hub.core_pull'::regclass)"
     with scene.writer.transaction():
+        [before] = scene.one(updated)
         repo = next(repo for repo in store.listed(scene.writer) if repo.full_name == NAME)
         store.lock_branches(scene.writer, repo, branches)
         store.lock_pulls(scene.writer, repo, branches)
         _changed, outdated = store.write_branch(scene.writer, repo, branches[0], scene.clock(), written=moved)
-        updated = "SELECT pg_catalog.pg_stat_get_xact_tuples_updated('hub.core_pull'::regclass)"
-        assert scene.one(updated) == (len(outdated),)
+        assert scene.one(updated) == (before + len(outdated),)
     assert outdated == {11, 12}
     for number in outdated:
         found = scene.pull(number, "mergeable_current, changed_at")

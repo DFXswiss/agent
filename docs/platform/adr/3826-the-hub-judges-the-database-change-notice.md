@@ -329,13 +329,24 @@ Point 1 of the third amendment is replaced, its point 2 is extended; the rest st
    Neither bound changes, and no statement is taken out of the count.
    The figures are the row `WORK core_heads.routes_beside_holders` of the response times now, like the other reads beside a held lock, and that list judges them.
    The test runs in every run and prints each figure with whether it is within 500 ms; it fails for that maximum in a measuring run alone (ADR-3753).
-   - **Measured** on 2026-12-31 in test VMs of 4 cores with 1,000 open pull requests, about three times the most the hub's own repository had, the slowest single request.
-     The creation and the reopening of a task wait longest, since they also wait for each other.
-     The first measurement: 384 ms behind a push, 423 ms behind a reconciliation and 173 ms behind a read; the value of the list, from a measuring run, is 496 ms.
-   - **The maximum of 500 ms is not safe at this volume, before this amendment as after it.**
-     Six runs of each version in turn in one VM, with the statistics of every statement switched on, gave up to 802 ms with this amendment and 707 ms before it, both behind a reconciliation.
-     The hold itself is most of it: the statements that write every open pull request into a moved base, which this amendment leaves as they were.
-   - **What this amendment adds** to a hold, by the statistics of the statements: about 0.2 ms for a push, 2 ms for a reconciliation of 300 checks and 0.5 ms for a read of 100.
-     The mean times of those runs were up to 14 % higher with this amendment, the holds 4 to 7 %.
-     Its statements do not explain that, and in the round whose statements were compared the unchanged statement that seeds the test was 9 % slower too, so the rest is not attributed to it; what caused it is not known.
-   - The row is therefore a known excess with an end date in the list, and shortening the hold is work of its own.
+   - The row stays a known excess with an end date, since that list judges every row by 100 ms and a wait for a hold is longer.
+5. **A hold writes each row once and the checks of a head in one statement (new).**
+   The routes of point 4 exceeded 500 ms at the volume of the test, 1,000 open pull requests, about three times the most the hub's own repository had.
+   The hold was the cause: a moved base wrote each of its open pull requests twice, first the merge state and then the time of the change, and each write runs the triggers and the history of the table.
+   A reconciliation and a read also sent one statement for each check, 300 for the page of the test, while they held those rows.
+   - The merge state, what follows from it and the time of the change are one write now, in the hand-off of a push (`handoff.NOT_CURRENT`) and in the reconciliation (`store.BASE_UNKNOWN`).
+     For that hub migration `20270101031900_core_pull_own_change` lets the trigger keep a time the writer names where it is later than any the trigger would give.
+   - All checks of a head are one statement (`store.WRITE_CHECKS`).
+   - **Measured** on 2027-01-01 in one run in a test VM of 2 cores, each version with its own code, the slowest of 10 rounds in ms.
+     The creation and the reopening of a task wait longest, since they also wait for each other and for the other two.
+
+     | Version | Hold of a push | Longest wait behind it | Hold of a reconciliation | Longest wait behind it |
+     | --- | --- | --- | --- | --- |
+     | before #4628 | 1,470 | 1,706 | 304 | 495 |
+     | before #4721 | 1,568 | 1,826 | 318 | 525 |
+     | after #4721 | 360 | 591 | 410 | 744 |
+     | with points 1 to 3 | 374 | 610 | 385 | 693 |
+     | with this point | 207 | 415 | 167 | 348 |
+
+     The hold of a read was 30 ms in the median, 41 ms before; the longest wait behind one was 488 ms in a single round and 248 ms in the median.
+     That round held its rows for 92 ms, so most of this wait was the work of the waiting requests themselves, which the test starts at the same moment.
