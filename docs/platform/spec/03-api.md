@@ -706,7 +706,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Right: org:member
   - Request → Response:
     →
-    `{default:{model_access,model_id|null},models:[{model_id,label,provider_family?,retires|null,context_window,max_output|null,price_per_mtok|null,available,state:available|quota_used_up|dfx_setting|not_preferred|no_access|not_offered,until|null,selectable,access:[{kind:subscription|operator|api_key|platform,available,reason:not_offered|no_access|quota_used_up|not_preferred|dfx_setting|null,until|null}]}],withheld:[{model_id,label,reason:verified_organizations_only|retired}]}`:
+    `{default:{model_access,model_id|null},models:[{model_id,label,provider_family?,retires|null,context_window,max_output|null,price_per_mtok|null,available,state:available|quota_used_up|dfx_setting|not_preferred|no_access|not_offered,until|null,selectable,access:[{kind:subscription|operator|api_key|platform,available,reason:not_offered|no_access|quota_used_up|not_preferred|dfx_setting|null,until|null}]}],withheld:[{model_id,label,reason:verified_organizations_only|retired}],computed_at|null}`:
     the models one may choose for a task of the organization, one source for the web client and the agent tool (KONZEPT E-65, ADR-641 §4):
     the caller's default (`settings`), every model of the catalog in catalog order (while the feature `multi_agent` is on, each with its `provider_family`, `claude` or `openrouter`, followed by the models of the further programs' families `openai` and `google` from the hub's table `agent_hub.agents.programs.FAMILY_MODELS` with their family,
     `label`, `retires`, `max_output` and `price_per_mtok` those of the model catalog like for every other model, for a model the catalog does not name its ID as the label and null for the others; as its accesses a model of the family `openai` names the caller's own `api_key` and `subscription` records under `CK` (the owner decision of 2026-12-14)
@@ -724,7 +724,12 @@ The platform never writes an allowed-signers list: the line of a retired approva
     Its entry `platform` still carries `not_preferred` or `dfx_setting`, and the model also names `unpinned:{state,until|null,selectable}`, the result for a task without a pinned combination, which walks its owner's settings; a client shows that one for such a task.
     For the owner of an admin's private organization, while the switch `admin_private_accesses` is on, the organization's pool also holds the subscriptions and the operator's pool of the organizations its owner is an active admin of that a device of the private organization can serve, as the decision places its sessions (ADR-1907).
     The pool counts only subscriptions the hub's verdict verifies, for both agent programs (ADR-641 §4).
-    Built from the catalog and the readings of `GET /v1/orgs/{org}/quotas`; read log `read.org.models`
+    Built from the catalog and the readings of `GET /v1/orgs/{org}/quotas`; read log `read.org.models`.
+    The request computes none of it (KONZEPT E-101, ADR-5092): the job `models.lists` computes the list of every organization for each of its active human members and stores it in `hub.org_model_list`, and the request reads that row after the check of the right.
+    `computed_at` is the time of that computation.
+    The job computes a row again every 60 s, within seconds after a change of the caller's settings or records of model access, of a record or its use, of an organization's log or of the platform log, and in its first pass after the earliest `until` the row names has passed.
+    A row older than five minutes is not answered: the answer then holds the caller's stored `default`, no model, no withheld model and `computed_at` null, as for a caller the job has not computed yet.
+    `PUT /v1/tasks/{task}/model` and `POST /v1/tasks` decide from the data itself, never from the stored list.
 - Endpoint: `GET /v1/platform/log`
   - Right: user
   - Request → Response: `?after=` → platform log entries

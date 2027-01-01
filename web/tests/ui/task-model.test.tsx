@@ -105,6 +105,25 @@ describe('the field "Model" of a new task', () => {
     );
   });
 
+  it('says that the list is being prepared while the hub has stored none', async () => {
+    // the hub stores the list before it is asked for (ADR-5092): without one yet it names no model and no time
+    await composer(() => ({ default: MODELS.default, models: [], withheld: [], computed_at: null }));
+    const select = await screen.findByTestId('composer.model');
+    expect(options(select).map((item) => item.textContent)).toEqual(['Default (settings)']);
+    expect(screen.getByTestId('composer.model.preparing')).toHaveTextContent(
+      'The list of models is being prepared. Open this again in a moment.',
+    );
+    cleanup();
+    // a stored list names its time, and a hub of an older release none: no such line
+    await composer(() => ({ ...MODELS, computed_at: UNTIL }));
+    await screen.findByTestId('composer.model');
+    expect(screen.queryByTestId('composer.model.preparing')).toBeNull();
+    cleanup();
+    await composer();
+    await screen.findByTestId('composer.model');
+    expect(screen.queryByTestId('composer.model.preparing')).toBeNull();
+  });
+
   it('sends the chosen model as model_id, and none for the default', async () => {
     const t = await composer();
     const select = await screen.findByTestId('composer.model');

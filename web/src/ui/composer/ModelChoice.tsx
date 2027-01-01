@@ -9,7 +9,9 @@
 // task waits for the release, and a line below the select says so), "not with your settings for DFX access", "not
 // with your setting “Model access”", "no access" or "not offered" (not selectable: no access the person's settings
 // let a task use can serve it; the hub's `state`, KONZEPT E-58). Below them, as a group that cannot be chosen, the models the provider withholds
-// with their reason ("only for organizations the provider verified", "retired").
+// with their reason ("only for organizations the provider verified", "retired"). The hub stores the list before it is
+// asked for (ADR-5092): while it has none for the person yet (`computedAt` null) a line below the select says that
+// the list is being prepared.
 // `useOrgModels` reads the list for an organization; the answer belongs to its organization.
 import { useCallback, useEffect, useId, useState } from 'react';
 import { formatClock, localTimeZone } from '../../core/i18n';
@@ -146,6 +148,11 @@ export function ModelChoice({
         onChange={onChange}
         testId={testId}
       />
+      {list.computedAt === null && (
+        <p className="text-xs text-gray-600" data-testid={`${testId}.preparing`}>
+          {t('model.task.preparing')}
+        </p>
+      )}
       {state?.kind === 'quota_used_up' && (
         <p className="text-xs text-gray-600" data-testid={`${testId}.wait`}>
           {state.until === null

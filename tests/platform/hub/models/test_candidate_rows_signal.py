@@ -182,9 +182,10 @@ def test_a_failure_of_the_worker_is_logged_and_the_job_repairs_it(
 
 
 def test_the_signal_is_subscribed_by_the_models_area() -> None:
-    from agent_hub.models import signals  # noqa: PLC0415 - the subscribers of the area
+    from agent_hub.models import lists, signals  # noqa: PLC0415 - the subscribers of the area
 
-    assert signals.SUBSCRIBERS[candidate_rows.SIGNAL] == [candidate_rows.on_moved]
+    # the stored model lists the write concerns are computed again as well (ADR-5092)
+    assert signals.SUBSCRIBERS[candidate_rows.SIGNAL] == [candidate_rows.on_moved, lists.on_moved]
 
 
 def test_a_committed_platform_log_append_has_the_platform_lists_built_right_after_the_answer(

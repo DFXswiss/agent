@@ -210,7 +210,9 @@ def write(context: Any, org: UUID, user: UUID, shared: Shared) -> None:
 
 
 def shared_at(context: Any, now: datetime) -> Shared:
-    """What the pairs computed at `now` share, read once."""
+    """What the pairs computed at `now` share, read once; the computation reads the hub configuration it is bound to
+    (`agent_hub.scheduler.settings`)."""
+    bound.bind(context.config)
     with context.pool.connection() as connection, connection.transaction():
         return Shared(now, platform_state(connection, context.config.platform_root_key), context.config)
 
@@ -252,7 +254,6 @@ class Pass:
 
     def __call__(self, context: Any, *, sleep: Callable[[float], None] = time.sleep) -> int:
         """One pass on the hub clock; the number of rows stored."""
-        bound.bind(context.config)
         now, stored = context.clock(), 0
         self.failed = {pair: at for pair, at in self.failed.items() if at > now - EVERY}
         pairs = self._due(context, now)

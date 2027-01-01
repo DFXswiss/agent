@@ -111,6 +111,14 @@ describe('parseOrgModels', () => {
     expect(withheldModel(null)).toBeNull();
   });
 
+  it('reads when the hub computed the list', () => {
+    // a hub of an older release names no time, one that stores the list names it, null while it has stored none
+    expect('computedAt' in parseOrgModels(MODELS)).toBe(false);
+    expect(parseOrgModels({ ...MODELS, computed_at: UNTIL }).computedAt).toBe(Date.parse(UNTIL));
+    const none = parseOrgModels({ default: MODELS.default, models: [], withheld: [], computed_at: null });
+    expect(none).toEqual({ default: { access: 'subscription', modelId: null }, models: [], withheld: [], computedAt: null });
+  });
+
   it('refuses a malformed answer', () => {
     for (const broken of [
       null,
@@ -119,6 +127,8 @@ describe('parseOrgModels', () => {
       { ...MODELS, withheld: 'x' },
       { ...MODELS, default: { model_access: '', model_id: null } },
       { ...MODELS, default: { model_access: 'subscription', model_id: 7 } },
+      { ...MODELS, computed_at: 'soon' },
+      { ...MODELS, computed_at: 7 },
     ]) {
       expect(codeOf(() => parseOrgModels(broken))).toBe('unavailable');
     }
