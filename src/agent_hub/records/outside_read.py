@@ -38,9 +38,12 @@ repository itself (null for a fork's) and the paths of the trusted file's `lifec
 `LIGHT_MAX`), which the hub's start of the light checks dispatches (`agent_hub.records.outside_light`), the
 repository's default branch, which the merge assessment reads, the pull request's base (`baseRefName`), which the
 merge compares with the base of its build, and whether the trusted file exists (`guard_file`, null when it does not
-read), which tells a repository with the A38 guard from one without (`agent_hub.records.outside_merge`). A refusal of
-GitHub other than a rate limit and an answer without the pull request write the row's read time with no facts, so such
-a row never holds the others up. A repository outside the installation and one the organization lists are not read:
+read), which tells a repository with the A38 guard from one without (`agent_hub.records.outside_merge`), and of a merged
+pull request its merge commit (`merge_commit`, where GitHub names one in form), which a merge request that waits for
+the hub's facts ends `merged` with (`agent_hub.merging.executor._OUTSIDE_MERGED_KNOWN`): the read of a merge tells the
+merge executor after its commit (`agent_hub.pulls.told.announce`, KONZEPT E-105). A refusal of GitHub other
+than a rate limit and an answer without the pull request write the row's read time with no facts, so such a row never
+holds the others up. A repository outside the installation and one the organization lists are not read:
 the row's state becomes `OUT_OF_SCOPE` with no facts, which `DUE` takes again only every `QUIET_SECONDS` or once the row
 changes (a new head), so such a row is not picked up every `READ_SECONDS`. A rate limit ends the pass as the reader's
 own reads do (`GitHubAppError` with `throttled` or `rate_limited`), and the row stays due.
@@ -83,6 +86,7 @@ from agent_hub.automerge import holds
 from agent_hub.automerge.rules import draft_hold
 from agent_hub.db.pool import transaction
 from agent_hub.features import PULL_RECORDS_OUTSIDE_HUB
+from agent_hub.pulls import told
 from agent_hub.pulls.github_app import GitHubAppError
 from agent_hub.pulls.graphql import GUARD_FILE
 from agent_hub.records import outside, outside_hold
@@ -121,7 +125,7 @@ QUERY = (
     " repository(owner: $owner, name: $name) { defaultBranchRef { name }"
     " guard: object(expression: $guardPath) { ... on Blob { text isTruncated } }"
     " pullRequest(number: $number) { id state isDraft headRefOid headRefName baseRefName isCrossRepository mergeable"
-    " changedFiles"
+    " changedFiles mergeCommit { oid }"
     " body"
     " commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }"
     f" timelineItems(last: {EVENTS_MAX}, itemTypes: [READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT]) {{ totalCount"
@@ -331,8 +335,16 @@ def facts_of(data: Mapping[str, Any], repo: str, number: int) -> tuple[str | Non
         "default_branch": _branch(_get(_get(repository, "defaultBranchRef"), "name")),
         "base_ref": _branch(pull.get("baseRefName")),
         "guard_file": None if lifecycle is None else _get(repository, "guard") is not None,
+        **_merge_commit(pull, state),
         **_holds(pull, repo, number),
     }
+
+
+def _merge_commit(pull: Mapping[str, Any], state: str | None) -> dict[str, str]:
+    """`merge_commit` of a merged pull request whose merge commit GitHub names in form; nothing of any other one."""
+    sha = _get(pull.get("mergeCommit"), "oid")
+    formed = state == "merged" and isinstance(sha, str) and _SHA.fullmatch(sha) is not None
+    return {"merge_commit": sha} if formed else {}
 
 
 def _holds(pull: Mapping[str, Any], repo: str, number: int) -> dict[str, Any]:
@@ -419,7 +431,8 @@ async def read_due(context: Any, client: Any, scope: Any, budget: Budget = BUDGE
     """One pass of the read (module docstring) with the reader's `client` bound to what the installation reaches and
     the installation's `scope`; the number of rows read, each counted against `budget` (`HOUR_MAX`). Nothing while the
     switches are off, without a client, before GitHub named the installation's repositories (`Scope.known`) or while
-    the hour's budget is spent."""
+    the hour's budget is spent. A read that shows a merge is announced after its commit: a merge request may wait for
+    it."""
     if client is None or scope is None or not acting_in(context) or not scope.known:
         return 0
     now = context.clock()
@@ -433,4 +446,6 @@ async def read_due(context: Any, client: Any, scope: Any, budget: Budget = BUDGE
         state, facts = await _read(client, scope, str(row[1]), int(row[2]))
         with outside_hold.announced(context.pool) as connection:
             connection.execute(WRITE, write_params(row, state, facts, context.clock(), began=began))
+        if state == "merged":
+            told.announce(())
     return len(rows)

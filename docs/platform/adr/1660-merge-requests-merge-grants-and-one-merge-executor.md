@@ -157,9 +157,10 @@ What existed before this decision:
   - When a check fails - a cancel, a freeze, lost authority, a moved head, a new policy version - the writer first takes it out of the merge queue (`dequeuePullRequest`), and the request is settled only once GitHub no longer holds it there and has not merged it; while that is not known it stays enqueued.
     A look that found the pull request no longer open is settled by the hub's facts instead, as a request that may hide a merge (below).
     So is every look whose writer found the entry gone before it took it out: the queue may have merged it while GitHub's read lags behind, whichever check stopped it (amended after the reviews of #5035 and #5144).
-    It waits with `merge_unconfirmed` without an attempt, also where the check would only have put it back (a freeze, a changed exemption, missing facts of a release), and GitHub is not read for it again ([E-93](../KONZEPT.md#e-93)); ended `failed`, auto-merge orders it again like every request of its own without that proof; the request of a person or a coordinator is not ordered again by itself.
+    It waits with `merge_unconfirmed` without an attempt, also where the check would only have put it back (a freeze, a changed exemption, missing facts of a release), and GitHub is not read for it again ([E-93](../KONZEPT.md#e-93)).
+    Ended `failed`, auto-merge orders it again like every request of its own without that proof, at most as often as `MAX_REFUSALS` allows for one head; the request of a person or a coordinator is not ordered again by itself.
     Only where the hub's row of the pull request names another head by then is that doubt over (note 21): the pinned head was not merged and no fact can prove it, so the request ends at once, whichever check stopped it, and the new head can be ordered.
-    An entry counts as taken out by the writer only where GitHub's answer names exactly that entry; after any other answer the writer reads the pull request again.
+    An entry counts as taken out by the writer only where GitHub's answer names exactly that entry; after any other answer, also where GitHub names an entry without its ID, the request stays enqueued until the next look, and nothing is read for it in between (follow-up of #5209; before, the writer read the pull request again).
     A freeze therefore still claims the enqueued requests of its organization, only to take them out.
   - A cancel of an enqueued request marks it `cancel_requested` instead of ending it at once.
 - A refusal of GitHub first reads whether an earlier unclear write of the request merged it, then ends the request `merged` or `refused` with `github_refused`.
@@ -186,6 +187,8 @@ What existed before this decision:
   Amended after Review 2 of #4187 at 515e2272 ([E-93](../KONZEPT.md#e-93) points 3 and 8): no refusal reads GitHub, neither where no write was sent nor after one.
   A refusal that cannot hide a merge - the first write's definite refusal, or one before any write - is recorded at once.
   One that may hide a merge - an earlier write of the request may still have merged, or the answer to a sent enqueue was unclear and GitHub's queue no longer held it (`queue_refused`) - is decided by the hub's own synced facts alone: the reader's row merged at exactly the pinned head and the mirror of GitHub's deliveries with its merge commit (`hub.core_pull`, `hub.gh_pull`) end it `merged`.
+  Outside the core repositories it is the hub's own read of the pull request, merged at the pinned head with its merge commit (`hub.pull_record_pull`, `records.outside_read`; follow-up of #5209): before, that commit was not kept, and such a merge ended `failed` or `cancelled`.
+  Each of these facts begins the executor's next pass after its commit, which looks at every request that waits for them, also one looked at a moment ago ([E-105](../KONZEPT.md#e-105)); the look every five seconds only recovers an event that was lost.
   Until they do it waits `queued` with `merge_unconfirmed` (`merge_unconfirmed_workflows` for a refusal for `workflows`), without an attempt and without a write.
   After ten minutes without them it ends `failed` with `merge_unconfirmed`, never `refused`, whatever the facts show (Review 1 of #4332 at c75779de): the hub keeps the time it wrote a pull request's facts (`read_at`), not the time GitHub was asked, so an open row read before the merge may look newer than GitHub's answer, and no read of the facts at the pinned head rules a merge out.
   Another head in the reader's row does (note 21).
@@ -494,7 +497,7 @@ What existed before this decision:
   So it is after a base merge that a freeze stopped right before the send: the time of the freeze does not count against the call, which is judged and ordered anew once the freeze is over.
   A request that waits for the end of a freeze is no wait for the base, and no pass asks the database for one because of it.
 - **Nobody waits for one that waits**: after a request that only waits here the same pass takes the next one of the base, six at most.
-- **It goes on at once**: the end of an operation or of a conflict order, new facts of a head and a place that becomes free begin the executor's next pass while a request waits (`merging.basewait`, in memory).
+- **It goes on at once**: the end of an operation or of a conflict order, new facts of a head and a place that becomes free begin the executor's next pass while a request waits, for the base or for the hub's facts of a merge (`merging.basewait`, in memory).
   Without a waiting request nothing begins: each pass asks the database whether one still waits, and stops asking when none does.
   The first pass after a restart asks as well, and for ten minutes one pass a minute asks again, since during a deploy the process before may still put a request back.
 - **No model turn**: the new head ends the old request `stale_head`, which tells nobody, and the guard of open pull requests leaves the pull request alone meanwhile ([ADR-1517](1517-no-open-pull-request-without-a-working-session.md) section 11).

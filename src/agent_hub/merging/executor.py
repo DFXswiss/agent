@@ -843,7 +843,14 @@ def _running(connection: Connection, row: tuple[Any, ...], now: datetime) -> tup
 
 
 def _claim(
-    pool: Pool, now: datetime, org: UUID, repo: str, base: str, *, waiting: bool = False, recheck: datetime | None = None
+    pool: Pool,
+    now: datetime,
+    org: UUID,
+    repo: str,
+    base: str,
+    *,
+    waiting: bool = False,
+    recheck: datetime | None = None,
 ) -> tuple[Any, ...] | None:
     """Claim the oldest queued request of one base of an organization (module docstring), None when none may run;
     with `waiting` only one that waits for the hub's facts (`WAITING`, `_OLDEST_WAITING`), due by `recheck` instead of

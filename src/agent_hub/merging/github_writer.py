@@ -774,7 +774,7 @@ def enqueue_class(done: Mapping[str, Any]) -> str:
 def _removed(done: Mapping[str, Any], entry: str | None) -> bool:
     """Whether GitHub's answer to the dequeue mutation says that it took out exactly `entry`, the queue entry read right
     before: no error (`errors` absent, null or an empty list) and `data.dequeuePullRequest.mergeQueueEntry.id` names it.
-    Any other answer, also one without errors, proves nothing: `AppWriter.dequeue` then reads the pull request again."""
+    Any other answer, also one without errors, proves nothing: the request stays enqueued (`AppWriter.dequeue`)."""
     if done.get("errors") not in (None, []):
         return False
     data = done.get("data")
