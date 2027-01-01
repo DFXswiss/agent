@@ -409,8 +409,7 @@ _IDLE_AT = (
     " WHERE i.session_id = (SELECT id FROM hub.session WHERE task_id = %(task)s AND depth = 0"
     " ORDER BY created_at DESC, id DESC LIMIT 1)"
     " AND i.seq = (SELECT max(seq) FROM hub.session_transition WHERE session_id = i.session_id AND state = 'idle')"
-    " AND w.state = 'working' AND i.at - w.at >= %(after)s"
-    + _UNTOLD.replace("{end}", "i.received_at")
+    " AND w.state = 'working' AND i.at - w.at >= %(after)s" + _UNTOLD.replace("{end}", "i.received_at")
 )
 """`_idle_end`: the end of the newest turn, where it worked for `IDLE_AFTER` and its end is still to be told."""
 _UNTOLD_AT = (
@@ -423,8 +422,7 @@ _UNTOLD_AT = (
     " WHERE n.session_id = (SELECT id FROM hub.session WHERE task_id = %(task)s AND depth = 0"
     " ORDER BY created_at DESC, id DESC LIMIT 1)"
     " AND n.seq = (SELECT max(seq) FROM hub.session_transition WHERE session_id = n.session_id AND state = 'idle')"
-    " AND b.state = 'working'"
-    + _UNTOLD.replace("{end}", "e.received_at")
+    " AND b.state = 'working'" + _UNTOLD.replace("{end}", "e.received_at")
 )
 """`_idle_end`: the end of the newest turn, where the end of the newest earlier turn of at least `IDLE_AFTER` is still
 to be told."""
