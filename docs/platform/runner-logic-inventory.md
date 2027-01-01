@@ -3237,7 +3237,7 @@ covers that.
   - Risk: medium
   - Verdict: stays
   - Kind: measure-decide, threshold
-  - Where: `src/agent_runner/doctor/checks.py` all `check_*` functions (286-761); `src/agent_runner/doctor/cli.py` `cmd_doctor` (379), `cmd_status` (174), `workvm_slots` (345)
+  - Where: `src/agent_runner/doctor/checks.py` all `check_*` functions (286-761); `src/agent_runner/doctor/storage.py`; `src/agent_runner/doctor/cli.py` `cmd_doctor` (379), `cmd_status` (174), `workvm_slots` (345)
   - Decides: nothing the daemon acts on: it measures the host, store, images, open files and what of a credential function is left (`hardware_only`), and prints the result to the person at the terminal.
   - Package: -
 - ID: MI-41
@@ -5658,6 +5658,8 @@ covers that.
   - Items: MI-40, MI-41, RV-05
 - Module: `src/agent_runner/doctor/cli.py`
   - Items: MI-40, MI-41
+- Module: `src/agent_runner/doctor/storage.py`
+  - Items: MI-40
 - Module: `src/agent_runner/encoding.py`
   - Items: none - base64url coding only
 - Module: `src/agent_runner/enroll/__init__.py`

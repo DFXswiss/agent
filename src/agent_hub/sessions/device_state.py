@@ -177,6 +177,10 @@
   (`agent_hub.sessions.child_retry`): the first child of the chain, whose ID the parent's instructions name. A child
   the hub placed on its parent's own device after its registration carries `child_prompts` and `retry_of` alike,
   without `parent_elsewhere`, only to a device that announced `subagent.beside` (ADR-2928).
+- `parent_rests: true` on a `suspended` child, wherever its parent runs, while its parent and every ancestor rest and
+  nothing keeps them (`agent_hub.operations.resting`, ADR-093 addendum PR-4761): the hub's word that nobody is about to
+  instruct the child, with which its device ends it before an outdated VM moves although it does not know the parent
+  (05-runner.md section 3.6 step 0); an older runner reads past the field and keeps the VM.
 - per session, only when an area registers it (ADR-820, work package WP-00): the fields of
   `<area>/session_decisions.py:FIELDS` (`agent_hub.device.decisions.session_fields`), each read once for all entries.
 """
@@ -201,7 +205,7 @@ from agent_hub.device.features import SUBAGENT_BESIDE, SUBAGENT_RETRY
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.features import WARM_VM_POOL
 from agent_hub.models import access
-from agent_hub.operations import remote
+from agent_hub.operations import remote, resting
 from agent_hub.placement import density
 from agent_hub.scheduler import load, settings
 from agent_hub.sessions import (
@@ -215,7 +219,7 @@ from agent_hub.sessions import (
     test_rule,
     work_cap,
 )
-from agent_hub.sessions.derive import STOPPING, ran_no_agent_sql
+from agent_hub.sessions.derive import STOPPING, SUSPENDED, ran_no_agent_sql
 
 LOGS_READ_OUTCOME = "ok"
 """The outcome of a `hub.log_query` attempt whose lines reached the session; an attempt without an outcome yet (it runs,
@@ -353,6 +357,16 @@ def _placed(request: StateRequest, sessions: list[dict[str, Any]], below: bool) 
             item["jobs"] = True
         if item["session_id"] in chains:
             item["retry_of"] = chains[item["session_id"]]
+
+
+def _resting(request: StateRequest, sessions: list[dict[str, Any]], routed: Mapping[str, prompts.Routed]) -> None:
+    """`parent_rests` of each suspended child whose parent rests (module docstring); without a suspended child nothing
+    is read."""
+    children = [item["session_id"] for item in sessions if item["depth"] > 0 and item["state"] == SUSPENDED]
+    found = resting.of(request.connection, children, routed)
+    for item in sessions:
+        if item["session_id"] in found:
+            item["parent_rests"] = True
 
 
 def _chains(request: StateRequest, children: list[str]) -> dict[str, str]:
@@ -563,6 +577,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     held = _moves(request, mains) if mains else set()
     # only the main sessions and prompts of each task from its newest start of the routing on (ADR-1191, KONZEPT E-87)
     routed = prompts.routing_of(request.connection, [item["session_id"] for item in mains]) if mains else {}
+    _resting(request, sessions, routed)
     pending: list[dict[str, Any]] = []
     delivered: dict[str, list[str]] = {}
     for item in mains:

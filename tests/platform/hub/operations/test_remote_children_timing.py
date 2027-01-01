@@ -54,7 +54,7 @@ from agent_hub.device import rehearsal
 from agent_hub.device.state import LIVE_SQL
 from agent_hub.failover import watchdog
 from agent_hub.http import maximum
-from agent_hub.operations import remote
+from agent_hub.operations import remote, resting
 from agent_hub.sessions import child_retry, device_state
 from tests.platform.hub import statement_budget
 from tests.platform.hub.autofix.test_autofix_timing import Timer
@@ -606,6 +606,8 @@ def test_the_statements_of_a_replaced_start_read_by_keys(seeded: tuple[Ops, str]
         "child_retry.UNJUDGED_SQL": (child_retry.UNJUDGED_SQL, (session,)),
         "child_retry.KEEP_REASON_SQL": (child_retry.KEEP_REASON_SQL, ("load_unknown", session, "load_unknown")),
         "remote.HANDED_SQL": (remote.HANDED_SQL, (recent,)),
+        # of every device state with a suspended child (ADR-093 addendum PR-4761)
+        "resting.RESTING_SQL": (resting.RESTING_SQL, ([session],)),
     }
     with hub_pool.connection() as connection:
         for name, (sql, params) in statements.items():

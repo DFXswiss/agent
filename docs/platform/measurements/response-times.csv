@@ -1771,6 +1771,10 @@ WORK decisions.STORED_SQL,0,0,,500,
 
 WORK dfx_app.ready_paused,0,0,,500,
 
+WORK earlystop.handed_job,0,0,,500,
+
+WORK finish.named_page,0,0,,500,
+
 WORK github_access.scope,0,0,,500,
 
 WORK granted.decide_again,0,0,,500,
