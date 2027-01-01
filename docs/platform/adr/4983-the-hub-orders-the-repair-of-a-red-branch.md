@@ -58,7 +58,10 @@ Nobody acted on it: on 2026-12-31 `develop` of DFXswiss/agent stayed red for hou
    A run that never ended, a run outside the list, a refused request and a run that is red again lead to the order of a repair.
    A refusal that may pass by itself holds the repair back for ten minutes, once per cause.
 8. **`rows`: a run before a task.**
-   An expired row that an open measuring run covers ties the repair to that run, the newest that does, until its pull request has ended.
+   An expired row that a measuring run under way covers ties the repair to that run, the newest that does.
+   An ended run covers it only while its pull request holds a sound result of the row that is not too old as well, by the rule of the renewals of ADR-2852: a row without a result, a red one or one the list did not take is not covered.
+   Nobody but a person merges that pull request (ADR-2852 point 16), so while it is open the repair says `waits_for_merge` and names it.
+   One hour after the begin of the cause, or after the end of the run where that is later, a task gets the order instead.
    The hub starts no measuring run for it here: [ADR-2852](2852-the-hub-measures-develop-every-night.md) says when it does, every night and to renew rows before they expire.
    A missing or failed row, or an expired one without such a run, gets a repair task that is told to measure that row outside the CI.
 9. **`staging` and `main`.**
@@ -96,7 +99,7 @@ Nobody acted on it: on 2026-12-31 `develop` of DFXswiss/agent stayed red for hou
 - A cause without a pull request, such as an expired row or a broken runner, runs on the accounts of the person whose task brought the newest merged pull request; the setting names somebody else.
 - While all devices are busy an order waits for its session without a limit, and the page says so.
 - A causing task that works for more than an hour does not take the order in that time; the next attempt then goes to a new task.
-- When a measuring run begins only after the order, the task and the run may renew the same row.
+- When a measuring run begins only after the order, or nobody merges its pull request within the hour, the task and the run may renew the same row.
 
 ## Alternatives
 

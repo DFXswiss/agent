@@ -71,6 +71,7 @@
   "repair.reason.pull_rests": "the open pull request does not move on",
   "repair.reason.gave_up": "every attempt failed",
   "repair.reason.waits_for_start": "the session waits for its start",
+  "repair.reason.waits_for_merge": "its pull request waits for the merge",
   "evidence.title": "Behind the red branches of {repo}",
   "evidence.search": "Search a check, row or pull request",
   "evidence.filter.branch": "Branch",

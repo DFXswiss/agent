@@ -4035,7 +4035,7 @@ A red branch names its causes in a word each below its ring in the table, with s
 The card shows each branch the hub judged with its state and since when, and for a red one each cause with its reason, the first red commit, the last commit without it and the pull requests in question.
 Where the hub does not know a commit or the pull requests, or no commit brought the cause, the card says so.
 Each cause also says where its repair stands ([ADR-4983](../adr/4983-the-hub-orders-the-repair-of-a-red-branch.md)): its state with the reason, since when, the attempt, and the links to the task, the measuring runs and the pull request.
-An ordered repair whose session still waits for its start after ten minutes says so as its reason.
+An ordered repair whose session still waits for its start after ten minutes says so as its reason, and a measuring run whose new results wait in its open pull request says that it waits for the merge.
 The table names that state in a few words behind the cause, and the list page shows the same line per cause above its rows.
 Each branch shows one state everywhere, the hub's last verdict, so a red branch stays red while a new commit is still being checked; only a branch without a verdict shows the checks of its newest commit.
 The card names at most ten red checks, rows and pull requests of each cause.

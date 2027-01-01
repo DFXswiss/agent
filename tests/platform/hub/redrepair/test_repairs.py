@@ -257,12 +257,10 @@ def test_a_measuring_run_that_covers_an_expired_row_is_its_repair(red: Red) -> N
     assert red.causes()["rows"].reason == rules.LIST_CHECK_FAILED
     assert red.pass_() == {"measuring": 1}  # the row follows the new head, without an audit row
     # its pull request is open
-    red.ops.desk.execute(
-        "UPDATE hub.measuring_run SET state = 'done', commit_sha = %s, number = 77, ended_at = %s WHERE id = %s",
-        *(sha("7"), red.clock(), run),
-    )
-    red.worked(77, red.task()[0])
-    assert red.pass_(OVER_HOUR) == {}
+    red.published(run)
+    assert red.pass_(MINUTE) == {"measuring": 1}
+    assert red.repair() == ("measuring", "waits_for_merge", 0)
+    assert red.pass_(MINUTE) == {}
     # merged, and the list read
     red.push("c", "b", pull=78)
     red.runs(**{ROW: timedelta(minutes=1)})
@@ -270,7 +268,7 @@ def test_a_measuring_run_that_covers_an_expired_row_is_its_repair(red: Red) -> N
     assert red.step(MINUTE)
     assert red.pass_() == {"ended": 1}
     assert red.orders() == []
-    assert red.steps() == [("measuring", "run_covers"), ("ended", "cause_ended")]
+    assert red.steps() == [("measuring", "run_covers"), ("measuring", "waits_for_merge"), ("ended", "cause_ended")]
 
 
 def test_an_older_run_whose_pull_request_is_open_still_covers_the_row(red: Red) -> None:
@@ -278,15 +276,52 @@ def test_an_older_run_whose_pull_request_is_open_still_covers_the_row(red: Red) 
     red.own()
     _expired(red)
     run = red.measuring(ROW)
-    red.ops.desk.execute(
-        "UPDATE hub.measuring_run SET state = 'done', commit_sha = %s, number = 77, ended_at = %s WHERE id = %s",
-        *(sha("7"), red.clock(), run),
-    )
-    red.worked(77, red.task()[0])
+    red.published(run)
     red.clock.advance(MINUTE)
     red.measuring("repository/other")
     assert red.pass_() == {"measuring": 1}
     assert red.rows("SELECT run_id::text FROM hub.core_branch_repair") == [(run,)]
+
+
+@pytest.mark.parametrize(
+    ("result", "age"), [(None, timedelta()), ("fail", timedelta()), ("pass", MAX_AGE)], ids=["none", "red", "too old"]
+)
+def test_an_open_pull_request_without_a_result_that_counts_covers_no_row(
+    red: Red, result: str | None, age: timedelta
+) -> None:
+    """Red before: any open pull request of a run that had named the row covered it, for as long as it was open."""
+    red.own()
+    _expired(red)
+    red.published(red.measuring(ROW), result, age=age)
+    assert red.pass_() == {"ordered": 1}
+    assert red.repair() == ("ordered", rules.ROW_EXPIRED, 1)
+
+
+def test_a_pull_request_nobody_merges_holds_the_order_back_for_an_hour(red: Red) -> None:
+    """Counted from the end of the run where that is later than the begin of the cause. Red before: nobody was asked
+    for as long as the pull request was open."""
+    red.own()
+    _expired(red)
+    run = red.measuring(ROW)
+    assert red.pass_() == {"measuring": 1}
+    red.clock.advance(50 * MINUTE)
+    red.published(run)
+    assert red.pass_() == {"measuring": 1}
+    assert red.pass_(50 * MINUTE) == {}
+    assert red.pass_(OVER_TEN) == {"ordered": 1}
+    assert red.repair() == ("ordered", rules.ROW_EXPIRED, 1)
+    assert red.steps()[:2] == [("measuring", "run_covers"), ("measuring", "waits_for_merge")]
+
+
+def test_a_merged_pull_request_covers_the_row_until_the_hub_has_read_the_list(red: Red) -> None:
+    red.own()
+    _expired(red)
+    red.published(red.measuring(ROW))
+    assert red.pass_() == {"measuring": 1}
+    red.ops.desk.execute("UPDATE hub.core_pull SET state = 'merged', merged_at = %s WHERE number = 77", red.clock())
+    assert red.pass_(MINUTE) == {"measuring": 1}
+    assert red.repair() == ("measuring", "run_covers", 0)
+    assert red.pass_(OVER_PAUSE) == {"ordered": 1}  # the merge did not renew the row
 
 
 def test_an_expired_row_no_run_covers_gets_a_task_that_measures_it_outside_the_ci(red: Red) -> None:

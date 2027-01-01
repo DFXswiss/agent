@@ -4,12 +4,14 @@ devices, tasks and sessions take the orders. Both share one clock."""
 
 from __future__ import annotations
 
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
 import psycopg
 
+from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.pulls.redbranch import store as branches
 from agent_hub.redrepair import jobs, settings, store
@@ -283,3 +285,20 @@ class Red(World):
                 *(self.org, run, entry, job, *done),
             )
         return str(run)
+
+    def published(self, run: str, result: str | None = "pass", *, number: int = 77, age: timedelta = timedelta()) -> None:
+        """The run ended `age` ago, and the open pull request `number` holds `result` for each of its rows; None: its VM
+        gave them none."""
+        at = self.clock() - age
+        if result is not None:
+            old, new = (format_time(moment) for moment in (at - timedelta(days=3), at))
+            self.ops.desk.execute(
+                "UPDATE hub.measuring_row SET report = 'a line', verdict = %s, at = %s, enter_job_id = job_id,"
+                " was = entry || %s, becomes = entry || %s WHERE run_id = %s",
+                *(result, at, f",{old},1.5,2,pass,", f",{new},1.5,2,{result},", run),
+            )
+        self.ops.desk.execute(
+            "UPDATE hub.measuring_run SET state = 'done', commit_sha = %s, number = %s, ended_at = %s WHERE id = %s",
+            *(sha("7"), number, at, run),
+        )
+        self.worked(number, self.task()[0])

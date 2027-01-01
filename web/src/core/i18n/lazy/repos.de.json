@@ -71,6 +71,7 @@
   "repair.reason.pull_rests": "der offene Pull Request kommt nicht weiter",
   "repair.reason.gave_up": "alle Versuche sind gescheitert",
   "repair.reason.waits_for_start": "die Sitzung wartet auf ihren Start",
+  "repair.reason.waits_for_merge": "sein Pull Request wartet auf den Merge",
   "evidence.title": "Hinter den roten Branches von {repo}",
   "evidence.search": "Prüfung, Zeile oder Pull Request suchen",
   "evidence.filter.branch": "Branch",

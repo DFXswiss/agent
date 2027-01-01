@@ -23,7 +23,8 @@ export type CauseReason = (typeof REASONS)[number];
 /** Where the repair of a cause stands (ADR-4983). */
 export const REPAIRS = ['waiting', 'rerun', 'measuring', 'ordered', 'paused', 'shared', 'person'] as const;
 export type RepairState = (typeof REPAIRS)[number];
-/** Why nobody repairs it now, or an ordered repair has not begun; the other states need no reason beside their word. */
+/** Why nobody repairs it now, or what an ordered repair or a measuring run waits for; the other states need no reason
+ *  beside their word. */
 export const REPAIR_REASONS = [
   'cancelled',
   'waits_for_release',
@@ -40,6 +41,7 @@ export const REPAIR_REASONS = [
   'pull_rests',
   'gave_up',
   'waits_for_start',
+  'waits_for_merge',
 ] as const;
 export type RepairReason = (typeof REPAIR_REASONS)[number];
 

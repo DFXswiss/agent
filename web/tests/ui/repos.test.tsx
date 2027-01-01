@@ -1142,6 +1142,7 @@ describe('the verdict of the hub on the branches (ADR-4679)', () => {
           ...develop!.light!.red,
           causes: [
             { ...rows, repair: { ...given, state: 'measuring', run_id: 'run-1', shares: 'develop' } },
+            { ...rows, repair: { ...given, state: 'measuring', reason: 'waits_for_merge', run_id: 'run-2', pull: 11 } },
             { ...code, repair: { ...given, state: 'ordered', reason: 'waits_for_start', attempt: 1 } },
           ],
         },
@@ -1150,7 +1151,7 @@ describe('the verdict of the hub on the branches (ADR-4679)', () => {
     serveSummary(t, () => summary([summaryRepo({ branches: [branches(causes)[0], stagingRed, main] })]));
     servePulls(t);
     const check = (found: readonly HTMLElement[]) => {
-      const states = ['none', 'ordered', 'waiting', 'person', 'measuring', 'ordered'];
+      const states = ['none', 'ordered', 'waiting', 'person', 'measuring', 'measuring', 'ordered'];
       expect(found.map((line) => line.dataset.state)).toEqual(states);
       expect(found[0]).toHaveTextContent('No repair decided yet');
       expect(found[1]).toHaveTextContent('attempt 2 of 3');
@@ -1167,7 +1168,10 @@ describe('the verdict of the hub on the branches (ADR-4679)', () => {
         'href',
         `/o/${t.org}/repos/measuring/runs/all`,
       );
-      expect(found[5]).toHaveTextContent('repair ordered – the session waits for its start');
+      expect(found[4]).not.toHaveTextContent('–');
+      expect(found[5]).toHaveTextContent('a measuring run renews the rows – its pull request waits for the merge');
+      expect(within(found[5]!).getByTestId('repos.repair.pull')).toHaveTextContent('11');
+      expect(found[6]).toHaveTextContent('repair ordered – the session waits for its start');
     };
     const page = mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
     check(within(await screen.findByTestId('repos.lights')).getAllByTestId('repos.repair'));

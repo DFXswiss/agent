@@ -23,7 +23,7 @@ ATTEMPTS = 3
 _CASE: LiteralString = (
     "SELECT c.id, c.org_id, b.repo_id, b.id, b.name, r.full_name, c.kind, c.reason, c.ended_at, c.entries, c.pulls,"
     " c.pulls_unnamed, c.checks, e.head_sha, b.name = 'develop' OR NOT EXISTS (SELECT 1 FROM hub.core_branch d"
-    " WHERE d.repo_id = b.repo_id AND d.name = 'develop' AND d.unlisted_at IS NULL)"
+    " WHERE d.repo_id = b.repo_id AND d.name = 'develop' AND d.unlisted_at IS NULL), c.since"
     " FROM hub.core_branch_red_cause c JOIN hub.core_branch_red e ON e.id = c.red_id"
     " JOIN hub.core_branch b ON b.id = e.branch_id JOIN hub.core_repo r ON r.id = b.repo_id WHERE c.id = %s"
 )
@@ -57,6 +57,7 @@ class Case:
     checks: tuple[str, ...]
     head_sha: str
     own: bool
+    since: datetime
 
     @property
     def rows(self) -> frozenset[tuple[str, str]]:

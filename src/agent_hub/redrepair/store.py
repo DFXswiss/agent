@@ -7,7 +7,8 @@ one decides and the other leaves the cause to its next pass. The states of a rep
 - `waiting`: no order, for the reason it names: `cancelled`, `waits_for_release`, `rerun_held`, or why the hub may
   create no task (`no_owner`, `no_right`, `not_startable`); each is looked at again with every pass.
 - `rerun`: the hub runs the failed light checks again (`reruns`).
-- `measuring`: a measuring run covers the expired rows (`run_id`).
+- `measuring`: a measuring run covers the expired rows (`run_id`), with the reason `waits_for_merge` while its results
+  only wait for somebody to merge them.
 - `ordered`: a task has the order of the attempt (`orders`), with the reason `waits_for_start` while its session waits
   long for its start; `paused`: the attempt failed for the reason it names, and
   the next one begins at `next_at`.
@@ -28,6 +29,8 @@ from uuid import UUID
 
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto.ids import uuid7
+from agent_hub.measuring import publish
+from agent_hub.pulls import owner
 from agent_hub.pulls.redbranch import rules
 from agent_hub.pulls.redbranch import store as red
 from agent_hub.redrepair import orders, reruns
@@ -58,6 +61,10 @@ PAUSE = timedelta(minutes=30)
 """The pause between two attempts."""
 SETTLE = timedelta(minutes=30)
 """How long after the merge of a measuring run's pull request the hub may take to read the renewed list."""
+MERGE_WITHIN = timedelta(hours=1)
+"""How long a red branch waits for somebody to merge the open pull request of a measuring run with its new results: the
+hub merges none (ADR-2852 point 16). Then a task gets the order."""
+RUN_COVERS, WAITS_FOR_MERGE = "run_covers", "waits_for_merge"
 BUSY, LEFT = "busy", "left"
 CANCELLED, WAITS_FOR_RELEASE, RERUN_HELD = "cancelled", "waits_for_release", "rerun_held"
 DUE: LiteralString = (
@@ -89,16 +96,22 @@ _PARENT: LiteralString = (
 )
 """Whether the shared repair is over, and the branch it is of."""
 _RUN: LiteralString = (
-    "SELECT m.id FROM hub.measuring_run m LEFT JOIN hub.core_pull p ON p.repo_id = m.repo_id"
-    " AND p.number = m.number WHERE m.repo_id = %(repo)s AND (m.ended_at IS NULL OR (m.state = 'done'"
-    " AND (p.state = 'open' OR COALESCE(p.merged_at, CASE WHEN p.state IS NULL THEN m.ended_at END) > %(since)s)))"
+    "SELECT m.id FROM hub.measuring_run m WHERE m.repo_id = %(repo)s AND m.ended_at IS NULL"
     " AND (m.state = 'listing' OR (SELECT count(*) FROM hub.measuring_row w"
     " JOIN unnest(%(lists)s::text[], %(entries)s::text[]) AS n(list, entry) ON n.list = w.list AND n.entry = w.entry"
     " WHERE w.run_id = m.id AND w.verdict IS DISTINCT FROM 'fail') >= cardinality(%(entries)s::text[]))"
     " ORDER BY m.created_at DESC LIMIT 1"
 )
-"""The newest measuring run that covers the rows and still goes on, or whose pull request is open or was merged a moment
-ago. A run that is `listing` does not name its rows yet; when it then names others, the next pass orders the repair."""
+"""The newest measuring run that covers the rows and still goes on. A run that is `listing` does not name its rows yet;
+when it then names others, the next pass orders the repair."""
+_DONE: LiteralString = (
+    "SELECT m.id, m.ended_at FROM hub.measuring_run m WHERE m.repo_id = %(repo)s AND m.state = 'done'"
+    " AND (cardinality(%(pulls)s::bigint[]) = 0 OR m.number = ANY(%(pulls)s::bigint[]))"
+    " AND EXISTS (SELECT 1 FROM hub.measuring_row w JOIN unnest(%(lists)s::text[], %(entries)s::text[])"
+    " AS n(list, entry) ON n.list = w.list AND n.entry = w.entry WHERE w.run_id = m.id)"
+    " ORDER BY m.created_at DESC LIMIT 1"
+)
+"""The newest ended run that measured one of the rows, of these pull requests where some are named."""
 _WRITE: LiteralString = (
     "INSERT INTO hub.core_branch_repair (id, org_id, repo_id, cause_id, state, reason, attempt, shares_id, run_id,"
     " head_sha, since, next_at, ended_at, held_since) VALUES (%(id)s, %(org)s, %(repo)s, %(cause)s, %(state)s,"
@@ -265,9 +278,9 @@ def _begin(turn: _Turn) -> Step:
         again = _again(turn)
         if again is not None:
             return again
-    run = _measured(turn) if case.kind == rules.ROWS else None  # the check of the list names an expired row as well
-    if run is not None:
-        return _state(turn, MEASURING, "run_covers", run=run)
+    found = _measured(turn) if case.kind == rules.ROWS else None  # the check of the list names an expired row as well
+    if found is not None:
+        return _state(turn, MEASURING, found[0], run=found[1])
     return _order(turn)
 
 
@@ -315,16 +328,38 @@ def _again(turn: _Turn) -> Step | None:
     return None
 
 
-def _measured(turn: _Turn) -> UUID | None:
-    """The measuring run that covers the rows of the cause while all of them only expired."""
+def _measured(turn: _Turn) -> tuple[str, UUID] | None:
+    """The measuring run that covers the rows of the cause while all of them only expired, and why it is the repair: its
+    sound results are merged or wait for their merge (`_entered`), or it still goes on."""
     case = turn.case
     found = red.standings(turn.connection, turn.now, branch=case.branch_id)
     failing = [row for one in found for row in one.facts.entries if row.key in case.rows]
     if not failing or any(row.expired_at is None for row in failing):
         return None
-    named = {"lists": [row.list for row in failing], "entries": [row.entry for row in failing]}
-    run = turn.connection.execute(_RUN, {"repo": case.repo_id, "since": turn.now - SETTLE, **named}).fetchone()
-    return None if run is None else cast(UUID, run[0])
+    named = {"repo": case.repo_id, "lists": [row.list for row in failing], "entries": [row.entry for row in failing]}
+    entered = _entered(turn, named)
+    if entered is not None:
+        return entered
+    run = turn.connection.execute(_RUN, named).fetchone()
+    return None if run is None else (RUN_COVERS, run[0])
+
+
+def _entered(turn: _Turn, named: dict[str, Any]) -> tuple[str, UUID] | None:
+    """The run whose pull request has a sound result of every row that is not too old as well, by the rule of the
+    renewals (`publish.carried`). An open one counts for `MERGE_WITHIN` from the begin of the cause, or from the end of
+    a later run."""
+    case, rows = turn.case, list(zip(named["lists"], named["entries"], strict=True))
+    since, merged = turn.now - owner.MAX_AGE, turn.now - SETTLE
+    held = publish.carried(turn.connection, case.org_id, case.repo_id, rows, since=since, merged=merged)
+    if len(held) < len(set(rows)):
+        return None
+    pulls = [number for number in held.values() if number is not None]
+    row = turn.connection.execute(_DONE, {**named, "pulls": pulls}).fetchone()
+    if row is None:
+        return None
+    if not pulls:
+        return RUN_COVERS, row[0]
+    return (WAITS_FOR_MERGE, row[0]) if max(case.since, row[1]) > turn.now - MERGE_WITHIN else None
 
 
 def _order(turn: _Turn) -> Step:
