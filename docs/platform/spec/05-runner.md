@@ -5961,6 +5961,7 @@ Pipeline for every `request_operation`:
    once) until the drain ends.
    A `test.run` is never held by a drain (`drain.UNHELD`): a restart does not end it.
    An operation found `executing` after a restart ends `timeout`, but one of `drain.RESUMABLE` (`test.run`, `subagent.request`, `subagent.instruct`) is taken up again on the attempt it was in ([ADR-3021](../adr/3021-a-restart-never-throws-away-a-test-run.md)).
+   Towards a hub with `limits.api` 25 the step of a `test.run` to `executing` says `test_vm: waiting`, and `test_vm: running` follows when its command starts in a VM of this device, or while the run of another operation it joined runs on any device ([ADR-4759](../adr/4759-a-wait-has-a-state-of-its-own.md), `agent_runner.operations.test_vm`).
    `duplicate` → load
    the original's `operation.result` (if the original is not final yet: wait within the MCP wait time, else return
    `pending` with `duplicate_of`), return with `status:"duplicate"`; `denied`/`rejected` → return.

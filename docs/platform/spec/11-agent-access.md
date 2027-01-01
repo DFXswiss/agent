@@ -1214,6 +1214,7 @@ commands and options as `agent-platform <group> --help` lists them):
     a task whose turn the model provider refused is `task_continues` with the `retry_at` of the next try, or `task_needs_person` when nothing continues it, each with the `cause` (the reason of the stop, null when unknown; `model_access_unavailable` while a subagent waits for an access that does not exist) and never healthy (ADR-4686);
     then the task's attention record decides, each finding with the record's `since`:
     `task_waking` for `wake_pending`, `task_wake_unknown` for `wake_unknown` and `task_wake_undelivered` for `wake_undelivered`, the last two not healthy (ADR-4685),
+    `task_confirmation` for `confirmation`, not healthy: a send of the task waits until a person confirms it (ADR-4759),
     and its own name for `pulls_unheard` (its computer is silent, so the state of its agent is unknown) and `pulls_unfinished` (the platform's wakes changed nothing), both not healthy (ADR-1517 section 10),
     and likewise its own name for every reason why the hub cannot prove the end of a resting task, none healthy (ADR-4681 section 9):
     `ended_early`, `end_unchecked`, `result_unread`, `pull_missing`, `terminal_open`, `files_unsaved` and `files_unknown`;

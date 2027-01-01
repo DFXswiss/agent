@@ -18,7 +18,7 @@ from agent_runner.contexts import env as context_env
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import pulls, rights
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
-from agent_runner.operations import contentfree, drain, records, review_record
+from agent_runner.operations import contentfree, drain, records, review_record, test_vm
 from agent_runner.operations import pipeline as pipeline_module
 from agent_runner.operations.extensions import (
     CheckFailed,
@@ -439,6 +439,31 @@ async def page_kit(env: Any, api: int, switch: object = True) -> tuple[OKit, Pul
 
 
 PAGE_PARAMS = {"repo": REPO, "head": "refs/heads/feature/x", "base": "main", "title": "Fix", "body": "EN:\nOne."}
+
+
+@pytest.mark.parametrize("api", [test_vm.HUB_API - 1, test_vm.HUB_API])
+def test_a_test_run_says_whether_its_command_runs(rig: Rig, api: int) -> None:
+    """ADR-4759: the step to `executing` says that the test waits for its VM, and the start of its command that it runs;
+    another type says nothing of it, and an older hub gets the items as before."""
+
+    async def body(env: Any) -> None:
+        async def tested(ctx: OperationContext) -> dict[str, Any]:
+            await kit_.pipeline.test_vm(ctx.operation.id, test_vm.RUNNING)
+            return {}
+
+        kit_, _ = await comment_kit(env, executors={"test.run": tested})
+        kit_.pipeline.env.desired = {"limits": {"api": api}}
+        sid = await kit_.session()
+        await kit_.run(sid, "test.run", {"kind": "unit", "command": "pytest"})
+        await kit_.run(sid, "task.set_title", {"title": "x"})
+        steps = [
+            body.get("test_vm")
+            for kind, body in await kit_.outbox()
+            if kind == "operation_transition" and body["state"] == "executing"
+        ]
+        assert steps == (["waiting", "running", None] if api == test_vm.HUB_API else [None, None])
+
+    run(rig, body)
 
 
 @pytest.mark.parametrize("api", [rights.HUB_API - 1, rights.HUB_API])
