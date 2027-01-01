@@ -697,7 +697,14 @@ constants of `agent_hub/http/limits.py` in v1 (no setting); onboarding a team in
 | `503` with retry under load | audit-lock deadlock, retried once (decisions HUB-06/HUB-10/HUB-12) | transient; repeated: check database load |
 | reminders or monitoring values appear twice | more than one hub process | stop the extra process (§1) |
 | a route or statement over 100 ms | slow statement, lock wait, a held request | §7 |
-| alert `agent-hub-coordinator-standstill` | a led pull request stands still by a hub defect (08-monitoring.md); the attention list shows only late starts | read the hub's log line `coordinator task=… pull=…` with `waits without a reason`, `review_late` or `light_late` |
+| alert `agent-hub-coordinator-standstill` | a led pull request stands still by a hub defect (08-monitoring.md) | read the hub's log line of the cause, named below this table |
+
+The alert `agent-hub-coordinator-standstill` comes when the count of a cause stayed above 0 for 5 minutes, not always for the same pull request.
+The attention list of the task shows only the late starts, so read the hub's log line of the cause:
+
+- `silent`: `coordinator task=… pull=… step=… waits without a reason`.
+- `review_late` and `light_late`: `coordinator task=… pull=…` with that word.
+- `step_failed`: `coordinator task=… pull=… failed` with the error; a failure of the whole task reads `coordinator.sweep task=… failed` or `coordinator.step task=… failed`.
 
 ## 7. Durations of requests and statements (the 100 ms rule)
 

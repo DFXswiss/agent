@@ -9,7 +9,10 @@ and gives it to this module, which closes the gap:
   the same functions (`agent_hub.webhooks.intake`): its size, its event and delivery ID, its owner or installation, the
   replay guard. The relay and the projector then hand it on like any other stored delivery. One the hub stored
   meanwhile (`held`) closes the gap the same way.
-- **Refused** (`settled`): a refusal the route would repeat (`store.SETTLED`), counted as the route counts it.
+- **Refused** (`settled`): a refusal the route would repeat (`store.SETTLED`), counted as the route counts it. One for
+  the owner of a delivery whose repository the mirror holds (`askstore.ours`) settles nothing, since the hub reads that
+  repository: the gap closes `expired` with the reason it had, is a loss for every reader (`ghmirror.losses` leaves the
+  reason `owner` out), and its repository is read once more as below.
 - **No content** (`expired`): GitHub does not know the attempt any more (`404`, `410`) or answers without a payload
   (`gone`), or the answer or its headers name another delivery or event than the gap's (`mismatch`). An answer that
   cannot be read never comes here: it is asked again (`redelivery`, step 7). What the delivery said is then read at
@@ -168,18 +171,23 @@ def _keep(run: Any, gap: askstore.Due, checked: Any, now: datetime) -> tuple[str
     return HELD, closed
 
 
-def _settle(run: Any, gap: askstore.Due, outcome: str, refusal: str | None, now: datetime) -> list[str]:
+def _settle(
+    run: Any, gap: askstore.Due, outcome: str, refusal: str | None, now: datetime
+) -> tuple[list[str], str | None]:
     """Close the gap of a delivery that is not stored, in one lease-checked transaction, with its `refusal` counted as
-    the route counts it; the reasons of the closed gaps."""
+    the route counts it; the reasons of the closed gaps and how they closed. A refusal for the owner of a delivery whose
+    repository the mirror holds closes the gap `expired` with the reason it had (module docstring, "Refused")."""
     from agent_hub.webhooks import intake  # noqa: PLC0415 - as `_another`
     from agent_hub.webhooks.store import count  # noqa: PLC0415
 
     reason = None if refusal is None else store.SETTLED[intake.REFUSALS[refusal][1]]
     with run.write() as connection:
+        if reason == "owner" and askstore.ours(connection, gap.repository_id):
+            outcome, reason = GONE, None
         closed = _close(run, connection, gap, outcome, reason=reason, now=now)
         if refusal is not None:
             count(connection, "refused", refusal, now)
-    return closed
+    return closed, _CLOSES.get(outcome)
 
 
 def _judged(run: Any, gap: askstore.Due, content: listing.Content | None, hook_id: UUID) -> tuple[str, Any]:
@@ -205,18 +213,19 @@ def take_in(run: Any, gap: askstore.Due, content: listing.Content | None, hook_i
     refusal: str | None = found if outcome == REFUSED else None
     now = run.now_of()
     closed: list[str] = []
+    how: str | None = "stored"
     if outcome == TAKEN:
         try:
             outcome, closed = _keep(run, gap, found, now)
         except _Refused as refused:
             outcome, refusal = REFUSED, refused.reason
     if outcome not in (TAKEN, HELD):
-        closed = _settle(run, gap, outcome, refusal, now)
-    if closed:
-        run.count("closed", _CLOSES[outcome], len(closed))
+        closed, how = _settle(run, gap, outcome, refusal, now)
+    if closed and how is not None:
+        run.count("closed", how, len(closed))
     if outcome == TAKEN:
         SIZES.stored(found.raw.event, len(found.raw.body))
-    if outcome in (GONE, MISMATCH):
+    if how == "expired":  # no content, or a refusal that settles nothing: the delivery is lost
         read_again(run, gap)
     LOG.warning("deliveryledger.compare hook=%s content of a lost delivery %s (%s)", run.hook, outcome, refusal or "-")
     return outcome
