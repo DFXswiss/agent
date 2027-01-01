@@ -35,9 +35,11 @@ from agent_hub.notifications import signals as worker
 from agent_hub.outbox import bodies
 from agent_hub.sessions import taskstate
 from agent_hub.sessions.effects import Effects
+from agent_hub.stream import publish
 from agent_hub.tasks import completion, delivered, looks, pending
 from agent_hub.terminal import routes
 from agent_runner.pings import note, wake
+from tests.platform.hub.attention.support import attention_frames
 from tests.platform.hub.contexts.test_pr_links import OTHER, TAG
 from tests.platform.hub.measuring.support import prompted
 from tests.platform.hub.operations.support import Ops
@@ -1065,6 +1067,126 @@ def test_a_report_on_its_way_closes_no_task_a_terminal_was_granted_on(
     assert _closed(ops, task)
     with pytest.raises(HubError):  # the close came first: nobody gets a terminal on it
         _joined(ops, session, 4)
+
+
+def _unsaved(ops: Ops, task: str) -> str | None:
+    """What a close of the task may lose (`pending.unsaved_sql`), whatever else keeps it open."""
+    [(word,)] = ops.desk.rows(f"SELECT {pending.unsaved_sql('t.id')} FROM hub.task t WHERE t.id = %s", task)
+    return None if word is None else str(word)
+
+
+def _never_worked(ops: Ops, task: str, session: str) -> str:
+    """The main session that followed `session` and rests without ever having worked."""
+    ops.desk.transition(session, "stopped")
+    _prompt(ops, task)
+    newest = _successor(ops, task)
+    ops.desk.transition(newest, "idle")
+    return newest
+
+
+def test_a_terminal_on_a_session_that_never_worked_holds_the_task_until_its_files_are_safe(
+    ops: Ops, owner: psycopg.Connection[Any]
+) -> None:
+    """Red before: a report that covered the terminal dropped the session, also while the terminal was attached and
+    when the person had left files git does not hold."""
+    unreported(owner)
+    task, session = _asked(ops)
+    _turn(ops, session)
+    assert reported(ops, session) == "ok"
+    newest = _never_worked(ops, task, session)
+    assert _unsaved(ops, task) is None  # nobody was there
+    _joined(ops, newest, 1)
+    assert _unsaved(ops, task) == "files_unknown"  # no report covers the terminal
+    for workspace, terminal, attaches, word in (
+        ("git", False, 0, "terminal_open"),  # on its way when the terminal came
+        ("unknown", True, 1, "terminal_open"),
+        ("git", True, 1, "terminal_open"),
+        ("unknown", False, 1, "files_unknown"),
+        ("git_unsaved", False, 1, "files_unsaved"),
+        ("git", False, 1, None),
+    ):
+        assert reported(ops, newest, workspace, terminal=terminal, attaches=attaches) == "ok"
+        assert _unsaved(ops, task) == word, (workspace, terminal, attaches)
+
+
+def test_the_hub_before_the_held_header_forgets_a_terminal_it_stored(ops: Ops, owner: psycopg.Connection[Any]) -> None:
+    """Why the device grants no terminal at a hub that stores the number without saying that it holds the task
+    (`agent_runner.terminal.requests.HELD_HEADER`): its rule dropped a session that never worked as soon as a report
+    covered the terminal, while the person still typed. The rule of today keeps it."""
+    unreported(owner)
+    task, session = _asked(ops)
+    _turn(ops, session)
+    assert reported(ops, session) == "ok"
+    newest = _never_worked(ops, task, session)
+    _joined(ops, newest, 1)
+    assert reported(ops, newest, "unknown", terminal=True, attaches=1) == "ok"
+    today = pending.unsaved_sql("t.id")
+    head, cut, tail = today.partition(" OR (pu.terminal_attaches IS NOT NULL")
+    _, end, order = tail.partition(" IS NOT TRUE)")
+    assert "" not in (cut, end)
+    before = f"{head} OR pu.terminal_attaches > COALESCE(pu.rest_attaches, 0){order}"
+    words = [ops.desk.rows(f"SELECT {rule} FROM hub.task t WHERE t.id = %s", task) for rule in (before, today)]
+    assert words == [[(None,)], [("terminal_open",)]]
+
+
+def test_a_clean_session_that_never_worked_hides_no_files_of_an_earlier_one(
+    ops: Ops, owner: psycopg.Connection[Any]
+) -> None:
+    unreported(owner)
+    task, session = _asked(ops)
+    _turn(ops, session)
+    assert reported(ops, session, "git_unsaved") == "ok"
+    newest = _never_worked(ops, task, session)
+    _joined(ops, newest, 1)
+    assert reported(ops, newest, attaches=1) == "ok"
+    assert _unsaved(ops, task) == "files_unsaved"
+
+
+@pytest.fixture
+def published(ops: Ops) -> Iterator[publish.MemoryPublisher]:
+    """What the hub publishes, with the worker that follows its signals."""
+    recorder = publish.MemoryPublisher()
+    previous = publish.set_publisher(recorder)
+    worker.bind(ops.hub.app.state.hub)
+    yield recorder
+    worker.wait()
+    worker.bind(None)
+    publish.set_publisher(previous)
+
+
+def test_a_joined_terminal_is_shown_before_its_device_reports_anything(
+    ops: Ops, owner: psycopg.Connection[Any], published: publish.MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: the outbox of the device was behind, and the rested task looked finished while the hub held its close
+    for the terminal, until a report or the next pass (KONZEPT E-105)."""
+    unreported(owner)
+    task, session = _asked(ops)
+    ended = _turn(ops, session)
+    assert reported(ops, session) == "ok"
+    _wait(ops)
+    _derived(ops, task)
+    assert _record(ops, task)[:2] == ("done", "idle")
+    worker.wait()
+    [(device,)] = ops.desk.rows("SELECT device_id FROM hub.session WHERE id = %s", session)
+    monkeypatch.setattr(routes, "device_side", lambda *_arguments: None)  # the request is not the subject here
+
+    def join(number: int) -> int:
+        """The frames the join of the terminal led to."""
+        before = len(attention_frames(published))
+        routes.device_join(ops.hub.app.state.hub, device, None, f"{session}:{number}")
+        worker.wait()
+        return len(attention_frames(published)) - before
+
+    assert join(1) == 1
+    assert _record(ops, task) == ("blocked", "terminal_open", session, ended)
+    assert join(1) == 0  # nothing new is kept
+    before = len(attention_frames(published))
+    assert reported(ops, session, attaches=1) == "ok"  # its end is published with the report
+    worker.wait()
+    assert _record(ops, task)[:2] == ("done", "idle")
+    assert len(attention_frames(published)) == before + 1
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
 
 
 # ------------------------------------------------------------------------------------------ a result nobody read

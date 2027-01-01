@@ -645,6 +645,28 @@ def test_an_order_the_ledger_keeps_of_a_start_without_a_workgroup_waits_only_wit
     assert ("ci.order_unproven number=7 checks=1" in logs) is (not starts)
 
 
+def test_of_an_older_ledger_s_orders_only_those_without_a_workgroup_are_dropped(tmp_path: Path) -> None:
+    """Review 2 of #5085: one entry of an older controller with an order a workgroup is named for and one without. Only
+    the second goes, from the pending orders as well, and its check is borne by nobody until a new start."""
+    control, link, _github, clock, logs = _setup(tmp_path)
+    ledger: dict[str, Any] = {
+        "heads": [],
+        "cancels": {},
+        "orders": [],
+        "pending": [{**OLDER, "names": ["lint", "unit"]}],
+        "poll_only": [{**OLDER, "orders": ["lint", "unit"], "runs": []}],
+        "bearers": [[KEY[0], 7, SHA, [["lint", WG]]]],
+    }
+    (tmp_path / "spool" / LEDGER).write_text(json.dumps(ledger), encoding="utf-8")
+    link.hub.starts[FIFTH] = start(FIFTH, checks=("gone",))
+    _ticks(control, clock, 6)
+    assert _started(link) == [(7, SHA, "lint")]
+    assert "ci.order_unproven number=7 checks=1" in logs
+    assert control.bearers == {KEY: (SHA, {"lint": WG, "unit": controller_module.NOBODY})}
+    kept = control.poll_only.get(KEY)
+    assert kept is None or "unit" not in kept.orders
+
+
 def test_the_ledger_drops_a_mark_that_does_not_fit() -> None:
     kept = controller_module.PollOnly(SHA, {"lint", "!unit"}, {"lint"})
     assert controller_module.poll_only_of(kept.entry(KEY)) == (KEY, kept)

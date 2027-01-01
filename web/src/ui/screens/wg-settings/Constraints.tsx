@@ -41,10 +41,11 @@ const BUTTON = `${KIT_BUTTON} self-start disabled:opacity-50`;
 const commandOf = (wg: string): string => `agent-platform wg settings publish --wg ${wg}`;
 
 /** Failures publishing again cannot repair: a new save by this person, or by their connected agent, does. Merge rules
- *  that are not those of their settings event (`constraints_not_of_event`) are not among them: publishing the ones of
- *  the held settings repairs that. */
+ *  that are not those of their settings event (`constraints_not_of_event`) are among them: this page publishes the
+ *  ones of the settings it holds of that event, and the hub answers the same again. */
 const NEEDS_SAVE: ReadonlySet<string> = new Set([
   'constraints_mismatch',
+  'constraints_not_of_event',
   'not_settings_author',
   'settings_event_unbound',
   'settings_unread',

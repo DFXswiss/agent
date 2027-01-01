@@ -261,7 +261,7 @@ describe('the course of the open pull requests over time', () => {
     await waitFor(() => expect(screen.getByTestId('open-pulls.overview.figure.total')).toHaveTextContent('9'));
     const said = screen.getByTestId('open-pulls.history.unsettled');
     expect(said).toHaveAttribute('role', 'alert');
-    expect(said).toHaveTextContent(/^The open pull requests changed during every read, so the line does not end at/);
+    expect(said).toHaveTextContent(/^In three reads in a row, the line did not end at the total of the page, so it is/);
     // it is no longer being read, and nothing is drawn that ends elsewhere
     expect(screen.queryByTestId('open-pulls.history.loading')).toBeNull();
     expect(screen.queryByTestId('monitoring.chart')).toBeNull();

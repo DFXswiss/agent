@@ -541,6 +541,10 @@ The decision is now:
    (`session.pr_linked`).
    The watch then assigns it like any link.
    A tag already linked to any task stays as it is.
+   Since the follow-up of #5050 a row of `adopted` links nothing: it comes at once (ADR-650), and a tag keeps its first
+   link, so it would take the place of the creator's.
+   The link of an adoption comes from the device (`POST /v1/device/pr-links`), 30 minutes after its operation at the
+   earliest (spec 16 §18.6); until then the watch of such a pull request does not assign it to the adopting task.
    No device reports the outcome of a link made from a `github.merge_base` row to `POST /v1/device/pr-outcomes` (a
    device reports only the links of its own `github.create_pull_request`), so its task would wait for its merge
    without end.

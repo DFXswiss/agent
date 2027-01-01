@@ -962,6 +962,31 @@ def test_a_decertified_device_ends_the_orchestrator(world: World, fleet: Fleet, 
     assert agent_row(scene.hub, other.agent_id)["state"] == "active"  # type: ignore[index]
 
 
+def test_a_device_certified_again_in_the_batch_that_ended_it_ends_the_orchestrator(
+    world: World, fleet: Fleet, published: MemoryPublisher
+) -> None:
+    """The keys the orchestrator was given for are gone, as if the two entries had been appended one by one."""
+    user = world.user()
+    draft = world.private_org(user)
+    device, _ = fleet.platform_device()
+    task, session = insert_session(world.hub, draft, user, device)
+    scene = Scene(world, fleet, user, draft, device, task, session)
+    agent = orchestrator_of(scene)
+    found = fleet.platform_invite()
+    request = fleet.platform_enroll_body(device, found)
+    names = ("pub", "invite_id", "enroll_sig", "inv_sig", "agent_version", "os", "arch", "capacity")
+    published.clear()
+    fleet.platform.post(
+        {"type": "device_decertify", "device": device.id},
+        {"type": "device_certify", "device": device.id, **{name: request[name] for name in names}},
+    )
+    assert rows(scene.hub, "SELECT state FROM hub.device WHERE id = %s", device.id) == [("active",)]
+    row = agent_row(scene.hub, agent.agent_id)
+    assert row is not None
+    assert (row["state"], row["revoked_reason"]) == ("revoked", "session_ended")
+    assert hints(published, device) == [{"type": "session.orchestrator", "session_id": scene.session}]
+
+
 def test_keys_are_registered_only_for_an_unanswered_request(scene: Scene) -> None:
     """After the session's orchestrator was revoked, its device cannot register keys again without a new request
     of the person (ADR-082 section 9.9)."""
