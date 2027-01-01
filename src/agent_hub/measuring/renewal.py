@@ -129,14 +129,15 @@ _UNPLACED = (
     "SELECT r.list, r.entry, CASE WHEN j.ended_at IS NULL THEN %(unplaced)s::text ELSE j.reason END"
     " FROM hub.measuring_run m JOIN hub.measuring_row r ON r.run_id = m.id"
     " JOIN hub.measuring_job j ON j.id = coalesce(r.enter_job_id, r.job_id)"
-    " WHERE m.id = %(run)s AND m.night IS NULL AND m.started_by IS NULL AND j.waits_since <= %(since)s"
-    " AND (j.state = 'waiting' OR (j.state = 'placed' AND NOT EXISTS (SELECT FROM hub.measuring_source v"
-    " WHERE v.job_id = j.id AND v.placement = j.attempts))"
-    " OR (j.reason = ANY(%(ended)s) AND (r.enter_job_id IS NOT NULL OR r.report IS NULL)))"
+    " WHERE m.id = %(run)s AND m.night IS NULL AND m.started_by IS NULL"
+    " AND (r.enter_job_id IS NOT NULL OR r.report IS NULL) AND (j.reason = ANY(%(ended)s)"
+    " OR (j.waits_since <= %(since)s AND (j.state = 'waiting' OR (j.state = 'placed' AND NOT EXISTS"
+    " (SELECT FROM hub.measuring_source v WHERE v.job_id = j.id AND v.placement = j.attempts)))))"
 )
-"""The rows of a renewal under way whose VM is not there although it waited since then, and why. A placement alone is no
-VM: until the device asks for its source (`sources.ask`), it may still give the VM back, as often as it is placed. A VM
-the hub ended for lack of a device is not tried again, so its rows without a result have the reason of that end."""
+"""The rows a renewal under way has still to measure or to enter whose VM is not there although it waited since then,
+and why. A placement alone is no VM: until the device asks for its source (`sources.ask`), it may still give the VM
+back, as often as it is placed. A VM the hub ended for lack of a device is not tried again, so its rows have the reason
+of that end at once, however short it waited after a loss."""
 _SHOWN = (
     "SELECT (given_up->>'total')::int, jsonb_path_query_array(given_up, '$.rows[$begin to $end]',"
     " jsonb_build_object('begin', %(begin)s::int, 'end', %(end)s::int))"
@@ -274,9 +275,14 @@ def waiting(
         for row in (unread & due.keys()) - held.keys() - rows.keys():
             rows[row] = (due[row], counted[row].tries if row in counted else 0, reason, None)
         unplaced = _unplaced(connection, repo.running, now)
-        # a run measures no row whose open result is new enough, so the wait of its VM says more than that result; and
-        # it is a try, also of a row that was not within the lead time yet when the run began
-        for row in unplaced.keys() & due.keys():
+        waits = unplaced.keys() & due.keys()
+        # the wait says more than an open result that is too old soon as well, for which the run began, but not than one
+        # new enough to renew the row, as of a pull request opened again since then
+        if carries := waits & held.keys():
+            enough = now + lead - owner.MAX_AGE
+            waits -= publish.carried(connection, org_id, repo.id, carries, since=enough, merged=now - TAKEN_OVER).keys()
+        # the run is a try, also of a row that was not within the lead time yet when it began
+        for row in waits:
             rows[row] = (due[row], counted[row].tries if row in counted else 1, unplaced[row], None)
         for (name, entry), (due_at, tries, why, number) in rows.items():
             said = {"list": name, "entry": entry, "due_at": format_time(due_at), "tries": tries, "reason": why}

@@ -678,6 +678,88 @@ def test_an_old_open_result_hides_no_renewal_that_waits(desk: Desk, seed: Seed, 
     assert waiting(desk, began + renewal.PATIENT) == [(ROW, 1, rules.NOT_PLACED, None)]
 
 
+@pytest.mark.parametrize(("state", "named"), [("open", [(ROW, 0, "to_merge", 7)]), ("merged", [])])
+def test_a_wait_hides_no_pull_request_that_renews_the_row(
+    desk: Desk, seed: Seed, core: str, state: str, named: list[tuple[str, int, str, int | None]]
+) -> None:
+    """The renewal began while it was closed. Opened again, its merge renews the row before the VM does."""
+    assert begun(desk, datetime(2026, 12, 30, 1, 0, tzinfo=UTC)) == 1
+    finish(desk, datetime(2026, 12, 30, 2, 0, tzinfo=UTC))
+    seed.pull(core, 7)
+    seed.run("UPDATE hub.core_pull SET state = 'closed'", {})
+    assert renewed(desk, NOON) == 1
+    now = NOON + renewal.PATIENT
+    assert waiting(desk, now) == [(ROW, 1, rules.NOT_PLACED, None)]
+    merged = now if state == "merged" else None
+    seed.run("UPDATE hub.core_pull SET state = %(state)s, merged_at = %(at)s", {"state": state, "at": merged})
+    assert waiting(desk, now) == named
+
+
+def test_a_row_measured_before_the_loss_of_its_vm_waits_for_none(desk: Desk, seed: Seed, core: str) -> None:
+    """The repeated VM measures its other row alone, whether it waits or is placed."""
+    now = tries_failed(desk, seed, 0)
+    seed.run(AGED, {"at": now - 60 * HOUR, "row": "long"})
+    lost = now - renewal.PATIENT
+    assert renewed(desk, lost) == 1
+    one_vm = "UPDATE hub.measuring_row SET job_id = (SELECT job_id FROM hub.measuring_row WHERE entry = %(row)s)"
+    seed.run(one_vm, {"row": ROW})
+    empty = "UPDATE hub.measuring_job SET state = 'done', ended_at = %(at)s WHERE id NOT IN"
+    seed.run(f"{empty} (SELECT job_id FROM hub.measuring_row)", {"at": lost})
+    named = [("long", 1, rules.NOT_PLACED, None)]
+    with transaction(desk.hub.pool) as connection:
+        [job] = store.waiting(connection, 50)
+        placed = store.place(connection, job.id, DEVICE, lost, SESSION)
+        assert placed is not None
+        assert store.claim(connection, placed, UUID(uuid7()), lost) == "first"
+        report = store.Report(TESTS, ROW, "a line", "pass", None)
+        assert store.lost(connection, placed, "vm_lost", lost, [report])
+    assert waiting(desk, now) == named
+    with transaction(desk.hub.pool) as connection:
+        assert store.place(connection, job.id, DEVICE, now, SESSION) is not None
+    assert waiting(desk, now) == named
+
+
+def test_the_source_of_a_lost_vm_is_none_of_the_next_one(desk: Desk, seed: Seed, core: str) -> None:
+    """The row is named again once its repetition is not there for an hour, until that one asks for its own source."""
+    now = tries_failed(desk, seed, 0)
+    lost = now - renewal.PATIENT
+    assert renewed(desk, lost - renewal.PATIENT) == 1
+    for at in (lost, now):
+        claim = UUID(uuid7())
+        with transaction(desk.hub.pool) as connection:
+            [job] = store.waiting(connection, 50)
+            placed = store.place(connection, job.id, DEVICE, at, SESSION)
+            assert placed is not None
+            assert store.claim(connection, placed, claim, at) == "first"
+        assert waiting(desk, at) == [(ROW, 1, rules.NOT_PLACED, None)]
+        with transaction(desk.hub.pool) as connection:
+            assert sources.ask(connection, placed, claim, at)["state"] == sources.WAITING
+        assert waiting(desk, at) == []
+        if at == lost:
+            with transaction(desk.hub.pool) as connection:
+                assert store.lost(connection, placed, "vm_lost", at)
+
+
+def test_a_vm_past_the_limit_of_its_run_is_named_so_however_short_it_waited(
+    desk: Desk, seed: Seed, core: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its repetition after a loss waits since a moment ago, while another VM of the run goes on."""
+    now = desk.hub.clock()
+    began = now - rules.MEASURED_WITHIN
+    for entry in (ROW, "long"):
+        seed.run(AGED, {"at": began - 60 * HOUR, "row": entry})
+    assert renewed(desk, began) == 1
+    with transaction(desk.hub.pool) as connection:
+        rows = {tuple(store.open_rows(connection, job.id)): job.id for job in store.waiting(connection, 50)}
+        assert store.place(connection, rows[((TESTS, "long"),)], DEVICE, began, SESSION) is not None
+    seed.run("UPDATE hub.measuring_job SET waits_since = %(now)s", {"now": now})
+    seed.run("UPDATE hub.measuring_job SET placed_at = %(now)s WHERE state = 'placed'", {"now": now})
+    assert waiting(desk, now) == []
+    monkeypatch.setattr(place, "_step", lambda *_given: None)
+    assert place.place_waiting(desk.hub.app.state.hub) == 0
+    assert shown(desk) == [(ROW, rules.TOO_LATE, None)]
+
+
 def test_a_run_by_hand_that_waits_names_no_row(desk: Desk, seed: Seed, core: str) -> None:
     now = tries_failed(desk, seed, 0)
     start(desk, CORE)

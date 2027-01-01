@@ -159,7 +159,7 @@ def test_a_process_that_stops_right_after_the_commit_has_told_everyone(
     assert marked(scene, frames) == 1
     [(written_id,)] = scene.desk.rows("SELECT id::text FROM hub.notification WHERE kind = 'measuring.standstill'")
     sent = [item.data for item in frames.items() if item.frame == "notification"]
-    assert [(data["id"], data["unread"]) for data in sent] == [(written_id, 1)]
+    assert [(data["notification_id"], data["unread"]) for data in sent] == [(written_id, 1)]
     changed.clear()
     assert watch(scene) == 0
     assert placed(scene) == 1

@@ -121,7 +121,8 @@ Amended on 2027-01-01 ([#5062](https://github.com/DFXswiss/agent/pull/5062)): th
     A check no device has room for waits at its CI controller, which asks the hub for room again every few seconds; the hub keeps for 60 seconds that it answered no (`hub.ci_wait`), so it knows of that check as well.
     An urgent renewal goes before the test runs (amendment of 2027-01-01, [#5052](https://github.com/DFXswiss/agent/pull/5052)): on that day about 30 test runs waited, some for more than an hour, and behind them a renewal could end too late for its row.
     Urgent is a VM of a renewal between the nights that measures or enters a row which is too old within the lead time; the row that is too old first comes first, also over several repositories.
-    Only a row without a result counts: a VM repeated after a loss for rows that merely came along waits behind the test runs ([#5130](https://github.com/DFXswiss/agent/pull/5130)).
+    Of a VM that measures only a row without a result counts: one repeated after a loss for rows that merely came along waits behind the test runs ([#5130](https://github.com/DFXswiss/agent/pull/5130)).
+    Of a VM that enters results every such row it enters counts.
     While no device nothing waits for takes such a VM, it goes to one that test runs alone wait for, without the 60 seconds and beyond the share described below.
     That is one device per repository at a time: the one its run has its VMs on, any one while it has none, and no further one while its VMs are on two.
     The share stays open to a renewal as to every run, so a second device can still take a VM of it by that rule.
@@ -319,8 +320,10 @@ The job `measuring.renew` does so every five minutes (`agent_hub.measuring.renew
   One that is due while the hub does not hold the lists of develop has `lists_refused` at once, when the hub refused a list, or `lists_not_read` after 15 minutes: after every push the hub reads the lists again, and that takes no person.
   One whose renewal is under way while its VM is not there for an hour has `not_placed` (amendment of 2027-01-01, [#5052](https://github.com/DFXswiss/agent/pull/5052)): the hub goes on trying, and a person can make room or measure the row in time.
   The VM is there once its device asked for its source (point 20), so a device that takes it and gives it back, however often, leaves the row named ([#5130](https://github.com/DFXswiss/agent/pull/5130)).
-  Once the hub gave up that VM, the row has the reason of that end, `no_room` or `too_late`, while the other VMs of the run go on.
-  Such a reason goes before `to_merge`: the run measures only rows whose open result is too old soon as well.
+  Once the hub gave up that VM, the row has the reason of that end, `no_room` or `too_late`, at once and while the other VMs of the run go on.
+  A row the VM measured before it was lost is none of them: its repetition measures only the others ([#5056](https://github.com/DFXswiss/agent/pull/5056)).
+  Such a reason goes before `to_merge` when the open result is too old soon as well, which is why the run began.
+  A result new enough to renew the row, as of a pull request opened again meanwhile, keeps `to_merge`: its merge is the faster way.
   It is the reason a run that stands still has for the same cause (point 20), but it comes after one hour and for the row, while VMs of other runs may still start.
 - The hub stores these rows and how many they are in `measuring_setting.given_up`, and a request only reads one page of them ([E-101](../KONZEPT.md#e-101)).
   Every row is stored: each is a row of a list of develop, of which the hub takes at most 5,000 per list, and one takes about 0.2 KB (calculated).
