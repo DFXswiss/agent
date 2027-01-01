@@ -76,13 +76,23 @@ What the three tasks show:
 
 - The first attempt goes out with the commit.
   The job `notifications.wake_steps` asks again after 2 minutes and after 10 more, until the device acknowledged the delivery.
-- Only that acknowledgement (`ping.delivered`) proves that the session was told.
+- During the attempts only that acknowledgement (`ping.delivered`) proves that the session was told.
   A turn the hub hears of proves nothing: a device that was away reports the beginning and the end of an old turn and the end of the step in one batch, all received at once.
   The session journals the delivery in the turn that shows it, so the acknowledgement arrives before the end of that turn.
   The prompt that wakes the session for a ping names the end itself, so the device acknowledges the ping when the session accepted that prompt (`agent_runner.pings.session_state`).
   This counts also when its virtual machine does not hold the ping, because the session moved to another one or was resumed before the ping was sent.
   No other accepted prompt acknowledges a ping.
 - 10 minutes after the third attempt the hub gives up and stores `undelivered` on the ping.
+- The hub never gives up a wake whose turn began (`steps._turn_read`, `steps._settle`).
+  A runner of before that acknowledgement tells the hub nothing when its virtual machine accepted the wake without holding the ping, and it never hands the same wake over again, also not after its update.
+  So before the hub gives up, for either reason, it looks for a turn that a prompt of the platform started after the ping was written (`working` with `platform_prompt`).
+  - When the session read this very step in or after that turn with the tool the wake names (the audit row `read.session.get_operation` or `read.session.get_subagent_result` with the step as its target), it was told: the ping ends as delivered.
+  - Without such a read the turn may have been one of another prompt, for example a notice: the hub ends the ping and asks once more with a second one of another ID, which every runner takes for a new ping and delivers to the present virtual machine.
+  - The second ping has attempts and an end of its own, and for it the turn alone counts, so the same end never gets a third.
+  - Without such a turn the wake did not arrive, and it ends with its reason stored and shown.
+- A turn counts when the hub received its beginning after it wrote the ping and it began after that by the clock of its device, or was reported within a minute of its own time.
+  So an old turn that a device away reports late proves nothing, and neither does a clock that is off by less than a minute hide a turn.
+  The reads are those the hub audits anyway: a repeated read within five minutes writes no row of its own, which costs the second ping and never a wrong report.
 - No attempt counts while the session starts, holds its prompts on purpose (credit, budget, model quota), or while its device is offline; after an hour offline the hub gives up with `device_offline`.
   The first attempt is no exception: a wake written then has none yet, is listed to the device all the same, and the job asks for the first time once the session can be woken.
 - A task whose wake the hub gave up shows `blocked/wake_undelivered` until its session begins a turn, by the clock of the hub and by that of its device: a turn of before that is reported late does not clear it.
@@ -130,7 +140,7 @@ What the three tasks show:
 - Each attempt writes the audit row `session.wake` with its cause (`ended`, `carried`, `missed`, `again`), and giving up writes `session.wake_undelivered` with the reason.
   Its `attempts` is 0 when the device went away before the hub asked it once.
 - The job handles every ping in a savepoint of its own, so a fault of one, such as a refused audit row, is undone and logged alone and stops no other.
-  The fault counts as one of the three attempts; after the last one the hub gives up as above, but without the audit row.
+  The fault counts as one of the three attempts; after the last one the hub gives up as above, but without the audit row and without a look at the turns of the session, which may be what fails.
 
 ### 5. The safety net for the turns of subagents
 
@@ -138,6 +148,7 @@ What the three tasks show:
 - The job looks for a turn that ended at least 3 minutes ago while the parent rested and of which the parent was not told, logs each as a defect of that path (`agent_step_wake_missed_total`) and writes the ping.
 - It reads a subagent once after each of its transitions.
   Up to where it looked is stored (`hub.step_wake_cursor`), so neither a restart nor an outage of any length loses an end; only without that row, in the first pass ever, it looks back an hour.
+  A pass that found something stores that beginning before it writes, so a first pass that is full or does not finish leaves the next one the same hour and no end falls out of it.
 - A parent whose device reports its rest late still counts as working in that pass.
   When a rest arrives more than a minute after its own time, the job reads the subagents that had a transition after that rest once more, however long ago they ended.
   The report alone decides the pass: a subagent suspended since then is read all the same, because no later pass looks at that report again.
@@ -150,8 +161,9 @@ What the three tasks show:
   In every other case it tells the end: one wake too many costs a turn, one too few the task.
 - The runner derives the ID of its own ping from the instruction, which the hub cannot read either, so the hub's ping of the same end has another ID.
   The device recognizes both as one end (`agent_runner.pings.same_end`): it keeps one ping, wakes once and acknowledges both IDs, at once when the session saw the end before.
+  An ID of the hub stays with the ping that took it, also when the hub lists it again after the subagent got another instruction: it makes no second ping and never becomes the end of the newer turn.
   An older runner keeps two pings, so there the same end can cost a second turn.
-  It also reports no delivery for an accepted wake alone, so a wake that worked can still show as `wake_undelivered` there when the guest did not hold the ping.
+  It also reports no delivery for an accepted wake alone; section 4 says what the hub reads instead.
 
 ### 6. No mode and no setting
 
@@ -191,10 +203,12 @@ What the three tasks show:
   Both run without a lock; it takes the audit lock only when it found one, for at most ten pings and ten subagents.
   The search with a fresh cursor and with one twelve hours old, and the lookups of the record below, are measured at volume (`tests/platform/hub/operations/test_step_wake_search_timing.py`; the works `step_wake.missed` and `step_wake.attention` of the list of the response times).
   Beside them it reads and writes the one row of `step_wake_cursor` by its primary key.
+  Before it gives a ping up it reads the turns of that session by `session_transition_working` and at most its 1,000 newest audit rows by `audit_session`, a figure of the work `step_wake.missed` as well.
 - A wake that nobody takes ends with its stored reason after 22 minutes on an online device, after an hour on one that is offline, and within 90 minutes on one that comes back in between, each plus one look of at most two minutes and one pass.
+  Where a turn of the platform began and no read followed, the second ping takes that time once more.
   While the session holds its prompts on purpose the wait has no bound of its own: the task shows that reason instead.
 - A step that ended costs at most one model turn more: a repeated attempt carries the same ping, the ends that wait together go out with one prompt, and a working session gets no prompt.
-  Only a real result after the hub's expiry can cost a second one.
+  Only a real result after the hub's expiry, or the second ping of section 4 after a turn nobody can tell the cause of, can cost a second one.
 - The device state reads the page of pings in one statement and sends at most 1,000; the statement counts no backlog and runs once per request.
   It asks an index once per session of the device that has not ended, and three times more for each with a waiting ping.
   Then it reads single pings, each by its index: at most 1,001 for each of the three parts of the front (wakes, whiteboard pings, and those nobody takes now), and for the last quarter the 251 it needs, those of the front it comes past and one more per session.
@@ -213,11 +227,15 @@ What the three tasks show:
 
 ## Rollout
 
-- The migrations add columns, indexes and one table only; the hub before this change neither reads nor writes them.
+- The migrations add columns, indexes and one table, which the hub before this change neither reads nor writes, and one of them makes old wakes due again (below).
 - Steps that ended before the deployment are not told afterwards, except the turns of subagents within the last hour.
-- The amendment of 2026-12-31 (delivery only by acknowledgement, the stored end of the step and the stored cursor) adds two columns, one table of one row at the hub (`20270101012500_step_wake_ends`) and two columns at the runner (`20261231233501_ping_hub_id`).
+- The amendment of 2026-12-31 (delivery only by acknowledgement, the stored end of the step and the stored cursor) adds one column and one table of one row at the hub (`20270101012500_step_wake_ends`) and two columns at the runner (`20261231233501_ping_hub_id`).
   A ping written before it has no stored end and counts from when it was written.
   Hub and runner may be deployed in either order.
+- A hub of before that amendment took any turn for the proof of a delivery and dropped the wake, so the task sleeps on: nothing is due, listed or taken over.
+  The migration `20270101164500_step_wake_asleep` makes such a wake of the newest main session of an open task due again, unless the session began a turn since.
+  It also lets the job decide anew on each wake given up although a turn of the platform began after it was written.
+  Both are due 15 minutes after the migration, when no process of the version before runs any more, and go out with at most ten per pass.
 - The amendment of 2027-01-01 (the fixed order of the last quarter) adds one table and two indexes at the hub (`20270101180000_device_ping_turn`, `20270101180100_session_ping_open`) and fills the end of the step in the undelivered pings of a closed step.
   The hub before it reads neither; such a ping it writes during the deployment counts as a whiteboard ping.
   The contract and the runner are unchanged.

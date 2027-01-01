@@ -508,6 +508,8 @@ describe('the tab Details', () => {
         expect(field('agent.next')).toHaveAttribute('data-next', hub_next);
         expect(field('agent.next').textContent).toBe(words.t(`attention.next.${hub_next}`));
         expect(field('agent.next').textContent).not.toContain('attention.');
+        // the close of a delivered task stands behind the (i), and only where the hub may close it
+        expect(screen.queryAllByTestId('task.details.agent.next.info')).toHaveLength(hub_next === 'nothing' ? 1 : 0);
         expect(field('agent.since')).toBeInTheDocument();
         expect(screen.queryByTestId('task.details.agent.reason-unknown')).toBeNull();
       }

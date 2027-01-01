@@ -19,7 +19,7 @@ from agent_hub.alerts.evaluate import SERIES_MAX
 from agent_hub.alerts.routes import ALERTS_MAX
 from agent_hub.http import timing
 from tests.platform.hub import statement_budget
-from tests.platform.hub.alerts.test_alerts import USED, context, figures
+from tests.platform.hub.alerts.test_alerts import USED, clocked, context, figures
 from tests.platform.hub.measured import measured
 from tests.platform.hub.models.test_program_limits_timing import _slowest
 from tests.platform.hub.monitoring.support import Watch
@@ -68,7 +68,7 @@ def test_a_pass_with_full_windows_and_the_longest_list_are_measured(
     passes = []
     for _ in range(4):
         figures(watch, f"{USED} 0.4", f"{rules.DATABASE} 1")
-        with timing.attributed(JOB):
+        with clocked(watch), timing.attributed(JOB):
             begun = time.perf_counter()
             jobs.run(context(watch, tmp_path))
             passes.append(time.perf_counter() - begun)

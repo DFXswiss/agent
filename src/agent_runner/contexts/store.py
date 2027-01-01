@@ -336,6 +336,7 @@ async def taken(
     workspace: str,
     at: datetime,
     references: list[dict[str, Any]] | None = None,
+    modes: bool = True,
 ) -> None:
     """The checkpoint of the request numbered `due_seq` (`DueSession.due_seq`, read before its export) is taken (or
     identical) with the workspace state `workspace` - kept as `archive_state` next to `archive_sha256`, so an identical
@@ -345,8 +346,9 @@ async def taken(
     (`_THIS_REQUEST`); when that request forgot the archive hash (`mark_due` with `forget`: the hub expired the upload
     of an object) the hash stays forgotten, so its export is taken as a new object even when it is identical. The state
     answers for the present rest (`workspace_state`) only when no request was marked since: an export that began during
-    the turn says nothing about its end."""
-    answer = workspace if workspace in WORKSPACE_ANSWERS else None
+    the turn says nothing about its end. `modes` False: the file modes were not compared, so `git` proves only the
+    contents and is no answer for the rest (ADR-4681 section 8); the checkpoint's own state stays `git`."""
+    answer = workspace if workspace in WORKSPACE_ANSWERS and (modes or workspace != "git") else None
     await conn.execute(
         "UPDATE runner.context_session SET"
         " archive_sha256 = CASE WHEN due_seq <> %s AND archive_sha256 IS NULL THEN NULL ELSE %s END,"
@@ -1595,27 +1597,35 @@ async def read_before(conn: AsyncConnection[Any], touch: Touch, repo: str, numbe
     """Whether the session read the same pull request before (`contexts.involvement` registers the first read): a read
     of the same name and number that names no other ID of the head's repository and no other head branch where both
     name one (follow-up of #4532, finding C of the review of #4532: the new #1 of a repository made anew under the same
-    name is another pull request than the old #1 the session read)."""
+    name is another pull request than the old #1 the session read). Where the session read one with another ID or
+    branch before, a read that does not name that fact may be one of that pull request, so it is no read of this one
+    (follow-up of #4598): then only a read that names the same ID or branch is."""
     head = touch.result.get("head") if touch.type == "github.get_pull_request" else None
     branch = head.get("ref") if isinstance(head, dict) else None
     head_id = touch.result.get("head_repo_id")
     cur = await conn.execute(
-        "SELECT 1 FROM runner.operation WHERE session_id = %s AND type = ANY(%s) AND state = 'succeeded'"
-        " AND lower(params->>'repo') = lower(%s) AND params->'number' = to_jsonb(%s::bigint)"
-        " AND (%s::text IS NULL OR COALESCE(result->>'head_repo_id', '') IN ('', %s::text))"
-        " AND (%s::text IS NULL OR type <> 'github.get_pull_request'"
-        " OR COALESCE(result->'head'->>'ref', '') IN ('', %s::text))"
-        " AND (created_at, id) < (%s, %s) LIMIT 1",
-        (
-            touch.session_id,
-            list(READ_TYPES),
-            repo,
-            number,
-            *[None if not isinstance(head_id, int) or isinstance(head_id, bool) else str(head_id)] * 2,
-            *[branch if isinstance(branch, str) and branch else None] * 2,
-            touch.created_at,
-            touch.operation_id,
-        ),
+        "WITH earlier AS MATERIALIZED (SELECT COALESCE(result->>'head_repo_id', '') AS head_id,"
+        " CASE type WHEN 'github.get_pull_request' THEN COALESCE(result->'head'->>'ref', '') ELSE '' END AS branch"
+        # the session's one task too: no index leads with the session, `operation_task` leads with the task
+        " FROM runner.operation WHERE task_id = %(task)s AND session_id = %(session)s AND type = ANY(%(types)s)"
+        " AND state = 'succeeded' AND lower(params->>'repo') = lower(%(repo)s)"
+        " AND params->'number' = to_jsonb(%(number)s::bigint)"
+        " AND (created_at, id) < (%(at)s, %(operation)s))"
+        " SELECT 1 FROM earlier e WHERE (%(head_id)s::text IS NULL OR e.head_id = %(head_id)s::text OR (e.head_id = ''"
+        " AND NOT EXISTS (SELECT 1 FROM earlier o WHERE o.head_id NOT IN ('', %(head_id)s::text))))"
+        " AND (%(branch)s::text IS NULL OR e.branch = %(branch)s::text OR (e.branch = ''"
+        " AND NOT EXISTS (SELECT 1 FROM earlier o WHERE o.branch NOT IN ('', %(branch)s::text)))) LIMIT 1",
+        {
+            "task": touch.task_id,
+            "session": touch.session_id,
+            "types": list(READ_TYPES),
+            "repo": repo,
+            "number": number,
+            "head_id": None if not isinstance(head_id, int) or isinstance(head_id, bool) else str(head_id),
+            "branch": branch if isinstance(branch, str) and branch else None,
+            "at": touch.created_at,
+            "operation": touch.operation_id,
+        },
     )
     return await cur.fetchone() is not None
 
