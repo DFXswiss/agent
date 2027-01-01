@@ -1,0 +1,77 @@
+{
+  "repos": [
+    {
+      "id": "01a2742e-0000-7000-8000-000000000001",
+      "repo": "dfxswiss/agent",
+      "alias": null,
+      "github_id": 1,
+      "private": false,
+      "default_branch": "develop",
+      "listed_at": "2026-12-14T12:00:00.000Z",
+      "read_at": "2026-12-31T01:20:00.000Z",
+      "read_error": null,
+      "reader": {
+        "state": "ok",
+        "reconcile_seconds": 60,
+        "reset_at": null
+      },
+      "branches": [
+        {
+          "name": "develop",
+          "head_sha": "cccccccccccccccccccccccccccccccccccccccc",
+          "ci": "failure",
+          "ci_counts": {},
+          "read_at": "2026-12-31T01:20:00.000Z",
+          "light": {
+            "state": "red",
+            "since": "2026-12-31T00:19:00.000Z",
+            "red": {
+              "since": "2026-12-31T00:19:00.000Z",
+              "checks": [],
+              "checks_total": 0,
+              "causes": [
+                {
+                  "kind": "weather",
+                  "reason": "failed_check",
+                  "since": "2026-12-31T00:19:00.000Z",
+                  "entries": [],
+                  "entries_total": 0,
+                  "first_red_sha": "cccccccccccccccccccccccccccccccccccccccc",
+                  "last_good_sha": null,
+                  "unjudged": 0,
+                  "pulls": null,
+                  "pulls_total": null,
+                  "pulls_unnamed": 0
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "blocked": true,
+      "counts": {
+        "open": 1,
+        "draft": 0,
+        "conflict": 0,
+        "red": 0,
+        "merge_ready": 0,
+        "superseded": 0,
+        "release": 0,
+        "open_issues": 2
+      },
+      "ignored": 0
+    }
+  ],
+  "totals": {
+    "open": 1,
+    "draft": 0,
+    "conflict": 0,
+    "red": 0,
+    "merge_ready": 0,
+    "superseded": 0,
+    "release": 0,
+    "open_issues": 2
+  },
+  "blocked": 1,
+  "ignored": 0
+}

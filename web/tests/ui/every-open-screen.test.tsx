@@ -164,11 +164,14 @@ describe('the list page', () => {
     await screen.findByTestId('pulls.every.row');
     expect(asked.at(-1)!.toString()).toBe('kind=all&form=2');
     expect(screen.queryByTestId('pulls.open.wg')).toBeNull();
-    // a workgroup the person cannot read has no name here
+    // one the organization's log does not name was not found: nothing goes out for it, and it has no name here
     cleanup();
+    const reads = asked.length;
     mount(t, ROUTES, `/o/${t.org}/pulls/open?person=${t.me.id}&wg=${id(99)}`);
-    await screen.findByTestId('pulls.every.row');
+    expect(await screen.findByTestId('pulls.not-found')).toBeInTheDocument();
+    expect(screen.queryByTestId('pulls.every.row')).toBeNull();
     expect(screen.queryByTestId('pulls.open.wg')).toBeNull();
+    expect(asked).toHaveLength(reads);
   });
 
   it('leads to the list of another workgroup with the chosen person and the filters', async () => {

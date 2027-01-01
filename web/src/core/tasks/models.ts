@@ -113,10 +113,12 @@ function modelAccess(value: unknown): ModelAccess | null {
   return { kind: value.kind, available: value.available, reason, until };
 }
 
-/** The `unpinned` of a model: undefined for none, null when it is malformed. */
+/** The `unpinned` of a model: undefined for none, null when it is malformed. The contract requires all three of its
+ *  fields, so one without `until` is malformed too (a null `until` names no release). */
 function unpinnedResult(value: unknown): UnpinnedResult | null | undefined {
   if (value === undefined) return undefined;
   if (!isRecord(value) || !isOneOf(MODEL_STATES, value.state) || typeof value.selectable !== 'boolean') return null;
+  if (value.until === undefined) return null;
   const until = moment(value.until);
   return until === undefined ? null : { state: value.state, until, selectable: value.selectable };
 }

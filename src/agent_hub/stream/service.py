@@ -944,6 +944,7 @@ class StreamService:
                 now=arrived,  # a device that reports late is not fresher for it
                 capacity=capacity,
                 states=states,
+                clock=self.context.clock,
             )
             if result.revoked:
                 self._end_relayed(socket.device_id)

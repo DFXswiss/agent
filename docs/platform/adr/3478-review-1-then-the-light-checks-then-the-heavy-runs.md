@@ -126,7 +126,7 @@ Amended on 2026-12-30, after both reviews of #4351: the job for the rows stands 
 10. Review 2 waits for the light checks in the working mode `coordinator` too ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md)).
     After a clean Review 1 the hub orders no Review 2 while the light checks are queued, run, have not started or cannot be read, at most `CHECKS_WAIT`; a red one gives the fix first.
     A gate that holds the head until those checks are green says so already while they run, so the facts name a running check of their own (`checks_running`), and only a head without one counts as held.
-    Three heads do not wait, because nothing would end the wait: that of a fork whose light checks nobody started, one whose checks are held without a red or running one, and, by review comments, a draft whose label `ci` comes only with the job of Review 2.
+    Three heads do not wait, because nothing would end the wait: that of a fork of which at least one required light workflow still has no run, one whose checks are held without a red or running one, and, by review comments, a draft whose label `ci` comes only with the job of Review 2.
 11. The light checks of a push to `develop`, `staging` and `main` read the rows as before.
     No Review 1 and no heavy run of a pull request waits for them.
     The amendment on open runs below changes nothing here: on such a push the lists are judged whole, so a run without a renewed row, also one still open, is red there.

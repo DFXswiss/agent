@@ -419,7 +419,7 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   provider's figures; a streak mark a reading does not confirm keeps its probe time, because the figures may lag
   (`limits.apply` of the runner, unchanged).
   Three things follow from what the hub knows: the grace of 60 s is
-  measured from the time the order was made; a refused model is kept for 6 hours and, for a record, only while its
+  measured from the time the order that put the session on the access was made; a refused model is kept for 6 hours and, for a record, only while its
   version is the refused one (the runner kept it in memory with the same time); and a record's block ends with a
   new version of the record or when its current version is shown to work after the block (below).
   A token file had no identity of its content at the hub, so until 2026-12-27 its block ended with a reading of the file taken after the block.
@@ -524,6 +524,8 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   **What a deferral is for.**
   A deferral says that a subscription is crowded now, not that it is used up: it keeps new placements away for minutes and moves nobody but the refused session.
   It is written when a subscription of the organization answers `429` to a session that acted against no subscription within 600 s before and that is past the grace of its order.
+  The grace begins with the order that put the session on the subscription; an order that only begins, moves or ends a wait there starts no new one (since 2027-01-01, `limits._ORDERED`).
+  Otherwise each refusal of a session that waits for its only subscription and resumes there would fall within the grace of its own newest order, and no streak would ever mark that subscription.
   Within the grace a `429` marks nothing for anybody, also on a first placement: the time of an observation is the device's word, so a session could date its first refusal where it costs it no act and mark a second subscription with its next one.
   A used-up subscription that no reading shows yet therefore refuses each new start once, and each of them leaves it at once; counting a first placement's `429` on the time the hub received it is left to a later change.
   A `429` of a subscription that is marked used up already writes none and is no act of its session: in a wave each session stays able to mark the next subscription it is refused on.
