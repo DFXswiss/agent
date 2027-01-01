@@ -402,7 +402,7 @@ Notes:
 8. `release_gate` calls `check_lists` for the head a second time in the same build; the second call is a conditional request of the same address.
    `_own_runs` (ADR-4550) reads the head's runs of one name with `check_name=agent/ci&filter=all`, one request more per build and never from the mirror.
    It does so only where the head lists a check run `agent/ci` of the platform's App.
-   For a name `agent/<check>` it does so only where the newest run listed is `cancelled`, since a run replaced long ago may have ended last (`_newest_reported`).
+   For a name `agent/<check>` it does so only where the newest run listed, or one listed without an ID, is `cancelled`, since a run replaced long ago may have ended last (`_newest_reported`).
    Since #4629 a green status beside a run of the App that did not pass costs that list of the name and `GET …/commits/{sha}/statuses` until the App's newest one (`_outlived`), for `agent/<check>` and `agent/migrations`.
    A migration the hub cannot judge itself costs the second list alone (`_own_success`).
 9. `gate_passes` returns true before any request unless `gated` is passed, and `hubfacts._gate_holds` never passes it.
@@ -673,7 +673,7 @@ Amended on 2026-12-26 (#3054): also the files of its pull are no longer read aga
 | H-119 | ≤ 4 per reconciliation, only for the kept tip and bases its first page left unanswered (none while GitHub answers them) |
 | H-124 | 2 × builds of B of `light.PLATFORM`; one counted per base move and client, else `304` |
 | H-125 | 4 × (checks + 1) per head, one per further change of words, within the 380 per hour of the shared budget (note 11) |
-| H-126 | 2 per commit of a base, 1 per such head and commit, 1 per run left out, ≤ 4 ref reads per build (note 27) |
+| H-126 | 2 per commit of a base or default branch, 1 per head and commit, 1 per run left out, ≤ 4 ref reads per build (note 27) |
 | H-127 | ≤ 3 × the builds of B of pulls of the hub's own accounts, 1 more per 20 directories only from 300 files on |
 | H-128 | One per base merge, each with one exchange of H-07 (`workflows` is never kept); for a merge owner H-105 to H-108 too |
 
@@ -700,6 +700,7 @@ Notes to the formulas:
 26. H-104 sends `POST …/statuses/{sha}` with the operation `status.hub` for a head whose entry is a commit status from before ADR-3794, until its next push.
 27. H-126 is sent only by a build of a head with a skipped run no list names (ADR-695, addendum of 2026-12-31); any other head costs nothing.
     It reads the listing of `.github/workflows` once per commit of the base, and only where the workflow is gone the comparison, once per head and commit, and `.github/pr-guard.json`, once per commit.
+    Where the default branch is not the base, it reads the listing once per commit of that branch too, after all of these.
     The tip is read at first and, where a run was left out, again at the end: at most two reads per build, four where the default branch is not the base, each `304` while the branch stands.
     Such a build also asks GitHub for its last answer of the pull request (H-14) where the deliveries would stand for it.
     A listing or configuration GitHub does not find costs one more read of it and one of the commit.
@@ -994,11 +995,11 @@ A row that ends gets no new work in any package; its verdict and package above s
 | `a + b + c-event` | 1 |
 | `a + c-event` | 2 |
 | `a + c-key` | 1 |
-| `b` | 9 |
+| `b` | 12 |
 | `c-event` | 10 |
-| `c-key` | 30 |
+| `c-key` | 32 |
 | `c-content` | 0 |
 | `c-token` | 10 |
-| `write` | 14 |
-| `none` | 9 |
-| Total | 113 |
+| `write` | 19 |
+| `none` | 11 |
+| Total | 125 |

@@ -532,6 +532,29 @@ def test_suites_jobs_unknown_actions_and_unknown_states(writer: Connection) -> N
         )
 
 
+@pytest.mark.parametrize("suite", [{"id": 0}, {"id": "500"}, {"id": True}, {"id": 2**63}, "500", []], ids=repr)
+def test_a_check_suite_out_of_form_is_no_absent_one(writer: Connection, suite: Any) -> None:
+    """Red before: the row had no suite, as if GitHub named none, and the rules leave the cancellers' skipped job out
+    only without one. Now the commit stays unknown, so GitHub is asked."""
+    odd = run(1, "completed", 3, conclusion="skipped", name="nothing to run")
+    odd["check_run"]["check_suite"] = suite
+    with writer.transaction(force_rollback=True):
+        steps = deliver(writer, [Sent("status", status(70, "success", 2)), Sent("check_run", odd)])
+        assert [(step.outcome, step.name) for step in steps] == [("projected", "status"), ("failed", "check_run")]
+        found = one(writer, "SELECT kind, object_id, cause, detail FROM hub.gh_sync_reason")
+        assert found == ("check_run", 1, "field_missing", "check_run.check_suite.id")
+        assert head(writer).state == "unknown"
+
+
+@pytest.mark.parametrize("suite", [None, {}, {"id": None}], ids=repr)
+def test_a_check_run_github_names_no_suite_of_is_kept(writer: Connection, suite: Any) -> None:
+    alone = run(1, "completed", 3, conclusion="success")
+    alone["check_run"]["check_suite"] = suite
+    with writer.transaction(force_rollback=True):
+        deliver(writer, [Sent("check_run", alone)])
+        assert one(writer, "SELECT suite_id, conclusion FROM hub.gh_check_run") == (None, "success")
+
+
 def test_with_the_switch_off_the_events_are_skipped_as_before(
     writer: Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:

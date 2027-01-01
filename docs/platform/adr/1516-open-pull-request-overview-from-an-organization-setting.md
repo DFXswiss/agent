@@ -16,6 +16,7 @@ Amended 2026-12-29 by the owner's order of a correct overview (section 13): ever
 Amended 2026-12-29 by the owner's order of a correct and tidy page (section 15): `/o/:org/pulls` is an overview of figures without a single pull request, and the list pages have one row design, one vocabulary and the totals the hub stored.
 Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): the setting still says which repositories the hub reads and lists, but every list, count, total and chart shows and counts only the repositories its reader reaches; admins see all of them.
 Amended 2026-12-29 by the owner's order of a correct overview (section 14): a linked pull request is open only while the hub holds it as open, and its state, age and figures are stored.
+Amended 2026-12-31 by the owner's order of one filter for the whole page (section 16): a bar per responsible person takes the place of the chart over time and of the figures by age, and a person counts over every workgroup the reader reads.
 
 - [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-83](../KONZEPT.md#e-83), [E-88](../KONZEPT.md#e-88), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
@@ -525,6 +526,46 @@ The list pages:
 - This replaces, while the one page is on, what sections 5, 6 and 9 say about the page of one repository: a repository leads to `/o/:org/pulls/open?orepo=<owner>/<name>`, and its former page `/o/:org/pulls/repos/:owner/:name` leads there too with its person, age, workgroup, order and search text: two lists of the same pull requests with different rows would be one view in two places (E-61).
 - The words are "Pull Requests" and "pull requests" in German and English, never "PRs".
 
+### 16. A bar per responsible person, and one filter for the whole page
+
+The owner's order of 2026-12-31, in the words of this ADR: the main chart of `/o/:org/pulls` shows who is responsible for how many open pull requests, and nothing on the page shows a figure of another filter than the one set at its top.
+It replaces what sections 8, 9, 11, 13 and 15 say about the chart, the figures by age and a person's workgroup on that page and on its list pages; the interface is `contracts/changes/PULLS-PERSON-BARS.md`.
+
+The page:
+
+- Below the filters stands one total, the open pull requests of the set filter, and below it a bar per responsible person, the largest first, each with its number.
+  The bars add up to the total; each is a link to the list of its pull requests, on which the filter names that person.
+- The filter keeps its defaults, "Mine" and "> 24h" (section 9), and holds for the chart like for everything else: an address without a person opens it with the reader's own bar alone, and "All" shows everybody's.
+- Every person with at least one such pull request has a bar, so the bars are the one figure of the page without a limit of ten: they are one chart, not a list, and a cut would make their sum another number than the total.
+- A pull request without a responsible task has no responsible person: these are the bar "Without a responsible person".
+  Those whose task lies in a workgroup the reader does not read are the bar "In a workgroup you cannot read", which names no person and no workgroup (section 6).
+  Both are values of the filter "Responsible person", `none` and `hidden`.
+- The four figures by age side by side are gone: they showed three ages the filter had not chosen.
+  Only the filter chooses the age.
+- The number of the repositories is gone, because it follows neither the person nor the age; the link to their list stays.
+  The number of repositories without a current read, those the hub does not read and those it has not read yet stay: they are no figure of pull requests and say what is missing in every one.
+- The chart over time leaves the page until its past counts what the filter says; until then the pages with `pulls_one_page` off alone show it.
+- A figure of the linked pull requests counts the ones linked to tasks of the chosen workgroup, for the person and the age of the filter.
+  With `none` or `hidden` chosen there can be none, and one sentence says so in place of the figures.
+- A test of the page holds every read against the set filter and fails for a figure of another one (`web/tests/ui/pulls-one-filter.test.tsx`).
+
+A person's figures:
+
+- With `form=3` a chosen person counts over every workgroup the caller reads, in `open-counts`, `open-list` and `open-all` alike.
+  A person in one workgroup alone could not add up to the total, and the click on a bar would have shown another number.
+  The workgroup tabs above the figures and on the list of every open pull request are gone with it; they stay at the linked ones, which belong to one workgroup.
+- `hub.core_pull_person_figure` holds these figures per reach: the workgroups a member reads, of those with a counted pull request.
+  Members who read the same ones share one, and there are as many as different accesses to workgroups with open pull requests, not as many as members or sets of all workgroups.
+- The job counts them from the rows with the other figures in one transaction, so the bars, the total, the figures and the lists are one state of the database.
+- A request works out the caller's reach from their access at that moment and reads the stored figures of exactly that reach.
+  The commit of an entry of the membership log wakes the job `coordinator.readers` ([E-105](../KONZEPT.md#e-105)): it counts the figures for the present access from the stored rows and sends the frame `pulls`, so the page has them well within a second.
+  Until that commit the page shows "–" for a set of workgroups nobody read before, never the figures of the access before.
+  The pass of `coordinator.next_steps` every five seconds counts them too and is the safety net only: a change of access it finds without the entry's signal it logs as a lost event.
+- A figure that fell to nothing and the figures of a set nobody reads any more are removed, so the table holds the present figures alone.
+- `form=2` keeps the meaning of section 13 for a page that was open during the deployment, and so does `open-history`.
+
+There is no feature switch.
+
 ## Rejected alternatives
 
 - The first ten entries of each list on the overview (sections 9 to 12 until 2026-12-29): the same pull request stood in up to three lists of the page, each with a count of its own beside the figures.
@@ -542,6 +583,9 @@ The list pages:
 - The age filter's chart from today's old pull requests projected back, or the slots before the migration estimated from `created_at`: a pull request closed since would be missing and the figure would not be the one of that time.
 - A second figure "Older than 24 h" beside the age filter: the owner's order replaces it with the filter.
 - Figures per set of workgroups a caller reads (section 13): there are as many sets as members, and a sum over them in the request is what E-101 forbids.
+  Superseded 2026-12-31 by section 16: only the workgroups with an open pull request make a set, members who read the same ones share it, and the job adds it up.
+- The bars of one workgroup, chosen by the tabs (section 16): they would add up to a part of the total, and pull requests without a task would be in none.
+- The names of the persons of workgroups the reader does not read, so that no bar "In a workgroup you cannot read" is needed (section 16): it would tell of the work in a workgroup its members alone read.
 - A total for every combination of filters (section 13): the number of figures multiplies with each filter, and a list needs no total to go on.
 - A version row that every writer of the figures raises, instead of the lock around the transaction (section 13): it needs a write of the setting's row with every page, and a proof for each statement that two writers meet there.
 - Figures kept by triggers at each write (section 13): the age class and the currency of a read change with time alone, and a trigger would add its work to every webhook.
