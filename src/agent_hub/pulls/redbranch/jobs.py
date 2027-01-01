@@ -26,8 +26,8 @@ statement without a lock finds those whose stored value differs, and each is wri
 that fails is left to the next pass, and so is every announced one where a read of the pass fails; a sweep that failed
 so is done again by that pass. A repository another transaction holds is not waited for, as a branch is not: it is taken
 again after each of `RETRIES`. What the pass wrote it looks at once more after the commit, because another hub may have
-committed a verdict beside it and read the value of before; whoever commits last sees both. A value the sweep corrects although none of its branches changed with it is a missed
-event as well, and it logs that in the same way.
+committed a verdict beside it and read the value of before; whoever commits last sees both. A value the sweep corrects
+although none of its branches changed with it is a missed event as well, and it logs that in the same way.
 
 What a pass committed goes to the pages in any case, also where a later part of it fails. Behind that a pass that
 changed something sends the notices of the phases that began or ended (`notices.deliver`, ADR-4979), and a sweep those
@@ -176,8 +176,8 @@ class Passes:
         return Judged(said, None)
 
     def _retry(self, busy: set[UUID], now: datetime) -> None:
-        """Keep the repositories another transaction held, themselves or a branch of theirs, and wake the job for each after the next of
-        `RETRIES`; after the last one only the sweep and other events bring it."""
+        """Keep the repositories another transaction held, themselves or a branch of theirs, and wake the job for
+        each after the next of `RETRIES`; after the last one only the sweep and other events bring it."""
         kept = {}
         for repo in busy:
             tries, at = self.busy.get(repo, (0, now))

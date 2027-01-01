@@ -981,6 +981,7 @@ def test_a_held_repository_is_stored_once_its_lock_is_gone(
     context: Any,
     frames: MemoryPublisher,
     owner: psycopg.Connection[Any],
+    *,
     timed: list[float],
     caplog: pytest.LogCaptureFixture,
 ) -> None:

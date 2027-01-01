@@ -76,7 +76,7 @@ def _estate(writer: psycopg.Connection[Any]) -> UUID:
         ("ci_head", "core_repo"),
         ("core_repo", "auto_merge_state"),
     ],
-    ids=lambda tables: " then ".join(tables),
+    ids=" then ".join,
 )
 def test_the_pending_migrations_end_in_no_deadlock_with_a_running_hub(
     hub_db: HubDatabase, tmp_path: Path, tables: tuple[str, str]
