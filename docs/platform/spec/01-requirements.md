@@ -1644,7 +1644,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     People may delete: users their own data, administrators within their rights; the software carries out a deletion a person expressly triggers.
     A deletion the software makes of its own accord is a review defect (`CONTRIBUTING.md`, `REVIEW.md`), one a person triggered is not.
   - Status: teils
-  - Where: the last contact time of a device is kept (`device_presence.disconnected_at`, hub migration `0095_device_presence_kept`); the other places where the hub deletes are open deviations in [KONZEPT part D](../KONZEPT.md#d-offen), each for the owner's decision.
+  - Where: the last contact time of a device is kept (`device_presence.disconnected_at`, hub migration `0095_device_presence_kept`); the other places where the hub deletes, decided or still open, and the places where a person's deletion is not really carried out stand in [KONZEPT part D](../KONZEPT.md#d-offen).
     The owner's decisions of 2026-12-14 and 2026-12-15 allow named deletions by hand with `agent-hub storage-cleanup` ([ADR-111](../adr/111-bounded-hub-storage.md), addenda 2026-12-14 and 2026-12-15), among them live checkpoints above 32 MiB sealed before 2026-12-11 and logs taken before 2026-12-13, both of tasks no session works on.
 - ID: E-67
   - Ref: [E-67](../KONZEPT.md#e-67)
