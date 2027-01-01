@@ -150,6 +150,8 @@ FACTS: dict[str, Fact] = {
     "plain_comment": Fact(OPTIONAL, "ADR-2925"),
     # ADR-889, addendum of 2026-12-29: `ci.rerun` carries it
     "ci_rerun": Fact(WITH_TYPE, "ADR-889"),
+    # ADR-4767: `github.release_rules` carries it
+    "rules_release": Fact(WITH_TYPE, "ADR-4767"),
 }
 """The register of the module docstring, by field name; `error_code` names the runner's own refusal and comes exactly
 with `local_check: "rejected"` (the contract's `oneOf`). The `types` equal the modules' own (`labels.LABEL_TYPES`,

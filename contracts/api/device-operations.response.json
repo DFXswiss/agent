@@ -629,6 +629,46 @@
               "additionalProperties": false
             }
           ]
+        },
+        "rules_release": {
+          "description": "github.release_rules (ADR-4767): the stored release, or the error it was refused with; a repetition answers the kept release and writes nothing; the executor returns it as the result, or fails with its error",
+          "anyOf": [
+            {
+              "$ref": "../ops/objects.json#/$defs/result_github_release_rules"
+            },
+            {
+              "type": "object",
+              "description": "why no release was stored: the pull request, its head, the person's GitHub account or their right in the repository; first_refused when a repeated registration finds none",
+              "properties": {
+                "error": {
+                  "type": "string",
+                  "const": "params_invalid"
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "pull_unknown",
+                    "several_orgs",
+                    "not_open",
+                    "stale_head",
+                    "account_unknown",
+                    "account_unconfirmed",
+                    "right_unread",
+                    "right_missing",
+                    "facts_missing",
+                    "rules_mixed",
+                    "rules_unchanged",
+                    "first_refused"
+                  ]
+                }
+              },
+              "required": [
+                "error",
+                "reason"
+              ],
+              "additionalProperties": false
+            }
+          ]
         }
       },
       "required": [

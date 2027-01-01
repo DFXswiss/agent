@@ -222,7 +222,9 @@ async def _named(request: PrecheckRequest, github: GitHubClient, method: str, pa
     try:
         yield
     except GitHubError as error:
-        if error.kind in PASS_ON or error.sso or reach.forbidden(github, request.params.get("repo"), error) is not None:
+        if error.kind in PASS_ON or error.sso or error.moved is not None:
+            raise
+        if reach.forbidden(github, request.params.get("repo"), error) is not None:
             raise
         write = line_writer(request.context)
         if write is not None:

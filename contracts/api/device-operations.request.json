@@ -874,6 +874,27 @@
           ],
           "additionalProperties": false
         },
+        "rules_release": {
+          "type": "object",
+          "description": "for github.release_rules (ADR-4767), exactly then: the pull request that changes rules documents and the head the person released; who the person is the hub knows from the session, never from this field",
+          "properties": {
+            "repo": {
+              "$ref": "../ops/objects.json#/$defs/repo"
+            },
+            "number": {
+              "$ref": "../ops/objects.json#/$defs/number"
+            },
+            "head_sha": {
+              "$ref": "../ops/objects.json#/$defs/sha"
+            }
+          },
+          "required": [
+            "repo",
+            "number",
+            "head_sha"
+          ],
+          "additionalProperties": false
+        },
         "mirror_target": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$",

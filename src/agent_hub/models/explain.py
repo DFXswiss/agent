@@ -16,31 +16,30 @@ is the one the decision was made with and logged.
   reported as that subscription of the organization as well (`source` `shared`, `chosen` the record without a figure,
   named as every other one). The own subscription (`source` `own`,
   without a name) is a candidate only while the decision
-  excluded it as refused (`blocked`) or needing a login (`token`), or - eligible, with its selection figure - when it
-  competed with the organization's subscriptions and lost (`agent_hub.models.access.Reader.logged`);
-- `most_free`: the session runs on the chosen one - it was eligible and the order has no wait -, it had a figure and
-  no eligible candidate ranked before it: it had the highest selection figure of the subscriptions the session may
-  use. False for a session that keeps the subscription it runs on while another one has become freer (ADR-818
-  section 6: it is moved only when its access must change, no running work is interrupted), for a session that waits
-  on a subscription that is used up or refuses its model (the one with the earliest release, not the freest), for a
-  chosen one without a figure and without a chosen one. The hub says it, so no client compares figures (E-58);
-- `in_flight`: kept for decisions logged before the amendment of 2026-12-16 of ADR-818, when a penalty per placement
-  could put a freer candidate behind the chosen one; since then no placement outweighs a higher figure, so it is
-  false for every new decision;
+  excluded it as refused (`blocked`) or needing a login (`token`), or - eligible, with its figures - when it competed
+  with the organization's subscriptions and lost (`agent_hub.models.access.Reader.logged`);
+- `most_free` and `in_flight`: what put the chosen one first in the order of the choice, at most one of the two. The
+  decision says it when it is made and keeps it with the chosen candidate of its log
+  (`agent_hub.models.access.decided_by`); this module only reads it (KONZEPT E-101). Both
+  need that the session runs on it - it was eligible and the order has no wait -, that it had a figure and that no
+  eligible candidate ranked before it. `in_flight`: the sessions on the subscriptions decided, because another eligible
+  one had at least as much free quota and more sessions. `most_free`: its free quota decided. Both are false
+  for a session that keeps the subscription it runs on while another one ranks higher now (ADR-818 section 6: it is
+  moved only when its access must change, no running work is interrupted), for a session that waits on a subscription
+  that is used up or refuses its model (the one with the earliest release), for a chosen one without a figure,
+  without a chosen one, and for a decision logged before the hub kept it. The hub says it, so no client compares
+  figures (E-58);
 - `candidates`: every other subscription the decision looked at, the eligible ones first in the order of the choice
-  (`agent_hub.models.access.order_key`: the figure descending, at an equal figure the fewest placements, then the
-  key; then those without a figure), then the excluded ones.
+  (`agent_hub.models.access.order_key`), then the excluded ones.
 
 A subscription is `{source, provider, subscription_id | label, eligible, reason, free_percent, measured_at,
 placements, rank, until}`: `provider` is its provider family as every list of subscriptions names it (ADR-1882 as
 amended on 2026-12-27), also of one listed without a name, null for a record that no longer exists (the own
 subscription has the family the session's program is pinned to, a token file is `PROVIDER`'s); `free_percent` is its
-selection figure at the decision - the share left of its 5-hour window times the share left of its week, in percent and
-unrounded (`agent_hub.models.access.product`, the tighter week of Fable for a Fable session, a window the reading
-does not report whole; null only without a reading or when the reading reports neither the 5-hour
-window nor the week) -, `measured_at` the time of the reading behind it, `placements` the sessions the hub had placed
-on it since that reading (a tie breaker only), `rank` the same figure the choice compares, `reason` why it was excluded
-(null: eligible) and `until` the release of a used-up one.
+free quota at the decision, in percent and unrounded (`agent_hub.models.access.product`), `measured_at` the time of the
+reading behind it, `placements` the other sessions that counted for it (`agent_hub.models.assigned`), `rank` the value
+the choice compared - what that is, KONZEPT E-73 alone defines; a decision keeps the values of the rule it was made by
+-, `reason` why it was excluded (null: eligible) and `until` the release of a used-up one.
 
 **What a reader may see by name** (ADR-703, ADR-788; ADR-081 section 6). The names are what the pages already show
 the reader, never more: a further subscription carries its `subscription_id` when it is the reader's own record or the
@@ -64,7 +63,7 @@ import psycopg
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.log.platform import PlatformState
-from agent_hub.models.access import order_key
+from agent_hub.models.access import BY_FREE, BY_SESSIONS, DECIDED, order_key
 from agent_hub.orgs.logs import member_orgs
 from agent_hub.subscription_kinds import BY_FAMILY, SUBSCRIPTIONS
 from agent_hub.subscriptions.shared import serving, usable_by
@@ -171,16 +170,10 @@ def _candidate(item: Mapping[str, Any], names: Shown) -> dict[str, Any]:
 
 def _order(item: Mapping[str, Any]) -> tuple[int, int, float, float, str]:
     """Eligible before excluded; within each exactly the order of the choice (`access.order_key`, the one
-    implementation): with a figure by the figure descending, at an equal figure by the fewest placements, then by
-    key; then those without one by the fewest placements and the key."""
+    implementation), by the logged values."""
     rank = item["rank"]
     chosen = order_key(None if rank is None else float(rank), int(item["placements"]), str(item["key"]))
     return (0 if item["eligible"] else 1, *chosen)
-
-
-def _freer(item: Mapping[str, Any], than: Mapping[str, Any]) -> bool:
-    """An eligible candidate whose logged free figure is above the one of `than`."""
-    return bool(item["eligible"]) and item["free"] is not None and float(item["free"]) > float(than["free"])
 
 
 def _unlisted(key: str, source: str) -> dict[str, Any]:
@@ -230,13 +223,8 @@ def decision(
     own_listed = any(item["source"] == OWN for item in looked_at)
     provider = own_family(connection, session) if own_listed else UNPINNED
     names = shown(connection, reader, org, platform, records, admin_on=admin_on, own_provider=provider)
-    # the others are in the order of the choice: the chosen one had the most free quota when none of them is before it
-    rival = next((item for item in others if item["eligible"]), None)
-    # only of a subscription the session runs on: one it waits on is used up or refuses its model, not the freest
-    runs_on = chosen if wait is None and chosen is not None and chosen["eligible"] else None
-    most = runs_on is not None and runs_on["free"] is not None and (rival is None or _order(runs_on) <= _order(rival))
-    # the starts in flight decided: it ranked first although another one had the higher figure
-    flight = most and runs_on is not None and any(_freer(item, runs_on) for item in others)
+    # what put the chosen one first is read as the decision kept it (`access.log_of`): nothing is derived here
+    factor = None if chosen is None else chosen.get(DECIDED)
     return {
         "seq": int(seq),
         "trigger": trigger,
@@ -247,7 +235,7 @@ def decision(
         "wait": wait,
         "reason": reason,
         "chosen": None if chosen is None else _candidate(chosen, names),
-        "most_free": most,
-        "in_flight": flight,
+        "most_free": factor == BY_FREE,
+        "in_flight": factor == BY_SESSIONS,
         "candidates": [_candidate(item, names) for item in others],
     }

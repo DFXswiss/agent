@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { putEvents } from '../../src/core/store/slices/events';
+import { frames } from '../../src/core/store/slices/repos';
 import { I18nProvider } from '../../src/ui/i18n';
 import { routes } from '../../src/ui/screens/repos/routes';
 import { useRuns } from '../../src/ui/screens/repos/useRuns';
@@ -121,6 +122,55 @@ describe('the page of the measuring runs', () => {
     expect(screen.getAllByTestId('measuring.run.stop')).toHaveLength(1);
     // every run is on the page
     expect(screen.queryByRole('link', { name: 'Show all measuring runs' })).toBeNull();
+  });
+
+  it('says since when a run stands still, when the hub noticed, and why as of that time', async () => {
+    const under = { state: 'measuring', number: null, ended_at: null };
+    const stands = (reason: string) => ({
+      stands: { since: '2026-12-31T01:00:00.000Z', at: '2026-12-31T03:15:00.000Z', reason },
+    });
+    const vms = { waiting: 384, placed: 0, done: 0, unfinished: 0 };
+    await open(
+      runPage([
+        runRow(RUN, { ...under, ...stands('not_placed'), vms }),
+        runRow(OLDER, { ...under, ...stands('odd') }),
+        runRow(OLDEST, { ...under, stands: null }),
+      ]),
+    );
+    const [still, odd, moving] = await screen.findAllByTestId('measuring.run');
+    const said = within(still!).getByTestId('measuring.run.stands');
+    expect(said).toHaveTextContent(
+      /^No progress since .+\. Noticed .+: Devices were online, but the hub had placed no VM on them\.$/,
+    );
+    expect(said).toHaveAttribute('data-code', 'not_placed');
+    // the hub read the reason once: the time it noticed stands beside it, not only since when nothing moved
+    expect(within(said).getByTestId('measuring.run.stands.at').querySelector('time')).toHaveAttribute(
+      'datetime',
+      '2026-12-31T03:15:00.000Z',
+    );
+    expect(still).toHaveTextContent('384 waiting');
+    expect(within(still!).queryByRole('button', { name: 'Show the code' })).toBeNull();
+    // a reason of a later hub: its code on demand
+    expect(odd).toHaveTextContent('The reason has no sentence on this page.');
+    fireEvent.click(within(odd!).getByRole('button', { name: 'Show the code' }));
+    expect(odd).toHaveTextContent('odd');
+    expect(within(moving!).queryByTestId('measuring.run.stands')).toBeNull();
+  });
+
+  it('reads the runs again at once when the hub says that a standstill began or ended', async () => {
+    const under = { state: 'measuring', number: null, ended_at: null };
+    const stands = { since: '2026-12-31T01:00:00.000Z', at: '2026-12-31T03:15:00.000Z', reason: 'vm_silent' };
+    const { t, answer, reads } = await open(runPage([runRow(RUN, { ...under, stands })]));
+    expect(await screen.findByTestId('measuring.run.stands')).toHaveTextContent(
+      'A VM had started and reported nothing since.',
+    );
+    const before = reads.length;
+    act(() => frames.pulls(t.store, { org_id: t.org })); // a change of a pull request
+    expect(reads).toHaveLength(before);
+    answer.now = runPage([runRow(RUN, { ...under, stands: null })]);
+    act(() => frames.pulls(t.store, { org_id: t.org, measuring: true }));
+    await waitFor(() => expect(screen.queryByTestId('measuring.run.stands')).toBeNull());
+    expect(reads).toHaveLength(before + 1);
   });
 
   it.each([

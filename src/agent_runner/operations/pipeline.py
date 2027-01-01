@@ -181,6 +181,7 @@ from agent_runner.operations import (
     results,
     review_pull,
     rules,
+    rules_release,
 )
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import (
@@ -264,6 +265,8 @@ def _answered(op: Operation, decision: register.Decision) -> dict[str, Any]:
         kept[pull_note.ANSWER] = decision.note  # ADR-2925: the executor returns it, a list with the opened texts
     if decision.ci_start is not None and op.type == ci_rerun.TYPE:
         kept[ci_rerun.ANSWER] = decision.ci_start  # ADR-889: the executor returns it, or fails with its error
+    if decision.rules_release is not None and op.type == rules_release.TYPE:
+        kept[rules_release.ANSWER] = decision.rules_release  # ADR-4767: as the answer of `ci.rerun`
     if decision.merge_request is not None and op.type == merge_release.TYPE:
         kept[merge_release.ANSWER] = decision.merge_request  # ADR-1905: the executor returns it
     if decision.mac_booking is not None and op.type in register.MAC_TYPES:

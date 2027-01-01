@@ -137,6 +137,32 @@ def test_messages_of_other_instances_events_and_invalid_payloads(migrated_db: Hu
             recorder.next(0.3)
 
 
+def test_a_committed_webhook_delivery_reaches_every_listener_and_survives_a_failed_batch(
+    migrated_db: HubDatabase,
+) -> None:
+    """`hub_deliveries` (ADR-4518): the message a transaction that stored a webhook delivery left for its commit goes
+    out on its own channel and calls `on_delivery` of every listening process, the sending one included; it is kept
+    over a failed batch like an event notification, and one sent by a transaction itself arrives the same way."""
+    recorder, woken = Recorder(), Recorder()
+    with running_bus(migrated_db, recorder, on_delivery=lambda: woken.items.put(("delivery", None))) as bus:
+        bus.send_events([bus_module.DELIVERY, _event(3)])  # held by one transaction: a delivery and an event
+        assert woken.next() == ("delivery", None)
+        assert recorder.next() == ("event", Appended(ORG, "org", ORG, 3, "org.profile"))
+        pool, bus._pool = bus._pool, NoConnection()  # type: ignore[assignment]
+        bus.send_events([bus_module.DELIVERY])
+        with pytest.raises(queue.Empty):
+            woken.next(0.5)
+        bus._pool = pool
+        assert woken.next() == ("delivery", None)
+        _notify(migrated_db, bus_module.DELIVERY_CHANNEL, bus_module.DELIVERY)  # a process without a bus
+        assert woken.next() == ("delivery", None)
+        _notify(migrated_db, bus_module.DELIVERY_CHANNEL, "")  # the wake-up: ignored
+        with pytest.raises(queue.Empty):
+            woken.next(0.3)
+        with pytest.raises(queue.Empty):
+            recorder.next(0.1)  # nothing of it is an event, a frame or a gap
+
+
 def test_a_failing_sender_is_logged(migrated_db: HubDatabase, caplog: pytest.LogCaptureFixture) -> None:
     recorder = Recorder()
     with running_bus(migrated_db, recorder) as bus:
