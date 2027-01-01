@@ -244,7 +244,10 @@ async def _row(conn: AsyncConnection[Any], session_id: str) -> Failed | None:
         (session_id,),
     )
     found = await cursor.fetchone()
-    return None if found is None else Failed(*found[:5], Counts(*found[5:]))
+    if found is None:
+        return None
+    stop_error, failed_at, continued_at, undecided, not_before, *counts = found
+    return Failed(stop_error, failed_at, continued_at, undecided, not_before, Counts(*counts))
 
 
 waiting = queue.continuation_due
@@ -330,6 +333,7 @@ def _login_due(
     session_id: str,
     failed_at: datetime,
     wait: tuple[float, float],
+    *,
     until: float | None,
     not_before: datetime | None,
 ) -> datetime:
@@ -446,7 +450,7 @@ async def align(
         due = datetime.fromtimestamp(until, UTC)
     due += timedelta(seconds=spread)
     if found[0] == LOGIN_REFUSED:
-        due = _login_due(env, session_id, found[2], wait, until, not_before)
+        due = _login_due(env, session_id, found[2], wait, until=until, not_before=not_before)
     if due != found[4]:
         await conn.execute("UPDATE runner.turn_retry SET due_at = %s WHERE session_id = %s", (due, session_id))
     if not _timed(env, found[0]):
@@ -699,7 +703,7 @@ async def _follow_first_state(env: SessionEnv, session_id: str) -> None:
         if wait is None:
             await _give_up(env, conn, session, LOGIN_REFUSED, used)
             return
-        due = _login_due(env, session_id, found.failed_at, wait, None, found.not_before)
+        due = _login_due(env, session_id, found.failed_at, wait, until=None, not_before=found.not_before)
         await conn.execute(
             "UPDATE runner.turn_retry SET due_at = %s, undecided = false WHERE session_id = %s", (due, session_id)
         )
