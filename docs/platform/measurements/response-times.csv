@@ -387,6 +387,10 @@ GET /platform/invites,0.6,2026-12-26T09:30:36.605Z,,500,
 
 GET /platform/invites/all,0,0,,500,
 
+GET /platform/operations,0,0,,500,
+
+GET /platform/operations/all,0,0,,500,
+
 GET /platform/operations/sources,0,0,,500,
 
 GET /recover,0.5,2026-12-26T09:30:36.490Z,,500,
@@ -1437,6 +1441,8 @@ GET /v1/platform/log,2.9,2026-12-26T11:04:58.081Z,,500,
 
 POST /v1/platform/log,3.6,2026-12-26T11:11:46.433Z,,500,
 
+GET /v1/platform/operations,0,0,,500,
+
 GET /v1/platform/ops-sources,0,0,,500,
 
 POST /v1/platform/ops-sources,0,0,,500,
@@ -1858,6 +1864,12 @@ WORK merge_releases.reviewed_once,0,0,,500,
 WORK merge_releases.store,0,0,,500,
 
 WORK merge_releases.unlinked_reviewed,0,0,,500,
+
+WORK ops.alerts,0,0,,500,
+
+WORK ops.collect,0,0,,500,
+
+WORK ops.sources,0,0,,500,
 
 WORK opssources.probe,0,0,,500,
 

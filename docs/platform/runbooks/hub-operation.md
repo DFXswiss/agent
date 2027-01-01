@@ -589,8 +589,8 @@ It is no second hub process: it answers no request of the Agent API and sends no
   So the service may be added, stopped, restarted or removed at any time, and nothing is set for it at the hub.
 - `agent_hub_mirror_duty{holder="hub"}` or `{holder="mirror"}` is 1 for the process that runs them now.
   In the database: `SELECT objid, pid FROM pg_locks WHERE locktype = 'advisory' AND classid = 742180116 AND granted`, where key 0 is held by every ready mirror process, the keys 1 to 5 by the process that runs each job, and key 1000 by every process that is connected, the hub included.
-- A reader holds a shared lock of each repository it reconciles now, so a dropped reconciliation is repeated only when nobody does any more (ADR-4716 section 4).
-  Who reconciles a repository: `SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND mode = 'ShareLock' AND granted AND (classid::bigint << 32 | objid::bigint) = hashtextextended('core_repo_reconcile:' || '<id of hub.core_repo>', 0)`.
+- A reader holds a shared lock of each reconciliation it has under way, named by the repository and its begin, so a dropped one is repeated only when nobody works on the one that overtook it any more (ADR-4716 section 4).
+  Who works on the newest read of a repository: `SELECT l.pid FROM hub.core_repo r JOIN pg_locks l ON (l.classid::bigint << 32 | l.objid::bigint) = hashtextextended('core_repo_reconcile:' || r.id::text || ':' || (extract(epoch FROM r.read_at) * 1000000)::bigint::text, 0) WHERE l.locktype = 'advisory' AND l.mode = 'ShareLock' AND l.granted AND r.id = '<id of hub.core_repo>'`.
   Ending such a session loses no work: the reader goes on and takes the lock again.
   `repositories are read without their locks` or `is read without its lock` in the log means at worst one more list request.
 - Each takeover stands in the log of the process: `mirror duty: role=<hub or mirror> took <job>`, and `left` or `gave up` when it ends.
