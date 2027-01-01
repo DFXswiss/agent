@@ -9,7 +9,7 @@ from __future__ import annotations
 import copy
 from collections.abc import Iterator, Sequence
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import cache
 from itertools import product
 from typing import Any
@@ -458,7 +458,7 @@ class Model:
 
     def remember(self, found: reader.Reader) -> None:
         """The last full read was one of the reader `found`."""
-        found._answer(KEY, answer_of(*self.answered), self.ci)
+        found._answer(KEY, answer_of(*self.answered), self.ci, AT)
 
     def miscounted(self) -> bool:
         """Whether develop's rule orders a read (`Stored.miscounted`): no row stands behind the stored CI, as the
@@ -475,7 +475,7 @@ class Model:
         if found is not None and self.ci in ("failure", "pending"):
             judged = frozenset(row_of(check) for check in self.rows.values())
             newest = derive.superseded_by(self.ci, judged)
-            pull = found._judged(KEY, stored(ci=self.ci, miscounted=wanted, superseded_by=newest, judged=judged))
+            pull = found._judged(KEY, stored(ci=self.ci, miscounted=wanted, superseded_by=newest, judged=judged), AT)
             wanted = pull is not None and pull.miscounted
         self.write(self.listed)
         if wanted:
@@ -546,11 +546,13 @@ def replaced(scene: list[Listed]) -> list[Listed]:
 
 def stale(scene: list[Listed], model: Model, twin: Model, found: reader.Reader) -> Iterator[tuple[str, Model, Model]]:
     """`model`, whose newest run is delivered, and its `twin` under develop's rule after one more reconciliation with a
-    stale answer of GitHub, which is right again from then on: the run missing, or listed as unfinished."""
+    stale answer of GitHub, which is right again from then on: the run missing, listed as unfinished, or listed on the
+    other page beside the failed run it replaced."""
     *others, (newest, first) = scene
     unfinished = [*others, (run_of(newest.github_id, newest.workflow, None), first)]
+    mixed = [*replaced(scene), (newest, not first)]
     memory = dict(found.answers)
-    for name, answer in (("missing", replaced(scene)), ("unfinished", unfinished)):
+    for name, answer in (("missing", replaced(scene)), ("unfinished", unfinished), ("mixed", mixed)):
         found.answers = dict(memory)
         late, other = copy.copy(model), copy.copy(twin)  # `write` replaces the rows, so they share none
         for one, own in ((late, found), (other, None)):
@@ -609,65 +611,84 @@ def test_the_stored_ci_becomes_the_one_github_s_runs_give_with_one_read_more_tha
     assert more
 
 
+@pytest.mark.parametrize(
+    ("ci", "results", "miscounted"),
+    [
+        ("pending", ["failure"], False),
+        ("pending", [None], False),
+        ("pending", ["success", "failure"], False),
+        ("pending", ["success"], True),
+        ("failure", [None], True),
+        ("failure", ["success", "failure"], False),
+    ],
+)
+def test_the_model_s_rule_of_develop_counts_a_failed_row_as_evidence_of_a_pending_ci(
+    ci: str, results: list[str | None], miscounted: bool
+) -> None:
+    """Review 2 of #4709: as the statement does (`store._BEHIND`), a CI that is `pending` with only a failed row has a
+    row behind it."""
+    model = Model([(run_of(2 * index, str(index), result), True) for index, result in enumerate(results, start=1)])
+    model.ci = ci
+    assert model.miscounted() is miscounted
+
+
 def test_a_superseding_run_orders_reads_until_an_answer_lists_it_or_three_left_it_out() -> None:
     found = reader.Reader(None)
     failed, other = run_of(21, "CI", "failure"), "d" * 40
 
-    def ordered(run: int = 22, result: str | None = "success", head_sha: str = SHA) -> bool:
+    def answer(pull: graphql.Pull, ci: str | None = "failure") -> None:
+        found._answer(KEY, pull, ci, AT)
+
+    def ordered(run: int = 22, result: str | None = "success", head_sha: str = SHA, after: float = 0) -> bool:
         judged = frozenset({row_of(failed), row_of(run_of(run, "", result))})
-        pull = found._judged(KEY, stored(ci="failure", head_sha=head_sha, superseded_by=run, judged=judged))
+        row = stored(ci="failure", head_sha=head_sha, superseded_by=run, judged=judged)
+        pull = found._judged(KEY, row, AT + timedelta(seconds=after))
         return pull is not None and pull.miscounted
 
     try:
-        assert found._judged(KEY, None) is None
-        assert found._judged(KEY, stored(miscounted=True)) == stored(miscounted=True), "no head of a heavy check"
+        assert found._judged(KEY, None, AT) is None
+        assert found._judged(KEY, stored(miscounted=True), AT) == stored(miscounted=True), "no head of a heavy check"
         assert all(ordered(result=None) for _ in range(8)), "an order that no answer followed marks nothing"
-        found._answer(KEY, answer_of(failed, run_of(22, "", None)), None)
+        answer(answer_of(failed, run_of(22, "", None)), None)
         assert ordered(result=None), "an answer that was not written"
         for expected in (True, True, False, False):
-            found._answer(KEY, answer_of(failed), "failure")
+            answer(answer_of(failed))
             assert ordered(result=None) is expected
+        assert not ordered(result=None, after=reader.AGAIN_SECONDS - 1)
+        assert ordered(result=None, after=reader.AGAIN_SECONDS), "a late answer may still list it"
         assert ordered(), "its new result is news"
         assert ordered(23)
-        found._answer(KEY, answer_of(failed, run_of(23, "", "success")), "failure")
-        assert not ordered(23)
+        answer(answer_of(failed, run_of(23, "", "success")))
+        assert not ordered(23, after=reader.AGAIN_SECONDS - 1)
+        assert ordered(23, after=reader.AGAIN_SECONDS), "a stale answer may have listed the failed run as well"
         assert ordered(23, head_sha=other)
-        found._answer(KEY, answer_of(failed, head_sha=other), "failure")
+        answer(answer_of(failed, head_sha=other))
         assert ordered(23), "nothing is kept of an earlier head"
-        found._answer(KEY, answer_of(failed, run_of(24, "Nightly", "failure")), "failure")
+        answer(answer_of(failed, run_of(24, "Nightly", "failure")))
         assert found.answers[KEY].awaited == row_of(run_of(23, "", "success")), "another workflow's run replaces none"
-        found._answer(KEY, answer_of(failed, run_of(24, "", "failure")), "failure")
+        answer(answer_of(failed, run_of(24, "", "failure")))
         assert found.answers[KEY].awaited is None, "GitHub lists the run that replaced it"
         # an unfinished run that ended before GitHub was asked is listed
         assert ordered(25, None)
-        found._answer(KEY, answer_of(failed, run_of(25, "", "success")), "failure")
+        answer(answer_of(failed, run_of(25, "", "success")))
         assert found.answers[KEY].awaited is None
-        found._answer(KEY, replace(answer_of(failed), state="closed"), "failure")
+        answer(replace(answer_of(failed), state="closed"))
         assert found.answers == {}
     finally:
         found.loop.close()
 
 
-def test_rows_the_last_answer_listed_order_no_read_by_develop_s_rule() -> None:
-    """The read for run 30 stored it over the failed run 24 of the same answer, which shares its row."""
+def test_develop_s_rule_orders_a_read_whatever_the_last_answer_listed() -> None:
+    """Review 2 of #4709: the answer listed the failed run 24 beside run 30 that replaced it and has its row, so GitHub
+    may name 30 alone from then on."""
     found = reader.Reader(None)
-    answer = answer_of(run_of(24, "CI", "failure"), run_of(30, "CI", "success"))
-
-    def ordered(*others: Check, ci: str = "failure", head_sha: str = SHA) -> bool:
-        judged = frozenset(row_of(check) for check in (run_of(30, "CI", "success"), *others))
-        pull = found._judged(KEY, stored(ci=ci, head_sha=head_sha, miscounted=True, judged=judged))
-        return pull is not None and pull.miscounted
-
+    row = stored(ci="failure", miscounted=True, judged=frozenset({row_of(run_of(30, "CI", "success"))}))
     try:
-        assert ordered(), "no answer yet: develop's rule alone"
-        found._answer(KEY, answer, "failure")
-        assert not ordered()
-        assert ordered(ci="pending"), "another CI than that answer gave"
-        assert ordered(head_sha="d" * 40)
         for _ in range(8):
-            assert ordered(run_of(31, "", None)), "a row GitHub does not list, as on develop without a limit"
-            found._answer(KEY, answer, "failure")
-        assert not ordered()
+            pull = found._judged(KEY, row, AT)
+            assert pull is not None
+            assert pull.miscounted
+            found._answer(KEY, answer_of(run_of(24, "CI", "failure"), run_of(30, "CI", "success")), "failure", AT)
     finally:
         found.loop.close()
 

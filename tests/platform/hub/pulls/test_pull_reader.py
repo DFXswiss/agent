@@ -1698,10 +1698,10 @@ def test_a_stale_answer_after_the_delivery_is_corrected(scene: Scene) -> None:
         assert reads_of_11(scene, count) == 2
 
 
-def test_a_read_that_leaves_no_row_of_the_failed_run_orders_no_other(scene: Scene) -> None:
-    """GitHub lists the failed run 21 and, on its second page, the passed run 22 of the same workflow, so the read for
-    the delivered 22 stores it over 21. No row gives the red CI then, and the answer listed both runs: no more is read
-    until the re-run 23 is delivered, which orders one read and turns the CI green."""
+def test_an_answer_with_a_failed_run_beside_its_replacement_is_corrected(scene: Scene) -> None:
+    """Review 2 of #4709: GitHub lists the failed run 21 and, on its second page, the passed run 22 that replaced it, so
+    the read for the delivered 22 stores it over 21. No row gives the red CI then, and although the answer listed every
+    row, each reconciliation reads until GitHub names 22 alone, which turns the CI green."""
     pull = scene.github.repos[NAME].pulls[11]
     pull.contexts, pull.rollup = [FAIL_21, LEFT], "FAILURE"
     scene.run()
@@ -1710,17 +1710,40 @@ def test_a_read_that_leaves_no_row_of_the_failed_run_orders_no_other(scene: Scen
     scene.github.page = 2
     pull.contexts = [FAIL_21, LEFT, ran(22, "SUCCESS")]
     count = len(scene.github.queries)
-    for _ in range(8):
+    for reads in (1, 2, 3, 4, 5):
         scene.run(60)
         assert scene.pull(11, "ci") == ("failure",)
-        assert reads_of_11(scene, count) == 1
+        assert reads_of_11(scene, count) == reads
         assert row_of_test(scene, "CI") == (22, "success")
-    delivered(scene, pull.head_sha, 23, "success")
-    pull.contexts = [ran(23, "SUCCESS"), LEFT]
+    pull.contexts = [ran(22, "SUCCESS"), LEFT]
     for _ in range(8):
         scene.run(60)
         assert scene.pull(11, "ci") == ("success",)
-        assert reads_of_11(scene, count) == 2
+        assert reads_of_11(scene, count) == 6
+
+
+def test_more_stale_answers_than_the_tries_are_corrected(scene: Scene) -> None:
+    """Review 2 of #4709: three answers leave the delivered run 22 out, so the reconciliations rest; GitHub's right
+    answer is read once the last one is ten minutes old."""
+    pull = scene.github.repos[NAME].pulls[11]
+    pull.contexts, pull.rollup = [FAIL_21, LEFT], "FAILURE"
+    scene.run()
+    delivered(scene, pull.head_sha, 22, "success")
+    heavy_facts(scene, pull.head_sha)
+    count = len(scene.github.queries)
+    for reads in (1, 2, 3, 3):
+        scene.run(60)
+        assert scene.pull(11, "ci") == ("failure",)
+        assert reads_of_11(scene, count) == reads
+    pull.contexts = [ran(22, "SUCCESS"), LEFT]
+    for _ in range(8):
+        scene.run(60)
+        assert scene.pull(11, "ci") == ("failure",)
+        assert reads_of_11(scene, count) == 3
+    for _ in range(12):
+        scene.run(60)
+        assert scene.pull(11, "ci") == ("success",)
+        assert reads_of_11(scene, count) == 4
 
 
 def test_a_superseding_run_orders_one_read_until_a_new_one_or_a_restart(scene: Scene) -> None:
@@ -1885,12 +1908,19 @@ def test_a_failed_run_listed_beside_a_new_one_orders_no_read(scene: Scene) -> No
 @pytest.mark.parametrize("beside", [False, True], ids=["alone", "beside_another_failed_run"])
 def test_a_failed_run_beyond_the_listing_that_shares_a_row(scene: Scene, beside: bool) -> None:
     """Review 2 of #4709: two Apps' runs of one name share a row, the failed, lower one beyond the listing of the
-    branch: the newest, passed one has the row. Alone, no row gives the red CI (`Stored.miscounted`), which ordered
-    reconciliations to read for good. The CI stays red, as at GitHub."""
+    branch: the newest, passed one has the row. Alone, no row gives the red CI (`Stored.miscounted`), so each
+    reconciliation reads. The CI stays red, as at GitHub."""
     later = [ran(22, "FAILURE", None), *([FAIL_21] if beside else [])]
     first_checks_alone(scene, ran(23, "SUCCESS", None), LEFT, *later, beyond=len(later))
     assert row_of_test(scene, "") == (23, "success")
-    no_read_but_after_a_restart(scene)
+    if beside:
+        no_read_but_after_a_restart(scene)
+        return
+    count = len(scene.github.queries)
+    for reads in (1, 2, 3, 4, 5):
+        scene.run(60)
+        assert scene.pull(11, "ci") == ("failure",)
+        assert reads_of_11(scene, count) == reads
 
 
 def test_without_the_app_every_repository_is_not_configured(
