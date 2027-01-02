@@ -87,6 +87,7 @@
   "reason.host": "Wartet auf deinen eigenen Rechner",
   "reason.subagent": "Wartet auf einen Helfer, der selbst wartet",
   "reason.device": "Wartet darauf, dass der Rechner die Arbeit übernimmt",
+  "reason.repair_place": "Wartet auf einen freien Platz: Nur wenige Reparaturen laufen gleichzeitig",
   "reason.device_silent": "Der Rechner antwortet nicht",
   "reason.test_unreported": "Der Rechner meldet nicht, ob der Test läuft",
   "reason.subagents": "Helfer arbeiten",

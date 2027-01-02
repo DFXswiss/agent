@@ -180,20 +180,23 @@ def test_an_adopted_pull_request_names_no_creator(world: World) -> None:
     _run(world, body, (ORG, WG))
 
 
-def test_an_adopted_mark_under_any_epoch_wins_over_a_link_sealed_before_ci_02(world: World) -> None:
+def test_the_newer_of_two_links_of_one_session_says_whether_it_created_the_pull_request(world: World) -> None:
     """A link registered before CI-02 carries no adopted mark; once the runner registered the pull request again as
-    adopted (under its then current epoch), no epoch order lets the old link name a creator."""
+    adopted under its then current epoch, the old link names no creator. The other way round the session's find was
+    registered as adopted, the key rotated, and the find was decided to be the session's creation: the newer link names
+    its creator."""
 
     async def body(pulls: HubPulls, hub: FakeHub, logs: list[str]) -> None:
         hub.link(OLD_KEY, WG, 1, number=7)  # sealed as created before the update
         hub.link(NEW_KEY, WG, 2, number=7, adopted=True)  # registered again after it
-        hub.link(OLD_KEY, WG, 1, number=8, adopted=True)
-        hub.link(NEW_KEY, WG, 2, number=8)  # the other order
-        for number in (7, 8):
-            assert await pulls.find(REPO, number) is None, number
+        hub.link(OLD_KEY, WG, 1, number=8, adopted=True)  # an undecided find
+        hub.link(NEW_KEY, WG, 2, number=8)  # decided after the rotation
+        assert await pulls.find(REPO, 7) is None
+        assert await pulls.find(REPO, 8) == Owner(ORG, WG, PR_TASK, PR_SESSION)
         assert logs == [
             f"runner.ci pull_link_adopted wg_id={WG} epoch=2",
             f"runner.ci pull_link_adopted wg_id={WG} epoch=1",
+            f"runner.ci pull_found source=hub task_id={PR_TASK} session_id={PR_SESSION}",
         ]
 
     _run(world, body, (ORG, WG))
