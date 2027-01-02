@@ -4838,12 +4838,14 @@ wipe never changes the identity (legacy rule).
   - Statements: `_SEND` and `_CLEAR` update one row by the primary key `prompt_id`; `_UNREPORTED` reads at most `BOUND_LIMIT` (100) rows after the last row of the page before, a range of the partial index in its order.
 - Column: `platform_prompt.notice_attempts` jsonb NULL (#5547, runner migration `20270102012500_platform_prompt_attempts`)
   - Notes: what each registration of the prompt named, until the guest accepted one: a list of `{first, last, covers}` in the order they were sent, where the registrations from the attempt `first` to the attempt `last` named `covers` (`agent_runner.credentials.acting.sent_with`).
-    It is written with `notice_covers` right before a registration goes to the guest, for the kinds that keep `notice_covers`, and holds IDs only, at most 20 entries (`SENT_ITEMS`), the newest ones.
-    The guest's `prompt_accepted` names the attempt it took: `notice_covers` becomes exactly what that one named, and the column NULL again (`acting.prompt_accepted`).
+    It is written with `notice_covers` right before a registration goes to the guest, for the kinds that keep `notice_covers`, and holds IDs only, at most 20 entries (`SENT_ITEMS`).
+    A registration the guest refused leaves the list again, as its attempt is never accepted (`notices.delivery._BACK`).
+    Beyond 20 entries the two before the newest become one that names only what both named, so the earliest ones and the newest one stay exact.
+    The guest's `prompt_accepted` names the attempt it took: `notice_covers` becomes what the entry of that one names, and the column NULL again (`acting.prompt_accepted`).
     So a refused row that only the retry named is reported although the retry's answer was lost, also after a restart of the daemon.
     A later answer of the guest to a registration still under way no longer changes `notice_covers` then (`notices.delivery._BACK`).
     Without an attempt in the record (an older guest), or without an entry for it, `notice_covers` stays what every registration named.
-  - Statements: `_KEPT` reads and `_SEND` writes it with the one row they read and write anyway; `acting._MATCHED` updates one row by the primary key `prompt_id`, once per accepted prompt with an entry.
+  - Statements: `_KEPT` reads and `_SEND` and `_BACK` write it with the one row they read and write anyway; `acting._MATCHED` updates one row by the primary key `prompt_id`, once per accepted prompt with an entry.
 - Table: `prompt_delivery`
   - Columns: `event_id` PK, `session_id`, `state` CHECK in (`pending`,`registered`,`typed`,`accepted`,`refused`,`failed`,`withdrawn`), `via_agent` bool (the hub reported the author's agent, KOR-46), `updated_at`
   - Notes: `withdrawn`: final, never handed to a guest (ADR-083 §3)

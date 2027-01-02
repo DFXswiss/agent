@@ -1183,10 +1183,49 @@ def test_what_the_registrations_named_is_kept_in_their_order_and_bounded() -> No
     sent = acting.sent_with(sent, third, [LATE])
     assert [acting.named_by(sent, one) for one in (first, second, third.upper())] == [[KEY], [KEY], [LATE]]
     assert acting.named_by(None, first) is None
-    for index in range(acting.SENT_ITEMS):
-        sent = acting.sent_with(sent, delivery._attempt(), [(KEY, LATE)[index % 2]])
+    later = [(delivery._attempt(), [KEY, (THIRD, NEWEST)[index % 2]]) for index in range(acting.SENT_ITEMS)]
+    for attempt, covers in later:
+        sent = acting.sent_with(sent, attempt, covers)
     assert len(sent) == acting.SENT_ITEMS
-    assert acting.named_by(sent, first) is None  # pushed out: the list of what all named stays
+    # the earliest ones and the newest one exactly; of the three that share an entry only what all of them named
+    assert [acting.named_by(sent, one) for one in (first, second, third)] == [[KEY], [KEY], [LATE]]
+    exact = [covers for _attempt, covers in later]
+    assert [acting.named_by(sent, attempt) for attempt, _covers in later] == [*exact[:-4], *[[KEY]] * 3, exact[-1]]
+
+
+@pytest.mark.parametrize("refused", [True, False], ids=["refused", "lost"])
+def test_many_changed_retries_do_not_forget_what_the_taken_registration_named(
+    store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch, refused: bool
+) -> None:
+    """The first registration never reaches the guest. The second one brings a further row and the guest takes it, but
+    its answer is lost. Then more retries than `SENT_ITEMS`, each with other rows, are refused (`id_conflict`) or lost
+    on their way, before the runner reads the acceptance of the second one. Red before: they pushed it out, so the
+    further row was not reported and woke the session a second time."""
+    _named(monkeypatch, True)
+    retries = acting.SENT_ITEMS + 2
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool, answers=False)
+        rig(Locking(env))
+        rows: list[tuple[str, ...]] = [(), (LATE,), *[((), (THIRD,))[index % 2] for index in range(retries)]]
+        listings = [[{**_order(*marks)[0], "text": f"{TEXT} {index}"}] for index, marks in enumerate(rows)]
+        found = hub([*listings, []], [{"state": "open"}, TAKEN])
+        await _idle(pool)
+        ctx = _context()
+        for index in range(len(rows)):
+            lost = index == 0 or (index > 1 and not refused)
+            env.failure = UNSENT if lost else None
+            assert await delivery.run_once(ctx) == 1
+        assert (len(env.prompts), env.refused) == (1, retries if refused else 0)
+        async with pool.connection() as conn:
+            query = "SELECT jsonb_array_length(notice_attempts) FROM runner.platform_prompt WHERE prompt_id = %s"
+            kept = await (await conn.execute(query, (PROMPT,))).fetchone()
+        assert kept == (2 if refused else acting.SENT_ITEMS,)
+        await _acceptance(pool, ctx, env.attempts[1])
+        assert await delivery.run_once(_context()) == 0
+        assert _reported(found)[-1] == ("delivered", [KEY, LATE])
+
+    _run(store_dsn, body)
 
 
 def test_a_new_job_beside_a_refused_list_is_not_handed_twice(
