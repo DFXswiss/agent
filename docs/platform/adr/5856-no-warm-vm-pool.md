@@ -94,7 +94,8 @@ On every start the runner deletes the reserve VMs it finds and frees their disk:
   Each entry goes first and then its instance; an instance that Lima could not delete goes later as an orphan.
   While the volume of the slot homes is away nothing is deleted, and the next round tries again.
 
-Neither needs a device state or a decision of the hub.
+Neither needs a decision of the hub about a pool, nor a device state that names a switch.
+The work VM service that does the second is still built from other decisions it requires: `workvm.max_size`, `idle.workvm_s`, `idle.workvm_keep_stopped_s` and `queue.workvm_s` (`src/agent_runner/workvm/service.py`).
 The table `runner.workvm_pool` stays for this clean-up.
 
 Everything else stays: goldens, and every VM that is assigned to a workgroup, a session, a task or a check, with the clone base of its slot.

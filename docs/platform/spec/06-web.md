@@ -5343,7 +5343,7 @@ The data behind these three pages, as the hub delivers it (where each value stan
   before any cap; its figures stand at the top of `/platform/fleet`.
   The series of the platform and of each device (`GET /v1/platform/fleet/series`, `GET /v1/platform/fleet/{device}/series`) are the hub's per step; the page computes no step and no figure of its own.
   The summary also counts the paused devices and the active VMs and sessions, and each device carries its active work (`active`) and its `pause`; an older hub without them shows a dash, never a zero.
-- Per device its VMs in the groups the hub gives them (`group`, with the hub's `group_counts`): agent VMs, work VMs, CI VMs (empty until a runner reports them), stopped, set aside (`runner.vm_broken`).
+- Per device its VMs in the groups the hub gives them (`group`, with the hub's `group_counts`): agent VMs, work VMs, CI VMs (empty until a runner reports them), the test VMs of a `test.run` (`test_run`), stopped, set aside (`runner.vm_broken`).
   Each group is a
   disclosure on the device page, closed unless it needs attention (above).
   Per VM: its kind in words with the copy
