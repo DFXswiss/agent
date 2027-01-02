@@ -558,6 +558,8 @@ STARTING = (
 NOT_RUNNING = "The work VM is starting or being removed. Try again shortly."
 """The tool error `unavailable` of a call whose VM does not run (yet): a VM being removed, the other tools during an
 implicit start, and a guest that does not know the `starting` answer."""
+SESSION_ENDING = "This session is ending: no command starts in its work VM any more."
+"""The tool error `unavailable` of a call that would start a job for a session whose end began (`WorkVms.ending`)."""
 NOT_STARTED = "The work VM did not start."
 START_REASON_TEXT: Mapping[str, str] = {
     "hostagent_slow": "the host process of the VM did not come up in time while the device started many VMs",
@@ -1840,6 +1842,12 @@ class WorkVms:
         scope (`("task", task_id)` or `("session", session_id)`, `_requesting`), from before the queue until the
         request answered."""
         self.runs: dict[str, Run] = {}
+        self.job_calls = Counter[str]()
+        """Calls under way per session that may start a job (`IMPLICIT_TOOLS`), from before their first wait: a job is
+        in `runs` only once its VM started it, and its call in `calls` only once it has its VM (`under_way`)."""
+        self.ending: dict[str, str] = {}
+        """The sessions that end for a move of their workgroup VM, each with its task (`end_begins`): no job starts for
+        them any more, and the task VM does not go with their end while a job runs in it (`_held_for_jobs`)."""
         self.slot_lock = deps.admission.lock
         """The device's one transaction (`Admission.lock`, shared with the workgroup VMs): held from choosing a free
         slot to inserting its row (work VM or pool entry)."""
@@ -5870,7 +5878,8 @@ class WorkVms:
           VM is deleted, its owner gets a new one; `stopping` while the instance runs: `running` again, but
           only while the boundary holds (else the guard ends it, `_cut`);
         - `stopped` while the instance runs, or may: the instance is ended and the row stays (`_end_stopped`);
-        - a task or session VM whose sessions all ended (the end was missed): deleted (`session_ended`).
+        - a task or session VM whose sessions all ended (the end was missed): deleted (`session_ended`); one held for a
+          job after an end for a move (`_held_for_jobs`) once no job runs in it any more.
 
         While the volume of the slot homes is not in place (`Deps.volume_ok`) the pass changes nothing: Lima finds no
         slot home then, and every VM would look gone (`instance_missing`) and be deleted with its running jobs. Logged
@@ -5925,10 +5934,38 @@ class WorkVms:
 
     async def _release_unneeded(self, vm: WorkVm, changed: list[str]) -> None:
         if await self._needed(vm):
+            if await records.delete_reason(self.deps.db, vm.id) is not None:  # a new session of the task came
+                await records.update(self.deps.db, vm.id, expect=("running", "stopped"), delete_reason=None)
             return
-        self.deps.log(f"runner.workvm slot_released workvm_id={vm.id} cause=sessions_ended")
-        await self.delete(vm, reason="session_ended")
+        released = f"runner.workvm slot_released workvm_id={vm.id} cause=sessions_ended"
+        if await self._held_for_jobs(vm):
+            if not await self._delete_without_job(vm):
+                return
+            self.deps.log(released)
+        else:
+            self.deps.log(released)
+            await self.delete(vm, reason="session_ended")
         changed.append(vm.id)
+
+    async def _held_for_jobs(self, vm: WorkVm) -> bool:
+        """The VM, which no session uses any more, stays while a job runs in it: a session of its task ends for a move
+        (`ending`), or its deletion for such an end found a job (`_delete_without_job`: the row keeps why it goes,
+        also over a restart of the daemon)."""
+        return vm.task_id in self.ending.values() or await records.delete_reason(self.deps.db, vm.id) == "session_ended"
+
+    async def _delete_without_job(self, vm: WorkVm) -> bool:
+        """Delete the VM of ended sessions unless a job or a call is in progress in it; False: it stays, and the slot
+        pass asks again (`_release_unneeded`)."""
+        try:
+            return await self.delete(vm, reason="session_ended", unless_busy=True)
+        except InUse:
+            await records.update(
+                self.deps.db,
+                vm.id,
+                expect=("starting", "running", "stopping", "stopped"),
+                delete_reason="session_ended",
+            )
+            return False
 
     async def _settle_slot(  # noqa: PLR0911 - one return per case
         self, vm: WorkVm, status: str | None, evidence: Evidence
@@ -6770,20 +6807,32 @@ class WorkVms:
         is `task_closed` when the session ended because its task was closed. Its test runs are cancelled by the
         observer (`testrun.TestRuns.cancel`). An implicit start of its session scope still in flight is cancelled
         (`_cancel_starts`) and a kept start failure of that scope forgotten - for the task scope too when no other
-        session of the task is active - before the VMs go."""
-        await self._leave_own_scope(session)  # also a subagent's own scope (it has no `own_scope` entry)
-        self.forget_places(session.id)
-        own = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=session.id)
-        if own is not None:
-            await self.delete(own, reason=reason)
-        if await records.active_sessions(self.deps.db, session.task_id, except_id=session.id) == 0:
-            while ("task", session.task_id) in self.starting:
-                await self._cancel_starts([("task", session.task_id)])
-            self.start_failed.pop(("task", session.task_id), None)
-            self.forget_places(session.task_id)
-            task_vm = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=None)
-            if task_vm is not None:
-                await self.delete(task_vm, reason=reason)
+        session of the task is active - before the VMs go. While a session of the task ends for a move (`ending`), the
+        task VM stays as long as a job runs in it: another session may have ended after the VM was judged to stay, so
+        nobody asked it for its jobs. The slot pass ends it once none runs (`_release_unneeded`)."""
+        try:
+            await self._leave_own_scope(session)  # also a subagent's own scope (it has no `own_scope` entry)
+            self.forget_places(session.id)
+            own = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=session.id)
+            if own is not None:
+                await self.delete(own, reason=reason)
+            if await records.active_sessions(self.deps.db, session.task_id, except_id=session.id) == 0:
+                while ("task", session.task_id) in self.starting:
+                    await self._cancel_starts([("task", session.task_id)])
+                self.start_failed.pop(("task", session.task_id), None)
+                self.forget_places(session.task_id)
+                task_vm = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=None)
+                if task_vm is not None:
+                    await self._end_task_vm(task_vm, reason)
+        finally:
+            self.ending.pop(session.id, None)
+
+    async def _end_task_vm(self, vm: WorkVm, reason: str) -> None:
+        """The task VM goes with the last session of its task (`session_ended`)."""
+        if reason != "session_ended" or not await self._held_for_jobs(vm):
+            await self.delete(vm, reason=reason)
+        elif not await self._delete_without_job(vm):
+            self.deps.log(f"runner.workvm kept_for_job workvm_id={vm.id} task_id={vm.task_id}")
 
     async def ending_with(self, session: LocalSession, *below: LocalSession) -> list[WorkVm]:
         """The VMs the end of `session` and of the sessions `below` it, which end with it, deletes (`session_ended`,
@@ -6799,6 +6848,30 @@ class WorkVms:
             if task_vm is not None:
                 found.append(task_vm)
         return found
+
+    def under_way(self, session_ids: Collection[str], vms: Sequence[WorkVm]) -> bool:
+        """A job of this daemon runs for one of the sessions or in one of the VMs, or may start any moment: a call that
+        starts one is under way for one of them (`job_calls`), or a start of its own scope or a request of it is in
+        flight. Without a wait, so nothing begins between this look and the next step of the caller
+        (`subagents.turns.Turns`)."""
+        vm_ids = {vm.id for vm in vms}
+        return (
+            any(run.identity.session_id in session_ids or run.workvm_id in vm_ids for run in self.runs.values())
+            or any(self.job_calls[one] or ("session", one) in self.starting for one in session_ids)
+            or any(waiter.session_id in session_ids for waiter in (*self.queue, *self.hub_calls.values()))
+            or self.calls_in(vms)
+        )
+
+    def end_begins(self, task_id: str, session_ids: Collection[str]) -> None:
+        """The sessions of the task end for a move of their workgroup VM (`ending`), from the look that found no job
+        (`under_way`) without a wait in between, until each of them ended (`session_ended`) or stays after all
+        (`end_withdrawn`)."""
+        self.ending.update(dict.fromkeys(session_ids, task_id))
+
+    def end_withdrawn(self, session_ids: Collection[str]) -> None:
+        """The sessions of an end that did not begin stay as they were (`end_begins`)."""
+        for session_id in session_ids:
+            self.ending.pop(session_id, None)
 
     async def _cancel_starts(
         self, keys: Sequence[tuple[str, str]], *, reason: str | None = None, given_up: bool = True
@@ -6863,11 +6936,8 @@ class WorkVms:
 
     async def jobs_running(self, vms: Sequence[WorkVm]) -> bool:
         """A job runs in one of the running VMs - also one started with `wait_seconds` 0 after its turn (`_busy`: an
-        unreadable answer counts as running)."""
-        for vm in vms:
-            if await self._busy(vm):
-                return True
-        return False
+        unreadable answer counts as running). All VMs are asked at once: callers bound the whole question."""
+        return any(await asyncio.gather(*(self._busy(vm) for vm in vms)))
 
     async def withdraw(self, task_id: str, session_ids: Collection[str]) -> list[Waiter]:
         """Take the starts of the task out of the queue for the cut of its turn (ADR-631 section 6 step 3.3), called
@@ -7261,9 +7331,18 @@ class WorkVms:
     async def call(self, env: Any, session: LocalSession, tool: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
         """The result of one tool call (raises `CallFailed` for a tool error). `workvm_output` and `workvm_kill` of a
         job that ended with its VM (`lost_jobs`, a job of the caller's task) answer `not_found` with why (`JOB_ENDED`)
-        instead of "no work VM" or "no such job"."""
+        instead of "no work VM" or "no such job". A call that may start a job is counted for its session from here on
+        (`job_calls`), and refused once the session ends for a move (`ending`)."""
         if tool == "workvm_status":
             return await self._status(session)
+        if tool in IMPLICIT_TOOLS:
+            if session.id in self.ending:
+                raise CallFailed("unavailable", SESSION_ENDING)
+            self.job_calls[session.id] += 1
+            try:
+                return await self._call(env, session, tool, arguments)
+            finally:
+                self.job_calls -= Counter({session.id: 1})  # drops the entry at zero
         if tool not in ("workvm_output", "workvm_kill"):
             return await self._call(env, session, tool, arguments)
         try:
@@ -8154,24 +8233,24 @@ class WorkVms:
         """Bring one file of the VM into the workspace at `target` (its directory is merged, nothing else changes): a
         pack that holds anything but that one file is refused and nothing is imported."""
         directory, _, name = target.rpartition("/")
-        shell = self.deps.shell_for(vm)
         async with bulkio.scratch_dir(self.deps.scratch, _task_of(session.task_id)) as scratch:
             packed, workspace, merged = (Path(scratch) / n for n in ("vm.tar", "ws.tar", "merged.tar"))
-            result = await shell(
-                ["sudo", "-n", jobs.HELPER, "packfile", vm_path, name],
-                stdin=None,
-                timeout=60.0,
-                limit=SYNC_LIMIT,
-                out=packed,
-            )
-            if result.returncode != 0 or result.truncated:
-                raise WorkVmError("workvm_sync_failed")
+            await self.pack_file(vm, vm_path, name, packed)
             root = directory or "."
             await _export(env, session, root, workspace, missing_ok=True)
             if not workspace.exists():
                 _empty_export(workspace)
             await bulkio.run(sync.merge_from_vm, workspace, packed, None, merged, only=name)
             await _import(env, session, root, merged)
+
+    async def pack_file(self, vm: WorkVm, vm_path: str, name: str, out: Path) -> None:
+        """Write the pack tar of the one VM file `vm_path`, named `name`, to `out` (`workvm-job packfile`); the pack is
+        untrusted until it is merged (`sync.merge_from_vm`) or unpacked (`sync.unpack_single`)."""
+        result = await self.deps.shell_for(vm)(
+            ["sudo", "-n", jobs.HELPER, "packfile", vm_path, name], stdin=None, timeout=60.0, limit=SYNC_LIMIT, out=out
+        )
+        if result.returncode != 0 or result.truncated:
+            raise WorkVmError("workvm_sync_failed")
 
     async def pack_into(self, session: LocalSession, root: str, out: Path) -> None:
         """Write the pack tar of `/workspace/ROOT` of the session's running VM to `out` (`workvm-job pack`, the format

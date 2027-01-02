@@ -18,6 +18,9 @@ audit `session.rest {workspace, terminal, attaches}` once per rest and again whe
 - `attaches`: how many terminals the session had until this report (the row's `terminal_attaches`). The hub got
   the number of each one before it was paired, and holds the task open until a report names it.
 
+An orchestrator's session has no checkpoint, so after a terminal its report is `unknown` with `terminal` false, whether
+the terminal is still attached or not (`store.terminal_attached`): the hub keeps the task open either way.
+
 **A report is about the rest it was read in.** Each session has its own transaction, which locks its row and then reads
 it again. The end of a turn and the prompt that opens the next one write the same row in the transaction that queues
 their transitions, and the outbox numbers its items in the order of the commits. So no transition of a later turn gets a

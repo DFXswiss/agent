@@ -1470,6 +1470,42 @@ def reads(ops: Ops, session: str, ref: str, kind: str = steps.OPERATION) -> None
     assert ops.outbox.statuses(item) == [(seq, "ok", None)]
 
 
+@pytest.mark.parametrize("acknowledged", [False, True], ids=["read twice", "acknowledged between"])
+def test_the_reads_of_one_push_each_prove_their_own_wake(ops: Ops, acknowledged: bool) -> None:
+    """Behind the audit lock, which the first item takes, the open pings of all reads of a push are looked up together:
+    each read ends the ping of its own session and step, no other one, and a ping that ended within the push is not
+    ended again."""
+    mains = two_mains(ops)
+    steps_of = [step_of(ops, session) for _task, session in mains]
+    unread = step_of(ops, mains[0][1])
+    for (_task, session), operation in zip(mains, steps_of, strict=True):
+        rest(ops, session)
+        ended(ops, operation)
+    ended(ops, unread)
+    for _task, session in mains:
+        later(ops, 1)
+        ops.desk.transition(session, "working", prompts.PLATFORM_TURN)
+        rest(ops, session)
+    seq = itertools.count(ops.outbox.position() + 1)
+
+    def read(session: str, ref: str) -> Any:
+        target = {"target_kind": "operation", "target_id": ref}
+        return ops.outbox.audit(
+            next(seq), steps.READS[steps.OPERATION], {"result_count": 1}, session_id=session, **target
+        )
+
+    (first, second), (one, other) = [session for _task, session in mains], steps_of
+    alert = {"alert": "vm_budget_exceeded", "value": 1}
+    items = [ops.outbox.audit(next(seq), "runner.alert", alert, target_kind="device"), read(first, one)]
+    if acknowledged:
+        ping = {"ping_id": str(steps.ping_id(steps.OPERATION, UUID(other))), "kind": steps.OPERATION, "via": "hook"}
+        items.append(ops.outbox.audit(next(seq), "ping.delivered", ping, session_id=second))
+    items += [read(first, one), read(second, other)]
+    assert [status for _seq, status, _error in ops.outbox.statuses(*items)] == ["ok"] * len(items)
+    told = dict(ops.desk.rows("SELECT ref, delivered_at IS NOT NULL FROM hub.session_ping"))
+    assert told == {one: True, other: True, unread: False}
+
+
 def silent(ops: Ops) -> list[int]:
     """The job runs until it gives up what nobody acknowledged; what each pass answered."""
     answers = []

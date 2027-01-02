@@ -385,6 +385,70 @@ def test_two_undecided_finds_of_one_session_become_one_creation(store_dsn: str, 
     asyncio.run(main())
 
 
+@pytest.mark.parametrize("first", ["settled", "kept"])
+def test_a_find_judged_at_once_and_a_decided_one_become_one_creation(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, first: str
+) -> None:
+    """A session has an undecided find; its second find reads no creation of the session yet, then the other session's
+    `POST` is refused, and the second find reads only that: it is the creation too. Whether the first find is decided
+    before the second one's result is stored or after it, one of them alone stays the creation."""
+
+    async def main() -> None:
+        async with world(store_dsn) as w:
+            mine, other, start = uuid7(), uuid7(), datetime.now(UTC)
+            await w.fails(mine, lost())
+            w.open = [pull(start + timedelta(seconds=1))]
+            running = await w.kept(other, "executing")
+            async with session(w.env.context.pool) as conn:
+                post = await creations.begin(
+                    conn, operation_id=running, session_id=other, repo="o/r", head="h", base="main"
+                )
+            early = await w.run(mine, attempt=2)
+            assert len(early[creations.UNDECIDED]) == 1
+            finds = [await w.kept(mine, "succeeded", early)]
+            # between the two reads of `judge`: no creation yet, then the refusal
+            monkeypatch.setattr(creations, "CREATED", "SELECT 1 WHERE %(repo)s::text IS NULL")
+            async with session(w.env.context.pool) as conn:
+                await creations.end(conn, post, "refused")
+                if first == "settled":
+                    assert await creations.settle(conn) == 1
+            late = await w.run(mine, attempt=2)
+            assert "existing" not in late
+            finds.append(await w.kept(mine, "succeeded", late))
+            async with session(w.env.context.pool) as conn, conn.transaction():
+                await creations.keep_one(conn, finds[1])  # with the result, as the pipeline stores it
+            async with session(w.env.context.pool) as conn:
+                assert await creations.settle(conn) == 0
+            created = await w.rows(
+                "SELECT id::text FROM runner.operation WHERE state = 'succeeded' AND NOT result ? 'existing'"
+            )
+            assert created == [finds[0 if first == "settled" else 1]]
+            assert await w.rows("SELECT id FROM runner.operation WHERE result ? 'undecided_by'") == []
+
+    asyncio.run(main())
+
+
+def test_only_the_same_pull_request_of_the_same_session_takes_a_creation_back(store_dsn: str) -> None:
+    """Another session's creation, one of another ID under the same number (a repository made anew) and one without an
+    ID leave a creation as it is."""
+
+    async def main() -> None:
+        async with world(store_dsn) as w:
+            mine = uuid7()
+            await w.kept(uuid7(), "succeeded", {"number": 7, "id": 70})
+            await w.kept(mine, "succeeded", {"number": 7, "id": 71})
+            await w.kept(mine, "succeeded", {"number": 7})
+            await w.kept(mine, "succeeded", {"number": 7, "id": 70, "existing": True})
+            for existing in (None, True):  # the first one stays, a second of the same is taken back
+                made = await w.kept(mine, "succeeded", {"number": 7, "id": 70})
+                async with session(w.env.context.pool) as conn:
+                    await creations.keep_one(conn, made)
+                found = await w.rows(f"SELECT result->'existing' FROM runner.operation WHERE id = '{made}'")
+                assert found == [existing]
+
+    asyncio.run(main())
+
+
 def test_which_posts_of_another_session_may_have_opened_a_pull_request(store_dsn: str) -> None:
     """One whose answer is missing, or an operation from before the table, unless it ended before GitHub's time or named
     another head; its base does not count. One that opened this pull request decides the find at once: an adoption."""

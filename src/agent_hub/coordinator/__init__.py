@@ -7,6 +7,8 @@ and gives the task's session one bounded job per pull request at a time, those o
   `hub.task_mode.driver_state`.
 - `jobs`: the jobs `coordinator.sweep`, every task in turn, and `coordinator.step`, the tasks an event noted
   (`noted`, `signals`); `passes`: how long their passes take.
+- `withdraw`: the job `coordinator.withdraw`, which ends the modes the hub switched on once it leads the workgroup no
+  more.
 - `basemerge`: the files both sides of a conflicting head changed, read by the hub's pull reader and named in the
   conflict job (ADR-1469; switch `coordinator_base_merge`).
 
