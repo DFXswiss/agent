@@ -218,6 +218,7 @@ def test_a_clean_report_older_than_the_order_does_not_void_it(scene: Scene, *, h
 
 def test_a_first_report_that_reads_clean_voids_no_order(scene: Scene) -> None:
     """Without a report before it nothing says from when the clean read counts: the order stays."""
+    scene.desk.execute("DELETE FROM hub.pr_link_watch")  # the one report of the scene
     scene.ordered()
     assert report(scene.checkpoints, item("clean", key=None, pull=named()))[0] == 200
     assert scene.guarded()

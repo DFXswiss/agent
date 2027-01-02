@@ -299,7 +299,7 @@ def test_a_clean_read_of_an_older_assignment_keeps_the_order_handed_since(
         sid, deliverer = await checked_out(r)
         await assign(r, hub, sid)
         base = head_of(github, "main")
-        hub.items[0].update(core=True, pull=hub_pull(github, state="clean", base_sha=base, text_due=False))
+        hub.items[0].update(core=True, pull=hub_pull(github, text_due=False))
         found = order(sid)
         found["chat"] = {**found["chat"], "head_sha": head_of(github), "base_sha": base}
         orders.orders = [found]
