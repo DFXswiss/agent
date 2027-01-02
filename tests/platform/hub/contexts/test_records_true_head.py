@@ -337,7 +337,7 @@ def chosen(ops: Ops) -> tuple[list[Any], list[Any]]:
     scheduled read (`outside_read.DUE`) and the runs whose review is compared (`review_carry.DUE_OUTSIDE`)."""
     now = ops.hub.clock()
     busy = now - timedelta(seconds=outside_read.READ_SECONDS)
-    params = {"org": ops.desk.org, "now": now, "busy": busy, "limit": 50}
+    params = {"org": ops.desk.org, "now": now, "busy": busy, "recent": busy, "limit": 50}
     with ops.hub.pool.connection() as connection:
         rows_due = [row[2] for row in connection.execute(outside_read.DUE, params).fetchall()]
         compared = [item.run for item in review_carry.due_outside(connection, UUID(str(ops.desk.org)), now)]

@@ -319,10 +319,13 @@ class Row:
     told_at: datetime | None = field(default=None, compare=False)
     """When the hub received the `repository` delivery that said `archived` (`delivery.repository_told`); None while
     none did."""
+    only_created: bool = field(default=False, compare=False)
+    """Whether the hub keeps only the pull requests the platform created of it, as the row says; the set decides
+    nothing of it, and `created.settle` lets it follow the webhooks."""
 
 
 ROWS: LiteralString = (
-    "SELECT full_name, github_id, private, archived, default_branch, state, read_at, archive_told_at"
+    "SELECT full_name, github_id, private, archived, default_branch, state, read_at, archive_told_at, only_created"
     " FROM hub.covered_repo WHERE org_id = %s"
 )
 TOLD_SECONDS = 60
@@ -333,13 +336,35 @@ _SAME: LiteralString = (
     " AND (c.github_id IS NULL OR EXCLUDED.github_id IS NULL OR c.github_id = EXCLUDED.github_id))"
 )
 """The stored row and the written one are of the same repository in the same state (`KEEP`)."""
-KEEP: LiteralString = (
+_WRITTEN: LiteralString = (
     "INSERT INTO hub.covered_repo AS c (id, org_id, full_name, github_id, private, archived, default_branch, state,"
     " due_at, first_seen_at, archive_told_at) SELECT v.id, %(org)s, v.full_name, v.github_id, v.private, v.archived,"
     " v.default_branch, v.state, %(now)s, %(now)s, v.told_at FROM jsonb_to_recordset(%(rows)s) AS v(id uuid,"
     " full_name text, github_id bigint, private boolean, archived boolean, default_branch text, state text,"
     " told_at timestamptz) ORDER BY v.full_name"
-    " ON CONFLICT ON CONSTRAINT covered_repo_name DO UPDATE SET github_id = EXCLUDED.github_id,"
+)
+"""The rows of `_written` as new rows of the organization, in the order of their names."""
+HELD: LiteralString = (
+    _WRITTEN + " ON CONFLICT ON CONSTRAINT covered_repo_name DO UPDATE SET state = c.state WHERE false"
+    " RETURNING c.full_name"
+)
+"""Take the rows of these names, each held until the pass's transaction ends, and add the row of a name that has none;
+the names it added. One statement goes through the names in their order and takes each row as it comes to it: the row
+of a name that has one is locked and left as it is (the update that would follow is never made), with the lock an
+update of the row takes, and the row of a new name is written as the pass decided it.
+
+The lock holds against every other writer of the row, and not against the insert of a pull request, which only needs
+the row to stay (`store.HOLD`), so no delivery and no registration of a pull request waits for this pass.
+
+These are all the rows the pass goes on to write: the ones the set changes (`KEEP`), new names among them, and the
+ones whose `only_created` follows the webhooks (`created.FLAG`). A batch of the job `pulls.covered_created` takes the
+rows of its repositories in the order of their names too (`created.KEEP_REPO`), and a new name it adds as well. So the
+pass and such a batch never wait for each other: whichever comes to the first name they share second waits there,
+holding no row of a later name. A pass that took existing rows first and added the new names afterwards, or wrote a
+row it had not taken, could hold a later name and wait for an earlier one, which such a batch held while it waited for
+the later one."""
+KEEP: LiteralString = (
+    _WRITTEN + " ON CONFLICT ON CONSTRAINT covered_repo_name DO UPDATE SET github_id = EXCLUDED.github_id,"
     " private = EXCLUDED.private, archived = EXCLUDED.archived, default_branch = EXCLUDED.default_branch,"
     " state = EXCLUDED.state,"
     " archive_told_at = CASE WHEN c.github_id <> EXCLUDED.github_id THEN NULL ELSE c.archive_told_at END,"
@@ -497,23 +522,24 @@ KEPT_IDS: LiteralString = (
     "SELECT c.full_name, c.github_id FROM hub.covered_repo c WHERE c.org_id = %s AND c.full_name = ANY(%s)"
     " ORDER BY c.full_name FOR NO KEY UPDATE"
 )
-"""GitHub's IDs the rows of these names keep now, each row held until the pass's transaction ends: against every
-other writer of the row, and not against the insert of a pull request, which only needs the row to stay (`store.HOLD`),
-so no delivery and no registration of a pull request waits for this pass.
-
-The rows are taken in the order of their names, and they are all the rows the pass goes on to write (`KEEP`), not only
-those whose ID changed: `KEEP` and the job `pulls.covered_created` (`created.KEEP_REPO`) take the rows of their
-batches in that order too, so a pass that held a later name first and then wrote an earlier one could wait for such a
-batch that waited for it."""
+"""GitHub's IDs the rows of these names keep now. The pass holds each of them already (`HELD`, `_hold`), so this
+statement waits for nothing and takes no row the pass did not have; it names the lock it reads under."""
 
 
-def _others(
-    connection: Any, org_id: UUID, read: Mapping[str, tuple[int, int]], writes: Collection[str] = ()
-) -> tuple[set[str], set[str]]:
+def _hold(connection: Any, org_id: UUID, rows: Collection[Mapping[str, Any]], now: datetime) -> set[str]:
+    """Take every row the pass goes on to write, `rows` in the order of their names (`_written`), before it writes one
+    of them (`HELD`), `WRITE` rows a statement; the names whose row it added, written as the pass decided them."""
+    wanted, added = list(rows), set[str]()
+    for start in range(0, len(wanted), WRITE):
+        values = {"org": org_id, "now": now, "rows": Jsonb(wanted[start : start + WRITE])}
+        added.update(str(row[0]) for row in connection.execute(HELD, values).fetchall())
+    return added
+
+
+def _others(connection: Any, org_id: UUID, read: Mapping[str, tuple[int, int]]) -> tuple[set[str], set[str]]:
     """Of the names of `read` (`_others_read`), looked at again under the rows' lock before the pass writes: those
-    whose row still keeps the ID the pass read, and those whose row keeps a third one. The rows of `writes`, the names
-    the pass goes on to write, are held by the same statement, so every row of the pass is taken in one order
-    (`KEPT_IDS`).
+    whose row still keeps the ID the pass read, and those whose row keeps a third one. The pass holds these rows
+    already, with every other row it goes on to write (`_hold`).
 
     The reader may have written an ID since the pass read the rows (`store.write_listed`) and ended the pull requests
     of the repository before with it. Where it wrote the pass's new ID, nothing is ended a second time: what the new
@@ -523,8 +549,8 @@ def _others(
     No statement where no ID changed."""
     if not read:
         return set(), set()
-    rows = connection.execute(KEPT_IDS, (org_id, sorted({*read, *writes}))).fetchall()
-    kept = {str(name): None if ident is None else int(ident) for name, ident in rows if str(name) in read}
+    rows = connection.execute(KEPT_IDS, (org_id, sorted(read))).fetchall()
+    kept = {str(name): None if ident is None else int(ident) for name, ident in rows}
     same = {name for name, ident in kept.items() if ident == read[name][0]}
     third = {name for name, ident in kept.items() if ident not in read[name]}
     return same, third
@@ -534,8 +560,14 @@ def settle(connection: Any, cover: Cover, facts: Mapping[str, Any], now: datetim
     """Bring the organization's rows to what GitHub reaches now; how many changed. Another hub at work: none.
 
     Every row of a repository is written before any row of a pull request (`store`, "The order of the rows"): the
-    rows of the set (`KEPT_IDS`, `KEEP`) and what follows the webhooks (`created.settle`), then the pull requests of
-    a name another repository took (`store.OTHER`) and those of a renamed one (`created.settle_moved`)."""
+    rows of the set (`KEEP`) and what follows the webhooks (`created.settle`), then the pull requests of a name
+    another repository took (`store.OTHER`) and those of a renamed one (`created.settle_moved`).
+
+    Before the first of these writes the pass takes every row of a repository it goes on to write, in the order of the
+    names (`_hold`): the rows the set changes, the rows of new names, which it adds there, and the rows whose
+    `only_created` is to follow the webhooks (`created.flagged`). No later statement of the pass writes a row of a
+    repository outside them. A row whose `only_created` another writer changed since the pass read it is none of them
+    and follows the webhooks with the next pass."""
     reach = cover.reach
     if not connection.execute(LOCK, (reach.org_id,)).fetchone()[0]:
         return 0
@@ -547,20 +579,28 @@ def settle(connection: Any, cover: Cover, facts: Mapping[str, Any], now: datetim
     known = {name: _with(stored.get(name, Row(name)), facts.get(name)) for name in {*stored, *wanted}}
     ids = _reached_ids(known, cover)
     found = [replace(row, state=_state(row, cover, ids)) for _name, row in sorted(known.items())]
-    differing = [row for row in found if stored.get(row.full_name) != row]
-    others, left = _others(connection, reach.org_id, _others_read(stored, found), [row.full_name for row in differing])
-    changed = [_written(row, now) for row in differing if row.full_name not in left]
-    kept: set[str] = set()
+    differing = {row.full_name for row in found if stored.get(row.full_name) != row}
+    taken = [  # by name, as `found` is
+        row
+        for row in found
+        if row.full_name in differing
+        or (row.state != RETIRED and created.flagged(row.only_created, row.full_name, cover.active))
+    ]
+    added = _hold(connection, reach.org_id, [_written(row, now) for row in taken], now)
+    others, left = _others(connection, reach.org_id, _others_read(stored, found))
+    decided = [row for row in found if row.full_name in differing and row.full_name not in left]
+    changed = [_written(row, now) for row in decided if row.full_name not in added]  # an added row is written already
+    kept = set(added)
     for start in range(0, len(changed), WRITE):
         rows = Jsonb(changed[start : start + WRITE])
         wrote = connection.execute(KEEP, {"org": reach.org_id, "now": now, "rows": rows}).fetchall()
         kept.update(str(row[0]) for row in wrote)
     # after the write: a row a delivery wrote meanwhile was left to it, so its event was not lost
     _corrected(stored, [row for row in found if row.full_name in kept])
-    created.settle(connection, reach.org_id, cover.active, now)
+    created.settle(connection, reach.org_id, cover.active, [row.full_name for row in taken], now)
     store.write_other(connection, reach.org_id, sorted(others & kept), now)
     created.settle_moved(connection, reach.org_id, moved, now)
-    return len(changed)
+    return len(decided)
 
 
 # ------------------------------------------------------------------------------------------------------------ the job

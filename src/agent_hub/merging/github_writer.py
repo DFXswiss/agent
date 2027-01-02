@@ -453,7 +453,8 @@ class AppWriter:
 
     def _pull(self, request: Pinned) -> tuple[str, str | None] | None:
         """The pull request's node ID and its merge queue entry (None outside the queue); None only for one GitHub
-        answers as unknown (`pullRequest` null, with no error or only `NOT_FOUND`). Any other error or a malformed
+        answers as unknown (`pullRequest` null, with no error or only `NOT_FOUND`, or `repository` null with
+        `NOT_FOUND`). Any other error or a malformed
         answer is `WriterError`: an answer that tells nothing never counts as "not in the queue", so a request GitHub
         may still merge is never settled on it."""
         owner, name = request.repo.split("/", 1)
@@ -465,12 +466,11 @@ class AppWriter:
         ):
             raise WriterError("graphql_error")
         data = found.get("data")
-        repository = data.get("repository") if isinstance(data, dict) else None
-        if not isinstance(repository, dict):
-            if errors:
-                return None  # the repository itself is not found
-            raise WriterError("invalid_answer")
-        if "pullRequest" not in repository:  # left out is no null: the answer tells nothing (Review 2 of #5251)
+        repository = data.get("repository", "") if isinstance(data, dict) else ""
+        if repository is None and errors:
+            return None  # the repository itself is not found
+        # left out is no null: the answer tells nothing (Review 2 of #5251; of the repository, Review 2 of #5291)
+        if not isinstance(repository, dict) or "pullRequest" not in repository:
             raise WriterError("invalid_answer")
         pull = repository["pullRequest"]
         if pull is None:

@@ -3,9 +3,9 @@ own record that decides whether a client of `measuring.results` may finish what 
 
 A client that finishes a refresh reads nothing at GitHub (E-93), so it cannot know the commit and the pull request from
 there. It never takes them from its caller either: `provider.ScopedClient` asks `pending_of` for exactly this
-organization, repository, commit and number, when a recovery begins, again before each of its two writes and once more
-before a write GitHub answered with `401` is repeated, and refuses every pair the hub did not record. The record is one
-only while
+organization, repository, commit and number, when a recovery begins and again right before each send of its two writes,
+once the token is there, also before a write GitHub answered with `401` is repeated. It refuses every pair the hub did
+not record. The record is one only while
 
 - the run is done, ended less than `SERVES` ago (`SERVING`), and its commit still waits for its text, or the time has
   come to send that text once more (`OPEN`, `measuring.store.told`),

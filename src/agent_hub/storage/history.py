@@ -1441,6 +1441,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per model with its name in the catalog of the configuration, written by the job models.names"
             " (20261229060700_model_name)",
         ),
+        "org_model_list": (
+            "3c",
+            "the model list of an organization for each of its members, computed from the model catalog, the settings,"
+            " the records of model access, their readings and limits by the job models.lists"
+            " (20270101113202_org_model_list)",
+        ),
         "task_figure": (
             "3c",
             "one row per task with the sums of its sessions' usage_counter, metric_total, metric_rollup and"
