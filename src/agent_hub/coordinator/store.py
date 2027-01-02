@@ -1727,6 +1727,9 @@ def _facts_of(
         mixed = not turn_ended and working.mixed(cast(Any, newest)[0], key_of(repo, number))
         # a turn on another pull request, or one the hub ties to none, holds this one no longer (ADR-3486)
         turn_ended = turn_ended or working.touches.on(cast(Any, newest)[0], None) != key_of(repo, number)
+        # nor does a session that took the place of the one with its job and has not begun: it has no turn yet, and
+        # `machine._left` leaves the job to it, no longer than the longest wait of the step (ADR-4700 point 10)
+        turn_ended = turn_ended or work.starting
         busy_since, quiet_since = work.busy_since, work.quiet_since  # the other pull requests' work left out
     merge = mergeable if current else "unknown"  # ADR-1137 keeps the last answer
     prepared = merge == "conflict" and basemerge.enabled(switches)  # ADR-1469: the files of both sides

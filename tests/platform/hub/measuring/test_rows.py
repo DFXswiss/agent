@@ -48,7 +48,8 @@ def test_a_line_is_judged_by_the_maximum_it_gets(named: str, good: bool | None, 
     at = "2026-12-20T01:00:00Z"
     text = f"endpoint,duration_ms,measured_at,ignored_until,max_ms,max_reason\nGET /a,9,{at},,500,\n"
     becomes = "GET /a,630,2026-12-27T01:00:00Z,"
-    new = Change("response-times", "GET /a", f"GET /a,9,{at},,{named}", f"{becomes},{named}", good)
+    was = f"GET /a,9,{at},,{named}"
+    new = Change("response-times", "GET /a", was, f"{becomes},{named}", measured=good is None, good=good)
     carried = carry(text, [new], entries=False)
     assert carried.text == (text.replace(f"GET /a,9,{at},", becomes) if taken else text)
     assert carried.refused == (() if taken else (new,))
@@ -378,11 +379,70 @@ def test_the_maximum_develop_has_now_decides_whether_the_ignore_ends(
 ) -> None:
     """A person changed it while the run went on, so the new line was judged by another one."""
     old = f"GET /a,10.0,{OLD},{SOON},"
-    renewed = Change("response-times", "GET /a", f"{old}500,", f"GET /a,630.0,{AT},{SOON},500,")
+    renewed = Change("response-times", "GET /a", f"{old}500,", f"GET /a,630.0,{AT},{SOON},500,", measured=True)
     text = end.join([FULL, old + maximum, ""])
     carried = carry(text, [renewed], entries=entries, ignored={"GET /a": datetime.fromisoformat(SOON)})
     assert carried.text == end.join([FULL, f"GET /a,630.0,{AT},{kept},{maximum}", ""])
     assert (carried.newer, carried.refused, carried.unreadable) == ((), (), ())
+
+
+@ENDS
+@pytest.mark.parametrize("entries", [True, False])
+@pytest.mark.parametrize(
+    ("own", "held", "milliseconds", "same"),
+    [
+        (",10,", ",500,", "20.0", False),  # over the lower maximum, within that of develop
+        (",10,", "", "20.0", False),  # a row without one has the default
+        (",10,", ",500,", "630.0", True),
+        (",900,It waits.", ",500,", "630.0", False),  # within the higher one, over that of develop
+        (",900,It waits.", ",500,", "20.0", True),
+        (",500,", ",900,It waits.", "630.0", False),
+    ],
+)
+def test_below_another_maximum_only_a_reported_duration_changes_what_its_row_says(
+    *, end: str, entries: bool, own: str, held: str, milliseconds: str, same: bool
+) -> None:
+    """`own` is the maximum of the VM's line and `held` that of develop's."""
+    old, new = f"GET /a,10.0,{OLD},", f"GET /a,{milliseconds},{AT},"
+    text = end.join([FULL, old + held, ""])
+    for measured in (True, False):
+        renewed = Change("response-times", "GET /a", old + own, new + own, measured)
+        carried = carry(text, [renewed], entries=entries)
+        taken = measured or same
+        assert carried.text == (end.join([FULL, new + held, ""]) if taken else text)
+        assert (carried.newer, carried.refused) == ((), () if taken else (renewed,))
+
+
+@ENDS
+@pytest.mark.parametrize(
+    ("name", "header", "old", "new"),
+    [
+        ("test-results", HEAD.strip(), f"test,{OLD},1.5,2,fail,", f"test,{AT},1.7,2,pass,"),
+        ("response-times", TIME_HEAD.strip(), f"endpoint,10.0,{OLD},", f"endpoint,11.0,{AT},"),
+        ("response-times", FULL, f"endpoint,10.0,{OLD},,500,", f"endpoint,11.0,{AT},,500,"),
+    ],
+    ids=["tests", "four columns", "six columns"],
+)
+def test_the_header_is_no_row_also_for_one_named_like_its_first_column(
+    end: str, name: str, header: str, old: str, new: str
+) -> None:
+    entry = header.partition(",")[0]
+    quoted = f'"{entry}"'
+    never = f"{entry},0,0,{',500,' if header == FULL else ''}"
+    alone = end.join([header, ""])
+    for entries in (True, False):
+        for held in (old, old.replace(entry, quoted, 1)):  # as it was, and changed around its run
+            text = end.join([header, held, ""])
+            carried = carry(text, [Change(name, entry, old, new)], entries=entries)
+            assert carried.text == end.join([header, held.partition(",")[0] + new.removeprefix(entry), ""])
+            assert (carried.newer, carried.refused, carried.unreadable, carried.gone) == ((), (), (), ())
+            carried = carry(text, [Change(name, entry, header, new)], entries=entries)
+            assert (carried.text, carried.newer) == (text, (entry,))
+        like = Change(name, entry, header, new)
+        carried = carry(alone, [like], entries=entries)
+        assert (carried.text, carried.newer, carried.gone) == (alone, (), (like,))
+    carried = carry(alone, [Change(name, entry, never, new)], entries=True)
+    assert (carried.text, carried.newer) == (end.join([header, new, ""]), ())
 
 
 @ENDS

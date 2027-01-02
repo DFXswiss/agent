@@ -1108,8 +1108,10 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   Where a review record is what finished the head, the page names it right after that record: each record, also one carried over, wakes the job `records.outside_follow` after its commit, which holds such a head from the hub's newest read (`outside_merge.finished_later`, #5294).
   A record that names a merge blocker ends that hold the same way, also after a read that failed (#5393).
   The first check run or commit status GitHub's webhook names at such a head ends it at once as well: the same job writes the checks of the row as `pending`, and the next read, due within a minute, names how they end (`outside_checks`, `outside_merge.appeared`, #5393).
+  Where the newest read failed or could not tell the checks, that check ends the hold alone (`outside_merge.CHECK_TOLD`).
   A read that began before that check and ends after it may show the hold again until that next read.
-  A start of the light checks by the hub after its last read ends the hold too, until the next read (`outside_merge._STARTED`).
+  A start of the light checks by the hub after its last read ends the hold too, until the next read, and no head is held while a start is being sent (`outside_merge._STARTED`).
+  One sent before that read says nothing any more, whatever else changes the row.
   The request: the job `records.outside_merge` asks the merge executor once per head (`requests.enqueue_automatic`, origin `records_outside`) when the installation reaches the repository, the organization does not list it, its base is no release base (`main`, `master`, `staging`), the newest read names the build's base and the verdict is `merge`.
   Otherwise the row keeps why (`held:<reason>`) until its next build.
   An auto-merge `off` of any link of the pull request holds the merge as in the core repositories (#4723): of every task, session, workgroup and key epoch, except a link booked `merged` (`requests.OUTSIDE_OFF`).

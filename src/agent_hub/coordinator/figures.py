@@ -41,6 +41,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.pulls.derive import APART, FAILURE
 
 from .failing import STEP_FAILED
+from .light import STATUS as LIGHT_STATUS
 from .machine import CLOSED, HAND_BACK, REVIEW_IDLE, START
 
 WAIT = timedelta(minutes=10)
@@ -556,13 +557,16 @@ def _taken_over(one: _One, task: str) -> list[_Led]:
 
 
 def _reviewed(one: _One, job: Step) -> bool:
-    """The review the job asks for was there, clean, when it was ordered."""
-    return any(
-        (f"review_{review.run}", review.head, review.result) == (job.job, job.head, CLEAN)
-        and review.counts
-        and review.at <= job.at
+    """The review the job asks for was there, clean, when it was ordered: the newest one until then decides, so a clean
+    one that a later one with defects superseded is there no more. A comment counts only without a record, as in
+    `_reviews_once`."""
+    given = [
+        review
         for review in one.pull.reviews
-    )
+        if (f"review_{review.run}", review.head) == (job.job, job.head) and review.at <= job.at
+    ]
+    newest = ([review for review in given if review.record] or given)[-1:]
+    return any(review.result == CLEAN and review.counts for review in newest)
 
 
 def _handed(one: _One, steps: Sequence[Step], before: int, job: Step) -> bool:
@@ -695,10 +699,20 @@ def _passed(checks: Sequence[Check], light: Sequence[str]) -> bool:
     return bool(passed) and passed.issuperset(light)
 
 
+def _may_have_passed(checks: Sequence[Check], light: Sequence[str]) -> bool:
+    """`_passed`, where a green check whose workflow the hub does not know may be of a light workflow without one. Each
+    is of one workflow alone, and of none that is known by its name, the status `LIGHT_STATUS`."""
+    green = [item for item in checks if item.conclusion == "success"]
+    missing = set(light) - {name for item in green for name in (item.workflow, item.name)}
+    unknown = sum(not item.workflow and item.name not in light for item in green)
+    return bool(green) and LIGHT_STATUS not in missing and len(missing) <= unknown
+
+
 def _checked(one: _One, merged: datetime) -> bool | None:
     """Whether the merged head was checked at the merge: of the checks begun until then, without skipped and replaced
     runs, one at least succeeded, none was red or unfinished, and each light check of the repository (`Pull.light`)
-    succeeded. None while that depends on a run of which the hub does not know whether it was replaced."""
+    succeeded. None while that depends on a run of which the hub does not know whether it was replaced, or of which
+    workflow it is (`_may_have_passed`)."""
     begun = [
         check
         for check in one.pull.checks
@@ -718,7 +732,7 @@ def _checked(one: _One, merged: datetime) -> bool | None:
         any(item.completed is None or item.completed > merged or item.conclusion in RED for item in checks)
         for checks in (sure, perhaps)
     )
-    if bad or not _passed([*sure, *perhaps], one.pull.light):
+    if bad or not _may_have_passed([*sure, *perhaps], one.pull.light):
         return False
     return None if unsure or not _passed(sure, one.pull.light) else True
 

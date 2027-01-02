@@ -651,9 +651,9 @@ def run_step(
 needs_jq = pytest.mark.skipif(shutil.which("jq") is None, reason="the step reads its entries with jq")
 
 
-def test_the_steps_take_their_values_through_env_and_run_after_a_failed_consistency_test() -> None:
-    """Their conditions need the static checks, not the consistency tests, so both statuses show when a test is red; no
-    `continue-on-error` hides a failure."""
+def test_the_steps_take_their_values_through_env_and_run_after_a_failed_guard() -> None:
+    """Their conditions need the static checks, not the guards nor the consistency tests in the jobs beside them, so
+    both statuses show when one of those is red; no `continue-on-error` hides a failure."""
     judges, posts = step(), step(dispatch_status.LISTS_POST_STEP)
     assert set(judges) == {"name", "id", "if", "env", "run"}
     assert set(posts) == {"name", "if", "env", "run"}
