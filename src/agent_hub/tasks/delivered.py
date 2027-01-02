@@ -126,8 +126,8 @@ _CANDIDATES = (
 tasks that are not closed by one of their partial indexes and never walks every task there was in the order of the
 IDs; what it asks of a task it looks up by the task (`CHANGED`)."""
 NO_JIT = "SET LOCAL jit = off"
-"""Run before `_CANDIDATES`, for the caller's transaction: the planner estimates every lookup for every open task, though
-most run for few or none, so at a few thousand open tasks the server compiled the statement's 238 expressions on every
+"""Run before `_CANDIDATES`, for the caller's transaction: the planner estimates every lookup for every open task, but
+most run for few or none, so at a few thousand open tasks the server compiled the statement's 238 functions on every
 pass: 736 of 770 ms at 3,000 open tasks, and the search itself took 28 ms."""
 _OPEN_PULL = (
     "SELECT EXISTS (SELECT 1 FROM hub.core_pull_task ct JOIN hub.core_pull p ON p.repo_id = ct.repo_id"
