@@ -1060,17 +1060,23 @@ class Reader:
         pull: Pull,
         held: str | None,
         before: Collection[derive.CheckRow],
-        kept: awaiting.Awaited | None = None,
+        *kept: awaiting.Awaited | None,
     ) -> None:
         """Remember the runs `before` the hub `held` of the head when a read of it began, once the answer `pull` on the
         same head is written over them: what a delivery or the other reader's answer wrote is known here as well, and
-        what the other one, or a process that ended, still waits for (`kept`)."""
+        what the other one, or a process that ended, still waits for (`kept`: when the read began, and now). An awaited
+        run whose workflow was not known takes the one these rows name (`store.head_runs`)."""
         last = self._last(key, pull.head_sha)
-        if kept is not None and kept.head_sha == pull.head_sha:
-            last = self.answers[key] = _recalled(last, kept)
+        for one in kept:
+            if one is not None and one.head_sha == pull.head_sha:
+                last = self.answers[key] = _recalled(last, one)
         if held == pull.head_sha:
             unordered = last.unordered or _unordered(last.awaited | last.ended, before)
-            self.answers[key] = replace(last, ended=_known(last.ended, before), unordered=unordered)
+            ended = _known(last.ended, before)
+            names = {run.github_id: run.workflow for run in ended}
+            told = [run._replace(workflow=run.workflow or names.get(run.github_id, "")) for run in last.awaited]
+            awaited = _awaiting(frozenset(), told, last.apart)
+            self.answers[key] = replace(last, awaited=awaited, ended=ended, unordered=unordered)
 
     def _recall(self, connection: Any, repo: store.Repo) -> list[Key]:
         """Take up once, at the first pass of this process or of its duty, what the readers of the repository waited for
@@ -1106,10 +1112,13 @@ class Reader:
             with transaction(context.pool) as connection:
                 written = store.write_pull(connection, repo, pull, context_of, cause=cause, now=now, effects=effects)
                 if not written.refused:
-                    self._learn(key, pull, *held)  # also for an answer asked again at once: it took these rows' place
+                    # as it stands under the lock of the pull request: another read may have written it since `held`
+                    kept = awaiting.of_pull(connection, repo.id, pull.number)
+                    # also for an answer asked again at once: it took these rows' place
+                    self._learn(key, pull, *held, kept)
                     self._take(key, pull, written, now)
                     if written.ci is not None:
-                        awaiting.keep(connection, repo, pull.number, held[2], self._awaited(key, pull, now))
+                        awaiting.keep(connection, repo, pull.number, kept, self._awaited(key, pull, now))
         except BaseException:
             if remembered is None:
                 self.answers.pop(key, None)
