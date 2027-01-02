@@ -9,7 +9,8 @@ rows `pr.auto_merge` in its one transaction (the scene of Review 2 of #1938).
 
 A second scene has the hand-over on and the settings of the workgroup saved but not published, so the hub does not judge
 the workgroup (ADR-1316 D-7): every finished link waits `constraints_unjudged`, and each measured report also reads why
-(`mergepolicy.constraints.CAUSES`, `automerge.store._cause`).
+(`mergepolicy.constraints.CAUSES`, `automerge.store._cause`). In a third one every finished link is held by its files
+(`automerge.store.FILE_HOLDS`) and tells it to a device that announced `hold.files`.
 
 Each call is measured by the timer around the hub app's whole ASGI stack (`reasons_timing.measure`): `WARM` calls first,
 then `CALLS`, every one below the maximum (ADR-1191 section 1, no percentile); the hub's own check of every statement
@@ -18,7 +19,7 @@ run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from typing import Any
 
 import psycopg
@@ -45,6 +46,7 @@ ROUTE = f"POST /v1/device/pr-watch ({FINISHED} decided anew)"
 FORGET = "DELETE FROM hub.auto_merge_state WHERE wg_id = %s AND tag = ANY(%s)"
 """The finished links' states removed before each call (outside the measurement), so the report decides them anew."""
 UNJUDGED = f"POST /v1/device/pr-watch ({FINISHED} of a workgroup that is not judged)"
+HELD = f"POST /v1/device/pr-watch ({FINISHED} told of a hold by their files)"
 CAUSED = (
     "SELECT reason_detail->>'code', count(*)::int FROM hub.auto_merge_state WHERE reason = 'constraints_unjudged'"
     " GROUP BY 1"
@@ -84,6 +86,22 @@ def test_the_report_of_a_workgroup_that_is_not_judged_stays_below_the_maximum(
     within(UNJUDGED, found)
 
 
+@pytest.mark.timing
+def test_the_report_that_tells_many_file_holds_stays_below_the_maximum(
+    checkpoints: Checkpoints,
+    owner: psycopg.Connection[Any],
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each finished link waits `rules_mixed` and tells it, which reads what the device announced (`store._words`)."""
+    policy.set_hand_over(False)
+    owner.execute("UPDATE hub.device SET features = %s", (["hold.files", "ready.hub"],))
+    found = decide_anew(
+        checkpoints, owner, migrated_db, monkeypatch, reason="rules_mixed", held={"rules_files": "mixed"}, told=True
+    )
+    within(HELD, found)
+
+
 def within(route: str, durations: list[float]) -> None:
     """Print the figures of `route` and hold its bound for every call."""
     print("ms max/p99/median", route, [round(value, 1) for value in figures(durations)])
@@ -99,9 +117,12 @@ def decide_anew(
     *,
     reason: str,
     repo: str = rt.REPO,
+    held: Mapping[str, Any] | None = None,
+    told: bool = False,
 ) -> list[float]:
     """The durations of the report whose `FINISHED` finished links are all decided anew and wait with `reason` (module
-    docstring), the seed's repository renamed to `repo`."""
+    docstring), the seed's repository renamed to `repo`, their facts changed by `held`; `told`: each tells the
+    reason."""
     timer, _routes = rt.prepare(checkpoints, owner, monkeypatch)
     owner.execute("UPDATE hub.core_repo SET full_name = %s WHERE full_name = %s", (repo, rt.REPO))
     hub, org = checkpoints.outbox.hub, str(checkpoints.scene.org)
@@ -116,7 +137,7 @@ def decide_anew(
     tags = [TAG if index == 0 else rt.tag_of(index) for index in positions]
     values = {"org": org, "numbers": numbers, "repo": repo}
     # kept as a build of the hub keeps them, with the mark of the switch `records_decide` while it is on
-    kept = {name: value for name, value in facts().items() if name not in LINK_ONLY}
+    kept = {name: value for name, value in facts(**(held or {})).items() if name not in LINK_ONLY}
     kept |= {checks.ROWS: "success"} | review_columns.mark()
     owner.execute(PASSING, {**values, "facts": Jsonb(kept), "at": hub.clock()})
     item = merge_item(None)
@@ -133,5 +154,7 @@ def decide_anew(
         assert all(
             (found["state"], found["reason"], found["attempt"]) == ("waiting", reason, None) for found in ordered
         ), ordered
+        if told:
+            assert all((found["tell"] or {}).get("reason") == reason for found in ordered), ordered
 
     return rt.measure(timer, decided)

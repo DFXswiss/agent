@@ -2172,6 +2172,34 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "release_record": [{"type": "string", "enum": ["accepted", "alone", "not_core", "not_kept"]}],
             "task_todo": [{"type": "string", "pattern": "^[0-9a-f]{64}$"}],
             "task_todo_refused": [{"type": "boolean"}],
+            "rules_release": [{"type": "string", "pattern": "^[0-9a-f]{64}$"}],
+            "rules_released_at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
+            "rules_release_refused": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "pull_unknown",
+                        "several_orgs",
+                        "not_open",
+                        "stale_head",
+                        "account_unknown",
+                        "account_unconfirmed",
+                        "right_unread",
+                        "right_missing",
+                        "facts_missing",
+                        "rules_mixed",
+                        "rules_unchanged",
+                    ],
+                }
+            ],
         },
         "required": ["type", "error_code", "duplicate_of", "local_check"],
     },

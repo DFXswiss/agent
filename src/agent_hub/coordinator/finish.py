@@ -22,7 +22,7 @@ the hub from it, by the functions auto-merge decides with (`agent_hub.automerge.
   also a first one, is that person's decision (`SET_OFF`). A merge request that waits, runs or just ended is no hold,
   but the machine counts it (`merging_of`, `machine.Facts.merging`);
 - a head that changes no file against its base (`machine.NO_CHANGE_YET`): only the session's next push ends it;
-- None: nothing holds it, or only something the hub waits for itself, so its next step is due.
+- None: nothing holds it, or only something the hub waits for itself (`_judged`), so its next step is due.
 
 It reads the hub's own records only, in the background job `coordinator.sweep`, and nothing at GitHub.
 """
@@ -37,6 +37,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.automerge import conditions, holds, hubfacts, orders, selfmerge
+from agent_hub.automerge.rules.paths import RULES_NONE
 from agent_hub.mergepolicy import constraints
 from agent_hub.merging import conditions as merge_conditions
 from agent_hub.merging import policy
@@ -160,9 +161,13 @@ class Held(NamedTuple):
 def _judged(found: conditions.Facts, kept: Mapping[str, Any]) -> conditions.Facts:
     """The facts a hold is named by. Migrations nobody judged yet - no status, a pending one, or one the build could not
     read - are no defect of the branch, and reviews the build could not read are no request for changes, so neither is a
-    hold: the hub waits for them itself. The merge still waits for both (`conditions.CHECKS`)."""
+    hold: the hub waits for them itself. So it does for changed files it does not know (`conditions.FILES_UNREAD`): it
+    reads them again, and what stays unread ends in the job `not_merged`. The merge still waits for all of them
+    (`conditions.CHECKS`)."""
     if found.migrations != "failure" or kept.get(hubfacts.MIGRATIONS_UNREAD) is True:
         found = replace(found, migrations="success")
+    if not conditions.files_known(found):
+        found = replace(found, rules_files=RULES_NONE, protected=False)
     return replace(found, changes_requested=False) if kept.get(CHANGES_UNREAD) is True else found
 
 

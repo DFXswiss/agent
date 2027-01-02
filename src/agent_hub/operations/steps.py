@@ -104,15 +104,18 @@ def carries(
     record_notes: Mapping[str, str] | None,
     task_todo: str | None,
     task_todo_refused: bool | None,
+    rules_release: Mapping[str, str],
     review_ended: bool,
 ) -> bool:
     """Whether the decision of a registration leaves an audit row: a refusal and a duplicate always, an acceptance only
     when its row keeps more than the operation itself - what the check of a record decided, the digest and the outcome
-    of a to-do's work, the end of a review comment. A repetition reads those again (`register.REPLAY_AUDIT`)."""
+    of a to-do's work or of a `github.release_rules`, the end of a review comment. A repetition reads those again
+    (`register.REPLAY_AUDIT`)."""
     return (
         state != "accepted"
         or review_ended
         or bool(record_notes)
+        or bool(rules_release)
         or any(value is not None for value in (record, task_todo, task_todo_refused))
     )
 
@@ -133,6 +136,7 @@ def audit_step(
     record_notes: Mapping[str, str] | None = None,
     task_todo: str | None = None,
     task_todo_refused: bool | None = None,
+    rules_release: Mapping[str, str] | None = None,
     review_ended: bool = False,
 ) -> None:
     """The audit row `operation.<state>` (module docstring); for a registration that names a record `record` is the
@@ -141,6 +145,7 @@ def audit_step(
     (`agent_hub.operations.review_records.Decision.notes`); `task_todo`, the digest of an accepted to-do
     registration's clear field (`agent_hub.records.operations.fingerprint`), and `task_todo_refused`, whether the work
     of that registration was refused (`agent_hub.records.operations.refused`), each only where it is given;
+    `rules_release`, what an accepted `github.release_rules` did (`agent_hub.personacts.rulesops.kept`);
     `review_ended`, check H3b ended a review comment (`agent_hub.operations.reviews.ended`), in the detail only when
     true."""
     append_audit(
@@ -168,6 +173,7 @@ def audit_step(
                 **(record_notes or {}),
                 **({} if task_todo is None else {"task_todo": task_todo}),
                 **({} if task_todo_refused is None else {"task_todo_refused": task_todo_refused}),
+                **(rules_release or {}),
                 **({"review_ended": True} if review_ended else {}),
                 **(end_detail(operation.accepted_at, operation.started_at) if state in FINISHED_STATES else {}),
             },

@@ -20,16 +20,18 @@ It is refused with `409 conflict` and a reason, in this order:
 - `rules_mixed`: the head changes other files too; no release helps.
 - `rules_unchanged`: the head changes no rules document, so there is nothing to release.
 
-A draft may be released: a release counts for its head, not for a state. The same release again changes nothing. A row
-is never changed or deleted; a new head ends what it counts for. It lifts `rules_release`, `not_admin` and
-`not_eligible` for its head (`rulesrelease.LIFTED`): reviews, checks and every other condition hold the merge as before.
+A draft may be released: a release counts for its head, not for a state. The same release again changes nothing. It
+counts for the base and the head's generation it was given at (`hub.rules_release_scope`, `rulesrelease`): another base
+or a push ends it, and when the head comes back the person releases it again, which adds a row. A row is never changed
+or deleted. It lifts `rules_release`, `not_admin` and `not_eligible` for its head (`rulesrelease.LIFTED`): reviews,
+checks and every other condition hold the merge as before.
 No request reads GitHub (E-93).
 """
 
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, LiteralString
 from uuid import UUID
 
 import psycopg
@@ -50,16 +52,17 @@ NEEDS = "admin"
 """The role a release needs: in the organization of the repository, or GitHub's in the repository."""
 BY_ORG, BY_REPO = "org_admin", "repo_admin"
 """`basis` of the audit row: which of the two roles the release rests on."""
-_PULL = (
-    "SELECT r.id, p.state, p.head_sha, CASE WHEN f.head_sha = p.head_sha AND f.base_ref = p.base"
-    " THEN f.facts ->> 'rules_files' END, "
-    + by_org_admin("%(person)s", "r.id")
-    + " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
+_PULL: LiteralString = (
+    "SELECT r.id, p.state, p.head_sha,"
+    " p.base, p.head_generation, CASE WHEN f.head_sha = p.head_sha AND f.base_ref = p.base"
+    " THEN f.facts ->> 'rules_files' END, " + by_org_admin("%(person)s", "r.id") + " FROM hub.core_repo r"
+    " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
 )
-"""The pull request, what its kept changed files are and whether the person is an admin of the organization the
-repository belongs to, each row by its key."""
+"""The pull request, its base, the generation of its head, what its kept changed files are and whether the person is an
+admin of the organization the repository belongs to: each row by its key, and all of one moment, so a push that commits
+later always ends the release."""
 _KEEP = (
     "INSERT INTO hub.rules_release (id, org_id, repo_id, number, head_sha, person_id, account_id, role_read_at,"
     " agent_id, session_id, released_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
@@ -67,8 +70,17 @@ _KEEP = (
 )
 """One row per person and account for a head, and one per person without an account (`rules_release_org_admin`)."""
 _KEPT = (
-    "SELECT released_at FROM hub.rules_release WHERE repo_id = %s AND number = %s AND head_sha = %s"
+    "SELECT id FROM hub.rules_release WHERE repo_id = %s AND number = %s AND head_sha = %s"
     " AND account_id IS NOT DISTINCT FROM %s AND person_id = %s"
+)
+_KEEP_SCOPE = (
+    "INSERT INTO hub.rules_release_scope (release_id, base, head_generation, org_id, released_at)"
+    " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (release_id, base, head_generation) DO NOTHING RETURNING released_at"
+)
+"""What the release was given for besides its head (`rulesrelease.CORE`). The person's row is locked, so nobody adds
+the same one between this and `_KEPT_SCOPE`."""
+_KEPT_SCOPE = (
+    "SELECT released_at FROM hub.rules_release_scope WHERE release_id = %s AND base = %s AND head_generation = %s"
 )
 
 
@@ -119,7 +131,7 @@ def release(
     found = connection.execute(_PULL, {"org": org, "repo": repo, "number": number, "person": person}).fetchone()
     if found is None:
         raise _refused("pull_unknown")
-    repo_id, state, present, kind, org_admin = found
+    repo_id, state, present, base, generation, kind, org_admin = found
     if state != "open":
         raise _refused("not_open")
     if present != head:
@@ -129,10 +141,11 @@ def release(
     key = (repo_id, number, head, account, person)
     ident = uuid7(int(now.timestamp() * 1000))
     values = (ident, org, repo_id, number, head, person, account, read_at, agent, session, now)
-    if connection.execute(_KEEP, values).fetchone() is None:
+    kept: Any = connection.execute(_KEEP, values).fetchone() or connection.execute(_KEPT, key).fetchone()
+    if connection.execute(_KEEP_SCOPE, (kept[0], base, generation, org, now)).fetchone() is None:
         unchanged()
-        kept = connection.execute(_KEPT, key).fetchone()
-        return repo_id, answer(number, head, now if kept is None else kept[0])
+        given: Any = connection.execute(_KEPT_SCOPE, (kept[0], base, generation)).fetchone()
+        return repo_id, answer(number, head, given[0])
     append_audit(  # last: it holds the audit lock until the commit
         connection,
         AuditRow(

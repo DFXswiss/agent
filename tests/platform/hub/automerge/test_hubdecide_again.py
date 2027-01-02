@@ -850,6 +850,27 @@ def test_a_guard_a_device_cannot_open_the_link_for_is_told_after_the_kept_refusa
     assert third["tell"] is None or third["tell"]["reason"] != "guard"
 
 
+@pytest.mark.parametrize(
+    ("rules_files", "reason"), [(None, "files_unread"), ("mixed", "rules_mixed"), ("only", "rules_release")]
+)
+def test_a_file_hold_the_hubs_own_pass_finds_is_told_by_the_next_report(
+    checkpoints: Checkpoints, rules_files: str | None, reason: str
+) -> None:
+    """The pass has no device that announced a text for the reason (`store._words`): it takes the outcome, keeps its
+    notice and marks nothing told, so a device's reports tell the refusal and then the reason, each once."""
+    checkpoints.outbox.desk.execute("UPDATE hub.device SET features = %s", ["hold.files", "ready.hub"])
+    ident = handed(checkpoints)
+    end(checkpoints, ident, "refused", "github_refused")
+    finished(checkpoints, facts(rules_files=rules_files, facts_key=OTHER_FACTS))
+    assert hub_pass(checkpoints) == 0
+    assert state_of(checkpoints)[:2] == ("waiting", reason)
+    assert untold(checkpoints)["event"] == "refused"
+    assert checkpoints.outbox.desk.rows("SELECT told_key FROM hub.auto_merge_state WHERE tag = %s", TAG) == [(None,)]
+    tells = [reported(checkpoints)["tell"] for _ in range(3)]
+    assert tells[0]["event"] == "refused"
+    assert (tells[1]["event"], tells[1]["reason"], tells[2]) == ("waiting", reason, None)
+
+
 def test_a_later_merge_a_report_tells_drops_the_kept_refusal(checkpoints: Checkpoints) -> None:
     """Hint of Review 1 of #3843 (cb911781): the hub keeps the refusal of the old head and orders the new one; the
     executor merges the new head, and the device's report takes that merge itself. It tells the merge and drops the

@@ -11,6 +11,7 @@ import pytest
 
 from agent_hub.personacts import rights, rulesops
 from agent_runner.operations import rules_release
+from tests.platform.hub.conftest import start_hub
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.merging.support import HEAD, pull, repo_id, set_pull
@@ -100,6 +101,88 @@ def test_no_other_session_releases_anything(ops: Ops, acts: Acts) -> None:
     assert ops.desk.rows(ROWS) == []
 
 
+def test_a_subagent_of_the_orchestrator_releases_nothing(ops: Ops, acts: Acts) -> None:
+    """A session of depth above 0 in the orchestrator's own task (`agents.hosted.is_hosted_session`): only the main
+    session speaks for the person."""
+    session, child = orchestrator(ops), new_id()
+    ops.desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
+        " created_at) SELECT %s::uuid, task_id, org_id, wg_id, owner_id, device_id, id, 1, 'working', now()"
+        " FROM hub.session WHERE id = %s",
+        child,
+        session,
+    )
+    ops.scene.sessions[child] = ops.scene.sessions[session]
+    assert _release(ops, child)[1] == {"state": "denied", "error_code": "rights_denied"}
+    assert ops.desk.rows(ROWS) == []
+    assert _release(ops, session)[1]["state"] == "accepted"
+
+
+UNKNOWN = {"error": "params_invalid", "reason": "pull_unknown"}
+
+
+def _released_then_refused(ops: Ops) -> tuple[tuple[Json, Json], tuple[Json, Json]]:
+    """A release the hub stored, then a new operation for the very same pull request and head, refused because the hub
+    only shows the repository in its overview meanwhile: each registration with the answer it got."""
+    session = orchestrator(ops)
+    body, answer = _release(ops, session)
+    assert answer[rulesops.ANSWER]["head_sha"] == HEAD
+    ops.desk.execute("UPDATE hub.core_repo SET coordinated = false WHERE full_name = %s", NAME)
+    ops.hub.clock.advance(5)
+    other, refused = _release(ops, session)
+    assert refused[rulesops.ANSWER] == UNKNOWN
+    return (body, answer[rulesops.ANSWER]), (other, UNKNOWN)
+
+
+def test_a_repetition_answers_what_its_own_operation_did_and_never_anothers_release(ops: Ops, acts: Acts) -> None:
+    """Red on the old state: the repetition of the refused operation answered the release of the one before."""
+    for body, answer in _released_then_refused(ops):
+        again = ops.register(body).json()
+        assert (again["replayed"], again[rulesops.ANSWER]) == (True, answer)
+    assert ops.desk.rows("SELECT count(*) FROM hub.rules_release_scope") == [(1,)]
+    assert len(audit_rows(ops.desk, "pr.rules_release")) == 1
+    kept_outcomes = [
+        (row[3].get(rulesops.RELEASED_AT) is not None, row[3].get(rulesops.REFUSED))
+        for row in audit_rows(ops.desk, "operation.accepted")
+    ]
+    assert kept_outcomes == [(True, None), (False, "pull_unknown")]
+
+
+def test_a_repetition_after_a_restart_of_the_hub_answers_the_kept_outcome(
+    ops: Ops, acts: Acts, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another hub process on the same database, which knows of the two operations only what the database keeps."""
+    outcomes, hub = _released_then_refused(ops), ops.hub
+    for fresh in start_hub(hub.config, hub.pool, hub.clock, resolvers=hub.keys.resolvers()):
+        assert fresh.app is not hub.app
+        with monkeypatch.context() as patch:
+            patch.setattr(ops.fleet, "hub", fresh)
+            for body, answer in outcomes:
+                assert ops.register(body).json()[rulesops.ANSWER] == answer
+
+
+def test_a_repetition_of_a_registration_without_a_kept_outcome_names_no_release(
+    ops: Ops, acts: Acts, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A hub before the outcome was kept registered it: nothing says what that operation did, so its repetition answers
+    no release, also when one of the same head is kept."""
+    session = orchestrator(ops)
+    with monkeypatch.context() as patch:
+        patch.setattr(rulesops, "kept", lambda *_done: {})
+        body, answer = _release(ops, session)
+    assert answer[rulesops.ANSWER]["head_sha"] == HEAD
+    assert ops.register(body).json()[rulesops.ANSWER] == {"error": "params_invalid", "reason": "first_refused"}
+    assert ops.desk.rows("SELECT count(*) FROM hub.rules_release") == [(1,)]
+
+
+def test_a_repetition_that_names_another_release_is_a_conflict(ops: Ops, acts: Acts) -> None:
+    """The same registration with another clear field: the kept outcome says nothing of that pull request or head."""
+    for body, _answer_of in _released_then_refused(ops):
+        for changed in ({"head_sha": "e" * 40}, {"number": NUMBER + 1}):
+            other = ops.register(body | {rulesops.FIELD: ASKED | changed})
+            assert (other.status_code, other.json()["error"]) == (409, "id_conflict"), changed
+
+
 def test_a_refused_release_names_its_reason_and_stores_nothing(
     ops: Ops, acts: Acts, owner: psycopg.Connection[Any]
 ) -> None:
@@ -127,10 +210,10 @@ def test_a_refused_release_names_its_reason_and_stores_nothing(
     set_pull(checkpoints, NUMBER, state="closed")
     body, answer = _release(ops, session)
     assert answer[rulesops.ANSWER] == {"error": "params_invalid", "reason": "not_open"}
-    # a repetition releases nothing, also once the reason is gone
+    # a repetition releases nothing and names the same reason, also once that is gone
     set_pull(checkpoints, NUMBER, state="open")
     ops.desk.execute(facts, "only")
-    assert ops.register(body).json()[rulesops.ANSWER] == {"error": "params_invalid", "reason": "first_refused"}
+    assert ops.register(body).json()[rulesops.ANSWER] == {"error": "params_invalid", "reason": "not_open"}
     assert ops.desk.rows(ROWS) == []
 
 

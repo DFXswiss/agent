@@ -37,6 +37,7 @@
   "decision.blocker.checks_without_ci": "ein Check dieses Stands ist fehlgeschlagen oder noch nicht fertig, oder der Hub konnte die Checks nicht lesen",
   "decision.blocker.stage": "der Hub kennt für diesen Quell- und Ziel-Branch keinen Merge-Weg",
   "decision.blocker.facts": "der Hub hat noch keine aktuellen Daten zu diesem Stand",
+  "decision.blocker.rules_mixed": "Regeldokumente zusammen mit anderen Dateien geändert, oder der Hub konnte bei GitHub nicht alle geänderten Dateien lesen",
   "decision.blocker.merge_blockers": "ein Review dieses Stands nennt einen offenen Merge-Blocker, oder es ist noch kein Review festgehalten",
   "decision.info.text": "Der Entscheid beurteilt die eigenen Regeln des Pull Requests. Direkt vor dem Merge beurteilt der Hub sie noch einmal.",
   "hold.title": "Merge",

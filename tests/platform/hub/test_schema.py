@@ -315,6 +315,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # how many blockers a stored decision holds (KONZEPT E-101, migration
             # 20261229125830_decision_blockers_total)
             ("core_pull_decision_blockers_total",),
+            # the number every new head raises (ADR-4767, migration 20270102060200_core_pull_head_generation)
+            ("core_pull_head_generation",),
             # what holds a pull request's merge, as the pages show it (KONZEPT E-101, migration
             # 20261231145500_core_pull_merge_state)
             ("core_pull_merge_state",),
@@ -891,6 +893,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "core_pull_overview_unsettled",  # migration 20270101235000_pull_overview_unsettled
         "core_branch_red_checks_total",  # migration 20270101073000_core_branch_stored_figures
         "core_branch_red_cause_pulls_total",
+        "core_pull_head_generation",  # migration 20270102060200_core_pull_head_generation
         "core_pull_merge_state",  # migration 20261231145500_core_pull_merge_state
         "renewal_handover_proof",  # migration 20261229090300_renewal_proof
         "core_head_chain",  # migration 20261229120000_owner_head_writes

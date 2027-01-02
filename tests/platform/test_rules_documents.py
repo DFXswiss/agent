@@ -103,6 +103,8 @@ def test_every_rules_pull_request_needs_the_release_of_an_admin_of_the_repositor
     assert "The release names the exact head." in release
     assert "Every later push ends it, also one that only takes the base branch in" in release
     assert "A release never counts for another pull request, another repository or another head." in release
+    assert "It is bound to the base branch too: a pull request moved to another base needs a new one." in release
+    assert "A head that comes back after another one needs a new release too." in release
     assert "The admin may give the release through an AI agent" in release
     assert "`agent-platform pr release-rules --repo <owner>/<name> --pr <n> --head <sha>`" in release
     assert "The hub accepts it only from a person with one of the two roles." in release

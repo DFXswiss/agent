@@ -154,7 +154,6 @@
     "pulls.auto-merge.reason.refused": "state",
     "pulls.auto-merge.reason.release_base": "state",
     "pulls.auto-merge.reason.review1": "state",
-    "pulls.auto-merge.reason.rules_mixed": "state",
     "pulls.auto-merge.reason.rules_release": "state",
     "pulls.auto-merge.reason.unread": "state",
     "pulls.auto-merge.reason.waits_for": "state",

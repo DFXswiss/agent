@@ -417,7 +417,6 @@ PERSON_HOLDS = frozenset(
         "protected_path",
         "rules_mixed",
         "rules_release",
-        "files_unread",
         "merge_method",
         "approvals",
         "named_checks",
@@ -429,7 +428,10 @@ PERSON_HOLDS = frozenset(
     }
 )
 """What holds a finished head that only a person ends (`agent_hub.coordinator.finish`): auto-merge's reasons, a link a
-person set `off`, a workgroup without a merge account, and what keeps every merge from the hub's executor."""
+person set `off`, a workgroup without a merge account, and what keeps every merge from the hub's executor.
+Changed files the hub does not know (`files_unread`) are none: the hub reads them again within its own time
+(`finish._judged`), then the session gets the job `not_merged`, since it alone can split a list GitHub does not give
+whole."""
 QUIET_TIME = "quiet_time"
 """The quiet time a person set for a link: it ends by itself, and a new head would start it again, so no job comes for
 it and the hub's own time starts after it."""

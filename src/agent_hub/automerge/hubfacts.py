@@ -3197,6 +3197,14 @@ def evidenced(facts: Mapping[str, Any], repo: str | None = None) -> bool:
     return not evidence_owed(repo, facts)
 
 
+def proven(facts: Mapping[str, Any]) -> bool:
+    """Whether kept `facts` say who opened a pull request whose head is a release branch (`rulesrelease.AUTOMATION`).
+    Those of a hub before the fact do not: read as they are, they would hold a release of the automation as a mixed
+    change of rules documents and end its merge request, so no decision takes them and the hub builds them anew at
+    once (`_UNPROVEN`)."""
+    return facts.get("head_release") is not True or rulesrelease.AUTOMATION in facts
+
+
 GITHUB_MERGE = "github_merge"
 """The kept fact of GitHub's own two answers on the merge, `{mergeable, state}`: `mergeable` true (no conflict), false
 (a conflict) or None (not computed), and `state`, its word `mergeable_state` (`clean`, `unstable`, `blocked`, ...). Kept
@@ -3623,6 +3631,7 @@ async def build(
             # result rows alone need no review; kept only while it holds, so every other head's facts stay as they were
             **({result_rows.KEY: True} if result_rows.alone(files, repo) else {}),
             "head_release": _head_release(pull, repo),
+            rulesrelease.AUTOMATION: rulesrelease.release_automation(pull, repo, config, default),
             "review1": guarded.review1,
             "guard_source": guard_source,
             "migration_files": migration_files,
@@ -3870,12 +3879,15 @@ _UNMARKED = (
     f" THEN (f.facts ->> '{EVIDENCE_CHECK}') IS DISTINCT FROM '{EVIDENCE_VERSION}' ELSE {_OWED} END)"
 )
 """The kept facts carry another version of the judged evidence, or none where the repository owes it (`evidenced`)."""
-_UNNAMED = f"coalesce(NOT jsonb_exists(f.facts, '{checks.ROWS}') OR {_UNMARKED}, false)"
+_UNPROVEN = f"(f.facts ->> 'head_release' = 'true' AND NOT jsonb_exists(f.facts, '{rulesrelease.AUTOMATION}'))"
+"""The kept facts are of a head on a release branch and do not say whether the release automation opened it
+(`proven`)."""
+_UNNAMED = f"coalesce(NOT jsonb_exists(f.facts, '{checks.ROWS}') OR {_UNMARKED} OR {_UNPROVEN}, false)"
 """The kept facts are of a build that did not name the state of the rows of the heavy runs by the current judgement
 (`checks.ROWS`, whose name carries its version), or of one whose judged evidence is not of the current version
-(`_UNMARKED`, `EVIDENCE_CHECK`): no decision takes them (`fresh`), so they are due at once, as aged ones and ranked like
-them - after a deployment that changes the version, the facts a hub before it kept are rebuilt in the first passes
-instead of standing until `REBUILD_S`."""
+(`_UNMARKED`, `EVIDENCE_CHECK`), or of a release one that did not ask who opened it (`_UNPROVEN`): no decision takes
+them (`fresh`), so they are due at once, as aged ones and ranked like them - after a deployment that changes the
+version, the facts a hub before it kept are rebuilt in the first passes instead of standing until `REBUILD_S`."""
 _RENEWABLE = f"({_CLEAN} AND (f.built_at < %(renew)s OR {_UNNAMED}))"
 """A pull request whose reviews of its current head are clean and whose facts expire soon or did (`RENEW_S`) or say
 nothing of its rows (`_UNNAMED`): both, or
@@ -5640,10 +5652,11 @@ def fresh(row: Sequence[Any], now: datetime, *, records: bool = False, repo: str
     version, ADR-3478), and they carry the evidence of the
     current version (`evidenced`, `EVIDENCE_CHECK`; `repo` the pull request's repository, which every deciding reader
     names, the assessor of Ready and the flow too, `agent_hub.prflow.facts`; None only where a caller reads no such
-    repository). Facts of a build before either look like facts of rows found complete or of checks judged as the
-    current build judges them, so the decision waits for the next build, and `due` builds them anew at once
-    (`_UNNAMED`)."""
-    return current(row, now, records=records) and checks.ROWS in row[2] and evidenced(row[2], repo)
+    repository), and say of a release who opened it (`proven`). Facts of a build before either look like facts of rows
+    found complete or of checks judged as the current build judges them, so the decision waits for the next build, and
+    `due` builds them anew at once (`_UNNAMED`)."""
+    named = current(row, now, records=records) and checks.ROWS in row[2]
+    return named and evidenced(row[2], repo) and proven(row[2])
 
 
 def current(row: Sequence[Any], now: datetime, *, records: bool = False) -> bool:
@@ -5830,7 +5843,7 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
     # a hold is part of the key only while it stands: without one the key is that of the same facts before the holds
     # existed, so an attempt refused then is not ordered again; who wrote the pull request is no fact of its head, and
     # the summary blocks decide no merge; rules documents and their release only where the head changes some, so a
-    # release lets a head that was refused before be ordered again
+    # release lets a head that was refused before be ordered again; who opened a release only where the automation did
     keyed = {
         name: value
         for name, value in decided.items()
@@ -5838,6 +5851,7 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
         and (name not in holds.NAMES or value is not False)
         and (name != rulesrelease.RULES_FILES or value != paths.RULES_NONE)
         and (name != rulesrelease.RELEASED or value is not False)
+        and (name != rulesrelease.AUTOMATION or value is not False)
     }
     built = Facts(
         **{

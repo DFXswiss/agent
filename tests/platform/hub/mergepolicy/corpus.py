@@ -143,6 +143,7 @@ def release_facts(repo: Repo, **changes: Any) -> Facts:
         protected=True,
         change_class="none",
         merge_methods=("merge",),
+        release_automation=True,
     )
     return replace(facts, **changes)
 
@@ -294,6 +295,13 @@ def _release_cases(repo: Repo, pairs: tuple[tuple[str, str], ...]) -> Iterator[C
 
         yield Case(f"release_{stage}_green", release(release_facts(repo)))
         yield Case(f"release_{stage}_rules_mixed", release(release_facts(repo, rules_files="mixed")))
+        # the same pair opened by hand is asked for its rules documents like every other pull request
+        by_hand = release_facts(repo, release_automation=False)
+        yield Case(f"release_{stage}_by_hand", release(by_hand))
+        for name, files in (("mixed", "mixed"), ("unread", None), ("unreleased", "only")):
+            yield Case(f"release_{stage}_by_hand_rules_{name}", release(replace(by_hand, rules_files=files)))
+        given = replace(by_hand, rules_files="only", rules_released=True)
+        yield Case(f"release_{stage}_by_hand_rules_released", release(given))
         yield Case(f"release_{stage}_bot_draft", release(release_facts(repo, draft=True)))
         yield Case(f"release_{stage}_checks_pending", release(release_facts(repo, checks="pending")))
         yield Case(f"release_{stage}_conflict", release(release_facts(repo, mergeable=False)))

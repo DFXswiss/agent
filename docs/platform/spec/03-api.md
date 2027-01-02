@@ -1096,8 +1096,8 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Right: org:admin of `{org}` while that organization's own GitHub installation reaches the repository (`hub.installation_reach`; listing it is not enough), without a GitHub account;
     or org:member, and GitHub's role `admin` in exactly this repository for the caller's confirmed account; a session `403 mode_needs_instruction`
   - Request → Response: `{head_sha}` → `{release: {number, head_sha, released_at}}`: the caller releases this one pull request, which changes only rules documents, at this one head, in their browser or through an agent that acts as them.
-    The release lifts `rules_release`, `not_admin` and `not_eligible` for this head and nothing else; a new head ends it.
-    The same release again answers the kept one and changes nothing; the row stays for ever (`hub.rules_release`).
+    The release lifts `rules_release`, `not_admin` and `not_eligible` for this head and nothing else; every push ends it, also when the head comes back later, and so does another base (`hub.rules_release_scope`).
+    The same release again answers the kept one and changes nothing; the rows stay for ever (`hub.rules_release`).
     `409 conflict` with the reason `pull_unknown`, `not_open`, `stale_head`, `account_unknown`, `account_unconfirmed`, `right_unread`, `right_missing`, `facts_missing`, `rules_mixed` or `rules_unchanged`.
     The four on the account and the right never refuse such an admin of the organization.
     The release counts only while the role it rests on holds: the merge asks again.
@@ -9974,7 +9974,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Dedupe fields: –
   - Window: –
   - Result: `{number,head_sha,released_at}` – the hub's answer when it accepted (`rules_release`): the release of `POST /v1/orgs/{org}/pulls/{owner}/{name}/{number}/rules-release`, given by the owner of the orchestrator's task and judged by the same rules, in the organization of the person that lists the repository;
-    else the error `params_invalid` with a reason of that route, `several_orgs` when more than one organization of the person lists it, or, for a repetition without a kept release, `first_refused`; a repetition answers the kept release and writes nothing
+    else the error `params_invalid` with a reason of that route, `several_orgs` when more than one organization of the person lists it;
+    a repetition answers exactly what this operation did, the release or the reason of its refusal, and writes nothing: the operation's audit row `operation.accepted` keeps it (`rules_released_at` or `rules_release_refused`), and a row of a hub before that answers `first_refused`; one that names another pull request or head than the first is `409 id_conflict`
 - Type: `mail.find` (KOR-74, ADR-099 §4)
   - Params: `{mailbox, from?, subject?, since?, until?, folder?, limit?, body?, id?, wait_seconds?}`
   - Formal checks (runner): `mailbox` the name or ID of a mailbox released to the session's workgroup; `from`/`subject` 1–200 printable ASCII without `"` and `\`; `folder` `inbox`/`spam`/`all` (default); `limit` 1–20 (5); `id` `<folder>:<uid>`; `wait_seconds` 0–300 (0)

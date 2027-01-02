@@ -25,7 +25,7 @@ Every function gives the original's answer for the same input
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -86,13 +86,13 @@ def _same_repo(pull: Mapping[str, Any], repo: str) -> bool:
     return isinstance(name, str) and name.lower() == repo.lower()
 
 
-def release_of(pull: Mapping[str, Any], repo: str) -> bool:
-    """A release pull request of the release automation (module docstring); an answer that does not name the branches,
-    the head's repository or a bot as its author is none."""
+def release_of(pull: Mapping[str, Any], repo: str, pairs: Collection[tuple[object, object]] = RELEASE_PAIRS) -> bool:
+    """A release pull request of the release automation (module docstring) on one of `pairs`; an answer that does not
+    name the branches, the head's repository or a bot as its author is none."""
     head, base = _part(pull, "head").get("ref"), _part(pull, "base").get("ref")
     user = pull.get("user")
     bot = isinstance(user, dict) and user.get("type") == "Bot"
-    return (head, base) in RELEASE_PAIRS and _same_repo(pull, repo) and bot
+    return (head, base) in pairs and _same_repo(pull, repo) and bot
 
 
 def github_file_paths(entries: Sequence[object]) -> list[str] | None:

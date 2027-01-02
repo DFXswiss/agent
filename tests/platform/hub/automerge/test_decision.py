@@ -1978,7 +1978,8 @@ def test_a_finished_pull_request_is_merged_by_the_hub_without_any_opt_in(checkpo
         ({"mergeable": False}, "not_mergeable"),
         ({"base_release": True, "base_listed": False}, "release_base"),
         ({"base_release_rule": True}, "release_base"),
-        ({"head_release": True}, "release_base"),
+        ({"head_release": True, "release_automation": True}, "release_base"),
+        ({"head_release": True, "release_automation": False}, "release_base"),
         ({"fork": True}, "fork"),
         ({"protected": True}, "protected_path"),
         ({"migrations": "missing", "migration_files": True}, "migrations"),
@@ -2150,9 +2151,32 @@ def test_a_reason_an_older_runner_has_no_text_for_is_told_once_its_runner_is_upd
     desk.execute("UPDATE hub.device SET features = %s", ["hold.files", "ready.hub"])
     [updated] = full(checkpoints, held)
     assert updated["tell"] == {"event": "waiting", "reason": reason, "code": None, "head_key": HEAD}
-    assert desk.rows("SELECT told_key FROM hub.auto_merge_state") == [(f"{hub_key(HEAD)} {reason}",)]
+    assert desk.rows("SELECT told_key FROM hub.auto_merge_state") == [(store.told_key_of(hub_key(HEAD), reason),)]
     assert full(checkpoints, held)[0]["tell"] is None
     assert [event for event in events(checkpoints) if event[0] == "waiting"] == [("waiting", reason, None)]
+
+
+@pytest.mark.parametrize(("rules_files", "reason"), [("mixed", "rules_mixed"), ("only", "rules_release")])
+def test_a_mark_an_earlier_hub_left_without_telling_is_recovered_once(
+    checkpoints: Checkpoints, rules_files: str, reason: str
+) -> None:
+    """Red on the old state: a hub before `hold.files` marked the reason told although the runner dropped the notice,
+    and that mark kept the updated runner's task from ever learning why its pull request waits."""
+    desk = checkpoints.outbox.desk
+    by_default(checkpoints)
+    held = merge_item(facts(rules_files=rules_files))
+    desk.execute("UPDATE hub.device SET features = %s", ["ready.hub"])
+    full(checkpoints, held)
+    desk.execute("UPDATE hub.auto_merge_state SET told_key = %s", f"{hub_key(HEAD)} {reason}")
+    assert full(checkpoints, held)[0]["tell"] is None  # the older runner still has no text
+    desk.execute("UPDATE hub.device SET features = %s", ["hold.files", "ready.hub"])
+    assert full(checkpoints, held)[0]["tell"] == {
+        "event": "waiting",
+        "reason": reason,
+        "code": None,
+        "head_key": HEAD,
+    }
+    assert full(checkpoints, held)[0]["tell"] is None
 
 
 def test_the_same_reason_is_told_again_only_for_a_new_head(checkpoints: Checkpoints) -> None:
@@ -2357,7 +2381,7 @@ def test_a_runner_from_gate_work_keeps_its_ready_order(
         ({"checks": "failure", "red_checks": True}, "checks"),  # a red check
         ({"red_checks": ...}, "checks"),  # absent: a device that does not tell red checks from the verdicts on A38
         ({"protected": True}, "protected_path"),  # a protected path stays with a person
-        ({"head_release": True}, "release_base"),  # a release
+        ({"head_release": True, "release_automation": True}, "release_base"),  # a release
         ({"fork": True}, "fork"),
         ({"changes_requested": True}, "changes_requested"),
         ({"wording": False}, "pr_text"),

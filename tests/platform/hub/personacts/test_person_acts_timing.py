@@ -112,6 +112,15 @@ UPDATE hub.core_pull_facts SET facts = facts || jsonb_build_object('filling',
   WHERE repo_id = %(repo)s AND number = %(number)s
 """
 """The kept facts of every pull request of the repository; those of the measured one are stored out of line."""
+RELEASES = f"""
+INSERT INTO hub.rules_release (id, org_id, repo_id, number, head_sha, person_id, account_id, role_read_at, released_at)
+SELECT {V7}, %(org)s, %(repo)s, CASE WHEN n %% 10 = 0 THEN %(number)s ELSE %(first)s + n END,
+  md5(n::text) || repeat('0', 8), %(user)s, %(account)s, %(now)s, %(now)s FROM generate_series(1, %(rows)s) n;
+INSERT INTO hub.rules_release_scope (release_id, base, head_generation, org_id, released_at)
+SELECT r.id, 'develop', 0, r.org_id, r.released_at FROM hub.rules_release r
+"""
+"""Releases of rules documents (ADR-4767) with what each counts for, a tenth of them of the measured pull request."""
+RELEASED_ROWS = ("hub.core_pull_facts", "hub.rules_release", "hub.rules_release_scope")
 SEEDED = (
     "hub.core_pull",
     "hub.gh_pull",
@@ -351,13 +360,8 @@ def test_the_release_of_rules_documents_stays_below_the_maximum(
     """An admin's release (ADR-4767) beside the kept releases of every other pull request and of older heads of the
     measured one, each time the first of its head, the same one again, and one refused for the missing right."""
     acts = Acts(checkpoints, role="admin")
-    more = f"""
-INSERT INTO hub.rules_release (id, org_id, repo_id, number, head_sha, person_id, account_id, role_read_at, released_at)
-SELECT {V7}, %(org)s, %(repo)s, CASE WHEN n %% 10 = 0 THEN %(number)s ELSE %(first)s + n END,
-  md5(n::text) || repeat('0', 8), %(user)s, %(account)s, %(now)s, %(now)s FROM generate_series(1, %(rows)s) n
-"""
-    _seed(checkpoints, owner, migrated_db, acts.device, more=FACTS + ";" + more)
-    quiet(migrated_db, "hub.core_pull_facts", "hub.rules_release")
+    _seed(checkpoints, owner, migrated_db, acts.device, more=FACTS + ";" + RELEASES)
+    quiet(migrated_db, *RELEASED_ROWS)
     owner.execute(
         "UPDATE hub.core_pull_facts SET facts = facts || jsonb_build_object('rules_files', 'only') WHERE number = %s",
         (NUMBER,),

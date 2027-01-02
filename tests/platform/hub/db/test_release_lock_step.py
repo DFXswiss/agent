@@ -40,6 +40,8 @@ PENDING = frozenset(
         "org_model_list_valid",
         "rules_release_lock_order",
         "rules_release_org_admin",
+        "rules_release_scope",
+        "core_pull_head_generation",
         "core_pull_wait_offered",
         "release_tables_lock_order",
         "browser_operate",
@@ -234,3 +236,81 @@ def test_the_pending_migrations_end_in_no_deadlock_with_a_rebuild(hub_db: HubDat
             waits(admin, 2)
         rebuilding.result(60)
         assert running.result(60) == (f"applied {len(migrate.load_migrations())}", 0)
+
+
+SCOPE = ("rules_release_scope", "core_pull_head_generation")
+"""The migrations that bind a release of rules documents to its base and head. A database that follows develop ran the
+step before they came, so each of them takes its two tables itself."""
+RELEASE = ("SELECT count(*) FROM hub.core_pull", "INSERT INTO hub.rules_release SELECT * FROM hub.rules_release")
+"""What a release of rules documents locks, in its order (`agent_hub.personacts.rules`); the tables are empty here."""
+
+
+def _but(directory: Path, missing: tuple[str, ...]) -> Path:
+    """All migrations but those named `missing`, in `directory`."""
+    directory.mkdir()
+    for path in MIGRATIONS.glob("*.sql"):
+        if not _pending(path.stem, frozenset(missing)):
+            shutil.copy(path, directory / path.name)
+    return directory
+
+
+@pytest.mark.parametrize(
+    ("missing", "order"),
+    [(SCOPE, RELEASE), (SCOPE, RELEASE[::-1]), (SCOPE[1:], RELEASE), (SCOPE[1:], RELEASE[::-1])],
+    ids=["both", "both, other order", "the second", "the second, other order"],
+)
+def test_the_scope_of_a_release_ends_in_no_deadlock_with_a_release(
+    hub_db: HubDatabase, tmp_path: Path, missing: tuple[str, ...], order: tuple[str, str]
+) -> None:
+    """On a database that follows develop a release is stored while the migrations of its scope run: they wait for it
+    and then apply. Red before for `both`: they held `rules_release` and waited for `core_pull`, which the release had
+    read, and PostgreSQL aborted one of the two."""
+    applied = f"applied {len(migrate.load_migrations()) - len(missing)}"
+    develop = _but(tmp_path / "develop", missing)
+    assert run_migrate(hub_db.migrate_env(), directory=develop) == (applied, 0)
+    waiting = (
+        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
+        " AND (wait_event = 'PgSleep' OR cardinality(pg_catalog.pg_blocking_pids(pid)) > 0)"
+    )
+    with (
+        hub_db.admin() as admin,
+        hub_db.connect(hub_db.owner_role) as writer,
+        ThreadPoolExecutor(max_workers=1) as threads,
+    ):
+        with writer.transaction():
+            writer.execute(order[0])
+            running = threads.submit(run_migrate, hub_db.migrate_env())
+            end = time.monotonic() + 30
+            while admin.execute(waiting).fetchone() == (0,):
+                assert time.monotonic() < end
+                assert not running.done()
+                time.sleep(0.01)
+            writer.execute(order[1])
+            assert not running.done()
+        assert running.result(60) == (f"applied {len(migrate.load_migrations())}", 0)
+
+
+@pytest.mark.parametrize("missing", [SCOPE, SCOPE[1:]], ids=["both", "the second"])
+def test_the_scope_of_a_release_gives_up_beside_a_writer_that_never_ends(
+    hub_db: HubDatabase, tmp_path: Path, missing: tuple[str, ...]
+) -> None:
+    """The run ends as `failed lock`, holds nothing and changes nothing, the writer goes on, and a later run applies.
+    The 60 seconds of the migrations are one here; their own lock timeout stays longer, so the step itself gives up."""
+    develop = _but(tmp_path / "develop", missing)
+    applied = f"applied {len(migrate.load_migrations()) - len(missing)}"
+    assert run_migrate(hub_db.migrate_env(), directory=develop) == (applied, 0)
+    short = _but(tmp_path / "short", missing)
+    for path in MIGRATIONS.glob("*.sql"):
+        if _pending(path.stem, frozenset(missing)):
+            text = path.read_text()
+            assert text.count("interval '60 seconds'") == 1
+            (short / path.name).write_text(text.replace("interval '60 seconds'", "interval '1 second'"))
+    with hub_db.connect(hub_db.owner_role) as writer:
+        writer.execute(RELEASE[0])
+        began = time.monotonic()
+        assert run_migrate(hub_db.migrate_env(), directory=short) == ("failed lock", 1)
+        assert time.monotonic() - began < 30
+        writer.execute(RELEASE[1])
+        writer.commit()
+    assert run_migrate(hub_db.migrate_env(), directory=develop) == (f"unchanged {applied.split()[1]}", 0)
+    assert run_migrate(hub_db.migrate_env()) == (f"applied {len(migrate.load_migrations())}", 0)

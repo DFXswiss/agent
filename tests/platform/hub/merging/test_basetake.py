@@ -2015,7 +2015,7 @@ def test_an_order_never_released_for_the_send_makes_no_head_the_hubs(world_: Wor
 
 def _released(world: World) -> None:
     """An admin of the repository releases the present head's change of the rules documents (ADR-4767)."""
-    now, repo = world.hub.clock(), repo_id(world.checkpoints)
+    now, repo, release = world.hub.clock(), repo_id(world.checkpoints), uuid7()
     world.desk.execute(
         "INSERT INTO hub.github_right (repo_id, account_id, org_id, role, read_at) VALUES (%s, 101, %s, 'admin', %s)"
         " ON CONFLICT DO NOTHING",
@@ -2024,7 +2024,12 @@ def _released(world: World) -> None:
     world.desk.execute(
         "INSERT INTO hub.rules_release (id, org_id, repo_id, number, head_sha, person_id, account_id, role_read_at,"
         " released_at) VALUES (%s, %s, %s, 1, %s, %s, 101, %s, %s)",
-        *(uuid7(), world.desk.org, repo, world.pulls[1].head, world.checkpoints.scene.admin.id, now, now),
+        *(release, world.desk.org, repo, world.pulls[1].head, world.checkpoints.scene.admin.id, now, now),
+    )
+    world.desk.execute(
+        "INSERT INTO hub.rules_release_scope (release_id, base, head_generation, org_id, released_at)"
+        " SELECT %s, base, head_generation, org_id, %s FROM hub.core_pull WHERE repo_id = %s AND number = 1",
+        *(release, now, repo),
     )
 
 

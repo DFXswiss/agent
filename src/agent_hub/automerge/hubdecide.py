@@ -650,7 +650,9 @@ def _outcome_only(answer: dict[str, Any], events: list[str], before: store.State
     executor rolls the decision back, `_unhanded_order`). The outcome must be one of an attempt handed over before
     (`_handed_before`, read from the state the pass locked): an `outdated` the hub's queue answered to a first order is
     no outcome of the executor. A notice of a reason to wait (`outdated` has none of its own) stays a device's: its
-    decision is rolled back as before."""
+    decision is rolled back as before. Only one of `store.FILE_HOLDS` never gets here: the pass has no device that
+    announced a text for it (`store._words`), so the outcome is taken, nothing is marked told and the next report of
+    such a device tells the reason."""
     tell = answer.get("tell")
     return (
         _handed_before(before)

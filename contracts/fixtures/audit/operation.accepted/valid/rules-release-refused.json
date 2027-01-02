@@ -1,0 +1,8 @@
+{
+  "type": "github.release_rules",
+  "error_code": null,
+  "duplicate_of": null,
+  "local_check": "passed",
+  "rules_release": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+  "rules_release_refused": "pull_unknown"
+}

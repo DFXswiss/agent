@@ -735,7 +735,7 @@ core_pull: corepulls | id:uuid org_id:uuid repo_id:uuid number:number title:clea
   merge_ready:flag release:flag read_at:time written_by:code delivery_seq:number claimed:flag changed_at:time
   review2_model:word node_id:code responsible_task:uuid changed_files:number changed_files_head:code
   open_blockers:number todos_left:number contained_open_todos:number record_agreed:number record_differed:number
-  decision_hold:json merge_hold:json shown_merge_ready:flag shown_class:code github_id:number
+  decision_hold:json merge_hold:json shown_merge_ready:flag shown_class:code github_id:number head_generation:number
 core_pull_build_hour: corepulls | hour:time job:code trigger:code mirror:code reason:code missing:code outcome:code
   builds:number requests:number counted:number not_modified:number
 core_pull_change: corepulls | id:uuid org_id:uuid repo_id:uuid number:number at:time kind:code from_value:clear
@@ -1180,6 +1180,7 @@ github_account: corepulls | user_id:uuid account_id:number named_at:time confirm
 github_right: corepulls | repo_id:uuid account_id:number org_id:uuid role:code read_at:time expired_at:time
 rules_release: corepulls | id:uuid org_id:uuid repo_id:uuid number:number head_sha:code person_id:uuid
   account_id:number role_read_at:time agent_id:uuid session_id:uuid released_at:time
+rules_release_scope: corepulls | release_id:uuid base:clear head_generation:number org_id:uuid released_at:time
 release_own: corepulls | wg_id:uuid number:number org_id:uuid offer:json changed_at:time
   conditions_total:number
 release_todos_due: deploys | repo_id:uuid org_id:uuid requested_at:time counted_at:time requests:number

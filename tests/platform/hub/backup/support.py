@@ -309,6 +309,7 @@ class Estate:
         attachment_object, captured = new_id(), new_id()
         repo_watch, repo_item, core_repo, core_pull = new_id(), new_id(), new_id(), new_id()
         core_branch, core_red = new_id(), new_id()
+        rules_release = new_id()
         covered_repo = new_id()
         measuring_run, measuring_job = new_id(), new_id()
         red_cause, red_repair = new_id(), new_id()
@@ -1632,7 +1633,13 @@ class Estate:
                 "INSERT INTO hub.rules_release (id, org_id, repo_id, number, head_sha, person_id, account_id,"
                 " role_read_at, agent_id, session_id, released_at) VALUES (%s, %s, %s, 7, repeat('b', 40), %s, 101,"
                 " %s, %s, %s, %s)",
-                (new_id(), org, core_repo, writer.id, now, new_id(), new_id(), now),
+                (rules_release, org, core_repo, writer.id, now, new_id(), new_id(), now),
+            ),
+            (
+                # the base and the generation of the head it was given at (20270101235100_rules_release_scope)
+                "INSERT INTO hub.rules_release_scope (release_id, org_id, base, head_generation, released_at)"
+                " VALUES (%s, %s, 'develop', 2, %s)",
+                (rules_release, org, now),
             ),
             (
                 # the hub's read of the core repository's default branch that began its line (ADR-695, addendum of

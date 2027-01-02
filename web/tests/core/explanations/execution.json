@@ -571,6 +571,7 @@
     "records.decision.blocker.release_gate": "state",
     "records.decision.blocker.release_head": "state",
     "records.decision.blocker.release_reviews": "state",
+    "records.decision.blocker.rules_mixed": "state",
     "records.decision.blocker.stage": "state",
     "records.decision.blockers.none": "empty",
     "records.earlier.none": "empty",

@@ -1121,7 +1121,8 @@ class Tree:
         if self.stage == FEATURE:
             owner = {BY_OWNER: "from_owner"}
             found.append(self.rule("protected_path", "paths_free", "paths_protected", words=owner, link=FILES))
-        if self.stage in (FEATURE, DIRECT):
+        # a release stage asks them only of a pull request the release automation did not open (`assess`)
+        if self.stage in (FEATURE, DIRECT) or "rules_mixed" in self.rules:
             found.extend(self.rules_documents())
         if self.stage == FEATURE:
             found.append(self.change_class())

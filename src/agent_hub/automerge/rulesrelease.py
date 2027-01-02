@@ -24,12 +24,16 @@ once an admin of the repository decided on exactly this change. Every other cond
 checks, a protected path, a hold, a workgroup that is switched off. The hub's own selections let such a pull request
 through as one under a merge order (`hubdecide.BY_ADMIN`, `prflow.ready`).
 
-**What a release counts for** (`CORE`): the repository, the number and the head it names, while the role it was given
-with still holds. A row without an account rests on the role in the organization, which every read asks anew together
-with the reach of the installation. A row with an account rests on GitHub's right `admin` as the hub last read it
-(`hub.github_right`; a right that became too old is marked `expired_at` by the job `personacts.settle` and counts no
-more). A new head has no release, also one that only takes the base in, since a release is a statement about exactly the
-content that was seen.
+**What a release counts for** (`CORE`): the repository, the number, the head and the base it was given for, while the
+role it was given with still holds. A row without an account rests on the role in the organization, which every read
+asks anew together with the reach of the installation. A row with an account rests on GitHub's right `admin` as the hub
+last read it (`hub.github_right`; a right that became too old is marked `expired_at` by the job `personacts.settle` and
+counts no more). A new head has no release, also one that only takes the base in, since a release is a statement about
+exactly the content that was seen. Every push the hub saw ends it for good: a head that comes back to the released
+commit has none either, because the release counts only while the row of the pull request has the generation of the head
+it was given at (`hub.rules_release_scope`). The database raises that number with every new head, whoever writes it
+(`hub.core_pull.head_generation`), and it is compared by key: no list of pushes is read or counted. A pull request moved
+to another base has none there.
 
 The reach has no age limit, as for the re-run an admin of the organization asks for (ADR-3800): a failed ask keeps
 GitHub's last answer, and the hub writes the merge itself through that very installation, so one that is gone merges
@@ -39,14 +43,19 @@ nothing.
 `agent_hub.automerge.conditions`), and the merge executor asks `held` once more, on its own and last before the write,
 whatever the assessment said (`agent_hub.merging.executor`).
 
-**Not asked**: a release of the release automation, whose head is a release branch of the repository itself
-(`head_release` without `fork`): it carries what was merged into the integration branch before, each change under these
-rules. **Outside the core repositories** the hub reads nobody's right in advance, so no release is possible there: such
-a pull request waits for a person who merges it with their own account (ADR-3726).
+**Not asked**: a release pull request of the release automation (the kept fact `AUTOMATION`): its account (`AUTHOR`)
+opened it from the repository's own branch, and it goes from one branch of the repository's release path into the next
+(`PAIRS`). It carries what was merged into the integration branch before, each change under these rules. One that a
+person or a session of the platform opened on the same pair - a session's author is a bot too, the platform's App -, and
+one whose facts do not say so, is asked like every other.
+
+**Outside the core repositories** the hub reads nobody's right in advance, so no release is possible there: such a pull
+request waits for a person who merges it with their own account (ADR-3726).
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Any, LiteralString
 from uuid import UUID
@@ -55,6 +64,8 @@ import psycopg
 
 from agent_hub.automerge.conditions import FILES_UNREAD as UNREAD
 from agent_hub.automerge.rules.paths import RULES_MIXED, RULES_NONE, RULES_ONLY
+from agent_hub.automerge.rules.pull_text import RELEASE_PAIRS, release_of
+from agent_hub.mergepolicy.profile import profile_of
 from agent_hub.personacts.rights import MAX_AGE
 
 Connection = psycopg.Connection[Any]
@@ -69,6 +80,15 @@ RULES_FILES = "rules_files"
 """The kept fact with what the changed files are of rules documents (`rules.paths.rules_files`)."""
 RELEASED = "rules_released"
 """The fact that an admin released exactly this head, read by the deciding statement (`CORE`)."""
+AUTOMATION = "release_automation"
+"""The kept fact that the release automation opened the pull request on a pair of `PAIRS` (`release_automation`)."""
+AUTHOR = "github-actions[bot]"
+"""The login of the release automation (ADR-758): `auto-release-pr.yaml` opens the release pull requests with the
+workflow token. It is the `AUTOMATION` of `.github/workflows/platform-release-source.yml`, which fails a release pull
+request of any other author."""
+PAIRS = RELEASE_PAIRS | {("develop", "main")}
+"""The branch pairs `docs/a38.md` ("Rules documents") exempts, each only where it lies on the repository's release path:
+the last one only without a `staging`."""
 
 
 def by_org_admin(person: LiteralString, repo: LiteralString) -> LiteralString:
@@ -86,7 +106,9 @@ def by_org_admin(person: LiteralString, repo: LiteralString) -> LiteralString:
 def _of_head(young: LiteralString = "") -> LiteralString:
     """The releases of the head of `p` that count; `young` is one more condition on the right `rg` read at GitHub."""
     return (
-        "SELECT 1 FROM hub.rules_release rl WHERE rl.repo_id = p.repo_id AND rl.number = p.number"
+        "SELECT 1 FROM hub.rules_release rl JOIN hub.rules_release_scope rs ON rs.release_id = rl.id"
+        " AND rs.base = p.base JOIN hub.core_pull pg ON pg.repo_id = rl.repo_id AND pg.number = rl.number"
+        " AND pg.head_generation = rs.head_generation WHERE rl.repo_id = p.repo_id AND rl.number = p.number"
         " AND rl.head_sha = p.head_sha AND (EXISTS (SELECT 1 FROM hub.github_right rg WHERE rg.repo_id = rl.repo_id"
         " AND rg.account_id = rl.account_id AND rg.role = 'admin' AND rg.expired_at IS NULL" + young + " OFFSET 0)"
         " OR (rl.account_id IS NULL AND " + by_org_admin("rl.person_id", "rl.repo_id") + "))"
@@ -94,12 +116,13 @@ def _of_head(young: LiteralString = "") -> LiteralString:
 
 
 CORE: LiteralString = "EXISTS (" + _of_head() + " OFFSET 0)"
-"""`RELEASED` of the core pull request `p` (its row of `hub.core_pull`, or one with its `repo_id`, `number` and
-`head_sha`): the releases of its head by the unique key of `hub.rules_release`, each right by its primary key.
-`OFFSET 0` keeps the planner from one hashed read of every release (`unlinked.head_asked`)."""
+"""`RELEASED` of the core pull request `p` (its row of `hub.core_pull`, or one with its `repo_id`, `number`, `head_sha`
+and `base`): the releases of its head by the unique key of `hub.rules_release`, each with its scope and its right by
+their primary keys and the pull request's row, which has the generation of the head, by its unique key. `OFFSET 0` keeps
+the planner from one hashed read of every release (`unlinked.head_asked`)."""
 _HELD: LiteralString = (
-    "SELECT f.facts ->> 'rules_files', COALESCE(f.facts ->> 'head_release' = 'true' AND f.facts ->> 'fork' = 'false',"
-    " false), EXISTS (" + _of_head(" AND rg.read_at >= %(since)s") + ")"
+    "SELECT f.facts ->> 'rules_files', COALESCE(f.facts ->> 'release_automation' = 'true', false),"
+    " EXISTS (" + _of_head(" AND rg.read_at >= %(since)s") + ")"
     " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
     " JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number AND f.head_sha = p.head_sha"
     " AND f.base_ref = p.base WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL"
@@ -112,6 +135,19 @@ _HELD_OUTSIDE: LiteralString = (
     " AND p.merge_facts IS NOT NULL"
 )
 """The same of a pull request outside the core repositories, by `pull_record_pull_key`."""
+
+
+def release_automation(
+    pull: Mapping[str, Any], repo: str, config: Mapping[str, Any] | None, default_branch: str
+) -> bool:
+    """The fact `AUTOMATION` of GitHub's answer `pull`: the account `AUTHOR` opened it from the repository's own branch
+    on a pair of `PAIRS` that the repository's trusted configuration names as its release path (`mergepolicy.profile`).
+    A configuration that did not read names none. The rule on the text takes any bot (`pull_text.release_of`), which is
+    too wide here: the platform opens the pull requests of its sessions as a bot as well."""
+    user = pull.get("user")
+    author = user.get("login") if isinstance(user, Mapping) else None
+    path = profile_of(config, default_branch, guard_removed=False).path
+    return author == AUTHOR and release_of(pull, repo, PAIRS & frozenset(path))
 
 
 def held(

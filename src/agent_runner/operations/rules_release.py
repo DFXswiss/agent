@@ -37,7 +37,8 @@ MESSAGES = {
     " all of them. Ask again in a few minutes; a pull request of 3,000 files or more stays unread and has to be split.",
     "rules_mixed": "The pull request changes rules documents and other files. Split it: no release helps.",
     "rules_unchanged": "The pull request changes no rules document, so it needs no release.",
-    "first_refused": "The hub refused this release when it was first registered. Request it with a new operation.",
+    "first_refused": "The hub did not keep what this operation did, so it counts as refused. Request the release with a"
+    " new operation.",
 }
 """The sentence of a refused release by its reason (`agent_hub.personacts.rules`)."""
 

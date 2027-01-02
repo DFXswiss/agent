@@ -22,7 +22,7 @@ from agent_hub.automerge.rules import checks, database_notice, gate
 from agent_hub.automerge.rules import policy as approval
 from agent_hub.coordinator import light as platform_light
 from agent_hub.crypto.ids import uuid7
-from agent_hub.device.features import CHECKS_UNREAD
+from agent_hub.device.features import CHECKS_UNREAD, HOLD_FILES
 from agent_hub.merging import policy
 from agent_hub.pulls.github_app import GitHubAppError
 from agent_runner.github import approval_gate
@@ -661,6 +661,22 @@ def test_an_unread_head_is_told_once_and_takes_no_notice_from_a_failure(
         named = shown if older and reason == checks.UNREAD else reason
         assert [answer["tell"] for answer in answers] == [None if named is None else told(named), None], turn
     assert state_of(checkpoints)[6] == f"{hub_key(NEW_HEAD)} {key}"
+
+
+@pytest.mark.parametrize(("rules_files", "reason"), [("mixed", "rules_mixed"), ("only", "rules_release")])
+def test_a_rules_documents_notice_and_the_unread_one_are_each_told_once(
+    checkpoints: Checkpoints, rules_files: str, reason: str
+) -> None:
+    """The mark of a rules documents reason carries `_told` (ADR-4767) and, behind it, that the unread notice is used up
+    for the head: neither end hides the other, so neither notice comes twice."""
+    announce(checkpoints, CHECKS_UNREAD, HOLD_FILES)
+    moved(checkpoints, handed(checkpoints))
+    turns = [(TURNS["unread"], checks.UNREAD), ({"rules_files": rules_files}, reason), (TURNS["unread"], None)]
+    for changes, named in turns:
+        finished(checkpoints, facts(head_key=NEW_HEAD, facts_key=OTHER_FACTS, **changes))
+        answers = [reported(checkpoints)["tell"] for _ in range(2)]
+        assert answers == [None if named is None else told(named), None]
+    assert state_of(checkpoints)[6] == f"{hub_key(NEW_HEAD)} {reason}_told_checks_unread"
 
 
 PATH = ".github/workflows/check.yml"

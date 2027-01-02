@@ -354,10 +354,11 @@ def released(checkpoints: Checkpoints, head: str | None = None) -> Any:
         desk.org,
         now,
     )
+    release = uuid7()
     desk.execute(
         "INSERT INTO hub.rules_release (id, org_id, repo_id, number, head_sha, person_id, account_id, role_read_at,"
         " released_at) VALUES (%s, %s, %s, %s, %s, %s, 101, %s, %s)",
-        uuid7(),
+        release,
         desk.org,
         repo,
         NUMBER,
@@ -365,6 +366,13 @@ def released(checkpoints: Checkpoints, head: str | None = None) -> Any:
         checkpoints.scene.admin.id,
         now,
         now,
+    )
+    desk.execute(
+        "INSERT INTO hub.rules_release_scope (release_id, base, head_generation, org_id, released_at)"
+        " SELECT %s, base, head_generation, org_id, %s FROM hub.core_pull WHERE number = %s",
+        release,
+        now,
+        NUMBER,
     )
     return repo
 
