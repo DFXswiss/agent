@@ -189,6 +189,7 @@ Status: Accepted (2027-01-01), to repair a finding by rule E-101 that a later re
   After an entry of the log of an organization of 300 people who are each in three organizations, the last of 960 rows follows after 24 passes, 13.4 to 13.8 s of work and 48 s of pauses.
 - The reads of the pairs (`DUE`, `NAMED`) take every active human member and every stored row in each call: 84.7 ms and 66.0 ms at that volume (rows `WORK models.lists` and `WORK models.lists_named`), growing with the members of the hub.
   The upsert of a failed pair (`FAILED`) takes 0.7 to 1.8 ms there, as the insert of a row and as the update of one.
+  While a job leaves out its 1,200 pairs and 3,600 rows say that a computation failed, `DUE` with every row asked for takes 75.7 to 99.8 ms and `NAMED` 30.6 to 53.6 ms there, the same whether the statement is planned with the values of a call or for any values (#5887; rows `WORK models.lists` 89.0 ms and `WORK models.lists_named` 50.2 ms).
   The earliest time a row names and the organizations that show a record of a named one are read by the indexes of migration `20270101235528_model_list_indexes`.
 - A change the person made is found for five seconds after the row's time, so a change committed while the row was computed is not lost; the person's rows are computed by each pass in that time, and one pass follows 5.5 s after a pass that computed rows.
 - The hub does not delete (E-66): the row of a person who left stays and is read by nobody, also after that person joined again (decision 16).
