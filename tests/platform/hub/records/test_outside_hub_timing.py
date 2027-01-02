@@ -21,8 +21,8 @@ and the statements of the hub's merge
 (#2558, every `MERGE_EVERY`-th open row ready for it, half of them with a build): the reader pass's
 `outside_merge.BUILD_DUE` and `outside_merge.KEEP`, those of a head without any check after its read
 and of the first check a delivery names there (`outside_merge.UNCHECKED`, `FINISHED_LATER`, `BARE`, `CHECKED` and
-`APPEARED`, `outside_checks.NAMED`) beside about a thousand heads held for that, the job's
-`outside_merge.CANDIDATES`, `outside_merge.HELD`,
+`APPEARED`, `outside_checks.NAMED`) beside about a thousand heads held for that, the order of a read by a check that
+ended (`outside_merge.CHECK_ENDED`), the job's `outside_merge.CANDIDATES`, `outside_merge.HELD`,
 `outside_merge.ROW`, `outside_merge.HOLD` and `outside_merge.ASKED`, and the executor's `requests.OUTSIDE_PULL`; and
 `outside_merge.BUILD_DUE` and `outside_merge.ROW` again while every pull request ready for the merge is one of a person
 whose pull requests the hub merges at once (`owners.OUTSIDE`, `owners.NAMED_SINCE`, #3829), most held for a person;
@@ -328,6 +328,9 @@ def _jobs(ops: Ops, took: dict[str, list[float]]) -> None:
         candidates = found.fetchall()
         assert len(candidates) == outside_write.LIMIT
         took.setdefault("finished drafts", []).append(ms)
+        older, ms = _timed(partial(connection.execute, outside_own.CANDIDATES, page))
+        assert older.fetchone() is not None
+        took.setdefault("finished drafts, older reads", []).append(ms)
         allowed, ms = _timed(partial(connection.execute, outside_own.ALLOWED, (candidates[0][0],)))
         assert allowed.fetchone() is not None
         took.setdefault("allowed", []).append(ms)
@@ -548,7 +551,7 @@ def _unchecked(connection: Any, row: Any, now: datetime, took: dict[str, list[fl
     found, ms = _timed(partial(connection.execute, outside_merge.FINISHED_LATER, later))
     assert [one for one, _later in found.fetchall()] == [row[0]]
     took.setdefault("finished later", []).append(ms)
-    names = partial(outside_checks.named, connection, [row[1]], str(row[3]), str(row[5]))
+    names = partial(outside_checks.named, connection, [row[1]], str(row[3]), str(row[5]), ended=True)
     told_rows, ms = _timed(names)
     assert told_rows == [(row[0], row[5])]
     took.setdefault("first check named", []).append(ms)
@@ -574,6 +577,10 @@ def _unchecked(connection: Any, row: Any, now: datetime, took: dict[str, list[fl
     written, ms = _timed(partial(connection.execute, outside_merge.APPEARED, appeared))
     assert written.rowcount == 1
     took.setdefault("first check written", []).append(ms)
+    ended = {**appeared, "fast": timedelta(seconds=outside_read.READ_SECONDS)}
+    written, ms = _timed(partial(connection.execute, outside_merge.CHECK_ENDED, ended))
+    assert written.rowcount == 1
+    took.setdefault("check that ended orders a read", []).append(ms)
 
 
 OWNER_EVERY = 4

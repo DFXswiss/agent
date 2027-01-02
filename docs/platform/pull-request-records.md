@@ -1035,8 +1035,9 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   A row is busy while a Ready or a start of its light checks waits, while a build of its head waits for the merge without a hold (#2598), or while its head, its review records or the facts the hub read changed within the last half hour.
   A change after the last read (a new head, a review record, a Ready or a start of the light checks marked on it) makes the row due a minute after that read, however long its quiet time is.
   While the checks of the head are pending and the row is not busy, the next read is five minutes away, so green checks are seen within five minutes.
-  The same pace holds for a reviewed draft, one whose head has a clean Review 1 and Review 2 and that changed within a week, since the hub takes it out of draft by itself once a read finds nothing missing (#5865).
-  It is not read every minute then: six such drafts a person holds would use up the whole hour's budget.
+  These intervals are only the safety net, since events order a read as well (#5865): the row is due for the reader's next pass, never sooner than a minute after its last read.
+  One is a check run or commit status GitHub's webhook names as ended at the row's head, unless the last read found the checks green already (`outside_merge.CHECK_ENDED`); one that ends while a read runs is followed by another read a minute later.
+  The other is a finished draft that lacks nothing but a fresh read when the hub looks at it, for example after a person took an `off` back (`outside_own.unread`); a draft that stays one for another reason orders no read.
   A refusal of Ready that a newer read may change (`facts_unavailable`, `not_open`, `draft_hold`, `earlier_open`, `no_change_yet`, the checks, the mergeability or the guard) makes the row due for the reader's next pass, never sooner than a minute after its last read.
   The hub reads at most 360 pull requests outside the core repositories in any hour (`outside_read.HOUR_MAX`), whatever their number, the oldest read first.
   That budget is kept in the memory of each hub process, so it bounds the one reader of one process and starts empty after a restart.
@@ -1067,6 +1068,7 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
 - The hub's own Ready (#5865): the hub takes a finished draft out of draft by itself, without a session or a person asking for it, as `readying.ordered` does for a core pull request (`agent_hub.records.outside_own`, migration `20270102150000_pull_record_pull_drafts`).
   Each pass of the job `records.outside_write` first looks for such drafts and marks them as check H3e marks a session's Ready, and the same pass carries the mark out with the same claim, comparison and way back to draft.
   A stored read, a review record, a check and a change of a link or a role wake the job after their commit (`outside_hold.wake_ready`); its timer of ten seconds is the safety net.
+  Nothing is decided on a read older than three minutes: a draft that lacks nothing else orders the next read, and that read wakes the job, which then decides.
   A draft is taken only while everything a session's Ready needs holds for no account, so any person's draft hold stands, and the repository's guard does not set Ready itself.
   Its base is one of `auto_merge.bases` of the trusted `.github/pr-guard.json` (`develop` where the file names none or the repository has none), never `main`, `master`, `staging` or another release base, and its head is a branch of the repository itself outside the release path.
   The author rule of the merge holds (`admins.OUTSIDE`), and no link of the pull request is set `off`.

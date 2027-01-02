@@ -21,6 +21,11 @@ So the hub never takes a pull request out of draft whose merge it leaves to a pe
 path is not known here, since the read names no files: such a pull request leaves draft, and the merge then holds it for
 a person (`agent_hub.records.outside_merge`).
 
+**A fresh read.** Nothing is decided on a read older than `outside_ready.FRESH`. A draft that lacks nothing else
+(`unread`), for example once a person takes an `off` back or becomes an admin, makes its row due for the reader's next
+pass (`outside_ready.DUE_NOW`), and that read wakes the job again after its commit (`outside_hold.wake_ready`), which
+then decides. So no such draft waits for the interval of the reads.
+
 **Attempts.** The operation of such a Ready is made from the row, the head and the number of the attempt
 (`operation_of`), so the row itself tells the hub's own Ready from a session's and counts it (`attempt`), without a
 column. Each head gets one, and another one only after an outcome that says nothing against it (`AGAIN`), after a wait
@@ -32,6 +37,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import datetime
 from typing import Any, LiteralString
 from uuid import UUID, uuid5
@@ -67,8 +73,9 @@ CANDIDATES: LiteralString = (
     + " = 0 ORDER BY p.read_at, p.id LIMIT %s"
 )
 """The next page of the finished drafts after a position (the time of the read, the ID), the oldest read first; the pass
-starts at the oldest read that still counts (`outside_ready.FRESH`). One range of `pull_record_pull_drafts` (migration
-`20270102150000_pull_record_pull_drafts`), each record by its unique index (`outside.BLOCKERS_1`)."""
+starts at the oldest read that still counts (`outside_ready.FRESH`), then looks at the older ones. One range of
+`pull_record_pull_drafts` (migration `20270102150000_pull_record_pull_drafts`), each record by its unique index
+(`outside.BLOCKERS_1`)."""
 ALLOWED: LiteralString = (
     "SELECT ("
     + admins.OUTSIDE
@@ -141,6 +148,13 @@ def refused(connection: Any, row: outside_ready.Kept, now: datetime) -> str | No
     if allowed is not True:
         return NOT_ADMIN
     return outside_merge.OPT_OUT if off is True else None
+
+
+def unread(connection: Any, row: outside_ready.Kept, now: datetime) -> bool:
+    """Whether the held row lacks nothing but a fresh read: its last read is too old (`outside_ready.FRESH`), and with
+    what it named the hub would take the row out of draft (`refused`). A draft that stays one for another reason orders
+    no read, so drafts left to a person use none of the reader's budget."""
+    return outside_ready.fresh(row, now) is None and refused(connection, replace(row, read_at=now), now) is None
 
 
 def ask(connection: Any, row: outside_ready.Kept, now: datetime) -> bool:

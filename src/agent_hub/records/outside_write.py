@@ -47,9 +47,10 @@ deciding on its repository after the claim (`live.SCOPE_UNKNOWN`, ADR-2842): it 
 whose outcome a stopped hub never recorded is settled by a later pass after `STUCK` (`SETTLE`): `claimed` becomes
 `UNCONFIRMED` and is compared with the next read (step 4), `REVERTING` becomes `revert_failed`. A session's new Ready
 never replaces a Ready the writer has not settled (`outside_ready.IN_FLIGHT`).
-Statements: `SETTLE`, `outside_own.CANDIDATES` with `outside_own.ALLOWED` and `outside_ready.MARK` per draft, `PENDING`,
-`COMPARED`, `outside_ready.HELD`, `outside.LISTED`, `OWNERS`, `OUTCOME` and `REFUSED_BY` (the row by its primary key),
-and `outside_hold.MOVED` at the end of a row's transactions, whose hold is announced after the commit.
+Statements: `SETTLE`, `outside_own.CANDIDATES` with `outside_own.ALLOWED` and `outside_ready.MARK` per draft, or
+`outside_ready.DUE_NOW` for one that lacks only a fresh read, `PENDING`, `COMPARED`, `outside_ready.HELD`,
+`outside.LISTED`, `OWNERS`, `OUTCOME` and `REFUSED_BY` (the row by its primary key), and `outside_hold.MOVED` at the
+end of a row's transactions, whose hold is announced after the commit.
 """
 
 from __future__ import annotations
@@ -238,15 +239,21 @@ def _decided(connection: Any, row: outside_ready.Kept, now: datetime, writer: li
 
 def _order(pool: Any, pending: Any, now: datetime, writer: live.OrgWriters) -> str:
     """Mark the hub's own Ready of one finished draft (`outside_own`): `ORDERED`, or `LEFT` while a condition is open,
-    the writer or GitHub's answer on the installation is missing, or another process holds the row. It waits for no row,
-    and a failure is logged and never stops the pass."""
+    the writer or GitHub's answer on the installation is missing, or another process holds the row. A draft that lacks
+    only a fresh read is left as well, and its row is due for the reader's next pass (`outside_own.unread`). It waits
+    for no row, and a failure is logged and never stops the pass."""
     try:
         with outside_hold.announced(pool) as connection:
             found = connection.execute(outside_ready.HELD, (pending[0],)).fetchone()
             row = None if found is None else outside_ready.kept_of(found)
             if row is None or not outside_own.due(row, now) or writer.writer_of(row.org_id) is None:
                 return LEFT
-            if _ours(connection, row) is not True or outside_own.refused(connection, row, now) is not None:
+            if _ours(connection, row) is not True:
+                return LEFT
+            refused = outside_own.refused(connection, row, now)
+            if refused == outside_ready.FACTS_UNAVAILABLE and outside_own.unread(connection, row, now):
+                outside_ready.due_now(connection, row, refused, now)
+            if refused is not None:
                 return LEFT
             return ORDERED if outside_own.ask(connection, row, now) else LEFT
     except Exception:
@@ -421,16 +428,15 @@ def run_pass(pool: Any, now: datetime, writer: live.OrgWriters) -> dict[str, int
         settled = connection.execute(SETTLE, {"now": now, "before": now - STUCK, "limit": LIMIT}).fetchall()
     counted: dict[str, int] = {UNSETTLED: len(settled)} if settled else {}
     ordered: dict[str, int] = {}
-    oldest = (now - outside_ready.FRESH, UUID(int=0))
-    in_pages(
-        pool,
-        outside_own.CANDIDATES,
-        LIMIT,
-        lambda row: _order(pool, row, now, writer),
-        waits=(LEFT,),
-        counted=ordered,
-        start=oldest,
-    )
+    oldest = now - outside_ready.FRESH
+    drafts, left = outside_own.CANDIDATES, (LEFT,)
+    first = (oldest, UUID(int=0))  # the drafts that can be marked now come first, however many older reads there are
+    in_pages(pool, drafts, LIMIT, lambda row: _order(pool, row, now, writer), waits=left, counted=ordered, start=first)
+
+    def older(row: Any) -> str:  # its read decides nothing any more: a new one is ordered where only that is missing
+        return _order(pool, row, now, writer) if row[1] <= oldest else LEFT
+
+    in_pages(pool, drafts, LIMIT, older, waits=left, counted=ordered)
     if ORDERED in ordered:  # a draft left out is looked at again each pass, so it is no news
         counted[ORDERED] = ordered[ORDERED]
     waits = (DEFERRED, "locked")

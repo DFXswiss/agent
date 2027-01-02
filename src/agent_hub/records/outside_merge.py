@@ -91,7 +91,8 @@ and `HOLD` only where it holds the row, and with `HELD` and `CHECKED` only where
 and `OWN_BRANCH_HELD` where it does neither, with `HELD`, itself again, `ROW` and `JUDGED` for a row it finds, which the
 job `records.outside_follow` sends for a row that was locked then;
 `FINISHED_LATER` per 20 rows and pass of the job `records.outside_follow`, with those of a new hold or `CHECKED` per row
-it finds, and `HELD`, `APPEARED`, `UNCHECKED` and `CHECKED`, or `CHECK_TOLD`, per row a delivery named a check of;
+it finds, and `HELD`, `APPEARED`, `UNCHECKED` and `CHECKED`, or `CHECK_TOLD` and `CHECK_ENDED`, per row a delivery
+named a check of;
 `BUILD_DUE` per pass of the reader, `PREVIOUS` and `KEEP` per row and, for a build, `HELD`,
 `REQUESTED` of an asked head, `outside.LISTED`, `ROW` and `HOLD`; `CANDIDATES`, `HELD`, `outside.LISTED`,
 `ROW`, the statements of `requests.enqueue_automatic`, and `ASKED` or `HOLD` per pass of the job;
@@ -336,6 +337,16 @@ CHECK_TOLD: LiteralString = (
 )
 """The same end by a check a delivery named (`outside_checks`) where the newest read cannot say that the head has none:
 it failed or could not tell, so `APPEARED` has nothing to write. The change makes the row due for the next read."""
+CHECK_ENDED: LiteralString = (
+    "UPDATE hub.pull_record_pull SET read_due_at = GREATEST(%(now)s, read_at + %(fast)s)"
+    " WHERE id = %(id)s AND head_sha = %(head)s AND state = 'open'"
+    " AND (read_due_at > GREATEST(%(now)s, read_at + %(fast)s) OR read_due_at <= %(now)s)"
+)
+"""A delivery of GitHub named a check that ended at the head (`outside_checks`), by the row's primary key: the row is due
+for the reader's next pass, never sooner than `outside_read.READ_SECONDS` after its last read, as of
+`outside_ready.DUE_NOW`. A row due already gets the time of this order, so a read that runs now and may have asked
+GitHub before the check ended is followed by another one (`outside_read._ORDERED`). Only `read_due_at` changes, which
+keeps no version of the row and makes no build old."""
 OWN_BRANCH_HELD: LiteralString = (
     "SELECT org_id, repo, number, hold FROM hub.pull_record_pull WHERE id = %s AND hold = 'held:no_checks'"
     " AND merge_facts = '{}'::jsonb AND merge_by = 'person' AND facts @> '{\"own_branch\": true}'::jsonb"
@@ -932,15 +943,24 @@ def _finished(later: list[UUID], outcomes: Mapping[UUID, str | None]) -> Finishe
 
 def _appeared(context: Any, row_id: UUID, head: str) -> str | None:
     """Write the check a delivery named at the `head` of the row (`APPEARED`) and end its hold `no_checks` in the same
-    transaction, announced; also a hold whose newest read does not say that the head has no check (`CHECK_TOLD`).
-    `locked` and `failed` as of `_unchecked`. Neither is audited, so nobody waits for the audit lock."""
-    told = {"id": row_id, "head": head, "now": context.clock()}
+    transaction, announced; also a hold whose newest read does not say that the head has no check (`CHECK_TOLD`). Where
+    the read knows of checks already, one that ended only orders the next read (`CHECK_ENDED`).
+    `locked` and `failed` as of `_unchecked`. Nothing is audited, so nobody waits for the audit lock."""
+    told = {
+        "id": row_id,
+        "head": head,
+        "now": context.clock(),
+        "fast": timedelta(seconds=outside_read.READ_SECONDS),
+    }
     try:
         with outside_hold.announced(context.pool, follow=False) as connection:
             if connection.execute(HELD, (row_id,)).fetchone() is None:
                 return "locked"
             if connection.execute(APPEARED, told).rowcount == 0:
-                return "end" if connection.execute(CHECK_TOLD, told).rowcount else None
+                if connection.execute(CHECK_TOLD, told).rowcount:
+                    return "end"
+                connection.execute(CHECK_ENDED, told)
+                return None
             if connection.execute(UNCHECKED, (row_id,)).fetchone() == ("end",):
                 connection.execute(CHECKED, (row_id,))
             return "end"
@@ -950,7 +970,7 @@ def _appeared(context: Any, row_id: UUID, head: str) -> str | None:
 
 
 def appeared(context: Any) -> Finished:
-    """Bring the rows up to date for whose head a delivery of GitHub named a check since the pass before
+    """Bring the rows up to date for whose head a delivery of GitHub named a check or a result since the pass before
     (`outside_checks.TOLD`). A row another transaction holds or whose write failed is told again for the next pass."""
     outcomes: dict[UUID, str | None] = {}
     for row_id, head in outside_checks.TOLD.take():

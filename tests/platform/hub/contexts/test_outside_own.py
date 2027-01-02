@@ -10,11 +10,14 @@ PostgreSQL:
 - the conditions are asked again before the write;
 - at most `MAX_ATTEMPTS` Readies in a row at one head, each later than the one before, and only after an outcome that
   says nothing against the head; a new head starts anew;
-- a stored read wakes the job."""
+- a stored read wakes the job;
+- no such draft waits for the interval of the reads: a check GitHub's webhook names as ended, and a pass over a draft
+  that lacks nothing but a fresh read, make its row due, and the read that follows decides it."""
 
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -25,10 +28,19 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.jobs import wakes
 from agent_hub.operations import readying
 from agent_hub.prflow import live, plan
-from agent_hub.records import outside_hold, outside_own, outside_read, outside_ready, outside_write
+from agent_hub.records import (
+    outside_checks,
+    outside_hold,
+    outside_merge,
+    outside_own,
+    outside_read,
+    outside_ready,
+    outside_write,
+)
 from tests.platform.hub import person_waits
 from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org
 from tests.platform.hub.contexts.test_merge_outside_hub import (
+    ON,
     READ,
     built,
     created_link,
@@ -38,6 +50,7 @@ from tests.platform.hub.contexts.test_merge_outside_hub import (
     reads,
     set_to,
 )
+from tests.platform.hub.contexts.test_outside_follow import delivered, reached, run_of, status_of
 from tests.platform.hub.contexts.test_ready_outside_hub import (
     ANSWER,
     NUMBER,
@@ -47,6 +60,7 @@ from tests.platform.hub.contexts.test_ready_outside_hub import (
     Lifecycle,
     asked,
     carried,
+    context,
     fresh_budget,
     installation,
     kept,
@@ -59,7 +73,7 @@ from tests.platform.hub.contexts.test_ready_outside_hub import (
 from tests.platform.hub.contexts.test_records_outside import HEAD, NEWER, REPO
 from tests.platform.hub.operations.support import Ops
 
-__all__ = ["core_org", "fresh_budget", "installation", "ops", "writer"]
+__all__ = ["core_org", "fresh_budget", "installation", "ops", "reached", "writer"]
 """The fixtures of the modules they come from."""
 
 DRAFT: dict[str, Any] = {**READ, "draft": True}
@@ -191,10 +205,85 @@ def test_a_wait_for_a_person_and_a_merge_blocker_keep_it_a_draft(ops: Ops) -> No
     assert carried(ops, Lifecycle()) == DONE
 
 
-def test_an_old_read_decides_nothing(ops: Ops) -> None:
+def quiet(ops: Ops, facts: dict[str, Any], *, age: float = outside_ready.FRESH.total_seconds()) -> None:
+    """The newest read of a row nobody changed since is `age` seconds old, and the interval makes it due only in twenty
+    minutes."""
+    read(ops, facts, age=age)
+    ops.desk.execute(
+        "UPDATE hub.pull_record_pull SET read_due_at = %s, updated_at = read_at - interval '1 hour',"
+        " head_at = read_at - interval '1 hour'",
+        ops.hub.clock() + timedelta(minutes=20),
+    )
+
+
+def due_in(ops: Ops) -> float:
+    """In how many seconds the row is due for the hub's next read."""
+    [(due,)] = ops.desk.rows("SELECT read_due_at FROM hub.pull_record_pull")
+    return float((due - ops.hub.clock()).total_seconds())
+
+
+def test_an_old_read_decides_nothing_and_orders_the_next_one(ops: Ops) -> None:
+    """Red before: a wake passed over the draft, which then waited for the interval of the reads."""
     finished(ops)
-    read(ops, DRAFT, age=outside_ready.FRESH.total_seconds())
+    set_to(ops, created_link(ops), "off")
+    quiet(ops, DRAFT)
     assert stays(ops)
+    assert due_in(ops) == 1200  # a person keeps it a draft: no read is spent on it
+    before = wakes(outside_hold.WRITE_JOB)
+    person_sets(ops, created_link(ops), "inherit")
+    assert wakes(outside_hold.WRITE_JOB) > before
+    assert stays(ops)
+    assert due_in(ops) == 0
+    before = wakes(outside_hold.WRITE_JOB)
+    reads(ops, "SUCCESS", seconds=0, isDraft=True)
+    assert wakes(outside_hold.WRITE_JOB) > before
+    assert carried(ops, Lifecycle()) == DONE
+
+
+def test_a_draft_that_lacks_more_than_a_fresh_read_orders_none(ops: Ops) -> None:
+    finished(ops, admin=False)
+    quiet(ops, DRAFT)
+    assert stays(ops)
+    assert due_in(ops) == 1200
+
+
+@pytest.fixture
+def told_checks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No check of another test waits for the job (`outside_checks.TOLD`)."""
+    monkeypatch.setattr(outside_checks, "TOLD", outside_checks.Told())
+
+
+ENDED_RUN = {**run_of(HEAD)["check_run"], "status": "completed", "conclusion": "success"}
+"""The check run of `run_of` once it ended."""
+
+
+@pytest.mark.usefixtures("reached", "told_checks")
+@pytest.mark.parametrize(
+    ("event", "item"), [("check_run", {"check_run": ENDED_RUN}), ("status", status_of(HEAD))], ids=["run", "status"]
+)
+def test_a_check_that_ends_orders_the_read_and_the_draft_leaves(ops: Ops, event: str, item: dict[str, Any]) -> None:
+    """Red before: a delivery of GitHub that named the end of a check made no row due, so the draft waited for the
+    interval of the reads."""
+    finished(ops)
+    quiet(ops, {**DRAFT, "checks": "pending"})
+    assert delivered(ops, "check_run", run_of(HEAD)).checked == ()  # one that only starts says nothing new
+    assert len(delivered(ops, event, item).checked) == 1
+    outside_merge.appeared(context(ops, ON))
+    assert due_in(ops) == 0
+    assert stays(ops)  # one check does not say how the others stand: the read decides
+    reads(ops, "SUCCESS", seconds=0, isDraft=True)
+    assert carried(ops, Lifecycle()) == DONE
+    assert delivered(ops, event, item).checked == ()  # the read names them green already
+
+
+@pytest.mark.usefixtures("reached", "told_checks")
+def test_checks_that_end_order_no_second_read_within_a_minute(ops: Ops) -> None:
+    finished(ops)
+    quiet(ops, {**DRAFT, "checks": "pending"}, age=20)
+    for _check in range(3):
+        delivered(ops, "status", status_of(HEAD))
+        outside_merge.appeared(context(ops, ON))
+        assert due_in(ops) == outside_read.READ_SECONDS - 20
 
 
 def test_an_earlier_pull_request_that_is_open_keeps_it_a_draft(ops: Ops) -> None:

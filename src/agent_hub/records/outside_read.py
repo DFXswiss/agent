@@ -17,12 +17,15 @@ partial index `pull_record_pull_changed`) - and that read is older than `READ_SE
 (`WRITE`): `READ_SECONDS` while the row is busy - a Ready or a start of the light checks waits for it, a merge waits for
 it (a build of its head without a hold younger than `RECENT_SECONDS`, so a base changed on GitHub is seen within a
 minute, #2598), or its head, its records or the facts the hub read changed within `RECENT_SECONDS` -,
-`PENDING_SECONDS` while the checks of its head are pending or while it is a reviewed draft (`_REVIEWED`), which the hub
-takes out of draft by itself once a read finds nothing missing, else `QUIET_SECONDS`. A reviewed draft is not read every
-`READ_SECONDS` once it is quiet: six drafts a person holds would use up the whole `HOUR_MAX`. So an open pull request
+`PENDING_SECONDS` while the checks of its head are pending, else `QUIET_SECONDS`. So an open pull request
 nobody works on is read twice an hour, not sixty times. A session's Ready that waits for the read makes the row busy and
 due, and a refusal of Ready that the read decides makes the row due at once (`outside_ready.DUE_NOW`, never sooner than
 `READ_SECONDS` after its last read), so a session that asks on a quiet row waits a minute, not half an hour.
+
+Events order a read in the same way, so these intervals are only the safety net: GitHub's delivery of a check that
+ended at the row's head (`outside_merge.CHECK_ENDED`), and a finished draft that lacks nothing but a fresh read when the
+job `records.outside_write` looks at it, for example after a link is no longer `off` (`outside_own.unread`). The
+reader's next pass reads such a row, within `HOUR_MAX`.
 
 A merged row is read again only after a change, or while a live merge request waits for the merge commit no read named
 yet (`facts_of`): every `READ_SECONDS`, for `RECENT_SECONDS` after the row's last change. GitHub may show the merge
@@ -187,22 +190,15 @@ _BUSY: LiteralString = (
 """A row a Ready, a start of the light checks or a merge waits for (a build of its head without a hold, younger than
 `RECENT_SECONDS`), or whose head, records or facts changed within `RECENT_SECONDS` (module docstring, "The read
 budget")."""
-_REVIEWED: LiteralString = (
-    "(%(facts)s::jsonb ->> 'draft' = 'true' AND updated_at > %(settled)s AND open_blockers = 0 AND "
-    + outside.BLOCKERS_1
-    + " = 0 AND "
-    + outside.BLOCKERS_2
-    + " = 0)"
-)
-"""An open draft whose head has a clean Review 1 and Review 2, changed within `RECHECK_SECONDS`: the hub takes it out of
-draft by itself once nothing else is missing (`agent_hub.records.outside_own`)."""
+_ORDERED: LiteralString = "(read_due_at > %(began)s AND read_due_at <= %(now)s)"
+"""A read ordered while this one ran (`outside_merge.CHECK_ENDED`), which may not show what ended meanwhile."""
 WRITE: LiteralString = (
     "UPDATE hub.pull_record_pull p SET state = COALESCE(%(state)s, state), facts = %(facts)s, read_at = %(now)s,"
     f" {outside.SEEN_SET},"
     " read_due_at = CASE WHEN COALESCE(%(state)s, state) IN ('closed', 'out_of_scope') THEN"
     " CASE WHEN " + _SETTLED + " THEN 'infinity'::timestamptz ELSE %(now)s + %(slow)s::interval END"
-    " WHEN " + _BUSY + " THEN %(now)s + %(fast)s::interval"
-    " WHEN %(facts)s::jsonb ->> 'checks' = 'pending' OR " + _REVIEWED + " THEN %(now)s + %(pending)s::interval"
+    " WHEN " + _BUSY + " OR " + _ORDERED + " THEN %(now)s + %(fast)s::interval"
+    " WHEN %(facts)s::jsonb ->> 'checks' = 'pending' THEN %(now)s + %(pending)s::interval"
     " ELSE %(now)s + %(slow)s::interval END,"
     " ready_outcome = CASE WHEN ready_outcome = 'unconfirmed' AND ready_operation = %(asked)s"
     " AND %(facts)s::jsonb IS NOT NULL THEN 'compare' ELSE ready_outcome END,"
@@ -212,7 +208,7 @@ WRITE: LiteralString = (
 )
 """The read of one row by its primary key: its state (kept when the read names none), its facts, the read's time and
 the time of the next read (module docstring, "The read budget", the old values of the row: a closed row or one
-`OUT_OF_SCOPE` is never busy, `_SETTLED` never again, else `_BUSY`, pending checks or `_REVIEWED` sooner); `updated_at`
+`OUT_OF_SCOPE` is never busy, `_SETTLED` never again, else `_BUSY`, `_ORDERED` or pending checks sooner); `updated_at`
 moves only with a change. The head the facts name becomes the row's (`outside.SEEN_SET`), so a head that moved without a
 registration of the platform stays behind no longer than the next read. A Ready `UNCONFIRMED` before the read started
 (`asked`, its operation as `DUE` named it) becomes `COMPARE` when the read named facts. A start of the light checks sent

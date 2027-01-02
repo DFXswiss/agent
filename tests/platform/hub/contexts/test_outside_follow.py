@@ -956,7 +956,8 @@ def test_the_first_check_a_delivery_names_ends_the_hold_at_once(
     assert ops.desk.rows("SELECT facts ->> 'checks', updated_at > read_at FROM hub.pull_record_pull") == [
         ("pending", True)
     ]
-    assert delivered(ops, event, item).checked == ()  # the next check of the head changes nothing here
+    # the next check of the head changes nothing here, and one that ended only orders the next read
+    assert len(delivered(ops, event, item).checked) == int(event == "status")
     for _pass in range(2):
         job()
     assert job.lost() == []

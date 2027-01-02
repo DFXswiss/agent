@@ -243,10 +243,17 @@ class Answers:
         return SimpleNamespace(data=self.data)
 
 
-def reads(ops: Ops, checks: str | None, *, switches: Any = ON, **pull: Any) -> None:
-    """The next read of the hub as a pass of the reader makes it: GitHub names `checks` at the head (None: no check),
-    with `pull` of the pull request changed. No build."""
-    ops.hub.clock.advance(2 * outside_read.QUIET_SECONDS)
+def reads(
+    ops: Ops,
+    checks: str | None,
+    *,
+    switches: Any = ON,
+    seconds: float = 2 * outside_read.QUIET_SECONDS,
+    **pull: Any,
+) -> None:
+    """The next read of the hub as a pass of the reader makes it, `seconds` from now: GitHub names `checks` at the head
+    (None: no check), with `pull` of the pull request changed. No build."""
+    ops.hub.clock.advance(seconds)
     rollup = None if checks is None else {"state": checks}
     named = {"isDraft": False, "baseRefName": BASE, "headRefName": "feature/outside", "isCrossRepository": False}
     commits = {"nodes": [{"commit": {"oid": HEAD, "statusCheckRollup": rollup}}]}

@@ -11,8 +11,8 @@ delivery of any repository the installation reaches also writes the state it car
 request (`agent_hub.pulls.linked.from_delivery`, ADR-1316 D-2: open, merged or closed with GitHub's `updated_at`, never
 older than the stored one), after the listed repository's pull request, so the repository's claim lock comes before
 the naming rows (the lock order of `agent_hub.pulls.linked`, "Locks"). A `check_run` or `status` delivery of a
-repository no organization lists names the rows outside the core repositories whose head got its first check, which a
-job brings up to date after the commit (`agent_hub.records.outside_checks`).
+repository no organization lists names the rows outside the core repositories whose head got its first check or the
+result of one, which a job brings up to date after the commit (`agent_hub.records.outside_checks`).
 
 **Written at once, without a call to GitHub** (every change of a pull request's state, head, draft, CI or class is a
 row of `hub.core_pull_change` with cause `delivery` and the delivery's `seq`). Only a `pull_request` payload marks the
@@ -1271,14 +1271,15 @@ def _outside_checks(
     connection: Any, event: str, payload: Mapping[str, Any], full_name: str
 ) -> list[outside_checks.Row]:
     """The pull requests outside the core repositories for whose head a `check_run` or `status` delivery names the first
-    check (`outside_checks.named`), of the organizations whose installation reaches the repository; none for a display
-    of the hub's own App, which is no check."""
+    check or one that ended (`outside_checks.named`), of the organizations whose installation reaches the repository;
+    none for a display of the hub's own App, which is no check."""
     if event not in outside_checks.EVENTS or _own(event, _obj(payload.get(event))):
         return []
     check = check_of(event, payload)
     if check is None:
         return []
-    return outside_checks.named(connection, linked.delivery_orgs(connection, full_name), full_name, check.head_sha)
+    orgs, ended = linked.delivery_orgs(connection, full_name), check.conclusion is not None
+    return outside_checks.named(connection, orgs, full_name, check.head_sha, ended=ended)
 
 
 def hand_off(
@@ -1340,7 +1341,7 @@ class Reads(list[Read]):
     reopened a pull request (`MOVING`), listed or named by a link alone, or gave it a title that names a task
     (`_titled`), or any delivery tied one to a task by a title the hub had missed (`write_pull`), so the stored states
     of its links are worked out again at once. `checked`: the rows of pull requests outside the core repositories for
-    whose head it names the first check (`outside_checks`)."""
+    whose head it names the first check or one that ended (`outside_checks`)."""
 
     def __init__(
         self,
@@ -1466,7 +1467,8 @@ def enqueue(
     `contexts.linkstates.wake_moved`), and the holds outside the core repositories (`outside_hold.wake`). By which
     level Review 2 follows the merge is stored anew of a pull request whose own delivery it was, and of those of a
     repository the delivery is a sign against (`agent_hub.automerge.asked`). A pull request outside the core
-    repositories that got its first check is brought up to date at once (`Reads.checked`, `outside_checks.tell`)."""
+    repositories that got its first check or the result of one is brought up to date at once (`Reads.checked`,
+    `outside_checks.tell`)."""
     target = QUEUE if queue is None else queue
     limiter = THROTTLE if throttle is None else throttle
     taken = 0
