@@ -976,11 +976,17 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         ),
         # the repositories an organization's installation reaches as GitHub last answered (ADR-1316 D-2, migration
         # 20261222193000_pr_link_pull): a new list is kept, an answer or failed ask that moves only its times is not
-        "installation_reach": (Kept(ORG, ("org_id",), bumped=("read_at", "failed_at")),),
+        "installation_reach": (Kept(ORG, ("org_id",), bumped=("read_at", "failed_at", "writes_at")),),
         "core_branch": (Kept(ORG, ("id",), bumped=("read_at",)),),
         # whether a branch is in the repository (HOT-33, 20270101060000_core_branch_place): a push to a branch that is
         # there moves only the times
-        "core_branch_place": (Kept(ORG, ("repo_id", "name"), bumped=("at", "pushed_at")),),
+        "core_branch_place": (
+            Kept(
+                ORG,
+                ("repo_id", "name"),
+                bumped=("at", "pushed_at", "pushed_from", "pushed_until", "deleted_from", "deleted_until", "judged_at"),
+            ),
+        ),
         # the red branches (ADR-4679, 20261231070500_core_branch_red): the judge writes only what changed
         "core_branch_head": (Kept(ORG, ("branch_id", "head_sha")),),
         "core_branch_red": (Kept(ORG, ("id",)),),
@@ -1022,7 +1028,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "covered_pull": (
             Kept(ORG, ("id",), bumped=("responsible_task", "changed_at", "read_at", "asked_at", "due_at")),
         ),
-        # `counted_at`, `known_at` and `paired_at`: 20270101163500_core_check_counted_at
+        # `counted_at`, `known_at` and `paired_at`: 20270102084700_core_check_counted_at
         "core_check": (Kept(ORG, ("id",), bumped=("read_at", "counted_at", "known_at", "paired_at")),),
         "core_review": (Kept(ORG, ("id",), bumped=("read_at",)),),
         # the to-dos of a task (docs/platform/pull-request-records.md, 20261223134000_pull_records): done, dropped and
@@ -1383,6 +1389,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the first accesses of support persons still to be told: the job support.tell_access takes off what it"
             " told; each access stays in support_access, what was told in notification (ADR-096 section 5, migration"
             " 20261227101518_support_access_due)",
+        ),
+        "support_people_due": (
+            "3c",
+            "the organizations still to be told that a person joined or left support: the job support.tell_people takes"
+            " off what it told; the change stays in platform_entry, what was told in audit and notification (ADR-096"
+            " section 5, migration 20270102014000_support_people_due)",
         ),
         "task_count_job": (
             "3c",

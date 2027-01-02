@@ -1108,21 +1108,26 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   Where a review record is what finished the head, the page names it right after that record: each record, also one carried over, wakes the job `records.outside_follow` after its commit, which holds such a head from the hub's newest read (`outside_merge.finished_later`, #5294).
   A record that names a merge blocker ends that hold the same way, also after a read that failed (#5393).
   The first check run or commit status GitHub's webhook names at such a head ends it at once as well: the same job writes the checks of the row as `pending`, and the next read, due within a minute, names how they end (`outside_checks`, `outside_merge.appeared`, #5393).
+  Where the newest read failed or could not tell the checks, that check ends the hold alone (`outside_merge.CHECK_TOLD`).
   A read that began before that check and ends after it may show the hold again until that next read.
-  A start of the light checks by the hub after its last read ends the hold too, until the next read (`outside_merge._STARTED`).
+  A start of the light checks by the hub after its last read ends the hold too, until the next read, and no head is held while a start is being sent (`outside_merge._STARTED`).
+  One sent before that read began says nothing any more, whatever else changes the row.
+  Where a read and the sending of a start overlap, the read says nothing of its checks, whichever of the two is written first: `light_at` of the start becomes the later time of both (`outside_light.OUTCOME`, `outside_read.WRITE`, #5598).
   The request: the job `records.outside_merge` asks the merge executor once per head (`requests.enqueue_automatic`, origin `records_outside`) when the installation reaches the repository, the organization does not list it, its base is no release base (`main`, `master`, `staging`), the newest read names the build's base and the verdict is `merge`.
   Otherwise the row keeps why (`held:<reason>`) until its next build.
   An auto-merge `off` of any link of the pull request holds the merge as in the core repositories (#4723): of every task, session, workgroup and key epoch, except a link booked `merged` (`requests.OUTSIDE_OFF`).
   The links are found by their names (`hub.pr_link_pull`).
   A link tied to another core pull request by what its task did there is that one's, whatever its name says (`requests.tie_allows`), so its `off` holds only there.
-  That tie is an involvement row of the link or, without one, its watch row while its task worked on the pull request (#5367).
+  That tie is the pull request the setting row of the link keeps (#5441), else an involvement row of the link or, without one, its watch row while its task worked on the pull request (#5367).
   One tied to this very pull request, from when the organization listed the repository, holds it also without a name or with another one.
   An `off` of a link without a name holds as well while that link is marked same as a named one or as one tied to this pull request (#4999), or belongs to a task the hub knows worked on the pull request, since the hub cannot tell which pull request it is.
+  Once its watch row ties it to another pull request it is that one's alone, and the hold here ends (#5441).
   Such a task is the row's, the one of a named link, one in a working role under a named link (created, adopted, pushed, rebased, resolved its conflicts, or asked by a person, `requests.OWNING_ROLES`), or one that gave a record of it.
   Once the organization lists the repository, only the named links of the old row count beside the core pull request's own.
   Once nothing else is open the row is held `held:opt_out` and a person can still merge it.
   That hold ends with the last such `off`: in the transaction of the setting that takes it back, else right after the change by the job `records.outside_follow`, also while the pull request is not ready for its merge (`requests.RELEASE`, at most 50 pull requests in one transaction).
   Whoever changed a name, a mark, an outcome or the tasks of a link, or removed it, wakes that job after the commit (`outside_hold.wake`), and it goes on until nothing is left.
+  So do a device's report that names another pull request for a link and a delivery or a read whose title ties a pull request to a task (#5441).
   The open page hears of it at once, and no build of the hour's budget is needed.
   A head the hub asked for before turns `held:asked` then, since the hub asks once per head and a person merges it.
   A person's `on` or `inherit` of a link takes back the `off` of the other links named as the same pull request, tied to it or marked same in the workgroup, also when the link itself has no name.
@@ -1142,7 +1147,9 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   A setting that ends holds writes only these, and the job does the rest.
   The job `records.outside_follow` writes what is left and what a name, a mark or a merged link changed right after it (`agent_hub.records.outside_follow.settle`); every setting and every change of the admins wakes it as well, also when it moved no hold itself.
   No statement waits for a row another transaction holds: the job looks again after 0.1 to 0.8 seconds until nothing is left (#4999, `outside_follow.LEFT`, `outside_merge.RETRIES`).
+  A row whose write failed is tried again after the same waits, at most four times at once, whatever other rows or its own locks did before; then it waits for the timed pass (#5711).
   Its timed pass every ten seconds is only the safety net: what it alone corrects was announced by nobody and is logged as a defect of the event path (`outside_merge.LOST`), except in the first pass of a process, which takes over what changed while the hub was stopped.
+  A pass that only looks again for a locked or failed row counts as a timed one for every other row (#5711).
   A wake within two seconds after that pass (`outside_merge.WAKE_SECONDS`) may belong to such a correction or to another change, so the line then says that it is in doubt (`outside_merge.IN_DOUBT`); a later one belongs to another change.
   A pass that lists a repository or takes it off the list wakes the job too, because that decides which `off` counts (`agent_hub.pulls.sync`).
   The hold `held:not_admin` ends the same way once the person is an admin or a merge owner, without a build and also while the pull request is not ready (`outside_follow.ADMIT`).

@@ -373,7 +373,8 @@ class Engine:
 @dataclass
 class Writer:
     """A fake writer that records its calls: `answer` is the next outcome, `done` what `merged_at` finds; `during` runs
-    inside the write (another worker acting meanwhile)."""
+    inside the write (another worker acting meanwhile), after the executor's check right before the send, as the hub's
+    own writer asks it (`Pinned.check`)."""
 
     answer: str = "merged"
     done: str | None = None
@@ -404,6 +405,8 @@ class Writer:
         return self.done
 
     def merge(self, request: Pinned, method: str) -> Written:
+        if request.check is not None:
+            request.check()
         self.calls.append((request.id, request.head_sha, method))
         if self.during is not None:
             self.during()

@@ -5723,7 +5723,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "task.mode_off": {
         "properties": {
             "mode": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"}],
-            "reason": [{"type": "string", "enum": ["person", "session", "chooser_left"]}],
+            "reason": [{"type": "string", "enum": ["person", "session", "chooser_left", "hub_leads_off"]}],
             "chosen_by": [
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
             ],

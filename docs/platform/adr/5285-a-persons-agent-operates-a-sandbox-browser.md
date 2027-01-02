@@ -28,12 +28,16 @@ It extends [ADR-085](085-browser-as-platform-operation.md), [ADR-101](101-agent-
   With `--session` it opens the browser of a session that exists.
   The answer is that of the page which is open then; a page that did not load is a failed action, and the browser stays open.
 - `browser close` closes that task only when `browser open` made it and nobody prompted it; otherwise only the browser closes.
+  The title of such a task holds the end of the task's own ID.
+  The hub closes it for its owner alone and only while it holds no prompt (`unprompted` of `POST /v1/tasks/{task}/close`), in one step with the prompts of the task.
+  The device closes a browser for the owner of its session alone.
 - One command per action: `navigate`, `snapshot`, `click`, `hover`, `type`, `select`, `press`, `scroll`, `wait`, `screenshot`, `tabs`, `upload`, `download`, `evaluate` and `dialog`.
 - `browser run` takes a JSON list of 1 to 100 steps on stdin.
-  All are checked before the first one runs, and the first that fails ends the run with the steps done before it.
+  All are checked before the first one runs, by the rules the device has for a step, and the first that fails ends the run with the steps done before it.
   Only the last step answers the page's snapshot unless a step asks for its own.
 - A step names a file by its plain name.
   Which files may be read and where one is written stands on the command line only (`--file`, `--output`), so a text on stdin never names a path of the computer.
+- A file a command writes is always a new one with mode 0600 that takes the place of a former one when it is complete; a link is refused.
 
 ### 2. The way of a step
 
@@ -55,7 +59,14 @@ It extends [ADR-085](085-browser-as-platform-operation.md), [ADR-101](101-agent-
   The tool opens the item with the key it already holds, seals the value with the item's `url` to a key of the browser's helper in the VM, and sends only the sealed value.
 - The helper types it only into a field of exactly that `https` origin and answers a refusal otherwise.
   It reads the origin from the item's address itself.
-  It masks the value in every later answer, and it refuses a screenshot while the value stands readable on the page or the page cannot be checked for it.
+- The helper keeps every field it typed a value into.
+  Such a field stands in each later snapshot as a field with a fixed mask and in each picture as dots, whatever it holds and whatever the page makes of it.
+  No name of another element is read from it.
+- A field that takes only a part of the value is left empty, and the step is refused.
+  A field that writes the whole value in another way, for example in capitals or without spaces, keeps it.
+- Everywhere else on the page, in addresses, titles, dialogs and file names, the helper masks the value and what the page made of it in the field.
+  It refuses a screenshot while the value stands readable on the page or the page cannot be checked for it.
+- A download has a fixed name inside the VM and on its way; its own name is told in the answer only.
 - One browser takes either `evaluate` or vault values, whichever comes first; for the other one it is closed and opened again.
 - The value is in no argument, output, event, log, snapshot or screenshot.
 - This is the sign-in part of [ADR-101](101-agent-vault.md) for the person's own agent.
@@ -73,7 +84,7 @@ What this does not protect against:
 ### 4. A check for humans
 
 - The platform never answers one ([ADR-100](100-parallel-subscription-logins.md)).
-- Every answer names it: `human_check` is `widget` for a check inside the page and `page` for a page that is only a check, and `human_note` says what to do.
+- Every answer names it, also one in a frame the page shows: `human_check` is `widget` for a check inside the page and `page` for a page that is only a check, and `human_note` says what to do.
 - `browser handover` opens the same browser on the person's screen and returns when the person closes the viewer, with the page as it is then.
   The agent goes on in that browser.
 - The person has to do nothing to keep the screen open.
@@ -92,7 +103,8 @@ What this does not protect against:
 
 - The idle time is 600 s, or `--idle` from 60 to 3600 s.
   Every step starts it again, and every answer names its end as `closes_at`.
-- A browser does not end while steps arrive.
+- A browser does not end while steps or their files arrive.
+- `browser open --wait` bounds the whole opening; no step is sent after it.
   The end of its session, its task or the organization's credit still ends it.
 
 ### 7. The actual state

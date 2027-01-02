@@ -18,6 +18,7 @@ import secrets
 from dataclasses import dataclass, field
 from typing import Any
 
+from agent_platform import outfile
 from agent_platform.account import Account, unverified
 from agent_platform.errors import PlatformError
 from agent_platform.hub import segment
@@ -118,12 +119,7 @@ def send(account: Account, wg: str, sealed: list[Sealed]) -> None:
 def download(account: Account, place: tuple[str, str], ref: dict[str, Any], output: str) -> dict[str, Any]:
     """The opened file of a verified reference of a prompt of workgroup `place` = (org, wg), written to `output`."""
     data = opened(account, place, ref)
-    try:
-        descriptor = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(descriptor, "wb") as handle:
-            handle.write(data)
-    except OSError:
-        raise PlatformError("invalid_argument", reason="output_unwritable", file=output) from None
+    outfile.write(output, data)
     return {"file": output, "name": ref["name"], "type": ref["type"], "bytes": len(data)}
 
 
