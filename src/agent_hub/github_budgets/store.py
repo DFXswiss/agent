@@ -898,14 +898,20 @@ def _words(connection: Any, names: Iterable[tuple[str, str]] | None, since: date
 
 
 VIEW_COUNTS = (
-    "SELECT c.identity, c.resource, c.minute, c.counted_write, c.counted_read, c.counted_background, c.held_write,"
-    " c.held_read, c.held_background, c.longest_write, c.longest_read, c.longest_background"
-    " FROM unnest(%s::text[], %s::text[]) AS n(identity, resource)"
-    " JOIN hub.github_budget_count c ON c.identity = n.identity AND c.resource = n.resource AND c.minute >= %s"
-    " ORDER BY c.identity, c.resource, c.minute"
+    "SELECT n.position, min(c.minute), sum(c.counted_write), sum(c.counted_read), sum(c.counted_background),"
+    " sum(c.held_write), sum(c.held_read), sum(c.held_background), max(c.longest_write), max(c.longest_read),"
+    " max(c.longest_background)"
+    " FROM unnest(%(identities)s::text[], %(resources)s::text[], %(spent)s::timestamptz[]) WITH ORDINALITY"
+    " AS n(identity, resource, spent_after, position)"
+    " JOIN hub.github_budget_count c"
+    " ON c.identity = n.identity AND c.resource = n.resource AND c.minute >= %(since)s"
+    " GROUP BY n.position, c.minute > %(rated)s, c.minute > %(held)s, c.minute > n.spent_after, c.minute <= %(now)s"
 )
 """The minutes since a time of every budget of `views`, one statement for all of them: per budget a range of the
-primary key `(identity, resource, minute)`, each budget's minutes in their order."""
+primary key `(identity, resource, minute)`, added up in the database. `view.merge` asks four things of a minute: whether
+it lies in the time of the rates, in the time of the holds and in the window, and whether it has begun. The minutes of
+a budget with the same four answers are one row, which starts at the first of them, so the view is the one of the
+single minutes, and the hub reads at most a few rows per budget instead of one per minute (ADR-1191)."""
 VIEW_SESSIONS = (
     "SELECT n.position, cardinality(w.sessions)"
     " FROM unnest(%s::text[], %s::text[], %s::timestamptz[]) WITH ORDINALITY"
@@ -928,9 +934,9 @@ def views(
     None), ordered by identity and resource. `own`: the words of the daemon the views are answered to, by identity and
     resource - each view is then the one of the window that daemon's scheduler goes by (`view.window_for`), with that
     window's sessions; the same statements either way. At most three statements whatever the number of budgets
-    (ADR-1191): the fresh words (`_words`), the minutes of every budget (`VIEW_COUNTS`) and the sessions of every
-    window (`VIEW_SESSIONS`), the windows computed from the words first; none of the latter two without a budget or a
-    window."""
+    (ADR-1191): the fresh words (`_words`), the minutes of every budget, added up (`VIEW_COUNTS`), and the sessions of
+    every window (`VIEW_SESSIONS`), the windows computed from the words first; none of the latter two without a budget
+    or a window."""
     fresh = now - timedelta(seconds=view.FRESH_S)
     words: dict[tuple[str, str], list[view.Word]] = {}
     for identity, resource, device, received, limit, remaining, reset, seen in _words(connection, names, fresh):
@@ -942,27 +948,35 @@ def views(
     names_in_order = sorted(words)
     if not names_in_order:
         return []
-    since = now - timedelta(seconds=max(view.RATE_S, view.HELD_S))
     wall = now.timestamp()
-    counts: dict[tuple[str, str], list[view.Count]] = {}
-    for row in connection.execute(
-        VIEW_COUNTS, ([name[0] for name in names_in_order], [name[1] for name in names_in_order], since)
-    ).fetchall():
-        counts.setdefault((row[0], row[1]), []).append(
-            view.Count(
-                row[2].timestamp(),
-                dict(zip(LANES, (int(value) for value in row[3:6]), strict=True)),
-                dict(zip(LANES, (int(value) for value in row[6:9]), strict=True)),
-                dict(zip(LANES, (float(value) for value in row[9:12]), strict=True)),
-            )
-        )
     mine = {name: None if own is None else own.get(name) for name in names_in_order}
     # the window of each view and of its sessions: the one `view.merge` takes, of the same fresh words, computed from
     # the words alone before the one read of the sessions of every window
     resets = {name: view.window_for(words[name], wall, mine[name]) for name in names_in_order}
     windows = [(name, reset) for name, reset in resets.items() if reset is not None]
+    counts: dict[tuple[str, str], list[view.Count]] = {}
     sessions: dict[tuple[str, str], int] = {}
     if windows:
+        for row in connection.execute(
+            VIEW_COUNTS,
+            {
+                "identities": [name[0] for name, _reset in windows],
+                "resources": [name[1] for name, _reset in windows],
+                "spent": [_time(view.spent_after(reset)) for _name, reset in windows],
+                "since": now - timedelta(seconds=max(view.RATE_S, view.HELD_S)),
+                "rated": now - timedelta(seconds=view.RATE_S),
+                "held": now - timedelta(seconds=view.HELD_S),
+                "now": now,
+            },
+        ).fetchall():
+            counts.setdefault(windows[int(row[0]) - 1][0], []).append(
+                view.Count(
+                    row[1].timestamp(),
+                    dict(zip(LANES, (int(value) for value in row[2:5]), strict=True)),
+                    dict(zip(LANES, (int(value) for value in row[5:8]), strict=True)),
+                    dict(zip(LANES, (float(value) for value in row[8:11]), strict=True)),
+                )
+            )
         rows = connection.execute(
             VIEW_SESSIONS,
             (

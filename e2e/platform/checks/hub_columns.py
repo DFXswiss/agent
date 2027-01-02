@@ -387,6 +387,7 @@ platform_policy: logs | name:code on:flag seq:number
 platform_role: logs | user_id:uuid role:code granted_seq:number revoked_seq:number
 support_access: support | wg_id:uuid user_id:uuid granted_seq:number first_at:time
 support_access_due: support | id:uuid org_id:uuid user_id:uuid wg_ids:uuids at:time
+support_people_due: support | id:uuid joined_ids:uuids left_ids:uuids org_ids:uuids at:time
 support_person: support | user_id:uuid active:flag name:operator changed_at:time
 support_release: support | wg_id:uuid org_id:uuid access:code granted_seq:number granted_at:time
 pr_link: contexts | wg_id:uuid@ids epoch:number tag:code task_id:uuid@ids session_id:uuid@ids created_at:time
@@ -693,6 +694,7 @@ core_branch_head: corepulls | branch_id:uuid org_id:uuid head_sha:code before_sh
 core_branch_notice: corepulls | red_id:uuid side:code org_id:uuid at:time ref:clear told:uuids state:code
   attempts:number tried_at:time place:number free_at:time
 core_branch_place: corepulls | repo_id:uuid name:clear org_id:uuid present:flag at:time pushed_at:time
+  pushed_from:time pushed_until:time deleted_from:time deleted_until:time judged_at:time
 core_branch_red: corepulls | id:uuid org_id:uuid branch_id:uuid since:time head_sha:code checks:clear ended_at:time
   green_sha:code checks_total:number
 core_branch_red_cause: corepulls | id:uuid org_id:uuid red_id:uuid kind:code reason:code since:time ended_at:time
@@ -965,6 +967,7 @@ hub_start: metrics | id:uuid kind:code at:time version:code commit_sha:code clea
 hub_wait: metrics | slot:number minute:time kind:code subject:code holder:clear holder_state:clear place:clear
   samples:number waiting:number waited_seconds:number held_seconds:number seen_at:time
 installation_reach: corepulls | org_id:uuid repos:codes read_at:time failed_at:time read_only:codes
+  writable:codes writes_at:time
 issue_type: issuetypes | id:uuid org_id:uuid level:code icon:code color:code created_by:uuid created_at:time
   archived_at:time
 launcher_order: operations | id:uuid device_id:uuid kind:code spec:clear boot:bytes state:code created_at:time

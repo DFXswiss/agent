@@ -550,23 +550,26 @@ class Turns:
 
     async def _end(self, child: LocalSession, going: set[str]) -> bool:
         """Stop the child while no job starts for the sessions `going` that end with it (`WorkVms.end_begins`, in one
-        step with the look of `_ends_with`); they may start one again when the child does not end after all. A stop that
-        failed or that its guest did not confirm yet leaves the child `stopping`: it ends."""
+        step with the look of `_ends_with`); they may start one again only once the child's row, locked and read as it
+        was committed last, says that it stays (`workvm.records.staying`). A stop that failed or that its guest did not
+        confirm yet leaves the child `stopping`: it ends. When the row could not be read, the slot pass of the work VMs
+        reads it (`WorkVms.end_unsure`)."""
         vms = self._work_vms()
         if vms is None:
             return await stop_session(self.env, child.id)
+        from agent_runner.workvm import records as workvm_records  # noqa: PLC0415 - the work VM area is optional here
+
         vms.end_begins(child.task_id, going)
-        ends = False
         try:
-            try:
-                return await stop_session(self.env, child.id)
-            finally:
-                async with store_session(self.env.db) as conn:
-                    after = await records.get(conn, child.id)
-                ends = after is None or after.state in ENDING
+            return await stop_session(self.env, child.id)
         finally:
-            if not ends:
-                vms.end_withdrawn(going)
+            try:
+                async with workvm_records.staying(self.env.db, child.task_id, session_id=child.id) as (_conn, stays):
+                    if stays:
+                        vms.end_withdrawn(going)
+            except BaseException:  # the store failed, or this wait was cancelled
+                vms.end_unsure(child.id, going)
+                raise
 
     async def final_ping_id(self, child: LocalSession) -> str | None:
         """The ping ID of a child's end: of its newest instruction; None without one (the former ID per child)."""

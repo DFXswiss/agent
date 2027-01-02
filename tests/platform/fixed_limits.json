@@ -359,6 +359,9 @@
   "src/agent_hub/auth/ceremonies.py": {
    "MAX_AUDIT_REFERENCE": "size"
   },
+  "src/agent_hub/auth/gate.py": {
+   "KNOWN_MAX": "rate"
+  },
   "src/agent_hub/auth/recovery.py": {
    "MAX_SOURCES": "answer"
   },

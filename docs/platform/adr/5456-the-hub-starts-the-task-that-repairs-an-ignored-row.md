@@ -30,16 +30,25 @@ It amends points 2, 4 and 12 of [ADR-2778](2778-a-session-assigns-who-repairs-an
 2. **The session is the one a first prompt creates**, for the owner of the task, who must still have the right to write in the workgroup.
    Program, model and device follow the same rules, and the task is in progress from then on.
    Its first transition has the reason `platform_row_repair`, which the audit row `session.requested` of the hub repeats.
+   The session that assigned the entry bounds the start (`agent_hub.tasks.repair_due`, amendment of 2027-01-02):
+   - it works for the owner of the task, whose model access the start uses;
+   - the rights profile of the task lies within its own, as that of a subagent does; a captured task takes the profile of that session;
+   - a profile without the operations a repair needs starts none.
+
+   A task outside these bounds stays one nobody started, and a person starts it with a prompt.
 3. **Once, and a few at a time.**
    A main session of any kind ends the rule for that task for ever, so no task is started twice and none that a person started is touched.
    A session that fails before its order is done is tried again by the platform's own attempts, within their limits, as one with a prompt is.
    These attempts asked for a prompt, and the order is none, so they count it now (`agent_hub.sessions.prompts.order_unanswered`).
    Three of these tasks are at work in an organization at the same time, whichever of their main sessions it is, also one of those attempts; once one rests, the next one starts.
    A session that could take its order for an hour and did not holds no place any more, so it cannot keep the others waiting for ever; if it takes the order later, one more than three work for that time.
+   A task without a place says so (amendment of 2027-01-02, [E-106](../KONZEPT.md#e-106)): its record is `pending/repair_place` with the time its start became due, and it ends with the start or once the task is no longer due.
+   The state of the task stays `idle`, because nothing of it runs or waits yet.
 4. **The order is a notice of the kind `note`** (`agent_hub.notices.row_repair`), as in [ADR-4983](4983-the-hub-orders-the-repair-of-a-red-branch.md) point 6, because the hub has no key and writes no prompt.
    It names the repository, the list and the row, and says that the cause is repaired and never the test loosened.
    It is listed while the newest main session of the task waits for its first input, and the turn that session starts with it ends it.
    A later session the platform starts for the same task gets it again, once; a prompt of a person in the task ends it for good.
+   A device reports the orders of its own sessions; every other ID gets the answer of an ID nobody has, and so do the orders of [ADR-4983](4983-the-hub-orders-the-repair-of-a-red-branch.md).
 5. **Nothing new is stored.**
    The session, its transitions and the prompts of the task say everything, so there is no table, column or migration.
 6. The task that asks still never waits for the repair.
