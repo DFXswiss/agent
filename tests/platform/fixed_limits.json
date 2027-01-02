@@ -5671,6 +5671,9 @@
   "contracts/api/org-unique-name.response.json": {
    "/properties/former_names/maxItems": "answer"
   },
+  "contracts/api/org-usage-cache.response.json": {
+   "/properties/rows/maxItems": "page"
+  },
   "contracts/api/org-usage-hours.response.json": {
    "/$defs/complete/properties/categories/maxItems": "answer",
    "/$defs/complete/properties/hours/maxItems": "page",
@@ -6047,6 +6050,9 @@
   },
   "contracts/api/scope-removed-events-get.response.json": {
    "/properties/removed/maxItems": "page"
+  },
+  "contracts/api/session-cache.response.json": {
+   "/properties/rows/maxItems": "answer"
   },
   "contracts/api/session-get.response.json": {
    "/properties/children/maxItems": "page",

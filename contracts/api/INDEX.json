@@ -3507,6 +3507,25 @@
       "owner": "KOR-57"
     },
     {
+      "method": "GET",
+      "path": "/v1/sessions/{session}/cache",
+      "name": "session-cache",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:read"
+      ],
+      "path_params": {
+        "session": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/session-cache.request.json",
+      "response": "api/session-cache.response.json",
+      "read_resource": "session.cache",
+      "streaming": false,
+      "owner": "CACHE-LIFETIME"
+    },
+    {
       "method": "POST",
       "path": "/v1/device/orchestrator-pairings",
       "name": "device-orchestrator-pairings-create",
@@ -6665,6 +6684,25 @@
       "read_resource": "org.usage.hours",
       "streaming": false,
       "owner": "WS-HOURS"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/usage/cache",
+      "name": "org-usage-cache",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-usage-cache.request.json",
+      "response": "api/org-usage-cache.response.json",
+      "read_resource": "org.usage.cache",
+      "streaming": false,
+      "owner": "CACHE-LIFETIME"
     },
     {
       "method": "GET",

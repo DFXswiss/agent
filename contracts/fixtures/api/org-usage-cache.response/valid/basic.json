@@ -1,0 +1,41 @@
+{
+  "org_id": "0190f000-0000-7000-8000-0000000000a1",
+  "since": "2026-12-11T12:00:00.000Z",
+  "until": "2026-12-18T11:59:00.000Z",
+  "complete": true,
+  "rows": [
+    {
+      "model_id": null,
+      "gap": "first",
+      "subscription_changed": null,
+      "cache_ttl": "5m",
+      "requests": 1,
+      "cache_read_tokens": 0,
+      "cache_write_tokens": 9000,
+      "cache_write_5m_tokens": 9000,
+      "cache_write_1h_tokens": 0
+    },
+    {
+      "model_id": "claude-opus-5-5",
+      "gap": "gt60m",
+      "subscription_changed": true,
+      "cache_ttl": "1h",
+      "requests": 2,
+      "cache_read_tokens": 100,
+      "cache_write_tokens": 18000,
+      "cache_write_5m_tokens": 0,
+      "cache_write_1h_tokens": 18000
+    },
+    {
+      "model_id": "claude-opus-5-5",
+      "gap": "lt5m",
+      "subscription_changed": false,
+      "cache_ttl": "5m",
+      "requests": 40,
+      "cache_read_tokens": 360000,
+      "cache_write_tokens": 1200,
+      "cache_write_5m_tokens": 0,
+      "cache_write_1h_tokens": 0
+    }
+  ]
+}

@@ -1,19 +1,26 @@
 """U-HUB-usage (the prompt cache measurement, contract change CACHE-LIFETIME): every row of the `cache` of a `usage`
 item adds its counts to `hub.cache_usage` per session, hour, model, gap, change of the subscription and cache lifetime,
 in one statement per push and beside the item's other counters, which stay as they are; an item without `cache` adds
-nothing."""
+nothing. `GET /v1/sessions/{session}/cache` answers the sums of one session to everybody who may read its task, and
+`GET /v1/orgs/{org}/usage/cache` those of an organization's sessions over a span of at most seven days to its members;
+anybody else gets `404 not_found`."""
 
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any
+from urllib.parse import urlencode
 from uuid import UUID
 
 import pytest
 
+from agent_hub.crypto.encoding import format_time
+from agent_hub.errors import HubError
 from agent_hub.subscriptions import cache
-from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.conftest import contracts_registry
+from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.tasks.support import audit_rows
 from tests.platform.hub.outbox.support import item, usage_body
 from tests.platform.hub.usage.support import Meter
 
@@ -195,3 +202,212 @@ def test_a_malformed_measurement_refuses_the_item_and_writes_nothing(meter: Mete
     assert (status, error) == ("rejected", "request_invalid")
     assert kept(meter, session) == {}
     assert meter.rows(TOKENS, session) == []
+
+
+# ------------------------------------------------------------------------------------------- the read of a session
+
+
+def shown(gap: str, changed: bool | None, ttl: str, *counts: int, model: str | None = "") -> dict[str, Any]:
+    """A row of an answer; with `model` (a text or None) one of an organization's answer."""
+    return {**({} if model == "" else {"model_id": model}), **measured(gap, changed, ttl, *counts)}
+
+
+def stored(
+    meter: Meter, at: datetime, row: tuple[Any, ...], *, session: str | None = None, org: str | None = None
+) -> None:
+    """A row of `hub.cache_usage` as the intake writes it: `row` is its model, gap, change, lifetime and five counts."""
+    meter.execute(
+        "INSERT INTO hub.cache_usage (session_id, slot, model_id, gap, changed, ttl, org_id, task_id, requests,"
+        " cache_read_tokens, cache_write_tokens, cache_write_5m_tokens, cache_write_1h_tokens)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        session or new_id(),
+        at,
+        *row[:4],
+        org or meter.desk.org,
+        new_id(),
+        *row[4:],
+    )
+
+
+def session_cache(actor: Actor, session: str) -> Any:
+    response = actor.browser.get(f"/v1/sessions/{session}/cache")
+    assert response.status_code == 200, response.text
+    answer = response.json()
+    contracts_registry().validate("api/session-cache.response.json", answer)
+    return answer
+
+
+def test_the_measurement_of_a_session_is_summed_per_gap_change_and_lifetime(meter: Meter) -> None:
+    scene = meter.scene
+    _task, session = meter.session("subscription")
+    first = measured("first", None, "5m", 1, 0, 900, 900, 0)
+    short = measured("lt5m", False, "5m", 2, 1800, 40, 40, 0)
+    long = measured("gt60m", True, "1h", 1, 0, 950, 0, 950)
+    middle = measured("5m_60m", False, "mixed", 1, 10, 20, 5, 15)
+    assert meter.status("usage", body_of(session, first, short, long, middle, model="m-1")) == ("ok", None)
+    assert meter.status("usage", body_of(session, short, model="m-2")) == ("ok", None)  # another model: the same row
+    # another hour of the session, and a row of another session
+    stored(meter, HOUR - timedelta(hours=30), ("m-1", "lt5m", "no", "5m", 10, 100, 1, 1, 0), session=session)
+    stored(meter, HOUR, ("m-1", "lt5m", "no", "5m", 500, 500, 500, 500, 500))
+    answer = session_cache(scene.writer, session)
+    assert answer == {
+        "session_id": session,
+        "rows": [
+            shown("5m_60m", False, "mixed", 1, 10, 20, 5, 15),
+            shown("first", None, "5m", 1, 0, 900, 900, 0),
+            shown("gt60m", True, "1h", 1, 0, 950, 0, 950),
+            shown("lt5m", False, "5m", 14, 3700, 81, 81, 0),
+        ],
+    }
+    # everybody who may read the task reads the same, also a reader of the workgroup
+    assert session_cache(scene.reader, session) == answer
+    rows = audit_rows(meter.desk, "read.session.cache")
+    assert rows
+    assert {(str(row[1]), str(row[2])) for row in rows} <= {(scene.writer.id, session), (scene.reader.id, session)}
+
+
+def test_a_session_without_a_measurement_has_no_row(meter: Meter) -> None:
+    _task, session = meter.session("subscription")
+    assert meter.usage(session) == ("ok", None)
+    assert session_cache(meter.scene.writer, session) == {"session_id": session, "rows": []}
+
+
+def test_an_unknown_and_an_unreadable_session_are_not_found(meter: Meter) -> None:
+    _task, session = meter.session("subscription")
+    assert meter.status("usage", body_of(session, measured("first", None, "5m", 1, 0, 9, 9, 0))) == ("ok", None)
+    refused = [
+        meter.scene.stranger.browser.get(f"/v1/sessions/{session}/cache"),
+        meter.scene.writer.browser.get(f"/v1/sessions/{new_id()}/cache"),
+        meter.scene.writer.browser.get("/v1/sessions/not-an-id/cache"),
+    ]
+    assert [(response.status_code, response.json()) for response in refused] == [(404, {"error": "not_found"})] * 3
+
+
+# ---------------------------------------------------------------------------------------- the read of a workspace
+
+
+def org_cache(actor: Actor, org: str, **query: str) -> Any:
+    response = actor.browser.get(f"/v1/orgs/{org}/usage/cache?{urlencode(query)}")
+    assert response.status_code == 200, response.text
+    answer = response.json()
+    contracts_registry().validate("api/org-usage-cache.response.json", answer)
+    return answer
+
+
+@pytest.fixture
+def week(meter: Meter) -> None:
+    """Rows of the organization's sessions in and around the span from 08:30 to 11:00 of the day of the clock, and of
+    another organization."""
+    at = HOUR.replace(hour=0)
+    for hour, row in (
+        (7, ("m-1", "lt5m", "no", "5m", 1000, 1, 1, 1, 0)),  # the hour before the span
+        (8, ("m-1", "lt5m", "no", "5m", 2, 200, 20, 20, 0)),  # the hour the span begins in
+        (9, ("m-1", "lt5m", "no", "5m", 3, 300, 30, 30, 0)),  # another session, the same classes
+        (9, ("m-1", "gt60m", "yes", "1h", 1, 0, 900, 0, 900)),
+        (10, ("m-2", "first", "unknown", "none", 1, 0, 0, 0, 0)),
+        (10, ("", "5m_60m", "no", "mixed", 1, 5, 6, 2, 4)),  # no model known
+        (11, ("m-1", "lt5m", "no", "5m", 1000, 1, 1, 1, 0)),  # the hour the span ends at
+    ):
+        stored(meter, at + timedelta(hours=hour), row)
+    stored(meter, at + timedelta(hours=9), ("m-1", "lt5m", "no", "5m", 7000, 7, 7, 7, 0), org=new_id())
+
+
+SINCE, UNTIL = "2026-11-21T08:30:00.000Z", "2026-11-21T11:00:00.000Z"
+WEEK = [
+    shown("5m_60m", False, "mixed", 1, 5, 6, 2, 4, model=None),
+    shown("gt60m", True, "1h", 1, 0, 900, 0, 900, model="m-1"),
+    shown("lt5m", False, "5m", 5, 500, 50, 50, 0, model="m-1"),
+    shown("first", None, "none", 1, 0, 0, 0, 0, model="m-2"),
+]
+
+
+def test_the_measurement_of_a_workspace_over_a_span(meter: Meter, week: None) -> None:
+    scene, org = meter.scene, meter.desk.org
+    answer = org_cache(scene.reader, org, since=SINCE, until=UNTIL)
+    # the hours that begin in the span, from the full hour it begins in; nothing of another organization
+    assert answer == {
+        "org_id": org,
+        "since": "2026-11-21T08:00:00.000Z",
+        "until": UNTIL,
+        "complete": True,
+        "rows": WEEK,
+    }
+    # the same figures for every member
+    assert org_cache(scene.writer, org, since=SINCE, until=UNTIL) == answer
+    assert org_cache(scene.admin, org, since=SINCE, until=UNTIL) == answer
+    rows = audit_rows(meter.desk, "read.org.usage.cache")
+    assert rows
+    members = (scene.reader, scene.writer, scene.admin)
+    assert {(str(row[1]), str(row[2])) for row in rows} <= {(actor.id, org) for actor in members}
+    # without an end the span ends now: the hour of the clock is in it
+    until_now = org_cache(scene.reader, org, since=SINCE)
+    assert format_time(HOUR) <= until_now["until"] < format_time(HOUR + timedelta(hours=1))
+    assert shown("lt5m", False, "5m", 1005, 501, 51, 51, 0, model="m-1") in until_now["rows"]
+    # a span without any row
+    empty = org_cache(scene.reader, org, since="2026-11-14T12:00:00.000Z", until="2026-11-21T07:00:00.000Z")
+    assert (empty["rows"], empty["complete"]) == ([], True)
+
+
+def test_an_answer_that_is_cut_says_so(meter: Meter, week: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cache, "ORG_ROWS_MAX", 3)
+    answer = org_cache(meter.scene.reader, meter.desk.org, since=SINCE, until=UNTIL)
+    assert (answer["complete"], answer["rows"]) == (False, WEEK[:3])
+    monkeypatch.setattr(cache, "ORG_ROWS_MAX", 4)
+    answer = org_cache(meter.scene.reader, meter.desk.org, since=SINCE, until=UNTIL)
+    assert (answer["complete"], answer["rows"]) == (True, WEEK)
+
+
+def test_a_person_who_is_no_member_reads_no_workspace(meter: Meter, week: None) -> None:
+    for org in (meter.desk.org, new_id(), "not-an-id"):
+        response = meter.scene.stranger.browser.get(f"/v1/orgs/{org}/usage/cache?{urlencode({'since': SINCE})}")
+        assert (response.status_code, response.json()) == (404, {"error": "not_found"}), org
+
+
+NOW = datetime(2026, 11, 21, 12, 0, 0, 123000, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("since", "until", "span"),
+    [
+        ("2026-11-21T08:30:00.000Z", None, (datetime(2026, 11, 21, 8, 30, tzinfo=UTC), NOW)),
+        # exactly seven days
+        ("2026-11-14T12:00:00.123Z", None, (datetime(2026, 11, 14, 12, 0, 0, 123000, tzinfo=UTC), NOW)),
+        (
+            "2026-11-01T00:00:00.000Z",
+            "2026-11-08T00:00:00.000Z",
+            (datetime(2026, 11, 1, tzinfo=UTC), datetime(2026, 11, 8, tzinfo=UTC)),
+        ),
+    ],
+)
+def test_the_span_of_a_request(since: str, until: str | None, span: tuple[datetime, datetime]) -> None:
+    assert cache.asked(since, until, NOW) == span
+
+
+@pytest.mark.parametrize(
+    ("since", "until", "pointer"),
+    [
+        (None, None, "/since"),
+        (None, "2026-11-21T09:00:00.000Z", "/since"),
+        ("2026-11-21", None, "/since"),
+        ("2026-11-21T10:00:00Z", None, "/since"),
+        ("2026-11-21T10:00:00.000Z", "soon", "/until"),
+        ("2026-11-21T10:00:00.000Z", "2026-11-21T09:00:00.000Z", "/since"),  # it ends before it begins
+        ("2026-11-21T10:00:00.000Z", "2026-11-21T10:00:00.000Z", "/since"),  # an empty span
+        ("2026-11-21T12:00:00.124Z", None, "/since"),  # it begins after now
+        ("2026-11-14T12:00:00.122Z", None, "/since"),  # a millisecond more than seven days
+        ("2026-11-01T00:00:00.000Z", "2026-11-08T00:00:00.001Z", "/since"),
+    ],
+)
+def test_a_span_outside_the_bound_is_refused(since: str | None, until: str | None, pointer: str) -> None:
+    """The query the contract refuses (the test client checks requests against it) is refused by the hub too."""
+    with pytest.raises(HubError) as refused:
+        cache.asked(since, until, NOW)
+    assert refused.value.code == "request_invalid"
+    assert refused.value.detail == {"pointers": [pointer]}
+
+
+def test_a_span_of_more_than_seven_days_is_refused_by_the_route(meter: Meter) -> None:
+    query = urlencode({"since": "2026-11-01T00:00:00.000Z", "until": "2026-11-08T00:00:00.001Z"})
+    response = meter.scene.reader.browser.get(f"/v1/orgs/{meter.desk.org}/usage/cache?{query}")
+    assert response.status_code == 400, response.text
+    assert response.json()["error"] == "request_invalid"

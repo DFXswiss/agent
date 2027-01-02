@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/session-cache.response.json",
+  "title": "GET /v1/sessions/{session}/cache response",
+  "description": "Body of a successful response to GET /v1/sessions/{session}/cache (03-api.md section 4.6, contract change CACHE-LIFETIME): the prompt cache measurement of one session, summed by the hub per gap, change of the subscription and cache lifetime. A measurement beside the billing: requests the guest's gateway did not classify are in no row.",
+  "type": "object",
+  "properties": {
+    "session_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "rows": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "description": "the requests of one gap, change and lifetime",
+        "properties": {
+          "gap": {
+            "type": "string",
+            "enum": [
+              "first",
+              "lt5m",
+              "5m_60m",
+              "gt60m"
+            ],
+            "description": "the class of the time from the sending of the session's previous accepted model request to the sending of this one: under five minutes, five to sixty minutes, above; first for a request without one before it that the guest's gateway remembers"
+          },
+          "subscription_changed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "whether another subscription record served the request than the one before; null when that is not known: a first request, or a request whose record the gateway could not name"
+          },
+          "cache_ttl": {
+            "type": "string",
+            "enum": [
+              "none",
+              "5m",
+              "1h",
+              "mixed"
+            ],
+            "description": "the cache lifetime the request asked for: none without a cache mark, mixed with marks of both lifetimes"
+          },
+          "requests": {
+            "$ref": "../common.json#/$defs/count",
+            "description": "the accepted model requests of these classes"
+          },
+          "cache_read_tokens": {
+            "$ref": "../common.json#/$defs/count",
+            "description": "the tokens they read from the prompt cache"
+          },
+          "cache_write_tokens": {
+            "$ref": "../common.json#/$defs/count",
+            "description": "the tokens they wrote to the prompt cache"
+          },
+          "cache_write_5m_tokens": {
+            "$ref": "../common.json#/$defs/count",
+            "description": "of cache_write_tokens those the provider reported as written for five minutes; 0 where it reports no split"
+          },
+          "cache_write_1h_tokens": {
+            "$ref": "../common.json#/$defs/count",
+            "description": "of cache_write_tokens those the provider reported as written for one hour; 0 where it reports no split"
+          }
+        },
+        "required": [
+          "gap",
+          "subscription_changed",
+          "cache_ttl",
+          "requests",
+          "cache_read_tokens",
+          "cache_write_tokens",
+          "cache_write_5m_tokens",
+          "cache_write_1h_tokens"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "maxItems": 48,
+      "description": "one row per gap, change and lifetime the session has requests of, in the order of these three as text (an unknown change as unknown, between no and yes)"
+    }
+  },
+  "required": [
+    "session_id",
+    "rows"
+  ],
+  "additionalProperties": false
+}

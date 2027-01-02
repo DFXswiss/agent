@@ -29,7 +29,9 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import format_time, parse_time
+from agent_hub.crypto.errors import CryptoError
+from agent_hub.errors import HubError
 
 Connection = psycopg.Connection[Any]
 COUNTS = ("requests", "cache_read_tokens", "cache_write_tokens", "cache_write_5m_tokens", "cache_write_1h_tokens")
@@ -55,9 +57,11 @@ SESSION = f"SELECT gap, changed, ttl, {_SUMS} FROM hub.cache_usage WHERE session
 """The sums of one session, by the prefix of the primary key: at most 48 rows."""
 ORG = (
     f"SELECT model_id, gap, changed, ttl, {_SUMS} FROM hub.cache_usage"
-    " WHERE org_id = %s AND slot >= %s AND slot < %s GROUP BY 1, 2, 3, 4 ORDER BY 1, 2, 3, 4 LIMIT %s"
+    " WHERE org_id = %s AND slot >= %s AND slot < %s GROUP BY 1, 2, 3, 4"
+    ' ORDER BY model_id COLLATE "C", gap COLLATE "C", changed COLLATE "C", ttl COLLATE "C" LIMIT %s'
 )
-"""The sums of an organization's sessions over a span, by the index `cache_usage_org`."""
+"""The sums of an organization's sessions over a span, by the index `cache_usage_org`, in the order of their texts as
+bytes, the order `of_session` gives its rows."""
 
 Key = tuple[UUID, datetime, str, str, str, str, UUID, UUID]
 """The session, hour, model, gap, change and lifetime of a row of `hub.cache_usage`, then its organization and task,
@@ -117,13 +121,29 @@ def _order(row: Mapping[str, Any]) -> tuple[str, str, str]:
     return (row["gap"], CHANGED[row["subscription_changed"]], row["cache_ttl"])
 
 
-def span(since: datetime, until: datetime) -> bool:
-    """Whether `of_org` answers the span: it ends after it begins and is at most `SPAN_DAYS` days long."""
-    return since < until <= since + timedelta(days=SPAN_DAYS)
+def _moment(text: str, name: str) -> datetime:
+    """A time of a query in the form of the contract (`400 request_invalid` with its pointer otherwise)."""
+    try:
+        return parse_time(text)
+    except CryptoError:
+        raise HubError("request_invalid", detail={"pointers": [f"/{name}"]}) from None
+
+
+def asked(since: str | None, until: str | None, now: datetime) -> tuple[datetime, datetime]:
+    """The span of a request of `of_org`: `since` is required, `until` is `now` without one, and the span ends after it
+    begins and is at most `SPAN_DAYS` days long (`400 request_invalid` with the pointer of a missing or malformed
+    value, and `/since` for a span outside the bound)."""
+    if since is None:
+        raise HubError("request_invalid", detail={"pointers": ["/since"]})
+    begins = _moment(since, "since")
+    ends = now if until is None else _moment(until, "until")
+    if not begins < ends <= begins + timedelta(days=SPAN_DAYS):
+        raise HubError("request_invalid", detail={"pointers": ["/since"]})
+    return begins, ends
 
 
 def of_org(connection: Connection, org: UUID, since: datetime, until: datetime) -> dict[str, Any]:
-    """The answer of `GET /v1/orgs/{org}/usage/cache` (module docstring) for a span `span` admits: the rows of the
+    """The answer of `GET /v1/orgs/{org}/usage/cache` (module docstring) for a span `asked` admits: the rows of the
     hours that begin in it, by model, gap, change and lifetime. `since` is the full hour the span begins in, as the
     rows are stored. `complete` is false when more than `ORG_ROWS_MAX` rows exist; the answer then holds the first."""
     first = hour_of(since)

@@ -3936,7 +3936,8 @@ The backup exports none of them: a restored hub projects its audit again.
     Read per organization and span by `GET /v1/orgs/{org}/usage/hours` for the hours that are not in the day rows (ADR-2880)
     For a session of an admin's private organization, while the switch `admin_private_accesses` is on, a record released to an organization its owner is an active admin of counts as a record released to the session's organization (ADR-1907).
 - Table: `cache_usage`
-  - Columns: (`session_id`,`slot`,`model_id`,`gap`,`changed`,`ttl`) PK; `session_id` uuid, `slot` timestamptz (a full UTC hour), `model_id` text (≤ 200, `''`: none known), `gap` CHECK in (`first`,`lt5m`,`5m_60m`,`gt60m`), `changed` CHECK in (`yes`,`no`,`unknown`), `ttl` CHECK in (`none`,`5m`,`1h`,`mixed`), `org_id`, `task_id` uuid, `requests`, `cache_read_tokens`, `cache_write_tokens`, `cache_write_5m_tokens`, `cache_write_1h_tokens` (bigint ≥ 0);
+  - Columns: (`session_id`,`slot`,`model_id`,`gap`,`changed`,`ttl`) PK; `session_id` uuid, `slot` timestamptz (a full UTC hour), `model_id` text (≤ 200, `''`: none known), `gap` CHECK in (`first`,`lt5m`,`5m_60m`,`gt60m`), `changed` CHECK in (`yes`,`no`,`unknown`), `ttl` CHECK in (`none`,`5m`,`1h`,`mixed`), `org_id`, `task_id` uuid;
+    the counts `requests`, `cache_read_tokens`, `cache_write_tokens`, `cache_write_5m_tokens`, `cache_write_1h_tokens` (bigint ≥ 0);
     index (`org_id`,`slot`)
   - Notes: the prompt cache measurement of every session per hour, model, gap, change of the subscription and cache lifetime (contract change CACHE-LIFETIME, hub migration `20270102104500_cache_usage`).
     Every row of the `cache` of a `usage` item adds its counts, in the transaction of the item's counters and in one statement per push (`agent_hub.subscriptions.cache`).

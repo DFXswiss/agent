@@ -306,6 +306,8 @@ BOUNDS: dict[str, str] = {
         " organization who used it in the span (the membership, complete by design like /v1/orgs/{org}) and per access"
         " kind (closed list), each line the numbers of those hours"
     ),
+    # contract change CACHE-LIFETIME, agent_hub.subscriptions.cache.of_org: ORG_ROWS_MAX rows, then `complete` false
+    "/v1/orgs/{org}/usage/cache": "capped:2000",
     "/v1/me/subscriptions/summary": (
         "structural: per own subscription (at most 200 per provider) and per subscription of another owner the caller's"
         " sessions may use (every one, as `shared` of /v1/me/subscriptions, ADR-788) its figure,"
@@ -487,6 +489,8 @@ BOUNDS: dict[str, str] = {
     "/v1/scopes/{scope_id}/removed-events": "paged",  # `before` and `limit` (owner decision of 2026-12-15)
     "/v1/sessions/{session}": "capped:1000",
     "/v1/sessions/{session}/orchestrator": "structural: one session's availability and newest pairing",
+    # contract change CACHE-LIFETIME, agent_hub.subscriptions.cache.of_session: 4 gaps, 3 changes, 4 lifetimes
+    "/v1/sessions/{session}/cache": "capped:48",
     "/v1/stream": "structural: the live channel, bounded per connection (4 096 frames / 8 MiB, then resync)",
     "/v1/tasks/{task}": "capped:100",
     "/v1/tasks/{task}/charges": "paged",

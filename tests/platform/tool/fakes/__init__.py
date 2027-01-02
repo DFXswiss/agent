@@ -14,6 +14,7 @@ INSTALLERS: tuple[str, ...] = (
     "admission",
     "billing",
     "consumption",
+    "cacheusage",
     "community",
     "identities",
     "mailboxes",

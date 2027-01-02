@@ -277,6 +277,14 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Screen: screens/subscriptions, the chart at the top (the course of "net x% free" per category – "DFX Workspace", "View only" – and provider over 1, 5 or 24 hours, 7, 30 or 90 days, following the switch "Fable"; gaps where nothing was measured; the hub's course, SUB-HISTORY, ADR-091 §3c and §3e)
   - Command: `subscriptions history --range --fable`
   - State: done
+- Action: subscriptions-cache
+  - Screen: none yet (the prompt cache measurement of a workspace's sessions over a span, per model, gap, change of the subscription and cache lifetime, contract change CACHE-LIFETIME: the order that brought it named one command and no web page)
+  - Command: `subscriptions cache --org --since --until`
+  - State: done
+- Action: session-cache
+  - Screen: none yet (the prompt cache measurement of one session, per gap, change of the subscription and cache lifetime, contract change CACHE-LIFETIME: the order that brought it named one command and no web page)
+  - Command: `session cache --session`
+  - State: done
 - Action: subscriptions-limits
   - Screen: screens/subscriptions, the page "Refusals and limits" of one own subscription (`/subscriptions/limits/:subscription`, from its third level on the full list): every limit the hub made of it, newest first, with kind, time, status, model, record version, reason, until, what ended it and when, session, task and device (`GET /v1/subscriptions/{id}/limits`, SUB-LIMITS)
   - Command: `subscriptions limits --id --cursor`
@@ -1781,6 +1789,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: org-kas-store, org-kas-move
 - Route: `GET /v1/orgs/{org}/usage/hours`
   - Actions: subscriptions-workspace-hours
+- Route: `GET /v1/orgs/{org}/usage/cache`
+  - Actions: subscriptions-cache
 - Route: `GET /v1/subscriptions/{id}`
   - Actions: subscriptions-list, subscriptions-edit, subscriptions-use, subscriptions-logout
 - Route: `GET /v1/subscriptions/{id}/limits`
@@ -2265,6 +2275,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: session-view, monitoring, session-workvm, task-runtime, triggered-by
 - Route: `POST /v1/sessions/{session}/control`
   - Actions: session-control
+- Route: `GET /v1/sessions/{session}/cache`
+  - Actions: session-cache
 - Route: `GET /v1/sessions/{session}/orchestrator`
   - Actions: session-orchestrator
 - Route: `POST /v1/sessions/{session}/orchestrator`

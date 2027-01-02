@@ -478,6 +478,8 @@ PARITY = [
     ["api", "GET", "/v1/me"],
     ["community", "post"],
     ["session", "workvm", "--session", "s"],
+    ["session", "cache", "--session", "s"],
+    ["subscriptions", "cache", "--org", "o"],
     ["credentials", "list"],
     ["passkey", "list"],
     ["agents", "list"],

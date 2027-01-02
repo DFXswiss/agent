@@ -8,6 +8,8 @@
 | `GET /v1/me/subscriptions/summary` | `user`: the figures of "My subscriptions" (`summary`, ADR-091 §3e) |
 | `GET /v1/me/subscriptions/usage/hours` | `user`: the tokens per hour (`hours.answer`, SUB-HOURS) |
 | `GET /v1/orgs/{org}/usage/hours` | `org:member`: a workspace's tokens per hour (`tokens.answer`, ADR-896 §8) |
+| `GET /v1/orgs/{org}/usage/cache` | `org:member`: a workspace's prompt cache measurement (`cache.of_org`) |
+| `GET /v1/sessions/{session}/cache` | `task:read`: a session's prompt cache measurement (`cache.of_session`) |
 | `GET /v1/subscriptions/{id}` | `user`: an own subscription record |
 | `GET /v1/subscriptions/{id}/limits` | `user`: the history of an own record's limits (`refusals.answer`, SUB-LIMITS) |
 | `PUT /v1/subscriptions/{id}` | `user`: an own subscription (the primary record only with its `use`) |
@@ -141,6 +143,7 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.subscriptions import (
     accounts,
     addresses,
+    cache,
     checks,
     choice,
     hours,
@@ -1970,3 +1973,44 @@ async def post_org_rotation_finish(
     listnames.named(orgs=(found,), everyone=True)
     notices.hint_devices(rotated.devices, found)
     return {"epoch": body.epoch, "records": count}
+
+
+def _session_cache(context: HubContext, user: UUID, session: UUID) -> dict[str, Any]:
+    def work(connection: Any) -> dict[str, Any]:
+        found = connection.execute("SELECT wg_id FROM hub.session WHERE id = %s", (session,)).fetchone()
+        if found is None:
+            raise HubError("not_found")
+        rights.require(connection, user, rights.TASK_READ, wg_id=found[0])
+        return cache.of_session(connection, session)
+
+    return snapshot.read(context.pool, work)
+
+
+@router.get("/v1/sessions/{session}/cache", auth="browser", right="task:read", read_resource="session.cache")
+async def get_session_cache(context: Context, principal: CurrentPrincipal, session: str) -> dict[str, Any]:
+    """The prompt cache measurement of one session (`cache.of_session`, contract change CACHE-LIFETIME): per gap,
+    change of the subscription and cache lifetime the requests and their cache tokens. Whoever may read the session's
+    task reads it; anybody else gets `404 not_found`, as for an unknown session."""
+    return await asyncio.to_thread(_session_cache, context, user_id(principal), path_id(session))
+
+
+def _org_cache(context: HubContext, user: UUID, org: UUID, since: datetime, until: datetime) -> dict[str, Any]:
+    def work(connection: Any) -> dict[str, Any]:
+        rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
+        return cache.of_org(connection, org, since, until)
+
+    return snapshot.read(context.pool, work)
+
+
+@router.get("/v1/orgs/{org}/usage/cache", auth="browser", right="org:member", read_resource="org.usage.cache")
+async def get_org_usage_cache(
+    context: Context, principal: CurrentPrincipal, org: str, *, since: str | None = None, until: str | None = None
+) -> dict[str, Any]:
+    """The prompt cache measurement of the sessions of the workspace `org` over a span (`cache.of_org`, contract change
+    CACHE-LIFETIME): per model, gap, change of the subscription and cache lifetime the requests and their cache tokens.
+    `since` is required, `until` is now without one, and the span is at most `cache.SPAN_DAYS` days (`cache.asked`:
+    `400 request_invalid` with the pointer otherwise). Every active member reads it; anybody else gets `404
+    not_found`, as for an unknown organization."""
+    user, found = user_id(principal), path_id(org)
+    begins, ends = cache.asked(since, until, context.clock())
+    return await asyncio.to_thread(_org_cache, context, user, found, begins, ends)

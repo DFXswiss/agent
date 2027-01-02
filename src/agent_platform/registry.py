@@ -17,6 +17,7 @@ from agent_platform import (
     billing,
     boards,
     browser,
+    cacheusage,
     cistart,
     community,
     connector,
@@ -168,6 +169,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     todos.register,
     subscriptions.register,
     subhours.register,
+    cacheusage.register,  # after `subhours`: its commands join the groups `session` and `subscriptions`
     subhistory.register,
     subsummary.register,
     mailboxes.register,

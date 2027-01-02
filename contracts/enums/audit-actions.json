@@ -54,6 +54,10 @@
       "group": "read"
     },
     {
+      "action": "read.session.cache",
+      "group": "read"
+    },
+    {
       "action": "read.device.orchestrator",
       "group": "read"
     },
@@ -1103,6 +1107,10 @@
     },
     {
       "action": "read.org.usage.hours",
+      "group": "read"
+    },
+    {
+      "action": "read.org.usage.cache",
       "group": "read"
     },
     {

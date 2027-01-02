@@ -1,0 +1,28 @@
+{
+  "description": "Endpoints of the contract change CACHE-LIFETIME: the prompt cache measurement of one session, for everybody who may read its task (03-api.md section 4.6), and of a whole workspace over a span, for its members (section 4.8).",
+  "rights": [
+    "task:read",
+    "org:member"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/sessions/{session}/cache",
+      "rights": [
+        "task:read"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/usage/cache",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.8"
+    }
+  ]
+}

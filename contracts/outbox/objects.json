@@ -694,9 +694,13 @@
                 "description": "the class of the time from the sending of the session's previous accepted request to the sending of this one: under five minutes, five to sixty minutes, above; first for the first accepted request since the guest's API process started"
               },
               "subscription_changed": {
-                "type": [
-                  "boolean",
-                  "null"
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
                 ],
                 "description": "whether another subscription record served the request than the session's previous accepted request; null when that is not known (gap first, or the record of either request is not known)"
               },
