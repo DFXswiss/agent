@@ -1314,7 +1314,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     exactly one of `session_id` - the acting session of a succeeded operation, `id` the operation - and `user_id` - a person who asked, role `asked`; `sealed` the body of `04-crypto.md` §4.11a bound to the row's task and origin);
     `tasks` every task named, the link's task first (at most 100), `{task_id,state,created_at,sessions,sessions_truncated}` with its sessions oldest first (at most 200: `{session_id,parent_session_id,depth,state,model_id,model_label?,created_at,ended_at}`, main sessions and the subagents under them);
     neither link nor row: the empty form (`link` null, no rows, no tasks), so a `404` means a hub without this route; the clients show `truncated`, `tasks_truncated` and `sessions_truncated` as an incomplete list; read audit `read.workgroup.pr_involvement`.
-    With `?before=&limit=` (LISTS-TOOK-PART; `limit` default 10, max 20) one page of the tasks, the one that took part last first, with `next_before` and `total` (every task once; null: more than 1000, not counted): `involved` holds at most 10 rows of each task of the page, `sessions` its 20 oldest and those the rows name, `link` stands on every page;
+    With `?before=&limit=` (LISTS-TOOK-PART; `limit` default 10, max 20) one page of the tasks, the one that took part last first, with `next_before` and `total` (every task once, the stored number): `involved` holds at most 10 rows of each task of the page, `sessions` its 20 oldest and those the rows name, `link` stands on every page;
     `first_review_at` is the time of the first review of the pull request or null, and a row with the role `reviewed` carries `review`, the number of its reviewing session within the task (absent behind the 1000 oldest reviews of a tag)
 - Endpoint: `POST /v1/workgroups/{wg}/pr-involvement` **(ADR-650)**
   - Right: wg:write
@@ -1330,7 +1330,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     with `&made=1` such a page (10 tasks without `limit`) and beside it, whatever its tasks, `made` `[{wg_id,epoch,tag,row}]`, the at most 10 oldest rows of all named tags in which a session created or adopted the pull request,
     and `made_tasks`, the tasks of these rows, then of the links of devices, then of those of persons, each the oldest first, at most 10: the candidates for who answers for the pull request, of which the client takes the first it can verify (LISTS-TOOK-PART-MADE); only with it `limit` may be 0, for a page without a task and `next_before` null;
     with `&sort=` `newest` (the order without it) or `oldest` such a page in that order, the second one the first the other way round, over every task the hub reads for `total`:
-    the tasks of at most 1000 pairs of a task and a tag with involvement rows, and the tasks of the links, which are read apart and count toward no such pair; with more pairs `total` is null (anything else `400 request_invalid` at `/sort`; no order by title or person, which the hub holds only sealed; LISTS-TOOK-PART-SORT);
+    of one tag with tasks the order and `total` are stored (KONZEPT E-101); of several the tasks of at most 1000 stored pairs of a task and a tag are merged, and with more pairs `total` is null (anything else `400 request_invalid` at `/sort`; no order by title or person, which the hub holds only sealed; LISTS-TOOK-PART-SORT);
     the hub finds the tags through the keys of `pr_link` and `pr_involvement` (no scan over tasks, no GitHub call); read audit `read.me.pr_involvement`
 - Endpoint: `POST /v1/me/pr-involvement` **(LISTS-TOOK-PART-MADE)**
   - Right: user
@@ -1568,6 +1568,15 @@ The platform never writes an allowed-signers list: the line of a retired approva
     counted by the hub from the database; `org_subscription_requests`: the part of it that is the organizations' the caller administers, ADR-1892, 0 without one, SUB-OVERVIEW-COUNTS): `summary` is the answer of `GET /v1/orgs/{org}/attention/summary` for every org the caller is an active member of, newest org first as in `GET /v1/me`;
     `total` every counter summed over them – the tiles of the sub-page of the situations, their sum and "Finished today" over every organization of the user, computed by the hub and shown by the web client and `status --overview` as they are
     (the web client's start page shows none of the situations and links that sub-page, 06-web.md §4.0, ADR-3861)
+- Endpoint: `GET /v1/me/attention/organizations` **(new, LISTS-ELSEWHERE)**
+  - Right: user (active memberships and readable workgroups only)
+  - Request → Response: `?of=&without=&since=&before=&limit=` → `{rows:[{org_id,tasks}],total,next_before}`: the caller's organizations other than `without` with at least one task of `of`, each with their number, newest organization first as in `GET /v1/me`; `limit` default 10, max 10;
+    `of` (required) is a situation of the open tasks (`answer`, `person`, `merge`, `decision`, `stuck`, `paused`, `pull`, `result`, `todo`, `unknown`, `pending` or `working`), `open` for all open tasks (`open_total`), or `done` for the closed ones since `since` (`closed_since`); `without` (required) is the organization the page shows itself;
+    `total` is how many organizations these are, the same on every page, and null while the hub has not counted them or for a `without` the caller is no member of.
+    From a change of the caller's memberships or accesses until the hub counted it, `rows` is empty and `total` null, except for `of=done`.
+    The numbers and the total are stored and counted outside the request after every change (KONZEPT E-101, job `attention.organizations`), and the frame `attention_orgs` (§5) tells the person's open pages;
+    only those of `of=done` are counted while the hub answers, because its day begins at the browser's local midnight: `since` is allowed only there, at most two days back (else `400 request_invalid` at `/since`), default the last 24 h.
+    Read log `read.me.attention.organizations`
 - Endpoint: `GET /v1/me/open-steps` **(new, ADR-2911)**
   - Right: user (rows of readable workgroups only)
   - Request → Response: `?before=&limit=` → `{items:[{task:task_row,attention:attention_row}],next_before,total}`: the tasks that wait for the caller (`needs_decision/assigned` with the caller as `ref_id`) across every organization of the caller, `total` their number whatever the page;
@@ -6808,6 +6817,8 @@ A refused client waits the
   - Data: `{}` – an item of the operations page appeared, left, changed or was measured again (ADR-4753, §4.17), to the user channel of each platform admin; the client reads `GET /v1/platform/operations` again
 - Frame: `platform_ops_sources`
   - Data: `{}`: an operations source was registered or retired, or results were stored, also unchanged ones, or ended (ADR-4755, §4.11c), to the user channel of each platform admin; the page reads the list again
+- Frame: `attention_orgs`
+  - Data: `{}`: how many tasks of a situation the organizations of the person have changed, the closed tasks of a workgroup the person reads did, or the person's memberships or accesses did (LISTS-ELSEWHERE, §4.6), to the person's user channel after the count; content-free, a page that shows `GET /v1/me/attention/organizations` reads it again
 - Frame: `device_waiting`
   - Data: `{device_id, operations_waiting}`: the operations of the device that wait for their start changed (§4.5), to the browsers of each organization that lists the device and to the user channel of each person who reads the platform overview.
     Of this value and that of a list the newer `at` counts; after a reconnect the client reads its list again
@@ -8485,6 +8496,7 @@ previous item) and the runner re-seals it with the current epoch.
 One push stands beside that order (`ahead: true`, `agent_hub.outbox.ahead`, [ADR-048](../adr/048-outbox-push-pacing-start-to-start.md)): the steps `vm_assigning` and `vm_ready` of one session's start, each at most once, ascending and without `resync` (else `400 request_invalid`), sent before older items of the device, in whose outbox they stay as well.
 The hub takes them in one transaction by the rules of `session_transition`, moves no stream position, writes no receipt and asks for no missing item; `acked_through` is the position as it stands.
 A step the hub has already - the same session, state, device time and device - changes nothing: once the session has gone on it is `replayed`, whether it comes with the outbox or ahead again; while the session still stands in that state it is `ok`.
+One thing such a copy still brings: `vm_id` for an open session that has no VM, since a VM from the pool belongs to a workgroup only once its own `vm_state` has come with the outbox.
 `replayed` says nothing of the session's present state, which the runner reads from `GET /v1/device/state`.
 A step the state machine refuses names the hub's state as in the outbox; its audit row comes with the item of the outbox.
 To a hub that sends `start_steps_ahead` the push may also hold the steps after `vm_ready`: `sandbox_ready`, `agent_starting`, `prompt_delivering` and last the `failed` that ends the start.
