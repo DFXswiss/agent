@@ -1,5 +1,5 @@
-"""U-HUB-stepconfirm (timing of the state, ADR-1191): `GET /v1/me/step-confirmations/{confirmation_id}` answers each call
-within the maximum in the hub's process, on a real PostgreSQL, and so does its statement.
+"""U-HUB-stepconfirm (timing of the state, ADR-1191): `GET /v1/me/step-confirmations/{confirmation_id}` answers each
+call within the maximum in the hub's process, on a real PostgreSQL, and so does its statement.
 
 The volume is the one of `test_step_confirmation_timing.py` (`seed`): 200,000 confirmations of other users and agents
 and 2,000 of the measured user. Every one of `CALLS` calls of an agent is below the maximum, measured around the hub
@@ -57,7 +57,7 @@ def test_the_state_of_a_confirmation_stays_below_the_maximum(
     measured = {name: bench.measure(name, calls=CALLS, warm=WARM) for name in bench.routes}
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
-    pool = hub.pool
+    pool: Any = hub.pool
     first, warm = statement_figures(
         lambda: psycopg.connect(pool.conninfo, **(pool.kwargs or {})), STATEMENT, (UUID(polled), UUID(user))
     )

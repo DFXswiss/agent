@@ -963,6 +963,8 @@ GET /v1/me/step-confirmations,1.8,2026-12-26T10:58:32.445Z,,500,
 
 POST /v1/me/step-confirmations/search,0,0,,500,
 
+GET /v1/me/step-confirmations/{confirmation_id},0,0,,500,
+
 POST /v1/me/step-confirmations/{confirmation_id}/confirm,3.2,2026-12-26T10:58:32.012Z,,500,
 
 POST /v1/me/step-confirmations/{confirmation_id}/decline,2.0,2026-12-26T09:30:05.486Z,,500,
