@@ -405,10 +405,12 @@ def test_a_subscription_that_does_not_cover_the_model_of_a_session(keys: Keys) -
 
 def _stored(keys: Keys, owner: str, kind: str = SUBSCRIPTION, **options: Any) -> list[str]:
     """The occasion of a stored (or removed) record of the owner, as the credential routes leave it, decided as the
-    worker decides it after the answer; the sessions decided."""
+    worker decides it after the answer; the sessions decided. The write of a further subscription's record of a model
+    access also names the stored model lists (`pending_support.left`)."""
     return left(
         keys,
         lambda connection, effects: pending.credential(connection, effects, UUID(owner), kind, _now(keys), **options),
+        lists=options.get("record") is not None and kind in occasions.KINDS,
     )
 
 

@@ -80,10 +80,10 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 |---|---|---|---|---|
 | high | 139 | 16 | 4 | 159 |
 | medium | 193 | 29 | 14 | 236 |
-| low | 95 | 24 | 95 | 214 |
-| total | 427 | 69 | 113 | 609 |
+| low | 95 | 24 | 96 | 215 |
+| total | 427 | 69 | 114 | 610 |
 
-609 items in 1096 modules; 570 modules decide nothing (their line in the module table names why).
+610 items in 1102 modules; 574 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -140,6 +140,9 @@ On 2027-01-02 two names the guard's lists had held as deciding nothing got the s
 `_scheduled` of `src/agent_runner/model/retry.py` takes the device's own waits and counts when the hub sends no schedule: MQ-37, verdict "moves", WP-22.
 `RECEIPT_S` of `src/agent_runner/sync/push.py` is the age of an item up to which a conflict whose receipt the hub deleted is repaired instead of stopping the push: CT-26, verdict "moves", WP-17.
 No item and no module line was added, and the figures were counted again from the summary and the module table, which held two module lines more than the counts above said, one of them without an item: 609 items, 1096 module lines, of which 570 name no item.
+On 2027-01-02 the module lines of `src/agent_runner/jsontext.py` and `src/agent_runner/workvm/browser_rules.py`, which #5582 had added to the detail files alone, were added; neither names an item.
+The item CT-45 (the size of the pieces a checkpoint is uploaded in, by the measured speed of the device's own link, which #5600 added and the inventory had missed) was added with the verdict "stays", with the module line of `src/agent_runner/contexts/pace.py`.
+The figures were counted again, with module lines no count above included: 610 items, 1102 module lines, of which 574 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -3897,7 +3900,7 @@ covers that.
   - Verdict: moves
   - Kind: schedule, threshold, choose
   - Where: `src/agent_runner/terminal/requests.py` `ready`, `wake`, `_attach` (145-187, 410); `src/agent_runner/prompts/deliver.py` `wake_session` (972)
-  - Decides: that a suspended session is resumed (with the VM choice of SE-35) when a person's window asks for it, how long its pane is awaited (180 s), and that it goes back to `suspended` when the wake could not be sent.
+  - Decides: that a suspended session is resumed (with the VM choice of SE-35) when a person's window asks for it, how long its pane is awaited (180 s from the start of the request, the resume included), and that it goes back to `suspended` when the wake could not be sent.
     Whether the terminal is granted is the hub's answer: the device grants it only after the header `Agent-Terminal-Held` and refuses it at a hub of an older release (ADR-4681 section 8).
     The release brings the hub before the runners, so that refusal is short-lived.
   - Package: WP-07
@@ -4295,6 +4298,14 @@ covers that.
   - Kind: admit, threshold, schedule
   - Where: `src/agent_runner/metrics/outbox.py` `OutboxSink.offer` (195)
   - Decides: that samples wait while the WebSocket is closed or the outbox backlog is 1000 or more (other items go first), and that samples older than 48 h are deleted.
+  - Package: -
+- ID: CT-45
+  - Risk: low
+  - Verdict: stays
+  - Kind: measure-decide, threshold, local-state
+  - Where: `src/agent_runner/contexts/pace.py` `Pace.piece_bytes`, `Pace.answered`, `FAST_SECONDS`, `SLOW_SECONDS`, `HOLD_SECONDS`, `SMALL_SEEN`, `LARGE_SEEN`; called by `src/agent_runner/contexts/checkpoint.py`
+  - Decides: whether a checkpoint is cut into pieces of 256 KiB or of 1 MiB: large ones once the fastest of the last 16 small pieces was answered within 0.125 s, and small ones again for an hour when none of the last 4 large pieces was answered within 0.3 s.
+    Only the transport of a checkpoint differs; what is saved and when is CT-01 to CT-04.
   - Package: -
 - ID: DV-06
   - Risk: low
@@ -4898,7 +4909,7 @@ covers that.
 |---|---|---|
 | CI, model access and quota | [ci-model-quota.md](runner-logic-inventory/ci-model-quota.md) | 52 |
 | configuration, installation and small modules | [config-install.md](runner-logic-inventory/config-install.md) | 42 |
-| contexts, sync, store, metrics and queries | [contexts.md](runner-logic-inventory/contexts.md) | 43 |
+| contexts, sync, store, metrics and queries | [contexts.md](runner-logic-inventory/contexts.md) | 44 |
 | credentials, logins, keys and organizations | [credentials.md](runner-logic-inventory/credentials.md) | 59 |
 | GitHub, part A | [github-a.md](runner-logic-inventory/github-a.md) | 54 |
 | GitHub, part B | [github-b.md](runner-logic-inventory/github-b.md) | 49 |
@@ -5489,6 +5500,8 @@ covers that.
   - Items: CT-44
 - Module: `src/agent_runner/contexts/outcomes.py`
   - Items: CT-23
+- Module: `src/agent_runner/contexts/pace.py`
+  - Items: CT-45
 - Module: `src/agent_runner/contexts/prlinks.py`
   - Items: CT-21
 - Module: `src/agent_runner/contexts/rest.py`
@@ -6030,6 +6043,8 @@ covers that.
   - Items: none - starts the task of `release_order.py`
 - Module: `src/agent_runner/install/update.py`
   - Items: MI-35
+- Module: `src/agent_runner/jsontext.py`
+  - Items: none - formal check of a JSON value
 - Module: `src/agent_runner/lifecycle.py`
   - Items: none - own process lifecycle
 - Module: `src/agent_runner/login/__init__.py`
@@ -6873,6 +6888,8 @@ covers that.
   - Items: CT-10
 - Module: `src/agent_runner/sync/shutdown.py`
   - Items: none - flush on stop
+- Module: `src/agent_runner/sync/starts.py`
+  - Items: none - sends the steps of a start before the older items, the hub decides what they change (ADR-048)
 - Module: `src/agent_runner/sync/tasks.py`
   - Items: CT-28
 - Module: `src/agent_runner/sync/ws.py`
@@ -7050,6 +7067,8 @@ covers that.
   - Items: RV-12, WV-32, WV-35
 - Module: `src/agent_runner/workvm/browser_records.py`
   - Items: none - store rows only
+- Module: `src/agent_runner/workvm/browser_rules.py`
+  - Items: none - formal argument rules of the browser tools
 - Module: `src/agent_runner/workvm/calls.py`
   - Items: none - carries the calls of a work VM the hub placed on another device (ML-18) over the phase `calls` of the device sockets and hands the call key from the source to the target sealed and signed; it decides nothing: the placement and the admission of each end are the hub's (transport, format)
   - `KEY_SECONDS` (transport): how long the target waits for the key record after its end paired before it leaves the stream

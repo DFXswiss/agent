@@ -355,6 +355,7 @@ runs under its session's lock. Each ends with its hand-over, also one without an
 once the guest's refusal of the registration is stored, when that failed at first (`notices.delivery._store_answers`).
 While one is under way its own attempt is bound, so the refusal of the attempt before it marks no row
 (`prompt_refused`) and is kept here: a guest that does not take the registration had refused the only text it held.
+Where no attempt was bound, that is not proven and may not count (`notices.delivery.HOLDS`).
 Written and read under the lock of the prompt's row, so neither side misses the other. The transaction or the savepoint
 of a refusal can still be rolled back after that, so the refusal writes the row and counts only while the row has the
 version it wrote: a rollback brings the version before back, and a refusal read again writes one of its own."""

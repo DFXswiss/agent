@@ -645,7 +645,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - where: `src/agent_runner/terminal/requests.py` `ready`, `wake`, `_attach` (145-187, 410); `src/agent_runner/prompts/deliver.py` `wake_session` (972)
 - names: agent_runner.terminal.requests:ready, agent_runner.terminal.requests:wake, agent_runner.terminal.requests:WAKE_SECONDS, agent_runner.terminal.requests:PANE_STATES, agent_runner.terminal.requests:HOST_KEY_SECONDS, agent_runner.prompts.deliver:Deliverer.wake_session, agent_runner.prompts.resume:Resumer.wake
 - kind: schedule, threshold, choose
-- decides: that a suspended session is resumed (with the VM choice of SE-35) when a person's window asks for it, how long its pane is awaited (180 s), and that it goes back to `suspended` when the wake could not be sent.
+- decides: that a suspended session is resumed (with the VM choice of SE-35) when a person's window asks for it, how long its pane is awaited (180 s from the start of the request, the resume included), and that it goes back to `suspended` when the wake could not be sent.
 - inputs: the device request (the hub cannot read its body), local session state.
 - hub knows today: the request's header and, later, the `resuming` transition with `terminal_wake`; the hub checks the person's right only at the pairing, after the wake.
 - two devices differ: none in policy; the resume uses capacity the hub did not place.
