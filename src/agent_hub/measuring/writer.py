@@ -34,8 +34,8 @@ from agent_hub.pulls import lists
 ROLE, OPERATION = "coordinator", "measuring.results"
 NOTHING_CHANGED = "nothing_changed"
 """The code of a run with nothing to propose: each of its rows is newer on develop, stands there in a line nobody can
-read, is no longer in the list there, does not fit there, or came back without a sound new line
-(`agent_hub.measuring.publish.sound`)."""
+read, is no longer in the list there, does not fit there, has an ignore nobody can judge, or came back without a sound
+new line (`agent_hub.measuring.publish.sound`)."""
 
 
 class NotWritten(Exception):
@@ -76,10 +76,23 @@ class Written:
     text: str
 
 
-Text = Callable[[Mapping[str, tuple[str, ...]], Sequence[Change], Sequence[Change], Sequence[Change]], tuple[str, str]]
-"""Makes the title and the text of the pull request from the rows of each file that are newer on develop, from the
-changes no list takes (`rows.Carried.refused`), from those a line nobody can read holds back (`unreadable`) and from
-those of a row that is no longer in its list (`gone`)."""
+@dataclass(frozen=True)
+class Outcome:
+    """What became of the changes of a run in the lists of develop, over all files (`rows.Carried`): the rows that are
+    newer there by the path of their file, the changes no list takes, those a line nobody can read holds back, those of
+    a row that left its list, those whose ignore nobody can judge, and the lines the lists got."""
+
+    newer: Mapping[str, tuple[str, ...]]
+    refused: Sequence[Change] = ()
+    unreadable: Sequence[Change] = ()
+    gone: Sequence[Change] = ()
+    moved: Sequence[Change] = ()
+    entered: Sequence[Change] = ()
+
+
+Text = Callable[[Outcome], tuple[str, str]]
+"""Makes the title and the text of the pull request from what became of the changes; asked once, before the commit is
+kept (`Proposal.keep`)."""
 
 
 @dataclass(frozen=True)
@@ -89,7 +102,8 @@ class Proposal:
     own, whoever else could write one that looks the same, and can say what it holds. `refreshes` is the open pull
     request of a run that has ended: its new commit is then in the hub's record of pending refreshes, and is brought
     there as one that broke off is (`Repository.finish`), so the record is asked again before both writes. `ignored`
-    says by the name of a list what its rows are ignored until on develop, as the hub read it last."""
+    says by the name of a list what its rows are ignored until on develop, and which rows left it, as the hub read it
+    last."""
 
     message: str
     text: Text
@@ -157,13 +171,12 @@ class Repository:
 
     def write(self, standing: Standing, changes: Mapping[str, Sequence[Change]], proposal: Proposal) -> Written:
         """Write the commit and the pull request with the changed lines of each file (module docstring)."""
-        texts, newer, refused, unreadable, gone = self._carried(standing.base, changes, proposal.ignored)
-        out = sum(map(len, newer.values())) + len(refused) + len(unreadable) + len(gone)
-        if out == sum(map(len, changes.values())):
+        texts, outcome = self._carried(standing.base, changes, proposal.ignored)
+        if not outcome.entered:
             raise NotWritten(NOTHING_CHANGED)
         files = [{"path": path, "mode": "100644", "type": "blob", "content": text} for path, text in texts.items()]
         tree = str(self._ask("tree", "POST", "git/trees", json={"base_tree": standing.base, "tree": files})["sha"])
-        title, body = proposal.text(newer, refused, unreadable, gone)
+        title, body = proposal.text(outcome)
         commit = self._commit(standing, tree, proposal, body)
         if proposal.refreshes is not None:
             self.finish(proposal.refreshes, commit, title, body)
@@ -186,26 +199,29 @@ class Repository:
 
     def _carried(
         self, base: str, changes: Mapping[str, Sequence[Change]], ignored: Mapping[str, Ignored]
-    ) -> tuple[dict[str, str], dict[str, tuple[str, ...]], list[Change], list[Change], list[Change]]:
-        """The text of each file with its changed lines on this head of develop, the rows that are newer there, the
-        changes a file does not take, those a line nobody can read holds back, and those of a row that left the file.
-        What the hub knows of the ignores (`ignored`) counts only while it is of exactly these files: an entry may have
-        taken one back since."""
-        texts, newer = {}, {}
-        refused: list[Change] = []
-        unreadable: list[Change] = []
-        gone: list[Change] = []
+    ) -> tuple[dict[str, str], Outcome]:
+        """The text of each file with its changed lines on this head of develop, and what became of every change. What
+        the hub knows of the ignores and of the rows that left a list (`ignored`) counts only while it is of exactly
+        these files: an entry may have taken one back since."""
+        found = {}
         for path, lines in changes.items():
             name = lines[0].list
             held, entries, mark = self._list(name, path, base)
             known = ignored.get(name)
-            until = known.until if known is not None and known.mark == mark else None
-            carried = carry(held, lines, entries=entries, ignored=until)
-            texts[path], newer[path] = carried.text, carried.newer
-            refused += carried.refused
-            unreadable += carried.unreadable
-            gone += carried.gone
-        return texts, newer, refused, unreadable, gone
+            if known is not None and known.mark == mark:
+                found[path] = carry(held, lines, entries=entries, ignored=known.until, left=known.left)
+            else:
+                found[path] = carry(held, lines, entries=entries)
+        every = found.values()
+        outcome = Outcome(
+            newer={path: one.newer for path, one in found.items()},
+            refused=[change for one in every for change in one.refused],
+            unreadable=[change for one in every for change in one.unreadable],
+            gone=[change for one in every for change in one.gone],
+            moved=[change for one in every for change in one.moved],
+            entered=[change for one in every for change in one.entered],
+        )
+        return {path: one.text for path, one in found.items()}, outcome
 
     def _move(self, commit: str) -> None:
         """Move the branch forward to the commit, never by force."""

@@ -2679,6 +2679,7 @@ From 04:45 on the night ends such a run and measures its rows with its own.
    A row without such a line has no result, and no row runs twice.
    It may also name a command `ready`, which the program runs once after a red test run, for at most 30 seconds (`READY_LIMIT_S`).
    When that fails, the VM was at fault: the row has no result, and the VM is lost with the reason `setup_failed`, as after a failed `setup`; otherwise the red result stands.
+   A `ready` that is too long for the system to start is a wrong definition (`definition_invalid`), not a failed VM.
    A program that does not know a key of the file ignores it, and the hub never reads the file.
    Around every endpoint the program times a fixed piece of work of its own.
    When that took more than twice its fastest, something else was at work on the device, and the value is left out as not finished.

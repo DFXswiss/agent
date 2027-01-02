@@ -110,13 +110,18 @@ _TRIED = (
     " WHERE m.org_id = %(org)s AND m.repo_id = %(repo)s AND m.night IS NULL AND m.started_by IS NULL"
     " AND m.reason IS DISTINCT FROM %(taken)s GROUP BY r.list, r.entry, due_at)"
     " SELECT t.list, t.entry, t.due_at, t.tries, m.state, m.reason, m.ended_at, r.at IS NOT NULL, r.was IS NOT NULL,"
-    " j.reason, e.reason, p.state, m.number FROM tried t JOIN hub.measuring_run m ON m.id = t.last"
+    " j.reason, e.reason, CASE WHEN (SELECT n.left_out->t.list ? t.entry FROM hub.measuring_run n"
+    " WHERE n.org_id = m.org_id AND n.repo_id = m.repo_id AND n.number = m.number AND n.state = 'done'"
+    " ORDER BY n.created_at DESC, n.id DESC LIMIT 1) THEN NULL ELSE p.state END, m.number"
+    " FROM tried t JOIN hub.measuring_run m ON m.id = t.last"
     " JOIN hub.measuring_row r ON r.run_id = m.id AND r.list = t.list AND r.entry = t.entry"
     " JOIN hub.measuring_job j ON j.id = r.job_id LEFT JOIN hub.measuring_job e ON e.id = r.enter_job_id"
     " LEFT JOIN hub.core_pull p ON p.repo_id = m.repo_id AND p.number = m.number"
 )
 """The rows this job had runs for within the lead time of their present expiry, with how many and what became of the
-last one. A run that took a row along before (`TOGETHER`) is none of them, nor one from before a newer result."""
+last one. A run that took a row along before (`TOGETHER`) is none of them, nor one from before a newer result. A pull
+request whose newest commit does not hold the row (`publish.carried`) has no state here: no merge of it renews the
+row."""
 _URGENT = (
     f"SELECT coalesce(r.enter_job_id, r.job_id) AS job_id, min({_ENDS}) AS due_at FROM hub.measuring_run m"
     " JOIN hub.measuring_setting s ON s.org_id = m.org_id JOIN hub.measuring_row r ON r.run_id = m.id"

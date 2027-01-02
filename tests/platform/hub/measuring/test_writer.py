@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-
 import pytest
 
 from agent_hub.dfx_app.provider import DfxAppError
@@ -20,16 +18,12 @@ A = Change("test-results", "a", "a,fail", "a,pass")
 B = Change("test-results", "b", "b,pass", "b,fail")
 
 
-def text(
-    newer: Mapping[str, tuple[str, ...]],
-    refused: Sequence[Change],
-    unreadable: Sequence[Change],
-    gone: Sequence[Change],
-) -> tuple[str, str]:
-    out = f", refused: {[one.entry for one in refused]}" if refused else ""
-    out += f", unreadable: {[one.entry for one in unreadable]}" if unreadable else ""
-    out += f", gone: {[one.entry for one in gone]}" if gone else ""
-    return "a title", f"newer: {sorted(entry for entries in newer.values() for entry in entries)}{out}"
+def text(outcome: writer.Outcome) -> tuple[str, str]:
+    out = ""
+    for kind in ("refused", "unreadable", "gone", "moved"):
+        if found := [one.entry for one in getattr(outcome, kind)]:
+            out += f", {kind}: {found}"
+    return "a title", f"newer: {sorted(entry for entries in outcome.newer.values() for entry in entries)}{out}"
 
 
 def write(github: GitHub, *changes: Change) -> writer.Written:

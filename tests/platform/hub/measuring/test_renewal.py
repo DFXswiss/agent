@@ -112,8 +112,11 @@ def measured(entry: tuple[str, str], at: datetime) -> tuple[str, str]:
     return took(name, "2026-12-28T00:20:48Z", "10.0"), took(name, now, "12.0")
 
 
-def finish(desk: Desk, now: datetime, number: int | None = 7) -> UUID:
-    """The run under way measures and enters every row and ends with its pull request, or waits for it without one."""
+def finish(
+    desk: Desk, now: datetime, number: int | None = 7, left_out: dict[str, list[str]] | None = None
+) -> UUID:
+    """The run under way measures and enters every row and ends with its pull request, or waits for it without one; its
+    commit does not hold the rows `left_out`."""
     with transaction(desk.hub.pool) as connection:
         found = connection.execute("SELECT id FROM hub.measuring_run WHERE ended_at IS NULL").fetchone()
         assert found is not None
@@ -134,7 +137,10 @@ def finish(desk: Desk, now: datetime, number: int | None = 7) -> UUID:
                 assert store.finished(connection, placed, reports, now, changes)
             assert store.settle(connection, now) == [found[0]]
         if number is not None:
-            assert store.published(connection, found[0], "a" * 40, number, now, text="a text", again=now + HOUR)
+            again = now + HOUR
+            assert store.published(
+                connection, found[0], "a" * 40, number, now, text="a text", again=again, left_out=left_out
+            )
     return UUID(str(found[0]))
 
 
@@ -443,6 +449,20 @@ def test_a_row_whose_new_result_waits_for_its_merge_is_named(
     assert waiting(desk, RED) == []  # the list with it is read next
     seed.run("UPDATE hub.core_pull SET state = 'closed', merged_at = NULL", {})
     assert waiting(desk, NOON) == []  # the hub starts another run
+
+
+def test_a_row_its_pull_request_does_not_hold_is_measured_again(desk: Desk, seed: Seed, core: str) -> None:
+    """The run measured it, but the list did not take its line. Once the tries are used up it is named with that
+    reason, and not as one that waits for the merge."""
+    seed.pull(core, 7)
+    now = NOON
+    for tries in range(1, renewal.TRIES + 1):
+        assert renewed(desk, now) == 1
+        finish(desk, now + HOUR, left_out={TESTS: [ROW]})
+        now += 2 * HOUR
+        given_up = [(ROW, renewal.TRIES, renewal.NOT_TAKEN, None)]
+        assert waiting(desk, now) == (given_up if tries == renewal.TRIES else [])
+    assert renewed(desk, now) == 0
 
 
 def test_a_result_nobody_merged_in_time_is_named_with_its_pull_request(desk: Desk, seed: Seed, core: str) -> None:

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime
+from math import inf
 
 import pytest
 
@@ -13,6 +15,9 @@ from agent_hub.pulls import lists
 HEAD = "test,last_run,duration_seconds,cpu_cores,result,ignored_until\n"
 TIME_HEAD = "endpoint,duration_ms,measured_at,ignored_until\n"
 LIST = HEAD + "a,fail\nb,pass\nc,pass\n"
+OLD, AT = "2026-12-20T01:00:00Z", "2026-12-27T01:00:00Z"
+SOON, LATER = "2026-12-30T00:00:00Z", "2027-01-10T00:00:00Z"
+FULL = TIME_HEAD.strip() + ",max_ms,max_reason"
 
 
 def change(entry: str, was: str, becomes: str) -> Change:
@@ -41,18 +46,45 @@ def test_the_header_is_never_replaced(end: str, row: str, entries: bool) -> None
         assert carried.text == text.replace(row, "test,pass")
 
 
-@pytest.mark.parametrize(("good", "taken"), [(None, True), (True, False), (False, True)])
+@pytest.mark.parametrize(("judged", "taken"), [(630.0, True), (629.6, True), (0.0, False), (20.0, False), (inf, True)])
 @pytest.mark.parametrize("named", ["500,", "900,It waits."])
-def test_a_line_is_judged_by_the_maximum_it_gets(named: str, good: bool | None, taken: bool) -> None:
+def test_a_line_is_judged_by_the_maximum_it_gets(named: str, judged: float, taken: bool) -> None:
     """630 ms are over the 500 ms of the line on develop, whatever maximum the change names."""
     at = "2026-12-20T01:00:00Z"
     text = f"endpoint,duration_ms,measured_at,ignored_until,max_ms,max_reason\nGET /a,9,{at},,500,\n"
     becomes = "GET /a,630,2026-12-27T01:00:00Z,"
     was = f"GET /a,9,{at},,{named}"
-    new = Change("response-times", "GET /a", was, f"{becomes},{named}", measured=good is None, good=good)
+    new = Change("response-times", "GET /a", was, f"{becomes},{named}", judged)
     carried = carry(text, [new], entries=False)
     assert carried.text == (text.replace(f"GET /a,9,{at},", becomes) if taken else text)
     assert carried.refused == (() if taken else (new,))
+    assert carried.entered == ((replace(new, becomes=f"{becomes},500,"),) if taken else ())
+
+
+@pytest.mark.parametrize(
+    ("reported", "written", "taken"),
+    [
+        (500.4, "500.0", False),
+        (500.0, "500.4", False),
+        (500.4, "500.6", True),
+        (499.6, "500.0", True),
+        (500.0, "500.0", True),
+    ],
+)
+@pytest.mark.parametrize("held", [",500,", "", ",900,It waits."])
+@pytest.mark.parametrize("entries", [True, False])
+def test_a_rounded_duration_and_the_reported_one_are_on_one_side_of_the_maximum(
+    reported: float, written: str, taken: bool, held: str, entries: bool
+) -> None:
+    """The line stands as it was or has another maximum on develop; where both are far below it, it always enters."""
+    for own in {",500,", held}:
+        old, new = f"GET /a,10.0,{OLD},", f"GET /a,{written},{AT},"
+        text = "\n".join([FULL, old + held, ""])
+        change = Change("response-times", "GET /a", old + own, new + own, reported)
+        carried = carry(text, [change], entries=entries)
+        enters = taken or "900" in held
+        assert carried.text == ("\n".join([FULL, new + held, ""]) if enters else text)
+        assert carried.refused == (() if enters else (change,))
 
 
 @pytest.mark.parametrize(("entry", "place"), [("GET /a", 0), ("POST /b", 2), ("GET /d", 3)])
@@ -258,11 +290,6 @@ def test_below_a_header_that_is_none_of_the_list_nothing_is_entered(
     assert (carried.unreadable, carried.gone) == ((new,), ())  # nor has one left the list
 
 
-OLD, AT = "2026-12-20T01:00:00Z", "2026-12-27T01:00:00Z"
-SOON, LATER = "2026-12-30T00:00:00Z", "2027-01-10T00:00:00Z"
-FULL = TIME_HEAD.strip() + ",max_ms,max_reason"
-
-
 @ENDS
 @pytest.mark.parametrize(
     ("header", "was", "held", "becomes"),
@@ -360,7 +387,10 @@ def test_beside_entries_no_line_enters_with_an_ignore_the_row_does_not_have(
         carried = carry(text, [renewed], entries=True, ignored=None if has is None else ends(has))
         entered = end.join([HEAD.strip(), f"{name},{AT},1.7,4,{becomes}", ""])
         assert carried.text == (entered if taken else text)
-        assert (carried.newer, carried.refused, carried.unreadable) == ((), () if taken else (renewed,), ())
+        out = () if taken else (renewed,)
+        kept_out = (out, ()) if has is not None else ((), out)  # a later run knows the list again
+        assert (carried.newer, (carried.refused, carried.moved), carried.unreadable) == ((), kept_out, ())
+        assert len(carried.entered) == taken
 
 
 @pytest.mark.parametrize(("until", "kept"), [("", ""), (SOON, f",{SOON}")])
@@ -379,7 +409,7 @@ def test_the_maximum_develop_has_now_decides_whether_the_ignore_ends(
 ) -> None:
     """A person changed it while the run went on, so the new line was judged by another one."""
     old = f"GET /a,10.0,{OLD},{SOON},"
-    renewed = Change("response-times", "GET /a", f"{old}500,", f"GET /a,630.0,{AT},{SOON},500,", measured=True)
+    renewed = Change("response-times", "GET /a", f"{old}500,", f"GET /a,630.0,{AT},{SOON},500,", 630.0)
     text = end.join([FULL, old + maximum, ""])
     carried = carry(text, [renewed], entries=entries, ignored={"GET /a": datetime.fromisoformat(SOON)})
     assert carried.text == end.join([FULL, f"GET /a,630.0,{AT},{kept},{maximum}", ""])
@@ -406,7 +436,7 @@ def test_below_another_maximum_only_a_reported_duration_changes_what_its_row_say
     old, new = f"GET /a,10.0,{OLD},", f"GET /a,{milliseconds},{AT},"
     text = end.join([FULL, old + held, ""])
     for measured in (True, False):
-        renewed = Change("response-times", "GET /a", old + own, new + own, measured)
+        renewed = Change("response-times", "GET /a", old + own, new + own, float(milliseconds) if measured else None)
         carried = carry(text, [renewed], entries=entries)
         taken = measured or same
         assert carried.text == (end.join([FULL, new + held, ""]) if taken else text)
@@ -490,6 +520,20 @@ def test_a_row_that_left_the_list_does_not_come_back() -> None:
     for entries in (True, False):
         carried = carry(LIST, [left], entries=entries)
         assert (carried.text, carried.newer, carried.unreadable, carried.gone) == (LIST, (), (), (left,))
+
+
+@pytest.mark.parametrize(
+    "line", ["a,fail", "a,pass by hand", '"a",fail', ""], ids=["as it was", "newer", "changed", "no line"]
+)
+def test_a_row_an_entry_took_out_of_the_list_stays_gone_whatever_line_the_file_has(line: str) -> None:
+    text = f"{HEAD}{line}\nb,pass\n" if line else f"{HEAD}b,pass\n"
+    out, other = change("a", "a,fail" if line else "a,0,0,", "a,pass"), change("b", "b,pass", "b,fail")
+    carried = carry(text, [out, other], entries=True, ignored={}, left={"a"})
+    assert carried.text == text.replace("b,pass", "b,fail")
+    assert (carried.newer, carried.refused, carried.gone, carried.entered) == ((), (), (out,), (other,))
+    # a list without entries says it by its lines alone
+    alone = carry(LIST, [change("a", "a,fail", "a,pass")], entries=False, left={"a"})
+    assert (alone.text, alone.gone) == (LIST.replace("a,fail", "a,pass"), ())
 
 
 def test_a_row_that_never_ran_and_left_a_list_without_entries_does_not_come_back() -> None:

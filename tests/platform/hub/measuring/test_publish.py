@@ -3,6 +3,7 @@ stand-in for GitHub (`support.GitHub`), with a real PostgreSQL."""
 
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Sequence
 from dataclasses import replace
@@ -184,6 +185,16 @@ class Scene:
         return self.connection.execute(
             "SELECT text_sha, open_text FROM hub.measuring_run WHERE id = %s", (run,)
         ).fetchone()
+
+    def left(self, run: UUID) -> Any:
+        """The rows the commit of the run does not hold, as the run keeps them."""
+        [found] = self.connection.execute("SELECT left_out FROM hub.measuring_run WHERE id = %s", (run,)).fetchall()
+        return found[0]
+
+    def carried(self, *rows: tuple[str, str]) -> dict[tuple[str, str], int | None]:
+        """Those of the rows an open pull request of a run holds."""
+        since, merged = self.now - timedelta(hours=72), self.now - timedelta(hours=6)
+        return publish.carried(self.connection, ORG, self.repo, rows, since=since, merged=merged)
 
     def body(self) -> list[str]:
         [pull] = self.github.pulls
@@ -480,6 +491,29 @@ def test_a_row_that_left_the_list_is_not_finished_and_says_so(scene: Scene) -> N
     assert not any("Newer on develop" in line or "From good to bad" in line for line in body)
 
 
+@pytest.mark.parametrize("current", [True, False], ids=["current", "moved"])
+def test_a_row_an_entry_took_out_of_the_list_is_not_finished_and_says_so(scene: Scene, current: bool) -> None:
+    """Its line may still stand in the file. Until the hub has read develop's files of now the line enters, and the
+    entry keeps the row gone."""
+    lists_now = {**files(red="pass", green="fail"), ENTRY: "a mark"}
+    scene.github.develop(lists_now)
+    scene.develop("red", "pass", "")
+    scene.develop("green", "fail", "")
+    scene.connection.execute("UPDATE hub.core_list_row SET gone_at = %s WHERE entry = 'red'", (NOW,))
+    scene.reads()
+    if not current:
+        scene.github.develop({**lists_now, ENTRY.replace("e6d06af0", "00000000"): "another mark"})
+    run = scene.run(result("red", "fail", "pass"), result("green", "pass", "fail"))
+    assert scene.publish() == 1
+    lines = ran("red", OLD, "pass") if current else ran("red", AT, "fail"), ran("green", AT, "pass")
+    assert scene.github.branch().files[TESTS] == RUNS + "\n".join([*lines, ""])
+    body = scene.body()
+    assert (f"| `red` | {text.GONE} |" in body, "**Not finished: 1**" in body) == (current, current)
+    assert f"- Test runs: 1 green, {0 if current else 1} red" in body
+    assert not any("Newer on develop" in line for line in body)
+    assert scene.left(run) == ({TEST: ["red"]} if current else {})
+
+
 @pytest.mark.parametrize("case", ["unreadable", "gone", "unsound"])
 def test_a_run_none_of_whose_lines_can_be_entered_has_nothing_to_propose(scene: Scene, case: str) -> None:
     """Each line of develop needs repair or is gone, or none the VM brought says what it measured."""
@@ -701,10 +735,79 @@ def test_a_sound_line_enters_while_its_row_says_the_same_below_the_maximum_of_de
     """`own` is the maximum of the VM's line and `held` that of develop's."""
     change = store.Change(TIME, "x", took("x", *was) + own, took("x", *becomes) + own)
     assert publish.sound(change, verdict, milliseconds, None, NOW + timedelta(hours=1))
-    line = publish.marked(change, milliseconds)
+    line = publish.judged(change, verdict, milliseconds, NOW + timedelta(hours=1), None)
     before, after = (end.join([MAXIMA, took("x", *run) + held, ""]) for run in (was, becomes))
     carried = carry(before, [line], entries=True)
     assert (carried.text, carried.refused) == ((after, ()) if enters else (before, (line,)))
+
+
+@pytest.mark.parametrize(("now", "kept"), [("500,", True), ("900,It waits.", False)])
+def test_a_value_of_production_the_vm_measured_as_well_enters_only_over_the_maximum(
+    scene: Scene, now: str, kept: bool
+) -> None:
+    """The VM reported the very duration of production, and somebody raised the maximum on develop meanwhile."""
+    was, back = took("GET /n", "0", "0"), took("GET /n", REAL, "653.4")
+    scene.github.develop({**files(red="pass"), TIMES: f"{MAXIMA}\n{was},{now}\n"})
+    report = store.Report(TIME, "GET /n", "a line", "fail", 653.4)
+    ident = scene.run(result("red", "pass", "pass"), (report, f"{was},500,", f"{back},500,"))
+    run = publish.Run(ident, ORG, scene.repo, CORE, "a" * 40, False, scene.now, scene.now)
+    found, _earlier, _known = publish.changes(scene.connection, run, None)
+    [change] = found[TIMES]
+    assert change.judged == math.inf
+    carried = carry(f"{MAXIMA}\n{was},{now}\n", [change], entries=True)
+    assert (carried.refused, [one.becomes for one in carried.entered]) == (
+        ((), [f"{back},{now}"]) if kept else ((change,), [])
+    )
+    assert scene.publish() == 1
+    assert scene.github.branch().files[TIMES] == f"{MAXIMA}\n{back if kept else was},{now}\n"
+    assert ("**Not finished: 1**" in scene.body()) != kept
+
+
+@pytest.mark.parametrize(("reported", "written"), [(500.4, "500.0"), (500.0, "500.4")])
+def test_a_duration_a_script_rounded_over_the_maximum_is_not_finished(
+    scene: Scene, reported: float, written: str
+) -> None:
+    """In both directions; with a higher maximum the same line enters and counts."""
+    fixed = {"GET /a": ",500,", "GET /b": ",900,It waits."}
+    was = {name: took(name, OLD, "10.0") + end for name, end in fixed.items()}
+    becomes = {name: took(name, AT, written) + end for name, end in fixed.items()}
+    scene.github.develop({**files(), TIMES: "\n".join([MAXIMA, *was.values(), ""])})
+    scene.run(
+        *(
+            (store.Report(TIME, name, "a line", "pass" if reported <= 500 else "fail", reported), was[name], new)
+            for name, new in becomes.items()
+        )
+    )
+    assert scene.publish() == 1
+    assert scene.github.branch().files[TIMES] == "\n".join([MAXIMA, was["GET /a"], becomes["GET /b"], ""])
+    body = scene.body()
+    assert {"- Endpoints and pages: 1 within their maximum, 0 over it", "**Not finished: 1**", "| `GET /a` |"} <= set(
+        body
+    )
+
+
+def test_the_text_judges_a_response_time_by_the_maximum_of_the_line_it_wrote(scene: Scene) -> None:
+    """Somebody changed the maxima on develop while the run went on, and the VM saw the earlier ones."""
+    names = ("GET /a", "GET /b", "GET /c")
+    before, ms = ("10.0", "10.0", "640.0"), (630.0, 630.0, 630.0)
+    saw, now = (",900,It waits.", ",500,", ",900,It waits."), (",500,", ",900,It waits.", ",500,")
+    was = [took(name, OLD, value) for name, value in zip(names, before, strict=True)]
+    becomes = [took(name, AT, str(value)) for name, value in zip(names, ms, strict=True)]
+    held = [line + end for line, end in zip(was, now, strict=True)]
+    scene.github.develop({**files(), TIMES: "\n".join([MAXIMA, *held, ""])})
+    scene.run(
+        *(
+            (store.Report(TIME, name, "a line", "pass" if "900" in end else "fail", value), old + end, new + end)
+            for name, value, old, new, end in zip(names, ms, was, becomes, saw, strict=True)
+        )
+    )
+    assert scene.publish() == 1
+    entered = [line + end for line, end in zip(becomes, now, strict=True)]
+    assert scene.github.branch().files[TIMES] == "\n".join([MAXIMA, *entered, ""])
+    body = scene.body()
+    assert {"- Endpoints and pages: 1 within their maximum, 2 over it", "**From good to bad: 1**"} <= set(body)
+    assert "| `GET /a` | 630.0 ms |" in body
+    assert not any("`GET /b`" in line for line in body)
 
 
 def test_a_result_without_a_duration_the_maximum_of_develop_changes_is_not_finished(scene: Scene) -> None:
@@ -1612,6 +1715,48 @@ def test_a_line_keeps_an_ignore_only_while_the_hub_knows_the_list_it_writes_to(s
     entered = [failed if current else lines[0], ran("green", AT, "pass")]
     assert scene.github.branch().files[TESTS] == RUNS + "\n".join([*entered, ""])
     assert ("**Not finished: 1**" in scene.body()) != current
+    assert (f"| `red` | {text.MOVED} |" in scene.body()) != current
+    # the pull request stands only for the rows it holds
+    assert scene.carried((TEST, "red"), (TEST, "green")) == dict.fromkeys(
+        [*([(TEST, "red")] if current else []), (TEST, "green")], 7
+    )
+
+
+def test_a_pull_request_stands_only_for_the_rows_its_newest_commit_holds(scene: Scene) -> None:
+    """A line the list refused is in no pull request, whichever run of it measured the row, and a refresh says it anew
+    for its own commit."""
+    header = f"{MAXIMA}\n"
+    good, other = took("GET /a", OLD, "50.0") + ",500,", took("GET /b", OLD, "50.0") + ",500,"
+    scene.github.develop({**files(red="pass"), TIMES: f"{header}{good}\n{other}\n"})
+    rows = [(TIME, "GET /a"), (TIME, "GET /b"), (TEST, "red")]
+    lines = {
+        name: (took(name, OLD, "50.0") + own, took(name, AT, "20.0") + own)
+        for name, own in (("GET /a", ",10,"), ("GET /b", ",500,"))
+    }
+    run = scene.run(
+        (store.Report(TIME, "GET /a", "a line", "fail"), *lines["GET /a"]),
+        (store.Report(TIME, "GET /b", "a line", "pass"), *lines["GET /b"]),
+        result("red", "pass", "pass"),
+    )
+    assert scene.publish() == 1
+    assert scene.left(run) == {TIME: ["GET /a"]}
+    assert scene.carried(*rows) == {(TIME, "GET /b"): 7, (TEST, "red"): 7}
+    # a later run of the pull request keeps the rows of the earlier one, and its commit does not hold that one either
+    later = scene.run(result("red", "fail", "pass"))
+    assert scene.publish() == 1
+    assert scene.left(later) == {TIME: ["GET /a"]}
+    assert scene.carried(*rows) == {(TIME, "GET /b"): 7, (TEST, "red"): 7}
+    # somebody lowers the maxima and renews a row, which puts the pull request into conflict
+    lowered = [took("GET /a", OLD, "50.0") + ",10,", took("GET /b", OLD, "50.0") + ",10,"]
+    scene.github.develop({**files(red="pass"), TIMES: header + "\n".join([*lowered, ""])})
+    scene.pull()
+    scene.now += publish.AGAIN
+    assert scene.publish() == 0
+    assert scene.left(later) == {TIME: ["GET /b"]}
+    assert scene.carried(*rows) == {(TIME, "GET /a"): 7, (TEST, "red"): 7}
+    # an earlier version of the hub kept nothing of it
+    scene.connection.execute("UPDATE hub.measuring_run SET left_out = NULL")
+    assert set(scene.carried(*rows)) == set(rows)
 
 
 def test_a_red_result_stays_when_somebody_ignored_its_row_during_the_run(scene: Scene) -> None:

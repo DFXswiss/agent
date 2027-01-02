@@ -38,6 +38,7 @@ way, and the newest text stays, whatever became of the overtaken pass.
 from __future__ import annotations
 
 import logging
+import math
 import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -66,8 +67,9 @@ RUNS = 5
 SUPERSEDED = "refresh_superseded"
 """The code of a pass that lost against another one of the same refresh (`store.refreshed`)."""
 AGAIN = timedelta(minutes=10)
-"""The time between two looks at GitHub for the same conflict (`_refresh`), and until a text is sent once more: far more
-than a request to GitHub can last (`dfx_app.provider.TIMEOUT_SECONDS`)."""
+"""The least time between two looks of one process at GitHub for the same conflict (`_refresh`), and from which a text is
+due to be sent once more: far more than a request to GitHub can last (`dfx_app.provider.TIMEOUT_SECONDS`). A pass that
+comes later does both later."""
 ASKED: dict[UUID, datetime] = {}
 """When this process last looked at the conflict of a run."""
 ROUNDED_MS = 1.0
@@ -108,23 +110,33 @@ _DEVELOP = (
 )
 """The row of develop's list with its entries (ADR-3245), as the hub read it last (`_develop`)."""
 _CHANGES = (
-    f"SELECT r.list, r.entry, r.was, r.becomes, r.verdict, r.milliseconds, r.run_id, m.created_at, c.blob_sha, {_HELD}"
+    "SELECT r.list, r.entry, r.was, r.becomes, r.verdict, r.milliseconds, r.run_id, m.created_at, c.blob_sha,"
+    f" g.entry IS NOT NULL, {_HELD}"
     f" FROM hub.measuring_row r JOIN hub.measuring_run m ON m.id = r.run_id{_DEVELOP}"
-    " LEFT JOIN hub.core_list c ON c.repo_id = l.repo_id AND c.branch = l.branch AND c.list = l.list"
+    " LEFT JOIN hub.core_list_row g ON g.repo_id = m.repo_id AND g.branch = %s AND g.list = r.list"
+    " AND g.entry = r.entry AND g.gone_at IS NOT NULL"
+    " LEFT JOIN hub.core_list c ON c.repo_id = m.repo_id AND c.branch = %s AND c.list = r.list"
     " WHERE r.run_id = ANY(%s) AND r.was IS NOT NULL"
     " ORDER BY r.list, r.entry, m.created_at DESC, m.id DESC"
 )
-"""The changed lines of some runs with the rows of develop's lists and the mark of the files these are from. The reader
-writes both in one transaction (`lists.write`), so what one statement sees of them belongs together."""
+"""The changed lines of some runs with the rows of develop's lists, whether the row left its list there (the hub keeps
+such a row with `gone_at`), and the mark of the files these are from. The reader writes all of it in one transaction
+(`lists.write`), so what one statement sees of them belongs together."""
 _CARRIED = (
     f"SELECT r.list, r.entry, r.was, r.becomes, r.verdict, r.milliseconds, m.created_at,"
-    f" CASE WHEN p.state IS DISTINCT FROM 'merged' THEN m.number END, {_HELD}"
+    f" CASE WHEN p.state IS DISTINCT FROM 'merged' THEN m.number END, m.number, {_HELD}"
     " FROM hub.measuring_run m JOIN hub.measuring_row r ON r.run_id = m.id AND r.was IS NOT NULL AND r.at > %s"
     f" JOIN unnest(%s::text[], %s::text[]) AS d(list, entry) ON d.list = r.list AND d.entry = r.entry{_DEVELOP}"
     " LEFT JOIN hub.core_pull p ON p.repo_id = m.repo_id AND p.number = m.number"
     " WHERE m.org_id = %s AND m.repo_id = %s AND m.state = 'done' AND CASE WHEN p.number IS NULL THEN m.ended_at > %s"
     " WHEN p.state = 'open' THEN p.base = 'develop' ELSE p.merged_at > %s END"
 )
+_LEFT_OUT = (
+    "SELECT DISTINCT ON (m.number) m.number, m.left_out FROM hub.measuring_run m"
+    " WHERE m.org_id = %s AND m.repo_id = %s AND m.number = ANY(%s) AND m.state = 'done'"
+    " ORDER BY m.number, m.created_at DESC, m.id DESC"
+)
+"""What the newest commit of each of some pull requests does not hold, of all its runs: the last run wrote it."""
 _ROWS = (
     "SELECT r.list, r.entry, r.verdict, r.milliseconds, r.was, r.becomes, COALESCE(j.state = 'done', false),"
     " CASE WHEN r.report IS NULL THEN (SELECT m.reason FROM hub.measuring_job m WHERE m.id = r.job_id)"
@@ -133,6 +145,7 @@ _ROWS = (
     " WHERE r.run_id = %s ORDER BY r.list, r.entry"
 )
 Connection = store.Connection
+LeftOut = store.LeftOut
 Entry = tuple[str, str]
 """A row by its list and its name."""
 
@@ -274,11 +287,6 @@ def _reported(after: lists.Row | None, milliseconds: float | None) -> bool:
     return abs(after.duration - milliseconds) < ROUNDED_MS
 
 
-def marked(change: store.Change, milliseconds: float | None) -> store.Change:
-    """The sound line for the writer, which judges it once more by the maximum it gets on develop (`rows.carry`)."""
-    return replace(change, measured=_reported(lists.row_of(change.list, change.becomes), milliseconds))
-
-
 def sound(
     change: store.Change,
     verdict: str | None,
@@ -291,8 +299,8 @@ def sound(
     another VM enters the lines, and the pull request takes no line that says anything else but a value of production
     the row takes back (`returned`, for the run that began at `begun`). An endpoint without a reported duration is
     compared by its verdict. The writer holds the line it enters against the same ignore of develop once more
-    (`rows.carry`), because `was` is what the VM says of the line there, and against the maximum there where no
-    duration was compared (`_judged`). The header of a list is no row."""
+    (`rows.carry`), because `was` is what the VM says of the line there, and against the maximum there (`judged`). The
+    header of a list is no row."""
     if lists.header(change.list, change.was) is not None:
         return False
     before, after = lists.row_of(change.list, change.was), lists.row_of(change.list, change.becomes)
@@ -310,21 +318,32 @@ def sound(
     return (same or back) and _ignore(before, after, develop)
 
 
-def _judged(
+def judged(
     change: store.Change,
     verdict: str | None,
     milliseconds: float | None,
     begun: datetime,
     develop: lists.Row | None,
 ) -> store.Change:
-    """The change with what the line the list gets has to be by the maximum it has there (`rows.carry`), where `sound`
-    compared no duration: over it for a value of production the row takes back (`returned`), and as the verdict says
-    for an endpoint whose VM reported no duration."""
+    """The sound change with the duration the maximum of the line the list gets is held against (`store.Change.judged`,
+    `rows.carry`): the one the VM reported, which a script may have rounded in the line. A value of production the row
+    takes back (`returned`) is over every maximum it may enter below, also when the VM reported the same duration. An
+    endpoint without a reported duration is within every one or over it, as its verdict says."""
     if change.list != lists.TIMES:
         return change
     if returned(change, verdict, milliseconds, begun, develop):
-        return replace(change, good=False)
-    return replace(change, good=verdict == "pass") if milliseconds is None else change
+        return replace(change, judged=math.inf)
+    if milliseconds is None:
+        return replace(change, judged=0.0 if verdict == "pass" else math.inf)
+    return replace(change, judged=milliseconds)
+
+
+def _prior(develop: lists.Row | None, was: lists.Row | None, now: lists.Row | None) -> lists.Row | None:
+    """The row from before the run: develop's with its entries while it is older than what the run entered (`now`), else
+    the line as it was, judged by the maximum the entered line has."""
+    if develop is not None and _before(develop, now):
+        return develop
+    return was if was is None or now is None else replace(was, maximum=now.maximum)
 
 
 def _ms(value: float | None) -> str:
@@ -332,7 +351,11 @@ def _ms(value: float | None) -> str:
 
 
 def facts(
-    run: Run, rows: Sequence[Sequence[Any]], earlier: int, refused: Mapping[Entry, str] | None = None
+    run: Run,
+    rows: Sequence[Sequence[Any]],
+    earlier: int,
+    refused: Mapping[Entry, str] | None = None,
+    written: Mapping[Entry, str] | None = None,
 ) -> text.Facts:
     """What the text says of the rows of `_ROWS`. A row counts by what its VM found once the repository's script entered
     it; one the script left alone holds a slow value of production or of the volume scenes, one it gave its value of
@@ -340,8 +363,10 @@ def facts(
     row was what develop's list said with its entries, which may be newer than its line in the file (ADR-3245); that
     line decides where the list holds this run already, or a newer one. The rows of `refused`, whose line the list did
     not take (`rows.Carried`), are not finished either, also one of an earlier run of the same pull request; it holds
-    what the text says of each, or nothing."""
-    out = refused or {}
+    what the text says of each, or nothing. `written` are the lines the lists got: somebody may have changed a maximum
+    on develop while the run went on, and a response time counts by the one beside it there, not by the one the VM
+    saw."""
+    out, lines = refused or {}, written or {}
     good: dict[str, int] = dict.fromkeys(lists.LISTS, 0)
     bad: dict[str, list[text.Row]] = {name: [] for name in lists.LISTS}
     worse, unfinished, kept = [], [], []
@@ -353,23 +378,22 @@ def facts(
         ):
             unfinished.append(text.Row(entry, out.get((name, entry), "")))
             continue
+        now = None if change is None else lists.row_of(name, lines.get((name, entry), becomes))
         if change is None or returned(change, verdict, milliseconds, run.created_at, develop):
-            holds = develop if change is None else lists.row_of(name, becomes)
-            value = _over(holds) if name == lists.TIMES else None
+            value = _over(develop if change is None else now) if name == lists.TIMES else None
             if entered and value is not None and _faster(verdict, milliseconds, value):
                 kept.append(text.Row(entry, f"kept {_ms(value)}, test VM {_ms(milliseconds) or 'faster'}"))
             else:
                 reasons = text.WHY if verdict is None else text.WHY_ENTER  # `why` is that of the job `_ROWS` names
                 unfinished.append(text.Row(entry, out.get((name, entry)) or reasons.get(why, "")))
             continue
-        now = lists.row_of(name, becomes)
         # a duration by the maximum of its row, whatever the verdict beside it says; `sound` compared both otherwise
         if rules.good(now):
             good[name] += 1
             continue
         row = text.Row(entry, _ms(now.duration if now is not None else milliseconds) if name == lists.TIMES else "")
         bad[name].append(row)
-        if rules.good(develop if develop is not None and _before(develop, now) else lists.row_of(name, was)):
+        if rules.good(_prior(develop, lists.row_of(name, was), now)):
             worse.append(row)
     own = {(name, entry) for name, entry, *_ in rows}
     unfinished += [text.Row(one[1], out[one]) for one in sorted(set(out) - own)]
@@ -392,32 +416,35 @@ def changes(
     connection: Connection, run: Run, number: int | None
 ) -> tuple[dict[str, list[store.Change]], set[Entry], dict[str, Ignored]]:
     """The changed lines of the pull request `number` with this run (module docstring) by the path of their file, the
-    rows of those an earlier run brought, and by its list the ignores `sound` judged the lines by: the writer holds the
-    line it enters against the same ones (`rows.carry`)."""
+    rows of those an earlier run brought, and by its list the ignores `sound` judged the lines by, with the rows that
+    left it: the writer holds the line it enters against the same ones (`rows.carry`)."""
     of_pull = connection.execute(_OF_PULL, (run.org_id, run.repo_id, number, run.id, RUNS - 1)).fetchall()
-    rows = connection.execute(_CHANGES, (run.repo_id, BASE, [run.id, *(row[0] for row in of_pull)])).fetchall()
+    runs = [run.id, *(row[0] for row in of_pull)]
+    rows = connection.execute(_CHANGES, (run.repo_id, BASE, BASE, BASE, runs)).fetchall()
     paths = {spec.list: spec.path for spec in lists.specs(run.full_name, (BASE,))}
     found: dict[str, list[store.Change]] = {}
     taken: set[Entry] = set()
     earlier: set[Entry] = set()
     marks: dict[str, str | None] = {}
     until: dict[str, dict[str, datetime]] = {}
+    left: dict[str, set[str]] = {}
     # of each row the newest first
-    for name, entry, was, becomes, verdict, milliseconds, run_id, begun, mark, *held in rows:
+    for name, entry, was, becomes, verdict, milliseconds, run_id, begun, mark, gone, *held in rows:
         change = store.Change(name, entry, was, becomes)
         row = (change.list, change.entry)
         develop = _develop(entry, held)
-        if develop is not None:
-            marks[name] = mark
-            if develop.ignored_until is not None:
-                until.setdefault(name, {})[entry] = develop.ignored_until
+        marks[name] = mark
+        if gone:
+            left.setdefault(name, set()).add(entry)
+        if develop is not None and develop.ignored_until is not None:
+            until.setdefault(name, {})[entry] = develop.ignored_until
         if row not in taken and sound(change, verdict, milliseconds, develop, begun):
             taken.add(row)
-            judged = marked(_judged(change, verdict, milliseconds, begun, develop), milliseconds)
-            found.setdefault(paths[change.list], []).append(judged)
+            found.setdefault(paths[change.list], []).append(judged(change, verdict, milliseconds, begun, develop))
             if run_id != run.id:
                 earlier.add(row)
-    return found, earlier, {name: Ignored(mark, until.get(name, {})) for name, mark in marks.items()}
+    known = {name: Ignored(mark, until.get(name, {}), frozenset(left.get(name, ()))) for name, mark in marks.items()}
+    return found, earlier, known
 
 
 def carried(
@@ -431,15 +458,32 @@ def carried(
 ) -> dict[Entry, int | None]:
     """Those of these rows whose result from after `since` stands in an open pull request of a measuring run, with its
     number, or only in one that was merged after `merged`, whose rows the hub may not have read yet, with None. A pull
-    request the hub does not know yet counts as open while its run ended after `merged`. A line that stays out (`sound`)
-    carries nothing."""
+    request the hub does not know yet counts as open while its run ended after `merged`. A line that stays out carries
+    nothing: neither one that is not `sound`, nor one the newest commit of its pull request does not hold
+    (`_left_out`)."""
     names, rows = [name for name, _entry in entries], [entry for _name, entry in entries]
     asked = (since, names, rows, repo_id, BASE, org_id, repo_id, merged, merged)
+    lines = connection.execute(_CARRIED, asked).fetchall()
+    out = _left_out(connection, org_id, repo_id, {line[8] for line in lines})
     found: dict[Entry, int | None] = {}
-    for name, entry, was, becomes, verdict, milliseconds, begun, number, *held in connection.execute(_CARRIED, asked):
+    for name, entry, was, becomes, verdict, milliseconds, begun, number, pull, *held in lines:
+        if (name, entry) in out.get(pull, ()):
+            continue
         if sound(store.Change(name, entry, was, becomes), verdict, milliseconds, _develop(entry, held), begun):
             found[name, entry] = number or found.get((name, entry))
     return found
+
+
+def _left_out(
+    connection: Connection, org_id: UUID, repo_id: UUID, numbers: Collection[int | None]
+) -> dict[int, set[Entry]]:
+    """The rows the newest commit of each of these pull requests does not hold although a run of it has a sound line for
+    them (`store.published`, `store.refreshed`). An earlier version of the hub kept none, and then none is known."""
+    asked = [number for number in numbers if number is not None]
+    if not asked:
+        return {}
+    found = connection.execute(_LEFT_OUT, (org_id, repo_id, asked)).fetchall()
+    return {number: {(name, entry) for name, rows in (kept or {}).items() for entry in rows} for number, kept in found}
 
 
 def _repository(run: Run) -> writer.Repository:
@@ -458,11 +502,12 @@ def _write(
     run: Run,
     repository: writer.Repository,
     standing: writer.Standing,
-    keep: Callable[[str, str], None],
+    keep: Callable[[str, str, LeftOut], None],
     *,
     refreshes: int | None = None,
-) -> writer.Written:
-    """Write the commit and the pull request of the run onto what GitHub has (`standing`); `keep` and `refreshes` as in
+) -> tuple[writer.Written, LeftOut]:
+    """Write the commit and the pull request of the run onto what GitHub has (`standing`), and the rows the commit does
+    not hold although a run has a sound line for them; `keep`, which takes these rows too, and `refreshes` as in
     `writer.Proposal`."""
     with transaction(context.pool) as connection:
         changed, earlier, ignored = changes(connection, run, standing.number)
@@ -470,24 +515,29 @@ def _write(
     if not changed:
         raise writer.NotWritten(writer.NOTHING_CHANGED)
 
-    def words(
-        newer: Mapping[str, tuple[str, ...]],
-        refused: Sequence[store.Change],
-        unreadable: Sequence[store.Change],
-        gone: Sequence[store.Change],
-    ) -> tuple[str, str]:
-        out = {(one.list, one.entry): "" for one in refused}
-        out |= {(one.list, one.entry): text.UNREADABLE for one in unreadable}
-        out |= {(one.list, one.entry): text.GONE for one in gone}
-        said = facts(run, rows, len(earlier.difference(out)), out)
-        return _title(run), text.body(said, [entry for entries in newer.values() for entry in entries])
+    left: dict[str, list[str]] = {}
 
-    proposal = writer.Proposal(text.message(run.head), words, run.commit, keep, refreshes, ignored)
-    return repository.write(standing, changed, proposal)
+    def words(outcome: writer.Outcome) -> tuple[str, str]:
+        out = {(one.list, one.entry): "" for one in outcome.refused}
+        out |= {(one.list, one.entry): text.UNREADABLE for one in outcome.unreadable}
+        out |= {(one.list, one.entry): text.GONE for one in outcome.gone}
+        out |= {(one.list, one.entry): text.MOVED for one in outcome.moved}
+        written = {(one.list, one.entry): one.becomes for one in outcome.entered}
+        every = {(one.list, one.entry) for lines in changed.values() for one in lines}
+        for name, entry in sorted(every - written.keys()):
+            left.setdefault(name, []).append(entry)
+        said = facts(run, rows, len(earlier.difference(out)), out, written)
+        return _title(run), text.body(said, [entry for entries in outcome.newer.values() for entry in entries])
+
+    def kept(commit: str, said: str) -> None:
+        keep(commit, said, left)  # the writer asked for the text before (`writer.Text`)
+
+    proposal = writer.Proposal(text.message(run.head), words, run.commit, kept, refreshes, ignored)
+    return repository.write(standing, changed, proposal), left
 
 
-def _publish(context: Any, run: Run) -> writer.Written:
-    def keep(commit: str, _text: str) -> None:
+def _publish(context: Any, run: Run) -> tuple[writer.Written, LeftOut]:
+    def keep(commit: str, _text: str, _left: LeftOut) -> None:
         with transaction(context.pool) as connection:
             store.wrote(connection, run.id, commit)
 
@@ -505,6 +555,8 @@ def _refresh(context: Any, run: Run) -> bool:
     """Send the kept text of the run's own open pull request, of a refresh that broke off or once more, and write the
     commit of the run anew on the newest develop when that commit is in conflict (module docstring). False when nothing
     is to do: the pull request is merged, closed or has another head by now."""
+    from agent_hub.measuring import renewal  # noqa: PLC0415 - the renewal asks this module what a pull request carries
+
     repository = _repository(run)
     if run.text is not None and run.commit is not None and run.number is not None:
         repository.finish(run.number, run.commit, _title(run), run.text)
@@ -516,21 +568,24 @@ def _refresh(context: Any, run: Run) -> bool:
     if head is None or head != run.commit or standing.number is None or standing.number != run.number:
         return False
 
-    def keep(commit: str, said: str) -> None:
+    def keep(commit: str, said: str, left: LeftOut) -> None:
+        effects, now = Effects(), context.clock()
         with transaction(context.pool) as connection:
-            if not store.refreshed(connection, run.id, commit, said, follows=head, base=standing.base):
+            if not store.refreshed(connection, run.id, commit, said, follows=head, base=standing.base, left_out=left):
                 raise writer.NotWritten(SUPERSEDED)  # before the branch moves, so the commit of the other pass stays
+            renewal.keep(connection, run.org_id, now, effects=effects)  # the new commit may hold other rows
+        effects.flush()
 
     # a commit in conflict is never the one to write, so the writer does not read it to compare (`Proposal.commit`)
-    written = _write(context, replace(run, commit=None), repository, standing, keep, refreshes=standing.number)
+    written, _left = _write(context, replace(run, commit=None), repository, standing, keep, refreshes=standing.number)
     _told(context, run, written.commit)
     return True
 
 
 def _refresh_conflicts(context: Any) -> None:
     """Refresh each open pull request GitHub reports in conflict, finish each refresh that broke off and send each text
-    once more (`_refresh`). A failure holds nothing: the next look is `AGAIN` later, and the next night writes the pull
-    request anyway."""
+    once more (`_refresh`). A failure holds nothing: this process looks again after `AGAIN` at the earliest, and the next
+    night writes the pull request anyway."""
     now = context.clock()
     with transaction(context.pool) as connection:
         found = [Run(*row) for row in connection.execute(_CONFLICTS, (now, now - SERVES, now)).fetchall()]
@@ -572,7 +627,7 @@ def publish_waiting(context: Any) -> int:
     effects = Effects()
     for run in found:
         try:
-            written = _publish(context, run)
+            written, left = _publish(context, run)
         except (writer.NotWritten, DfxAppError) as error:
             code = error.code
         except Exception:  # one run's failure never holds the others
@@ -582,7 +637,14 @@ def publish_waiting(context: Any) -> int:
             now = context.clock()
             with transaction(context.pool) as connection:
                 count += store.published(
-                    connection, run.id, written.commit, written.number, now, text=written.text, again=now + AGAIN
+                    connection,
+                    run.id,
+                    written.commit,
+                    written.number,
+                    now,
+                    text=written.text,
+                    again=now + AGAIN,
+                    left_out=left,
                 )
                 renewal.keep(connection, run.org_id, now, effects=effects)
             effects.flush()
