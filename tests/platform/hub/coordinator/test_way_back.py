@@ -18,7 +18,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import try_audit_lock, wait_audit_lock
-from agent_hub.coordinator import failing, figurestore, jobs, machine, noted, routes, store, withdraw
+from agent_hub.coordinator import failing, figurestore, jobs, machine, noted, store, withdraw
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
@@ -71,6 +71,7 @@ def _first_pass(monkeypatch: pytest.MonkeyPatch) -> None:
     """The guard starts at the first pull request (the position is the process's own), and no task is noted yet."""
     guard_jobs._after[0] = guard.FIRST
     monkeypatch.setattr(noted, "NOTED", noted.Noted())
+    monkeypatch.setattr(withdraw, "STATE", withdraw.State())
     monkeypatch.setattr(jobs, "_stepped", {})
     monkeypatch.setattr(jobs, "_waiting", {})
     monkeypatch.setattr(jobs, "_alarm", [math.inf])
@@ -80,7 +81,7 @@ def _first_pass(monkeypatch: pytest.MonkeyPatch) -> None:
 def woken(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, float]]:
     """The jobs the setting's route, the withdrawal and a note wake, with their delay."""
     found: list[tuple[str, float]] = []
-    for module in (routes, withdraw, noted):
+    for module in (withdraw, noted):
         monkeypatch.setattr(module, "wake", lambda name, after=0.0: found.append((name, after)))
     return found
 
@@ -311,6 +312,66 @@ def test_a_setting_that_is_on_again_under_the_task_s_row_withdraws_nothing(ops: 
     assert _enrol(ops) == 1
     assert withdraw._switch_off(_context(ops), UUID(task), Effects()) is False
     assert _modes(ops, task) == [("coordinator", "on", "hub")]
+
+
+def _lost_tasks(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """The tasks each warning of a loss of the event path names, and nothing of the log before."""
+    found = [str(record.args) for record in caplog.records if withdraw.LOST_METRIC in record.getMessage()]
+    caplog.clear()
+    return found
+
+
+def test_what_a_timed_pass_ends_without_a_signal_is_a_loss_of_the_event_path(
+    ops: Ops, woken: list[tuple[str, float]], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Red on the old state: such a pass logged the same line as every other one. The setting is changed without the
+    route here, so no signal follows it."""
+    task, _session_id = ops.session()
+    _pull(ops, task)
+
+    def led_and_left() -> None:
+        lead(ops.desk)
+        assert _enrol(ops) == 1
+        lead(ops.desk, enabled=False)
+
+    led_and_left()
+    assert _withdraw(ops) == 1
+    assert _lost_tasks(caplog) == []  # the first pass after a start: a restart may have lost the signal
+    led_and_left()
+    assert _withdraw(ops) == 1
+    [named] = _lost_tasks(caplog)
+    assert task in named
+    assert _withdraw(ops) == 0
+    assert _lost_tasks(caplog) == []  # nothing ended, nothing lost
+    lead(ops.desk)
+    assert _enrol(ops) == 1
+    _fresh(woken)
+    assert _put(ops, False)[0] == 200
+    assert (withdraw.JOB, 0.0) in woken
+    assert _withdraw(ops) == 1
+    assert _lost_tasks(caplog) == []  # the route signalled it
+
+
+@pytest.mark.parametrize("signalled", [True, False])
+def test_a_task_a_pass_had_to_leave_is_lost_only_without_a_signal(
+    ops: Ops, caplog: pytest.LogCaptureFixture, *, signalled: bool
+) -> None:
+    """Another transaction holds the task in the pass that finds it: the next try has no signal of its own."""
+    task, _session_id = ops.session()
+    _pull(ops, task)
+    lead(ops.desk)
+    assert _enrol(ops) == 1
+    assert _withdraw(ops) == 0  # the first pass after a start
+    if signalled:
+        assert _put(ops, False)[0] == 200
+    else:
+        lead(ops.desk, enabled=False)
+    with transaction(ops.hub.pool) as holder:
+        holder.execute("SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE", (UUID(task),))
+        assert _withdraw(ops) == 0
+        assert _withdraw(ops) == 0  # a second try leaves it too
+    assert _withdraw(ops) == 1
+    assert len(_lost_tasks(caplog)) == (0 if signalled else 1)
 
 
 def test_the_switches_wake_the_jobs_that_follow_them(ops: Ops, woken: list[tuple[str, float]]) -> None:

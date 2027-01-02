@@ -78,7 +78,7 @@ def _put(context: HubContext, principal: Principal, wg: UUID, enabled: bool) -> 
         session = session_agent(connection, principal)
         answer = hubleads.put(connection, user, wg, enabled=enabled, now=context.clock(), session=session)
     if not enabled:
-        wake(withdraw.JOB)  # also for the same value again: whoever repeats the way back gets it at once
+        withdraw.signal()  # also for the same value again: whoever repeats the way back gets it at once
     return answer
 
 
