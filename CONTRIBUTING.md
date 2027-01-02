@@ -219,7 +219,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   never chosen on its own and never overbooked on a device of class M6 (the operator's own devices of class M5 keep how many VMs they hold, [ADR-1085](docs/platform/adr/1085-vm-sizes-are-cpu-packages.md) D15).
   The number of CPU cores N is the only size input of a request for a VM; RAM and everything else follow from it ([ADR-1085](docs/platform/adr/1085-vm-sizes-are-cpu-packages.md)).
   Default = 1 core when no size is given ([KONZEPT E-84](docs/platform/KONZEPT.md#e-84) point 2): a VM request that names no size (no cores and no resource declaration) gets 1 core, for every guest; the hub names it, the device only applies it.
-  The default of 1 core is the same for session, work, test, browser, subagent and pool VMs and CI runs.
+  The default of 1 core is the same for session, work, test, browser and subagent VMs and CI runs.
   A work VM has exactly 1 core by [KONZEPT E-97](docs/platform/KONZEPT.md#e-97).
   Never offer a size other than the sizes of the class table, never keep a list of sizes outside the catalogue, never take a size input other than the number of cores (no size names, no free RAM or disk, no rounding or fallback for a request; an invalid size is refused at once),
   never offer a VM larger than fits on an M6 Mac mini with 32 GB of RAM - also the minimum hardware of a device -, and never let a customer choose the device or chip generation; who needs more takes several VMs.
