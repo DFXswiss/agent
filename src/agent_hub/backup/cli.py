@@ -30,6 +30,8 @@
   and `--out-dir` go together and exclude `--out`, and `--clean-leftovers` needs `--split` (`failed out_dir`, also
   for a `<dir>` named like a leftover); an org named twice is `failed org`, and without `--split` exactly one `--org`
   is named (`failed org`).
+- A row whose bytes lie in the hub's store (ADR-5846, `AGENT_HUB_BLOB_STORE_DIR`) is exported with its bytes, read
+  from the store and checked; bytes that are missing or differ, or such a row without the setting, are `failed store`.
 - A database error during an export of either form (a lost connection, a statement the database refuses) is `failed
   database` (exit code 1), never its message; a table lock the export does not get within its lock timeout, or a
   deadlock over one (`agent_hub.db.migrate.LOCK_TIMEOUT_MS`), is `failed lock`. The partial file or directory is
@@ -75,6 +77,7 @@ from agent_hub.backup.tables import ValueUnwritable
 from agent_hub.config import ConfigError, HubConfig, load_config
 from agent_hub.db.migrate import OWNER_VARIABLE
 from agent_hub.db.pool import open_pool
+from agent_hub.storage import blobs
 
 EXIT_REFUSED = 1
 EXIT_CONFIG = 2
@@ -331,7 +334,7 @@ def _write_dir(config: HubConfig, orgs: list[UUID], target: Path, *, clean: bool
         written = _connected(
             config,
             lambda connection: write_split(
-                connection, orgs, signer, lambda name: _synced_file(partial / name), CLOCK[0]()
+                connection, orgs, signer, lambda name: _synced_file(partial / name), CLOCK[0](), _store(config)
             ),
         )
         os.fsync(lock)  # the names of the files
@@ -347,6 +350,12 @@ def _write_dir(config: HubConfig, orgs: list[UUID], target: Path, *, clean: bool
         shutil.rmtree(creating, ignore_errors=True)
         os.close(lock)
     return written
+
+
+def _store(config: HubConfig) -> blobs.Store | None:
+    """The hub's store of large bytes (ADR-5846), None in a configuration without one: the export then fails on the
+    first row whose bytes lie there (`failed store`)."""
+    return None if config.blob_store_dir is None else blobs.of(config.blob_store_dir)
 
 
 def _orgs(values: list[str] | None) -> list[UUID]:
@@ -368,7 +377,7 @@ def _export_one(config: HubConfig, args: argparse.Namespace) -> None:
     signer = config.signer()
 
     def writer(connection: psycopg.Connection[Any], out: BinaryIO) -> int:
-        return write_export(connection, orgs[0], signer, out, CLOCK[0]())
+        return write_export(connection, orgs[0], signer, out, CLOCK[0](), _store(config))
 
     if args.out is None:
         count = _connected(config, lambda connection: writer(connection, sys.stdout.buffer))
@@ -395,6 +404,8 @@ def _export(config: HubConfig, args: argparse.Namespace) -> int:
         raise _Refused("failed org") from None
     except ValueUnwritable:
         raise _Refused("failed value_unwritable") from None
+    except blobs.StoreError:  # bytes of a row are missing, damaged or without a store: never half an export
+        raise _Refused("failed store") from None
     except OSError:
         raise _Refused("failed write") from None
     except PoolTimeout:
