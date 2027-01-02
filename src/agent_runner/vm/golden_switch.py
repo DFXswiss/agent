@@ -98,9 +98,9 @@ VM that had one is current again - only to a hub that knows these fields (its de
 `hub_reads_status`, set by the reconcile step `vm_switch`), since an older hub refuses unknown fields. `since` is the
 time the runner first saw the cause (`runner.golden_switch_hold`, kept across restarts). A `capacity` or `switch_failed`
 hold keeps its time while the switch tries again (`RETRIED`): a `switching` status does not name it, and only the next
-`waiting` one without it ends it. At most `MAX_HOLDS` holds and `MAX_SESSIONS` sessions are listed. `set_aside` goes only
-to a hub whose desired state names `vm_upgrade_version` 3 or later (`hub_reads_aside`). A `checkpoint_impossible` hold
-carries `checkpoint_at`, the checkpoint the session would continue from after a switch by hand (`Retire.fallbacks`;
+`waiting` one without it ends it. At most `MAX_HOLDS` holds and `MAX_SESSIONS` sessions are listed. `set_aside` goes
+only to a hub whose desired state names `vm_upgrade_version` 3 or later (`hub_reads_aside`). A `checkpoint_impossible`
+hold carries `checkpoint_at`, the checkpoint the session would continue from after a switch by hand (`Retire.fallbacks`;
 absent: it starts fresh) - only to a hub whose desired state names `vm_upgrade_version` 2 or later
 (`hub_reads_impossible`); an older one gets `checkpoint_missing` instead. Such a hub gets up to `MAX_HOLDS_SHOWN` holds,
 those a request does not cover yet first, and the runner records when each hold was first reported to it
