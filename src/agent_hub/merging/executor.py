@@ -5,7 +5,8 @@
   `running` (the partial unique index `merge_request_running` holds it in the database as well), so two hub processes
   never run two merges into one base. The bases are taken oldest request first, without the bases of a frozen
   organization or with a running request (`_BASES`), so none starves and no tenant blocks another; an error of one
-  request is logged and never stops the pass (its lease returns it to the queue).
+  request is logged and never stops the pass (its lease returns it to the queue). Different bases are carried beside
+  each other, a few at once (`agent_hub.merging.beside`), so a slow merge into one holds up no other.
 - **Leased and fenced**: a claim holds `lease_until` (`LEASE_SECONDS`) and a fresh `claim_id`; every later write of the
   claim matches that `claim_id`, so a worker whose lease ran out and whose request another worker claimed again changes
   nothing and writes nothing. A running request whose lease ran out returns to `queued` with one more attempt.
@@ -169,7 +170,7 @@ from agent_hub.automerge import asked, mergerules, owners, release_hold, rulesre
 from agent_hub.coordinator import light
 from agent_hub.crypto.ids import uuid7
 from agent_hub.mergepolicy import constraints, kept
-from agent_hub.merging import basetake, basewait, freeze, grants, policy, requests
+from agent_hub.merging import basetake, basewait, beside, freeze, grants, policy, requests
 from agent_hub.merging.github_writer import SCOPE_REFUSED, SCOPE_UNKNOWN, WriterError
 from agent_hub.merging.policy import Assessment, Assessor, Pinned, ProofLost, Writer, Written
 from agent_hub.orgs import rights
@@ -2427,7 +2428,7 @@ def run_pass(
     which no write reaches, ends `merged` those with an attempt whose merge the facts prove (`_settle_tried`), and ends
     the waits for the base that ran out where no claim does (`_settle_overdue`), all also without a writer. Else,
     without an available writer, it claims nothing and changes nothing more: every other queued request waits as it is
-    (ADR-1660 section 7)."""
+    (ADR-1660 section 7). Then it carries the due bases, several beside each other (`beside.carry`)."""
     found_assessor = policy.current() if assessor is None else assessor
     found_writer = policy.writer() if writer is None else writer
     moved = _expire(pool, clock) + _settle_waiting(pool, clock) + _settle_tried(pool, clock)
@@ -2437,26 +2438,39 @@ def run_pass(
     moved += _settle_overdue(pool, clock, orgs)
     if orgs is not None and not orgs:
         return moved
-    with pool.connection() as connection:
+
+    def due() -> list[beside.Base]:
         params = {
             "limit": BASES_PER_PASS,
             "recheck": clock() - timedelta(seconds=RECHECK_SECONDS),
             "orgs": None if orgs is None else sorted(orgs),
         }
-        bases = connection.execute(_BASES, params).fetchall()
-    for org, repo, base in bases:
-        for _ in range(PENDING_PER_BASE + 1):  # a request that only waits for the base is followed by the next one
-            claimed = _claim(pool, clock(), org, repo, base)
-            if claimed is None:
-                break
-            moved += 1
-            try:
-                ended = _run(pool, clock, claimed, found_assessor, found_writer)
-            except Exception:  # one request's failure never stops the pass; its lease returns it to the queue
-                LOG.exception("merging.execute request failed")
-                break
-            finally:  # every claimed request, also one whose run failed after its end was committed
-                requests.note_ended(pool, claimed[ID])
-            if not _goes_on(claimed, ended):
-                break
+        with pool.connection() as connection:
+            return [(org, repo, base) for org, repo, base in connection.execute(_BASES, params).fetchall()]
+
+    def one(base: beside.Base) -> int:
+        return _one_base(pool, clock, base, found_assessor, found_writer)
+
+    return moved + beside.carry(due, one)
+
+
+def _one_base(pool: Pool, clock: Callable[[], datetime], place: beside.Base, assessor: Assessor, writer: Writer) -> int:
+    """The requests of one base in a pass, one after the other; how many it claimed. It runs on a thread of the pass,
+    beside those of other bases (`beside.carry`)."""
+    org, repo, base = place
+    moved = 0
+    for _ in range(PENDING_PER_BASE + 1):  # a request that only waits for the base is followed by the next one
+        claimed = _claim(pool, clock(), org, repo, base)
+        if claimed is None:
+            break
+        moved += 1
+        try:
+            ended = _run(pool, clock, claimed, assessor, writer)
+        except Exception:  # one request's failure never stops the pass; its lease returns it to the queue
+            LOG.exception("merging.execute request failed")
+            break
+        finally:  # every claimed request, also one whose run failed after its end was committed
+            requests.note_ended(pool, claimed[ID])
+        if not _goes_on(claimed, ended):
+            break
     return moved
