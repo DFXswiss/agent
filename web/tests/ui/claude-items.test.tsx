@@ -224,6 +224,24 @@ describe('platform operations in the form of a tool call', () => {
     expect(screen.getAllByTestId('chat.operation.invalid')).toHaveLength(3);
   });
 
+  it('says of a result the hub removed that it is no longer stored, and since when (ADR-3022)', async () => {
+    const t = await tab();
+    act(() => {
+      putOperations(t.store, [
+        opRow(t, {
+          type: 'dfx.debug',
+          state: 'succeeded',
+          expired_contents: { removed_at: '2026-12-05T10:00:00.000Z', parts: ['result'] },
+        }),
+      ]);
+      putEvents(t.store, t.wg, [
+        opEvent(t, 'operation.params', { operation_id: OP, type: 'dfx.debug', params: { table: 'asset' } }),
+      ]);
+    });
+    const card = within(await screen.findByTestId('operation.card'));
+    expect(card.getByTestId('operation.expired')).toHaveTextContent(/The result is no longer stored: .*2026/);
+  });
+
   it('draws ten entries and comments and leads to the list page of the result', async () => {
     const t = await tab();
     const eleven = Array.from({ length: 11 }, (_, n) => n);

@@ -19,6 +19,7 @@ import { isShown, noteSkipped, refreshShown } from '../../../src/core/store/focu
 import { selectPages } from '../../../src/core/tasks/pages';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { keepPrompt, setLoad } from '../../../src/core/store/slices/chat';
+import { putExpiredBefore } from '../../../src/core/store/slices/operations';
 import { loadSession } from '../../../src/core/store/slices/sessions';
 import { sessionRow, taskRow, taskWorld } from '../tasks/world';
 
@@ -263,11 +264,15 @@ describe('loadSession', () => {
     await loadSession(t.context, SESSION);
     const kept = () => t.store.getState().operations.expiredBefore;
     expect(kept()).toEqual({ [TASK]: times.task, [SESSION]: times.session });
-    // null, and an older hub without the field: nothing of it is gone
+    // null, an older hub without the field and an earlier time take nothing back: what is removed never returns
     t.client.on(`GET /v1/sessions/${SESSION}`, () => ({ session: sessionRow(t), contents_expired_before: null }));
     t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task: taskRow(t), sessions: [] }));
     await loadSession(t.context, SESSION);
-    expect(kept()).toEqual({});
+    expect(kept()).toEqual({ [TASK]: times.task, [SESSION]: times.session });
+    putExpiredBefore(t.store, TASK, '2026-11-01T12:00:00.000Z');
+    expect(kept()[TASK]).toBe(times.task);
+    putExpiredBefore(t.store, TASK, times.session);
+    expect(kept()[TASK]).toBe(times.session);
   });
 
   it('stores the session, loads its task and keeps the child IDs', async () => {

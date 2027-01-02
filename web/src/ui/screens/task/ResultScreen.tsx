@@ -8,7 +8,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { loadOperation, pullOperationEvents } from '../../../core/operations/load';
-import { goneParts } from '../../../core/operations/parts';
 import { HubError } from '../../../core/net/signedFetch';
 import {
   type IssueComment,
@@ -33,6 +32,7 @@ import {
   LabelRow,
   ListingNotes,
   resultLink,
+  useGoneText,
   useTypeLabel,
 } from '../../chat-items/operation/Card';
 import { useStore } from '../../hooks/useStore';
@@ -106,7 +106,7 @@ export function ResultPage({
   const checked = taskOf === row.task_id ? refused : 'header_invalid';
   const failure = read.done ? checked : read.code;
   const { listing, issue } = view;
-  const gone = goneParts(view);
+  const gone = useGoneText(view);
   const entries = listing?.entries ?? NONE;
   const comments = issue?.comments ?? NONE;
   // the entry whose labels the address asks for: a listed one, or the issue that was read
@@ -140,11 +140,7 @@ export function ResultPage({
         />
       ) : (
         <p className="text-sm text-gray-600" data-testid="task.result.page.empty">
-          {!read.done
-            ? t('operations.detail.loading')
-            : gone === null
-              ? t('operations.result.empty')
-              : t(`operations.expired.${gone.which}`, { days: gone.days })}
+          {!read.done ? t('operations.detail.loading') : (gone?.text ?? t('operations.result.empty'))}
         </p>
       ),
   } as const;

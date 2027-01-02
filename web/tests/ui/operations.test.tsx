@@ -3,6 +3,7 @@
 // (transitions, decrypted parameters and result); "Renamed by session" on the task page; the Children tab.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import { applyFrame, frameHandlers } from '../../src/core/net/frames';
 import { HubError } from '../../src/core/net/signedFetch';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { type OperationRow, putExpiredBefore, putOperations } from '../../src/core/store/slices/operations';
@@ -561,12 +562,14 @@ describe('the line of a conversation older than its tool records (ADR-3022)', ()
   it('stands below the chat with the time the hub names, without any operation, and not without one', async () => {
     const { t } = await page('?tab=chat');
     expect(screen.queryByTestId('chat.expired')).toBeNull();
-    act(() => putExpiredBefore(t.store, TASK, '2026-11-07T12:00:00.000Z'));
+    act(() => putExpiredBefore(t.store, TASK, null));
+    expect(screen.queryByTestId('chat.expired')).toBeNull();
+    // the page stands open while the hub removes the records: the live frame alone brings the line
+    const removed = [{ id: TASK, parts: ['tool'], at: '2026-11-07T12:00:00.000Z' }];
+    act(() => applyFrame(t.store, 'contents_removed', { org_id: t.org, wg_id: t.wg, removed }, 0, frameHandlers()));
     const line = await screen.findByTestId('chat.expired');
     expect(line).toHaveTextContent('no longer stored');
     expect(line).toHaveTextContent('2026');
-    act(() => putExpiredBefore(t.store, TASK, null));
-    expect(screen.queryByTestId('chat.expired')).toBeNull();
   });
 });
 
@@ -710,26 +713,33 @@ describe('Operations tab', () => {
   });
 
   it('says that a missing part is no longer stored, by the hub and never for another part (ADR-3022)', async () => {
-    const gone = (parts: readonly ('params' | 'result')[]) => ({ expired_contents: { kept_days: 14, parts } });
     const { t } = await page(`?tab=operations&op=${OP}`, (w) => {
-      const old = row(w, { type: 'github.get_checks', state: 'succeeded', ...gone(['params', 'result']) });
+      const old = row(w, { type: 'dfx.debug', state: 'succeeded', expired_contents: null });
       w.client.on(`GET /v1/tasks/${TASK}/operations`, () => ({ operations: [old], next_before: null }));
       w.client.on(`GET /v1/operations/${OP}`, () => ({ operation: old, transitions: [] }));
       w.client.on(`GET /v1/scopes/${w.wg}/events`, () => ({ events: [], next_after: null }));
     });
+    const tell = (part: string) =>
+      act(() => {
+        const removed = [{ id: OP, parts: [part], at: '2026-11-07T12:00:00.000Z' }];
+        applyFrame(t.store, 'contents_removed', { org_id: t.org, wg_id: t.wg, removed }, 0, frameHandlers());
+      });
     const detail = await screen.findByTestId('operations.detail');
-    const note = await within(detail).findByTestId('operation.expired');
-    expect(note).toHaveTextContent('Parameters and result are no longer stored');
-    expect(note).toHaveTextContent('14 days');
-    act(() => putOperations(t.store, [row(t, { type: 'dfx.debug', state: 'succeeded', ...gone(['result']) })]));
-    expect(within(detail).getByTestId('operation.expired')).toHaveAttribute('data-parts', 'result');
-    act(() => putOperations(t.store, [row(t, { type: 'github.comment', state: 'succeeded', expired_contents: null })]));
+    await waitFor(() => expect(within(detail).getByTestId('operations.detail.params')).toBeVisible());
     expect(within(detail).queryByTestId('operation.expired')).toBeNull();
-    // what is still there is shown, whatever the hub says of its age
-    act(() => {
-      putOperations(t.store, [row(t, { state: 'succeeded', ...gone(['result']) })]);
-      putEvents(t.store, t.wg, [event(t, 'operation.result', prResult())]);
-    });
+    // the page stands open while the hub removes them: the live frame alone brings the sentence
+    tell('result');
+    const note = await within(detail).findByTestId('operation.expired');
+    expect(note).toHaveTextContent('The result is no longer stored');
+    expect(note).toHaveTextContent('2026');
+    tell('params');
+    expect(within(detail).getByTestId('operation.expired')).toHaveTextContent(
+      'Parameters and result are no longer stored',
+    );
+    // what is still there is shown, whatever the hub says of it
+    act(() => putEvents(t.store, t.wg, [event(t, 'operation.result', prResult())]));
+    expect(within(detail).getByTestId('operation.expired')).toHaveTextContent('The parameters are no longer stored');
+    act(() => putEvents(t.store, t.wg, [event(t, 'operation.params', prParams())]));
     expect(within(detail).queryByTestId('operation.expired')).toBeNull();
   });
 

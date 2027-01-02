@@ -4,7 +4,10 @@
 // the IDs of the encrypted `operation.params`/`operation.result` events.
 //
 // A row never goes back: rows carry no version, so a row whose state ranks below the stored one (a list answer
-// overtaken by a frame) is ignored (`received` < decided < `executing` < final).
+// overtaken by a frame) is ignored (`received` < decided < `executing` < final). Neither does what the hub's retention
+// removed (ADR-3022): the live frame `contents_removed` names it right after the removal, and an answer the hub gave
+// before it, which does not name it yet, takes nothing back.
+import { parseTime } from '../../encoding/time';
 import { isRecord } from '../../registry';
 import type { Slice, Store } from '../store';
 
@@ -39,15 +42,15 @@ export interface OperationRow {
    */
   readonly executor_id?: string | null;
   /**
-   * Which contents of the operation are past their retention and no longer stored (ADR-3022 point 7), as the hub says
-   * it in its answers; null for none, absent in live frames.
+   * Which contents of the operation the hub's retention removed (ADR-3022 point 7), as the hub says it in its answers
+   * and in the live frame `contents_removed`; null for none, absent in live `operation` frames.
    */
   readonly expired_contents?: ExpiredContents | null;
 }
 
-/** `expired_contents` of an operation row: the contents that are gone and how many days they were kept. */
+/** `expired_contents` of an operation row: the contents that are gone and when they were removed. */
 export interface ExpiredContents {
-  readonly kept_days: number;
+  readonly removed_at: string;
   readonly parts: readonly ('params' | 'result')[];
 }
 
@@ -68,7 +71,7 @@ export interface OperationsState {
    * frames, so the operation lists are pulled again for each value (push is a hint, pull is the truth).
    */
   readonly round: number;
-  /** Per task and session the time before which its tool and read records are no longer stored, as the hub names it. */
+  /** Per task and session the time up to which its tool and read records are no longer stored, as the hub names it. */
   readonly expiredBefore: Readonly<Record<string, string>>;
 }
 
@@ -140,13 +143,23 @@ export function isOperationRow(value: unknown): value is OperationRow {
   );
 }
 
+/** The contents of an operation the retention can remove. */
+const isPart = (part: unknown): part is 'params' | 'result' => part === 'params' || part === 'result';
+
+/** Whether `value` is a time in the hub's form, which sorts as text and can be shown. */
+function isTime(value: unknown): value is string {
+  try {
+    parseTime(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const isExpired = (value: unknown): boolean =>
   value === undefined ||
   value === null ||
-  (isRecord(value) &&
-    Number.isSafeInteger(value.kept_days) &&
-    Array.isArray(value.parts) &&
-    value.parts.every((part) => part === 'params' || part === 'result'));
+  (isRecord(value) && isTime(value.removed_at) && Array.isArray(value.parts) && value.parts.every(isPart));
 
 export function isOperationTransition(value: unknown): value is OperationTransition {
   return (
@@ -159,6 +172,19 @@ export function isOperationTransition(value: unknown): value is OperationTransit
   );
 }
 
+/** What either of two statements about the same operation names as removed, with the later time; null for nothing. */
+function allGone(
+  known: ExpiredContents | null | undefined,
+  told: ExpiredContents | null | undefined,
+): ExpiredContents | null {
+  if (!known) return told ?? null;
+  if (!told) return known;
+  return {
+    removed_at: known.removed_at > told.removed_at ? known.removed_at : told.removed_at,
+    parts: (['params', 'result'] as const).filter((part) => known.parts.includes(part) || told.parts.includes(part)),
+  };
+}
+
 /** Stores rows (module comment: never backwards). */
 export function putOperations(store: Store, rows: readonly OperationRow[]): void {
   if (rows.length === 0) return;
@@ -168,22 +194,39 @@ export function putOperations(store: Store, rows: readonly OperationRow[]): void
     for (const row of rows) {
       const known = next[row.operation_id];
       if (known !== undefined && RANK[known.state]! > RANK[row.state]!) continue;
-      next[row.operation_id] = row;
+      const gone = allGone(known?.expired_contents, row.expired_contents);
+      next[row.operation_id] = gone === null ? row : { ...row, expired_contents: gone };
       changed = true;
     }
     return changed ? { ...state, rows: next } : state;
   });
 }
 
-/** Stores the time before which the records of the task or session `id` are gone (`contents_expired_before` of its
- *  answer); null, and what is no time: nothing of it is gone. */
+/** Stores the time up to which the records of the task or session `id` are gone (`contents_expired_before` of its
+ *  answer, or the live frame); null, what is no time and an earlier time than the known one change nothing. */
 export function putExpiredBefore(store: Store, id: string, value: unknown): void {
-  const before = typeof value === 'string' ? value : null;
-  store.update('operations', (state) => {
-    const { [id]: known, ...rest } = state.expiredBefore;
-    if (before === (known ?? null)) return state;
-    return { ...state, expiredBefore: before === null ? rest : { ...rest, [id]: before } };
-  });
+  if (!isTime(value)) return;
+  store.update('operations', (state) =>
+    (state.expiredBefore[id] ?? '') >= value
+      ? state
+      : { ...state, expiredBefore: { ...state.expiredBefore, [id]: value } },
+  );
+}
+
+/** The live frame `contents_removed` (03-api.md section 5): each entry names a task or session whose tool records the
+ *  hub removed, or an operation whose contents it removed; of an operation the store does not hold, the answer that
+ *  brings it says so itself. */
+function putRemoved(store: Store, data: unknown): void {
+  if (!isRecord(data) || !Array.isArray(data.removed)) return;
+  for (const entry of data.removed) {
+    if (!isRecord(entry) || typeof entry.id !== 'string' || !Array.isArray(entry.parts)) continue;
+    const { id, at, parts } = entry;
+    if (parts.includes('tool')) putExpiredBefore(store, id, at);
+    else if (isTime(at) && parts.every(isPart)) {
+      const row = store.getState().operations.rows[id];
+      if (row !== undefined) putOperations(store, [{ ...row, expired_contents: { removed_at: at, parts } }]);
+    }
+  }
 }
 
 /** Stores the transitions of an operation (ascending by `seq`, one per `seq`). */
@@ -202,6 +245,7 @@ export const frames = {
   operation: (store: Store, data: unknown) => {
     if (isOperationRow(data)) putOperations(store, [data]);
   },
+  contents_removed: putRemoved,
   hello: (store: Store) => store.update('operations', (state) => ({ ...state, round: state.round + 1 })),
   // a resync without reconnect may also have lost `operation` frames (KOR-05)
   resync: (store: Store) => store.update('operations', (state) => ({ ...state, round: state.round + 1 })),

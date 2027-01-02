@@ -343,8 +343,8 @@ TAKEN_IN_THROUGH = "least(max(s.received_at), %(started)s - make_interval(secs =
 (`STARTED`) minus `LATE_COMMIT_SECONDS`. `received_at` is the start of the inserting transaction, not its commit: a
 sample whose transaction started before the newest one the pass read but committed after the pass is not in the
 rollup, and only below this bound does the pass assume, as its cursor does, that every transaction has committed. A
-sample received later counts as not taken in until a later pass raises the bound; if its bucket is final by then, it is
-copied."""
+sample received later counts as not taken in until a later pass raises the bound; if its bucket is final by then, no
+rollup holds it."""
 TOUCHED = (
     "SELECT n.entity_kind, n.entity_id, date_bin('300 seconds', n.ts, timestamptz 'epoch') AS bucket,"
     f" bool_or({ran('n')}) AS counts"

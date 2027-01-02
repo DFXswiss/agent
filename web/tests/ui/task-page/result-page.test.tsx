@@ -242,4 +242,17 @@ describe('the full list an operation answered with', () => {
       expect(screen.getByTestId('task.result.page.empty')).toHaveTextContent('This operation answered with no list.'),
     );
   });
+
+  it('says that the list is no longer stored, and since when, instead of that there is none (ADR-3022)', async () => {
+    const { t, show, read } = await world('github.list_issues', { issues: [issue(1)], next_page: null });
+    const gone = { removed_at: '2026-12-05T10:00:00.000Z', parts: ['params', 'result'] };
+    const { operation, transitions } = read();
+    t.client.on(READ, () => ({ operation: { ...operation, expired_contents: gone }, transitions }));
+    show();
+    await waitFor(() =>
+      expect(screen.getByTestId('task.result.page.empty')).toHaveTextContent(
+        /^Parameters and result are no longer stored: .* removed on .*2026/,
+      ),
+    );
+  });
 });

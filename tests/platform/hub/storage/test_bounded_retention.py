@@ -7,21 +7,26 @@ other kind and no other table's row goes, and what leaves `hub.event` is account
 
 from __future__ import annotations
 
+import json
 import logging
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from functools import reduce
 from operator import xor
+from typing import Any
 from uuid import UUID
 
 import psycopg
 import pytest
 
+from agent_hub.crypto.encoding import format_time
 from agent_hub.operations import types
 from agent_hub.storage import archive, auditwait, expired, jobs
 from agent_hub.storage.counts import Pruned
+from agent_hub.stream.publish import Audience, MemoryPublisher, Published, set_publisher
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.orgs.support import new_id
-from tests.platform.hub.storage.support import WG, Store
+from tests.platform.hub.storage.support import ORG, WG, Store
 
 OTHER = UUID("01930037-0000-7000-8000-0000000000a2")
 MINUTE = timedelta(minutes=1)
@@ -355,25 +360,63 @@ def test_the_contents_of_ended_operations_go_after_14_days(store: Store) -> None
     # the operation itself stays, and the next pass does not look at the kept events again
     assert store.count("operation") == len(FINAL) + len(OPEN) + 3
     with pool.connection() as connection:
-        assert connection.execute("SELECT * FROM hub.prune_events_onward(50, now())").fetchone() == (0, 0, 0)
+        assert connection.execute("SELECT * FROM hub.prune_events_onward(50, now())").fetchone() == (0, 0, 0, [])
+
+
+ENDED = "UPDATE hub.operation SET state = 'succeeded', finished_at = %s WHERE id = %s"
 
 
 def test_both_contents_go_together_after_the_end_of_a_long_operation(store: Store) -> None:
-    """The position passed the parameters while the operation ran: they stay with it, and go with its result."""
+    """The position passed the parameters while the operation ran: they stay with it, and go with its result. While the
+    audit job has not counted one of the two, neither goes."""
     ref = operation(store, state="executing", age=timedelta(days=30))
     params = store.event(None, "operation.params", 20, ref=str(ref), received_at=ago(timedelta(days=30)))
     pool = store.hub.pool
     assert expired.prune_onward(pool, store.now()) == Pruned()
-    result = store.event(None, "operation.result", 20, ref=str(ref), received_at=ago(timedelta(days=15)))
+    result = store.event(None, "operation.result", 20, ref=str(ref), received_at=ago(timedelta(days=15)), covered=False)
     named(store, ref, [params, result])
-    ended = "UPDATE hub.operation SET state = 'succeeded', finished_at = %s WHERE id = %s"
-    store.execute(ended, ago(timedelta(days=13)), ref)
-    with store.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
-        assert connection.execute("SELECT * FROM hub.prune_events_onward(50, now())").fetchone() == (1, 0, 0)
-    assert kept(store) == [params, result]  # the operation ended 13 days ago
-    store.execute(ended, ago(timedelta(days=15)), ref)
+    store.execute(ENDED, ago(timedelta(days=15)), ref)
+    assert expired.prune_onward(pool, store.now()) == Pruned()
+    assert kept(store) == [params, result]
+    store.cover(WG, result)
     assert expired.prune_onward(pool, store.now()) == Pruned(2, 40)
     assert kept(store) == []
+
+
+def test_parameters_wait_for_a_result_the_audit_job_has_not_counted(store: Store) -> None:
+    """Both events of a short operation in one statement, the cover between them: the parameters stay, although the
+    position passes them, and go with the result."""
+    ref = operation(store)
+    params = store.event(None, "operation.params", 20, ref=str(ref), received_at=ago(timedelta(days=15)))
+    result = store.event(None, "operation.result", 20, ref=str(ref), received_at=ago(timedelta(days=15)), covered=False)
+    named(store, ref, [params, result])
+    pool = store.hub.pool
+    assert expired.prune_onward(pool, store.now()) == Pruned()
+    assert (kept(store), store.count("contents_removed")) == ([params, result], 0)
+    store.cover(WG, result)
+    assert expired.prune_onward(pool, store.now()) == Pruned(2, 40)
+    assert kept(store) == []
+
+
+def test_an_operation_that_ended_long_after_its_last_event_keeps_its_contents(store: Store) -> None:
+    """The rule says so itself, so it does not matter whether a pass looks at the events for the first time long after
+    the end, as with the backlog, or while the operation still runs."""
+    day = timedelta(days=1)
+    # without a result: the parameters are the last event
+    alone = operation(store, state="expired", age=15 * day)
+    stay = [store.event(None, "operation.params", 20, ref=str(alone), received_at=ago(20 * day))]
+    # the result was stored two hours before the operation ended
+    late = operation(store)
+    for kind, age in (("operation.params", 20 * day), ("operation.result", 15 * day + timedelta(hours=2))):
+        stay.append(store.event(None, kind, 20, ref=str(late), received_at=ago(age)))
+    named(store, late, stay[1:])
+    # without a result, ended within the hour
+    soon = operation(store, state="denied", age=15 * day)
+    place = store.event(None, "operation.params", 20, ref=str(soon), received_at=ago(15 * day + timedelta(minutes=50)))
+    assert expired.prune_onward(store.hub.pool, store.now()) == Pruned(1, 20)
+    assert kept(store) == stay
+    assert place not in stay
+    assert store.rows("SELECT id, parts FROM hub.contents_removed") == [(soon, ["params"])]
 
 
 def test_the_parameters_of_a_query_stay_when_its_result_goes(store: Store) -> None:
@@ -385,43 +428,104 @@ def test_the_parameters_of_a_query_stay_when_its_result_goes(store: Store) -> No
 
 
 def test_an_operation_names_only_what_was_removed(store: Store) -> None:
-    """`expired_contents` follows the stored events, not the age: nothing is named before the pass."""
+    """`expired_contents` says what the removal stored: nothing before the pass, and nothing of a content that is
+    missing for another reason."""
     refs = [operation(store, name) for name in (READ, "loki.query", "github.comment", LATER)]
     for ref in refs:
         named(store, ref, contents(store, ref))
-    refs.append(operation(store, state="denied"))  # it names no event, so none of it was removed
+    missing = operation(
+        store, "dfx.debug"
+    )  # another cleanup took its result: the operation names an event that is gone
+    store.execute("UPDATE hub.operation SET result_event_id = %s WHERE id = %s", new_id(), missing)
+    refs.append(missing)
 
-    def answer() -> list[list[str] | None]:
+    def answer() -> dict[UUID, Any]:
         with store.hub.pool.connection() as connection:
-            rows = [
-                connection.execute(
-                    "SELECT type, params_event_id, result_event_id FROM hub.operation WHERE id = %s", (ref,)
-                ).fetchone()
-                for ref in refs
-            ]
-            columns = ("type", "params_event_id", "result_event_id")
-            found = expired.expired_contents(connection, [dict(zip(columns, row or (), strict=True)) for row in rows])
-        assert all(item is None or item["kept_days"] == expired.KEEP_DAYS for item in found)
-        return [None if item is None else item["parts"] for item in found]
+            return expired.expired_contents(connection, refs)
 
-    assert answer() == [None] * 5
-    expired.prune_onward(store.hub.pool, store.now())
-    assert answer() == [["params", "result"], ["result"], None, None, None]
+    assert answer() == {}
+    at = store.now()
+    expired.prune_onward(store.hub.pool, at)
+    assert answer() == {
+        refs[0]: {"removed_at": at, "parts": ["params", "result"]},
+        refs[1]: {"removed_at": at, "parts": ["result"]},
+    }
 
 
-def test_a_task_names_the_place_of_the_removal_once_it_passed_its_start(store: Store) -> None:
-    """`expired_before` needs no operation, and says nothing while the events of the task were not looked at."""
-    old, looked = ago(timedelta(days=20)), ago(timedelta(days=16))
+def test_a_task_and_a_session_name_their_newest_removed_tool_record(store: Store) -> None:
+    """`expired_before` needs no operation, and says nothing of a task whose records are all there or that had none."""
+    older, newest = ago(timedelta(days=20)), ago(timedelta(days=16))
+    task = store.task()
+    first, second, idle = store.session(task), store.session(task), store.session(task)
+    for session, at in ((first, older), (second, newest), (second, older)):
+        store.event(session, "session.tool", 20, task=task, received_at=at)
+    store.event(idle, "session.output", 20, task=task, received_at=older)
 
-    def before(began_at: datetime) -> datetime | None:
+    def before() -> list[datetime | None]:
         with store.hub.pool.connection() as connection:
-            return expired.expired_before(connection, began_at)
+            return [expired.expired_before(connection, of) for of in (task, first, second, idle)]
 
-    store.event(None, "session.tool", 20, received_at=looked)
-    assert before(old) is None
-    expired.prune_onward(store.hub.pool, store.now())
-    assert before(old) == looked
-    assert before(ago(timedelta(days=15))) is None
+    assert before() == [None] * 4
+    expired.prune_onward(store.hub.pool, store.now(), events=1)
+    assert before() == [newest, older, newest, None]
+
+
+@pytest.fixture(name="told")
+def _told() -> Iterator[MemoryPublisher]:
+    recorder = MemoryPublisher()
+    previous = set_publisher(recorder)
+    yield recorder
+    set_publisher(previous)
+
+
+def test_the_open_pages_are_told_right_after_each_commit(store: Store, told: MemoryPublisher) -> None:
+    """One frame per statement and workgroup with what it removed, in the words of `hub.contents_removed`; a statement
+    that removed nothing says nothing (KONZEPT E-105)."""
+    task, old = store.task(), ago(timedelta(days=15))
+    session = store.session(task)
+    store.event(session, "session.tool", 20, task=task, received_at=old)
+    ref = operation(store, "dfx.debug")
+    contents(store, ref)
+    store.event(session, "session.output", 20, task=task, received_at=ago(timedelta(days=14, hours=2)))
+    at = store.now()
+    expired.prune_onward(store.hub.pool, at, events=3)
+    [item] = told.items()
+    assert (item.frame, item.audience, item.wg_id) == ("contents_removed", Audience("org", ORG), WG)
+    assert {key: item.data[key] for key in ("org_id", "wg_id")} == {"org_id": str(ORG), "wg_id": str(WG)}
+    entries = [
+        {"id": str(task), "parts": ["tool"], "at": format_time(old)},
+        {"id": str(session), "parts": ["tool"], "at": format_time(old)},
+        {"id": str(ref), "parts": ["result"], "at": format_time(at)},
+    ]
+    assert item.data["removed"] == sorted(entries, key=lambda entry: str(entry["id"]))
+
+
+def test_many_removed_rows_go_in_several_frames(told: MemoryPublisher) -> None:
+    """A frame stays small enough for the bus, and no frame mixes two workgroups."""
+    at, other = datetime(2027, 1, 8, 2, tzinfo=UTC), new_id()
+    rows = [
+        {"id": new_id(), "org_id": str(ORG), "wg_id": wg, "parts": ["params", "result"], "at": at.isoformat()}
+        for wg in (*[str(WG)] * (expired.FRAME_ROWS + 1), other, None)
+    ]
+    expired.tell(rows)
+    frames = [(str(item.wg_id), len(item.data["removed"])) for item in told.items()]
+    assert frames == [(str(WG), expired.FRAME_ROWS), (str(WG), 1), (other, 1)]
+    assert all(len(json.dumps(dict(item.data))) < 7000 for item in told.items())
+
+
+def test_a_page_that_cannot_be_told_never_fails_the_removal(store: Store, caplog: pytest.LogCaptureFixture) -> None:
+    class Broken:
+        def publish(self, item: Published) -> None:
+            raise OSError("the bus is away")
+
+    contents(store, operation(store))
+    previous = set_publisher(Broken())
+    try:
+        assert expired.prune_onward(store.hub.pool, store.now()) == Pruned(2, 40)
+    finally:
+        set_publisher(previous)
+    assert kept(store) == []
+    assert "storage.event_retention not told" in caplog.messages
 
 
 def test_the_retention_of_operations_waits_for_the_audit_job(store: Store) -> None:

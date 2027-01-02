@@ -6,7 +6,6 @@
 // the run's own item `test.run` (rule E-61, ADR-642 section 3). The data is the operation card's
 // (`chat-items/operation/Card.tsx`, `useOperationView`).
 import { Link } from 'react-router-dom';
-import { goneParts } from '../../../core/operations/parts';
 import type { IssueContent, Listing, ListEntry } from '../../../core/operations/view';
 import { LINK_REL } from '../../../core/chat/links';
 import { useI18n } from '../../i18n';
@@ -19,6 +18,7 @@ import {
   operationLink,
   ResultAddress,
   resultLink,
+  useGoneText,
   useOperationView,
   useTypeLabel,
 } from '../../chat-items/operation/Card';
@@ -181,7 +181,7 @@ export function ClaudeOperation({
   const typeLabel = useTypeLabel();
   const view = useOperationView(wg, task, operation);
   const all = resultLink(useTaskPages(org, task), view.id);
-  const gone = goneParts(view);
+  const gone = useGoneText(view);
   return (
     <div data-testid="operation.card" data-operation={view.id} data-type={view.type} data-state={view.state}>
       <Bullet color={operationColor(view.state)}>
@@ -244,7 +244,7 @@ export function ClaudeOperation({
       )}
       {gone !== null && (
         <Branch first={false} color={CLAUDE.inactive} testId="operation.expired">
-          {t(`operations.expired.${gone.which}`, { days: gone.days })}
+          {gone.text}
         </Branch>
       )}
     </div>
