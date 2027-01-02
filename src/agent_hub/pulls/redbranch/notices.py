@@ -13,11 +13,12 @@ green again, each once per phase.
   (`hub.core_pull.responsible_task`, `agent_hub.tasks.people.PERSON_SQL`). Only active members, who alone may open the
   page of the branches, and nobody who switched the preference `branches` off. The green again goes to those the red was
   told to, by the same two rules at that moment.
-- **Sent**: after the commit the job calls `deliver`, which gives the rows to the browsers, and every sweep calls it for
-  what is left. The frames go out with the commit that writes the notice as `sent`
-  (`agent_hub.notifications.rules.tell_rows`), so a process that stops has done both or neither. After `ATTEMPTS` tries
-  a notice ends as `failed` with a second audit row; its rows stay in the list of each person. The notices of one branch
-  go out in the order they were written (`place`), each once the one before it is sent or has failed.
+- **Sent**: once the rows are committed the job calls `deliver`, which gives them to the browsers in a transaction of
+  its own for each notice, and every sweep calls it for what is left. The frames go out with the commit that writes the
+  notice as `sent` (`agent_hub.notifications.rules.tell_rows`), so a process that stops has done both or neither. After
+  `ATTEMPTS` tries a notice ends as `failed` with a second audit row; its rows stay in the list of each person. The
+  notices of one branch go out in the order they were written (`place`), each once the one before it is sent or has
+  failed.
 - **By one hub at a time**: a try is counted and committed first (`_CLAIM`), so one whose process ends counts as well.
   Then the row stays locked from the look whether the try is still this one (`_MINE`) until its end is written. A hub
   that was held up in between finds its try taken over and neither sends nor writes anything. One round tries each
@@ -259,11 +260,13 @@ def closed(connection: Any, red: UUID, now: datetime) -> None:
 
 def _sent(connection: Any, notice: Open) -> bool:
     """Hand the frames of a notice to the transaction that holds its lock, whose commit sends them: to the browsers at
-    every hub process, and never without the notice being `sent`. In a savepoint, so what fails here sends nothing and
-    leaves the transaction whole."""
+    every hub process, and never without the notice being `sent`. The rows were committed before this transaction began,
+    so it counts what is unread itself (`rules.with_counts`), and no hub that delivers a frame waits for a connection
+    to count. In a savepoint, so what fails here sends nothing and leaves the transaction whole."""
     try:
         with connection.transaction():
-            rules.tell_rows(connection, rules.branch_rows(connection, KIND[notice.side], notice.ref))
+            rows = rules.branch_rows(connection, KIND[notice.side], notice.ref)
+            rules.tell_rows(connection, rules.with_counts(connection, rows))
     except Exception:
         LOG.exception("pulls.red_branches red=%s side=%s notice not sent", notice.red, notice.side)
         return False

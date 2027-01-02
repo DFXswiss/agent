@@ -28,7 +28,7 @@ that fails is left to the next pass, and so is every announced one where a read 
 so is done again by that pass. A repository another transaction holds is not waited for, as a branch is not: it is taken
 again after each of `RETRIES`. What the pass wrote it looks at once more after the commit, because another hub may have
 committed a verdict beside it and read the value of before; whoever commits last sees both. A value the sweep corrects
-although none of its branches changed with it is a missed event as well, and it logs that in the same way.
+although none of its branches changed with it or is held is a missed event as well, and it logs that in the same way.
 
 What a pass committed goes to the pages in any case, also where a later part of it fails. Whether a repository is
 blocked goes there with its own commit (`frames.tell_org`), which brings the verdicts before it along: no later pass
@@ -87,7 +87,7 @@ class Judged(NamedTuple):
 @dataclass(frozen=True)
 class Made:
     """What a pass committed so far: the organizations whose page shows something differently, those of them a commit
-    told of all of it (`told`), the notices it wrote, and the causes it began, changed or ended."""
+    that answered told of all of it (`told`), the notices it wrote, and the causes it began, changed or ended."""
 
     orgs: set[UUID] = field(default_factory=set)
     told: set[UUID] = field(default_factory=set)
@@ -186,7 +186,11 @@ class Passes:
         finally:
             self._retry(busy, now)
         if since is not None:
-            self.finds |= {repo: Find(repo, None, now, blocked=True) for repo in stored - moved - expected}
+            self.finds |= {
+                repo: Find(repo, None, now, blocked=True)
+                for repo in stored - moved - expected
+                if not busy.get(repo)  # a held branch is a find of its own, and its holder may bring the figure
+            }
         return len(found)
 
     def _known(self, repo: UUID, branch: UUID) -> bool:
@@ -230,7 +234,12 @@ class Passes:
 
     def _block(self, context: Any, repos: list[UUID] | None, made: Made, busy: Busy) -> set[UUID]:
         """Store which of `repos`, or of all, are blocked; those whose stored value was another. One another transaction
-        holds joins `busy`, and so does one that differs again after `LOOKS`."""
+        holds joins `busy`, and so does one that differs again after `LOOKS`.
+
+        A commit whose answer is lost may have held and sent its frame, or not. Its organization stays out of
+        `made.told`, so the page hears of a verdict of this pass at least once, and twice where that commit held: a
+        second frame only makes it read again, a missing one leaves it wrong. The next look cannot decide it: the value
+        may also be right because a verdict beside this pass brought it back, and then no frame went out."""
         found: set[UUID] = set()
         left: set[UUID] = set()  # held, or not written
         with transaction(context.pool) as connection:

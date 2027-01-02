@@ -963,9 +963,25 @@ def test_a_count_the_database_refuses_leaves_the_end_of_the_last_try_to_be_writt
     broken(world, "b", "a")
     world.writer.execute("UPDATE hub.core_branch_notice SET attempts = 4, tried_at = %s", (world.clock(),))
     world.clock.advance(60)
-    monkeypatch.setattr(push_store, "unread", refused)
+    monkeypatch.setattr(push_store, "counted", refused)
     notices.deliver(context.pool, world.clock)
     assert (states(world), sent(frames)) == ([("red", "failed", 5)], [])
+
+
+def test_the_frame_of_a_notice_says_when_its_sender_counted(world: World, context: Any, frames: Heard) -> None:
+    """Its rows were committed before, so no hub that delivers it counts again. Red on the old state: no time."""
+    people = {member(world, "admin"), member(world, "admin")}
+    clock = "SELECT (extract(epoch FROM clock_timestamp()) * 1000000)::bigint"
+    world.green("a")
+    with notices.collecting() as own:
+        broken(world, "b", "a")
+    ((before,),) = world.rows(clock)
+    notices.deliver(context.pool, world.clock, own)
+    ((after,),) = world.rows(clock)
+    told_now = [item for item in frames.items() if item.frame == "notification"]
+    assert {item.audience.id for item in told_now} == people
+    assert [item.data["unread"] for item in told_now] == [1, 1]
+    assert all(before <= item.data["counted_at"] <= after for item in told_now)
 
 
 def test_a_try_begins_once_the_pool_gave_a_connection(

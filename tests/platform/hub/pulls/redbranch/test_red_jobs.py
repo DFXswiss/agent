@@ -88,17 +88,20 @@ def frames(migrated_db: HubDatabase) -> Iterator[Frames]:
         set_publisher(previous)
 
 
-def stopping(asked: Callable[[], bool], *, committed: bool) -> Callable[[Any], AbstractContextManager[Any]]:
-    """`transaction` of a process that ends right after the commit, or right before it, once `asked` says so."""
+def stopping(
+    asked: Callable[[], bool], *, committed: bool, error: type[BaseException] = Stopped
+) -> Callable[[Any], AbstractContextManager[Any]]:
+    """`transaction` of a process that ends right after the commit, or right before it, once `asked` says so; with
+    another `error` the process goes on and only the answer of the commit is lost."""
 
     @contextmanager
     def stops(pool: Any) -> Iterator[Any]:
         with transaction(pool) as connection:
             yield connection
             if asked() and not committed:
-                raise Stopped
+                raise error
         if asked():
-            raise Stopped
+            raise error
 
     return stops
 
@@ -859,6 +862,27 @@ def test_a_held_branch_hides_no_event_missed_on_another_one(
     assert (state(world), passes.held) == ("red", set())
 
 
+def test_a_figure_beside_a_held_branch_is_no_missed_event_of_its_own(
+    world: World, context: Any, owner: psycopg.Connection[Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Another hub holds the branch the sweep finds red, and the figure follows from that branch. Red on the old state:
+    the sweep logged the figure as a second missed event."""
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.push("a")
+    world.check("a", types="failure")  # nobody announces it
+    world.clock.advance(60)
+    with owner.transaction():
+        owner.execute("SELECT 1 FROM hub.core_branch WHERE id = %s FOR UPDATE", (world.id(),))
+        passes.run(context)  # the sweep
+    assert (state(world), blocked(world), set(passes.finds)) == (None, True, {world.id()})
+    for _ in range(2):
+        world.clock.advance(60)
+        passes.run(context)
+    (line,) = missed(caplog)
+    assert f"branch={world.id()} head={sha('a')} " in line
+
+
 def test_the_sweep_names_an_unlisted_branch_that_nobody_announced(
     world: World, context: Any, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -937,6 +961,37 @@ def test_a_process_that_stops_around_the_commit_of_the_figure_tells_the_pages_on
     announced(world, context, red_jobs.Passes())  # another hub
     assert blocked(world) is True
     assert [(item.frame, item.data) for item in frames.items()] == once
+
+
+@pytest.mark.parametrize("committed", [True, False])
+def test_a_verdict_is_told_at_least_once_when_the_commit_of_the_figure_gives_no_answer(
+    world: World, context: Any, frames: Frames, monkeypatch: pytest.MonkeyPatch, *, committed: bool
+) -> None:
+    """One pass brings the verdict and the figure, and the connection breaks at the commit of the figure. Whether that
+    one held and sent its frame is unknown, so the verdict has a frame of its own: a second one only makes the page read
+    again. Nothing later sends one without need."""
+    passes, block, stored = red_jobs.Passes(), store.block, list[UUID]()
+    passes.run(context)
+    world.push("a")
+    world.check("a", types="failure")
+
+    def storing(connection: Any, repo: UUID) -> UUID | None:
+        stored.append(repo)
+        return block(connection, repo)
+
+    lost = stopping(lambda: bool(stored), committed=committed, error=psycopg.OperationalError)
+    with monkeypatch.context() as breaking:
+        breaking.setattr(store, "block", storing)
+        breaking.setattr(red_jobs, "transaction", lost)
+        announced(world, context, passes)
+    assert (state(world), blocked(world), passes.owed) == ("red", committed, {world.repo})
+    once = [("pulls", {"org_id": ORG})]
+    assert [(item.frame, item.data) for item in frames.items()] == once * (2 if committed else 1)
+    for _ in range(2):
+        world.clock.advance(1)
+        passes.run(context)  # the next pass, whatever woke it
+        assert (blocked(world), passes.owed) == (True, set())
+        assert [(item.frame, item.data) for item in frames.items()] == once * 2
 
 
 def test_the_ci_blocks_a_repository_only_while_there_is_no_verdict(world: World, context: Any) -> None:

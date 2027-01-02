@@ -130,7 +130,7 @@ def test_the_statements_of_a_notice_are_measured_at_production_volume(
 
         def frames() -> Sequence[Any]:
             rows = rules.branch_rows(connection, BRANCH_RED, ref)
-            rules.tell_rows(connection, rows)
+            rules.tell_rows(connection, rules.with_counts(connection, rows))
             return rows
 
         found = {

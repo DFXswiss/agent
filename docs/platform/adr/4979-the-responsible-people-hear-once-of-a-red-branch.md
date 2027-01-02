@@ -46,8 +46,8 @@ A notice per commit would be no help either, because a red branch gets many comm
 8. **A person's own setting** is the preference `branches` of `work_notifications`, one for both notices.
    The stored choice holds whether the feature `work_management` is on or not.
    The switch itself is shown, answered and taken only while that feature is on, as for every key of that object, so an answer with the feature off stays as it was.
-9. **Sending** comes after the commit, by the pass of `pulls.red_branches` that judged the branch.
-   It publishes the rows as the frame `notification`, as every other kind does; neither kind is pushed to an installed app.
+9. **Sending** is a transaction of its own behind the one that wrote the rows, by the pass of `pulls.red_branches` that judged the branch.
+   Its commit sends the rows as the frame `notification`, which every other kind has too; neither kind is pushed to an installed app.
    The sweep every minute sends what is left and logs a notice nobody had tried as a defect.
    A pass knows the notices it wrote itself and sends them at once; any other one that nobody tried it leaves for ten seconds (`OWN`, beside `QUEUED` of ADR-4679), because the hub that wrote it does the same.
    A notice that waited for an earlier one of its branch is sent by the hub that ended the earlier one, so its ten seconds count from then (`free_at`), and it is no defect before they are over.
@@ -56,6 +56,7 @@ A notice per commit would be no help either, because a red branch gets many comm
    It then keeps the row locked from the look whether the try is still its own until the end is written, and reads the unread counts on that same connection.
    So a hub that was held up neither sends a notice another one took over nor overwrites its end, and a failure at one branch costs no other branch a try.
    The frames go out with the commit that writes `sent`, so a hub that stops has done both or neither.
+   Each frame says when its count was read, so a hub that delivers it does not count again and no later message waits for that.
    One round tries a notice once, however long the try took; one that failed waits for a later round.
    Writing a notice and ending one take turns on a branch, by a lock of the transaction.
    So the one that ends a notice sees every later one, and sends at once the one that waited for it and no other.
@@ -70,8 +71,12 @@ A notice per commit would be no help either, because a red branch gets many comm
 - A pull request whose merge reaches the hub after the branch turned red is not named in time, so its person is not told; the admins are.
   The same holds for the pull requests of a cause that joins later.
 - Without work management a person cannot change the preference; a choice stored before still holds.
-- A try counts as sent once the frames are published; a browser that is closed reads the row from the list.
+- A try counts as sent with the commit that sends its frames; a browser that is closed reads the row from the list.
 - The list holds a notice once, and a browser gets its frame once: the frame and the note that it was sent are one commit.
+- The one frame and the order of the frames hold among hubs that run this version (#5696).
+  While a deploy replaces a hub of the version before, that one still sends its frames beside its commit and takes no lock of the branch.
+  In that time a frame may come twice when that hub stops in between, or behind the frame of a later notice, and a notice that waited may go out only with a sweep, which logs it as left behind.
+  The list stays right all the same, because the key and the order of the rows are the same in both versions.
 - A notice whose hub stopped before sending it comes with the next sweep of a running hub.
   Two sweeps lie one to two minutes apart, because a pass an event woke begins the wait anew: so it comes about 130 s after it was written at the latest, or about 150 s when its try was counted already.
   Where no other hub runs, it comes with the first pass after the restart, which an event brings at once and the sweep within its first minute and a short offset.

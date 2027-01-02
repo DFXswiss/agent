@@ -1452,7 +1452,11 @@ describe('the verdict of the hub on the branches (ADR-4679)', () => {
     const t = await taskWorld();
     const [full] = branches([{ ...rows, entries_total: 300 }, code]);
     const green = staging!.light;
-    const shown = [{ ...develop, light: green }, { ...staging, light: full!.light }, { ...main, light: green }];
+    const shown = [
+      { ...develop, light: green },
+      { ...staging, light: full!.light },
+      { ...main, light: green },
+    ];
     serveSummary(t, () => summary([summaryRepo({ branches: shown })]));
     const path = `/o/${t.org}/repos/dfxswiss/backend/branches`;
     // the list of the green branch is whole: no entry matches, and not only none of the loaded ones

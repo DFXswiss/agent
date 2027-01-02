@@ -37,6 +37,7 @@ The orders for open pull requests start from pull requests alone, and the note a
    Such a branch stands for itself alone: what the sweep finds meanwhile on another branch of the repository is logged as ever.
    A change of the listed branches also goes to the organization's pages with its commit, whatever the verdict on them was.
    That change and the one of `blocked` send their message in the transaction itself, so a hub that stops right after the commit loses neither.
+   Where the answer of the commit that changes `blocked` is lost, a verdict of the same pass is sent once more, because nobody knows whether the first message went out.
 2. **Which branches:** the listed branches of a listed core repository in effect.
    The other covered repositories of [ADR-4518](4518-the-pull-requests-page-covers-every-repository-of-every-webhook-owner.md) are none of them: the hub stores neither a branch nor a branch's checks of theirs.
 3. **No verdict without a result:** while a check or a workflow run of the head has not ended, the state before stays.
