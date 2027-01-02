@@ -429,6 +429,10 @@ def test_a_file_is_in_conflict_where_git_says_so(clone: Clone) -> None:
     claimed = {name for name, texts in cases.items() if own_change.conflicted(*texts)}
     assert (claimed - conflicts, conflicts - claimed) == (set(), set())
     assert min(len(conflicts), len(cases) - len(conflicts)) > 300
+    # and `clean` knows every merge Git made by itself, but none with a line by hand
+    made = {name: (clone.root / name).read_text("utf-8") for name in cases.keys() - conflicts}
+    assert {name for name, head in made.items() if not own_change.clean(*cases[name], head)} == set()
+    assert {name for name, head in made.items() if own_change.clean(*cases[name], head + "by hand\n")} == set()
 
 
 ENTRY = "docs/platform/measurements/response-times/20261227T222448Z-cc247cd9.csv"

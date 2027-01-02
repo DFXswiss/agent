@@ -45,7 +45,7 @@ Amended on 2027-01-02, on the owner's order of that day: every clean merge of th
    Only the line numbers may differ, and where the base branch changed the file as well, the unchanged and removed lines of each hunk have to stand exactly once in the file at the old and at the new merge base.
    The base branch has to have left the lines around them alone, on each side up to a line that stands only once in both texts or to the end of the file.
    Every shortest line diff between the file at the two merge bases has to leave these lines where they are, so no other reading of what the base branch did puts the change elsewhere.
-   Where the place is not certain, or the base branch removed and added more than 500 lines of the file, the built comparison proves nothing and carries no review; for a clean merge that is a defect (amendment of 2027-01-02).
+   Where the place is not certain, or the base branch removed and added more than 500 lines of the file, the patch proves nothing, and the whole texts decide: the file is the same change when the new head holds exactly Git's own merge of both sides (point 19).
    Otherwise a merge could put the same lines beside another place that looks the same, also where the base branch changed the reviewed place and an equal one was left over or came new elsewhere.
    A file for which GitHub gives no patch, such as an image or a renamed file, is the same when its content is the same at both heads and at both merge bases.
    A patch that does not hold every added and removed line GitHub counts for the file is read as none.
@@ -119,7 +119,8 @@ Amended on 2027-01-02, on the owner's order of that day: every clean merge of th
     The rows alone need no new review ([ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md) point 6).
 24. The rule is defined in `docs/a38.md` (section "Review records") alone, for every repository; another repository only refers to it.
 
-What the comparison does not cover yet, a defect since the amendment of 2027-01-02: a file both sides changed with only blank or repeated lines between the two changes, and any file over 5 MiB whose text the comparison needs.
+A file both sides changed with only blank or repeated lines between the two changes is covered since 2027-01-02, because the comparison follows Git's own merge line by line.
+What the comparison does not cover yet, a defect since the amendment of 2027-01-02: any file over 5 MiB whose text the comparison needs.
 A text file between 1 MB and 5 MiB is compared like a smaller one: GitHub's answer for its path holds no text, so the hub reads its blob and takes it only in its full size.
 Before that was added, 20 of the 268 heads compared on 2026-12-27 lost their reviews as `too_large`; the ones a clone could still show all changed `docs/platform/spec/03-api.md` (1.2 MB).
 The harm accepted with it: where code reads a CSV file as its data or configuration, a head can change its rows without a review; the checks at the new head are what covers it.
