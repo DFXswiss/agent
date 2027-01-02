@@ -6,22 +6,27 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable, Iterator
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from typing import Any
 
 from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.audit.turns import LINE
 from agent_hub.db.pool import open_pool
-from agent_hub.jobs.turns import HOLDING_MS, PASS_WAIT_MS, WAITS_MS
+from agent_hub.jobs.turns import HOLDING_MS, PASS_WAIT_MS, PLACES_MS, WAITS_MS
 
 PASS_S = 4.5
 """The longest pass of a job while the lock is held all the time: its steps with long waits take less than
-`PASS_WAIT_MS` and one longest wait of `WAITS_MS`, and the rest is the work of the pass and of the test."""
-assert (PASS_WAIT_MS + max(WAITS_MS)) / 1000 < PASS_S
+`PASS_WAIT_MS`, one longest wait for a place (`PLACES_MS`) and one of `WAITS_MS`, and the rest is the work of the pass
+and of the test."""
+assert (PASS_WAIT_MS + max(PLACES_MS) + max(WAITS_MS)) / 1000 < PASS_S
 TAKE = "SELECT pg_catalog.pg_advisory_xact_lock(%s)"
 WRITERS, WRITE_S = 8, 0.08
 """The writers of `queued` and how long each holds the lock: as many as production's samples showed waiting at once, and
 together longer than the waits of a step that was refused three times."""
 assert WRITERS * WRITE_S * 1000 > 1.5 * HOLDING_MS
+OUTSIDE = 2
+"""The writers of `queued` that take no place in the line, like a request of a browser; the others are the calls of the
+devices, which do (`agent_hub.audit.turns`)."""
 
 
 @contextmanager
@@ -44,25 +49,25 @@ def brief[T](run: Callable[[], T]) -> T:
 @contextmanager
 def queued(database: Any) -> Iterator[None]:
     """`WRITERS` other writers of the hub, each on a connection of its own to `database` (`HubConfig.database`), take
-    the global audit lock again and again until the block ends, so it is never free and all but one of them always
-    wait for it. The block begins once they do."""
+    the global audit lock again and again until the block ends, so it is never free and some always wait for it: all but
+    `OUTSIDE` of them for a place in the line, the others in the database. The block begins once they do."""
     ended = threading.Event()
 
-    def writes() -> None:
+    def writes(outside: bool) -> None:
         with pool.connection() as connection:
             while not ended.is_set():
-                with connection.transaction():
+                with nullcontext() if outside else LINE.within(20), connection.transaction():
                     connection.execute(TAKE, (AUDIT_LOCK,))
                     time.sleep(WRITE_S)
 
     with closing(open_pool(database, min_size=1, max_size=WRITERS + 1, name="queued")) as pool:
-        threads = [threading.Thread(target=writes, daemon=True) for _ in range(WRITERS)]
+        threads = [threading.Thread(target=writes, args=(number < OUTSIDE,), daemon=True) for number in range(WRITERS)]
         for thread in threads:
             thread.start()
         try:
             with pool.connection() as connection:
                 until = time.monotonic() + 20
-                while _waiting(connection) < WRITERS - 1:
+                while _waiting(connection) < OUTSIDE + LINE.most - 1:
                     assert time.monotonic() < until, "the writers do not queue"
                     time.sleep(0.01)
             yield

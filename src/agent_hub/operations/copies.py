@@ -26,8 +26,8 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
-from agent_hub.audit import turns
 from agent_hub.audit.recorder import unchanged
+from agent_hub.operations import later
 from agent_hub.operations.register import RegistrationRequest
 
 Answer = dict[str, Any]
@@ -49,21 +49,39 @@ class _Registration:
 _RUNNING: dict[tuple[int, UUID, str], _Registration] = {}
 """The registrations of this process by event loop, device and operation; an entry lives while its work does, and for
 `KEPT_SECONDS` more when its answer is kept."""
+_OTHERS: set[asyncio.Task[Answer]] = set()
+"""The running registrations of an operation another body of which runs already: an event loop holds its tasks only
+weakly."""
 
 
 async def joined(
     device: UUID, body: RegistrationRequest, registered: Callable[[], Coroutine[Any, Any, Answer]]
 ) -> Answer:
     """The answer of `registered()`, or of the registration with the same body that still runs or whose answer is kept.
-    The work is a task of its own: a request that is cancelled leaves it running, with its frames and notices."""
+    The work is a task of its own: a request that is cancelled leaves it running, with its frames and notices. A device
+    that takes the answer later gets `queued` when it is not there at once (`agent_hub.operations.later`); whether it
+    does makes no other registration of the same content."""
+    work = _work(device, body.model_copy(update={"later": None}), registered)
+    if body.later:
+        return await later.answered(device, str(body.operation_id), work)
+    return await asyncio.shield(work)
+
+
+def _work(
+    device: UUID, body: RegistrationRequest, registered: Callable[[], Coroutine[Any, Any, Answer]]
+) -> asyncio.Task[Answer]:
+    """The task of the registration that gives the answer: the running or kept one of the same body, else a new one."""
     loop = asyncio.get_running_loop()
     key = (id(loop), device, str(body.operation_id))
     running = _RUNNING.get(key)
     if running is not None:
         if running.body == body:
             unchanged()  # the registration it joins is audited with the request that began it (ADR-063)
-            return await asyncio.shield(running.work)
-        return await turns.kept(registered())
+            return running.work
+        other = loop.create_task(registered())
+        _OTHERS.add(other)
+        other.add_done_callback(_OTHERS.discard)
+        return other
     found = _RUNNING[key] = _Registration(body.model_copy(deep=True), loop.create_task(registered()))
     begun = loop.time()
 
@@ -75,4 +93,4 @@ async def joined(
             _RUNNING.pop(key, None)
 
     found.work.add_done_callback(ended)
-    return await asyncio.shield(found.work)
+    return found.work

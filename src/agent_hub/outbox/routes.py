@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -51,7 +52,7 @@ from agent_hub.outbox.bodies import OutboxRequest, RawItem
 from agent_hub.outbox.chains import chains
 from agent_hub.outbox.copies import announced, run_push
 from agent_hub.outbox.pacing import pacer_of
-from agent_hub.outbox.process import PARTS, QUIET_PARTS, Outcome, RowsRefused, loud, process
+from agent_hub.outbox.process import PACE, PARTS, QUIET_PARTS, Outcome, RowsRefused, loud, process
 
 LOG = logging.getLogger("agent_hub.outbox")
 router = HubRouter()
@@ -222,8 +223,8 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
         spent: bool,
         stop: int | None,
     ) -> Outcome:
-        with context.pool.connection() as connection, connection.transaction():
-            return process(
+        with context.pool.connection() as connection, turns.next_writer(), connection.transaction():
+            outcome = process(
                 connection,
                 device,
                 body.items,
@@ -243,6 +244,10 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
                 spent=spent,
                 stop=stop,
             )
+        if outcome.held is not None:  # the lock is free since the commit
+            reports, since = outcome.held
+            PACE.held(reports, time.perf_counter() - since)
+        return outcome
 
     run = _Run(device, body.items, attempt, turn=announced(body.items))
     # a request that is cancelled leaves the transaction running: what follows its commit goes out all the same
@@ -254,7 +259,7 @@ def _ahead(context: Context, device: UUID, items: Sequence[RawItem], now: dateti
     deadlock's victim, as a part of a push is."""
 
     def attempt() -> Outcome:
-        with context.pool.connection() as connection, connection.transaction():
+        with context.pool.connection() as connection, turns.next_writer(), connection.transaction():
             return ahead.process(
                 connection, device, items, now=now, root_key=context.config.platform_root_key, clock=context.clock
             )

@@ -121,7 +121,10 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   /v1/device/github-mirror/{owner}/{name}/ci-reports` keeps the controller's creations without an answer and what the
   hub authorized in `hub.ci_creation` (its own record, never deleted, every change in `hub.row_history`), and the
   controller asks again every few seconds while one waits. Its write log rows wait for their place while another
-  transaction holds the audit lock (`agent_hub.audit.readwait.CI_REPORTS_ROUTE`).
+  transaction holds the audit lock (`agent_hub.audit.readwait.CI_REPORTS_ROUTE`);
+* it asks for the decision of a registration the hub answered `queued`: `POST /v1/device/operations/answer`
+  (`agent_hub.operations.later`, ADR-5802) stores nothing, and the registration writes its own row when it is decided.
+  Its write log rows wait for their place the same way (`agent_hub.audit.readwait.REGISTRATION_ROUTES`).
 
 An idempotent repeat of any other route is declared by its handler (`agent_hub.audit.recorder.unchanged`). For every
 other successful write a request without a row of its own is a defect (`agent_hub.http.writelog`); the pipeline's
@@ -191,5 +194,6 @@ GENERIC: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/v1/device/measuring-jobs/{id}/start"),
         ("POST", "/v1/device/measuring-jobs/{id}/end"),
         ("POST", "/v1/device/github-mirror/{owner}/{name}/ci-reports"),
+        ("POST", "/v1/device/operations/answer"),
     }
 )

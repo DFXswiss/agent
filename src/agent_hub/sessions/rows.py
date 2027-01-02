@@ -95,7 +95,7 @@ TASK-SESSION-FACTS.md); web client and agent tool show them and compute none of 
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
@@ -700,6 +700,14 @@ def session_frames(connection: Connection, session_ids: Sequence[UUID]) -> dict[
     and its newest transition, in three queries for all of them (ADR-1191): the rows, their effective profiles
     (`_sessions`) and their newest transitions. The rows and the transitions go out together, before the first answer
     is read: in a pipeline (`agent_hub.tasks.completion.report`) that saves a wait."""
+    return session_frames_sent(connection, session_ids)()
+
+
+def session_frames_sent(
+    connection: Connection, session_ids: Sequence[UUID]
+) -> Callable[[], dict[UUID, dict[str, Any]]]:
+    """`session_frames` with its rows and transitions read now and the answers taken by the returned call, which reads
+    the profiles: in a pipeline a writer sends them behind its writes without a wait of their own."""
     ids = list(session_ids)
     rows_sent = connection.execute(f"SELECT {SESSION_COLUMNS} FROM hub.session WHERE id = ANY(%b::uuid[])", (ids,))
     newest_sent = connection.execute(
@@ -707,8 +715,13 @@ def session_frames(connection: Connection, session_ids: Sequence[UUID]) -> dict[
         " FROM hub.session_transition WHERE session_id = ANY(%b::uuid[]) ORDER BY session_id, seq DESC",
         (ids,),
     )
-    found_rows = rows_sent.fetchall()
-    newest_rows = newest_sent.fetchall()
-    sessions = {UUID(row["session_id"]): row for row in _sessions(connection, found_rows)}
-    newest = {cast(UUID, row[0]): _zip(("seq", "state", "reason", "at", "received_at"), row[1:]) for row in newest_rows}
-    return {session: {"session": sessions.get(session), "transition": newest.get(session)} for session in ids}
+
+    def read() -> dict[UUID, dict[str, Any]]:
+        found_rows = rows_sent.fetchall()
+        newest_rows = newest_sent.fetchall()
+        sessions = {UUID(row["session_id"]): row for row in _sessions(connection, found_rows)}
+        names = ("seq", "state", "reason", "at", "received_at")
+        newest = {cast(UUID, row[0]): _zip(names, row[1:]) for row in newest_rows}
+        return {session: {"session": sessions.get(session), "transition": newest.get(session)} for session in ids}
+
+    return read

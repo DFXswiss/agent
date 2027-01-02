@@ -37,14 +37,18 @@ move, derives it itself (`apply`, `later`).
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import Any
 from uuid import UUID
 
+from psycopg import Cursor
+
 from agent_hub.capacity import rebalance
+from agent_hub.device.features import VM_CHOICE
 from agent_hub.loki import claims
 from agent_hub.operations import remote
 from agent_hub.outbox.base import ItemContext, PushContext, moment
 from agent_hub.outbox.bodies import RawItem, SessionTransitionBody
-from agent_hub.outbox.handlers_vm import chooses_vms, link_session_vm
+from agent_hub.outbox.handlers_vm import link_session_vm
 from agent_hub.sessions import prompts, rows
 from agent_hub.sessions.derive import FINAL
 from agent_hub.sessions.transitions import apply
@@ -87,6 +91,7 @@ def prepare(push: PushContext, items: Sequence[RawItem]) -> None:
     steps = [(session, raw.body.get("state")) for raw in items if (session := session_of(raw)) is not None]
     if not steps:
         return
+    push.device_row()  # read for every step that is stored (`handle`), here ahead of the lock
     push.tasks = dict(
         push.connection.execute(
             "SELECT id, task_id FROM hub.session WHERE id = ANY(%b::uuid[]) AND device_id = %s",
@@ -127,11 +132,22 @@ def _fill_vm(item: ItemContext, body: SessionTransitionBody, *, newest: bool) ->
 
 
 def _correct_vm(item: ItemContext, body: SessionTransitionBody) -> None:
-    """Give a session the VM the report of the state it is in names, and show it when it is another one (`CORRECT_VM`).
-    Its frame names the same newest transition as the frame of the step itself, which `apply` read before:
-    `vm_corrected` tells the page which of the two is the newer one, in whatever order they arrive."""
+    """Give a session the VM the report of the state it is in names (`CORRECT_VM`), and show it when it is another
+    one."""
+    _show_correction(item, body, _send_correction(item, body))
+
+
+def _send_correction(item: ItemContext, body: SessionTransitionBody) -> Cursor[Any]:
+    """The write of `_correct_vm`, its answer not read yet: in a pipeline it goes out with the writes beside it."""
     values = (body.vm_id, body.session_id, item.device, body.vm_id, body.vm_id)
-    corrected = item.connection.execute(CORRECT_VM, values).fetchone()
+    return item.connection.execute(CORRECT_VM, values)
+
+
+def _show_correction(item: ItemContext, body: SessionTransitionBody, correction: Cursor[Any]) -> None:
+    """Show the session when the write gave it another VM. Its frame names the same newest transition as the frame of
+    the step itself, which `apply` read before: `vm_corrected` tells the page which of the two is the newer one, in
+    whatever order they arrive."""
+    corrected = correction.fetchone()
     if corrected is not None:
         frame = {**rows.session_frame(item.connection, body.session_id), "vm_corrected": True}
         item.effects.org_frame(corrected[0], "session", frame)
@@ -163,6 +179,7 @@ def handle(item: ItemContext, body: SessionTransitionBody) -> None:
         clock=item.push.clock,
         ahead=item.push.ahead,
         later=item.push.settling,
+        task_id=item.push.tasks.get(UUID(session_id)),
     )
     item.owes = None if applied.owes is None else (applied.owes, body.state, applied.turn)
     if applied.taken or applied.repeated:
@@ -171,14 +188,19 @@ def handle(item: ItemContext, body: SessionTransitionBody) -> None:
         item.taken = applied.taken
         _fill_vm(item, body, newest=applied.repeated)
         return
+    item.effects.extend(applied.effects)
     # ADR-775 section 3: a transition the device wrote after its claim of a start outside the permitted access closes it
     # - only one that changed the state: the current state again (a resync report, `_rewait`) stores no model access
-    if applied.changed:
-        claims.answered(item.connection, item.device, body.session_id, body.state, item.origin_seq)
-    item.effects.extend(applied.effects)
-    if body.vm_id is not None:
-        _correct_vm(item, body)
-    elif not chooses_vms(item.connection, item.device):
-        link_session_vm(item, body.session_id)
+    device = item.push.device_row()  # once per push, before the pipeline: this part holds the audit lock (ADR-5802)
+    correction = None
+    with item.connection.pipeline():  # no answer is read before its end, so both writes cost one wait
+        if applied.changed:
+            claims.answered(item.connection, item.device, body.session_id, body.state, item.origin_seq)
+        if body.vm_id is not None:
+            correction = _send_correction(item, body)
+        elif device is not None and VM_CHOICE not in device.features:
+            link_session_vm(item, body.session_id)
+    if correction is not None:
+        _show_correction(item, body, correction)
     if body.jobs is not None:
         remote.jobs(item.connection, body.session_id, body.jobs, item.now)  # ADR-631 section 5

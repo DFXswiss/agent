@@ -283,7 +283,8 @@
       "/v1/device/notices": "execution:support"
     },
     "agent_runner.operations.register": {
-      "/v1/device/operations": "execution:session"
+      "/v1/device/operations": "execution:session",
+      "/v1/device/operations/answer": "execution:session"
     },
     "agent_runner.orchestrator.work": {
       "/v1/device/orchestrator-pairings": "execution:session",

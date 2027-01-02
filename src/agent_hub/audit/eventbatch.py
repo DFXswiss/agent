@@ -26,7 +26,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AuditRow, append_audits
 
 BATCHED_KINDS = frozenset(
     {
@@ -88,7 +88,6 @@ def _row(scope: str, group: tuple[Any, ...], now: datetime) -> AuditRow:
 
 def summarise(connection: psycopg.Connection[Any], now: datetime, *, max_scopes: int = MAX_SCOPES) -> int:
     """One pass (module docstring); the number of rows appended."""
-    appended = 0
     with connection.transaction():
         connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (EVENT_BATCH_LOCK,))
         rows: list[AuditRow] = []
@@ -100,11 +99,10 @@ def summarise(connection: psycopg.Connection[Any], now: datetime, *, max_scopes:
                 " ON CONFLICT (scope_id) DO UPDATE SET covered_seq = EXCLUDED.covered_seq",
                 (scope_id, head),
             )
-        # the global audit lock is taken by the first append only, after every query of the pass (review M2)
-        for row in rows:
-            append_audit(connection, row)
-            appended += 1
-    return appended
+        # the global audit lock is taken by the append only, after every query of the pass (review M2), and all rows
+        # share it: appended one by one they held it for four statements a row (ADR-5802)
+        append_audits(connection, rows)
+    return len(rows)
 
 
 def run_summary(context: Any) -> int:

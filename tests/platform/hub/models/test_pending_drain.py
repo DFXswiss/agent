@@ -517,7 +517,7 @@ def test_a_lock_that_stays_held_costs_a_round_a_few_waits(
     monkeypatch.setattr(access, "decide_again", refused)
     pending.drain(keys.hub)
     rest = [(1, "1ms")] * (SESSIONS - turns.REFUSALS)
-    rounds = ((80, "80ms"), (320, "320ms"), (2000, "320ms"))
+    rounds = ((80, "80ms"), (320, "320ms"), (400, "320ms"))
     assert waits == [wait for long in rounds for wait in ([long] * turns.REFUSALS + rest)]
     assert open_count(keys) == SESSIONS
 

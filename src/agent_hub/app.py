@@ -47,6 +47,7 @@ from agent_hub.device import rehearsal
 from agent_hub.device import state as device_state
 from agent_hub.dfx_app import socket_key as dfx_socket_key
 from agent_hub.dfx_app import tokens as dfx_tokens
+from agent_hub.events import hooks as event_hooks
 from agent_hub.events import store as event_store
 from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR
 from agent_hub.health import restarts as hub_restarts
@@ -66,6 +67,7 @@ from agent_hub.mirror.standin import HubJobs
 from agent_hub.notifications import kinds as notification_kinds
 from agent_hub.notifications import preferences
 from agent_hub.notifications import signals as notification_signals
+from agent_hub.operations import later as registration_answers
 from agent_hub.operations import limits as operation_limits
 from agent_hub.orgs import logs as org_logs
 from agent_hub.platform import fleet_store
@@ -76,6 +78,7 @@ from agent_hub.registry import (
     DECISION_FIELDS,
     JOBS,
     KEY_RESOLVERS,
+    OPERATION_DECISION_FIELDS,
     ROUTERS,
     SESSION_DECISION_FIELDS,
     RegistryError,
@@ -165,6 +168,11 @@ def configure_registries(config: HubConfig) -> None:
     device_state.configure()
     device_decisions.configure(DECISION_FIELDS)
     device_decisions.configure(SESSION_DECISION_FIELDS)
+    # the fields of a registration's answer: read under the audit lock, so the first registration of a process looked
+    # through every area with every writer of the hub behind it (ADR-5802)
+    device_decisions.configure(OPERATION_DECISION_FIELDS)
+    # the post-processors of new events: run under the audit lock by the first push of a process (ADR-5802)
+    event_hooks.configure()
     operation_limits.configure()
 
 
@@ -260,6 +268,13 @@ async def _answers_stopped(app: FastAPI, context: HubContext) -> None:
     await fleet_store.stop(app.state)
     await asyncio.to_thread(summary_orders.stop, context)
     await asyncio.to_thread(org_logs.LATER.stop)
+
+
+async def _accepted_ended() -> None:
+    """What was accepted and is answered later ends while the pool is open: the log queries record their outcome, the
+    registrations their decision."""
+    await log_answers.stop()
+    await registration_answers.stop()
 
 
 def _context_started(app: FastAPI, context: HubContext) -> None:
@@ -378,7 +393,7 @@ def create_app(
         finally:
             await _shutdown_begun(context, stream)
             dfx_socket_key.stop()  # a pending key delivery ends now, not at its deadline (ADR-1759 section 5)
-            await log_answers.stop()  # the accepted log queries record their outcome while the pool is open
+            await _accepted_ended()
             await runner.stop()
             _merging_stopped(installed=installed)
             await read_log.stop()

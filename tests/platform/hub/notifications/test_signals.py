@@ -43,6 +43,7 @@ def test_the_job_binds_the_context(hub: HubHarness) -> None:
 
 
 def test_nothing_is_queued_without_a_context() -> None:
+    signals.wait()  # what an earlier test of the process queued has ended and is still listed
     signals.bind(None)
     signals.on_task_state("task.state", {"task_id": "x", "state": "failed"})
     signals.on_event(
@@ -52,6 +53,7 @@ def test_nothing_is_queued_without_a_context() -> None:
 
 
 def test_other_events_are_ignored(hub: HubHarness) -> None:
+    signals.wait()  # as above
     signals.bind(hub.app.state.hub)
     try:
         signals.on_event("event.appended", {"kind": "whiteboard.entry", "notify": 0})

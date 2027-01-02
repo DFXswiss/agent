@@ -13,6 +13,7 @@
     "repo_id"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
+  "plaintext_allowed": ["repo_id"],
   "notes": {
     "columns": [
       "the check results the pull readers still wait for on the head of a core pull request (ADR-4716, migration",

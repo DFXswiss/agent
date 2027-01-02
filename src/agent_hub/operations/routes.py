@@ -3,6 +3,7 @@
 | Route | Right | Module |
 |---|---|---|
 | `POST /v1/device/operations` | `device:session` | `register` |
+| `POST /v1/device/operations/answer` | `device` | `later` |
 | `GET /v1/tasks/{task}/operations?before&limit` | `task:read` | `read` |
 | `GET /v1/operations/{id}` | `task:read` | `read` |
 
@@ -28,6 +29,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit import turns
+from agent_hub.auth.fields import Strict, Uuid7
 from agent_hub.db import snapshot
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
@@ -37,7 +39,7 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.merging import requests as merge_requests
 from agent_hub.notifications.rules import publish_rows_async
-from agent_hub.operations import copies, read
+from agent_hub.operations import copies, later, read
 from agent_hub.operations.register import Outcome, RegistrationRequest, register
 from agent_hub.operations.types import TASK_CAPTURE
 from agent_hub.orgs import rights
@@ -54,7 +56,7 @@ async def post_operation(context: Context, principal: ActiveDevice, body: Regist
     now, root = context.clock(), context.config.platform_root_key
 
     def attempt() -> Outcome:
-        with context.pool.connection() as connection, connection.transaction():
+        with context.pool.connection() as connection, turns.next_writer(), connection.transaction():
             return register(
                 connection,
                 device,
@@ -123,6 +125,17 @@ async def post_operation(context: Context, principal: ActiveDevice, body: Regist
     # a request that is cancelled leaves the registration running: its frames and notices go out all the same, and the
     # runner's repeat joins it
     return await copies.joined(device, body, registered)
+
+
+class AnswerRequest(Strict):
+    """Body of `POST /v1/device/operations/answer` (`contracts/api/device-operations-answer.request.json`)."""
+
+    operation_id: Uuid7
+
+
+@router.post("/v1/device/operations/answer", auth="device", right="device")
+async def post_operation_answer(context: Context, principal: ActiveDevice, body: AnswerRequest) -> dict[str, Any]:
+    return await later.ask(device_id(principal), str(body.operation_id))
 
 
 def _task_wg(connection: Any, user: UUID, query: str, key: UUID) -> None:

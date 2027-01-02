@@ -106,7 +106,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, AuditRow, append_audits
+from agent_hub.audit.chain import AuditRow, append_audits, wait_audit_lock
 from agent_hub.audit.eventbatch import BATCHED_KINDS
 from agent_hub.audit.recorder import deferred, unchanged
 from agent_hub.crypto import event as event_format
@@ -1070,6 +1070,16 @@ def recheck_events(connection: Connection, ready: Ready) -> Ready:
     )
 
 
+def first_events(ready: Ready, count: int) -> Ready:
+    """The first `count` events of checked ones, for a caller that stores the rest with a later call, which checks them
+    again."""
+    return Ready(
+        results=ready.results[:count],
+        checked={index: item for index, item in ready.checked.items() if index < count},
+        prepared={index: row for index, row in ready.prepared.items() if index < count},
+    )
+
+
 def send_events(connection: Connection, ready: Ready, *, now: datetime) -> Callable[[], list[StoredEvent]]:
     """Take the scope heads of the checked events and store them in one statement (`HEADS_AND_EVENTS`), which a caller
     sends as late as it can, so the heads are held for the statements behind it and the commit alone
@@ -1085,7 +1095,7 @@ def send_events(connection: Connection, ready: Ready, *, now: datetime) -> Calla
         return lambda: _finished(connection, ready, {})
     audited = any(row.audit is not None for row in rows)
     if audited:
-        connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+        wait_audit_lock(connection)
     counts = _counts([row.item for row in rows])
     scopes = {UUID(row.scope_id): row.scope for row in rows}
     heads = sorted(counts)
@@ -1223,7 +1233,7 @@ def _store(
     replayed event by position."""
     if audits or any(row.audit is not None for row in prepared.values()):
         # waited for before the heads: a call that holds a head never waits for a writer of another scope
-        connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+        wait_audit_lock(connection)
     _lock_runs(connection, list(checked.values()))
     before = _lock_heads(connection, list(checked.values()))
     stored = _recheck(connection, checked)

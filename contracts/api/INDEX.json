@@ -2363,6 +2363,23 @@
       "owner": "CTR-03"
     },
     {
+      "method": "POST",
+      "path": "/v1/device/operations/answer",
+      "name": "device-operations-answer",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-operations-answer.request.json",
+      "response": "api/device-operations-answer.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-5802"
+    },
+    {
       "method": "GET",
       "path": "/v1/device/credentials/{owner}/{kind}",
       "name": "device-credential-get",

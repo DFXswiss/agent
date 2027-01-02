@@ -139,6 +139,11 @@ So do those of the question of a device's CI controller for its check runs (ADR-
 widened in migration `20261231083000_ci_creation`); the route writes no audit row of its own (the record of what it
 decides is `hub.ci_creation` with its history).
 
+So do those of a device's registration of an operation and of its question for the decision (ADR-5802;
+`REGISTRATION_ROUTES`, the check widened in migration `20270102120500_audit_wait_registrations`): a registration
+answered `queued` has appended nothing yet, and its request must not wait for the lock it was answered early for. The
+row `operation.*` of its decision is appended as before.
+
 So do those of a device's report of its automatic sign-ins (`SIGN_IN_PLACES_ROUTE`, the check widened in migration
 `20270102113500_audit_wait_sign_in_places`); the route writes no audit row of its own (what it decides is
 `hub.sign_in_place`, `agent_hub.requests.places`).
@@ -287,6 +292,9 @@ migrations `20261230061049_audit_wait_list_search` and `20270101103000_audit_wai
 CI_REPORTS_ROUTE = ("POST", "/v1/device/github-mirror/{owner}/{name}/ci-reports")
 """The question of a device's CI controller for its check runs, whose write log rows wait here (ADR-4550,
 `agent_hub.ghmirror.cireports`, migration `20261231083000_ci_creation`)."""
+REGISTRATION_ROUTES = (("POST", "/v1/device/operations"), ("POST", "/v1/device/operations/answer"))
+"""The registration of an operation and the question for its decision, whose write log rows wait here (ADR-5802,
+`agent_hub.operations.later`, migration `20270102120500_audit_wait_registrations`)."""
 SIGN_IN_PLACES_ROUTE = ("POST", "/v1/device/sign-in-places")
 """A device's report of its automatic sign-ins, whose write log rows wait here (05-runner.md section 11.3,
 `agent_hub.requests.places`, migration `20270102113500_audit_wait_sign_in_places`)."""
@@ -313,6 +321,7 @@ ROUTES = (
     PR_INVOLVEMENT_ROUTE,
     *SEARCH_ROUTES,
     CI_REPORTS_ROUTE,
+    *REGISTRATION_ROUTES,
     SIGN_IN_PLACES_ROUTE,
 )
 """Exactly the write routes whose write log rows wait here, method and route template each (their own rows: `ORDERED`

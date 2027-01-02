@@ -46,6 +46,8 @@
   (`agent_hub.outbox.ahead`, ADR-048); a device sends none ahead to a hub without it.
 - `start_steps_ahead` (always true): this hub takes the steps after `vm_ready` the same way, up to `prompt_delivering`
   or the `failed` of the start; a device sends only `vm_assigning` and `vm_ready` ahead to a hub without it.
+- `operation_answers_later` (always true): this hub takes `later` in a registration and answers one it has not decided
+  yet `queued` (`agent_hub.operations.later`, ADR-5802); a device sends no `later` to a hub without it.
 
 - `review2_models` (ADR-1882): the hub's decision of the Review 2 model of every base of the approval policy that names
   a preferred one (`agent_hub.sessions.review2`), which the device's gates take instead of deciding it.
@@ -238,6 +240,8 @@ STARTS_AHEAD = "starts_ahead"
 """The field that says this hub takes the steps of a start ahead of the outbox (module docstring)."""
 START_STEPS_AHEAD = "start_steps_ahead"
 """The field that says it takes those after `vm_ready` as well (module docstring)."""
+OPERATION_ANSWERS_LATER = "operation_answers_later"
+"""The field that says this hub takes `later` in a registration (module docstring)."""
 SETTING_MODEL = access.SETTING_MODEL
 """SQL over a session `s`: the model of its owner's setting for subagents the hub kept with a child (ADR-1032), the
 column the hub's decision reads (`agent_hub.models.access.DECIDED_MODEL`)."""
@@ -747,6 +751,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         TRANSITION_RESETS: True,
         STARTS_AHEAD: True,
         START_STEPS_AHEAD: True,
+        OPERATION_ANSWERS_LATER: True,
     }
 
 
@@ -777,6 +782,7 @@ SECTION = Section(
         TRANSITION_RESETS,
         STARTS_AHEAD,
         START_STEPS_AHEAD,
+        OPERATION_ANSWERS_LATER,
     ),
     provide=provide,
     of_sessions=of_sessions,

@@ -24,7 +24,7 @@ from psycopg import OperationalError
 
 from agent_hub.audit.chain import AuditRow
 from agent_hub.http import timing
-from agent_hub.jobs.turns import REFUSED, WAITS_MS
+from agent_hub.jobs.turns import PLACES_MS, REFUSED, WAITS_MS, in_line
 
 LOG = logging.getLogger("agent_hub.stream")
 WORK_PER_SOCKET = 128
@@ -164,9 +164,10 @@ class Rows:
     transaction. A failure keeps them for the next try, in their order. `write` bounds its wait for the audit lock by
     the milliseconds it gets (`agent_hub.jobs.turns.bound`), so the connection is free for others between two tries;
     each refusal lengthens the next wait (`WAITS_MS`), because a short one rarely gets its turn while other writers
-    queue for the lock without a gap. While that queue is longer than the longest wait the rows go on waiting; they are
-    not lost. A connection that breaks during the commit leaves open whether it was made, and its rows
-    are then written again."""
+    queue for the lock without a gap. No try waits longer than a statement may take: after several refusals it waits for
+    a place in the line of those writers first (`PLACES_MS`). While the queue is longer than the longest wait the rows
+    go on waiting; they are not lost. A connection that breaks during the commit leaves open whether it was made, and
+    its rows are then written again."""
 
     def __init__(self, owner: str, write: Callable[[Sequence[AuditRow], int], None]) -> None:
         self._owner = owner
@@ -196,13 +197,17 @@ class Rows:
         for row in self._rows:
             LOG.error("audit row not written: %s of %s at %s", row.action, row.target_id, row.at.isoformat())
 
+    def _try(self, rows: Sequence[AuditRow], refused: int) -> None:
+        with in_line(PLACES_MS[min(refused, len(PLACES_MS) - 1)]):
+            self._write(rows, WAITS_MS[min(refused, len(WAITS_MS) - 1)])
+
     async def _run(self) -> None:
         refused = 0
         try:
             while self._rows:
                 rows = self._rows[:TOGETHER]
                 try:
-                    await asyncio.to_thread(self._write, rows, WAITS_MS[min(refused, len(WAITS_MS) - 1)])
+                    await asyncio.to_thread(self._try, rows, refused)
                     refused = 0
                 except REFUSED:
                     refused += 1

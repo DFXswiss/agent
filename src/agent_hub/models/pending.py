@@ -126,10 +126,13 @@ UNDECIDED = "access_pending"
 """Why a subagent placed on a device does not start yet: the hub has not decided its model access."""
 BATCH = 100
 """The open rows one statement of a drain's list takes; it reads on until a statement takes fewer."""
-ROUNDS_MS = (BRIEF_WAIT_MS, 320, 2000)
+ROUNDS_MS = (BRIEF_WAIT_MS, 320, turns.WAITS_MS[-1])
 """How often one drain of the worker tries a row while other transactions hold the locks it needs, and how long each
-try waits for a lock. No request waits for the worker, and on 2026-12-31 a wait for the lock of the audit chain took
-about a second in production. The last one is for that lock alone (`turns.HOLDING_MS`)."""
+try waits for a lock, never longer than a statement may take (ADR-4525). The last one is for the lock of the audit chain
+alone (`turns.HOLDING_MS`)."""
+PLACES_MS = (0, 0, 2000)
+"""How long a try of each round waits for a place in the line of that lock's writers before (`turns.in_line`): no
+request waits for the worker, and on 2026-12-31 a wait for the lock took about a second in production."""
 FREE_ONLY_MS = 1
 """The wait of the rest of a round once a holder stopped several decisions in a row: a free lock is taken."""
 RETRY_SECONDS = 30.0
@@ -705,9 +708,12 @@ def drain(context: Any) -> int:
         _forget(kept, listed)
         work = Round(reading(context, (row.pos for row in listed)))
         left, more = sorted(listed, key=lambda row: row.key in _PART), 0
-        for wait_ms in ROUNDS_MS:
+        for wait_ms, place_ms in zip(ROUNDS_MS, PLACES_MS, strict=True):
             work.refused = 0
-            ended = [(row, _turn(context, connection, row, work, wait_ms)) for row in left]
+            ended: list[tuple[Pending, str]] = []
+            for row in left:
+                with turns.in_line(place_ms):
+                    ended.append((row, _turn(context, connection, row, work, wait_ms)))
             more += sum(how == MORE for _row, how in ended)
             left = [row for row, how in ended if how == HELD]
     if more:

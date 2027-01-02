@@ -396,6 +396,16 @@ def _open(connection: Connection, ping: UUID) -> bool:
     return found is not None
 
 
+Asking = Callable[[], tuple[Any, ...] | None]
+
+
+def asker_sent(connection: Connection, operation_id: UUID) -> Asking:
+    """Who asked for the operation (`_ASKER`), sent now and read by the returned call: a writer that ends an operation
+    sends it behind its writes in one pipeline and hands it to `operation_ended` (ADR-5802)."""
+    sent = connection.execute(_ASKER, (operation_id,))
+    return sent.fetchone
+
+
 def operation_ended(
     connection: Connection,
     operation_id: UUID,
@@ -405,12 +415,14 @@ def operation_ended(
     told: bool,
     at: datetime | None = None,
     late: bool = False,
+    asking: Asking | None = None,
 ) -> bool:
     """Tell the task that the operation ended (module docstring, "Who is told"); whether a wake was written. `told`:
     the runner of the requesting session reported the end (at `at` of its clock), so it tells that session itself while
-    it works. `late`: it reported the real end of an operation the hub had ended `expired`. Called in the transaction
-    that ends the operation, under the audit lock and before the task's attention record is refreshed."""
-    row = connection.execute(_ASKER, (operation_id,)).fetchone()
+    it works. `asking`: `asker_sent`, sent after the operation's end was written. `late`: it reported the real end of an
+    operation the hub had ended `expired`. Called in the transaction that ends the operation, under the audit lock and
+    before the task's attention record is refreshed."""
+    row = (asking or asker_sent(connection, operation_id))()
     if row is None or row[0] in QUIET:
         return False
     asker, main, state, device = row[1:5]

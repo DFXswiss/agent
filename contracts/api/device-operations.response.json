@@ -1026,6 +1026,20 @@
         "error_code"
       ],
       "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "the registration runs and is not decided yet, only as the answer of one with later: the device carries nothing out and asks for the decision at POST /v1/device/operations/answer (ADR-5802)",
+      "properties": {
+        "queued": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the operation_id of the registration"
+        }
+      },
+      "required": [
+        "queued"
+      ],
+      "additionalProperties": false
     }
   ]
 }

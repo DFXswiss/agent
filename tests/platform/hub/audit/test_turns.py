@@ -17,7 +17,7 @@ import pytest
 
 from agent_core.record.connection import parse_connection_string
 from agent_hub.audit import turns
-from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.audit.chain import AUDIT_LOCK, BEFORE_LOCK
 from agent_hub.db.pool import DEVICE_POOL_MAX, open_pool
 from agent_hub.http import timing
 from tests.platform.hub.conftest import HubDatabase
@@ -41,6 +41,59 @@ def hub_pool(migrated_db: HubDatabase) -> Iterator[Any]:
         yield pool
     finally:
         pool.close()
+
+
+def before_lock(waits: bool) -> None:
+    told = BEFORE_LOCK.get()
+    assert told is not None
+    told(waits)
+
+
+def test_the_next_writer_waits_in_the_process_until_the_one_ahead_has_ended() -> None:
+    """It waits before it asks the database, once for its transaction, and not at all outside the block."""
+    order: list[str] = []
+    waiting = threading.Event()
+
+    def second() -> None:
+        with turns.next_writer():
+            waiting.set()
+            before_lock(True)
+            order.append("second")
+            before_lock(True)
+
+    thread = threading.Thread(target=second)
+    with turns.next_writer():
+        before_lock(True)
+        thread.start()
+        assert waiting.wait(LIMIT)
+        time.sleep(0.05)
+        order.append("first")
+    thread.join(LIMIT)
+    assert order == ["first", "second"]
+    assert BEFORE_LOCK.get() is None
+
+
+def test_the_next_writer_asks_the_database_after_its_time_and_does_not_wait_after_a_try(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only the database finds two transactions that wait for each other; one that has the lock waits for nobody."""
+    monkeypatch.setattr(turns, "NEXT_SECONDS", 0.02)
+    asked: list[bool] = []
+
+    def other(waits: bool) -> None:
+        with turns.next_writer():
+            before_lock(waits)
+            asked.append(waits)
+
+    with turns.next_writer():
+        before_lock(True)
+        for waits in (True, False):
+            monkeypatch.setattr(turns, "NEXT_SECONDS", 0.02 if waits else 10 * LIMIT)
+            thread = threading.Thread(target=other, args=(waits,))
+            thread.start()
+            thread.join(LIMIT)
+            assert not thread.is_alive()
+    assert asked == [True, False]
 
 
 def test_no_more_than_the_turns_run_at_once_in_the_order_of_the_calls() -> None:
@@ -404,18 +457,18 @@ def test_all_turns_leave_connections_to_the_reads_of_the_devices() -> None:
 def test_many_registrations_behind_the_audit_lock_leave_connections_to_other_calls(
     outbox: Outbox, fleet: Fleet, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Another writer holds the audit lock and more registrations arrive than the pool has connections: only their turns
-    begin and wait in the database, another device call is answered meanwhile, and all of them are answered once the
-    lock is free.
+    """Another writer holds the audit lock and more registrations arrive than the pool has connections: only as many as
+    the line has places begin and wait in the database, another device call is answered meanwhile, and all of them are
+    answered once the lock is free.
 
-    No step of it is judged by a clock: the test goes on when every registration asked for its turn and the turns wait
+    No step of it is judged by a clock: the test goes on when every registration asked for its turn and the places wait
     for the lock, however long the machine takes for that, and fails at once when one ends early or one more than the
-    turns begins. Only the hard limit of every test (`tests/platform/conftest.py`) ends a scene that never comes, with
+    places begins. Only the hard limit of every test (`tests/platform/conftest.py`) ends a scene that never comes, with
     the stacks of all threads."""
     ops = Ops(outbox, fleet)
     session = ops.session()[1]
     bodies = [ops.request(session) for _ in range(DEVICE_POOL_MAX + 2)]
-    pool, most, run = ops.hub.pool, turns.REGISTRATIONS.most, turns.REGISTRATIONS.run
+    pool, most, run = ops.hub.pool, turns.LINE.most, turns.REGISTRATIONS.run
     asked: list[None] = []
     begun: list[None] = []
 
@@ -436,7 +489,7 @@ def test_many_registrations_behind_the_audit_lock_leave_connections_to_other_cal
             def held() -> None:
                 early = [answer.result().text for answer in answers if answer.done()]
                 assert not early, f"registrations ended before the audit lock: {early}"
-                assert len(begun) <= most, f"{len(begun)} registrations began, {most} turns"
+                assert len(begun) <= most, f"{len(begun)} registrations began, {most} places"
                 waits = _waiting(other)  # read first: a registration asks for its turn before it waits for the lock
                 assert asked or not waits, f"{waits} registrations wait for the audit lock without a turn"
 
@@ -448,6 +501,106 @@ def test_many_registrations_behind_the_audit_lock_leave_connections_to_other_cal
             held()
             assert _waiting(other) == most
         assert [answer.result().json() for answer in answers] == [{"state": "accepted"}] * len(bodies)
+
+
+def test_all_kinds_together_have_the_places_of_one_line() -> None:
+    """One more work than places, each of another kind: the last waits without a thread until a place is free."""
+    line = turns.Line(2)
+    kinds = [turns.Turns(2, line=line), turns.Turns(6, line=line, first=True), turns.Turns(2, line=line)]
+    begun: list[int] = []
+    free = [threading.Event() for _ in kinds]
+
+    def work(number: int) -> None:
+        begun.append(number)
+        free[number].wait(LIMIT)
+
+    async def scene() -> None:
+        calls = []
+        for number, kind in enumerate(kinds):
+            calls.append(asyncio.create_task(kind.run(partial(work, number))))
+            async with asyncio.timeout(LIMIT):
+                while len(begun) < min(number + 1, line.most):
+                    await asyncio.sleep(STEP)
+        await asyncio.sleep(0.05)
+        assert begun == [0, 1]
+        free[1].set()
+        async with asyncio.timeout(LIMIT):
+            while len(begun) < 3:
+                await asyncio.sleep(STEP)
+        for one in free:
+            one.set()
+        await asyncio.gather(*calls)
+
+    asyncio.run(scene())
+    assert (begun, line._busy) == ([0, 1, 2], 0)
+
+
+def test_who_goes_first_has_the_next_place_but_not_every_one() -> None:
+    line = turns.Line(1)
+    given: list[str] = []
+
+    def asks(name: str, first: bool) -> turns.Place:
+        return line.ask(lambda: given.append(name), first=first)
+
+    held = [asks("held", False)]
+    held += [asks(f"other {number}", False) for number in range(2)]
+    held += [asks(f"first {number}", True) for number in range(turns.FIRST_IN_A_ROW + 2)]
+    for _ in held:
+        line.leave(next(place for place in held if place.taken))
+    row = [f"first {number}" for number in range(turns.FIRST_IN_A_ROW + 2)]
+    cut = turns.FIRST_IN_A_ROW
+    assert given == ["held", *row[:cut], "other 0", *row[cut:], "other 1"]
+    assert line._busy == 0
+
+
+def test_a_place_nobody_takes_any_more_goes_to_the_next() -> None:
+    line = turns.Line(1)
+    given: list[str] = []
+    held = line.ask(lambda: None)
+    gone = line.ask(lambda: False)  # its event loop is closed
+    left = line.ask(lambda: given.append("left"))
+    last = line.ask(lambda: given.append("last"))
+    line.leave(left)  # it stops waiting
+    line.leave(held)
+    line.leave(held)  # a second call does nothing
+    assert (given, gone.taken, last.taken, line._busy) == (["last"], False, True, 1)
+    line.leave(last)
+    assert line._busy == 0
+
+
+def test_a_job_waits_for_a_place_only_as_long_as_it_says() -> None:
+    line = turns.Line(1)
+    with line.within(0) as first:
+        assert first
+        with line.within(STEP) as second:
+            assert not second
+        assert line._busy == 1  # the block without a place gave none back
+    with line.within(0) as third:
+        assert third
+    assert line._busy == 0
+
+
+def test_a_call_cancelled_while_it_waits_for_a_place_leaves_the_line() -> None:
+    line = turns.Line(1)
+    found = turns.Turns(1, line=line)
+    held = line.ask(lambda: None)
+
+    async def scene() -> str:
+        before = set(turns._KEPT)
+        call = asyncio.create_task(found.run(lambda: "lost"))
+        async with asyncio.timeout(LIMIT):
+            while not line._others:
+                await asyncio.sleep(STEP)
+        [inner] = turns._KEPT - before
+        inner.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await call
+        assert not line._others
+        line.leave(held)
+        return await found.run(lambda: "next")
+
+    assert asyncio.run(scene()) == "next"
+    assert line._busy == 0
 
 
 def _open(connection: Any) -> int:

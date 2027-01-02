@@ -196,6 +196,9 @@ The hub's stand-in is silent by design, so without that alarm nobody would see i
 
 ## 7. No thread held while waiting for a lock
 
+Amended by [ADR-5802](5802-every-wait-for-the-audit-lock-stays-within-the-maximum.md): no statement of these jobs waits longer than 400 ms for the audit lock.
+What was longer below, 640 to 2,560 ms and the 2,000 ms of `sessions.first_start` and of the worker, is now a wait for a place in the line of the lock's writers, without a transaction.
+
 **Which lock.**
 `pulls.merge_obligations`, `attention.recheck`, `models.access_pending`, `models.access_review` and `monitor.sweep` all waited for the one global audit lock (`audit.chain.AUDIT_LOCK`).
 `pulls.merge_obligations` also has a lock of its own, which only another pass of the same job holds.

@@ -33,6 +33,8 @@ from tests.platform.contracts.harness import (
 
 SCHEMAS = schema_files(CONTRACTS)
 REF_RE = re.compile(r"(\.\./)*([a-z0-9-]+/)*[a-z0-9.-]+\.json#/\$defs/[a-z0-9_]+|#/\$defs/[a-z0-9_]+")
+WHOLE_ANSWER_RE = re.compile(r"[a-z0-9-]+\.response\.json")
+"""The one reference to a whole file: the answer of an endpoint that is the one of another (contracts/README.md)."""
 LIBRARIES = sorted(rel for rel, schema in SCHEMAS.items() if is_library(schema))
 MESSAGES = sorted(rel for rel, schema in SCHEMAS.items() if not is_library(schema))
 
@@ -105,7 +107,8 @@ def test_objects_are_closed(rel: str) -> None:
 @pytest.mark.parametrize("rel", sorted(SCHEMAS))
 def test_refs_resolve(contracts: Contracts, rel: str) -> None:
     for pointer, reference in refs(SCHEMAS[rel]):
-        assert REF_RE.fullmatch(reference), (pointer, reference)
+        whole = pointer == "" and rel.endswith(".response.json") and WHOLE_ANSWER_RE.fullmatch(reference)
+        assert whole or REF_RE.fullmatch(reference), (pointer, reference)
         target = contracts.resolve(rel, reference)
         assert isinstance(target, dict), (pointer, reference)
 

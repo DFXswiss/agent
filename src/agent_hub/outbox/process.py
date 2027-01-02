@@ -27,8 +27,9 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    heads last (rule 2a), and the push ends a transaction where an event meets an item that cannot stand before them.
    What a device reports of its operations and sessions - events, steps, transitions, audit rows, instructions of
    children on another device (`child_prompt`) - alternates all the time and shares a part (`JOINING_KINDS`,
-   `REPORTS`, at most `REPORTS_MOST` of these): a part for each change of the kind stored a few items a push, and a
-   busy device fell minutes behind. `usage` items share it too (rule 2a), at most `USAGE_MOST` of them.
+   `REPORTS`, at most `REPORTS_MOST` of these, and fewer while they hold the audit lock too long,
+   `agent_hub.outbox.holds`): a part for each change of the kind stored a few items a push, and a busy device fell
+   minutes behind. `usage` items share it too (rule 2a), at most `USAGE_MOST` of them.
    Each part is a small push of its own, in request order: it holds the device's
    stream row, claims its work VMs, stores its events, runs its items and
    writes its receipts and the stream position, and commits all of that together. So an event is stored exactly when
@@ -128,13 +129,14 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    turn ended, or whose working session is held, is at rest or waits before its accepted operation or another session of
    it puts it to work again; a turn that began and ended within one part still ends for the people who wait for it, and
    a task its agent reported done is booked before its next turn.
-3c. **Audit rows together.** In a part without savepoints that holds the audit lock, the rows of its `audit` items are
-   kept (`agent_hub.audit.chain.held`, `agent_hub.outbox.handlers_audit`) and appended in one append after its last
-   item, before the tasks are settled: one lock statement, one read of the chain's head and one insert for all of them
+3c. **Audit rows together.** In a part without savepoints that holds the audit lock, the rows of its `audit` items, of
+   its operation steps and of its transitions that leave their task to the part (rule 3b) are kept
+   (`agent_hub.audit.chain.held`, `agent_hub.outbox.handlers_audit`) and appended in one append after its last item,
+   before the tasks are settled: one lock statement, one read of the chain's head and one insert for all of them
    instead of three statements per item under the lock the whole hub waits for (ADR-1191). A kept row joins an earlier
    append of the part on the same connection, before that one's rows, so every row keeps its place in the chain. The
-   kept rows are appended before every item of another kind, before tasks are settled ahead of an item (rule 3b) and
-   before a delivered ping is marked: what such an item
+   kept rows are appended before every other item (`_reads_no_chain`), before tasks are settled ahead of an item (rule
+   3b) and before a delivered ping is marked: what such an item
    reads of the chain (the refused prompts a failed session leaves, `agent_hub.sessions.prompts`) holds the rows of
    the items before it, as if each had appended its own. The first such row of a part that does not hold the lock yet
    is appended alone and takes it, as before. When the database refuses a kept row as data, the part runs again with
@@ -167,6 +169,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import time
 from collections.abc import Callable, Collection, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, field
@@ -178,17 +181,24 @@ import psycopg
 import pydantic
 
 from agent_hub.audit.chain import (
-    AUDIT_LOCK,
-    WAIT_AUDIT_LOCK,
     AuditRow,
     AuditRowInvalid,
     append_audits,
     append_held,
     held,
+    wait_audit_lock,
 )
 from agent_hub.audit.eventbatch import BATCHED_KINDS
 from agent_hub.errors import HubError
-from agent_hub.events.store import Ready, StoredEvent, append_events, check_alone, check_events, send_events
+from agent_hub.events.store import (
+    Ready,
+    StoredEvent,
+    append_events,
+    check_alone,
+    check_events,
+    first_events,
+    send_events,
+)
 from agent_hub.models import dfx
 from agent_hub.monitoring.rollup import RAW_RETENTION
 from agent_hub.outbox import base, handlers_audit, handlers_event, handlers_operation, handlers_session, runtime
@@ -205,6 +215,7 @@ from agent_hub.outbox.bodies import (
     parse,
 )
 from agent_hub.outbox.chains import chains
+from agent_hub.outbox.holds import Pace
 from agent_hub.sessions.derive import FINAL
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import Actor, settle_all
@@ -303,6 +314,9 @@ class Outcome:
     """The part held no event and neither took nor waited for the audit lock (rule 2): none of its new items may
     take it (`audits`), none was refused and no rule took it ahead or behind a shared row. Such a part spends none
     of the push's `PARTS` (`QUIET_PARTS`). A part answered from the receipts alone is not counted as one."""
+    held: tuple[int, float] | None = None
+    """The reports of a part that took the audit lock for them, and when it had the lock (`time.perf_counter`): the
+    route tells `PACE` after the commit. None for every other part, and not joined."""
 
     @property
     def stores(self) -> bool:
@@ -649,7 +663,12 @@ instruction's row without the audit lock. The next attempt of a refused child wr
 (`agent_hub.sessions.child_retry`); a routed instruction takes the audit lock before the child's task and session."""
 REPORTS_MOST = 16
 """The most `REPORTS` of a part with events: the part holds the audit lock, which is one for the whole hub, for their
-statements."""
+statements. `PACE` takes fewer while they hold it too long."""
+STEPS = frozenset({"operation_transition", "session_transition"})
+"""The `REPORTS` whose handlers run many statements behind the audit lock each: also a part without an event holds at
+most as many as `PACE` says. The rows of `audit` items are appended together (rule 3c)."""
+PACE = Pace(REPORTS_MOST)
+"""How many reports the next part of any push may hold (`agent_hub.outbox.holds`)."""
 USAGE_MOST = 32
 """The most `usage` items of a part with events. Each runs four or five statements of its own, behind the audit lock
 when a transition of its session stands before it (`_measure_first`), so without a bound a push of 249 events and 249
@@ -700,15 +719,19 @@ def _session(event: object) -> str | None:
 
 
 def part_of(
-    items: Sequence[RawItem], last: int, free: Callable[[RawItem], bool], unlogged: Callable[[RawItem], bool]
+    items: Sequence[RawItem],
+    last: int,
+    free: Callable[[RawItem], bool],
+    unlogged: Callable[[RawItem], bool],
+    most: int = REPORTS_MOST,
 ) -> int:
     """How many of `items` the first part of the push takes (rule 2): up to the first that cannot share a transaction
     with those before it. An event outside `JOINING_KINDS` stands only beside events; every other event also beside
-    items that are `free` to share a part with events, of which at most `REPORTS_MOST` are `REPORTS` and at most
-    `USAGE_MOST` are `usage` items, and never behind the end of its session (`_ends`). A resend (at or below `last`)
-    and an `unlogged` event (rule 3a) take no lock at all."""
+    items that are `free` to share a part with events, of which at most `most` are `REPORTS` and at most
+    `USAGE_MOST` are `usage` items, and never behind the end of its session (`_ends`). Without an event too a part holds
+    at most `most` `STEPS`. A resend (at or below `last`) and an `unlogged` event (rule 3a) take no lock at all."""
     events = alone = others = False
-    reports = usages = 0
+    reports = steps = usages = 0
     ended: set[str] = set()
     unasked: list[RawItem] = []  # `free` may read the device's row: asked only where an event meets an item
     for at, item in enumerate(items):
@@ -718,7 +741,7 @@ def part_of(
             own = not _joins(item.body.get("event"))
             if (own and others) or not all(free(before) for before in unasked):
                 return at
-            if reports > REPORTS_MOST or usages > USAGE_MOST:
+            if reports > most or usages > USAGE_MOST:
                 return at
             if ended and _session(item.body.get("event")) in ended:
                 return at
@@ -726,8 +749,9 @@ def part_of(
             unasked.clear()
         else:
             reports += item.item_kind in REPORTS
+            steps += item.item_kind in STEPS
             usages += item.item_kind == "usage"
-            if alone or (events and (reports > REPORTS_MOST or usages > USAGE_MOST or not free(item))):
+            if alone or steps > most or (events and (reports > most or usages > USAGE_MOST or not free(item))):
                 return at
             others = True
             if (session := _ends(item)) is not None:
@@ -826,7 +850,7 @@ def _store_each(push: PushContext, phase: EventPhase, candidates: Candidates) ->
     stored event on, so the audit lock is taken before it: one of the events will be refused, with an audit row. The
     organizations' rows are held since `_accepted`."""
     push.before_refusal()
-    push.connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+    wait_audit_lock(push.connection)
     for seq, event in candidates:
         try:
             with push.connection.transaction():
@@ -979,6 +1003,14 @@ def _settles_first(push: PushContext, item: RawItem) -> bool:
     return left is not None and (left.state != item.body.get("state") or left.state == "working")
 
 
+def _reads_no_chain(item: RawItem) -> bool:
+    """The item's handler reads no row of the audit chain that an item before it in the part may have kept (rule 3c): an
+    `audit` item, which appends the kept rows itself before it marks a ping, the step of an operation and a transition
+    that does not end its session. The end of one asks the chain for its refused prompts
+    (`agent_hub.sessions.prompts`)."""
+    return item.item_kind in STEPS | {"audit"} and _ends(item) is None
+
+
 FREE_KINDS = frozenset({"event", "job_memory", "metrics", "runtime", "usage"}) | REPORTS
 """The kinds that may share a part with an event (`_free`)."""
 
@@ -1123,6 +1155,8 @@ class Handled:
     kept: list[tuple[Planned, ItemContext]] = field(default_factory=list)
     rejected: list[tuple[Planned, str]] = field(default_factory=list)
     receipts: list[tuple[UUID, int, str, bytes, str, str | None, datetime]] = field(default_factory=list)
+    cut: int | None = None
+    """Where among the part's items it ended because its time was up (`_time_is_up`); None when it ran them all."""
 
 
 MEASURED = frozenset({"job_memory", "usage"})
@@ -1157,6 +1191,51 @@ def _measure_first(
     return found
 
 
+def _time_is_up(push: PushContext, handled: Handled, measured: Collection[int], item: RawItem) -> bool:
+    """The part has held the audit lock for `PACE.items_seconds` with at least one item to store, so it ends before
+    `item`, a step: what is behind it comes with the next part, in which the other writers of the hub had their turn.
+    Never before an item `_measure_first` ran ahead: what that one wrote is stored with this part."""
+    return (
+        push.locked_at is not None
+        and item.item_kind in REPORTS
+        and bool(handled.receipts)
+        and time.perf_counter() - push.locked_at >= PACE.items_seconds
+        and all(seq < item.origin_seq for seq in measured)
+    )
+
+
+def _stored_events(
+    checked: tuple[list[int], Ready] | None, handled: Handled, planned: Sequence[Planned]
+) -> tuple[list[int], Ready | None]:
+    """The checked events of the part that it stores, their `origin_seq`s first: those before the item it ended at."""
+    if checked is None:
+        return [], None
+    seqs, ready = checked
+    if handled.cut is None:
+        return seqs, ready
+    kept = [seq for seq in seqs if seq < planned[handled.cut].origin_seq]
+    return kept, first_events(ready, len(kept))
+
+
+def _run_in_place(push: PushContext, handled: Handled, raw: RawItem, item: ItemContext, body: object) -> Refusal | None:
+    """The handlers of an item in its place among the part's items, behind the locks and the appends it needs first."""
+    if audits(raw):
+        push.before_report()
+        push.behind_shared_row()
+    if raw.item_kind in STEPS:
+        push.before_step()
+    settles = _settles_first(push, raw)
+    if settles or not _reads_no_chain(raw):
+        append_held(push.connection)  # rule 3c: its handler, or what settles a task, may read the chain
+    if settles:
+        handled.kept[-1][1].effects.extend(_settle(push, ()))  # sent behind what the items so far send
+    shared = push.shared
+    refusal = run_item(item, raw, body)
+    if refusal is not None:
+        push.shared = shared  # the end of its savepoint gave back the rows it wrote
+    return refusal
+
+
 def _run_items(
     push: PushContext,
     planned: Sequence[Planned],
@@ -1173,11 +1252,14 @@ def _run_items(
     outcome = Outcome(acked_through=last, results=[])
     handled = Handled(outcome)
     measured = _measure_first(push, planned, parsed, phase)
-    for entry in planned:
+    for at, entry in enumerate(planned):
         seq = entry.origin_seq
         if entry.resend:
             outcome.results.append(Result(seq, "replayed"))
             continue
+        if _time_is_up(push, handled, measured, entry.item):
+            handled.cut = at
+            break
         if seq == phase.reseal:
             outcome.results.append(Result(seq, "reseal"))
             break
@@ -1189,18 +1271,7 @@ def _run_items(
             ran = measured.get(seq)
             item = ran or ItemContext(push=push, origin_seq=seq, item_kind=entry.item.item_kind, stored=stored)
             if ran is None and not (checked and entry.item.item_kind == "event"):
-                if audits(entry.item):
-                    push.before_report()
-                    push.behind_shared_row()
-                settles = _settles_first(push, entry.item)
-                if settles or entry.item.item_kind != "audit":
-                    append_held(push.connection)  # rule 3c: its handler, or what settles a task, may read the chain
-                if settles:
-                    handled.kept[-1][1].effects.extend(_settle(push, ()))  # sent behind what the items so far send
-                shared = push.shared
-                refusal = run_item(item, entry.item, parsed[seq])
-                if refusal is not None:
-                    push.shared = shared  # the end of its savepoint gave back the rows it wrote
+                refusal = _run_in_place(push, handled, entry.item, item, parsed[seq])
             if refusal is None:
                 _leave_rows(item)
                 _leave_task(item)
@@ -1333,6 +1404,26 @@ def _reached(items: Sequence[RawItem]) -> int:
     return max(item.origin_seq for item in items)
 
 
+def _keep_all(handled: Handled, parsed: dict[int, object], phase: EventPhase, *, checked: bool) -> None:
+    """What the applied items send after the commit, in their order; with `checked` (rule 2a) the handlers of the events
+    run here, behind their storing."""
+    for entry, item in handled.kept:
+        if checked and entry.item.item_kind == "event":
+            item.stored = phase.stored[entry.origin_seq]
+            run_item(item, entry.item, parsed[entry.origin_seq])  # runs no statement (`NO_STATEMENTS`)
+        keep(handled.outcome, item)
+
+
+def _told(push: PushContext, handled: Handled, settled: Effects, *, quiet: bool) -> None:
+    """What the outcome of the part says beside its items: the frames of the tasks it settled, what it read, whether it
+    was quiet, and with how many reports it holds the audit lock since when (`PACE`)."""
+    outcome = handled.outcome
+    outcome.effects.extend(settled)
+    outcome.reads, outcome.quiet = push.reads, quiet and not handled.rejected and not push.audited
+    if push.locked_at is not None:
+        outcome.held = (sum(receipt[2] in REPORTS for receipt in handled.receipts), push.locked_at)
+
+
 def process(
     connection: Connection,
     device: UUID,
@@ -1399,11 +1490,13 @@ def process(
         spent=spent,
     )
     mixes = not apart and NO_STATEMENTS.issuperset(chains()["event"])
+    most = PACE.reports()  # once for both looks at the part: another push may change it in between
     size = part_of(
         rest,
         found.last or 0,
         lambda item: mixes and item.item_kind in FREE_KINDS,
         lambda item: item.item_kind == "event" and _kind(item.body.get("event")) in UNLOGGED_KINDS,
+        most,
     )
     # the models' checks of every body that may be new, before the push takes its first lock (ADR-1191)
     parsed = parse_all([item for item in rest[:size] if found.last is None or item.origin_seq > found.last])
@@ -1417,6 +1510,7 @@ def process(
         last,
         lambda item: mixes and _free(push, item, parsed[item.origin_seq]),
         lambda item: _unlogged(parsed[item.origin_seq]),
+        most,
     )
     size = _taken(planned[:size], limit, audited=audited)
     # a part that ends before a held work VM (`stop`) is shorter than `size`, so no part follows it
@@ -1432,12 +1526,12 @@ def process(
     first = audited and kinds != {"event"} and not any(own_rows(entry.item) for entry in new)
     # a part with events and `REPORTS` takes the lock before its first item that may need it, not before the
     # measurements ahead of that item (rule 2a, `PushContext.before_report`): the whole hub waits for it
-    push.audited, push.reports = first, checked is not None and not kinds.isdisjoint(REPORTS)
-    if push.audited:
+    push.reports = checked is not None and not kinds.isdisjoint(REPORTS)
+    if first:
         # before the first item: whatever the items lock is behind the audit lock, the scope heads last. A part run
         # again `audited` may hold nothing but events by now, as another push stored the items before them: these may
         # have taken their heads already (rule 2b), behind the audit lock where they need it
-        connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+        push.before_step()
     handled = _with_rows(
         push,
         lambda: _run_items(push, planned, parsed, phase, last=last, checked=checked is not None, unlogged=unlogged),
@@ -1449,18 +1543,14 @@ def process(
         push.behind_shared_row()
     settled = _settle(push, handled.kept)
     if handled.receipts:
-        columns = [list(column) for column in zip(*handled.receipts, strict=True)]
-        seqs, ready = ([], None) if checked is None else checked
+        seqs, ready = _stored_events(checked, handled, planned)
+        columns = (list(column) for column in zip(*handled.receipts, strict=True))
         stored = _book(push, (*columns, outcome.acked_through, device), handled.rejected, ready)
         phase.stored.update(zip(seqs, stored, strict=True))
-    for entry, item in handled.kept:
-        if checked is not None and entry.item.item_kind == "event":
-            item.stored = phase.stored[entry.origin_seq]
-            run_item(item, entry.item, parsed[entry.origin_seq])  # runs no statement (`NO_STATEMENTS`)
-        keep(outcome, item)
-    outcome.effects.extend(settled)
-    outcome.reads, outcome.quiet = push.reads, quiet and not handled.rejected and not push.audited
-    if phase.reseal is None and len(planned) == size < len(rest):
+    _keep_all(handled, parsed, phase, checked=checked is not None)
+    _told(push, handled, settled, quiet=quiet)
+    size = size if handled.cut is None else handled.cut
+    if handled.cut is not None or (phase.reseal is None and len(planned) == size < len(rest)):
         outcome.following = begun + size
     if before is not None or outcome.following is not None:
         # another push of the device may have moved the position past this part: what lies behind it is not compared yet

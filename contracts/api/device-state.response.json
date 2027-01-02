@@ -1967,6 +1967,11 @@
           "const": true,
           "description": "this hub takes the steps of a session's start (vm_assigning, vm_ready) before the older items of the device's outbox, in a push of their own with ahead (POST /v1/device/outbox, ADR-048); a runner sends such a push only to a hub that sends this one"
         },
+        "operation_answers_later": {
+          "type": "boolean",
+          "const": true,
+          "description": "this hub takes later in a registration of POST /v1/device/operations, answers one it has not decided yet queued, and hands the decision out at POST /v1/device/operations/answer (ADR-5802); a runner sends later only to a hub that sends this one"
+        },
         "start_steps_ahead": {
           "type": "boolean",
           "const": true,
