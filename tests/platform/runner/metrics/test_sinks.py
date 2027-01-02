@@ -457,6 +457,20 @@ def test_the_device_sample_carries_the_vm_start_queue() -> None:
     assert all("vm_queue" not in sample for sample in samples[1:])
 
 
+def test_the_split_of_the_host_cpu_goes_only_to_a_hub_that_takes_it() -> None:
+    """HOST-CPU-SPLIT: both fields of the device sample, null while not measured, and only once the hub names
+    `report_host_cpu`; an older hub would refuse the whole item."""
+    snap = snapshot()
+    assert "cpu_vm_ratio" not in outbox.samples_of(snap, DEVICE_ID, snap.sessions)[0]
+    for split in ((2.25, 0.75), (None, None)):
+        values = replace(snap.device.values, cpu_vm_ratio=split[0], cpu_platform_ratio=split[1])
+        found = replace(snap, device=replace(snap.device, values=values, reports_host_cpu=True))
+        samples = outbox.samples_of(found, DEVICE_ID, snap.sessions)
+        assert SchemaSet(str(REPO / "contracts")).errors("outbox/metrics.json", {"samples": samples}) == []
+        assert (samples[0]["cpu_vm_ratio"], samples[0]["cpu_platform_ratio"]) == split
+        assert all("cpu_vm_ratio" not in sample for sample in samples[1:])
+
+
 class FakePusher:
     def __init__(self) -> None:
         self.notified = 0

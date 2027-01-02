@@ -108,6 +108,20 @@ def test_a_devices_volume_figures_and_their_gaps() -> None:
     assert MetricSample.model_validate({**session, "disk_host_probe": "ok"}).disk_host_probe is None
 
 
+def test_only_a_device_splits_the_cpu_of_its_host() -> None:
+    """HOST-CPU-SPLIT: the two parts of a device's CPU, null while not measured; refused on any other sample."""
+    device = {**BASE, "entity_kind": "device", "entity_id": "0193000a-0000-7000-8000-0000000000a4"}
+    sample = MetricSample.model_validate({**device, "cpu_vm_ratio": 2.25, "cpu_platform_ratio": 0.0})
+    assert (sample.cpu_vm_ratio, sample.cpu_platform_ratio) == (2.25, 0.0)
+    older = MetricSample.model_validate(device)
+    assert (older.cpu_vm_ratio, older.cpu_platform_ratio) == (None, None)
+    for part in ("cpu_vm_ratio", "cpu_platform_ratio"):
+        with pytest.raises(ValidationError):
+            MetricSample.model_validate({**WORKVM, part: 0.5})
+        with pytest.raises(ValidationError):
+            MetricSample.model_validate({**device, part: -0.1})
+
+
 def test_only_vms_have_a_guest_read_and_only_work_vms_a_task_volume() -> None:
     session = {**BASE, "entity_kind": "session", "entity_id": "0193000a-0000-7000-8000-0000000000a2"}
     with pytest.raises(ValidationError):

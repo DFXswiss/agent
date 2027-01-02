@@ -73,7 +73,8 @@ Small decisions of the RUN-15 package (08-monitoring.md §1–§4, §7; 05-runne
    commands for all VMs together (`lsof -F pn` of every disk file, one `ps -p` with all PIDs, one `nettop` listing),
    so the cost does not grow with 56 VMs; `lsof` and `ps` exit 1 when one file/PID has no answer and their output is
    still used.
-   CPU of the device: `top -l 2 -n 0 -s 1` (the first sample counts since boot).
+   CPU of the device: since 2027-01-02 the busy share of the kernel's CPU tick counters over the whole time between two rounds, times `hw.ncpu`, read in the runner's own process (08-monitoring.md §1, `contracts/changes/HOST-CPU-SPLIT.md`).
+   Until then it was the second sample of `top -l 2 -n 0 -s 1`, one second of the round (the first sample counts since boot).
 10. Sources per VM value: CPU = guest `cpu_usage_usec` delta when two answers exist, else VZ `%cpu`/100; memory = VZ
     RSS + hostagent RSS (what the VM costs the device; the VZ footprint is a high-water mark); disk = allocated blocks
     of `<instance>/disk` (`stat`); network = `nettop` bytes of the hostagent (usernet); uptime = VZ elapsed time, else

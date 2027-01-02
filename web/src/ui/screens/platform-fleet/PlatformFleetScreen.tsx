@@ -173,7 +173,7 @@ import { Info } from '../../calm/Info';
 import { PAGE, Page, PageHead } from '../../calm/Page';
 import { DeviceResources } from './DeviceResources';
 import { DeviceChartsSection, PlatformChartsSection } from './FleetChartsSection';
-import { FreeOf, HostValue, STATE_TONE, StartsInfo, StateOf, useStartsText } from './FleetState';
+import { FreeOf, HostValue, STATE_TONE, StartsInfo, StateOf, useCpuSplitText, useStartsText } from './FleetState';
 import { FreeCapacity, FreeInfo } from './FreeCapacity';
 import { LiveLine } from './LiveLine';
 import { POLL_MS, useBuiltRead, useFleet } from './useFleet';
@@ -389,11 +389,13 @@ const gibOf = (mib: number, number: (value: number) => string): string =>
   `${number(Math.round((mib / 1024) * 10) / 10)} GiB`;
 
 /** The installed hardware of the listed devices as the hub sums it (`hardware_total`, rule E-58: no sum of the page's
- *  own): the logical CPU cores, the RAM and the free disk, each with the hub's "reported by n of m" while not every
- *  listed device reported it; a sum no device reported is left out. Nothing without the hub's sums. */
+ *  own): the logical CPU cores, the RAM, the free disk and what used the CPU (the device's VMs, the platform itself and
+ *  the rest), each with the hub's "reported by n of m" while not every listed device reported it; a sum no device
+ *  reported is left out, the split of the CPU then reads "not measured". Nothing without the hub's sums. */
 export function HardwareTotals({ total }: { readonly total: HardwareTotal | null }) {
   const { t } = useI18n();
   const units = useUnits();
+  const splitText = useCpuSplitText();
   if (total === null) return null;
   const all = units.number(total.devices);
   const reported = (count: number | null) =>
@@ -424,6 +426,17 @@ export function HardwareTotals({ total }: { readonly total: HardwareTotal | null
             total: units.bytes(total.disk_total_bytes),
           }),
           by: total.disk_devices,
+        },
+    // the hub's count says whether it sends the sums of the CPU split at all; counted over no device they are not
+    // measured, never 0
+    total.cpu_split_devices === null
+      ? null
+      : {
+          id: 'cpu-split',
+          text: t('platform-fleet.total.cpu-split', {
+            split: total.cpu_split === null ? t('platform-fleet.host.not-measured') : splitText(total.cpu_split),
+          }),
+          by: total.cpu_split_devices,
         },
   ].filter((sum): sum is NonNullable<typeof sum> => sum !== null);
   if (sums.length === 0) return null;

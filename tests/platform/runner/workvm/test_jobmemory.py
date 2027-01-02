@@ -471,3 +471,10 @@ def test_the_hub_says_that_it_takes_the_record() -> None:
     assert not work_cap.reports_job_disk({"report_job_disk": "true"})
     assert not work_cap.reports_job_disk({})
     assert not work_cap.reports_job_disk(None)
+
+
+def test_the_hub_says_that_it_takes_the_split_of_the_host_cpu() -> None:
+    """HOST-CPU-SPLIT: only a true `report_host_cpu`; an older hub names nothing and would refuse the fields."""
+    assert work_cap.reports_host_cpu({"report_host_cpu": True})
+    for desired in ({"report_host_cpu": "true"}, {"report_host_cpu": False}, {}, None):
+        assert not work_cap.reports_host_cpu(desired)

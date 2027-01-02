@@ -20,7 +20,7 @@ Sampling interval 15 s (same as the existing scrape interval).
 All values historised (§4, §5).
 
 - Metric (logical): CPU
-  - Device (physical Mac): `top -l 2 -n 0 -s 1`, the busy share of the second sample (the first counts since boot), `(100 - idle %) / 100`, times `hw.ncpu` → used cores (`agent_runner.metrics.device`, idle from `parsers.parse_top_idle`)
+  - Device (physical Mac): the kernel's CPU tick counters (`host_statistics(HOST_CPU_LOAD_INFO)`, read in the runner's own process): busy ticks over all ticks since the round before, times `hw.ncpu` → used cores (`agent_runner.metrics.hostcpu`), and what used them (below)
   - VM (Lima): VZ process `%cpu` (`ps -o %cpu,rss,etime -p <pid>`) and guest `cpu_usage_usec` delta
   - Session (sandbox unit): cgroup `cpu.stat usage_usec` delta
 - Metric (logical): RAM
@@ -54,6 +54,33 @@ All values historised (§4, §5).
   - Device (physical Mac): memory really free for VMs, pool ready (no VM slots, ADR-364)
   - VM (Lima): –
   - Session (sandbox unit): –
+
+**CPU of the device and what used it (HOST-CPU-SPLIT).**
+`cpu_ratio` of a device sample is the mean over the whole time between two rounds, never a short sample: a short one fell into the sampler's own burst of probes and showed it for the whole interval.
+Two more figures of the device sample, in cores over the same time, say who used it:
+
+- `cpu_vm_ratio`: the processes that run the VMs of the host (Apple's Virtualization framework), of every account;
+- `cpu_platform_ratio`: the runner's service with every process it waited for (`getrusage`), the host agents of the VMs, their ssh connection masters and the runner's own PostgreSQL.
+
+The processes come from one `ps` of the whole host per round, which also gives the `%cpu` and the elapsed time of the workgroup VMs.
+It reads the command of each process, never its arguments, and no byte of a process name fails the round.
+A process that is the same as in the round before adds its difference, a new one its whole time, and one that ended nothing.
+New is a PID that was not there in the round before, or one with less CPU time than then; the age of a process says nothing, because it changes when the wall clock is set.
+A process whose CPU time `ps` did not give in one of the two rounds adds nothing.
+No process counts twice: the runner never waits for those taken from `ps`, and a host agent or connection master counts once launchd is its parent.
+A figure is null, never 0, in the first round of a runner, when its source gave nothing in one of the two rounds, when its counters went backwards and when no time passed; both parts are null on a host that is no Mac.
+A part above what all cores can give between the two rounds, by the monotonic clock, is null as well.
+When the processes cannot be read, only the two parts are null, and the rest of the device sample is taken.
+The limits:
+
+- what a process used after the last round before its end is missing, and so is one that began and ended between two rounds, unless the runner waited for it;
+- a PID used again by a process with more CPU time than the one before adds only the difference;
+- a helper of the runner that ran over several rounds counts in the round in which it ended;
+- the sources are read one after the other, so the two parts can exceed `cpu_ratio` by a little.
+
+The runner sends both parts only to a hub that announces `report_host_cpu` in the device state; the hub keeps them in the raw samples alone, without a rollup or a series.
+The hub serves them as `cpu_split` of a device (§6.2), with the remainder, which is never below 0.
+Stored samples and their rollups keep the former value, the second sample of `top -l 2 -n 0 -s 1`, so the CPU chart of a device steps at the update of its runner, as a rule down (contracts/changes/HOST-CPU-SPLIT.md).
 
 **CPU health of every VM (CPU-HEALTH; decision of the client 2026-12-01: "das muss zwingend gemessen und
 protokolliert werden").**
@@ -180,7 +207,7 @@ It also covers the device's capacity warning and load score (`03-api.md` §4.6.2
 **What belongs to the device.**
 Only values of the physical host belong to device monitoring, each with its source and whether the runner reports it today:
 
-- Host CPU: `cpu_ratio` of the device sample against the device's `cpus` (the busy share of the second sample of `top -l 2 -n 0 -s 1`, `(100 - idle %) / 100`, times `hw.ncpu`, §1); reported.
+- Host CPU: `cpu_ratio` of the device sample against the device's `cpus` (the busy share of the kernel's CPU ticks since the round before, times `hw.ncpu`, §1), with its parts `cpu_vm_ratio` and `cpu_platform_ratio`, which are measured on the host and never inside a guest; reported.
 - Physical RAM in use: `mem_used_bytes` against `mem_limit_bytes` of the device sample (`vm_stat` and `hw.memsize`, counted as macOS counts it, ADR-953); reported.
 - macOS memory pressure (the system's own pressure level of the host): not reported by the runner today (ADR-953 reads the page counts, not `memory_pressure`).
 - Host swap in use: not reported by the runner today.
@@ -1373,6 +1400,8 @@ read in the audit, `read.platform.fleet`):
   the hub's capacity figures, the newest device sample (CPU in cores against the CPUs and its share `cpu_share`,
   memory used / present and disk with their shares, network with its rates, uptime), `stale`, and its listed VMs per
   group (`group_counts`);
+- per device what used its CPU (`cpu_split`: the cores of the VM processes, of the platform's own and the remainder, §1), and their sums over the listed devices in `hardware_total`;
+- no figure from a stale sample: `cpu_share`, `cpu_split`, `disk_free_bytes` and `free_shares` of a device are null while `stale` is true, and `latest` keeps the old sample with its time;
 - no central executor's host: a VM on the hub host whose runner announced `host.central_executor`, or that a central
   certificate names, is in no list and no total (the owner's words of 2026-12-21: "in der geräteliste hat eine vm
   nichts verloren");

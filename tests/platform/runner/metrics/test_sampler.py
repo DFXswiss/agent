@@ -10,6 +10,7 @@ import os
 import stat
 import time
 import uuid
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
@@ -20,13 +21,14 @@ from agent_guest import metrics as guest_metrics
 from agent_guest.schema import SchemaSet
 from agent_guest.state import Session
 from agent_runner import registry
+from agent_runner.metrics import hostcpu, tasks
 from agent_runner.metrics import sampler as sampler_module
 from agent_runner.metrics import session as session_module
-from agent_runner.metrics import tasks
 from agent_runner.metrics.sampler import Sampler
 from agent_runner.sync import outbox as sync_outbox
 from agent_runner.sync.runtime import ATTRIBUTE, SyncRuntime
 from agent_runner.vm import tasks as vm_tasks
+from agent_runner.vm.hostload import CpuTicks
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.lima import LimaError
 from agent_runner.vm.records import VmRow
@@ -235,6 +237,85 @@ def test_sample_writes_the_textfile_and_the_outbox(harness: Harness, tmp_path: P
     check_textfile(textfile_dir / "agent_runner.prom", row)
     check_outbox(items, row)
     assert getattr(ctx, ATTRIBUTE).pusher.notified == 2
+
+
+class MacRun(FakeRun):
+    """A Mac with one VM process and the PostgreSQL of the test's store: its server processes are the real ones, as the
+    sampler names one of them by the connection it uses. `times`: the CPU time of both in this round."""
+
+    def __init__(self, harness: Harness) -> None:
+        super().__init__(host_run().answers)
+        self.harness = harness
+        self.times = ("", "")
+
+    def __call__(self, argv: Sequence[str], timeout: float) -> Any:
+        vm_time, store_time = self.times
+        rows = [
+            (92995, 1, vm_time, "com.apple.Virtualization.VirtualMachine"),
+            (50, 1, store_time, "/opt/example/bin/postgres"),
+            *(
+                (row["pid"], 50, "0:00.00", "postgres: runner")
+                for row in self.harness.sql("SELECT pid FROM pg_stat_activity WHERE datname = current_database()")
+            ),
+        ]
+        text = "".join(f"{pid} {parent} 37.5 1024 10:00 {cpu} {args}\n" for pid, parent, cpu, args in rows)
+        self.answers["ps-all"] = (0, text)
+        return super().__call__(argv, timeout)
+
+
+def test_the_cpu_of_a_mac_is_the_mean_between_two_rounds_and_split(harness: Harness) -> None:
+    """HOST-CPU-SPLIT through the sampler: the counters and one `ps` of all processes per round, the store's own
+    connection names the PostgreSQL, and the fields go out once the hub takes them."""
+    harness.add_golden()
+
+    async def body(manager: VmManager) -> tuple[Any, Any, list[dict[str, Any]], list[list[str]]]:
+        await manager.ensure_vm(ORG, WG_A)
+        ctx = context_for(harness, manager, None)
+        manager.env.desired = lambda: {"report_host_cpu": True}
+        counters = iter([CpuTicks(idle=1000, total=4000), CpuTicks(idle=1600, total=5000)])
+        run = MacRun(harness)
+        sampler = Sampler(ctx, tools(run, cpu_ticks=lambda: next(counters), mac=True), wall=lambda: WALL)
+        usage = iter([10.0, 13.0])
+        sampler.host_cpu = hostcpu.HostCpu(lambda: next(usage))
+        run.times = ("10:00.00", "1:00.00")
+        first = await sampler.tick()
+        harness.clock.now += 15
+        run.times = ("10:30.00", "1:03.00")
+        second = await sampler.tick()
+        return first, second, await outbox_items(manager.env.db), run.calls
+
+    first, second, items, calls = harness.run(body)
+    values = [
+        (found.device.values.cpu_ratio, found.device.values.cpu_vm_ratio, found.device.values.cpu_platform_ratio)
+        for found in (first, second)
+    ]
+    assert values == [(None, None, None), (4.0, 2.0, 0.4)]  # 40 % of 10 cores; 30 s in 15 s; 3 s and 3 s in 15 s
+    sent = [item["samples"][0] for item in items]
+    assert [(one["cpu_ratio"], one["cpu_vm_ratio"], one["cpu_platform_ratio"]) for one in sent] == values
+    assert [call for call in calls if call[0] == "/bin/ps"] == [list(hostcpu.PS_ARGV)] * 2
+
+
+def test_a_process_table_that_raises_costs_the_split_and_not_the_round(harness: Harness) -> None:
+    harness.add_golden()
+
+    class Raising(FakeRun):
+        def __call__(self, argv: Sequence[str], timeout: float) -> Any:
+            if list(argv) == list(hostcpu.PS_ARGV):
+                raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+            return super().__call__(argv, timeout)
+
+    async def body(manager: VmManager) -> tuple[Any, str]:
+        ctx = context_for(harness, manager, None)
+        counters = iter([CpuTicks(idle=1000, total=4000), CpuTicks(idle=1600, total=5000)])
+        sampler = Sampler(ctx, tools(Raising(), cpu_ticks=lambda: next(counters), mac=True), wall=lambda: WALL)
+        await sampler.tick()
+        harness.clock.now += 15
+        return (await sampler.tick()).device.values, ctx.log.getvalue()
+
+    values, log = harness.run(body)
+    assert (values.cpu_ratio, values.cpu_vm_ratio, values.cpu_platform_ratio) == (4.0, None, None)
+    assert values.mem_used_bytes is not None
+    assert log.count("runner.metrics processes_failed error=UnicodeDecodeError") == 2
 
 
 def check_cpu(vm_entry: Any) -> None:

@@ -62,7 +62,7 @@ What exists and is reused, what exists and is not, and why (REVIEW.md, "Use what
   - Its job: The monitoring series of the charts: sent through the outbox in batches, held back while the outbox has a backlog (`BACKLOG_LIMIT`), dropped by the runner after 48 h, stamped with the device's clock, raw rows pruned after 7 h and rolled up to 5-minute averages (`agent_hub/monitoring/rollup.py`)
   - Verdict: **Not reused** as the score's store.
     Different job: a placement input must be at the hub within one interval and judged fresh by the hub's clock, and every single measurement must stay; the series arrives late or not at all under a backlog and keeps only averages.
-    Its `cpu_ratio` (a 1-second `top` sample) keeps its formula and its stored values untouched.
+    Its `cpu_ratio` was a 1-second `top` sample and its stored values stay; since 2027-01-02 it is the mean between two sampling rounds from the same tick counters (contracts/changes/HOST-CPU-SPLIT.md), with its own readings.
 - Existing element: `cpu_load_pct` / `cpu_load_max_pct` of the heartbeat (DEVICE-CPU)
   - Its job: The load average per core and the admission's bound
   - Verdict: **Removed** (section 9): not the use of the CPU, and the bound is a ranking of the runner's own.
@@ -198,7 +198,7 @@ CREATE TABLE hub.device_load (
   neither any more (`Capacity.of` takes only the keys it knows), a test pins that such a stored object gives no score
   and no CPU figure, and the device's next heartbeat replaces the object.
   The monitoring series `cpu_ratio` of
-  `hub.metric_sample` and its rollups keep their formula and their values.
+  `hub.metric_sample` and its rollups keep their values; this decision left their formula as it was, and HOST-CPU-SPLIT changed it on 2027-01-02.
   The history table starts empty: no row is
   invented for the time before.
 

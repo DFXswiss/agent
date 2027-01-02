@@ -13,7 +13,7 @@ import pytest
 
 from agent_runner.metrics import parsers
 from agent_runner.metrics.cpu import Counters
-from agent_runner.metrics.parsers import ProbeError, ProcessStat
+from agent_runner.metrics.parsers import ProbeError, Process, ProcessStat
 
 from .conftest import fixture
 
@@ -138,6 +138,47 @@ def test_ps() -> None:
 def test_ps_failures(text: str) -> None:
     with pytest.raises(ProbeError):
         parsers.parse_ps(text)
+
+
+@pytest.mark.parametrize(
+    ("text", "seconds"),
+    [("0:00.00", 0.0), ("93:12.50", 5592.5), ("1204:07,25", 72247.25), ("01:02:03", 3723.0), ("2-01:02:03", 176523.0)],
+)
+def test_cpu_time(text: str, seconds: float) -> None:
+    assert parsers.parse_cpu_time(text) == seconds
+
+
+@pytest.mark.parametrize("text", ["", "-", "12", "1:2", "1:x0.00"])
+def test_cpu_time_failures(text: str) -> None:
+    with pytest.raises(ProbeError):
+        parsers.parse_cpu_time(text)
+
+
+def test_processes_of_the_whole_host() -> None:
+    """A command keeps its spaces; a process without a time is there without values, so a later round knows it."""
+    text = (
+        "    1     0   0.1  20480 12-00:00:00  10:00.25 /sbin/launchd\n"
+        "\n"
+        "   20     1  37.5 143376       04:42   1:02.50 /opt/an example/bin/two  words  \n"
+        "   21     1   0.0      0           -   0:00.00 (gone)\n"
+        "   22     1   0.0      0       00:01         - (gone)\n"
+        "   23    20   0.0    512       00:01   0:00.01\n"
+    )
+    assert parsers.parse_processes(text) == {
+        1: Process(0, ProcessStat(0.1, 20480 * 1024, 1036800), 600.25, "/sbin/launchd"),
+        20: Process(1, ProcessStat(37.5, 143376 * 1024, 282), 62.5, "/opt/an example/bin/two  words"),
+        21: Process(1, None, None, "(gone)"),
+        22: Process(1, None, None, "(gone)"),
+        23: Process(20, ProcessStat(0.0, 512 * 1024, 1), 0.01, ""),
+    }
+
+
+@pytest.mark.parametrize(
+    "text", ["", "1 0 0.1 20480 00:01\n", "1 x 0.1 20480 00:01 0:00.01 a\n", "1 0 0.1 20480 00:01 soon a\n"]
+)
+def test_processes_failures(text: str) -> None:
+    with pytest.raises(ProbeError):
+        parsers.parse_processes(text)
 
 
 def test_top_mem_is_the_physical_footprint_per_pid() -> None:

@@ -288,6 +288,11 @@
           "const": true,
           "description": "JOB-DISK: this hub takes the disk record of a job in the item job_memory; the runner asks its work VMs for it and names disk only while the device state carries this field, so a newer runner never sends a field an older hub refuses"
         },
+        "report_host_cpu": {
+          "type": "boolean",
+          "const": true,
+          "description": "HOST-CPU-SPLIT: this hub takes cpu_vm_ratio and cpu_platform_ratio in its device metric samples; the runner names them only while the device state carries this field, so a newer runner never sends a field an older hub refuses"
+        },
         "work_start_scope": {
           "type": "boolean",
           "const": true,

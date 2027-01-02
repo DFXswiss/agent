@@ -189,6 +189,7 @@
     "platform-alerts.rule.agent-hub-start-undecided": "label",
     "platform-alerts.rule.agent-runner-self-check-failed": "label",
     "platform-fleet.broken.note": "state",
+    "platform-fleet.cpu-split.value": "state",
     "platform-fleet.device.gone": "state",
     "platform-fleet.devices-truncated": "state",
     "platform-fleet.devices-truncated.one": "state",

@@ -103,6 +103,10 @@ export interface FleetDevice extends CapacityFigures {
   readonly stale: boolean;
   /** CPU in use as a share of the device's CPUs (the hub's), null without both or above 100 %. */
   readonly cpu_share: number | null;
+  /** What used the device's CPU, in cores (the hub's `cpu_split`, HOST-CPU-SPLIT): null while the hub has no such figure
+   *  (an older runner, its first round, a sample that is no longer current); null or absent from an older hub. Shown as
+   *  "not measured", never as 0. */
+  readonly cpu_split?: CpuSplit | null;
   /** The free space of the volume the device's VMs write to (the hub's `disk_free_bytes`, FLEET-HARDWARE): null when
    *  the hub has none for it (no positive size, no sample) or an older hub sent none - shown as a dash, never "full". */
   readonly disk_free_bytes: number | null;
@@ -144,6 +148,14 @@ export interface FleetDevice extends CapacityFigures {
   /** The device's number among the listed devices of the same name the hub knows (its host name, else its hardware
    *  name), the oldest enrolment first; null while that name is its own, absent from an older hub. */
   readonly name_number?: number | null;
+}
+
+/** What used the CPU of a device over the interval of its newest sample, in cores: the processes of its VMs, those of the
+ *  platform itself and the rest of the host. */
+export interface CpuSplit {
+  readonly vms: number;
+  readonly platform: number;
+  readonly rest: number;
 }
 
 /** The free part (0-1) of each resource of a device, null where the hub has no figure. */
@@ -306,6 +318,12 @@ export interface HardwareTotal {
   /** The listed online devices with a fresh free space; null from an older hub, which sends no disk sums (no disk
    *  total shown). */
   readonly disk_devices: number | null;
+  /** HOST-CPU-SPLIT: the hub's sums of the parts of the devices' `cpu_split` over the `cpu_split_devices`; null while no
+   *  device counts. */
+  readonly cpu_split: CpuSplit | null;
+  /** The listed online devices with a fresh `cpu_split`; null from an older hub, which sends no such sums (none
+   *  shown). */
+  readonly cpu_split_devices: number | null;
 }
 
 export interface Fleet {
@@ -375,6 +393,14 @@ const latestOf = (value: unknown): MetricSample | null | undefined =>
 
 const isShareOrNull = (value: unknown): value is number | null =>
   value === null || (typeof value === 'number' && value >= 0 && value <= 1);
+
+const isCores = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+
+/** The three parts of a CPU figure in cores; null while the hub has none, from an older hub or when one is malformed (no
+ *  part is shown without the others). */
+function cpuSplitOf(vms: unknown, platform: unknown, rest: unknown): CpuSplit | null {
+  return isCores(vms) && isCores(platform) && isCores(rest) ? { vms, platform, rest } : null;
+}
 
 /** The hub's `free_shares` of a device; null from an older hub or when malformed (no share is shown). */
 function freeSharesOf(value: unknown): FreeShares | null {
@@ -549,6 +575,7 @@ function device(item: unknown): FleetDevice | null {
   const figures = capacityFigures(item);
   const counts = groupCountsOf(item.group_counts);
   if (latest === undefined || figures === null || counts === null || !isShareOrNull(item.cpu_share)) return null;
+  const split = isRecord(item.cpu_split) ? item.cpu_split : {};
   return {
     device_id: item.device_id,
     kind: item.kind,
@@ -569,6 +596,7 @@ function device(item: unknown): FleetDevice | null {
     latest,
     stale: item.stale === true || latest === null,
     cpu_share: item.cpu_share,
+    cpu_split: cpuSplitOf(split.vms, split.platform, split.rest),
     disk_free_bytes: countOrNull(item.disk_free_bytes),
     group_counts: counts,
     active: activeOf(item.active),
@@ -671,6 +699,8 @@ function hardwareTotalOf(value: unknown): HardwareTotal | null {
     memory_devices: value.memory_devices,
     pool_ready: countOrNull(value.pool_ready),
     ...disk,
+    cpu_split: cpuSplitOf(value.cpu_vms_cores, value.cpu_platform_cores, value.cpu_rest_cores),
+    cpu_split_devices: countOrNull(value.cpu_split_devices),
   };
 }
 

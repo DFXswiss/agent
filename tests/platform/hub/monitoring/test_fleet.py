@@ -168,6 +168,10 @@ def test_every_device_of_the_platform(watch: Watch) -> None:
     assert own["last_seen_at"] is not None
     assert isinstance(own["capacity_low"], bool)
     assert (shared["kind"], shared["owner_org"], shared["stale"]) == ("platform", None, True)
+    # HOST-CPU-SPLIT: its sample is ten minutes old: it stays in `latest` with its time, and no figure comes from it
+    assert shared["latest"]["cpu_ratio"] == 0.5
+    assert (shared["cpu_share"], shared["cpu_split"], shared["disk_free_bytes"]) == (None, None, None)
+    assert shared["free_shares"] == {"cpu": None, "memory": None, "disk": None}
     assert shared["org_ids"] == sorted([watch.mine.id, watch.other.id])
     orgs = {item["org_id"]: item for item in found["orgs"]}
     assert orgs[watch.mine.id] == {"org_id": watch.mine.id, "private": True, "owner_id": watch.admin.id}
@@ -303,6 +307,9 @@ def assert_disk(found: dict[str, Any], own: dict[str, Any], fixture: dict[str, A
         "disk_free_bytes": sum(free for _, free in disks),
         "disk_devices": len(disks),
     }
+    # HOST-CPU-SPLIT: the sums of the one device that is online, fresh and measured the parts
+    for key in ("cpu_vms_cores", "cpu_platform_cores", "cpu_rest_cores", "cpu_split_devices"):
+        assert found["hardware_total"][key] == fixture["hardware_total"][key], key
 
 
 def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -316,7 +323,7 @@ def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkey
     watch.desk.set_capacity(watch.own, fixture["devices"][0]["capacity"])
     measured = fixture["devices"][0]["load"]
     watch.desk.measure(watch.own, measured["cpu_pct"], measured["memory_pct"])
-    watch.sample("device", watch.own.id, watch.own, age=1, cpu_ratio=9.0)
+    watch.sample("device", watch.own.id, watch.own, age=1, cpu_ratio=9.0, cpu_vm_ratio=4.5, cpu_platform_ratio=2.0)
     shown = fixture["vms"][0]
     values = {key: shown["latest"][key] for key in ("mem_used_bytes", "mem_limit_bytes", "disk_used_bytes")}
     calm = {**MEMORY, "mem_state": "ok", "mem_alarms": []}  # no alarm yet: the summary below counts none
@@ -334,9 +341,9 @@ def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkey
         assert own["load"][key] == fixture["devices"][0]["load"][key], key
     assert "cpu_use" not in own
     # `free_shares`: what the shares of the sample leave free, 0.75 each (FLEET-FREE-CAPACITY)
-    for key in ("capacity_low", "capacity_reasons", "memory_use", "free_shares"):
+    for key in ("capacity_low", "capacity_reasons", "memory_use", "free_shares", "cpu_split"):
         assert own[key] == fixture["devices"][0][key], key
-    assert devices[watch.shared.id]["cpu_share"] is None  # its sample is gone from the raw retention: none
+    assert devices[watch.shared.id]["cpu_share"] is None  # its sample is stale: none
     groups = {item["vm_id"]: item["group"] for item in found["vms"]}
     assert (groups[ids["agent"]], groups[ids["stopped"]], groups[ids["broken"]]) == ("agent", "stopped", "broken")
     assert (groups[ids["pool"]], groups[WVM], groups[STOPPED_WVM]) == ("pool", "work", "stopped")
@@ -409,6 +416,88 @@ def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkey
     assert fixture["summary"]["memory_alarms"] == 1
 
 
+NO_SPLIT = {"cpu_vms_cores": None, "cpu_platform_cores": None, "cpu_rest_cores": None, "cpu_split_devices": 0}
+"""The sums of `cpu_split` while no device counts in them."""
+
+
+def test_the_split_of_a_device_names_what_used_its_cores() -> None:
+    """HOST-CPU-SPLIT: `rest` is the whole less the two parts and never below 0; without the whole or one part there is
+    no split, never a part shown as 0."""
+    sample = {"cpu_ratio": 4.65}
+    assert fleet.cpu_split(sample, 3.0, 1.25) == {"vms": 3.0, "platform": 1.25, "rest": 0.4}
+    assert fleet.cpu_split(sample, 3.9, 1.25) == {"vms": 3.9, "platform": 1.25, "rest": 0.0}
+    assert fleet.cpu_split(sample, 0.0, 0.0) == {"vms": 0.0, "platform": 0.0, "rest": 4.65}
+    assert fleet.cpu_split(sample, None, 1.25) is None
+    assert fleet.cpu_split(sample, 3.0, None) is None
+    assert fleet.cpu_split({"cpu_ratio": None}, 3.0, 1.25) is None
+    assert fleet.cpu_split(None) is None
+
+
+def test_the_sums_of_the_split_count_the_fresh_devices_that_measured_it() -> None:
+    """HOST-CPU-SPLIT: an offline device, one with a stale sample and one without a split add nothing and are not
+    counted; what is left after a retirement is the sum of the others, without the noise of a subtraction."""
+
+    def device(split: dict[str, float] | None, *, online: bool = True, stale: bool = False) -> dict[str, Any]:
+        return {"capacity": {}, "cpu_split": split, "online": online, "stale": stale}
+
+    one, two = {"vms": 0.3, "platform": 0.1, "rest": 0.2}, {"vms": 0.1, "platform": 0.2, "rest": 0.1}
+    listed = [device(one), device(two), device(None), device(one, online=False), device(one, stale=True)]
+    total = fleet.hardware_total(listed)
+    assert {name: total[name] for name in NO_SPLIT} == {
+        "cpu_vms_cores": 0.4,
+        "cpu_platform_cores": 0.3,
+        "cpu_rest_cores": 0.3,
+        "cpu_split_devices": 2,
+    }
+    assert NO_SPLIT.items() <= fleet.hardware_total(listed[2:]).items()
+    assert fleet._less(total, fleet.hardware_total(listed[:1])) == fleet.hardware_total(listed[1:])
+
+
+def test_a_sum_in_cores_less_a_part_is_never_below_zero() -> None:
+    """HOST-CPU-SPLIT: the noise of a subtraction is 0, never `-0.0`, which an answer would show; a whole number stays
+    one and may fall below 0, as the change of a count does (`figures_after`)."""
+    noise = 0.3 - (0.1 + 0.2)
+    assert noise < 0
+    assert str(round(noise, fleet.CORE_DECIMALS)) == "-0.0"  # what the sum was before
+    left = fleet._less({"a": 0.3, "b": 1.0, "c": 1, "d": None}, {"a": 0.1 + 0.2, "b": 1.5, "c": 2, "d": None})
+    assert str(left) == "{'a': 0.0, 'b': 0.0, 'c': -1, 'd': None}"
+
+
+@pytest.mark.parametrize("cut", [False, True])
+def test_an_older_runner_and_a_stale_sample_give_no_split(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch, cut: bool
+) -> None:
+    """HOST-CPU-SPLIT: a stale sample gives null although it measured the parts, a fresh one without them null, and a
+    fresh one with them the split; the sums and the `summary` leave the stale one out alike, whether the lists are whole
+    (`summary_of`) or the database counts (`_summary`). Each step is a newer sample than the one before."""
+    reader = admin(watch)
+    if cut:
+        monkeypatch.setattr(fleet, "VMS_MAX", 1)
+    agent = watch.vm(watch.own, watch.mine.default_wg)
+    watch.vm(watch.own, watch.mine.default_wg)
+
+    def own(age: float, **values: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+        watch.sample("device", watch.own.id, watch.own, age=age, cpu_ratio=4.0, **values)
+        watch.sample("vm", agent, watch.own, age=age, memory=MEMORY)
+        found = read(reader)
+        assert found.get("vms_truncated", False) is cut
+        return next(item for item in found["devices"] if item["device_id"] == watch.own.id), found
+
+    parts = {"cpu_vm_ratio": 2.5, "cpu_platform_ratio": 1.0}
+    device, found = own(STALE_SECONDS + 30, **parts)
+    assert (device["stale"], device["latest"]["cpu_ratio"]) == (True, 4.0)
+    assert (device["cpu_split"], device["cpu_share"], device["disk_free_bytes"]) == (None, None, None)
+    assert NO_SPLIT.items() <= found["hardware_total"].items()
+    assert (found["hardware_total"]["disk_devices"], found["summary"]["memory_alarms"]) == (0, 0)
+    device, found = own(5)
+    assert (device["cpu_split"], found["hardware_total"]["cpu_split_devices"]) == (None, 0)
+    assert found["summary"]["memory_alarms"] == 1
+    device, found = own(1, **parts)
+    assert device["cpu_split"] == {"vms": 2.5, "platform": 1.0, "rest": 0.5}
+    assert (found["hardware_total"]["cpu_split_devices"], found["hardware_total"]["disk_devices"]) == (1, 1)
+    assert not {"cpu_vm_ratio", "cpu_platform_ratio"} & set(device["latest"])
+
+
 def test_the_hardware_total_sums_the_cores_and_ram_of_the_listed_devices() -> None:
     """`hardware_total`: the logical CPUs and the installed RAM of the listed devices, each summed over the devices that
     reported it above zero; a device without a figure (or a malformed one, which `Capacity.of` makes 0) adds nothing
@@ -416,7 +505,7 @@ def test_the_hardware_total_sums_the_cores_and_ram_of_the_listed_devices() -> No
     1376 GiB."""
     pairs = [(28, 96), (28, 96), (18, 64), (18, 64), (18, 128), (18, 128), (12, 32), (36, 256), (36, 512)]
     nine = [{"capacity": {"cpus": cpus, "memory_total_mib": gib * 1024}} for cpus, gib in pairs]
-    no_disk = {"disk_total_bytes": None, "disk_free_bytes": None, "disk_devices": 0}
+    no_disk = {"disk_total_bytes": None, "disk_free_bytes": None, "disk_devices": 0, **NO_SPLIT}
     assert fleet.hardware_total(nine) == {
         "devices": 9,
         "cpus": 212,
@@ -522,8 +611,9 @@ def test_the_hardware_total_sums_the_disk_of_the_devices_that_reported_it() -> N
 
 def test_the_hardware_total_leaves_out_the_disk_of_an_offline_device_or_an_old_sample() -> None:
     """`hardware_total`: an old report is never summed as current - the disk of a device that is offline or whose newest
-    sample is stale adds nothing and is not counted, so "reported by N of M devices" shows it; the device keeps its
-    own `disk_free_bytes`, which the page greys as the last report."""
+    sample is stale adds nothing and is not counted, so "reported by N of M devices" shows it. An offline device keeps
+    its own `disk_free_bytes` while its newest sample is fresh; the row of a stale one has none (HOST-CPU-SPLIT), and
+    the sum leaves it out even where a row names one."""
     gib = 2**30
     fresh = disk_device(disk_sample(400 * gib, 1000 * gib))
     offline = disk_device(disk_sample(100 * gib, 500 * gib), online=False)
@@ -1923,15 +2013,17 @@ def test_a_cut_list_keeps_the_state_totals_of_restricted_devices(
 
 def test_the_free_shares_of_a_device_are_what_its_use_leaves() -> None:
     """FLEET-FREE-CAPACITY: `free_shares` is 1 less the use of the newest sample per resource; the CPU of the load
-    measurement stands in where the sample has none; a resource without a figure is null, never 0 or 1."""
+    measurement stands in where the sample has none; a resource without a figure is null, never 0 or 1. A stale sample
+    gives none at all, and the load measurement does not stand in for it (HOST-CPU-SPLIT)."""
     sample = {"mem_used_bytes": 3, "mem_limit_bytes": 4, "disk_used_bytes": 1, "disk_limit_bytes": 8, "cpu_ratio": 2.0}
-    device: dict[str, Any] = {"cpu_share": 0.25, "latest": sample, "load": {"cpu_pct": 17}}
+    device: dict[str, Any] = {"cpu_share": 0.25, "latest": sample, "load": {"cpu_pct": 17}, "stale": False}
     assert fleet.free_shares(device) == {"cpu": 0.75, "memory": 0.25, "disk": 0.875}
     unmeasured = {**device, "cpu_share": None, "latest": {**sample, "cpu_ratio": None}}
     assert fleet.free_shares(unmeasured)["cpu"] == 0.83
     assert fleet.free_shares({**unmeasured, "load": None})["cpu"] is None
     unknown = {"cpu": None, "memory": None, "disk": None}
-    assert fleet.free_shares({"cpu_share": None, "latest": None, "load": None}) == unknown
+    assert fleet.free_shares({"cpu_share": None, "latest": None, "load": None, "stale": True}) == unknown
+    assert fleet.free_shares({**unmeasured, "stale": True}) == unknown
     # more in use than there is: values that do not fit together give no share (`agent_hub.monitoring.read.share`)
     assert fleet.free_shares({**device, "latest": {**sample, "mem_used_bytes": 5}})["memory"] is None
 

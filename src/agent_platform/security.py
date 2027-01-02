@@ -32,7 +32,8 @@
 - `platform fleet`: every device and VM of the platform as `GET /v1/platform/fleet` sends it to a platform admin (role
   `operator` or `inviter`; the hub refuses everybody else); IDs and operational values, no names, and per device its
   `pause` (`agent-platform device pause`, `devicepause.py`) (the twin of `web/src/core/platform/fleet.ts`); a retired
-  device (`agent-platform device retire`, `deviceretire.py`, ADR-1006) is not in it. It carries the time the hub built
+  device (`agent-platform device retire`, `deviceretire.py`, ADR-1006) is not in it. `host_cpu` says per device in words
+  what used its CPU, or that its sample is stale, and `host_cpu_total` the hub's sums. It carries the time the hub built
   the answer for (`built_at`) and whether it is `outdated`; while it is outdated, or not stored yet (`503 unavailable`
   with `Retry-After`), the tool reads again after a second, at most five times.
 - `platform fleet-series --range [--device]`: the platform's load and work per step of a range, or one runner device's
@@ -390,16 +391,53 @@ def _fleet_answer(account: Account) -> dict[str, Any]:
         time.sleep(FLEET_PAUSE_S)
 
 
+NOT_MEASURED = "not measured"
+
+
+def _cores(vms: Any, platform: Any, rest: Any) -> str:
+    """What used a CPU in words ("VMs 3.20, platform 0.40, rest 0.60 cores"); `NOT_MEASURED` without all three."""
+    if not all(isinstance(part, int | float) for part in (vms, platform, rest)):
+        return NOT_MEASURED
+    return f"VMs {vms:.2f}, platform {platform:.2f}, rest {rest:.2f} cores"
+
+
+def _host_cpu(device: dict[str, Any]) -> str:
+    """What used the CPU of one device (the hub's `cpu_split`, contracts/changes/HOST-CPU-SPLIT.md): the cores of its
+    VMs, of the platform itself and of the rest of the host; of a stale device the time of its last sample instead;
+    `NOT_MEASURED` where the hub has no split (an older runner, its first round, no sample, an older hub)."""
+    latest = device.get("latest")
+    if device.get("stale") is True and isinstance(latest, dict):
+        return f"stale, last sample {latest.get('ts')}"
+    split = device.get("cpu_split")
+    if not isinstance(split, dict):
+        return NOT_MEASURED
+    return _cores(split.get("vms"), split.get("platform"), split.get("rest"))
+
+
+def _host_cpu_total(total: dict[str, Any]) -> str:
+    """The hub's sums of the devices' `cpu_split` in words, with the number of devices counted in them."""
+    cores = _cores(total.get("cpu_vms_cores"), total.get("cpu_platform_cores"), total.get("cpu_rest_cores"))
+    return f"{cores} ({total['cpu_split_devices']} of {total.get('devices')} devices)"
+
+
 def platform_fleet(account: Account) -> dict[str, Any]:
     """Every device and VM of the platform for a platform admin (`GET /v1/platform/fleet`, 06-web.md section 7.6): the
     hub answers holders of the platform role `operator` or `inviter` and refuses everybody else (`forbidden`).
     IDs and operational values only, no name: the lists as the hub sends them (each VM with its `group` and
     `memory_share`, each device with its `group_counts`, `cpu_share` and capacity figures, every sample with its
-    shares), the hub's `summary` of the whole platform, and its cut flags; the time the hub built the answer for
-    (`built_at`) and whether it is `outdated`, as the hub sends them (a hub that sends neither: left out). While the
-    answer is `outdated` or not stored yet the tool reads again (`_fleet_answer`)."""
+    shares), the hub's `summary` of the whole platform and its `hardware_total`, and its cut flags; the time the hub
+    built the answer for (`built_at`) and whether it is `outdated`, as the hub sends them (a hub that sends neither:
+    left out). Beside them, in words, what used the CPU of each device (`host_cpu`, `_host_cpu`) and the hub's sums of
+    it (`host_cpu_total`, left out for a hub without them). While the answer is `outdated` or not stored yet the tool
+    reads again (`_fleet_answer`)."""
     answer = _fleet_answer(account)
     found: dict[str, Any] = {name: rows_of(answer, name) for name in FLEET_LISTS}
+    found["host_cpu"] = [{"device_id": row.get("device_id"), "cpu": _host_cpu(row)} for row in found["devices"]]
+    total = answer.get("hardware_total")
+    if isinstance(total, dict):
+        found["hardware_total"] = total
+        if "cpu_split_devices" in total:
+            found["host_cpu_total"] = _host_cpu_total(total)
     summary = answer.get("summary")
     if not isinstance(summary, dict):
         raise unverified("response_invalid")
@@ -793,7 +831,8 @@ def register(tree: Tree) -> None:
         group,
         "fleet",
         _platform_fleet,
-        "every device and VM of the platform (platform admins: role operator or inviter); IDs and values, no names",
+        "every device and VM of the platform, with what uses each device's CPU: VMs, platform, rest (platform admins: "
+        "role operator or inviter); IDs and values, no names",
         example="agent-platform platform fleet",
         words="geräte vms übersicht plattform admin auslastung speicher arbeitsspeicher devices fleet dashboard",
         trim="first",

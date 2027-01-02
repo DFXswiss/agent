@@ -59,8 +59,9 @@ export function freeJson(pct: number | null, extra: Record<string, unknown> = {}
 }
 
 /** The hub's `free_shares` of a device row, from the shares of the use the row carries; the CPU of its load measurement
- *  where the sample has none. */
+ *  where the sample has none; none of a stale sample (HOST-CPU-SPLIT). */
 function freeSharesJson(row: Record<string, unknown>): Record<string, number | null> {
+  if (row.stale === true) return { cpu: null, memory: null, disk: null };
   const latest = row.latest as MetricSample | null;
   const load = row.load as { cpu_pct: number } | null;
   const free = (used: number | null | undefined) => (used == null ? null : Math.round((1 - used) * 1e4) / 1e4);
@@ -86,7 +87,7 @@ export function deviceJson(extra: Record<string, unknown> = {}): Record<string, 
     name_hint: 'Mac Studio M5 Ultra',
     latest: sample('2026-12-01T10:00:00.000Z'),
     stale: false,
-    cpu_share: 1.5 / 24,
+    cpu_share: extra.stale === true ? null : 1.5 / 24,
     group_counts: NO_GROUPS,
     // the one state and the one figure of the free capacity of the hub (06-web.md section 7.6)
     status: statusJson('online'),

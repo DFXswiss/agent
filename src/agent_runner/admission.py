@@ -42,9 +42,9 @@ counts briefly waiting threads of the virtualisation in the load - and the avera
 stayed shut for 13 minutes and then let four starts through in three seconds; work VMs waited up to 13 minutes and a
 person's session was refused. Now:
 
-- `cpu_sample` measures the idle cores (`top -l 2 -n 0 -s 1`, the idle share of the second sample times the cores, as
-  the device sample does; without `top` - not macOS, a failed probe - the cores less the 1-minute load), one
-  measurement for `CPU_SAMPLE_S`, shared by every caller.
+- `cpu_sample` measures the idle cores (`top -l 2 -n 0 -s 1`, the idle share of the second sample times the cores;
+  without `top` - not macOS, a failed probe - the cores less the 1-minute load), apart from the device sample,
+  which has the mean between two rounds; one measurement for `CPU_SAMPLE_S`, shared by every caller.
 - Every VM admitted holds `START_CORES` for `START_S` (`started`, its boot): the waiting requests are admitted one by
   one, each with the effect of the ones just started, never all at once on one measurement.
 - The warm pool of workgroup VMs (kind `SESSION`, speculative starts: `vm.pool.Pool.refill`) is refilled while

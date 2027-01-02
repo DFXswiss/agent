@@ -2,16 +2,18 @@
 // its one state in words with since when, its free capacity with the resource that binds, its CPU, memory and disk with
 // their absolute values, the free share of each and the time of the measurement (the CPU of the hub's load measurement
 // with its own time where the sample has none, the free disk below the disk), its reachability as a value of the sample
-// (no second state), and the sizes of its hardware. Every figure is the hub's (rule E-58): the free shares
-// (`free_shares`, `load_use`) as they came, the sizes as the runner reported them, a dash where a value is missing. A
-// value of a sample that is no longer current, or of an offline device, is greyed with the words "(last report)", never
-// shown as current (08-monitoring.md section 1.2).
+// (no second state), the sizes of its hardware, and what used its CPU (`CpuUse`). Every figure is the hub's (rule E-58):
+// the free shares (`free_shares`, `load_use`) and the split of the CPU (`cpu_split`) as they came, the sizes as the runner
+// reported them, a dash where a value is missing. A value of a sample that is no longer current, or of an offline device,
+// is greyed with the words "(last report 08:00)", the time of that sample, never shown as current (08-monitoring.md
+// section 1.2).
 import '../../../core/i18n/lazy/monitoring';
 import '../../../core/i18n/lazy/platform-fleet';
 import { useId } from 'react';
 import type { FleetDevice } from '../../../core/platform/fleet';
 import { hardwareHint, hardwareOf, hardwareTotals } from '../../../core/platform/fleet-view';
 import { useI18n } from '../../i18n';
+import { Info } from '../../calm/Info';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { Metric, orNone } from '../monitoring/parts';
 import { useUnits } from '../monitoring/units';
@@ -20,6 +22,7 @@ import {
   LastReport,
   loadIsOld,
   StateReasons,
+  useCpuSplitText,
   useFreeText,
   useLoadHint,
   useMeasuredTime,
@@ -65,6 +68,45 @@ function useFreeParts(device: FleetDevice) {
         ? t('platform-fleet.disk.free', { free: space })
         : t('platform-fleet.disk.free.share', { free: space, percent: units.percent(shares.disk) });
   return { cpuShare: shares.cpu, cpu: part(shares.cpu), memory: part(shares.memory), disk };
+}
+
+/** What used the device's CPU, in cores as the hub splits it (`cpu_split`, HOST-CPU-SPLIT): its VMs, the platform itself
+ *  and the rest of the host, what each means behind the (i). "Not measured" without the split (an older runner, its
+ *  first round); of a sample that is no longer current the hub gives none, so the line names the time of that sample. One
+ *  line of its own over the whole width, its label beside its value: an eleventh cell would add a whole row (the
+ *  calm-page height C2 of ADR-796). */
+function CpuUse({ device }: { readonly device: FleetDevice }) {
+  const { t } = useI18n();
+  const splitText = useCpuSplitText();
+  const timeOf = useMeasuredTime();
+  const split = device.cpu_split ?? null;
+  const topic = t('platform-fleet.cpu-split');
+  return (
+    <div
+      className="col-span-full flex min-w-0 flex-wrap items-center gap-x-2"
+      data-testid="platform-fleet.device.cpu-split"
+      data-measured={String(split !== null)}
+    >
+      <dt className="text-xs text-gray-600">{topic}</dt>
+      <dd className="flex min-w-0 flex-wrap items-center gap-x-1 tabular-nums">
+        {split !== null ? (
+          <HostValue device={device} shown>
+            {splitText(split)}
+          </HostValue>
+        ) : (
+          <span className="text-gray-600">
+            {device.stale && device.latest !== null
+              ? t('platform-fleet.cpu-split.stale', { at: timeOf(device.latest.ts) })
+              : t('platform-fleet.host.not-measured')}
+          </span>
+        )}
+        <Info topic={topic} testId="platform-fleet.device.cpu-split.info">
+          {t('platform-fleet.cpu-split.info')}
+          {t('platform-fleet.cpu-split.info.missing')}
+        </Info>
+      </dd>
+    </div>
+  );
 }
 
 export function DeviceResources({ device }: { readonly device: FleetDevice }) {
@@ -170,7 +212,7 @@ export function DeviceResources({ device }: { readonly device: FleetDevice }) {
             t('platform-fleet.value.unknown')
           ) : (
             <span className="flex min-w-0" data-reachable={String(latest.reachable)}>
-              <HostValue device={device} shown current={latest.reachable ? '' : 'text-red-800'}>
+              <HostValue device={device} shown dated current={latest.reachable ? '' : 'text-red-800'}>
                 <span className="flex min-w-0 flex-col">
                   <span data-testid="platform-fleet.device.reachable.value">
                     {t(latest.reachable ? 'monitoring.reachable' : 'monitoring.unreachable')}
@@ -207,6 +249,7 @@ export function DeviceResources({ device }: { readonly device: FleetDevice }) {
         <Metric label={t('platform-fleet.col.disk')} testId="platform-fleet.device.disk-size">
           {orNone(sizes.diskBytes, units.bytes)}
         </Metric>
+        <CpuUse device={device} />
       </dl>
     </section>
   );

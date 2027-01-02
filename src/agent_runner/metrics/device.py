@@ -3,14 +3,15 @@ paragraph: in Prometheus these come from the existing node_exporter, so the text
 
 | Value | Probe |
 |---|---|
-| CPU (`cpu_ratio`, 1.0 = one core) | `top -l 2 -n 0 -s 1`: busy `(100 - idle) / 100` of sample 2, times `hw.ncpu` |
+| CPU (`cpu_ratio`, 1.0 = one core) | busy share of the CPU ticks since the round before (`hostcpu`) times `hw.ncpu` |
 | memory used / total | `vm_stat` (anonymous - purgeable + wired + compressor, ADR-953) / `hw.memsize` |
 | disk used / total | `statvfs` of the volume holding `$LIMA_HOME` (default `~/.lima`): total less available / total |
 | network received / transmitted | `netstat -ib` (counters) |
 | uptime | now - `kern.boottime` |
 
 The probes run concurrently; each one that fails leaves its values None and clears `ok` (the device probe is then
-reported failed), the others are still used.
+reported failed), the others are still used. The CPU has no value in the first round, which is no failure: `ok` asks
+only that the tick counters were read.
 """
 
 from __future__ import annotations
@@ -21,11 +22,10 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from agent_runner.metrics import parsers
-from agent_runner.metrics.probes import NETSTAT, SYSCTL, TOP, VM_STAT, Tools, probe
+from agent_runner.metrics import hostcpu, parsers
+from agent_runner.metrics.probes import NETSTAT, SYSCTL, VM_STAT, Tools, probe
 
 SYSCTL_ARGV = (SYSCTL, "-n", "hw.memsize", "hw.ncpu", "kern.boottime")
-TOP_ARGV = (TOP, "-l", "2", "-n", "0", "-s", "1")
 VM_STAT_ARGV = (VM_STAT,)
 NETSTAT_ARGV = (NETSTAT, "-ib")
 
@@ -110,12 +110,18 @@ class DeviceValues:
     work: Volume | None = None
     """The work VMs' volume while it has a limit of its own (a legacy APFS quota: its size is below the container's),
     reported apart and never added to the container's figures; None once it has none or there is none."""
+    cpu_vm_ratio: float | None = None
+    """Cores all VM processes of the host used since the round before (`hostcpu`); None when not measured."""
+    cpu_platform_ratio: float | None = None
+    """Cores the runner and what it runs beside the VMs used since the round before (`hostcpu`)."""
 
 
-async def sample(tools: Tools, env: Mapping[str, str], wall: float) -> DeviceValues:
-    sysctl, idle, used, disk, net, work = await asyncio.gather(
+async def sample(
+    tools: Tools, env: Mapping[str, str], wall: float, host: hostcpu.Values = hostcpu.UNREAD
+) -> DeviceValues:
+    """The values of this round; `host` is the CPU since the round before (`hostcpu.HostCpu.measure`)."""
+    sysctl, used, disk, net, work = await asyncio.gather(
         probe(tools, SYSCTL_ARGV, parsers.parse_sysctl),
-        probe(tools, TOP_ARGV, parsers.parse_top_idle),
         probe(tools, VM_STAT_ARGV, parsers.parse_vm_stat),
         tools.blocking(device_volume, tools, lima_home(env)),
         probe(tools, NETSTAT_ARGV, parsers.parse_netstat),
@@ -125,9 +131,10 @@ async def sample(tools: Tools, env: Mapping[str, str], wall: float) -> DeviceVal
     if sysctl is not None:
         memsize, ncpu, boottime = sysctl
         uptime = max(int(wall) - boottime, 0)
-    cpu = None if idle is None or ncpu is None else round((100.0 - idle) / 100.0 * ncpu, 4)
     return DeviceValues(
-        cpu_ratio=cpu,
+        cpu_ratio=None if host.busy is None or ncpu is None else round(host.busy * ncpu, 4),
+        cpu_vm_ratio=host.vms,
+        cpu_platform_ratio=host.platform,
         mem_used_bytes=used,
         mem_total_bytes=memsize,
         disk_used_bytes=None if disk is None else disk.used_bytes,
@@ -137,5 +144,5 @@ async def sample(tools: Tools, env: Mapping[str, str], wall: float) -> DeviceVal
         net_rx_bytes=None if net is None else net[0],
         net_tx_bytes=None if net is None else net[1],
         uptime_seconds=uptime,
-        ok=None not in (sysctl, idle, used, disk, net),
+        ok=host.read and None not in (sysctl, used, disk, net),
     )

@@ -7321,6 +7321,10 @@ A session with the profile
 
 Sampling every 15 s by the `metrics` task (sources and sinks in `08-monitoring.md`): host values, `limactl list
 --json`, VZ process values, guest `/v1/metrics`.
+The CPU of the device is the mean since the round before, from the kernel's tick counters read in the daemon's own process, and one `ps` of all processes per round says which part the VMs and the platform's own processes used (`agent_runner.metrics.hostcpu`, 08-monitoring.md §1).
+The first round after a start has no CPU figure of the device, and its probe counts as good.
+The task keeps the counters of the last round in memory only.
+The admission measures the idle CPU for itself (§3.8).
 Outbox `metrics` items and, if configured, the textfile.
 
 ## 15. Claude Code updates

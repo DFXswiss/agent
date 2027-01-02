@@ -360,6 +360,7 @@ metric_sample: metrics | entity_kind:code entity_id:code ts:time device_id:uuid 
   host_work_used_bytes:number host_work_avail_bytes:number guest_root_total_bytes:number guest_root_used_bytes:number
   guest_root_avail_bytes:number guest_root_inodes_free:number guest_task_total_bytes:number
   guest_task_used_bytes:number guest_task_avail_bytes:number guest_task_inodes_free:number
+  cpu_vm_ratio:number cpu_platform_ratio:number
 job_memory: metrics | device_id:uuid job_id:code run_id:code workvm_id:code session_id:uuid started_at:time
   ended_at:time interval_ms:number step_ms:number peak_bytes:number oom_kills:number samples:json received_at:time
   disk:json
@@ -1369,7 +1370,7 @@ metric_sample_removed: metrics | removed_seq:number removed_at:time entity_kind:
   disk_avail_bytes:number host_work_total_bytes:number host_work_used_bytes:number host_work_avail_bytes:number
   guest_root_total_bytes:number guest_root_used_bytes:number guest_root_avail_bytes:number
   guest_root_inodes_free:number guest_task_total_bytes:number guest_task_used_bytes:number
-  guest_task_avail_bytes:number guest_task_inodes_free:number
+  guest_task_avail_bytes:number guest_task_inodes_free:number cpu_vm_ratio:number cpu_platform_ratio:number
 outbox_receipt_removed: events | removed_seq:number removed_at:time device_id:uuid origin_seq:number item_kind:code
   item_sha256:bytes status:code error:code received_at:time
 request_nonce_removed: auth | removed_seq:number removed_at:time key_id:code nonce:code seen_at:time owner_kind:code
