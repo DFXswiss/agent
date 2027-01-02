@@ -26,7 +26,14 @@
 -- step is never changed, so this one comes before it and takes the same tables in the same way, `task_attention` in the
 -- stronger mode: first all of them in the order of their names and in the weak mode, as a rebuild does, then as
 -- strongly as the pending migrations need them, without waiting, and given back while a request holds one. The run
--- fails after 60 seconds and changes nothing. The next steps have their locks already and wait for nobody.
+-- fails after 60 seconds and changes nothing.
+--
+-- `task_attention` stands in two lists, because the next step asks for it in SHARE ROW EXCLUSIVE, without waiting. Once
+-- a writer waits for a table, PostgreSQL 16 refuses such a request also to the transaction that holds a stronger lock;
+-- only a mode it holds already is granted again. So this step takes every mode the next steps ask for in that way, and
+-- they find each of them held. The later statements ask with waiting for modes no stronger than those held (LOCK TABLE,
+-- CREATE TRIGGER, CREATE INDEX, ALTER TABLE): PostgreSQL grants them at once, before the writer that waits for this
+-- transaction, so neither waits for the other.
 --
 -- The version is earlier than the time this file was written, on purpose: the locks help only before the first of these
 -- migrations. Where they have run already, this one runs as a late migration and holds the tables for a moment
@@ -48,7 +55,7 @@ BEGIN
         hub.rules_release, hub.task_attention, hub.task_mode
         IN ACCESS EXCLUSIVE MODE NOWAIT;
       LOCK TABLE hub.core_pull_facts, hub.core_repo, hub.merge_grant, hub.org_member, hub.pr_involvement, hub.pr_link,
-        hub.pull_record_pull, hub.wg, hub.wg_access
+        hub.pull_record_pull, hub.task_attention, hub.wg, hub.wg_access
         IN SHARE ROW EXCLUSIVE MODE NOWAIT;
       LOCK TABLE hub.access_candidate, hub.access_pending IN SHARE MODE NOWAIT;
       EXIT;
