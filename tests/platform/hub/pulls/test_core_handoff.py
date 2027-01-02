@@ -155,9 +155,9 @@ def ids(writer: Connection) -> tuple[Any, Any]:
 
 
 def test_a_delivery_never_gives_a_kept_row_the_ids_of_another_pull_request(writer: Connection) -> None:
-    """ADR-1153, Review 2 of #5053: the IDs prove whose release it is. Red before: a late delivery of the replaced pull
-    request wrote its own ones back. The row holds none until GitHub was read, whichever pull request the delivery is
-    of and however many follow, while its other fields are written as ever."""
+    """ADR-1153: the IDs name whose release it is, and only a read gives a kept row other ones. After a delivery that
+    names another pull request the row holds none until GitHub was read, whichever pull request the delivery is of and
+    however many follow, while its other fields are written as ever."""
     repo = listed(writer)
     opened(writer)
     assert ids(writer) == ("PR_1212", 1212)

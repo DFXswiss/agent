@@ -266,9 +266,8 @@ def held_ids(checkpoints: Checkpoints) -> tuple[Any, Any]:
 def test_a_late_delivery_of_the_replaced_pull_request_brings_no_release_back(
     checkpoints: Checkpoints, page: Page, level: str, *, older: bool
 ) -> None:
-    """Review 2 of #5053, HIGH. Red before: a delivery of the old pull request of the number that came after the read
-    of its replacement wrote both old IDs back, so the old release held for the new pull request, and the hub merged it
-    without a Review 2, until the next read. Whatever GitHub's times say, and however many of them come."""
+    """ADR-1153: a delivery that names another pull request than the one last read leaves the row without IDs until a
+    read confirms them, so no release counts meanwhile. Whatever GitHub's times say, and however many of them come."""
     given(checkpoints, level)
     replace(checkpoints, NEW_IDS)  # the reader found the replacement
     if older:
