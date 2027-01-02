@@ -516,6 +516,20 @@ def _unchecked(connection: Any, row: Any, now: datetime, took: dict[str, list[fl
     took.setdefault("first check named", []).append(ms)
     _cursor, ms = _timed(partial(connection.execute, outside_merge.BARE, {"id": row[0], "now": now}))
     took.setdefault("bare", []).append(ms)
+    connection.execute("UPDATE hub.pull_record_pull SET merge_failure = 'held:no_checks' WHERE id = %s", (row[0],))
+    connection.execute("SAVEPOINT told")
+    told_check = {"id": row[0], "head": row[5], "now": now}
+    written, ms = _timed(partial(connection.execute, outside_merge.CHECK_TOLD, told_check))
+    assert written.rowcount == 1
+    took.setdefault("first check ends a hold", []).append(ms)
+    connection.execute("ROLLBACK TO SAVEPOINT told")
+    connection.execute(
+        "UPDATE hub.pull_record_pull SET merge_by = 'person', facts = facts || %s WHERE id = %s",
+        (Jsonb({"own_branch": True}), row[0]),
+    )
+    found, ms = _timed(partial(connection.execute, outside_merge.OWN_BRANCH_HELD, (row[0],)))
+    assert found.fetchone() is not None
+    took.setdefault("own branch held", []).append(ms)
     _cursor, ms = _timed(partial(connection.execute, outside_merge.CHECKED, (row[0],)))
     took.setdefault("checked", []).append(ms)
     appeared = {"id": row[0], "head": row[5], "now": now}

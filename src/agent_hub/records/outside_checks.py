@@ -4,8 +4,8 @@
 The hub keeps no checks of such a repository: its own read says whether the head has any (`outside_read`). While that
 read names none, the page may say that the hub merges nothing without a check (`outside_merge.UNCHECKED`), and a
 delivery is what ends that first (KONZEPT E-105). So the hand-off of a `check_run` or `status` delivery
-(`agent_hub.pulls.handoff`) looks for the rows at that head whose read names none (`NAMED`, without a lock, in the
-transaction of the feed), and hands them to the job `records.outside_follow` after its commit (`Told`). The job writes
+(`agent_hub.pulls.handoff`) looks for the rows at that head whose read names none or that are held for that (`NAMED`,
+without a lock, in the transaction of the feed), and hands them to the job `records.outside_follow` after its commit (`Told`). The job writes
 each row (`outside_merge.appeared`), so the relay of the deliveries waits for no row. A delivery a stopped hub did not
 write is made up for by the next read, which the schedule of `outside_read` makes anyway.
 
@@ -25,10 +25,11 @@ EVENTS = frozenset({"check_run", "status"})
 """The deliveries that name a check of a head."""
 NAMED: LiteralString = (
     "SELECT id, head_sha FROM hub.pull_record_pull WHERE org_id = ANY(%(orgs)s) AND repo = %(repo)s"
-    " AND head_sha = %(head)s AND state = 'open' AND (facts ->> 'checks') = 'none' ORDER BY id"
+    " AND head_sha = %(head)s AND state = 'open' AND ((facts ->> 'checks') = 'none'"
+    " OR (merge_failure = 'held:no_checks' AND merge_facts = '{}'::jsonb)) ORDER BY id"
 )
-"""The open pull requests of a repository at a head for which the hub's last read names no check (one range of
-`pull_record_pull_head` per organization)."""
+"""The open pull requests of a repository at a head for which the hub's last read names no check, or which is held for
+that although the last read failed or could not tell (one range of `pull_record_pull_head` per organization)."""
 
 Row = tuple[UUID, str]
 """A row of `hub.pull_record_pull` and the head the check is of."""
