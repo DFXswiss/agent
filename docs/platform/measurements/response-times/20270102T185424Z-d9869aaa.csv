@@ -1,0 +1,6 @@
+d9869aaa,2027-01-02T18:38:01.637Z,11.4,,GET /v1/device/state
+d9869aaa,2027-01-02T18:38:19.441Z,7.7,,GET /v1/device/ws
+d9869aaa,2027-01-02T18:37:23.271Z,20.2,,GET /v1/orgs/{org}/devices
+d9869aaa,2027-01-02T18:38:34.524Z,89.8,,POST /v1/device/outbox
+d9869aaa,2027-01-02T18:36:01.548Z,17.929094999999506,,WORK refusals.statements
+d9869aaa,2027-01-02T18:36:19.101Z,9.923409999828436,,WORK stream.heartbeat

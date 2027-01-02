@@ -1963,6 +1963,8 @@ WORK read_log.admit_sweep_flush,0,0,,500,
 
 WORK readying.long_outage,0,0,,500,
 
+WORK refusals.statements,0,0,,500,
+
 WORK review_carry.outside_statements,0,0,,500,
 
 WORK review_carry.statements,0,0,,500,
