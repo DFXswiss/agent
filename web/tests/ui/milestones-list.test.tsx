@@ -303,7 +303,8 @@ describe('the overview', () => {
     expect(screen.queryByTestId('milestones.create')).toBeNull();
     // and no workgroup to choose
     fireEvent.click(screen.getByTestId('milestones.filter.toggle'));
-    expect(screen.queryAllByRole('option').map((option) => (option as HTMLOptionElement).value)).not.toContain(t.wg);
+    const choices = screen.getByTestId('milestones.filter.wg') as HTMLSelectElement;
+    expect([...choices.options].map((option) => option.value)).toEqual(['']);
   });
 });
 

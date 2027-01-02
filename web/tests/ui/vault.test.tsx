@@ -902,7 +902,7 @@ describe('VaultSection', () => {
     expect(within(menu).getByTestId('vault.item.revoke')).toBeVisible();
   });
 
-  it('orders an item that does not open among the others of the full list', async () => {
+  it('puts an item that does not open behind the named ones of the full list', async () => {
     const stranger = await actor('vault ui stranger');
     const { router } = await page({
       seed: async (h) => {
@@ -915,8 +915,10 @@ describe('VaultSection', () => {
     const rows = await screen.findByTestId('vault.all.rows');
     await waitFor(() => expect(rows).toHaveAttribute('data-total', '3'));
     expect(screen.getByTestId(`vault.item.${ITEM}`)).toHaveAttribute('data-status', 'unverifiable');
-    const text = rows.textContent!;
-    expect(text.indexOf('Alpha')).toBeLessThan(text.indexOf('Beta'));
+    const order = [...rows.querySelectorAll('[data-testid^="vault.item."][data-status]')];
+    expect(order.map((item) => item.getAttribute('data-testid'))).toEqual(
+      [TWELVE[1]!, TWELVE[0]!, ITEM].map((id) => `vault.item.${id}`),
+    );
   });
 
   it('lists the first ten items and the rest on request', async () => {

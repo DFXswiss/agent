@@ -109,6 +109,17 @@ describe('swallowed', () => {
        async function run(c) { try { await c.request('POST', '/x'); } catch (e) {\n  // nobody waits\n  return; } }`,
       'request',
     ],
+    [
+      'a handler behind a comment',
+      `const run = (c) => c.request('DELETE', '/x'). /* nobody waits */ then(done, () => false);`,
+      'request',
+    ],
+    [
+      'a catch with a bracket in a comment',
+      `async function run(c) { try { await c.request('POST', '/x'); } catch (e /* ) { show(e) */) { return; } }`,
+      'request',
+    ],
+    ['a handler with a letter as an escape', String.raw`const run = (c) => c.request('PUT', '/x').c\u0061tch(() => null);`, 'request'],
     ['a handler on a line of its own', `const run = (c) => c.request('PUT', '/x')\n  .catch(() => null);`, 'request'],
     [
       'functions that call each other',

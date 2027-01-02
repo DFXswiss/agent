@@ -249,6 +249,10 @@ describe('the reviews of a release', () => {
     fireEvent.click(within(row!).getByTestId('release.reviews.start'));
     expect(await screen.findByTestId('release.reviews.unread')).toBeVisible();
     await settled(t, 2);
+    // the reason stands at the review, so it is there as soon as the reviews are
+    given.now = () => answer(t.wg);
+    fireEvent.click(screen.getByTestId('release.reviews.unread.retry'));
+    expect(await screen.findByTestId('release.reviews.failed')).toHaveTextContent('The release has a new head.');
   });
 
   it('forgets a lost answer for good once a read shows what became of the start', async () => {

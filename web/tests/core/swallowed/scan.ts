@@ -93,10 +93,10 @@ const READ: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.VariableDeclaration,
 ]);
 
-/** What the text of every file holds in which a refusal can be dropped: a `.catch`, a `.then`, or a `catch` whose block
- *  does not begin with a statement that does something (`isIdle`). It matches whatever it cannot tell, such as a block
- *  that begins with a comment: a file it does not match is never looked at for a place. */
-const HANDLES = /\.\s*(?:catch|then)\b|\bcatch\b(?!\s*(?:\([^)]*\)\s*)?\{\s*(?![\s};/]|return\b|break\b|continue\b))/;
+/** What the text of every file holds in which a refusal can be dropped: each way to drop one spells `catch` or `then`,
+ *  whatever stands around the word, or writes a letter of it as an escape. A file it does not match is never looked at for
+ *  a place, so it must not try to tell more from the text. */
+const HANDLES = /\b(?:catch|then)\b|\\u/;
 
 /** One file with what its names stand for: `<path>#<name>` for a function, the path for a whole file. It is walked once,
  *  here, and keeps the nodes the scan asks for. */
