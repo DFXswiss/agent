@@ -414,7 +414,8 @@ def test_a_copy_that_cannot_be_removed_is_named(store: Store, migrated_db: HubDa
             with pytest.raises(swap.SwapError) as stopped:
                 swap.swap(run, ROOM)
             assert str(stopped.value) == (
-                f"hub.event stayed busy; not removed: {', '.join(REMAINS)}: run storage-swap --abort"
+                "hub.event stayed busy, at last: canceling statement due to lock timeout;"
+                f" not removed: {', '.join(REMAINS)}: run storage-swap --abort"
             )
             assert lines(run)[-1] == {"step": "left", "remains": REMAINS, "next": "storage-swap --abort"}
             assert rows(store) == before
@@ -530,9 +531,12 @@ def until(what: Callable[[], bool]) -> None:
         time.sleep(0.001)
 
 
-def test_an_append_that_has_read_the_table_goes_first(store: Store, migrated_db: HubDatabase) -> None:
+def test_an_append_that_has_read_the_table_goes_first(
+    store: Store, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The hub reads the table and then appends in one transaction: one that stands between the two when the exchange
     asks for its lock is neither ended by PostgreSQL nor in the way."""
+    monkeypatch.setattr(swap, "QUIET_SECONDS", 0.05)
     filled(store, 60)
     last, failed = store.rows("SELECT max(scope_seq) FROM hub.event")[0][0], list[BaseException]()
     columns = ", ".join(
@@ -627,13 +631,14 @@ def test_the_exchange_asks_for_its_lock_in_a_quiet_moment(
 
         timer = threading.Timer(0.5, end)
 
-        def awaited(run: swap.Swap, columns: list[str]) -> None:
+        def awaited(run: swap.Swap, columns: list[str]) -> swap.Bounded | None:
             other.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             other.execute(statement.encode())
             store.event(store.session(), "session.output")  # so the copy gets a row the snapshot does not see
             timer.start()
-            quiet(run, columns)
+            held = quiet(run, columns)
             assert ended
+            return held
 
         monkeypatch.setattr(swap, "_quiet", awaited)
         with run_of(migrated_db) as run:
@@ -641,6 +646,37 @@ def test_the_exchange_asks_for_its_lock_in_a_quiet_moment(
         timer.join()
     assert [line["attempts"] for line in lines(run) if line["step"] == "swapped"] == [1]
     assert store.count("event") == 61
+
+
+def test_an_event_right_before_the_lock_costs_no_attempt(
+    store: Store, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A hub that appends without a pause puts an event between the look and the lock again and again. The lock is given
+    back then, and the copy gets the event while nobody waits."""
+    filled(store, 60)
+    session, one, apply = store.session(), swap._one, swap._apply
+    came, under_the_lock = list[int](), list[int]()
+
+    def looked(connection: swap.Executes, query: str, params: Any = None) -> Any:
+        found = one(connection, query, params)
+        if query == swap.QUIET and found and len(came) < 5:
+            came.append(store.event(session, "session.output"))
+        return found
+
+    def applied(run: swap.Swap, columns: list[str], held: swap.Bounded | None = None) -> int:
+        done = apply(run, columns, held)
+        if held is not None:
+            under_the_lock.append(done)
+        return done
+
+    monkeypatch.setattr(swap, "_one", looked)
+    monkeypatch.setattr(swap, "_apply", applied)
+    with run_of(migrated_db) as run:
+        swap.swap(run, ROOM)
+    assert len(came) == 5
+    assert under_the_lock == [0]
+    assert [line["attempts"] for line in lines(run) if line["step"] == "swapped"] == [1]
+    assert store.seqs(session, "session.output") == came
 
 
 def test_a_snapshot_that_ends_under_the_lock_is_seen(migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch) -> None:

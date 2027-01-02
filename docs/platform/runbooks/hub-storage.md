@@ -351,8 +351,9 @@ agent-hub storage-swap --abort      # remove what an interrupted run left
 - **Locks:** the table is locked twice for a moment: when the run begins, to note every later change, and for the exchange.
   A lock that is not granted within `--lock-timeout-ms` (default and maximum 150) is given up and asked for again a second later, up to `--attempts` times (default 60).
   An attempt takes at most twice that time, its work included, so no request of the hub, read or append, waits longer than 300 ms for it.
-  Before it asks for the lock, an attempt waits up to five seconds for a moment in which nobody writes the table and no older read is open; no request waits for that.
-  The step `busy` names as `text` why an attempt ended.
+  An attempt first looks up to five seconds for a moment in which nobody uses the table, and takes the lock only if it has it at once; no request waits for that.
+  Without such a moment it waits for the lock like everybody, within the same bound.
+  The step `busy` names as `text` why an attempt ended, and the message of a run that gives up names the last reason.
   An attempt also ends when a read could miss an event in the new table, because it began before the last one was copied; the next attempt follows.
 - **One run at a time:** a second `storage-swap`, and `--abort` or `--drop-old` beside a run, end at once (exit 1) and change nothing.
 - **A vacuum of the table is awaited and never ended**, for up to `--vacuum-wait-minutes` (default 360).

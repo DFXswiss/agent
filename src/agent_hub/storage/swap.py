@@ -30,12 +30,14 @@ what the hub says is no longer stored is gone in the same moment.
 **The swap** (`_exchange`), one transaction of the first connection:
 
 1. `SHARE UPDATE EXCLUSIVE` on `hub.event`, without waiting (`_keep_vacuum_off`): a vacuum holds the same lock, and no
-   request of the hub is in its way. Under it the copy catches up (`_follow`), so no vacuum can begin any more. Then it
-   waits for a quiet moment (`_quiet`): an append that runs when the next lock is asked for would put a key into the
-   log, and every reader that waits behind it would hold a snapshot too old (step 4). Then the retention's place.
-2. `ACCESS EXCLUSIVE`, asked for once: every request for the table waits from here on. It is never reached over a weaker
-   lock that stops the appends. A transaction that had read the table and then appends would wait for that weaker lock,
-   this command for the transaction, and PostgreSQL would end the append (`deadlock detected`). So it goes first.
+   request of the hub is in its way. Under it the copy catches up (`_follow`), so no vacuum can begin any more.
+2. `ACCESS EXCLUSIVE`: every request for the table waits from here on. It is taken in a quiet moment (`_quiet`), in
+   which nobody uses the table and the copy lacks nothing, and without waiting for it: so nobody stands in a queue, and
+   nothing is left to do under it. A hub that appends without a pause would else put a key into the log again and
+   again while the lock is asked for, and every reader behind it would hold a snapshot too old (step 4). Only when no
+   such moment comes within `QUIET_SECONDS` the lock is awaited. It is never reached over a weaker lock that stops the
+   appends. A transaction that had read the table and then appends would wait for that weaker lock, this command for
+   the transaction, and PostgreSQL would end the append (`deadlock detected`). So it goes first.
 3. The rest of the log, a few keys, is read here and written by the second connection (`_apply`), which commits.
 4. A `REPEATABLE READ` transaction keeps its snapshot, also while it waits for this lock, and would miss rows written
    into the copy after it. So no session may hold a snapshot older than the last of them (`OLDER_SNAPSHOTS`); they are
@@ -102,7 +104,7 @@ LAST_PASSES = 100
 """After that, so many more passes at most until one finds the log empty: then the exchange has nothing to apply."""
 MOST_PASSES = 10_000
 QUIET_SECONDS = 5.0
-"""How long an attempt looks for a quiet moment before it asks for the lock all the same."""
+"""How long an attempt looks for a quiet moment before it waits for the lock like everybody."""
 SNAPSHOT_WAIT_SECONDS = 0.1
 APPLY_SECONDS = 0.1
 """How long the rest of the log may take while the appends wait, before the attempt is given up."""
@@ -188,11 +190,10 @@ type only to its own role, so the workers of the server are told apart by having
 
 QUIET = f"""
 SELECT NOT EXISTS (SELECT 1 FROM {NEW}.log) AND NOT EXISTS (SELECT 1 FROM pg_locks l WHERE l.locktype = 'relation'
-    AND l.relation = 'hub.event'::regclass AND l.granted AND l.mode = 'RowExclusiveLock'
-    AND l.pid <> ALL (%(own)s::int[]))
+    AND l.relation = 'hub.event'::regclass AND l.granted AND l.pid <> ALL (%(own)s::int[]))
   AND ({OLDER_SNAPSHOTS}) = 0
 """
-"""Whether the log is empty, nobody writes the table and no snapshot is as old as the copy's last row."""
+"""Whether the log is empty, nobody uses the table and no snapshot is as old as the copy's last row."""
 
 COVERED = (
     """EXISTS (SELECT 1 FROM hub.event_audit_cover c WHERE c.scope_id = a.scope_id AND a.scope_seq <= c.covered_seq)"""
@@ -342,6 +343,7 @@ class Bounded:
 
     def __init__(self, run: Swap, connection: Connection, until: float) -> None:
         self.connection, self.until, self.lock_timeout_ms = connection, until, run.settings.lock_timeout_ms
+        self.began = time.monotonic()
         connection.execute("SET LOCAL synchronous_commit = off")
 
     def limited(self) -> Connection:
@@ -498,9 +500,10 @@ def _retry(
             psycopg.errors.QueryCanceled,
         ) as error:
             failed += 1
-            run.emit("busy", attempt=failed, reason=type(error).__name__, text=str(error).partition("\n")[0])
+            text = str(error).partition("\n")[0]
+            run.emit("busy", attempt=failed, reason=type(error).__name__, text=text)
             if failed >= run.settings.attempts:
-                raise Busy(f"{schema}.event stayed busy") from None
+                raise Busy(f"{schema}.event stayed busy, at last: {text}") from None
             run.sleep(RETRY_SECONDS)
 
 
@@ -890,16 +893,28 @@ def _follow(run: Swap, columns: list[str]) -> None:
     _catch_up(run, columns)
 
 
-def _quiet(run: Swap, columns: list[str]) -> None:
-    """Wait for a moment in which the lock is had at once and nothing is left to apply under it (`QUIET`), at most
-    `QUIET_SECONDS`. The hub works on meanwhile."""
+PLACE_HELD = "SELECT 1 FROM hub.event_expiry_cursor WHERE id = 1 FOR UPDATE"
+
+
+def _quiet(run: Swap, columns: list[str]) -> Bounded | None:
+    """Take the lock in a moment in which it is had at once and nothing is left to apply under it (`QUIET`); None when
+    there was none for `QUIET_SECONDS`. The hub works on meanwhile: a lock that comes a moment too late is given back
+    at once, and nobody ever waits behind one that is only asked for."""
     deadline = time.monotonic() + QUIET_SECONDS
-    while True:
+    while time.monotonic() < deadline:
         _apply(run, columns)
         # by the connection without an open transaction: each look sees the sessions anew
-        if _one(run.worker, QUIET, _last(run)) or time.monotonic() >= deadline:
-            return
+        if _one(run.worker, QUIET, _last(run)):
+            with suppress(psycopg.errors.LockNotAvailable, Busy), run.holder.transaction():
+                held = Bounded(run, run.holder, _until(run))
+                held.execute("LOCK TABLE hub.event IN ACCESS EXCLUSIVE MODE NOWAIT")
+                if run.place is not None:
+                    held.execute(f"{PLACE_HELD} NOWAIT".encode())
+                if _one(held, f"SELECT EXISTS (SELECT 1 FROM {NEW}.log)"):
+                    raise Busy("an event came before the lock")
+                return held
         time.sleep(0.002)
+    return None
 
 
 def _exchange(run: Swap, columns: list[str]) -> tuple[float, int]:
@@ -909,14 +924,14 @@ def _exchange(run: Swap, columns: list[str]) -> tuple[float, int]:
     with holder.transaction():
         _keep_vacuum_off(holder)
         _follow(run, columns)
-        _lock_timeout(holder, run.settings.lock_timeout_ms)
-        _quiet(run, columns)
-        if run.place is not None:
-            # before the table, in the order of the retention, which holds its place while it deletes
-            holder.execute("SELECT 1 FROM hub.event_expiry_cursor WHERE id = 1 FOR UPDATE")
-        began = time.monotonic()
-        held = Bounded(run, holder, _until(run))
-        held.execute("LOCK TABLE hub.event IN ACCESS EXCLUSIVE MODE")
+        held = _quiet(run, columns)
+        if held is None:
+            _lock_timeout(holder, run.settings.lock_timeout_ms)
+            if run.place is not None:
+                # before the table, in the order of the retention, which holds its place while it deletes
+                holder.execute(PLACE_HELD.encode())
+            held = Bounded(run, holder, _until(run))
+            held.execute("LOCK TABLE hub.event IN ACCESS EXCLUSIVE MODE")
         locked = time.monotonic()
         while _apply(run, columns, held):
             if time.monotonic() - locked > APPLY_SECONDS:
@@ -938,7 +953,7 @@ def _exchange(run: Swap, columns: list[str]) -> tuple[float, int]:
             sql.SQL("ALTER TABLE {} SET SCHEMA hub").format(_table(NEW)),
         ):
             held.execute(statement)
-    return time.monotonic() - began, left_out
+    return time.monotonic() - held.began, left_out
 
 
 def _alone(run: Swap) -> None:
