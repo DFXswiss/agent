@@ -1,7 +1,7 @@
 """Connection pool of the writer role and the transaction helper (02-data-model.md section 1.4).
 
 The hub process connects only as the writer (`AGENT_HUB_DATABASE`). Every pooled connection acts as its login role,
-resolves names in `pg_catalog`, then `hub`, with `pg_temp` last, and works in UTC.
+resolves names in `pg_catalog`, then `hub`, with `pg_temp` last, works in UTC and runs without JIT compilation.
 """
 
 from __future__ import annotations
@@ -27,9 +27,15 @@ from agent_hub.http.timing import CURRENT, TimedConnection, TimedCursor, attribu
 LOG = logging.getLogger("agent_hub.db")
 SESSION: LiteralString = "SET ROLE NONE; SET search_path = pg_catalog, hub, pg_temp; SET TIME ZONE 'UTC'"
 """The session settings as one simple query: one round trip instead of one per statement and the transaction around
-them. The pool resets a connection after its borrower (`reset`) unless that one left it unchanged (`left_unchanged`):
+them. The pool resets a connection after its borrower (`reset`) only when a statement may have changed the session:
 beside every request of the hub they took more of the process, one at a time, than the routes of a page (rule
 E-87: the pages load within their maximum)."""
+OPTIONS = "-c jit=off"
+"""The settings a connection starts with. Every return to the default (`RESET ALL`, `SET ... TO DEFAULT`) leads to them.
+
+Without JIT compilation: PostgreSQL compiles a statement again at every execution once its estimate passes
+`jit_above_cost`, and the estimates of the hub's short reads pass it with the size of the tables. The compilation then
+took most of the time of a statement that reads a few rows (ADR-1191)."""
 
 
 POOL_OWNER = "pool"
@@ -155,12 +161,12 @@ class HubPool(ConnectionPool[psycopg.Connection[Any]]):
             super().check()
 
     def _putconn(self, conn: psycopg.Connection[Any], from_getconn: bool) -> None:
-        """psycopg_pool hands every returned connection to a worker thread for its reset; one whose borrower left the
-        session as it was (`left_unchanged`) needs none and is lent again at once, from the borrower's own thread."""
-        if getattr(conn, UNCHANGED, False):
-            self._return_connection(conn, from_getconn=from_getconn)
-        else:
+        """psycopg_pool hands every returned connection to a worker thread for its reset; one whose session is as the
+        pool set it up (`altered`) needs none and is lent again at once, from the borrower's own thread."""
+        if altered(conn):
             super()._putconn(conn, from_getconn=from_getconn)
+        else:
+            self._return_connection(conn, from_getconn=from_getconn)
 
     def _return_connection(self, conn: psycopg.Connection[Any], *args: Any, **kwargs: Any) -> None:
         with attributed(POOL_OWNER, "thread"):
@@ -177,12 +183,14 @@ def _session(connection: psycopg.Connection[Any], query: LiteralString) -> None:
             connection.execute(query, prepare=False)
     finally:
         connection.autocommit = False
+    if isinstance(connection, TimedConnection):
+        connection.altered = False  # the session is as the pool sets it up from here on
 
 
 def configure(connection: psycopg.Connection[Any]) -> None:
     """Session settings of every new pooled connection; leaves the connection idle. Its cursors time every statement
-    (`agent_hub.http.timing.TimedCursor`), these settings and the `reset` after every borrower included. It keeps its
-    prepared statements over a rollback (`agent_hub.db.statements`)."""
+    (`agent_hub.http.timing.TimedCursor`), these settings and each `reset` included. It keeps its prepared
+    statements over a rollback (`agent_hub.db.statements`)."""
     connection.cursor_factory = TimedCursor
     keep_statements(connection)
     _session(connection, SESSION)
@@ -320,26 +328,22 @@ class Rehearsed:
             LOG.info("rehearsal of the reads before the hub serves: %.0f ms", (time.perf_counter() - begun) * 1000)
 
 
-UNCHANGED = "agent_hub_unchanged"
-"""The attribute of a connection whose borrower left the session as it was (`left_unchanged`)."""
-
-
-def left_unchanged(connection: psycopg.Connection[Any]) -> None:
-    """The borrower changes no setting and no role of the session, or only for its transaction (`SET LOCAL`,
-    `set_config` with `is_local`): the pool then lends the connection again without `reset`, which costs a round trip
-    and a thread of the pool beside every request (ADR-1191). It holds for this lending only."""
-    setattr(connection, UNCHANGED, True)
+def altered(connection: psycopg.Connection[Any]) -> bool:
+    """Whether a statement since the pool last set the session up may have changed a setting or the role of it beyond
+    its transaction (`agent_hub.http.timing.changes_session`). Every other connection is lent again without `reset`,
+    which costs a round trip and a thread of the pool beside every request (ADR-1191); nearly all borrowers change a
+    setting only for their transaction (`SET LOCAL`, `set_config` with `is_local`). True for a connection that does not
+    note it."""
+    return not isinstance(connection, TimedConnection) or connection.altered
 
 
 @contextmanager
 def single(pool: ConnectionPool[psycopg.Connection[Any]]) -> Iterator[psycopg.Connection[Any]]:
-    """A pooled connection in autocommit, for one statement that is its own transaction and changes no setting of the
-    session (`left_unchanged`); handed back as it was lent."""
+    """A pooled connection in autocommit, for one statement that is its own transaction; handed back as it was lent."""
     with pool.connection() as connection:
         connection.autocommit = True
         try:
             yield connection
-            left_unchanged(connection)
         finally:
             if not connection.closed:  # a broken connection is closed, and the pool discards it
                 connection.autocommit = False
@@ -347,11 +351,9 @@ def single(pool: ConnectionPool[psycopg.Connection[Any]]) -> Iterator[psycopg.Co
 
 def reset(connection: psycopg.Connection[Any]) -> None:
     """Undo what a borrower changed in the session (settings, role) before the connection is lent again; nothing for
-    one that said it changed none (`left_unchanged`)."""
-    if getattr(connection, UNCHANGED, False):
-        setattr(connection, UNCHANGED, False)
-        return
-    _session(connection, "RESET ALL; " + SESSION)
+    one whose session no statement changed (`altered`)."""
+    if altered(connection):
+        _session(connection, "RESET ALL; " + SESSION)
 
 
 def check(connection: psycopg.Connection[Any]) -> None:
@@ -483,7 +485,7 @@ def _open(
     pool = HubPool(
         "",
         connection_class=TimedConnection if lane is None else ServedConnection,
-        kwargs=dsn.connect_kwargs() if lane is None else {**dsn.connect_kwargs(), "lane": lane},
+        kwargs={**dsn.connect_kwargs(), "options": OPTIONS, **({} if lane is None else {"lane": lane})},
         min_size=min_size,
         max_size=max_size,
         timeout=timeout,

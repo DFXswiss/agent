@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner forgets the guest's refusal when only the reply to storing its answer to a repeated prompt was lost, and holds a coordinator's job back for 15 minutes of rest"}

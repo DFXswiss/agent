@@ -361,10 +361,10 @@
 
 ### WV-24  VM teardown derived from local session states
 - where: `src/agent_runner/workvm/manager.py` `WorkVms.session_ended` (2967), `WorkVms.pause` (2429), `WorkVms._release_unneeded` (2843), `WorkVms._needed` (2887), `WorkVms.slot_pass` (2780); `session_state.py` `observe` (34)
-- names: `agent_runner.workvm.manager:WorkVms.session_ended`, `agent_runner.workvm.manager:WorkVms.pause`, `agent_runner.workvm.manager:WorkVms._needed`, `agent_runner.workvm.manager:WorkVms._release_unneeded`, `agent_runner.workvm.session_state:observe`, `agent_runner.workvm.records:active_sessions`
+- names: `agent_runner.workvm.manager:WorkVms.session_ended`, `agent_runner.workvm.manager:WorkVms.pause`, `agent_runner.workvm.manager:WorkVms._needed`, `agent_runner.workvm.manager:WorkVms._release_unneeded`, `agent_runner.workvm.session_state:observe`, `agent_runner.workvm.records:active_sessions`, `agent_runner.workvm.records:staying`
 - kind: policy-check, choose
 - decides: on a final or suspended state the guest journals, deletes the session VM, deletes the task VM "when no other session of the task is active on this device", stops VMs of a paused session unless a job runs, cancels its test runs and closes its browser; the slot pass deletes VMs whose local sessions all ended.
-  After an end for a move of the workgroup VM the task VM stays while a job runs in it (SE-66).
+  After an end for a move of the workgroup VM the task VM stays while a job runs in it (SE-66), until a session that neither ended nor is ending takes that hold away (`records.unmark`).
 - inputs: the guest's `session.state` record, the local `runner.session` rows, the last desired state for the reason.
 - hub knows today: the authoritative session and task states (`hub.session`) and it sends `task_closed`; it does not order these deletions.
 - two devices differ: the device sees only its own sessions of a task, and a stale local row keeps or deletes a task VM the hub's view would not.
