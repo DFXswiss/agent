@@ -1337,25 +1337,23 @@ def test_the_device_is_told_again_of_the_word_also_while_something_runs(ops: Ops
     assert len(_notices(ops)) == 1
 
 
-@pytest.mark.parametrize("ended", [True, False], ids=["a wait ended", "something runs"])
-def test_a_device_that_does_not_take_the_word_is_silent_after_the_hour(ops: Ops, *, ended: bool) -> None:
-    """Nothing keeps the word that the hub stopped leading back. Red before: a wait of the pull request was taken off
-    its time on offer all the same, so the silent device was shown up to ten minutes late, or only once nothing ran."""
+def test_a_device_that_could_not_take_the_word_is_not_silent(ops: Ops) -> None:
+    """An operation of the task hides the word that the hub stopped leading until a second before the hour, while a
+    person has the next step: the device had no time to take it. Red while the word alone counted from its order on."""
     scene = _idle(ops)
-    _shown(ops, scene, "draft")
+    _shown(ops, scene, "release", actor="person", kind="owner")
     at = scene.ended + LATER
     _left_by_the_hub(ops, scene, at)
     assert _sweep(ops, at) == {"notice": 1}
-    _shown(ops, scene, "draft", "merge_state")
-    assert _sweep(ops, at + timedelta(minutes=50)) == {"told": 1}
-    assert len(_notices(ops)) == 1  # still on offer
-    if ended:
-        _shown(ops, scene, "draft")
-    assert _sweep(ops, at + timedelta(minutes=55)) == {"told": 1}
+    running = _running(ops, scene, at)
+    assert _notices(ops) == []
+    assert _sweep(ops, at + timedelta(minutes=1)) == {"left": 1}
+    ended = at + store.REPEAT_AFTER - timedelta(seconds=1)
+    ops.desk.execute("UPDATE hub.operation SET state = 'succeeded', finished_at = %s WHERE id = %s", ended, running)
+    assert _sweep(ops, at + store.REPEAT_AFTER) == {"left": 1}
     assert _record(ops, scene) != UNHEARD
-    assert _sweep(ops, at + store.REPEAT_AFTER) == {"unheard": 1}
-    assert _record(ops, scene) == UNHEARD
-    assert ops.desk.rows("SELECT silent_since FROM hub.core_pull_order WHERE kind = 'unheard'") == [(at,)]
+    assert _kinds(ops, scene) == [("notice", "release")]
+    assert pull.LEFT_BY_HUB in _delivered(ops, scene.session, at)["text"]
 
 
 @pytest.mark.parametrize("waits", ["person", "runs"])
@@ -1587,12 +1585,8 @@ def test_a_late_report_of_an_order_that_was_taken_back_still_counts(ops: Ops) ->
     assert _sweep(ops, at + AGAIN) == {"limit": 1}  # the second wake for Review 1 was the last one
 
 
-def test_an_order_is_taken_back_while_a_step_of_the_task_runs(ops: Ops) -> None:
-    """Red before: a session that rests while its operation runs was handed the order of a step it is at."""
-    scene = _idle(ops)
-    _shown(ops, scene, "draft")
-    at = scene.ended + LATER
-    assert _sweep(ops, at) == {"notice": 1}
+def _running(ops: Ops, scene: Scene, at: datetime) -> str:
+    """An operation of the resting session that runs since `at`."""
     running = str(uuid7())
     ops.desk.execute(
         "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
@@ -1606,6 +1600,16 @@ def test_an_order_is_taken_back_while_a_step_of_the_task_runs(ops: Ops) -> None:
         ops.scene.writer.id,
         at,
     )
+    return running
+
+
+def test_an_order_is_taken_back_while_a_step_of_the_task_runs(ops: Ops) -> None:
+    """Red before: a session that rests while its operation runs was handed the order of a step it is at."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft")
+    at = scene.ended + LATER
+    assert _sweep(ops, at) == {"notice": 1}
+    running = _running(ops, scene, at)
     assert _notices(ops) == []
     assert _sweep(ops, at) == {"left": 1}
     assert _steps(ops, scene.task) == ["notice", "retired"]

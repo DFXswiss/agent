@@ -320,7 +320,8 @@ def test_a_queued_merge_holds_the_first_order_of_the_new_review2(ops: Ops) -> No
 def test_the_word_that_the_hub_stopped_leading_outlives_the_review2_it_names(ops: Ops) -> None:
     """The hub stops leading a head whose Review 2 names another model, and that review is given before the device took
     the notice, so a person has the next step. Red before: the listing hid the notice for its model while nothing took
-    it back, and a device that asked every minute was shown as silent after the hour."""
+    it back. A hub of the release before may have hidden it for the whole hour, so the first pass after an update does
+    not show a device as silent that never could take it."""
     scene = _own_with_another_model(ops)
     _shown(ops, scene, "draft")
     at = scene.ended + LATER
@@ -335,8 +336,9 @@ def test_the_word_that_the_hub_stopped_leading_outlives_the_review2_it_names(ops
     [told] = _notices(ops)
     assert told["id"] == notice["id"]
     assert told["text"] == pull.text("notice", SERVED, NUMBER, HEAD, records=True, recorded=True, left=True)
+    assert _sweep_with(ops, at + store.REPEAT_AFTER) == {"left": 1}
+    assert [row[0] for row in _kinds(ops, scene)] == ["notice"]
     _delivered(ops, scene.session, at)
-    assert "unheard" not in _sweep_with(ops, at + store.REPEAT_AFTER)
 
 
 def test_an_ended_task_gets_a_new_session_for_the_new_review2(ops: Ops) -> None:

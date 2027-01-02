@@ -225,8 +225,8 @@ Nobody saw that these wakes changed nothing.
   That first notice may be one of an earlier head, so a head somebody else moves does not start the silence anew; the record shows only an order of the present head.
   The notice of the present head is on offer for ten minutes (`GUARD_AFTER`) before the silence is recorded, so a device that is back takes it first.
   The time a wait kept the notice back does not count towards these ten minutes, and the times between such waits count together, so a busy base does not start them anew with every push.
-  The word that the hub stopped leading (section 13) is never kept back, so no such wait is taken off its time on offer, whoever has the next step.
-  Where it names a model for a Review 2 that is due no longer, it stays on offer too and is told without that model and without a next step.
+  The word that the hub stopped leading (section 13) stays on offer also during such a wait, but it counts here like every other notice: a device must have had ten minutes to take it, so its silence may be recorded later than the hour and only once the wait is over or no person has the step any more.
+  Where the word names a model for a Review 2 that is due no longer, it stays on offer too and is told without that model and without a next step.
   The row of the wait keeps when the last wait ended (`wakes.FREE`) and how long the notice was on offer before (`offered_seconds`); a new notice starts both anew.
   The guard records it once per silence and head as the order `unheard` with that beginning (`silent_since`), audited `pr.unattended`, and the attention record is `blocked/pulls_unheard` since then: whether the agent still works is unknown.
   The hub derives the state word `unknown` for it, never `failed`, so page, CLI and API say the same, and `diagnose` names it as a finding instead of a running task.
