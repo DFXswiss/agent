@@ -23,6 +23,7 @@
 - `src/agent_runner/workvm/op_prechecks.py` | WV-39
 - `src/agent_runner/workvm/reconcile.py` | WV-17, WV-24
 - `src/agent_runner/workvm/records.py` | WV-05, WV-28
+- `src/agent_runner/workvm/requests.py` | VM-54
 - `src/agent_runner/workvm/resources.py` | WV-03
 - `src/agent_runner/workvm/runkeep.py` | none - keeps the sealed files of a test run while its operation is open (WV-23 decides)
 - `src/agent_runner/workvm/service.py` | WV-02, WV-10, WV-17, WV-18, WV-20, WV-22, WV-27, WV-28, WV-29, WV-49

@@ -7023,6 +7023,8 @@ covers that.
   - Items: none - the copy of the package catalogue and its device classes (rule E-84)
 - Module: `src/agent_runner/vnc/__init__.py`
   - Items: none - docstring only
+- Module: `src/agent_runner/vnc/messages.py`
+  - Items: none - message framing inside the tunnel
 - Module: `src/agent_runner/vnc/requests.py`
   - Items: VM-54, VM-56
 - Module: `src/agent_runner/vnc/screen.py`
@@ -7107,6 +7109,8 @@ covers that.
   - `END_SECONDS` (transport): how long a process that was killed waits for its end over the stream before it counts as ended
   - `WINDOW_BYTES`, `PIECE_BYTES` (format): the bytes of one direction of a long-lived process that may be on their way, so a slow reader holds no other call and no memory beyond it
   - `OPEN_PROCESSES` (physics): the processes one placement runs at once on the target, a bound of the device's own processes (ADR-820 section 3); beyond it the start is refused visibly (`process_limit`)
+- Module: `src/agent_runner/workvm/requests.py`
+  - Items: VM-54
 - Module: `src/agent_runner/workvm/resources.py`
   - Items: WV-03
 - Module: `src/agent_runner/workvm/resultfiles.py`

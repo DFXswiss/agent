@@ -742,6 +742,9 @@ def test_merge_of_one_requested_file_takes_that_file(tmp_path: Path) -> None:
     result = sync.merge_from_vm(export, pack, None, out, now=lambda: NOW, only="logo.png")
     assert result == sync.MergeResult(files=1, bytes=4, deleted=0, skipped=0)
     assert contents(read_tar(out)) == {"keep.txt": b"keep", "logo.png": b"new!"}
+    alone = tmp_path / "logo.png"
+    assert sync.unpack_single(pack, "logo.png", alone) == 4  # for a person's tool: the file itself (ADR-5285)
+    assert alone.read_bytes() == b"new!"
 
 
 @pytest.mark.parametrize(
@@ -767,6 +770,8 @@ def test_merge_of_one_requested_file_refuses_any_other_member(tmp_path: Path, bu
     out = tmp_path / "merged.tar"
     call = partial(sync.merge_from_vm, export, build(tmp_path / "p.tar"), None, out, only="logo.png")
     assert refused(call) == (INVALID, "manifest_invalid")
+    alone = partial(sync.unpack_single, tmp_path / "p.tar", "logo.png", out)
+    assert refused(alone) == (INVALID, "manifest_invalid")
     assert not out.exists()
 
 

@@ -8233,24 +8233,24 @@ class WorkVms:
         """Bring one file of the VM into the workspace at `target` (its directory is merged, nothing else changes): a
         pack that holds anything but that one file is refused and nothing is imported."""
         directory, _, name = target.rpartition("/")
-        shell = self.deps.shell_for(vm)
         async with bulkio.scratch_dir(self.deps.scratch, _task_of(session.task_id)) as scratch:
             packed, workspace, merged = (Path(scratch) / n for n in ("vm.tar", "ws.tar", "merged.tar"))
-            result = await shell(
-                ["sudo", "-n", jobs.HELPER, "packfile", vm_path, name],
-                stdin=None,
-                timeout=60.0,
-                limit=SYNC_LIMIT,
-                out=packed,
-            )
-            if result.returncode != 0 or result.truncated:
-                raise WorkVmError("workvm_sync_failed")
+            await self.pack_file(vm, vm_path, name, packed)
             root = directory or "."
             await _export(env, session, root, workspace, missing_ok=True)
             if not workspace.exists():
                 _empty_export(workspace)
             await bulkio.run(sync.merge_from_vm, workspace, packed, None, merged, only=name)
             await _import(env, session, root, merged)
+
+    async def pack_file(self, vm: WorkVm, vm_path: str, name: str, out: Path) -> None:
+        """Write the pack tar of the one VM file `vm_path`, named `name`, to `out` (`workvm-job packfile`); the pack is
+        untrusted until it is merged (`sync.merge_from_vm`) or unpacked (`sync.unpack_single`)."""
+        result = await self.deps.shell_for(vm)(
+            ["sudo", "-n", jobs.HELPER, "packfile", vm_path, name], stdin=None, timeout=60.0, limit=SYNC_LIMIT, out=out
+        )
+        if result.returncode != 0 or result.truncated:
+            raise WorkVmError("workvm_sync_failed")
 
     async def pack_into(self, session: LocalSession, root: str, out: Path) -> None:
         """Write the pack tar of `/workspace/ROOT` of the session's running VM to `out` (`workvm-job pack`, the format
