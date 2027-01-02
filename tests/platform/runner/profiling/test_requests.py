@@ -1,7 +1,8 @@
 """U-RUN-profile: the device request `process.profile` (05-runner.md section 5.6, ADR-465), against the real store
-and the platform log the device verified from the hub double (`reconcile/rig.py`). Only a platform operator signing
-the request itself is served; the profile comes back as gzip chunks and a checked `done`; one capture per target at a
-time; never local variables. The guest (`FakeGuest` of the session kit) and the runner's root wrapper are the external
+and the platform log the device verified from the hub double (`reconcile/rig.py`). Only the request of a platform
+operator is served, signed by the operator or by the operator's agent with full access that the device's own verified
+log proves (ADR-5431); the profile comes back as gzip chunks and a checked `done`; one capture per target at a time;
+never local variables. The guest (`FakeGuest` of the session kit) and the runner's root wrapper are the external
 parts and are stood in for."""
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ from agent_guest import profiler
 from agent_guest.schema import SchemaSet
 from agent_platform import devicereq
 from agent_runner.crypto import request as request_format
-from agent_runner.crypto.encoding import body_json
+from agent_runner.crypto.encoding import b64u_decode, body_json
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log import vectors as v
 from agent_runner.errors import RunnerError
@@ -41,6 +42,8 @@ from ..sessions.kit import ORG, WG, FakeGuest, Kit, kit
 OPERATOR = pid("olga")
 STRANGER = pid("alice")
 AGENT = pid("olga/agent")
+SIGNS_AS = {AGENT: "olga/agent", pid("zoe/agent"): "zoe/agent"}
+"""The label under whose keys the request of an agent of these tests was verified."""
 SCHEMAS = SchemaSet(Path(__file__).resolve().parents[4] / "contracts")
 
 
@@ -81,7 +84,9 @@ class Flow:
 
     def full_agent(self) -> bool:
         """As `requests.service.Flow.full_agent` decides it: from the logs this device verified."""
-        return full_agent_of(book_for(self.context), self.requester, self.user)
+        found = v.pub(SIGNS_AS.get(self.requester, "olga"))
+        sig, kem = b64u_decode(found["sig"]), b64u_decode(found["kem"])
+        return full_agent_of(book_for(self.context), self.requester, self.user, sig=sig, kem=kem)
 
     async def confirm(self) -> None:
         """The hub's answer whether it still serves the request (`closed`: the code it ended it with, or the code of

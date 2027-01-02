@@ -5,13 +5,26 @@ verified takes the agent away. No store and no hub: the logs are built and verif
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from types import SimpleNamespace
 from typing import Any, cast
 
+import pytest
+
+from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.crypto.log import verify
-from agent_runner.crypto.log.vectors import LogBuilder, pid, sig_pk
+from agent_runner.crypto.log.state import Principal
+from agent_runner.crypto.log.vectors import LogBuilder, pid, pub, sig_pk
 from agent_runner.orgs.book import OrgBook
-from agent_runner.requests.service import Incoming, RequestClosed, RequestService, full_agent_of, own_org
+from agent_runner.requests.service import (
+    Incoming,
+    Refused,
+    RequestClosed,
+    RequestService,
+    full_agent_of,
+    own_org,
+    same_keys,
+)
 
 OLGA, ZOE = pid("olga"), pid("zoe")
 BOT, ZOE_BOT = pid("olga/bot"), pid("zoe/bot")
@@ -30,6 +43,9 @@ class Book:
 
     def log(self, org: str) -> verify.VerifiedLog | None:
         return self.logs.get(org)
+
+    def excluded(self, _org: str) -> frozenset[str]:
+        return frozenset()
 
     def put(self, log: LogBuilder, founder: str) -> Book:
         self.logs[log.org] = verify.verify_log(log.entries, sig_pk(founder))
@@ -54,8 +70,22 @@ def team(access: str | None = "full") -> LogBuilder:
     return log
 
 
-def full(book: Book, agent: str = BOT, person: str = OLGA, org: str | None = None) -> bool:
-    return full_agent_of(cast(OrgBook, book), agent, person, org)
+LABELS = {BOT: "olga/bot", ZOE_BOT: "zoe/bot", OLGA: "olga", pid("nobody"): "nobody"}
+"""The label whose keys a principal of these tests signs and is sealed to."""
+
+
+def keys(label: str) -> tuple[bytes, bytes]:
+    """`(sig, kem)` of a label, as a verified request carries them (`Incoming.user_sig`, `Incoming.user_kem`)."""
+    found = pub(label)
+    return b64u_decode(found["sig"]), b64u_decode(found["kem"])
+
+
+def full(
+    book: Book, agent: str = BOT, person: str = OLGA, org: str | None = None, signed_as: str | None = None
+) -> bool:
+    """The decision for a request of `agent` verified under the keys of `signed_as` (default: the agent's own)."""
+    sig, kem = keys(signed_as or LABELS[agent])
+    return full_agent_of(cast(OrgBook, book), agent, person, org, sig=sig, kem=kem)
 
 
 def test_the_persons_agent_with_full_access_is_proven_by_the_log_of_the_private_organization() -> None:
@@ -123,7 +153,28 @@ def test_a_hub_that_gave_no_answer_is_told_from_one_that_ended_the_request() -> 
         assert not RequestClosed(code).unanswered
 
 
-def _incoming(user: str, owner: str, agent_of: str | None) -> Incoming:
+def test_the_deciding_log_certifies_the_keys_of_the_request_not_the_id_alone() -> None:
+    """A principal is its keys in the log that decides: a request verified under other keys than the ones that log
+    names for the agent proves nothing, whatever ID it carries, and an answer is sealed to the certified key alone."""
+    book = Book().put(home(), "olga").put(home(ZOE_HOME, "zoe", "zoe/bot"), "zoe")
+    assert full(book)
+    assert not full(book, signed_as="zoe/bot")  # the keys another verified log certifies, for another agent
+    assert not full(book, signed_as="olga")  # the person's own keys are not the agent's
+    sig, kem = keys("olga/bot")
+    other_sig, other_kem = keys("zoe/bot")
+    decide = cast(OrgBook, book)
+    assert full_agent_of(decide, BOT, OLGA, sig=sig, kem=kem)
+    assert not full_agent_of(decide, BOT, OLGA, sig=other_sig, kem=kem)  # signed with another key
+    assert not full_agent_of(decide, BOT, OLGA, sig=sig, kem=other_kem)  # the answer would be sealed to another key
+    assert not full_agent_of(decide, BOT, OLGA, sig=b"", kem=b"")  # a request that names no verified key
+    named = cast(Principal, book.logs[HOME].state.member(BOT))
+    assert same_keys(named, sig, kem)
+    assert not same_keys(None, sig, kem)
+    assert not same_keys(named, other_sig, other_kem)
+
+
+def _incoming(user: str, owner: str, agent_of: str | None, signed_as: str | None = None) -> Incoming:
+    sig, kem = keys(signed_as or LABELS[user])
     return Incoming(
         id="0192f3a4-0000-7000-8000-0000000000f1",
         user=user,
@@ -131,10 +182,11 @@ def _incoming(user: str, owner: str, agent_of: str | None) -> Incoming:
         follows="",
         ts=0.0,
         body={},
-        user_kem=b"",
+        user_kem=kem,
         owner=owner,
         person=agent_of is None,
         agent_of=agent_of,
+        user_sig=sig,
     )
 
 
@@ -149,3 +201,23 @@ def test_the_service_asks_for_the_organization_of_the_request(monkeypatch: Any) 
     assert not service.full_agent(_incoming(BOT, TEAM, OLGA))
     assert not service.full_agent(_incoming(OLGA, OLGA, None))
     assert not service.full_agent(_incoming(ZOE_BOT, OLGA, OLGA))
+    # the request carries the agent's ID, but was verified under other keys than the deciding log certifies
+    assert not service.full_agent(_incoming(BOT, OLGA, OLGA, signed_as="zoe/bot"))
+
+
+def test_a_request_about_an_organization_is_verified_under_the_keys_its_log_certifies() -> None:
+    """`RequestService.org_owner`: the organization's log decides who its admin is, so it also names the keys the
+    request was verified with; a principal with the same ID and other keys is `key_unknown`."""
+    book = Book().put(team(), "zoe")
+    service = cast(Any, RequestService.__new__(RequestService))
+    service.context = SimpleNamespace(identity=SimpleNamespace(device=SimpleNamespace(device_id=pid("device"))))
+    named = cast(Principal, book.logs[TEAM].state.member(ZOE))
+    other = replace(named, sig=pub("olga")["sig"], kem=pub("olga")["kem"])
+    body = {"owner": TEAM}
+    with pytest.raises(Refused) as refused:
+        service.org_owner(cast(OrgBook, book), ZOE, body, "claude.login", other)
+    assert refused.value.code == "key_unknown"
+    # with the certified keys the check of the keys passes: the next one is whether this device reads the key
+    with pytest.raises(Refused) as refused:
+        service.org_owner(cast(OrgBook, book), ZOE, body, "claude.login", named)
+    assert refused.value.code == "device_not_assigned"

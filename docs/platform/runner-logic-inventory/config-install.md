@@ -338,11 +338,11 @@
 - risk: medium
 
 ### MI-18  Who may profile a process of the device
-- where: `src/agent_runner/profiling/requests.py` `is_operator` (70), `_capture` (136)
+- where: `src/agent_runner/profiling/requests.py` `is_operator` (82), `_capture`
 - names: `agent_runner.profiling.requests:is_operator`, `agent_runner.profiling.requests:CAPTURES`, `agent_runner.profiling.requests:TARGETS`
 - kind: policy-check, admit
-- decides: Whether a `process.profile` request is served: only the user's own request (no agent) of a user with the platform role `operator` in the verified platform log, and only one capture per target at a time.
-- inputs: The requester and user of the device request, the verified platform log, the in-memory capture table.
+- decides: Whether a `process.profile` request is served: only the request of a user with the platform role `operator` in the verified platform log, signed by the user itself or by the user's agent with full access (ADR-5431: the verified log of the user's private organization certifies the agent, its kind of access and the keys of the request), and only one capture per target at a time.
+- inputs: The requester, its keys and the user of the device request, the verified platform log, the verified log of the user's private organization, the in-memory capture table.
 - hub knows today: The hub routes and audits the device request (who, kind, state); whether it checks the role as well was not read.
 - two devices differ: A device with an older copy of the platform log refuses a new operator for a short time; no lasting difference.
 - verdict: stays

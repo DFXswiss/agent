@@ -264,6 +264,9 @@ class Incoming:
     agent_of: str | None = None
     """The user whose agent signed the request (the agent's parent in the verified log), None for a request a user
     signed."""
+    user_sig: bytes = b""
+    """The requester's Ed25519 key the signature of the request was verified with. A decision that a log takes for the
+    requester counts only when that log certifies exactly this key and `user_kem` for it (`full_agent_of`)."""
 
     @property
     def slot(self) -> object:
@@ -383,25 +386,38 @@ def own_org(book: OrgBook, person: str) -> str | None:
     return found[0] if len(found) == 1 else None
 
 
-def full_agent_of(book: OrgBook, agent: str, person: str, org: str | None = None) -> bool:
+def same_keys(named: Principal | None, sig: bytes, kem: bytes) -> bool:
+    """The log entry `named` certifies exactly the signing key `sig` and the sealing key `kem`: a principal is its
+    keys in the log that decides, never its ID alone."""
+    if named is None or not sig or not kem:
+        return False
+    try:
+        return (b64u_decode(named.sig), b64u_decode(named.kem)) == (sig, kem)
+    except CryptoError:
+        return False
+
+
+def full_agent_of(book: OrgBook, agent: str, person: str, org: str | None = None, *, sig: bytes, kem: bytes) -> bool:
     """Whether `agent` is an agent with full access of `person` for an act this device carries out itself (ADR-4880
     section 7, ADR-5431), by the device's own verified logs and never by a word of the hub or of the sender.
 
     The one organization whose log counts is named here: `org` for an act that belongs to an organization, else the
     person's private organization (`own_org`). Its verified log names the agent as an active agent of this active
     person with the kind of access `full`, and no verified log this device acts in shows the agent revoked
-    (`require_full_agent`). A log that proves no kind, the limits of a session, an agent of another person, a revoked
-    agent and a device without that log all give False."""
+    (`require_full_agent`). That log also certifies the keys: `sig` is the key the request's signature was verified
+    with and `kem` the key the answers are sealed to, and both are the keys the deciding log names for the agent
+    (`same_keys`). A log that proves no kind, the limits of a session, an agent of another person, a revoked agent,
+    other keys under the same ID and a device without that log all give False."""
     place = org if org is not None else own_org(book, person)
     log = None if place is None else book.log(place)
     if place is None or log is None:
         return False
     others = [found.state for name in book.acting_orgs() if name != place and (found := book.log(name)) is not None]
     try:
-        require_full_agent(log.state, place, person, agent, others)
+        named = require_full_agent(log.state, place, person, agent, others)
     except CryptoError:
         return False
-    return True
+    return same_keys(named, sig, kem)
 
 
 def parse_ms_time(text: str) -> float:
@@ -658,12 +674,18 @@ class RequestService:
             raise Refused("device_not_assigned", log_dependent=True)
         return principal, owner
 
-    def org_owner(self, book: OrgBook, user: str, body: dict[str, Any], kind: str) -> str | None:
+    def org_owner(
+        self, book: OrgBook, user: str, body: dict[str, Any], kind: str, principal: Principal | None = None
+    ) -> str | None:
         """The organization a request of `ORG_KINDS` names in its sealed body (`owner`, ADR-1892): the requester (a
         user, or an agent of one that is not revoked) is an active admin of it in this device's verified log, and the
         device reads the organization's credential key; a kind of `CENTRAL_ORG_KINDS` only on a central executor, else
         `forbidden` (KONZEPT E-95); None for a request without `owner`. The hub admitted the request for the
-        organization only while its switch `org_subscriptions` is on."""
+        organization only while its switch `org_subscriptions` is on.
+
+        The organization's own log decides, so it also names the keys: `principal`, under whose keys the request was
+        verified and to whose key the answers are sealed, has the keys this log certifies for the requester, else
+        `key_unknown`."""
         org = body.get("owner")
         if org is None:
             return None
@@ -675,6 +697,9 @@ class RequestService:
         state = log.state
         if not state.is_admin(user) or user in revoked_agents([state]):
             raise Refused("forbidden", log_dependent=True)
+        named = state.member(user)
+        if principal is not None and (named is None or (named.sig, named.kem) != (principal.sig, principal.kem)):
+            raise Refused("key_unknown", log_dependent=True)
         if self.device_id not in cred_readers([state], org, book.excluded(org)):
             raise Refused("device_not_assigned", log_dependent=True)
         return str(org)
@@ -687,7 +712,9 @@ class RequestService:
         if person is None:
             return False
         org = None if request.owner == person else request.owner
-        return full_agent_of(book_for(self.context), request.user, person, org)
+        return full_agent_of(
+            book_for(self.context), request.user, person, org, sig=request.user_sig, kem=request.user_kem
+        )
 
     async def verify(self, request_id: str, envelope: object) -> Incoming:
         try:
@@ -729,7 +756,9 @@ class RequestService:
             body = None
         if not isinstance(body, dict):
             raise Refused("request_invalid")
-        org = self.org_owner(book, str(header["user"]), body, str(header["kind"])) if org_request else None
+        org = (
+            self.org_owner(book, str(header["user"]), body, str(header["kind"]), principal) if org_request else None
+        )
         if org is None and not owner:
             raise Refused("device_not_assigned", log_dependent=True)
         # the owner itself, or an admin's own identity for the organization's request - never an agent
@@ -749,6 +778,7 @@ class RequestService:
             owner=owner,
             person=person,
             agent_of=principal.parent if principal.kind == AGENT else None,
+            user_sig=b64u_decode(principal.sig),
         )
 
     # --- dispatch ----------------------------------------------------------------------------------------------
