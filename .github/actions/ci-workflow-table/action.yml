@@ -1,0 +1,36 @@
+name: ci workflow table
+description: >
+  Check docs/ci-workflows.md of a repository that adopts A38 (rule 8 of docs/a38.md, ADR-3816): its shape, its totals,
+  every workflow file named, at most 3 minutes per run and 10 per column. It runs no code of the checkout.
+
+inputs:
+  base:
+    description: >
+      The commit or branch a pull request is compared with, for example origin/develop; the checkout needs its history.
+      With it, a limit the change itself breaks fails the step. Empty on a push - every value over a limit is then
+      named as an open defect.
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Install the YAML reader
+      shell: bash
+      run: |
+        set -euo pipefail
+        # from the runner's own directory: no module of the checkout is on the path
+        cd "$RUNNER_TEMP"
+        python3 -I -m venv ci-workflow-table
+        ci-workflow-table/bin/python -I -m pip install --disable-pip-version-check -q PyYAML==6.0.2
+    - name: The CI workflow table
+      shell: bash
+      env:
+        BASE: ${{ inputs.base }}
+        # the trusted script of the action's own commit, never one of the checkout
+        SCRIPT: ${{ github.action_path }}/../../../scripts/ci_workflow_table.py
+      run: |
+        set -euo pipefail
+        args=(--root "$GITHUB_WORKSPACE" check)
+        if [ -n "$BASE" ]; then args+=(--base "$BASE"); fi
+        "$RUNNER_TEMP/ci-workflow-table/bin/python" -I "$SCRIPT" "${args[@]}"

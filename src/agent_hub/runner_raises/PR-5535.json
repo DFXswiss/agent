@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner does not read where the hub says a branch lives: it opens a pull request from the repository when its fork lacks the head, and from a fork when no App writes the repository"}

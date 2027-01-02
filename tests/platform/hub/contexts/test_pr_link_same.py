@@ -517,9 +517,9 @@ def test_an_adoption_registered_first_is_linked_until_the_creator_takes_the_link
         rotate(ops, creator_epoch)
     taken = creator_epoch == 1  # under another epoch the creator has a link of its own
     if registers == "link":
-        refused = taken and not same_task
+        # before its row the link is not the hub's last word (contracts/changes/PR-LINK-CREATOR.md)
         sent = link(ops, creator, creator_epoch)
-        assert sent == ((409, {"error": "id_conflict"}) if refused else (200, {"replayed": taken}))
+        assert sent == ((404, {"error": "not_found"}) if taken else (200, {"replayed": False}))
     assert involve(creator, creation, creator_epoch, "created") == (200, {"replayed": False})
     assert told[1:] == [[other] if same_task or not taken else [other, task]]
     status, answer = error(client.get(f"/v1/device/pr-links/{ops.scene.wg}/{creator_epoch}/{tag(creator_epoch)}"))
@@ -544,10 +544,10 @@ def test_an_adoption_registered_first_is_linked_until_the_creator_takes_the_link
     assert replaced == ([(tag(1), {"epoch": 1, "replaced": True})] if taken else [])
 
 
-@pytest.mark.parametrize("holder", ["created", "resolved_conflicts", "person"])
-def test_a_creator_takes_over_no_link_but_that_of_an_adoption(ops: Ops, holder: str) -> None:
-    """The link of a session that created the pull request or worked on it, and a person's link, stay when another
-    session registers a creation of it."""
+@pytest.mark.parametrize("holder", ["created", "no row", "person"])
+def test_a_creator_takes_over_no_link_of_a_creator_or_a_person(ops: Ops, holder: str) -> None:
+    """The link of a session that created the pull request, one of a session without a row that says how it came to it,
+    and a person's link stay when another session registers a creation of it."""
     scene, desk = ops.scene, ops.desk
     task, session = ops.session()
     if holder == "person":
@@ -556,7 +556,7 @@ def test_a_creator_takes_over_no_link_but_that_of_an_adoption(ops: Ops, holder: 
     elif holder == "created":
         assert create(ops, session, "created") == (200, {"replayed": False})
     else:
-        assert resolve(ops, session, 1) == (200, {"replayed": False})
+        assert link(ops, session, 1) == (200, {"replayed": False})
     before = desk.rows("SELECT to_jsonb(l) FROM hub.pr_link l")
     _other, creator = ops.session()
     assert create(ops, creator, "created") == (200, {"replayed": False})

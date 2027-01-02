@@ -393,7 +393,7 @@ class Pairing:
                 anchor = agent_crypto.open_user(
                     self.agent.kem, handover.secret, self.pairing_id, user_id, str(first.get("user_ct"))
                 )
-                agent_crypto.verify_cert(
+                agent_crypto.cert_access(  # any form, also the one that names the kind of access (ADR-4880)
                     b64u_decode(anchor["sig"], 32),
                     anchor["cert"],
                     agent_id=self.pairing_id,

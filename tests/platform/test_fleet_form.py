@@ -31,12 +31,13 @@ FORMS = {
     3: "4ecebffa833dd091affa23f63c5a4135afab5e47d0cc5b80c748076dfdf5b9d1",
     4: "4ecebffa833dd091affa23f63c5a4135afab5e47d0cc5b80c748076dfdf5b9d1",
     5: "e7e2c3e61b48a2e71121f7f44eb51d564bdfa70b1b185a6317960730fe11a911",
-    6: "82ba4f44318d0b077b1b7f93b9dbf6fd0cddf545b8091455192327d637f4eaaf",
+    6: "f984b644136c4f200470166a94f2fa5d9f7aa6c80a9a69806916d27440e385ac",
 }
 """The form -> the digest of the contract's fields and of every definition they name, without the texts; two forms may
 have the same fields and differ in the index stored beside them (`fleet_store.FORM`). Form 5 stayed when the causes of a
 held VM became a definition of their own (`vm_upgrade_hold_reason`): the contract allows the same answers, only the name
-of the definition is new."""
+of the definition is new. Form 6 stayed when the bound of a device's features rose to 88
+(contracts/changes/AGENT-FEATURES-BOUND.md): every answer stored before fits the wider lists."""
 
 
 def fields(schema: Any, *, names: bool = False) -> Any:
@@ -198,16 +199,13 @@ def test_a_decertification_ends_the_revoked_keys_before_it_is_laid_over_the_answ
         appended=[(4, {"type": "device_decertify"})],
         revoked=[(user, device)],
         hints=["hint"],
-        notices=[],
+        support_due="support",
         head=SimpleNamespace(to_json=lambda: {"seq": 4}),
     )
 
     async def committed(*_given: Any) -> Any:
         steps.append("commit")
         return result
-
-    async def notified(*_given: Any) -> None:
-        steps.append("notices")
 
     def lay(*_given: Any) -> None:
         steps.append("lay")
@@ -217,7 +215,7 @@ def test_a_decertification_ends_the_revoked_keys_before_it_is_laid_over_the_answ
         raise RuntimeError("no database")
 
     monkeypatch.setattr(routes, "in_transaction", committed)
-    monkeypatch.setattr(routes, "publish_rows_async", notified)
+    monkeypatch.setattr(routes, "support_people", SimpleNamespace(wake_for=steps.append))
     monkeypatch.setattr(routes, "org_logs", SimpleNamespace(PLATFORM_LOGS=SimpleNamespace(put=lambda _state: None)))
     monkeypatch.setattr(routes, "candidate_rows", SimpleNamespace(moved=lambda **_given: None))
     monkeypatch.setattr(routes, "publish", lambda *_given: steps.append("decertified"))
@@ -244,7 +242,7 @@ def test_a_decertification_ends_the_revoked_keys_before_it_is_laid_over_the_answ
             asyncio.run(answered())
     else:
         assert asyncio.run(answered()) == {"head": {"seq": 4}}
-    assert steps == ["commit", "decertified", "signal", "close_keys", "hints", "notices", "lay"]
+    assert steps == ["commit", "support", "decertified", "signal", "close_keys", "hints", "lay"]
 
 
 def test_a_laid_change_keeps_what_the_reads_compare_with(monkeypatch: pytest.MonkeyPatch) -> None:
