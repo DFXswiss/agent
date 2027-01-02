@@ -258,30 +258,33 @@ def test_the_ops_carry_an_operation_out_and_switch_the_polling(
     assert routes.OPS["bridge.serve"](context, {"enabled": False}) == {"serving": False}
     assert found.calls == ["serve", "stop"]
     found.error = BridgeError("unavailable")
-    for call in (
-        lambda: orch.bridge_run({"operation_id": OPERATION, "document": EXEC}),
-        lambda: orch.bridge_serve({"enabled": True}),
-    ):
-        with pytest.raises(OrchestratorError) as error:
-            call()
-        assert error.value.code == "unavailable"
+    with pytest.raises(OrchestratorError) as error:
+        orch.bridge_run({"operation_id": OPERATION, "document": EXEC})
+    assert error.value.code == "unavailable"
+    with pytest.raises(OrchestratorError) as error:
+        orch.bridge_serve({"enabled": True})
+    assert error.value.code == "unavailable"
 
 
 def test_no_bridge_without_the_claimed_running_orchestrator(
     orch: Orchestrator, context: ControlContext, session: Session
 ) -> None:
     orch.bridge = found = FakeBridge()
-    states: list[Any] = [lambda: None, lambda: orch.keys(SESSION_ID, KEYS_INPUT)]
-    states.append(lambda: (orch._save(Record(SESSION_ID, "claimed", KEYS, "x")), set_state(context, "failed")))
-    for prepare in states:
-        prepare()
-        for call in (
-            lambda: orch.bridge_run({"operation_id": OPERATION, "document": EXEC}),
-            lambda: orch.bridge_serve({"enabled": True}),
-        ):
-            with pytest.raises(OrchestratorError) as error:
-                call()
-            assert error.value.code == "refused"
+
+    def refused() -> None:
+        with pytest.raises(OrchestratorError) as error:
+            orch.bridge_run({"operation_id": OPERATION, "document": EXEC})
+        assert error.value.code == "refused"
+        with pytest.raises(OrchestratorError) as error:
+            orch.bridge_serve({"enabled": True})
+        assert error.value.code == "refused"
+
+    refused()  # no orchestrator
+    orch.keys(SESSION_ID, KEYS_INPUT)
+    refused()  # keys drawn, not claimed
+    orch._save(Record(SESSION_ID, "claimed", KEYS, "x"))
+    set_state(context, "failed")
+    refused()  # claimed, its session ended
     assert (found.ran, found.calls) == ([], [])
     # ending the polling needs no orchestrator: nothing of a bridge is left running
     assert orch.bridge_serve({"enabled": False}) == {"serving": False}

@@ -18,6 +18,7 @@ logged: the command, its input and its output are content.
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import os
 import signal
@@ -85,11 +86,9 @@ class _Kept:
 
 
 def _feed(pipe: Any, data: bytes) -> None:
-    try:
+    with contextlib.suppress(OSError):  # the command closed its input
         pipe.write(data)
         pipe.close()
-    except OSError:
-        pass  # the command closed its input
 
 
 def run(document: dict[str, Any], home: str) -> dict[str, Any]:
@@ -127,10 +126,8 @@ def run(document: dict[str, Any], home: str) -> dict[str, Any]:
         time.sleep(0.05)
     timed_out = process.poll() is None or out.thread.is_alive() or err.thread.is_alive()
     if timed_out:
-        try:
+        with contextlib.suppress(OSError):
             os.killpg(process.pid, signal.SIGKILL)
-        except OSError:
-            pass
     code = process.poll()
     return {
         "exit_code": None if timed_out or code is None or code < 0 else code,

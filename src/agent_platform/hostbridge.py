@@ -63,7 +63,7 @@ from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError, unanswered
 from agent_platform.hub import AgentClient
-from agent_platform.relay import relay_path
+from agent_platform.relay import GuestRefused, guest_op, relay_path
 from agent_platform.state import Home
 from agent_runner.crypto.encoding import b64u_decode, parse_json
 from agent_runner.crypto.errors import CryptoError
@@ -701,7 +701,8 @@ def describe(request: Mapping[str, Any], params: Mapping[str, Any], home: Home |
 def handle(account: Account, environ: Mapping[str, str], request: Mapping[str, Any], user_home: Path) -> str:
     """Carry out one request the bridge took and answer it; the outcome (`ok` or the reason)."""
     home = account.home
-    watch = hostgate.OffWatch(home, lambda: watched_hub_on(account))
+    hosted = relay_path() is not None
+    watch = hostgate.OffWatch(home, None if hosted else lambda: watched_hub_on(account))
     try:
         if request.get("type") not in TYPES:
             raise Refusal("invalid")
@@ -713,11 +714,18 @@ def handle(account: Account, environ: Mapping[str, str], request: Mapping[str, A
         settings = hostgate.load(home)
         if _refused(request["type"], params):
             raise Refusal("refused_tool")
-        if settings.confirm and not hostgate.permitted(settings, str(request["task_id"]), request["type"], _now()):
-            said = hostgate.ask(home, environ, describe(request, params, home), watch=watch)
-            if said != hostgate.ALLOW:
-                raise Refusal(hostgate.OFF if said == hostgate.OFF else "denied")
-        result = _carried_out(account, request, params, environ=environ, user_home=user_home, watch=watch)
+        if hosted:
+            # the hosted orchestrator's own computer (ADR-5552): nobody sits there to be asked, the hub checked and
+            # recorded the taking as the agent's own act and told the person, and the guest carries it out apart
+            # from this account
+            result = hosted_operation(request, params)
+        else:
+            permitted = hostgate.permitted(settings, str(request["task_id"]), request["type"], _now())
+            if settings.confirm and not permitted:
+                said = hostgate.ask(home, environ, describe(request, params, home), watch=watch)
+                if said != hostgate.ALLOW:
+                    raise Refusal(hostgate.OFF if said == hostgate.OFF else "denied")
+            result = _carried_out(account, request, params, environ=environ, user_home=user_home, watch=watch)
     except Refusal as refusal:
         if refusal.reason != hostgate.OFF:
             _answer(account, request, {"reason": refusal.reason})
@@ -775,6 +783,46 @@ def _carried_out(
         return hostchrome.operate(home, op_type, params, environ=environ, user_home=user_home, watch=watch)
     except hostchrome.Unavailable as refused:
         raise Refusal(refused.reason) from None
+
+
+HOSTED_TYPES = ("host.exec", "host.file")
+"""What the bridge of the hosted orchestrator's own computer carries out; an AppleScript or the person's Chrome is not
+there (`failed`)."""
+HOSTED_REASONS = frozenset({"invalid", "not_found", "no_permission", "too_large", "failed"})
+HOSTED_WAIT = 50
+"""Seconds the tool waits for the guest beyond the operation's own timeout (`agent_guest.bridge.GRACE_SECONDS`)."""
+HOSTED_FILE_TIMEOUT = 30
+
+
+def hosted_operation(request: Mapping[str, Any], params: Mapping[str, Any]) -> dict[str, Any]:
+    """One operation on the hosted orchestrator's own computer (ADR-5552): this process, which holds the agent's key,
+    carries nothing out. It hands the operation to the guest's control process (`relay.guest_op`, op `bridge.run`),
+    which runs it in a unit and an account of its own with one work directory. The result as `_carried_out` gives it,
+    or a `Refusal`: the unit's own reason, and `failed` for a guest that did not carry it out."""
+    op_type = str(request["type"])
+    if op_type not in HOSTED_TYPES:
+        raise Refusal("failed")
+    document: dict[str, Any] = {**params, "type": op_type}
+    timeout = HOSTED_FILE_TIMEOUT
+    if op_type == "host.exec":
+        timeout = _int(params, "timeout_seconds", 1, 600, DEFAULT_TIMEOUT)
+        document["timeout_seconds"] = timeout
+    try:
+        answer = guest_op(
+            "bridge.run", {"operation_id": str(request["operation_id"]), "document": document}, timeout + HOSTED_WAIT
+        )
+    except GuestRefused:
+        raise Refusal("failed") from None
+    reason = answer.get("reason")
+    if reason is not None:
+        raise Refusal(reason if reason in HOSTED_REASONS else "failed")
+    if op_type == "host.exec":
+        if not isinstance(answer.get("stdout"), str) or not isinstance(answer.get("stderr"), str):
+            raise Refusal("failed")
+        return bounded(answer)
+    if len(json.dumps(answer, ensure_ascii=False).encode()) > MAX_ANSWER_BYTES:
+        raise Refusal("too_large")
+    return answer
 
 
 def _answer(account: Account, request: Mapping[str, Any], body: Mapping[str, Any]) -> None:
@@ -877,7 +925,12 @@ def serve(
     home = account.home
     home.ensure_dir()
     owner_home = user_home or Path.home()
-    close_browser(home, environ, owner_home)  # a tab left from an earlier run never runs on (defect A)
+
+    def close_tab() -> None:
+        if relay_path() is None:  # the hosted orchestrator's computer has no Chrome of the person
+            close_browser(home, environ, owner_home)
+
+    close_tab()  # a tab left from an earlier run never runs on (defect A)
     if respect_off:
         if not hub_holds_on(account, once=once, sleep=sleep):
             return {"enabled": False, "stopped": "off", "handled": {}}
@@ -890,7 +943,7 @@ def serve(
     while True:
         if hostgate.is_off(home):
             reason = "off"
-            close_browser(home, environ, owner_home)  # the bridge's tab and its popups end with it
+            close_tab()  # the bridge's tab and its popups end with it
             break
         found = _polled(account, once)
         if found is None:
@@ -901,7 +954,7 @@ def serve(
             # LaunchAgent's restart with `--respect-off` does not serve again
             hostgate.off_marker(home).touch(mode=0o600)
             reason = "switched_off"
-            close_browser(home, environ, owner_home)
+            close_tab()
             break
         request = found.get("request")
         if isinstance(request, dict) and _request_ok(request):
@@ -952,13 +1005,26 @@ def _request_ok(request: Mapping[str, Any]) -> bool:
 
 def _on(account: Account, args: Any, context: Context) -> dict[str, Any]:
     """`host on`: switch the bridge on and serve it on this computer. In a session (the person's hosted orchestrator,
-    ADR-5429) the switch at the hub, as the person sets it from another computer. Serving from a session is open work
-    (ADR-4749 section 4, D4), so the options of serving are `invalid_argument` there for now."""
-    if relay_path() is not None:
-        if args.once or args.respect_off:
-            raise PlatformError("invalid_argument", reason="serving")
-        return switch(account, True)
-    return serve(account, context.environ, once=args.once, respect_off=args.respect_off)
+    ADR-5429, ADR-5552) the command switches the bridge on at the hub and has the guest start the polling as a unit of
+    its own (`relay.guest_op`, op `bridge.serve`), which runs this command with `--respect-off`; it answers at once
+    with the hub's view and `serving`. Every operation taken there runs apart from this account
+    (`hosted_operation`). A guest that cannot start the polling is the command's failure (`bridge_unavailable`), with
+    the switch set back."""
+    if relay_path() is None or args.once or args.respect_off:
+        return serve(account, context.environ, once=args.once, respect_off=args.respect_off)
+    home = account.home
+    home.ensure_dir()
+    with contextlib.suppress(FileNotFoundError):
+        hostgate.off_marker(home).unlink()
+    view = switch(account, True)
+    try:
+        guest_op("bridge.serve", {"enabled": True}, HOSTED_WAIT)
+    except GuestRefused as refused:
+        hostgate.off_marker(home).touch(mode=0o600)
+        with contextlib.suppress(PlatformError):
+            switch(account, False)
+        raise PlatformError("bridge_unavailable", reason=refused.code) from None
+    return {**view, "serving": True}
 
 
 def close_browser(home: Home, environ: Mapping[str, str], user_home: Path) -> None:
@@ -970,14 +1036,17 @@ def close_browser(home: Home, environ: Mapping[str, str], user_home: Path) -> No
 
 
 def _off(account: Account, args: Any, context: Context) -> dict[str, Any]:
-    """`host off`: stop the bridge of this laptop and switch it off at the hub. In a session (the person's hosted
-    orchestrator, ADR-5429) the switch at the hub: no bridge is served there yet (ADR-4749 section 4, D4), and the
-    laptop's bridge stops itself when its next poll finds the switch off."""
+    """`host off`: stop the bridge of this computer and switch it off at the hub. In a session (the person's hosted
+    orchestrator, ADR-5429, ADR-5552) the guest ends the polling and every operation still running (`bridge.serve`)
+    before the switch; a bridge on a laptop of the person stops itself when its next poll finds the switch off."""
+    home = account.home
+    home.ensure_dir()
+    hostgate.off_marker(home).touch(mode=0o600)
     if relay_path() is None:
-        home = account.home
-        home.ensure_dir()
-        hostgate.off_marker(home).touch(mode=0o600)
         close_browser(home, context.environ, Path.home())
+    else:
+        with contextlib.suppress(GuestRefused):  # the switch at the hub still ends what the guest could not
+            guest_op("bridge.serve", {"enabled": False}, HOSTED_WAIT)
     return switch(account, False)
 
 

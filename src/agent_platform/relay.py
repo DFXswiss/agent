@@ -32,6 +32,7 @@ import contextvars
 import json
 import os
 import re
+import socket
 from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
 from typing import Any
 
@@ -370,6 +371,47 @@ class RelayTransport(httpx.AsyncBaseTransport):
             writer.close()
             with contextlib.suppress(OSError):
                 await writer.wait_closed()
+
+
+class GuestRefused(Exception):
+    """The guest did not carry an op out: its code (`refused`, `unavailable`, `request_invalid`, ...), or `unanswered`
+    for a socket that broke, answered nothing in time or answered another shape."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+def guest_op(op: str, args: Mapping[str, Any], timeout: float) -> dict[str, Any]:
+    """One op of the guest's own on the relay socket (`bridge.run`, `bridge.serve`; ADR-5552): nothing of it goes to
+    the hub, the guest's control process carries it out. The result object, or `GuestRefused`."""
+    path = relay_path()
+    if path is None:
+        raise GuestRefused("unanswered")
+    frame = json.dumps({"id": 1, "op": op, "args": dict(args)}, separators=(",", ":")) + "\n"
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+            connection.settimeout(timeout)
+            connection.connect(path)
+            connection.sendall(frame.encode("utf-8"))
+            line = bytearray()
+            while not line.endswith(b"\n"):
+                chunk = connection.recv(65536)
+                if not chunk or len(line) + len(chunk) > MAX_LINE:
+                    raise GuestRefused("unanswered")
+                line.extend(chunk)
+        answer = json.loads(line)
+    except (OSError, ValueError):
+        raise GuestRefused("unanswered") from None
+    if not isinstance(answer, dict):
+        raise GuestRefused("unanswered")
+    if answer.get("ok") is not True:
+        code = answer.get("error")
+        raise GuestRefused(code if isinstance(code, str) else "unanswered")
+    result = answer.get("result")
+    if not isinstance(result, dict):
+        raise GuestRefused("unanswered")
+    return result
 
 
 def transport() -> RelayTransport | None:
