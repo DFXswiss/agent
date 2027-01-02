@@ -1028,9 +1028,9 @@ PLACE = (
     "  ELSE greatest(n.pu, n.du) END, n.pf, n.pu, n.df, n.du, EXCLUDED.at"
     " FROM (SELECT greatest(EXCLUDED.pushed_from, CASE WHEN o.judged THEN b.pushed_from WHEN b.present THEN b.pushed_at"
     "  END), greatest(EXCLUDED.pushed_until, CASE WHEN o.judged THEN b.pushed_until WHEN b.present THEN o.one"
-    "  WHEN b.present IS NULL THEN o.latest END), greatest(EXCLUDED.deleted_from, CASE WHEN o.judged THEN b.deleted_from"
-    "  WHEN NOT b.present THEN b.pushed_at END), greatest(EXCLUDED.deleted_until, CASE WHEN o.judged THEN"
-    "  b.deleted_until WHEN NOT b.present THEN o.one WHEN b.present IS NULL THEN o.latest END)"
+    "  WHEN b.present IS NULL THEN o.latest END), greatest(EXCLUDED.deleted_from, CASE WHEN o.judged THEN"
+    "  b.deleted_from WHEN NOT b.present THEN b.pushed_at END), greatest(EXCLUDED.deleted_until, CASE WHEN o.judged"
+    "  THEN b.deleted_until WHEN NOT b.present THEN o.one WHEN b.present IS NULL THEN o.latest END)"
     "  FROM (SELECT coalesce(b.judged_at = b.at, false), coalesce(b.pushed_at, b.at), greatest(b.pushed_at, b.at))"
     "  o (judged, one, latest)) n (pf, pu, df, du)"
     " CROSS JOIN LATERAL (SELECT CASE WHEN n.du IS NULL OR n.pf > n.du THEN true"
@@ -1052,6 +1052,17 @@ migration `20270101150500_core_branch_place_unknown`). A task's write from befor
 `present` says, or the latest time of all while it says nothing. That hub writes them without the bounds, so `judged_at`
 repeats `at`: where the two differ, the bounds are taken anew from that hub's row, a null `present` as both of them at
 the later of its two times."""
+
+
+def _place(ref: object) -> str | None:
+    """The branch of a push as its place names it: up to `BRANCH_MAX` characters, as an operation and the route that
+    asks for it count them (`agent_hub.pulls.device_writer.BRANCH_MAX`, hub migration
+    `20270102001800_core_branch_place_characters`). Everything else of the hand-off counts bytes (`_text`), as its
+    tables do. None for a tag and for a name the hub cannot keep."""
+    if not isinstance(ref, str) or not ref.startswith("refs/heads/") or not _storable(ref):
+        return None
+    name = ref[11:]
+    return name if 1 <= len(name) <= BRANCH_MAX else None
 
 
 def _pushed_at(payload: Mapping[str, Any]) -> datetime | None:
@@ -1078,9 +1089,8 @@ def signs(
     github_id = _int(_obj(payload.get("repository")).get("id"), GITHUB_ID_MAX)
     if full_name is None or (github_id is None and event != "push"):
         return ()
-    ref, branch = payload.get("ref"), None
-    if event == "push" and isinstance(ref, str) and ref.startswith("refs/heads/"):
-        branch = _text(ref[11:], BRANCH_MAX)
+    placed = _place(payload.get("ref")) if event == "push" else None
+    branch = _text(placed, BRANCH_MAX)
     after, before = _sha(payload.get("after")), _sha(payload.get("before"))
     forward = event != "push" or (payload.get("forced") is False and before is not None and after is not None)
     check = check_of(event, payload) if event in ("check_run", "check_suite", "status") else None
@@ -1090,8 +1100,8 @@ def signs(
             lock_head(connection, repo.id, check.head_sha)
         if heads.doubted(connection, repo.id, branch=branch, plain=forward, github_id=github_id, now=now):
             found.append(repo.id)
-    if branch is not None:
-        place = {"full_name": full_name, "name": branch, "present": payload.get("deleted") is not True}
+    if placed is not None:
+        place = {"full_name": full_name, "name": placed, "present": payload.get("deleted") is not True}
         connection.execute(PLACE, {**place, "received": received or now, "pushed": _pushed_at(payload)})
     return tuple(found)
 

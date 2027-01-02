@@ -19,9 +19,9 @@ chosen (`identity.Resolved.chosen`) and whether the operation itself named it, t
 record the task opened a pull request with here (`records.pull_opener`), which counts until the hub keeps that pull
 request.
 
-Where the branch lives is one fact of the answer, `home`: the repository (`REPOSITORY`) or the fork of the acting account
-(`FORK`). This module concludes it from nothing else, neither from the reason nor from what a fork holds (Review 2 of
-#5252), and an answer without it, of a hub of before the field, is no decision (`NO_HOME`).
+Where the branch lives is one fact of the answer, `home`: the repository (`REPOSITORY`) or the fork of the acting
+account (`FORK`). This module concludes it from nothing else, neither from the reason nor from what a fork holds
+(Review 2 of #5252), and an answer without it, of a hub of before the field, is no decision (`NO_HOME`).
 
 An answer with a writer raises `identity.WriterNeeded` with exactly that record: the pre-check runs once more with it,
 or is `repo_read_only` and names it where the acting account was chosen. With the reasons of `GOES_ON` the hub decided

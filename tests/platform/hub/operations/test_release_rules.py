@@ -17,7 +17,7 @@ from tests.platform.hub.merging.support import HEAD, pull, repo_id, set_pull
 from tests.platform.hub.merging.test_executor_workflows import kept
 from tests.platform.hub.operations.support import NOT_CONTRACT, Ops
 from tests.platform.hub.orgs.support import new_id
-from tests.platform.hub.personacts.support import ACCOUNT, Acts, right
+from tests.platform.hub.personacts.support import ACCOUNT, Acts, reached, right
 from tests.platform.hub.tasks.support import audit_rows
 
 NAME, NUMBER = "dfxswiss/agent", 61
@@ -74,6 +74,23 @@ def test_the_hosted_orchestrator_passes_the_release_of_its_person_on(ops: Ops, a
     assert ops.register(body).json()[rulesops.ANSWER] == release
     assert [tuple(row) for row in ops.desk.rows(ROWS)] == stored
     assert len(audit_rows(ops.desk, "pr.rules_release")) == 1
+
+
+def test_the_role_in_the_organization_is_enough_without_a_github_account(ops: Ops, acts: Acts) -> None:
+    session, checkpoints = orchestrator(ops), acts.checkpoints
+    ops.desk.execute("UPDATE hub.github_account SET proof_account = NULL, proof_record = NULL, proof_sig = NULL")
+    reached(checkpoints, NAME)
+    assert _answer(ops, session) == {"error": "params_invalid", "reason": rights.UNCONFIRMED}
+    ops.desk.execute(
+        "UPDATE hub.org_member SET role = 'admin' WHERE org_id = %s AND principal_id = %s",
+        ops.desk.org,
+        acts.writer.id,
+    )
+    body, answer = _release(ops, session)
+    release = answer[rulesops.ANSWER]
+    assert (release["number"], release["head_sha"]) == (NUMBER, HEAD)
+    assert [tuple(row) for row in ops.desk.rows(ROWS)] == [(NUMBER, HEAD, acts.writer.id, None, None, session)]
+    assert ops.register(body).json()[rulesops.ANSWER] == release
 
 
 def test_no_other_session_releases_anything(ops: Ops, acts: Acts) -> None:

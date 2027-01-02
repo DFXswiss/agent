@@ -31,9 +31,10 @@ on and never the fork:
   the fork or diverged from the repository (`404`, `409`, `422`) is left as it is: the new branch starts at the
   repository's commit anyway (forks share their objects with the repository).
 - `pull_route(client, repo, answer, head)` (`github.create_pull_request`): where the hub says that the head lives in the
-  fork (`branch_home.FORK`), the pull request is opened from there (`head` = `<fork owner>:<head>`). The fork is found as
-  for `route`, with the same messages. An account without a fork, or a fork without the head, is `not_found` and says so:
-  the repository is never taken in its place, where a branch of the same name could be another one (Review 2 of #5252).
+  fork (`branch_home.FORK`), the pull request is opened from there (`head` = `<fork owner>:<head>`). The fork is
+  found as for `route`, with the same messages. An account without a fork, or a fork without the head, is `not_found`
+  and says so: the repository is never taken in its place, where a branch of the same name could be another one
+  (Review 2 of #5252).
 
 `repo_read_only` is never held (`operations.pipeline` holds only `github_not_connected` and `repo_not_accessible`):
 nothing the platform waits for would change it, so the session and the person get the exact sentence at once. Every

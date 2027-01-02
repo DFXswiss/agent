@@ -113,27 +113,33 @@ class WriterHub:
         if query["act"] == "change":
             return None if self.writer is not None and query.get("opened") == self.writer else "author", None
         absent = "no_writer" if self.writer is None else "unread" if self.unread else None
-        pull, here = query["act"] == "pull", "here" in query
-        only = not pull and absent == "no_writer"
+        place, unknown = self.place(query)
+        if place == "fork":
+            return "fork", "fork"
+        pull = query["act"] == "pull"
+        found: tuple[str | None, str | None] = (None, "repository")
+        if not pull and absent == "no_writer":
+            found = "no_writer", "fork"
+        elif place is None:
+            found = "unread" if absent == "unread" else unknown, None
+        elif pull and ("chosen" in query or absent == "no_writer"):
+            found = "chosen" if "chosen" in query else "no_writer", "repository"
+        elif absent == "unread":
+            found = ("chosen", "fork") if "chosen" in query else ("unread", None)
+        return found
+
+    def place(self, query: dict[str, str]) -> tuple[str | None, str]:
+        """Where the branch is, None where nothing says it, and the reason of a refusal for it."""
         if "missing" in query:
-            if "named" in query:
-                return "fork", "fork"
-            return ("no_writer", "fork") if only else ("unread" if absent == "unread" else "history", None)
+            return ("fork" if "named" in query else None), "history"
+        pull, here = query["act"] == "pull", "here" in query
         pulled = self.pulled if "branch" in query else None
         there = here or self.known is True or pulled == "repository"
         unplaced = not there and (pull or pulled is not None)
         stays = not here and (pulled == "fork" or (pull and self.known is False))
         if "fork" in query or stays or (unplaced and "named" in query):
-            return "fork", "fork"
-        if only:
-            return "no_writer", "fork"
-        if unplaced:
-            return "unread" if absent == "unread" else "unknown", None
-        if pull and ("chosen" in query or absent == "no_writer"):
-            return "chosen" if "chosen" in query else "no_writer", "repository"
-        if absent == "unread":
-            return ("chosen", "fork") if "chosen" in query else ("unread", None)
-        return None, "repository"
+            return "fork", "unknown"
+        return (None if unplaced else "repository"), "unknown"
 
 
 async def started(r: R10) -> tuple[Kit, str, str, WriterHub]:
@@ -367,7 +373,7 @@ def test_a_head_the_hub_places_in_the_fork_is_never_taken_from_the_repository(
     run10(store_dsn, github, tmp_path, body, token=TOKEN)
 
 
-@pytest.mark.parametrize("known", [True, None], ids=["the hub knows it in the repository", "the hub knows nothing of it"])
+@pytest.mark.parametrize("known", [True, None], ids=["it is in the repository", "nobody knows"])
 def test_without_an_account_that_writes_a_head_is_looked_for_in_no_fork(
     store_dsn: str, start_github: Any, tmp_path: Path, known: bool | None
 ) -> None:
@@ -864,7 +870,10 @@ def test_an_account_that_writes_the_repository_asks_the_hub_nothing(monkeypatch:
         ({"writer": None, "reason": "later", "home": "fork"}, branch_home.BROKEN),
         ({"writer": "x", "home": "repository"}, branch_home.BROKEN),
         ({"writer": {"identity": "x", "login": BOT, "installed": True}, "home": "repository"}, branch_home.BROKEN),
-        ({"writer": {"identity": RECORD, "login": "octo-user", "installed": True}, "home": "repository"}, branch_home.BROKEN),
+        (
+            {"writer": {"identity": RECORD, "login": "octo-user", "installed": True}, "home": "repository"},
+            branch_home.BROKEN,
+        ),
         ({"writer": {"identity": RECORD, "installed": True}, "home": "repository"}, branch_home.BROKEN),
         # Review 2 of #4995: an App the hub did not verify is not taken, nor one it says nothing about
         ({"writer": {"identity": RECORD, "login": BOT, "installed": False}, "home": "repository"}, branch_home.UNREAD),

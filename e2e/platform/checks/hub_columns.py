@@ -961,7 +961,7 @@ ops_item: metrics | key:code kind:code ref:code name:host state:code colour:code
 hub_start: metrics | id:uuid kind:code at:time version:code commit_sha:code clean:flag oom_kill:number
 hub_wait: metrics | slot:number minute:time kind:code subject:code holder:clear holder_state:clear place:clear
   samples:number waiting:number waited_seconds:number held_seconds:number seen_at:time
-installation_reach: corepulls | org_id:uuid repos:codes read_at:time failed_at:time
+installation_reach: corepulls | org_id:uuid repos:codes read_at:time failed_at:time read_only:codes
 issue_type: issuetypes | id:uuid org_id:uuid level:code icon:code color:code created_by:uuid created_at:time
   archived_at:time
 launcher_order: operations | id:uuid device_id:uuid kind:code spec:clear boot:bytes state:code created_at:time
