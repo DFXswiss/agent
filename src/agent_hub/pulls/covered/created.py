@@ -210,7 +210,7 @@ reader and the job `pulls.covered_repos` hold the row of a repository for a whol
 brought back by the job, which the request wakes (`REVIVED`).
 
 The jobs add the row of a new name with this statement too, in a transaction that does nothing after it (`_step`,
-and `repos.add` with its own statement). A row that is added and not committed yet makes every other writer of the
+and `repos.add` and `repos.add_seen` with their own). A row that is added and not committed yet makes every other writer of the
 same name wait for the end of that transaction, a request too: the database cannot tell it whether the name is taken
 before. So no transaction that goes on to take other rows, and may wait for them, adds the row of a repository."""
 KEPT_WINDOW = timedelta(hours=1)
@@ -547,13 +547,17 @@ def _pass(context: Any, now: datetime, home: str | None, found: _Found) -> None:
         connection.execute(UNREADY, {"now": now, "stale": STALE_SECONDS})
         ended = [cast(UUID, row[0]) for row in connection.execute(ENDED, {"now": now}).fetchall()]
     found.late += ended if settled else []
-    # a transaction of its own: none holds the row of a pull request while it takes that of a repository (`store`)
+    # a transaction of its own: none holds the row of a pull request while it takes that of a repository (`store`).
+    # And one for each of the three statements: each takes its rows in the order of the names, the three together
+    # would not, so one transaction could hold a later name of the first while the second waits for an earlier one
     with transaction(context.pool) as connection:
         back = [cast(UUID, row[0]) for row in connection.execute(REVIVED, revived_by(now, home)).fetchall()]
-        connection.execute(RETIRED)
-        if home is not None:
-            connection.execute(READERLESS, {"home": home})
     found.back += back if settled else []
+    with transaction(context.pool) as connection:
+        connection.execute(RETIRED)
+    if home is not None:
+        with transaction(context.pool) as connection:
+            connection.execute(READERLESS, {"home": home})
     if found.taken or back:
         wake_job(READ_JOB)
 
