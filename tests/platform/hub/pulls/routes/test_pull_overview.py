@@ -1845,6 +1845,41 @@ def test_a_fresh_empty_repository_turns_no_provisional_row_at_a_first_save(
     }
 
 
+def test_a_first_save_after_the_last_pull_request_of_a_repository_closed_lists_none_of_it(
+    desk: Desk, seed: Seed, saved: list[tuple[str, float]]
+) -> None:
+    """Review 2 of #5545 at 17d86f3: the pages flagged docs#1 and the rows of app; docs#1, the last open one of docs,
+    was closed since, and app has a pull request its note did not list. A first save then finds docs without an open
+    pull request and app unproven, so the organization has no known count, and docs gets no current count either: its
+    `open-list` lists no row, and neither does the flag of the closed pull request, which the settlement does not take
+    back before a known count, show it as open. The next pass counts both."""
+    del saved
+    app, docs, _pulls, _rows = pageless(desk, seed)
+    seed.run(
+        "UPDATE hub.core_pull SET state = 'closed', closed_at = %(at)s, read_at = %(at)s WHERE repo_id = %(repo)s",
+        {"at": seed.now + timedelta(seconds=1), "repo": docs},
+    )
+    seed.pull(app, 4, counted=False)  # opened since the note, which proves app no longer
+    put(desk, ["example-org/app", "example-org/docs"], counted=False)
+    assert nextstore.settle_saved(desk.hub.app.state.hub) == 1
+    known = "SELECT count(*) FROM hub.core_pull_counted WHERE org_id = %s AND known"
+    assert desk.fleet.rows(known, seed.org) == [(0,)]
+    listed = open_list(desk, repo="example-org/docs")
+    assert (listed["open"], listed["pulls"]) == (None, [])
+    assert plain(get(desk, counts_path(desk))) == {
+        "repos": [{"repo": "example-org/app", "open": None}, {"repo": "example-org/docs", "open": None}],
+        "total": None,
+        "uncounted": 2,
+    }
+    count(desk)
+    assert plain(get(desk, counts_path(desk))) == {
+        "repos": [{"repo": "example-org/app", "open": 4}, {"repo": "example-org/docs", "open": 0}],
+        "total": 4,
+        "uncounted": 0,
+    }
+    assert open_list(desk, repo="example-org/docs")["pulls"] == []
+
+
 def test_the_steps_stop_once_a_hub_of_the_release_before_settled_between_them(
     desk: Desk, seed: Seed, saved: list[tuple[str, float]], monkeypatch: pytest.MonkeyPatch
 ) -> None:

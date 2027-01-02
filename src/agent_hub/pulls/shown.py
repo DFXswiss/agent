@@ -1155,7 +1155,8 @@ def _opened(connection: Connection, repos: Sequence[str]) -> bool:
 def _provisional(connection: Connection, org_id: UUID, repos: Sequence[str]) -> bool:
     """Whether a core row of a repository outside `repos` still carries the flag the pages of a pass gave it while the
     organization had no known count (`store`, `LIKELY`). A settlement whose only current repositories have no open pull
-    request - a fresh, empty one, which needs no proof - keeps the organization without a known count then: it would
+    request - a fresh, empty one, which needs no proof - keeps the organization without a known count then, and those
+    repositories without a current count, so no list shows a row of theirs (Review 2 of #5545 at 17d86f3): it would
     flip every such row out only for the next settlement with the passes' note to flip them in again, and the first
     save's counts would wait for that rewrite (Review 2 of #5545 at a211c2b, CONTRIBUTING E-105). Asked only for such a
     settlement."""
@@ -1260,10 +1261,14 @@ def settle(
     mine = [repo for _name, repo, _only in own]
     core_now = [repo["id"] for repo in repos if repo["current"] and "covered" not in repo]
     empty_only = bool(counted_now) and len(core_now) == len(counted_now) and not _opened(connection, core_now)
-    known = bool(mine) or (bool(counted_now) and not (empty_only and _provisional(connection, org_id, counted_now)))
+    if empty_only and not mine and _provisional(connection, org_id, counted_now):
+        # a count of only repositories without an open pull request is none while rows of others are flagged: they get
+        # no current count either, so no list shows a row of theirs the settlement did not take back, such as the last
+        # one, closed since the pages (Review 2 of #5545 at 17d86f3)
+        counted_now = _counted_none(repos, asked_for)
+    known = bool(mine) or bool(counted_now)
     # without a known count the core rows keep the flag the pages give them (`store`, `LIKELY`): nothing shows them, and
-    # a settlement that took it back would turn every row against the next page (Review 2 of #5545 at 4bb34f7); a count
-    # of only repositories without an open pull request is none while rows of others are flagged (`_provisional`)
+    # a settlement that took it back would turn every row against the next page (Review 2 of #5545 at 4bb34f7)
     moved = [
         _flip(connection, flip(source), {"org": org_id, "repos": of, "created": mine})
         for source in SOURCES
@@ -1281,6 +1286,15 @@ def settle(
     }
     connection.execute(COUNTED, values)
     return before is None or _said(before[0]) != _said(repos) or any(moved) or changed > 0
+
+
+def _counted_none(repos: list[dict[str, Any]], asked_for: int) -> list[str]:
+    """Take the current count of every entry back, each of the setting then `UNCOUNTED`; the repositories with a current
+    count left, none."""
+    for place, entry in enumerate(repos):
+        if entry["current"]:
+            entry["current"], entry[UNCOUNTED] = False, place < asked_for
+    return []
 
 
 def _kept(entry: Mapping[str, Any], since: datetime) -> bool:
