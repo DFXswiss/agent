@@ -125,7 +125,14 @@ a start transition waits at most for the current page's commit.
     session (`not_found`) ⇒ `stopped` at once; an unreachable guest or another refusal leaves `stopping` for the next
     reconcile run.
     The `session.control` hint and interrupt/suspend are RUN-05.
-24. `VmManager.on_unreachable` (VM-02 health pass) fails the VM's active sessions with `guest_unreachable`.
+24. `VmManager.on_unreachable` (VM-02 health pass) treats the sessions of the VM by the rule of a lost VM (HOT-38), with the same code (`SessionService._vm_away`).
+    A `suspended` session, one being resumed and a resting child (`idle` or `suspended`) are left as they are.
+    A `working` or `idle` main session becomes `suspended` with the reason `vm_lost`, a `working` one through `idle`.
+    Only a session still starting, one that is `stopping` and a child that was not resting fail `guest_unreachable`.
+    The reason `vm_lost` is used for both cases, because the hub reads exactly the reasons of `agent_hub.sessions.derive.CUT_REASONS` as a turn the platform cut off, and a reason it does not know would count as a turn that ended.
+    The VM is stopped and started again with its own disk, so a session its guest had suspended is still `suspended` there and its next prompt resumes it on that VM.
+    A session whose agent ran when the VM stopped (the `working` or `idle` main session suspended here, an `idle` child) is reported `failed` with `agent_exited` by the guest of the VM that runs again.
+    The hub then repeats a cut-off turn, and otherwise the task's next prompt starts a main session from its newest context checkpoint.
     `touch(vm_id)` is called once per successful start; the idle stop of VM-02 already counts active session states
     and session timestamps, so a call per transition is not needed.
 

@@ -392,10 +392,10 @@
 - since WP-00 (2026-12-21, #1966): the hub sends `decisions.idle.vm_s`; `VM_IDLE_SECONDS` is not read.
 
 ### VM-25  Health probe consequences
-- where: `src/agent_runner/vm/lifecycle.py` `VmManager.health_pass` (1675), `_unhealthy` (1707); `src/agent_runner/vm/tasks.py` (51)
+- where: `src/agent_runner/vm/lifecycle.py` `VmManager.health_pass` (2336), `_unhealthy` (2396); `src/agent_runner/vm/tasks.py` (69)
 - names: `agent_runner.vm.lifecycle:VmManager.health_pass`, `agent_runner.vm.lifecycle:VmManager._unhealthy`, `agent_runner.vm.lifecycle:UNHEALTHY_LIMIT`, `agent_runner.vm.tasks:HEALTH_INTERVAL_S`
 - kind: measure-decide, retry-policy, local-state
-- decides: after three failed probes (5 s apart) the VM's sessions are failed `guest_unreachable` and the VM restarted once; a second time it is stopped.
+- decides: after three failed probes (5 s apart) the VM's sessions are handed to the session area (SE-16: what rests is left as it is, only a session still starting or a child that was not resting fails `guest_unreachable`) and the VM restarted once; a second time it is stopped.
 - inputs: guest health, in-memory counters `_failures`, `_recovered`.
 - hub knows today: the outcomes (session failures, VM states).
 - two devices differ: counters are lost at a restart; sessions are failed after 15 s here, later elsewhere.
