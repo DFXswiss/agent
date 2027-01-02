@@ -212,7 +212,10 @@ def test_a_device_of_the_workgroup_reads_one_link(checkpoints: Checkpoints) -> N
     path = f"/v1/device/pr-links/{scene.wg}/1/{TAG}"
     single = {"task_id": task, "session_id": session, "linked_by": None, "sealed": body, "created_at": at, **OPEN}
     for device in (None, scene.other_device):  # `opened_as`: no row says yet how the session came to the pull request
-        assert error(checkpoints.client(device).get(path)) == (200, {**single, "opened_as": None, "opened_as_by_id": True})
+        assert error(checkpoints.client(device).get(path)) == (
+            200,
+            {**single, "opened_as": None, "opened_as_by_id": True},
+        )
     assert error(checkpoints.client(scene.other_device).get(f"/v1/device/pr-links/{scene.wg}/1/{OTHER}")) == (
         404,
         {"error": "not_found"},
