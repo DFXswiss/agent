@@ -4,6 +4,7 @@ requests a second command saves, and everything that makes a kept answer not cou
 from __future__ import annotations
 
 import json
+import shutil
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -15,7 +16,11 @@ from agent_platform import kept, state
 from agent_platform.account import PLATFORM_LOG
 
 from .conftest import Tool
+from .fakes.sessions import add_session, state_of
+from .fakes.subscriptions import add
 from .hubfake import HubFake, User
+from .test_session_subscriptions import _block, _now, _served
+from .test_subscriptions import body, reading, sealed
 from .test_tasks import default_wg
 
 CONFIG = "/v1/config"
@@ -82,6 +87,24 @@ def test_a_second_reading_command_asks_only_for_what_can_have_changed(shown: Sho
     directory = shown.tool.home / state.KEPT_DIR
     assert directory.stat().st_mode & 0o777 == 0o700
     assert {file.stat().st_mode & 0o777 for file in directory.iterdir()} == {0o600}
+
+
+def test_a_session_is_shown_with_what_an_earlier_command_kept(shown: Shown, hub: HubFake, account: User) -> None:
+    served = _served(add(hub, account.id, sealed(hub, account, body(name="Team")), reading(40.0)), account.id, 1.0)
+    session = add_session(hub, shown.task)
+    state_of(hub).served[session] = _block("subscription", _now(served), served)
+
+    def show() -> None:
+        code, found = shown.tool.run("session", "show", "--session", session)
+        assert code == 0, found
+        assert found["subscriptions"]["now"]["name"] == "Team"
+
+    kinds = {PLATFORM_LOG, kept.WRAPS, CONFIG}
+    shutil.rmtree(shown.tool.home / state.KEPT_DIR)
+    assert kinds & {path for path, _query in asked(hub, show)}
+    again = asked(hub, show)
+    assert not kinds & {path for path, _query in again}
+    assert logs(again) == []
 
 
 def test_a_longer_log_is_read_from_the_kept_entries_on(shown: Shown, hub: HubFake, account: User) -> None:

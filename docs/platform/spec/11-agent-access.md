@@ -568,7 +568,7 @@ Keys and pairing that live only on this computer: Contradicts [E-50](../KONZEPT.
 Files with other modes, owners or symlinks are refused (`state_damaged`).
 On `key_revoked` the tool
 deletes both files.
-`kept/` (`0700`, its files `0600`, `agent_platform.kept`) keeps what the hub answered to the commands `task show`, `task list` and `pr list|show|who|responsible`: the membership logs, the platform log, the sealed wraps and `GET /v1/config`.
+`kept/` (`0700`, its files `0600`, `agent_platform.kept`) keeps what the hub answered to the commands `task show`, `task list`, `session show` and `pr list|show|who|responsible`: the membership logs, the platform log, the sealed wraps and `GET /v1/config`.
 No opened key is ever in it, a file counts only for the agent and the hub it was read for, and the directory goes with the state.
 A kept membership log is the whole log while its head is the `log_head` the same command read from `GET /v1/me`; with another head the tool asks only for the entries after the kept ones.
 The platform log, the wraps and the configuration count for 60 s; the platform log is then asked for its new entries only.
