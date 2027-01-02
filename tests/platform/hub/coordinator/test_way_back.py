@@ -908,17 +908,22 @@ def test_malformed_others_stop_no_end_and_hide_no_other_row(ops: Ops, others: ob
     assert last == [("task.mode_off", reason)]
 
 
-@pytest.mark.parametrize("head", [["x"], "no\u00b7sha"], ids=["a list", "no SHA"])
-def test_a_head_no_row_can_name_stops_no_end(ops: Ops, head: object) -> None:
-    """Red before: the audit refused the row of a kept head of another form, which undid the switch-off."""
+@pytest.mark.parametrize("reason", [modes.PERSON, modes.SESSION])
+@pytest.mark.parametrize(
+    "fields",
+    [{"head": ["x"]}, {"head": "no\u00b7sha"}, {"number": 2**53}],
+    ids=["a list", "no SHA", "a number above the audit's bound"],
+)
+def test_a_pull_request_no_row_can_name_stops_no_end(ops: Ops, fields: dict[str, Any], reason: str) -> None:
+    """Red before: the audit refused the row of a kept head or number of another form, which undid the switch-off."""
     task, _session_id, _repo, _at = _driven(ops)
-    ops.desk.execute(
-        "UPDATE hub.task_mode SET driver_state = driver_state || %s WHERE task_id = %s", Jsonb({"head": head}), task
-    )
-    _hub_ends(ops, task, modes.PERSON)
-    assert _ends(ops) == []
+    broken = {**_driver(ops, task), **fields}
+    others = Jsonb({store.OTHERS: {store.key_of(REPO, NUMBER + 1): broken}})
+    ops.desk.execute("UPDATE hub.task_mode SET driver_state = driver_state || %s WHERE task_id = %s", others, task)
+    _hub_ends(ops, task, reason)
+    assert _ends(ops) == [("hub", {"mode": store.MODE, "step": machine.OBSERVE, "head": HEAD})]
     last = ops.desk.rows("SELECT action, detail ->> 'reason' FROM hub.audit ORDER BY seq DESC LIMIT 1")
-    assert last == [("task.mode_off", modes.PERSON)]
+    assert last == [("task.mode_off", reason)]
 
 
 @WAYS
@@ -1574,6 +1579,137 @@ def test_a_state_that_cannot_be_read_stops_no_mode() -> None:
     broken = {name: value for name, value in good.items() if name != "since"}
     stored = {**broken, store.OTHERS: {key: good}}
     assert store.resumed({**stored, failing.FAILED: {key: {"count": 1}}}, now) == stored
+
+
+SWITCHED = datetime.fromisoformat("2026-12-31T08:00:00+00:00")
+WAITS = {"wait_reason": machine.CHECKS_PENDING}
+UNGIVEN = _held(machine.REVIEW_1, delivered=False).json(SWITCHED)["order"]
+BROKEN, BROKEN_HEAD = NUMBER + 2, "e" * 40
+"""The pull request whose kept state is malformed, beside `NUMBER` and `NUMBER + 1`, whose states are whole."""
+
+
+def _checking(number: int, head: str) -> dict[str, Any]:
+    """The kept state of a pull request that waits for its checks."""
+    state = machine.State(step=machine.CHECKS, repo=REPO, number=number, head=head, since=SWITCHED)
+    return {**state.json(SWITCHED), **WAITS}
+
+
+def _keep(ops: Ops, fields: dict[str, Any], *, own: bool) -> str:
+    """A task in the mode with three open pull requests, whose kept states are written to its row: the one with the
+    malformed `fields` is the task's `own` newest or stands among the others."""
+    task, _session_id = _on(ops)
+    repo = _pull(ops, task)
+    _another(ops, task, repo, NUMBER + 1, NEXT_HEAD)
+    _another(ops, task, repo, BROKEN, BROKEN_HEAD)
+    broken = {**_checking(BROKEN, BROKEN_HEAD), **fields}
+    first, second = _checking(NUMBER, HEAD), _checking(NUMBER + 1, NEXT_HEAD)
+    beside = {store.key_of(REPO, NUMBER): first}
+    beside |= {store.key_of(REPO, NUMBER + 1): second} if own else {store.key_of(REPO, BROKEN): broken}
+    state = {**(broken if own else second), store.OTHERS: beside}
+    ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(state), task)
+    return task
+
+
+def _expected(row: dict[str, Any], *, own: bool, broken: bool, heads: bool) -> list[dict[str, Any]]:
+    """The rows of `_keep`'s pull requests in their order, `row` with the head of each (`heads`) and the number of each
+    but the task's newest; the one of the malformed state only when `broken`."""
+    kept = [(NUMBER, HEAD), (NUMBER + 1, NEXT_HEAD), (BROKEN, BROKEN_HEAD)]
+    newest = kept.pop(2 if own else 1)
+    return [
+        {**row, **({"head": head} if heads else {}), **({} if number == newest[0] else {"number": number})}
+        for number, head in [newest, *kept]
+        if broken or number != BROKEN
+    ]
+
+
+def _off_and_on(ops: Ops, task: str, *, own: bool, ended: bool, waits: bool) -> None:
+    """The hub ends the mode and a person switches it on: both hold, every whole state has its row of the end and of its
+    wait, and the malformed one those the audit takes."""
+    _hub_ends(ops, task, modes.CHOOSER_LEFT)
+    assert _reason(ops, task)[:3] == ("off", "web", modes.CHOOSER_LEFT)
+    row = {"mode": store.MODE, "step": machine.OBSERVE}
+    assert [detail for _actor, detail in _ends(ops)] == _expected(row, own=own, broken=ended, heads=True)
+    before = len(audit_rows(ops.desk, "task.mode_driver"))
+    _mode_on(ops, task)
+    assert _modes(ops, task) == [("coordinator", "on", "web")]
+    row = {"mode": store.MODE, "step": machine.CHECKS, "reason": machine.CHECKS_PENDING}
+    added = [item[3] for item in audit_rows(ops.desk, "task.mode_driver")[before:]]
+    assert added == _expected(row, own=own, broken=waits, heads=False)
+
+
+NO_PULL: list[dict[str, Any]] = [
+    *({"number": value} for value in (2**53, 10**400, 0, -1, 1.5, True, "7", None, [7])),
+    *({"head": value} for value in (["x"], {"a": 1}, 7, True, None, "E" * 40, "e" * 41, "no\u00b7sha")),
+    *({"repo": value} for value in (["x"], {"a": 1}, 7, True)),
+]
+"""Fields by which no row can name the pull request: it has no row at all."""
+NO_WAIT: list[dict[str, Any]] = [
+    *({"step": value} for value in ({"a": 1}, ["x"], 7, True, None, "No step", "s" * 33)),
+    *({"wait_reason": value} for value in ("reason_of_a_newer_hub", "r" * 300, ["x"], {"a": 1}, 7, True)),
+    *({"wait_code": value} for value in ("No code", "c" * 33, ["x"], {"a": 1}, 7, True)),
+    *({"wait_read": {"read_status": value}} for value in (99, 2**53, True, "200")),
+    *({"wait_read": value} for value in ({"read_remaining": 2**53}, {"read_at": "today"}, {"of_a_newer_hub": 1})),
+]
+"""Fields that only the row of the wait takes: the one of the end stays."""
+NO_COUNT: list[dict[str, Any]] = [
+    {"rounds": "3", "order": UNGIVEN},
+    {"rounds": ["3"], "total": 3, "order": UNGIVEN},
+    {"rounds": None, "total": 3, "order": UNGIVEN},
+]
+"""Rounds nobody can count back when the job no session got is withdrawn; no row names them."""
+
+
+def _named(fields: dict[str, Any]) -> str:
+    return " ".join(f"{name}={str(value)[:24]}" for name, value in fields.items())
+
+
+@pytest.mark.parametrize("own", [True, False], ids=["the newest", "beside"])
+@pytest.mark.parametrize(
+    ("fields", "ended", "waits"),
+    [
+        pytest.param({}, True, True, id="whole"),
+        *(pytest.param(fields, False, False, id=_named(fields)) for fields in NO_PULL),
+        *(pytest.param(fields, True, False, id=_named(fields)) for fields in NO_WAIT),
+        *(pytest.param(fields, True, True, id=_named(fields)) for fields in NO_COUNT),
+    ],
+)
+def test_a_malformed_kept_state_undoes_no_switch_and_hides_no_other_row(
+    ops: Ops, fields: dict[str, Any], *, own: bool, ended: bool, waits: bool
+) -> None:
+    """Red before: the audit refused a row such a state gave, or the state raised where it was compared or counted, so
+    the whole switch was undone."""
+    _off_and_on(ops, _keep(ops, fields, own=own), own=own, ended=ended, waits=waits)
+
+
+@pytest.mark.parametrize("own", [True, False], ids=["the newest", "beside"])
+@pytest.mark.parametrize("digits", ["1e5000", "1" + "0" * 400 + ".5"], ids=["too many digits", "no finite fraction"])
+def test_a_number_python_cannot_read_or_keep_undoes_no_switch(ops: Ops, digits: str, *, own: bool) -> None:
+    """Red before: `jsonb` takes both numbers, but reading the first one failed, and the second one came back as
+    infinity, which the database refuses."""
+    task = _keep(ops, {}, own=own)
+    path = ["rounds"] if own else [store.OTHERS, store.key_of(REPO, BROKEN), "rounds"]
+    ops.desk.execute(
+        "UPDATE hub.task_mode SET driver_state = jsonb_set(driver_state, %s::text[], %s::jsonb) WHERE task_id = %s",
+        path,
+        digits,
+        task,
+    )
+    _off_and_on(ops, task, own=own, ended=False, waits=False)
+
+
+@pytest.mark.parametrize("others", ["no object", ["a", "list"], 7, {"a": "no state"}, {"b": None}])
+def test_malformed_others_stop_no_start_and_hide_no_wait(ops: Ops, others: object) -> None:
+    """The switch-on beside `test_malformed_others_stop_no_end_and_hide_no_other_row`."""
+    task, _session_id = _on(ops)
+    _pull(ops, task)
+    state = {**_checking(NUMBER, HEAD), store.OTHERS: others}
+    ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(state), task)
+    _hub_ends(ops, task, modes.CHOOSER_LEFT)
+    before = len(audit_rows(ops.desk, "task.mode_driver"))
+    _mode_on(ops, task)
+    added = [item[3] for item in audit_rows(ops.desk, "task.mode_driver")[before:]]
+    assert added == [{"mode": store.MODE, "step": machine.CHECKS, "reason": machine.CHECKS_PENDING}]
+    assert _driver(ops, task) == _checking(NUMBER, HEAD)
 
 
 def test_the_newest_state_of_a_pull_request_counts() -> None:

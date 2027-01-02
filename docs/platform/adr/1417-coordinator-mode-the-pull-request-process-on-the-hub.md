@@ -865,6 +865,7 @@ Every task the hub had enrolled stayed in the mode, where the machine repeated n
   When the mode goes on, the reason of each wait that still stands is written again (`coordinator.store.went_on`), because a decision writes a reason only when it changes.
   A pull request that ended or got a new head while the mode was off gets no such row; the next decision names what it waits for.
   After a person's or a session's switch-off the machine starts over, so no reason is written again.
+  A kept state never undoes a switch: the audit's own check judges each of these rows first, and one it refuses is logged and left out alone (`coordinator.store._auditable`).
 - **The session learns it, and somebody is responsible at once.**
   The guard's order of a pull request the kept driver state names waits neither for its ten minutes nor for its hour, once per pull request and switch-off, and its notice begins with the sentence that the session leads the pull request itself again (`agent_hub.openpulls.store._left_by_hub`, `agent_hub.notices.pull.LEFT_BY_HUB`).
   The switch-off notes the task for the job `coordinator.step` ([ADR-3487](3487-a-finished-pull-request-is-decided-at-once.md) point 5), which orders the notice within a second (`agent_hub.openpulls.jobs.owed`).

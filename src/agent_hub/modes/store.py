@@ -135,15 +135,15 @@ def _resumed(connection: Connection, task_id: UUID, name: str, now: datetime) ->
     if name != COORDINATOR:
         return None
     row = connection.execute(
-        "SELECT driver_state FROM hub.task_mode WHERE task_id = %s AND mode = %s AND state = 'off' AND reason = ANY(%s)"
-        " AND driver_state IS NOT NULL",
+        "SELECT driver_state::text FROM hub.task_mode WHERE task_id = %s AND mode = %s AND state = 'off'"
+        " AND reason = ANY(%s) AND driver_state IS NOT NULL",
         (task_id, name, list(ENDED_BY_HUB)),
     ).fetchone()
     if row is None:
         return None
     from agent_hub.coordinator import store as coordinator  # noqa: PLC0415 - the coordinator reads this module
 
-    return coordinator.resumed(row[0], now)
+    return coordinator.resumed(coordinator.stored_of(row[0]), now)
 
 
 def _tell_went_on(connection: Connection, task: TaskRow, state: dict[str, Any], now: datetime) -> None:
@@ -153,14 +153,14 @@ def _tell_went_on(connection: Connection, task: TaskRow, state: dict[str, Any], 
     coordinator.went_on(connection, task, state, now)
 
 
-def _end_rows(task: TaskRow, name: str, state: dict[str, Any] | None, now: datetime) -> list[AuditRow]:
-    """The hub's own rows of the end of the mode `coordinator` with the driver state `state`
-    (`agent_hub.coordinator.store.end_rows`); none for every other mode."""
-    if name != COORDINATOR:
+def _end_rows(task: TaskRow, name: str, state: str | None, now: datetime) -> list[AuditRow]:
+    """The hub's own rows of the end of the mode `coordinator` with the driver state `state`, its JSON text
+    (`agent_hub.coordinator.store.stored_of`, `end_rows`); none for every other mode."""
+    if name != COORDINATOR or state is None:
         return []
     from agent_hub.coordinator import store as coordinator  # noqa: PLC0415 - the coordinator reads this module
 
-    return coordinator.end_rows(task, state, now)
+    return coordinator.end_rows(task, coordinator.stored_of(state), now)
 
 
 def switch_on(
@@ -240,7 +240,7 @@ def switch_off(
         return False
     kept = connection.execute(
         "UPDATE hub.task_mode SET state = 'off', reason = %s, changed_at = %s, changed_by = %s,"
-        " op_id = COALESCE(%s, op_id) WHERE task_id = %s AND mode = %s RETURNING driver_state",
+        " op_id = COALESCE(%s, op_id) WHERE task_id = %s AND mode = %s RETURNING driver_state::text",
         (reason, now, actor.id, operation_id, task.id, name),
     ).fetchone()
     detail = {

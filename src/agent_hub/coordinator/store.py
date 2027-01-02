@@ -89,7 +89,9 @@ present head the newest by its time counts (`_taken_from`).
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
+import math
 import re
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -103,7 +105,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub import personwaits
-from agent_hub.audit.chain import AuditRow, append_audits
+from agent_hub.audit.chain import AuditRow, AuditRowInvalid, append_audits, validate_row
 from agent_hub.autofix import store as autofix
 from agent_hub.automerge import check_details, hubfacts, ignores, mergerules, reads, review_columns, visual_carry
 from agent_hub.automerge.rules import checks
@@ -2606,20 +2608,42 @@ def _others_of(stored: dict[str, Any]) -> tuple[Kept, Kept, Kept]:
     return found, {key: value for key, value in found.items() if key not in handed}, handed
 
 
+def stored_of(text: str) -> dict[str, Any]:
+    """The driver state from its JSON `text` in the database (an object by the check of `hub.task_mode`), for a switch
+    of the mode. A number of `jsonb` may have more digits than Python reads, which would fail the whole state, or be a
+    fraction Python reads as infinity, which the database refuses when the state is kept again: each is None here, so it
+    costs at most the state it is in."""
+    return cast(dict[str, Any], json.loads(text, parse_int=_integer, parse_float=_fraction))
+
+
+def _integer(text: str) -> int | None:
+    try:
+        return int(text)
+    except ValueError:  # more digits than `sys.get_int_max_str_digits`
+        return None
+
+
+def _fraction(text: str) -> float | None:
+    found = float(text)
+    return found if math.isfinite(found) else None
+
+
 def resumed(stored: dict[str, Any], now: datetime) -> dict[str, Any]:
     """The driver state the machine goes on from when the hub leads the task's pull requests again after it had ended
     the mode itself (`agent_hub.modes.store.switch_on`): what it knows of each pull request stays, so a review that
     still runs is not ordered a second time, and only a job no session got yet is withdrawn (`machine.handed_over`,
     `same`). Each state keeps its time (`_kept_at`), so one another task drove further meanwhile is still the newer one
-    (`_taken_from`). The hand-backs stay as they are, and so does a state the machine cannot read, which stops no other
-    one and not the mode; the failures are counted anew (`failing`)."""
+    (`_taken_from`). The hand-backs stay as they are, and so does a state the machine cannot read or go on from (a count
+    that is no number reads, and fails where a round is taken back), which stops no other one and not the mode; the
+    failures are counted anew (`failing`)."""
 
     def again(value: dict[str, Any]) -> dict[str, Any]:
-        state = failing.readable(value)
-        if state is None:
+        try:
+            state = machine.State.of(value)
+            after = machine.handed_over(state, now, same=True)
+            return value if after == state else {**after.json(now), "at": _kept_at(value)}
+        except Exception:  # whatever is wrong with it, as `failing.readable`; nothing in here asks the database
             return value
-        after = machine.handed_over(state, now, same=True)
-        return value if after == state else {**after.json(now), "at": _kept_at(value)}
 
     own = {key: value for key, value in stored.items() if key != FAILED}
     others_kept, pulls, _handed_backs = _others_of(own)
@@ -2627,53 +2651,58 @@ def resumed(stored: dict[str, Any], now: datetime) -> dict[str, Any]:
     return {**(again(own) if own else own), **({OTHERS: kept} if kept else {})}
 
 
-_HEAD = re.compile(r"[0-9a-f]{40}")
+def _auditable(task: TaskRow, details: Sequence[dict[str, Any]], now: datetime) -> list[AuditRow]:
+    """The hub's rows `task.mode_driver` of a switch of the mode with the `details` that kept states gave. The state is
+    JSON that `machine.State.of` takes as it is stored, and a row the audit refuses undoes the whole switch: so the
+    audit's own check (`validate_row`) judges each row here, and one it refuses is logged and left out alone. Nothing
+    else of the append is caught."""
+    found: list[AuditRow] = []
+    for detail in details:
+        row = audit_row(HUB, "task.mode_driver", task, now, detail=detail)
+        try:
+            validate_row(row)
+        except AuditRowInvalid as refused:  # its text names the field, never the value
+            LOG.warning("coordinator task=%s kept state without its audit row: %s", task.id, refused)
+            continue
+        found.append(row)
+    return found
 
 
-def _nameable(state: machine.State) -> bool:
-    """Whether an audit row can name the pull request of the kept `state`: a head and a number of the form the contract
-    of `task.mode_driver` asks for. `machine.State.of` takes both as they are stored, and the audit refuses a row of
-    another form, which would undo the whole switch."""
-    head: object = state.head
-    number: object = state.number
-    return isinstance(head, str) and _HEAD.fullmatch(head) is not None and type(number) is int and number > 0
+def _nameable(task: TaskRow, state: machine.State, now: datetime) -> bool:
+    """Whether the kept `state` names its pull request: its head and number as the audit takes them (`_auditable`), also
+    the number of the task's newest one, which its rows leave out, and a repository that is a text where there is one,
+    since the three are compared with the open pull requests (`went_on`)."""
+    repo: object = state.repo
+    named = {"mode": MODE, "step": machine.OBSERVE, "head": state.head, "number": state.number}
+    return isinstance(repo, str | None) and bool(_auditable(task, [named], now))
 
 
-def _kept_pulls(stored: dict[str, Any]) -> list[tuple[dict[str, int], machine.State]]:
+def _kept_pulls(task: TaskRow, stored: dict[str, Any], now: datetime) -> list[tuple[dict[str, int], machine.State]]:
     """The pull requests the machine drives by the driver state `stored`, each with the `extra` of its audit rows
     (`_rows`): the number of every one but the task's newest, as the contract of the rows has it. Left out are a task
-    without facts (`start`), a closed one, the hand-backs, a state the machine cannot read and one no row can name
-    (`_nameable`): none of them stops the switch of the mode, and the others keep their rows."""
+    without facts (`start`), a closed one, the hand-backs, a state the machine cannot read and one that names no pull
+    request (`_nameable`): none of them stops the switch of the mode, and the others keep their rows."""
     own = {key: value for key, value in stored.items() if key != FAILED}
     _all, pulls, _handed_backs = _others_of(own)
-    kept = [(False, failing.readable(own)), *((True, failing.readable(pulls[key])) for key in sorted(pulls))]
-    return [
-        ({"number": state.number} if beside and state.number is not None else {}, state)
-        for beside, state in kept
-        if state is not None and _nameable(state) and state.step not in (machine.START, machine.CLOSED)
-    ]
+    found: list[tuple[dict[str, int], machine.State]] = []
+    for beside, value in [(False, own), *((True, pulls[key]) for key in sorted(pulls))]:
+        state = failing.readable(value)
+        if state is None or state.step in (machine.START, machine.CLOSED) or not _nameable(task, state, now):
+            continue
+        found.append(({"number": cast(int, state.number)} if beside else {}, state))
+    return found
 
 
-def _append(connection: Connection, task: TaskRow, rows: list[dict[str, Any]], now: datetime) -> None:
-    if rows:
-        append_audits(connection, [audit_row(HUB, "task.mode_driver", task, now, detail=detail) for detail in rows])
-
-
-def end_rows(task: TaskRow, stored: dict[str, Any] | None, now: datetime) -> list[AuditRow]:
+def end_rows(task: TaskRow, stored: dict[str, Any], now: datetime) -> list[AuditRow]:
     """The hub's own rows of the end of the mode, whoever ended it (`agent_hub.modes.store.switch_off`, which appends
     them with its own row): one for each pull request the hub kept, with the step `observe` and the head, without a job
     or a reason. So whoever reads the rows alone (`figures`) sees that its job is withdrawn and that nobody names a
     reason of a wait from now on."""
-    return [
-        audit_row(
-            HUB,
-            "task.mode_driver",
-            task,
-            now,
-            detail={"mode": MODE, "step": machine.OBSERVE, "head": state.head, **extra},
-        )
-        for extra, state in _kept_pulls(stored or {})
+    ends = [
+        {"mode": MODE, "step": machine.OBSERVE, "head": state.head, **extra}
+        for extra, state in _kept_pulls(task, stored, now)
     ]
+    return _auditable(task, ends, now)
 
 
 _OPEN_HEADS = (
@@ -2687,16 +2716,19 @@ _OPEN_HEADS = (
 def went_on(connection: Connection, task: TaskRow, stored: dict[str, Any], now: datetime) -> None:
     """The machine goes on from the state `stored` (`resumed`): the reason of each wait that stands is named again after
     the rows of `end_rows`, since a decision writes a reason only when it changes (`_rows`). A pull request that ended
-    or got a new head while the mode was off waits for something else now: the next decision names it."""
-    named: list[tuple[tuple[str | None, int | None, str | None], list[dict[str, Any]]]] = []
-    for extra, state in _kept_pulls(stored):
+    or got a new head while the mode was off waits for something else now: the next decision names it. A reason the
+    audit refuses, for example one of a newer hub after its rollback, is left out (`_auditable`)."""
+    named: list[tuple[tuple[str | None, int | None, str | None], list[AuditRow]]] = []
+    for extra, state in _kept_pulls(task, stored, now):
         unnamed = replace(state, wait_reason=None, wait_code=None, wait_read=())
-        reasons = _rows(unnamed, state, extra=extra, started=False)[0]
+        reasons = _auditable(task, _rows(unnamed, state, extra=extra, started=False)[0], now)
         if reasons:
             named.append(((state.repo, state.number, state.head), reasons))
     if named:
         stands = {tuple(row) for row in connection.execute(_OPEN_HEADS, (task.id,)).fetchall()}
-        _append(connection, task, [row for key, reasons in named if key in stands for row in reasons], now)
+        rows = [row for key, reasons in named if key in stands for row in reasons]
+        if rows:
+            append_audits(connection, rows)
 
 
 def _kept_at(value: Mapping[str, Any]) -> str:
