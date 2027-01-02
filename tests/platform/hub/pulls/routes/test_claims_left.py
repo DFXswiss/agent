@@ -15,12 +15,20 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub.pulls import claims, frames, responsible
+from agent_hub.pulls import claims, frames, responsible, tasks
 from agent_hub.stream.bus import JOB_CHANNEL
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.support import Seed
-from tests.platform.hub.pulls.routes.test_claim_races import Write, close_task, link_row, new_task, race, stored
+from tests.platform.hub.pulls.routes.test_claim_races import (
+    Write,
+    close_task,
+    link_row,
+    new_task,
+    pull_row,
+    race,
+    stored,
+)
 
 REPO = "dfxswiss/left"
 NEW = "cafe0101-0000-7000-8000-000000000001"
@@ -117,13 +125,23 @@ def created(scene: Scene) -> tuple[Write, str | None, str | None]:
     return new_task(scene.desk, scene.seed, NEW), None, NEW
 
 
+def hold_claims(scene: Scene) -> Write:
+    """The claim lock of the repository, as a read and a step of the job hold it."""
+    return lambda connection: tasks.lock_claims(connection, UUID(scene.repo))
+
+
+def hold_row(scene: Scene) -> Write:
+    return scene.hold(1)
+
+
+@pytest.mark.parametrize("holder", [hold_row, hold_claims])
 @pytest.mark.parametrize("change", [linked, closed, reopened, created])
 def test_no_route_waits_for_a_held_row(
-    scene: Scene, change: Callable[[Scene], tuple[Write, str | None, str | None]]
+    scene: Scene, change: Callable[[Scene], tuple[Write, str | None, str | None]], holder: Callable[[Scene], Write]
 ) -> None:
     write, before, after = change(scene)
     assert (scene.kept(1)[1], scene.marks()) == (before, [])
-    assert not race(scene.desk, scene.hold(1), write)
+    assert not race(scene.desk, holder(scene), write)
     # the row waits for the job, a decision does not
     assert (scene.kept(1)[1], scene.decided(1), scene.marks()) == (before, after, [1])
     assert scene.drain() == 1
@@ -150,7 +168,7 @@ def test_the_free_rows_are_stored_with_the_change(scene: Scene) -> None:
 
 
 def test_the_job_waits_for_no_row_either(scene: Scene) -> None:
-    """It holds the claim lock, for which routes wait: a row that is still held is marked anew for the next pass."""
+    """It holds the claim lock, for which the writers of titles wait: a row still held is marked for the next pass."""
     task = scene.task()
     for number in (1, 2):
         scene.seed.pull(scene.repo, number)
@@ -168,20 +186,35 @@ def test_the_job_waits_for_no_row_either(scene: Scene) -> None:
 
 def test_a_new_task_and_the_job_see_each_other(scene: Scene) -> None:
     """The title of the pull request names the new task, whose claim by another task ended but still waits for the row.
-    The new task takes the claim lock for it all the same. Without that the job would not see the task, the task would
+    The new task counts it all the same, in either order. Without that the job would not see the task, the task would
     take the row for claimed, and the pull request would stay without its task."""
-    scene.seed.pull(scene.repo, 1, title=f"{NEW[:8]} - Invented change")
-    worker = scene.task()
-    scene.write(scene.link(1, worker))
-    assert not race(scene.desk, scene.hold(1), close_task(worker))
-    assert (scene.kept(1), scene.marks()) == ((True, worker), [1])
-    newest = scene.desk.fleet.rows("SELECT max(id) FROM hub.core_pull_claim_due")[0][0]
 
     def step(connection: Any) -> None:
+        newest = connection.execute("SELECT max(id) FROM hub.core_pull_claim_due").fetchone()[0]
         claims.step(connection, UUID(scene.repo), newest)
 
-    assert race(scene.desk, new_task(scene.desk, scene.seed, NEW), step)
-    assert (stored(scene.desk, scene.repo, 1), scene.marks()) == (NEW, [])
+    for number, task, job_first in ((1, NEW, False), (2, NEW.replace("cafe0101", "cafe0102"), True)):
+        scene.seed.pull(scene.repo, number, title=f"{task[:8]} - Invented change")
+        worker = scene.task()
+        scene.write(scene.link(number, worker))
+        assert not race(scene.desk, scene.hold(number), close_task(worker))
+        assert (scene.kept(number), scene.marks()) == ((True, worker), [number])
+        create = new_task(scene.desk, scene.seed, task)
+        if job_first:
+            assert not race(scene.desk, step, create)
+            assert (scene.decided(number), scene.marks()) == (task, [number])
+            scene.drain()
+        else:
+            assert race(scene.desk, create, step)
+        assert (stored(scene.desk, scene.repo, number), scene.marks()) == (task, [])
+
+
+def test_a_link_of_a_pull_request_whose_row_nobody_sees_yet_is_kept(scene: Scene) -> None:
+    """The holder of the claim lock writes the pull request itself: the mark names it by its number."""
+    task = scene.task()
+    assert not race(scene.desk, pull_row(scene.seed, scene.repo, 7), scene.link(7, task, "created"))
+    assert (scene.kept(7), scene.decided(7), scene.marks()) == ((False, None), task, [7])
+    assert (scene.drain(), scene.kept(7), scene.marks()) == (1, (True, task), [])
 
 
 def test_many_marks_are_settled_in_steps(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:

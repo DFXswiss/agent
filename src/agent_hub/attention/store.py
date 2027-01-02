@@ -567,9 +567,14 @@ def _send_inputs(connection: Connection, query: str, params: Any) -> psycopg.Cur
     setting after it. By itself PostgreSQL never keeps the plan of `_INPUTS_ALL`: it expects ten tasks where a call
     names one, so a plan for the one looks cheaper each time. Planning its some 700 expressions took about 11 ms,
     running it 1 to 2 ms, under the audit lock. Every part of it names its rows by ID, so the one plan reads the same
-    rows by the same indexes."""
+    rows by the same indexes.
+
+    Prepared at its first use on a connection: the plan is kept only for a prepared statement, and by itself psycopg
+    prepares one at its sixth use. The connections are prepared before they are lent (`rehearse`), but not one that was
+    opened after a restart of the database or that dropped the statement for others: there the next five refreshes
+    planned it again, 10 to 60 ms each beside a push, while every audited route waited (ADR-3826, fifth amendment)."""
     connection.execute(_ONE_PLAN)
-    sent = connection.execute(query, params)
+    sent = connection.execute(query, params, prepare=True)
     connection.execute(_PLANS_BACK)
     return sent
 

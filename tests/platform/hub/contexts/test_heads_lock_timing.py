@@ -22,7 +22,7 @@ claim lock.
 Each time counts from before the holder's locking statement, so a figure holds that statement too and is more than the
 time of the request that was sent. It ends with the answer: the scheduler's worker places the session of a created or
 reopened task after it, as in production beside the other requests, and the client does not wait for it
-(`scheduler_hold.unwaited`).
+(`scheduler_hold.unwaited`). The routes borrow from the pools of the served hub (`hub_pool`).
 
 The figures before and after the holds were shortened and before and after the routes stopped waiting for them: see
 ADR-3826, fourth amendment, point 5, and fifth amendment.
@@ -53,7 +53,7 @@ from agent_hub.automerge import heads
 from agent_hub.coordinator import light
 from agent_hub.crypto import context
 from agent_hub.crypto.ids import uuid7
-from agent_hub.db.pool import open_pool, transaction
+from agent_hub.db.pool import HubPool, open_pool, open_served_pool, transaction
 from agent_hub.http import limits as http_limits
 from agent_hub.http import maximum
 from agent_hub.operations import limits
@@ -320,7 +320,7 @@ class Bench:
 
     def once(self, holder: Callable[[], Callable[[], object]]) -> Took:
         """One round: the holder, all that run beside it started the moment it holds, and the job `pulls.claims`, a pass
-        after the end of each, the last one after the end of all."""
+        after the end of each, the last one after the end of all (`stored`: everything the routes left is stored)."""
         self.hub.clock.advance(1)
         self.owner.execute(READY, (self.repo,))
         number = OPEN - next(self.count) % (OPEN // 4)
@@ -349,15 +349,6 @@ class Bench:
             ended[name] = time.perf_counter()
             woken.set()
 
-        def job() -> None:
-            try:
-                while not over.is_set():
-                    woken.wait()
-                    woken.clear()
-                    claims.drain(self.context)
-            except BaseException as error:
-                failures.append(error)
-
         self.locked.clear()
         self.asked.clear()
         self.holding = threading.Thread(target=run, args=("held", hold))
@@ -365,7 +356,7 @@ class Bench:
         assert self.locked.wait(30), "the holder never locked the rows"
         locked = time.perf_counter()
         threads = [threading.Thread(target=run, args=item) for item in waiting.items()]
-        settling = threading.Thread(target=job)
+        settling = threading.Thread(target=self.settle, args=(woken, over, failures))
         settling.start()
         with unwaited():
             for thread in threads:
@@ -375,18 +366,47 @@ class Bench:
         over.set()
         woken.set()
         settling.join(60)
+        ended["stored"] = time.perf_counter()
         assert failures == []
+        assert self.owner.execute("SELECT count(*) FROM hub.core_pull_claim_due").fetchone() == (0,)
         assert (self.claimed(closing), self.claimed(opening), self.responsible(new)) == (0, LINKS, LINKS)
         self.owner.execute(CLOSED_AGAIN, (opening,))
         [began] = self.asked
         waited = {name: (at - began) * 1000 for name, at in ended.items()}
         return Took((locked - began) * 1000, waited.pop("held"), waited)
 
+    def settle(self, woken: threading.Event, over: threading.Event, failures: list[BaseException]) -> None:
+        """The job `pulls.claims` as the hub runs it: a wake begins a pass, two passes begin at least its spacing apart,
+        and one that was under way at the end of all others is followed by one more, as the wake of its new marks."""
+        try:
+            last = False
+            while not last:
+                woken.wait()
+                last = over.is_set()
+                woken.clear()
+                began = time.perf_counter()
+                claims.drain(self.context)
+                if not last:
+                    time.sleep(max(0.0, claims.SPACING_SECONDS - (time.perf_counter() - began)))
+        except BaseException as error:
+            failures.append(error)
+
     def claimed(self, first: int) -> int:
         return int(self.owner.execute(CLAIMED, (self.repo, first, first + LINKS - 1)).fetchone()[0])
 
     def responsible(self, task: str) -> int:
         return int(self.owner.execute(NAMED, (self.repo, task)).fetchone()[0])
+
+
+@pytest.fixture
+def hub_pool(migrated_db: HubDatabase) -> Iterator[HubPool]:
+    """The served hub's pools as `agent_hub.app` opens them (`open_served_pool`), not the smaller pool of the other hub
+    tests: every connection is open and holds the plans of its rehearsal, as for the routes in production."""
+    opened = open_served_pool(parse_connection_string(migrated_db.writer_url))
+    try:
+        yield opened
+    finally:
+        opened.close()
 
 
 @pytest.fixture

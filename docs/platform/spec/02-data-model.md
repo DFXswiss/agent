@@ -3014,7 +3014,7 @@ The backup exports none of them: a restored hub projects its audit again.
     Everything else writes the job `evaluation.hold` (`agent_hub.evaluation.hold`), one row per transaction by its key and only while its head and `changed_at` are the ones it read, skipping a row another writer holds.
     `responsible_task` is the task of the rule of ADR-1137 §6 (the rows, else the title match), kept by the database in the transaction of every write of its inputs, with the locks and their order below;
     the writes are (`hub.core_pull_claimed()`) a pull request written or its title changed, a link written, a task closed or opened again, a task created whose prefix a title names, and a repository's `coordinated` changed;
-    a link, a close, a reopening and a new task never wait for a row another transaction holds: they leave a mark in `core_pull_claim_due` and the row keeps the value from before for a moment;
+    a link, a close, a reopening and a new task only try the repository's claim lock and never wait for it or for a row another transaction holds: where one is held they leave a mark in `core_pull_claim_due` and the row keeps the value from before for a moment;
     whoever decides by the task reads it with `hub.core_pull_task_now()`, which applies the rule itself while a mark stands (`agent_hub.pulls.responsible`);
     a link of role `created` takes its task's lock shared, as a working link does;
     the advisory lock of an organization and a task prefix is one of 256 in all (`hub.core_pull_title_lock`: the key of `core_pull_title:<bucket>`, the bucket the hash of the organization and the prefix together modulo 256), so a transaction of many tasks or titles holds at most 256, whatever the number of organizations, and two prefixes of one bucket only wait for each other;
@@ -3036,7 +3036,7 @@ The backup exports none of them: a restored hub projects its audit again.
     each computes it only after the locks that serialise concurrent writers: the transaction-level advisory lock of the repository (`core_pull_claimed:<repo_id>`) in all three,
     and the transaction-level advisory lock of the task (`core_pull_task_state:<task_id>`), shared by a working row and exclusive only by a close or reopen
     (no lock of the task's row: the hub's other writers of `hub.task` never wait for a working row; a backup restore, alone on the database, takes none: setting `agent_hub.restoring`).
-    Lock order for every writer of `hub.task` and of the claims: the global audit lock (`AUDIT_LOCK`), then the task (its row, then its advisory lock), then the repositories' advisory locks (a close or reopen in the order of their keys), then the `core_pull` rows;
+    Lock order for every writer of `hub.task` and of the claims: the global audit lock (`AUDIT_LOCK`), then the task (its row, then its advisory lock), then the repositories' advisory locks (a link, a close, a reopening and a new task only try them), then the `core_pull` rows;
     a device's involvement row takes the audit lock before it writes its link (`agent_hub.contexts.involvement.register`), a close or reopen takes it in the trigger before the task's lock, the writers of a pull request or a title link take only the repository's lock and the rows.
     The writers of a repository's heads (the reader's reconciliation and read, the hand-off of a push and of a check) take the transaction-level advisory lock `core_heads:<repo_id>` after the row of `core_repo`,
     and before the repository's claim lock and the rows of `core_branch`, `core_pull` and `core_check` (`agent_hub.pulls.locks`, ADR-3826, third amendment).
@@ -3128,7 +3128,7 @@ The backup exports none of them: a restored hub projects its audit again.
     The job `glance.stages` reads the stored merges of the release pull requests through the second index.
 - Table: `core_pull_claim_due` ([ADR-3826](../adr/3826-the-hub-judges-the-database-change-notice.md), fifth amendment, hub migration `20270102101500_core_pull_claim_due`)
   - Columns: `id` bigint identity PK, `repo_id` uuid, `number` integer, index (`repo_id`, `number`); the writer may read, insert and delete
-  - Notes: a mark per pull request whose `claimed` and `responsible_task` a link, a close, a reopening or a new task moved while another transaction held its row, inserted in the transaction of the change (`hub.core_pull_claim_store()`, which writes the free rows at once).
+  - Notes: a mark per pull request whose `claimed` and `responsible_task` a link, a close, a reopening or a new task moved while another transaction held its row or the repository's claim lock, inserted in the transaction of the change (`hub.core_pull_claim_store()`, which writes the free rows at once, and `hub.core_pull_claim_leave()`).
     The commit wakes the job `pulls.claims` (`hub_job_wake`, `agent_hub.pulls.claims`), which waits for the holder, stores what the rule says, removes the marks it read and sends the frame `pulls`; its pass every 60 s is only the safety net.
     History class `3c`, not exported.
 - Table: `core_pull_task` [AO] **(new, ADR-1137)**

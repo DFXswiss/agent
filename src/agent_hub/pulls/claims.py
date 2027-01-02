@@ -2,14 +2,16 @@
 `20270102101500_core_pull_claim_due`).
 
 A link of a task, a closed or reopened task and a new one change `claimed` and `responsible_task` of core pull requests.
-The trigger `hub.core_pull_claimed()` stores them in the transaction of the change where the row is free. Where another
-transaction holds it - a push, a reconciliation or a read (`agent_hub.pulls.locks`) -, the route does not wait: the
-trigger leaves a mark in `hub.core_pull_claim_due`, and the job `pulls.claims` (`drain`) stores them.
+The trigger `hub.core_pull_claimed()` stores them in the transaction of the change where the row and the claim lock of
+its repository are free. Where another transaction holds one of them - a push, a reconciliation, a read
+(`agent_hub.pulls.locks`) or this job -, the route does not wait: the trigger leaves a mark in
+`hub.core_pull_claim_due`, and the job `pulls.claims` (`drain`) stores them.
 
-A step takes the lock of the repository's heads first, so it waits for the holder's end while it holds nothing, and then
-the claim lock, under which every mark is written. So it reads the marks, the links and the tasks of every change whose
-mark it removes. It never waits for a row either, since routes wait for the claim lock: a row somebody still holds gets
-a new mark (`hub.core_pull_claim_store()`), whose commit is the next pass.
+A step takes the lock of the repository's heads first, so it waits for the holder's end while it holds nothing, and
+then the claim lock, so nobody stores an older value after it. It reads the marks before it asks the rule: a mark
+commits with its change, so the rule sees every change whose mark the step removes, and a mark written meanwhile stays.
+It never waits for a row, since the writers of titles wait for the claim lock: a row somebody still holds gets a new
+mark (`hub.core_pull_claim_store()`), whose commit is the next pass.
 
 Until then the row keeps the value from before the change, for about as long as the route waited before. Lists, filters
 and notices read it so and follow with the frame below. Whoever decides by the responsible task reads
@@ -46,7 +48,8 @@ AGAIN_SECONDS = 1.0
 """When a pass looks again after one that failed."""
 LOST = "pulls.claims: the timed pass found %d mark(s), no event woke the job (a defect of the event path)"
 MARKS_MAX = 50
-"""The marks one step settles, so that it holds the claim lock, for which routes wait, for a moment only."""
+"""The marks one step settles, so that it holds the claim lock, for which a read waits and beside which
+routes leave marks, for a moment only."""
 _NEWEST: LiteralString = "SELECT max(id) FROM hub.core_pull_claim_due"
 _REPOS: LiteralString = (
     "SELECT r.id, r.org_id FROM hub.core_repo r WHERE r.id IN (SELECT d.repo_id FROM hub.core_pull_claim_due d"

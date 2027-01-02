@@ -25,12 +25,12 @@ them, and two of them could each wait for a row the other one held. They follow 
    since every writer of a head holds the lock of its commit (point 1).
 
 All four run in the background, in short transactions without a request to GitHub. No route of the Agent API takes the
-lock of a commit or of the heads, but some take that of the claims (a device's involvement row, a task created, closed
-or opened again) and then write rows of `hub.core_pull`. So both come before the claims: nobody who holds the claims
-waits for a push, a check or a reconciliation to let them go. Nor does such a route wait for the rows one of them holds:
-it writes the free ones and leaves the others to the job `pulls.claims` (`agent_hub.pulls.claims`), a fifth writer that
-takes the heads, then the claims, and never waits for a row. `tests/platform/hub/contexts/test_heads_lock_timing.py`
-measures the routes beside each holder.
+lock of a commit or of the heads, but some change the claims (a device's involvement row, a task created, closed or
+opened again). They wait for none of the locks above: they only try the lock of the claims, write the free rows of
+`hub.core_pull` where they get it, and leave everything else to the job `pulls.claims` (`agent_hub.pulls.claims`), a
+fifth writer that takes the heads, then the claims, and never waits for a row. Nobody who holds the claims waits for a
+push, a check or a reconciliation to let the heads go. `tests/platform/hub/contexts/test_heads_lock_timing.py` measures
+the routes beside each holder.
 
 One more writer writes several checks in one transaction, under the lock of their commit but without that of the heads:
 `_merge_checks` of `agent_hub.automerge.hubfacts`, those of the commit with which GitHub tries a merge. That is harmless

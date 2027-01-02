@@ -364,8 +364,10 @@ What the fourth amendment says of waiting routes in its points 2, 4 and 5 is rep
 
 1. **What is held is left to a job.**
    A device's involvement row and a task that is closed, opened again or created wrote `claimed` and `responsible_task` of the pull requests in the transaction of the request.
-   For a row a push, a reconciliation or a read held they waited, the task under the global audit lock, so every other audited route waited too.
-   Since hub migration `20270102101500_core_pull_claim_due` they find the values as before and under the same advisory locks, write each free row at once (`SKIP LOCKED`) and leave a mark in `hub.core_pull_claim_due` for each other one.
+   For a row a push, a reconciliation or a read held they waited, and for the claim lock of the repository, the task under the global audit lock, so every other audited route waited too.
+   Since hub migration `20270102101500_core_pull_claim_due` they only try the claim lock.
+   Where it is free they find the values as before, write each free row at once (`SKIP LOCKED`) and leave a mark in `hub.core_pull_claim_due` for each other one; where it is held they mark every pull request the change reaches.
+   The mark commits with its change, and the job removes only marks it read before it asked the rule, so no change is lost.
    The commit wakes the job `pulls.claims` (`agent_hub.pulls.claims`), which waits for the holder in the background, stores what the rule says and tells the open pages with the frame `pulls`.
    The timer of the job is only the safety net and logs what it finds as a defect of the event path ([KONZEPT E-105](../KONZEPT.md#e-105)).
 2. **A decision never reads the older value.**
@@ -374,11 +376,17 @@ What the fourth amendment says of waiting routes in its points 2, 4 and 5 is rep
    Whoever decides by the responsible task - the gate of a session's operations, the reviews, the notes, the open work, the repairs and the ignores - reads `agent_hub.pulls.responsible.NOW`, which applies the rule itself while a mark stands.
 3. **The job keeps the lock order.**
    It takes the lock of the repository's heads, then the claim lock, then the free rows, and never waits for a row while it holds the claim lock: a row that is still held gets a new mark.
-   One step settles at most 50 marks, so routes wait for its claim lock only for a moment.
+   One step settles at most 50 marks, so a read waits for its claim lock only for a moment, and no route does.
+   The locks by which the writers of the rule's inputs see each other stay: that of a task's state, and that of the organization and prefix.
 4. **A new task counts the marked pull requests too.**
    It looks for the not claimed pull requests of its prefix; one whose claim ended but whose row still waits reads as claimed.
-   Without its mark the new task would take no claim lock for it, and neither the task nor the job would see the other.
-5. **Rejected.**
+   Without its mark the new task would take it for claimed and leave no mark, and the job, which does not see the task yet, would store no task.
+5. **The inputs of a task's record are planned once per connection.**
+   The refresh of the record ran under the audit lock in each of the three routes of a task, and planning its first statement took 10 to 60 ms beside a push, running it 0.1 ms.
+   The statement is prepared at its first use now, no longer at its sixth (`agent_hub.attention.store._send_inputs`).
+   The served hub prepares it on its connections before it serves; this is for a connection opened after a restart of the database or one that dropped the statement for others.
+   The test of the row borrows from the pools of the served hub since then, as the other timing tests of routes do, so it no longer measures connections production does not have.
+6. **Rejected.**
    A `lock_timeout` in the route would answer with an error what is no error.
    A push in several transactions would let a read take a merge state for current that the push has outdated.
    Writing nothing in the route at all would make every link and close wait for the job, also where no row is held.

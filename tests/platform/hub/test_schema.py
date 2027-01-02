@@ -312,6 +312,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("core_pull_changed_by",),
             # the claim of a pull request whose row is free, or a mark for the job (ADR-3826, migration
             # 20270102101500_core_pull_claim_due)
+            ("core_pull_claim_leave",),
             ("core_pull_claim_store",),
             ("core_pull_claimed",),
             ("core_pull_claimed_now",),
@@ -873,6 +874,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "session_binding_fixed",
         "task_combination_fixed",
         "device_retired_final",
+        "core_pull_claim_leave",  # migration 20270102101500_core_pull_claim_due
         "core_pull_claim_store",  # migration 20270102101500_core_pull_claim_due
         "core_pull_claimed",
         "core_pull_claimed_now",
