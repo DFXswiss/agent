@@ -1,7 +1,7 @@
-"""U-RUN-login (KOR-73, ADR-100 sections 1-3, 8): five subscriptions logged in at once in one run, each with its own
-record, its own mailbox and its own browser sandbox - the real platform browser helper of the login VM
-(`workvm-browser call`, one state directory and socket per login, as one VM per login), driven through
-`HelperSandbox`; then a new login of one of them reads its own mailbox again.
+"""U-RUN-login (KOR-73, ADR-100 sections 1-3, 8): five subscriptions logged in at once in one run (the hub gives each
+of them a place, `login.slots`), each with its own record, its own mailbox and its own browser sandbox - the real
+platform browser helper of the login VM (`workvm-browser call`, one state directory and socket per login, as one VM per
+login), driven through `HelperSandbox`; then a new login of one of them reads its own mailbox again.
 
 The helper runs with Node and the Playwright of the web client (`web/node_modules`) as in the helper suite of the
 work image; without them the test is skipped, unless `WORKVM_BROWSER_TEST_REQUIRED=1` says the machine must run it.
@@ -190,7 +190,7 @@ def test_five_subscriptions_log_in_at_once_each_with_its_own_mailbox_and_sandbox
         await run.settle()
         for request_id, address in zip(requests, world.addresses, strict=True):
             assert run.bodies(request_id)[-1] == {"step": "done", "email": address}, run.bodies(request_id)
-        assert vms.most >= 2, "the logins ran one after the other"
+        assert vms.most >= 2, "one after the other"
         assert sorted(vms.started) == sorted(requests)
         assert vms.open == 0
         for record_id, address in zip(records, world.addresses, strict=True):

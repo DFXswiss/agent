@@ -4666,6 +4666,8 @@ and status only and not retried; the notification stays in the app.
 - Endpoint: `GET /v1/device-requests/{id}`
   - Right: user (owner)
   - Request → Response: → state + responses, and `picture {frame, envelope}` or null: the newest relayed picture of a check for humans of an active `claude.login` or `program.login`, from its arrival until the response after its own `verify`, the request's end or its expiry; else null (ADR-100 amendment of 2026-12-12; never a stored response)
+  - `waits {since, place}` or null: an automatic `claude.login` or `program.login` that waits for free memory on its device (05-runner.md §11.3), since when and at which place of the queue, both stored by the hub.
+    The wait does not count: `expires_at` moves while it waits, and the 15 minutes begin once it runs
   - `org_id`: the organization the request names (a company account, or ADR-1892 the organization's subscription of a `claude.login`, `mailbox.check` or `vnc.open`), null for the user's own; a client follows such a request, sends its follow-ups and opens its screen with the device of the organization's key
   - `subscription_id` (ADR-1882): the record a `program.login` or a `claude.login` wrote, null before its first stored write and for the primary record of a `claude.login`, so the client that started it can compare its account; a follow-up names the one of its root; absent for every other kind, and from an older hub for `claude.login`
 - ADR-1892 (switch `org_subscriptions`): an active admin's `claude.login`, `mailbox.check` and `vnc.open` of an organization's subscription name the organization (`org_id`, and `owner` in the sealed body, also in every follow-up).
@@ -4794,6 +4796,7 @@ If `GET /v1/me/devices` is empty (fresh private org), the web client first runs 
 The hub sets the request `answered` when
 a response with header `final:true` arrives (success or error – the outcome is inside the ciphertext);
 `expired` after 15 min without a final response (12 hours for `terminal.attach`, 10 minutes for `telegram.link`).
+The time an automatic login waits for a place on its device (05-runner.md §11.3) does not count.
 Follow-up requests
 (`follows` set) are accepted only while the original is `pending` or `delivered`.
 
@@ -5546,9 +5549,10 @@ Assignments are snapshots: a later change of a definition never changes them.
 The **effective profile** of a session
 is the intersection of the task's snapshot and every snapshot along its chain of parents (a child started with a
 `profile` of its own keeps it in `session.agent_profile`): the types all allow, the narrowest reach.
-The one exception
-(ADR-1012 §2): the main session of a task whose `handling` is `orchestrator` also has the built-in `task_orchestrator`
+Two exceptions.
+ADR-1012 §2: the main session of a task whose `handling` is `orchestrator` also has the built-in `task_orchestrator`
 as its innermost snapshot, computed from the task's handling and never stored, so its children do not inherit it.
+ADR-094 §1: a child with the built-in `review` also has `review.verdict` when the effective profile of its parent may open or change a pull request (`subagent.request` and one of `github.create_pull_request`, `github.push`, `github.rebase`).
 Task and session rows carry `agent_profile` (null without).
 The device state carries the section `agent_profiles` (§6.1): the effective profile of every session of the device and
 what every name resolves to in each assigned workgroup.
@@ -5557,7 +5561,9 @@ To a device that announced `profile.tools` a profile there and in the registrati
 `withheld_tools` (the agent's own tools the guest withholds), `brief` (the brief of the rules the guest gives a main
 session) and `children_at_hub` (the runner leaves the check of a child profile to the hub) - for the computed
 `task_orchestrator` `["Edit","NotebookEdit","Write"]`, `"orchestrator_session"` and `true`, so only the main session of
-a task handled by an orchestrator session gets them; an older device gets the profile without them.
+a task handled by an orchestrator session gets all three.
+A profile that may order a reviewer (above) carries `children_at_hub` alone.
+An older device gets the profile without them.
 
 ### 4.14 Support **(new, ADR-096)**
 
@@ -6793,7 +6799,7 @@ A refused client waits the
 - Frame: `notification`
   - Data: notification row (with `detail` and `target`, §4.9), `unread`, the recipient's unread count, and `counted_at`, when the hub counted it (§4.9)
 - Frame: `device_response`
-  - Data: `{request_id,seq}`
+  - Data: `{request_id,seq,place?}`: a new response, or with `place` the new place of a login that waits for memory on its device (`waits` of §4.10), 0 once it waits no more; `seq` is then the newest response, 0 before the first
 - Frame: `metrics`
   - Data: latest samples of visible entities, each with the hub's `net_rx_rate`/`net_tx_rate`, shares and `stale_at` (every 15 s, only while `monitoring=1` query flag is set)
 - Frame: `attention`
@@ -7234,6 +7240,16 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     A granted claim has a `claim_id` of its own.
     `returned: true` with that `claim_id` gives exactly that claim back, because its request brought no new login or was not made: `claimed: false`, the next elected device may claim at once, and the device may no longer write by that claim.
     A return that arrives after the device claimed again changes nothing; one without `claim_id`, of an older runner, ends the claim the device holds.
+    Audit: the generic row of the request
+- Endpoint: `POST /v1/device/sign-in-places`
+  - Right: an active device; a login counts only for the device its request is addressed to
+  - Request → Response: `{memory_available_mib,sign_ins:[{id,kind,running}],after?,more?}` → `{places:[{id,admitted,place,expires_at}]}`: the device reports every automatic sign-in it holds (`kind` `request` for a login a person asked for, `renewal` for its own) and its free memory, and the hub decides which of them run (05-runner.md §11.3, `agent_hub.requests.places`).
+    The report is the whole list, so a sign-in it does not name has ended.
+    One that was admitted and is still reported as not running never heard of it, so it is decided again with its full 15 minutes.
+    One report names at most 5,000 sign-ins; a longer list comes in several, the logins a person asked for first, then the renewals, each by ascending `id`.
+    `after` `{kind,id}` names the last sign-in of the report before and `more` says that another one follows; each report is the whole list of its own range only, and the hub counts places and memory over all of them.
+    `place` is the place in the queue while it waits; `expires_at` the new expiry of a login that did not run yet.
+    A waiting login whose request is not active any more is left out of the answer.
     Audit: the generic row of the request
 - Endpoint: `GET /v1/device/requests/{id}` / `POST /v1/device/requests/{id}/responses`
   - Right: device addressed
@@ -8069,7 +8085,8 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     a `pull` of a session outside that organization (or on a hub without it) is refused `400 request_invalid` at `/pull` before anything is stored, so a device that breaks another organization's opaque tag is visible;
     a `pull` of a repository not or no longer listed writes no `core_pull_task`.
     **CREATION-PULL-ID (ADR-695, addendum of 2026-12-31):** `pull` may carry `id`, GitHub's ID of the pull request (1–9007199254740991), only for the roles `created` and `adopted` (another role is `400 request_invalid` at `/pull/id`);
-    the hub keeps it with the task link (`core_pull_task.pull_id`), and such a link counts for an exemption as the creation only of the pull request the mirror holds under that ID with the reader's creation time and author's login, apart from the gaps the addendum names, while a link of anybody else counts against it whatever it names (`agent_hub.automerge.admins.creation_counts`);
+    the hub keeps it with the task link (`core_pull_task.pull_id`), and such a link counts for an exemption as the creation only of the pull request the mirror holds under that ID with the reader's creation time and author's login, without that comparison by the times,
+    and never when it names another ID than the reader's row (`core_pull.github_id`, addendum of 2027-01-02), while a link of anybody else counts against it whatever it names (`agent_hub.automerge.admins.creation_counts`);
     an older hub refuses it at `/pull` and a device then sends the row once more without it.
     **PR-LINK-PULLS (ADR-1316 D-2):** with a new row the hub keeps every `pull` of a session of that organization, also of such a repository, with the row's tag (`hub.pr_link_pull`, source `device`; a tag named already keeps its first name; `agent_hub.pulls.linked.name`).
     **Pull request records, last step (switch `pull_records_all_repositories` with `pull_records`, contracts/changes/PULL-RECORDS-ALL-REPOSITORIES.md):** `pull` may carry `head_sha` (40 or 64 lower-case hex);
@@ -9300,6 +9317,7 @@ Rights profiles (KOR-51, ADR-094 §3): check **H2b**, right after H2a, denies (`
 effective profile (§4.13) does not allow, and for `subagent.request` a `child_profile` (the profile name of the
 request, plaintext) that does not resolve in the task's workgroup, allows more than the requesting session or names the
 built-in `orchestrator` (only the creation of a hosted orchestrator gives it, §4.13).
+The built-in `review` is accepted from every session that may open or change a pull request, although it holds `review.verdict` (ADR-094 §1).
 An
 accepted request that named a `child_profile` stores its snapshot on the child and answers the child's effective
 profile as `child_profile` (`null` = every right); without one the answer has no such field and the child has its
