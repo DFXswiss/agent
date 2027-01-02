@@ -372,7 +372,7 @@ def test_the_lookups_of_used_up_wakes_stay_below_the_maximum(
 ) -> None:
     """The record asks of every task whether the wakes of a pull request are used up (`wakes.limited`), in the one
     statement behind every refresh (`attention.store._INPUTS`), and the minute job looks for the failed tasks whose
-    record does not say so (`attention.jobs._RECHECK`): both beside `ENDED_ORDERS` such orders of other tasks, for tasks
+    record does not say so (`attention.jobs._PULLED`): both beside `ENDED_ORDERS` such orders of other tasks, for tasks
     that have one each, half of them failed."""
     repo = _orders(ops, owner)
     tasks = [
@@ -384,7 +384,7 @@ def test_the_lookups_of_used_up_wakes_stay_below_the_maximum(
     failed = tasks[: ORDERS // 2]
     owner.execute("UPDATE hub.task SET state = 'failed' WHERE id = ANY(%s)", (failed,))
     # the scene writes its tasks without a record: the hub's own job derives each before the wakes are used up, so the
-    # record of a failed task does not say so, which is what `_RECHECK` looks for
+    # record of a failed task does not say so, which is what `_PULLED` looks for
     attention_jobs.backfill(ops.hub.app.state.hub)
     owner.execute(USED_UP, (repo,))
     quiet(migrated_db, *(f"hub.{table}" for table in (*ORDERS_SEEDED, "task", "task_attention", "session")))
@@ -397,10 +397,10 @@ def test_the_lookups_of_used_up_wakes_stay_below_the_maximum(
 
     def looked_for() -> None:
         with transaction(pool) as connection:
-            rows = connection.execute(attention_jobs._RECHECK, attention_jobs._recheck_params()).fetchall()
-            assert set(failed) <= {task_id for task_id, by_event in rows if by_event}
+            rows = connection.execute(attention_jobs._PULLED, (list(attention_jobs.PULL_REASONS),)).fetchall()
+            assert set(failed) == {task_id for task_id, reason in rows if reason == attention_jobs._UNSAID}
 
-    for name, call in ((f"attention inputs ({REFRESHED})", inputs), ("attention.recheck", looked_for)):
+    for name, call in ((f"attention inputs ({REFRESHED})", inputs), ("attention.recheck _PULLED", looked_for)):
         spent: list[float] = []
         for _ in range(CALLS):
             started = time.perf_counter()

@@ -3042,6 +3042,7 @@ def test_the_device_of_a_placed_child_reports_whether_a_job_runs_for_it(rig: Rig
         # a job of the child starts (the runs of the work VM manager, a stand-in without VMs): reported once while the
         # hub's listing may still predate it
         vms = object.__new__(WorkVms)
+        vms.older = {}
         vms.runs = {"job-1": SimpleNamespace(identity=SimpleNamespace(session_id=child))}  # type: ignore[dict-item]
         workvm_service.install(env.context, vms)
         await remote_.tick()
@@ -3094,6 +3095,7 @@ def test_the_device_of_a_placed_child_reports_the_jobs_of_the_sessions_below_it(
                 child,
             )
         vms = object.__new__(WorkVms)
+        vms.older = {}
         workvm_service.install(env.context, vms)
 
         async def reported(job_of: str | None, *, listed: bool) -> list[bool]:
@@ -3113,6 +3115,178 @@ def test_the_device_of_a_placed_child_reports_the_jobs_of_the_sessions_below_it(
     run(rig, body)
 
 
+@pytest.mark.parametrize("where", ["own_vm", "vm_below", "task_vm"])
+def test_a_job_from_before_a_restart_of_the_daemon_is_reported_until_its_work_vm_says_it_ended(  # noqa: PLR0915
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    """ADR-093 addendum PR-5608: the daemon that started the job is gone, so its work VM is asked. Until it answered,
+    what the hub lists stays, and an unreadable answer is no end."""
+
+    async def body(env: Any) -> None:  # noqa: PLR0915 - one daemon, asked again and again
+        from agent_runner.workvm import manager  # noqa: PLC0415
+        from agent_runner.workvm import records as workvm_records  # noqa: PLC0415
+        from agent_runner.workvm import service as workvm_service  # noqa: PLC0415
+        from agent_runner.workvm.jobs import WorkVmError  # noqa: PLC0415
+
+        found = await setup(env)
+        _events, child, _request = await placed_here(found)
+        grand = uuid7()
+        await sql(
+            env,
+            "INSERT INTO runner.session (id, task_id, org_id, wg_id, vm_id, parent_id, depth, state, created_at)"
+            " SELECT %s, task_id, org_id, wg_id, vm_id, id, 2, 'suspended', now() FROM runner.session WHERE id = %s",
+            grand,
+            child,
+        )
+        task = (await found.stored(child)).task_id
+        owner = {"own_vm": child, "vm_below": grand, "task_vm": None}[where]
+        old = SimpleNamespace(
+            id="wvm-old", scope="task" if owner is None else "session", state="running", task_id=task, session_id=owner
+        )
+        apart = SimpleNamespace(id="wvm-apart", scope="session", state="running", task_id=task, session_id=uuid7())
+        listed_vms = {vm.id: vm for vm in (old, apart)}
+        answer: Any = asyncio.get_running_loop().create_future()
+        asked: list[str] = []
+
+        async def every(_db: Any, *_states: str) -> list[Any]:
+            return list(listed_vms.values())
+
+        async def get(_db: Any, workvm_id: str) -> Any:
+            return listed_vms[workvm_id]
+
+        async def jobs(vm: Any) -> list[dict[str, Any]]:
+            asked.append(vm.id)
+            found_ = await answer if isinstance(answer, asyncio.Future) else answer
+            if isinstance(found_, Exception):
+                raise found_
+            return [{"job_id": "job-old", "state": found_}]
+
+        monkeypatch.setattr(workvm_records, "every", every)
+        monkeypatch.setattr(workvm_records, "get", get)
+        vms: Any = object.__new__(manager.WorkVms)
+        vms.runs, vms.older, vms._jobs = {}, None, jobs
+        vms.deps = SimpleNamespace(db=env.pool, log=found.lines.append)
+        workvm_service.install(env.context, vms)
+
+        async def reported(*, listed: bool) -> list[bool]:
+            """What the device reports in all once the question this look asked is answered."""
+            entry = {"session_id": child, "parent_elsewhere": True, **({"jobs": True} if listed else {})}
+            state(found, sessions=[entry])
+            await found.controller.remote.report_jobs()
+            if not isinstance(answer, asyncio.Future) or answer.done():
+                while any(one.question is not None for one in vms.older.values()):
+                    await asyncio.sleep(0)
+            return [bool(b["jobs"]) for _kind, b in await found.ops.outbox() if "jobs" in b]
+
+        assert await reported(listed=True) == []  # asked, no answer yet
+        assert await reported(listed=False) == []
+        assert vms.older["wvm-old"].question is not None
+        answer.set_result(WorkVmError("workvm_unreachable"))
+        assert await reported(listed=True) == []
+        monkeypatch.setattr(manager, "OLDER_AGAIN_SECONDS", 0.0)
+        answer = WorkVmError("workvm_unreachable")
+        assert await reported(listed=True) == []
+        assert asked == ["wvm-old", "wvm-old"]  # unreadable a second time: one line all the same (below)
+        answer = "running"
+        assert await reported(listed=True) == []
+        assert await reported(listed=False) == [True]
+        answer = "exited"
+        assert await reported(listed=True) == [True]  # the look that asks still has the last answer
+        assert await reported(listed=True) == [True, False]
+        count = len(asked)
+        assert await reported(listed=False) == [True, False]
+        assert set(asked) == {"wvm-old"}
+        assert len(asked) == count  # it runs only jobs of this daemon from now on
+        assert sum("older_jobs_unknown workvm_id=wvm-old" in line for line in found.lines) == 1
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("now", [None, "stopped"])
+def test_a_work_vm_from_before_the_daemon_that_runs_no_more_has_no_job_and_is_not_asked(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, now: str | None
+) -> None:
+    """Its jobs ended with it: once its row is gone (None) or says that it no longer runs, an unreadable answer before
+    counts no longer, and the VM is asked neither then nor later."""
+
+    async def body(env: Any) -> None:
+        from agent_runner.workvm import manager  # noqa: PLC0415
+        from agent_runner.workvm import records as workvm_records  # noqa: PLC0415
+        from agent_runner.workvm.jobs import WorkVmError  # noqa: PLC0415
+
+        old: Any = SimpleNamespace(id="wvm-old", scope="task", state="running", task_id="task", session_id=None)
+        row: Any = old
+        asked: list[str] = []
+        lines: list[str] = []
+
+        async def get(_db: Any, _workvm_id: str) -> Any:
+            return row
+
+        async def jobs(vm: Any) -> list[dict[str, Any]]:
+            asked.append(vm.id)
+            raise WorkVmError("workvm_unreachable")
+
+        monkeypatch.setattr(workvm_records, "get", get)
+        monkeypatch.setattr(manager, "OLDER_AGAIN_SECONDS", 0.0)
+        vms: Any = object.__new__(manager.WorkVms)
+        vms.runs, vms.older, vms._jobs = {}, {old.id: manager.Older(old)}, jobs
+        vms.deps = SimpleNamespace(db=env.pool, log=lines.append)
+
+        assert vms.older_job("task", set()) is None
+        await vms.older[old.id].question
+        assert vms.older[old.id].runs is True
+        row = None if now is None else SimpleNamespace(**{**vars(old), "state": now})
+        assert vms.older_job("task", set()) is True  # the look that asks still has the last answer
+        await vms.older[old.id].question
+        assert vms.older == {}
+        assert vms.older_job("task", set()) is False
+        assert asked == ["wvm-old"]
+        assert sum("older_jobs_unknown" in line for line in lines) == 1
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("begun", [True, False])
+def test_a_question_for_a_job_from_before_the_daemon_ends_with_the_loop(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, begun: bool
+) -> None:
+    """A VM that does not answer keeps no task after the daemon's loop that asked, begun or not."""
+
+    async def body(env: Any) -> None:
+        from agent_runner.workvm import manager  # noqa: PLC0415
+        from agent_runner.workvm import records as workvm_records  # noqa: PLC0415
+        from agent_runner.workvm import service as workvm_service  # noqa: PLC0415
+
+        found = await setup(env)
+        old: Any = SimpleNamespace(id="wvm-old", scope="task", state="running", task_id="task", session_id=None)
+        asked = asyncio.Event()
+
+        async def get(_db: Any, _workvm_id: str) -> Any:
+            return old
+
+        async def jobs(_vm: Any) -> list[dict[str, Any]]:
+            asked.set()
+            await asyncio.Event().wait()
+            return []
+
+        monkeypatch.setattr(workvm_records, "get", get)
+        vms: Any = object.__new__(manager.WorkVms)
+        vms.runs, vms.older, vms._jobs = {}, {old.id: manager.Older(old)}, jobs
+        vms.deps = SimpleNamespace(db=env.pool, log=found.lines.append)
+        workvm_service.install(env.context, vms)
+        assert vms.older_job("task", set()) is None
+        question = vms.older[old.id].question
+        if begun:
+            await asyncio.wait_for(asked.wait(), 5)
+        stopping = asyncio.Event()
+        stopping.set()
+        await found.controller.loop(stopping)
+        assert question.cancelled()
+        assert vms.older[old.id].question is None
+
+    run(rig, body)
+
+
 def test_a_jobs_report_never_restates_a_state_older_than_a_transition_before_it(rig: Rig) -> None:
     """Review of #675: the state is read and the report enqueued under the child's row lock, the lock of every
     transition of the session service: a transition under way is waited for and comes first."""
@@ -3126,6 +3300,7 @@ def test_a_jobs_report_never_restates_a_state_older_than_a_transition_before_it(
         _events, child, _request = await placed_here(found)
         state(found, sessions=[{"session_id": child, "parent_elsewhere": True}])
         vms = object.__new__(WorkVms)
+        vms.older = {}
         vms.runs = {"job-1": SimpleNamespace(identity=SimpleNamespace(session_id=child))}  # type: ignore[dict-item]
         workvm_service.install(env.context, vms)
         session_env = found.ops.kit.session_env
