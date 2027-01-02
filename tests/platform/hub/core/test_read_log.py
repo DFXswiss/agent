@@ -8,8 +8,9 @@ import asyncio
 import json
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import replace
+from functools import partial
 from typing import Any
 from uuid import UUID
 
@@ -497,6 +498,57 @@ def test_the_oldest_windows_are_ended_beyond_max_keys(hub_pool: ConnectionPool[p
     # the oldest window (with its repeat) was ended early; nothing is dropped
     assert log.flush(all_windows=False) == 1
     assert [item.row.action for item in stored(hub_pool)][-1] == "audit.repeat"
+
+
+@pytest.mark.parametrize("path", ["admit", "opened"])
+def test_two_inserts_at_the_same_time_keep_the_order_of_their_times(
+    hub_pool: ConnectionPool[psycopg.Connection[Any]], path: str
+) -> None:
+    """Two new keys at the same time while `max_keys` windows are open: the one that read the clock first is the older
+    one and ends first, also when its thread is held up right after it read the clock."""
+    ticks = iter(range(100))
+    clock_read, other_done = threading.Event(), threading.Event()
+
+    def monotonic() -> float:
+        now = float(next(ticks))
+        if threading.current_thread().name == "held up":
+            clock_read.set()
+            other_done.wait(0.5)  # the other insert cannot overtake this one: the wait ends by its time
+        return now
+
+    log = ReadLog(hub_pool, max_keys=2, monotonic=monotonic)
+    for _ in range(2):
+        log.admit(make_row())
+    older, newer = make_row(), make_row()
+    insert: dict[UUID | None, Callable[[], object]] = {}
+    for row in (older, newer):
+        if path == "admit":
+            insert[row.actor_id] = partial(log.admit, row)
+        else:
+            with hub_pool.connection() as connection:
+                insert[row.actor_id] = partial(log.opened, append_audit(connection, row))
+
+    def overtake() -> None:
+        insert[newer.actor_id]()
+        other_done.set()
+
+    threads = [
+        threading.Thread(target=insert[older.actor_id], name="held up"),
+        threading.Thread(target=overtake, name="overtakes"),
+    ]
+    threads[0].start()
+    assert clock_read.wait(10)
+    threads[1].start()
+    for thread in threads:
+        thread.join(10)
+        assert not thread.is_alive()
+    assert [window.first.actor_id for window in log._open.values()] == [older.actor_id, newer.actor_id]
+    for row in (older, newer):
+        log.admit(row)  # a repeat each, so the window that ends leaves its row
+    log.admit(make_row())
+    assert log.flush(all_windows=False) == 1
+    [repeat] = [item.row for item in stored(hub_pool) if item.row.action == "audit.repeat"]
+    assert repeat.actor_id == older.actor_id
 
 
 def test_a_failed_first_write_records_nothing(hub_pool: ConnectionPool[psycopg.Connection[Any]]) -> None:

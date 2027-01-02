@@ -88,6 +88,7 @@ import hashlib
 import logging
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -385,7 +386,7 @@ class ReadLog:
         # One flush at a time: the final flush of `stop` waits for a write of the sweeper that is still running (its
         # task is cancelled, its thread is not), and writes what that write gave back on failure (HOT-15).
         self._flushing = threading.Lock()
-        self._open: dict[Key, _Window] = {}
+        self._open: OrderedDict[Key, _Window] = OrderedDict()  # in the order the windows opened (`_trim`)
         self._ended: list[_Window] = []  # windows with repeats whose row is not written yet
         self._stored_last: int | None = None
         """The `id` of the newest repeat row this process stored to wait (`_store_repeats`) while it is not known to be
@@ -415,8 +416,8 @@ class ReadLog:
         `lazy`: the first row commits without waiting for the disk (module docstring)."""
         validate_row(row)
         key = _key(row, query, lazy)
-        now = self._monotonic()
         with self._lock:
+            now = self._monotonic()  # under the lock: `_open` keeps the order of these times (`_trim`)
             found = self._open.get(key)
             if found is not None and found.over(now):
                 self._end(key, found)
@@ -548,8 +549,8 @@ class ReadLog:
         """Open the window of a read whose first row the caller committed (`repeat_window`), appended to the chain or
         stored to wait for its place; a window of the same key that another writer opened meanwhile stays."""
         key = read_key(stored.row, query)
-        now = self._monotonic()
         with self._lock:
+            now = self._monotonic()  # under the lock, as in `admit`
             found = self._open.get(key)
             if found is not None and not found.over(now):
                 return
@@ -570,8 +571,9 @@ class ReadLog:
             self._ended.append(window)
 
     def _trim(self) -> None:
-        """End the oldest windows beyond `max_keys` (under the lock). A window is put at the end of `_open` when it
-        opens and never moves, so the first one is the oldest: no walk over the windows of an hour per new key."""
+        """End the oldest windows beyond `max_keys` (under the lock). A window takes its time and its place at the end
+        of `_open` under one hold of the lock and never moves, so the first one is the oldest: no walk over the windows
+        of an hour per new key."""
         while len(self._open) > self._max_keys:
             oldest = next(iter(self._open))
             self._end(oldest, self._open[oldest])
