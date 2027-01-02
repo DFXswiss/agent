@@ -19,6 +19,7 @@ from agent_hub.attention import store as attention
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.events.store import send_events
 from agent_hub.outbox import parts, process, routes
+from agent_hub.sessions.derive import ACCESS_UNAVAILABLE
 from agent_hub.sessions.taskstate import settle_all
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.device.support import Fleet
@@ -247,12 +248,30 @@ def test_a_step_that_puts_a_rested_task_to_work_again_skips_no_state(
     assert derived == [sorted([task, other]), [task]]
 
 
-def test_a_step_behind_a_held_session_that_works_skips_no_state(
-    ops: Ops, derived: list[list[str]], signalled: list[tuple[str, str]]
+NO_ACCESS = (
+    "INSERT INTO hub.session_access (session_id, seq, wait, cause, applied, decided_at)"
+    """ VALUES (%(session)s, 1, '{"until": null, "dfx_choice": false}',"""
+    """ jsonb_build_object('trigger', 'timer', 'reason', %(reason)s::text), true, %(at)s)"""
+    " ON CONFLICT (session_id) DO UPDATE SET kind = NULL, source = NULL, key = NULL, wait = EXCLUDED.wait,"
+    " cause = EXCLUDED.cause"
+)
+STANDS = {
+    "held": ("UPDATE hub.session SET wait_until = %(later)s, wait_at = %(at)s WHERE id = %(session)s", "pending"),
+    "interrupted": ("UPDATE hub.session SET interrupted_at = %(at)s WHERE id = %(session)s", "pending"),
+    "without an access": (NO_ACCESS, "idle"),
+}
+"""What keeps a `working` session from working, and the state of its task while nothing else of it works."""
+
+
+@pytest.mark.parametrize("follows", ["a step", "another session"])
+@pytest.mark.parametrize("stands", STANDS)
+def test_what_follows_a_session_that_works_in_name_only_skips_no_state(
+    ops: Ops, derived: list[list[str]], signalled: list[tuple[str, str]], stands: str, follows: str
 ) -> None:
-    """Review 2 of #5604: a session whose model requests are held waits also while it is `working`. Its resume ends in
-    that state, and the same push reports that an operation of its resting subagent executes: the task waits in
-    between, and who follows it learns it."""
+    """Reviews 2 of #5604 and #5677: a session that is held, interrupted or without an access does not work, also while
+    it is `working`. Its resume ends in that state, and the same push reports that its resting subagent works again or
+    that an operation of it executes: the task waits or rests in between, and who follows it learns it."""
+    statement, between = STANDS[stands]
     task, session = ops.session()
     child = new_id()
     ops.desk.execute(
@@ -274,15 +293,17 @@ def test_a_step_behind_a_held_session_that_works_skips_no_state(
     before = states(ops, task)
     assert before[-1] == "starting"
     at = ops.hub.clock()
-    ops.desk.execute(
-        "UPDATE hub.session SET wait_until = %s, wait_at = %s WHERE id = %s", at + timedelta(hours=1), at, session
-    )
+    values = {"session": session, "at": at, "later": at + timedelta(hours=1), "reason": ACCESS_UNAVAILABLE}
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(statement, values)
     derived.clear()
     signalled.clear()
-    steps = [ops.outbox.transition(5, session, "working"), step(ops, 6, operation, "executing")]
-    assert {found[1] for found in ops.outbox.statuses(*steps)} == {"ok"}
-    assert states(ops, task) == [*before, "pending", "working"]
-    assert signalled == [(task, "pending"), (task, "working")]
+    behind = (
+        step(ops, 6, operation, "executing") if follows == "a step" else ops.outbox.transition(6, child, "working")
+    )
+    assert {found[1] for found in ops.outbox.statuses(ops.outbox.transition(5, session, "working"), behind)} == {"ok"}
+    assert states(ops, task) == [*before, between, "working"]
+    assert signalled == [(task, between), (task, "working")]
     assert derived == [[task], [task]]
 
 

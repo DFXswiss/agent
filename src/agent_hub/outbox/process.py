@@ -119,11 +119,11 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    those items took, before the scope heads. Settled per step they were most of the statements of a part, and the whole
    hub waits for that lock.
    **No state a transition brought is skipped** (`_settles_first`): before a transition that takes a session of such a
-   task to another state than the transitions that left it, before a step of an operation of such a task, and before an
-   item whose handler may read the derived task, the tasks left so far are settled. So a task whose turn ended, or whose
-   working session is held, is at rest or waits before its accepted operation puts it to work again; a turn that began
-   and ended within one part still ends for the people who wait for it, and a task its agent reported done is booked
-   before its next turn.
+   task to another state than the transitions that left it, or to `working`, before a step of an operation of such a
+   task, and before an item whose handler may read the derived task, the tasks left so far are settled. So a task whose
+   turn ended, or whose working session is held, is at rest or waits before its accepted operation or another session of
+   it puts it to work again; a turn that began and ended within one part still ends for the people who wait for it, and
+   a task its agent reported done is booked before its next turn.
 3c. **Audit rows together.** In a part without savepoints that holds the audit lock, the rows of its `audit` items are
    kept (`agent_hub.audit.chain.held`, `agent_hub.outbox.handlers_audit`) and appended in one append after its last
    item, before the tasks are settled: one lock statement, one read of the chain's head and one insert for all of them
@@ -952,10 +952,11 @@ is derived from, so `_settles_first` asks for that one all the same."""
 
 
 def _settles_first(push: PushContext, item: RawItem) -> bool:
-    """The tasks the transitions so far left are settled before this item (rule 3b): a transition to another state of a
-    session of one of them, a step of an operation of one of them, or an item whose handler may read the derived task -
-    of the audit rows every one but a session's read of the platform. A session left `working` is no exception for the
-    step: one that is held, interrupted or without an access waits all the same (`agent_hub.sessions.work`)."""
+    """The tasks the transitions so far left are settled before this item (rule 3b): a transition of a session of one of
+    them to another state or to `working`, a step of an operation of one of them, or an item whose handler may read the
+    derived task - of the audit rows every one but a session's read of the platform. A session left `working` is no
+    exception for the step or for another session that begins to work: one that is held or interrupted waits all the
+    same, and one without an access rests (`agent_hub.sessions.work`)."""
     if not push.owed:
         return False
     if item.item_kind == "operation_transition":
@@ -968,7 +969,7 @@ def _settles_first(push: PushContext, item: RawItem) -> bool:
         return True
     session = handlers_session.session_of(item)
     left = None if session is None else push.owed.get(push.tasks.get(session, session))
-    return left is not None and left.state != item.body.get("state")
+    return left is not None and (left.state != item.body.get("state") or left.state == "working")
 
 
 FREE_KINDS = frozenset({"event", "job_memory", "metrics", "runtime", "usage"}) | REPORTS
