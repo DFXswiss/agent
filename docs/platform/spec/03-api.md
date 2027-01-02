@@ -2275,9 +2275,13 @@ the hub's textfile reports it per device (`agent_hub_device_start_failures`, ale
 least three prompts wait longer than 10 seconds for their delivery is no candidate of a new session while a device that
 passed the points before has fewer than three; when every such device has that many, all stay eligible.
 The same holds for a device whose reports run more than 5 minutes behind: the hub time less the device time of the newest transition it reported for one of its open sessions, as the watchdog reads it, within the last 20 minutes.
+It holds as well for a device whose reports do not come at all: its heartbeat, which does not pass the outbox, named an open session further on than the hub reads it, and the report of that is still missing after more than 5 minutes (`watchdog.unheard`).
+The hub counts from the heartbeat that first showed it, and takes the larger of the two delays.
+A device that has nothing to report names its sessions as the hub reads them and is not delayed.
+Neither is one whose report the hub refused: a later sample of its VM start queue (`hub.device_vm_queue`) came through the same outbox, so nothing waits there.
+Without any such sample the hub cannot tell the two apart and counts no missing report.
 A start on such a device waits although no prompt does, since the device creates the session in its VM only once the hub took the report of the VM.
-A move, a child, a placed test run and a placed work VM are tested for their room only after the order, so there such a
-device comes after every other one instead: it still takes the work when no other device has the room for it.
+A move, a child, a placed test run, a placed work VM, a CI check, a central build, the build of a VM image and a measuring VM leave no such device out: there it comes after every other one, and it still takes the work when no other device has the room for it.
 A move that only evens out idle work (ADR-1452) never goes to such a device.
 A prompt waits for a session on a connected device that could take it now: a session in `prompt_delivering` (a main
 session only with an undelivered prompt of the queue) or an `idle` or `suspended` main session with one, from the
@@ -9725,8 +9729,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Window: –
   - Result: `{login}` of the connected account
 - Type: `subagent.request`
-    a session that may open or change a pull request may also name the built-in `review`, whose `review.verdict` it lacks itself (ADR-094 §1);
   - Params: `{purpose,prompt,model_id?,github_identity?,profile?}` (`github_identity`: the child session's identity, usable by the task owner, else `identity_forbidden`; KOR-47; `profile`: the child's rights profile, within the requesting session's effective rights and never the built-in `orchestrator` (ADR-320 §3) or `task_orchestrator`;
+    a session that may open or change a pull request may also name the built-in `review`, whose `review.verdict` it lacks itself (ADR-094 §1);
     for the main session of an `orchestrator` task checked against its ceiling without the computed `task_orchestrator` (ADR-1012 §2), else `rights_denied`, ADR-094 §1 – registered as `child_profile`)
   - Formal checks (runner): purpose 1–200, prompt 1–32768 chars; `model_id` of the model-ID form only (else `params_invalid`), under every `profile`;
     whether the model may run the hub decides alone at the registration (check H4b): it admits the reviewer of ADR-1882 decision 4 and a model of the task's pin, without a pin a model of the catalog of some access kind, else `params_invalid` for a pinned task and `model_not_allowed` for one without a pin (ADR-1882 amendments of 2026-12-21 and 2026-12-22, rule E-76);
