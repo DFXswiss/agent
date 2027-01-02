@@ -354,6 +354,63 @@ def test_the_open_pull_notices_stay_below_the_maximum(
     assert late == [(taken_back["session_id"], None, True)]
 
 
+USED_UP = (
+    "INSERT INTO hub.core_pull_order (id, org_id, repo_id, number, head_sha, task_id, kind, ordered_at)"
+    " SELECT gen_random_uuid(), o.org_id, o.repo_id, o.number, o.head_sha, o.task_id, 'limit',"
+    " GREATEST(o.ordered_at, now()) + interval '1 second' FROM hub.core_pull_order o"
+    " WHERE o.repo_id = %s AND o.kind = 'notice'"
+)
+"""After every order its `limit`: of the `ORDERS` measured tasks and of the `ENDED_ORDERS` others. Also after the push
+of each task, which has the database's own time: work the task brought after its `limit` ends it (`wakes.limited`)."""
+REFRESHED = 50
+"""The tasks one call of the reports closes and derives at most."""
+
+
+@pytest.mark.timing
+def test_the_lookups_of_used_up_wakes_stay_below_the_maximum(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """The record asks of every task whether the wakes of a pull request are used up (`wakes.limited`), in the one
+    statement behind every refresh (`attention.store._INPUTS`), and the minute job looks for the failed tasks whose
+    record does not say so (`attention.jobs._PULLED`): both beside `ENDED_ORDERS` such orders of other tasks, for tasks
+    that have one each, half of them failed."""
+    repo = _orders(ops, owner)
+    tasks = [
+        UUID(str(task))
+        for (task,) in ops.desk.rows(
+            "SELECT p.task_id FROM hub.core_pull_task p WHERE p.repo_id = %s ORDER BY p.number", repo
+        )
+    ]
+    failed = tasks[: ORDERS // 2]
+    owner.execute("UPDATE hub.task SET state = 'failed' WHERE id = ANY(%s)", (failed,))
+    # the scene writes its tasks without a record: the hub's own job derives each before the wakes are used up, so the
+    # record of a failed task does not say so, which is what `_PULLED` looks for
+    attention_jobs.backfill(ops.hub.app.state.hub)
+    owner.execute(USED_UP, (repo,))
+    quiet(migrated_db, *(f"hub.{table}" for table in (*ORDERS_SEEDED, "task", "task_attention", "session")))
+    pool, now = ops.hub.pool, _now(ops) + LATER
+
+    def inputs() -> None:
+        with transaction(pool) as connection:
+            found = attention_store.read_inputs_all(connection, tasks[:REFRESHED], now)
+            assert all(each.inputs.pulls_unfinished for each in found.values())
+
+    def looked_for() -> None:
+        with transaction(pool) as connection:
+            rows = connection.execute(attention_jobs._PULLED, (list(attention_jobs.PULL_REASONS),)).fetchall()
+            assert set(failed) == {task_id for task_id, reason in rows if reason == attention_jobs._UNSAID}
+
+    for name, call in ((f"attention inputs ({REFRESHED})", inputs), ("attention.recheck _PULLED", looked_for)):
+        spent: list[float] = []
+        for _ in range(CALLS):
+            started = time.perf_counter()
+            call()
+            spent.append(time.perf_counter() - started)
+        spent.sort()
+        print(f"\n{name}: median {spent[CALLS // 2] * 1000:.1f} ms, max {spent[-1] * 1000:.1f} ms over {CALLS} calls")
+        assert spent[-1] < BOUND_S, f"{name} took {spent[-1] * 1000:.1f} ms"
+
+
 RECORDS = 200_000
 """Notice records of other pull requests of the measured pull request's repository in `hub.pull_record` (the notice
 record's timing test)."""

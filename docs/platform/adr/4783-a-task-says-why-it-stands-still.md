@@ -50,7 +50,7 @@ Builds on [ADR-4759](4759-a-wait-has-a-state-of-its-own.md), whose task states s
 - A stuck task (`blocked`) with an open pull request says `person`, not `watches_pull`: the open pull request must not hide that somebody has to act.
 - `nothing` says that the hub starts nothing by itself, not that the task stays open: a resting task whose result counts as delivered is closed by the hub ([ADR-4681](4681-the-hub-closes-delivered-tasks.md)).
   Whether it will be is known only after a quarter of an hour of rest and by reads the record does not hold, so the record promises no close, and the page names the close as a condition behind the i symbol.
-- A resting task whose session holds a prompt no turn took yet says `continues`, also a stuck one or one whose end is not proven, or `unknown` while the device of its session is silent; and so does one whose pull requests all ended while nothing else keeps it open: the job `contexts.pulls_done` books it within its next passes.
+- A resting task whose session holds a prompt no turn took yet says `continues` (its record: section 2), also a stuck one or one whose end is not proven, or `unknown` while the device of its session is silent; and so does one whose pull requests all ended while nothing else keeps it open: the job `contexts.pulls_done` books it within its next passes.
   Reviews the hub read itself as clean count there as in that job.
 - A resting task whose end the hub cannot prove ([ADR-4681](4681-the-hub-closes-delivered-tasks.md)) says `person`, except `result_unread`: the wake for that result may still come, and its bound ends the record, so it says `continues`, or `unknown` while the device of its session is silent.
 - A pull request the hub knows as merged or closed is not open, also while its link is not ended yet.
@@ -62,6 +62,7 @@ Builds on [ADR-4759](4759-a-wait-has-a-state-of-its-own.md), whose task states s
   It stays quiet like the wakes of [ADR-4685](4685-the-end-or-the-loss-of-a-step-wakes-its-task-once.md): no notification, no event of an orchestrator, and a task that has one is not finished (`agent_hub.attention.derive.QUIET_WAITS`).
 - The notice `task.idle` is held back while the task waits that way, and decided when the wait ends.
   A wait that ends without a turn sends the signal `attention.rested`, also where the task has an open pull request, and the notice follows it.
+  A prompt that came in the turn and still waits then is no rest yet: the signal is sent when it ends without a turn as well.
   Where a shorter turn follows, its end tells of the long one before it.
   Both only as long as no person wrote in between and nobody was told since, neither the owner nor an earlier one.
   The hub decides this in the transaction that writes the notice, under the global audit lock and the lock of the task: a task that went on meanwhile is not told as resting, and two hub processes tell one rest once.
@@ -71,6 +72,12 @@ Builds on [ADR-4759](4759-a-wait-has-a-state-of-its-own.md), whose task states s
   In `pending` and `unknown` it is the beginning of the wait or of the silence, as ADR-4759 sets it.
 - Between two reasons a person has to act on `since` begins again as well (`question` to `approval`), so it is always the beginning of the reason the record names; another object of the same reason keeps it.
   This changes ADR-076, which kept it there for the order of the lists: such a task takes its place by its present reason, and `stands_since` keeps the beginning of the whole standstill.
+- A resting task whose live main session holds a prompt no turn took yet is `pending/device`, state word `waits`, and not `done/idle`: a task that goes on by itself has no finished result ([E-106](../KONZEPT.md#e-106)).
+  It is the cause `device` of ADR-4759, the wait for a computer to take the work, so no client needs a new word; the task itself stays `idle`.
+  It comes before the reasons of an end the hub cannot prove, because the prompt's turn may still finish what the last one left open, and after everything else of rule 6 of ADR-076.
+  Its `since` is the time the prompt came, or the end of the turn it came in; another prompt beside it changes nothing.
+  `blocked/wake_pending` would name a step that ended, and there is none.
+- A resting task the hub is about to book as finished stays `done/idle` with `continues`: its result is there.
 
 ### 3. The beginning of the whole standstill
 
@@ -109,7 +116,7 @@ Builds on [ADR-4759](4759-a-wait-has-a-state-of-its-own.md), whose task states s
 
 - The open work must be ten minutes old itself, so new work of a task that rested for days is no standstill at once.
 - A prompt is taken by the rule of the delivery: each turn and each refusal of the agent's program takes the oldest one, so of two prompts sent during a turn the second waits until a second turn takes it.
-- A task that waits for a place, a test machine, the start of a subagent, GitHub's quota or a continuation counts as named; one that asks a person while something of it works does not count.
+- A task that waits for a place, a test machine, the start of a subagent, GitHub's quota, a continuation or its computer to take a prompt counts as named; one that asks a person while something of it works does not count.
 - The search holds no lock and reads the standing records by a partial index; what it found is read again by its key under the audit lock, each task in a short transaction of its own.
   A task that met a held lock comes first in the next pass, which follows within seconds (`agent_hub.jobs.turns`); a task whose step fails is logged and holds back no other.
 - One pass derives at most 100 records and counts at most 100 standstills (`PER_PASS`), and the job runs again one second later while some are left: the first pass after a deployment finds every resting task.
@@ -131,6 +138,8 @@ Builds on [ADR-4759](4759-a-wait-has-a-state-of-its-own.md), whose task states s
 
 - A test and a device move the state of their task, and the record with it (`agent_hub.sessions.signals`).
   After a device the records follow that depend on it while no part of the task does: a waiting prompt or a due continuation of a resting session.
+- A waiting prompt also ends without a turn: the device confirms its withdrawal, or the guest refuses it.
+  The push of the device's outbox that reports it derives the record in its own transaction (`agent_hub.outbox.process`, rule 3b), so no signal and no job is needed.
 - `attention.waits` derives the records `blocked/model_retry` whose time has passed and begins again when the next one passes.
   Every other wait with a time ends with the state of its task (`agent_hub.operations.jobs.settle_lagging`).
 - The work of a signal runs after the commit on the notification worker: it looks without a lock, refreshes only the records that would change, each in its own transaction, and waits at most 80 ms for the audit lock; a lock held longer hands the rest to `attention.recheck`, which is woken a second later.

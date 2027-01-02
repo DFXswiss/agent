@@ -102,7 +102,8 @@ Both jobs run every minute, and each reads its candidates with one statement ove
 - A pass looks at a task only during five minutes after something of it changed or its waiting time passed: its state, its attention record, a to-do, or the bound of an undelivered wake.
 - An event elsewhere that may have finished a resting task names it and begins the pass at once (`agent_hub.tasks.looks`, `agent_hub.tasks.signals`): a final decision of the early-stop check, the end of a pull request the task took part in, the return of its device, the report of its rest (section 8) and a change of its working mode.
   An event names a task only; the pass decides from the rows as they are.
-  A task without an open to-do is named once it rested 15 minutes, because no close is due before; one with an open to-do is named at any time, because its wake is due two minutes after the end of the turn.
+  The return of a device and the end of a pull request name a task without an open to-do once it rested 15 minutes, because no close is due before, and one with an open to-do at any time, because its wake is due two minutes after the end of the turn.
+  A change of the working mode names its own task at any time, also without a to-do.
 - Otherwise it looks at the task once an hour, in the minute its ID names, as the safety net for a lost event and for a hub that did not run.
   What that look alone finds is logged as an error, because the event that should have shown it was lost ([E-105](../KONZEPT.md#e-105)).
   The first hour of a hub process is excepted, since it makes up for the time no hub ran.

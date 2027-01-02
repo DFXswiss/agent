@@ -1430,7 +1430,7 @@ class Reader:
                 if item.spec.branch == BASE:  # last: it holds the row of the setting
                     renewal.keep(connection, repo.org_id, now, effects=effects)
             effects.flush()
-            red_told.announce([repo.id])
+            red_told.announce([repo.id], lists=item.spec.branch == BASE)
         return True
 
     async def _read_queue(self, context: Any, repos: Mapping[UUID, store.Repo], changed: set[UUID]) -> None:
