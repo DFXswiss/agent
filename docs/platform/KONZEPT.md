@@ -3490,8 +3490,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   **Geschärft durch [E-88](#e-88)** (2026-12-15): Für die Koordination entscheidet der Hub nicht nur, er führt sie auch selbst aus; das Gerät führt nur CI-Jobs, Sessions und VMs aus ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md)).
   **Ausnahme des Owners vom 2026-12-21** ([ADR-1929](adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md), [E-59](#e-59)): Auf seine Anordnung „implement in the controller with tests“ startet der CI-Controller die aufwendigen Prüfungen des Release-Pull-Requests `staging` → `main` selbst.
   Diese Startregel gehört zu EE-02 der Bestandsaufnahme und wandert mit WP-20 an den Hub; sie ist keine Erlaubnis für weitere Regeln auf dem Gerät.
-  **Sharpened by [E-110](#e-110)** (2027-01-02): The subject of the software on the operating system of a device is its VMs alone; it decides and judges nothing about a session, and its last lock refuses only an order about a VM ([ADR-5880](adr/5880-a-runner-device-manages-lima-vms-and-nothing-inside-them.md)).
   Since 2026-12-30 that exception is gone with its start rule ([ADR-4552](adr/4552-no-heavy-check-runs-in-the-ci.md)).
+  **Sharpened by [E-110](#e-110)** (2027-01-02): The subject of the software on the operating system of a device is its VMs alone; it decides and judges nothing about a session, and its last lock refuses only an order about a VM ([ADR-5880](adr/5880-a-runner-device-manages-lima-vms-and-nothing-inside-them.md)).
   **Geschärft durch [E-96](#e-96)** (2026-12-22): Was nach ADR-820 §3 physisch auf dem Gerät bleibt, liegt im Starter von Lima-VMs oder in einer VM, nie in einem weiteren Programm auf macOS ([ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md)).
 
 <a id="e-77"></a>
@@ -5107,10 +5107,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   4. **The hub names the VM.**
      The hub decides in which VM a session runs and whether a new VM is needed for it, and each of its orders names that VM.
      An order that names no VM is carried out by nobody, and no device fills the gap with a choice of its own.
-  5. **A device refuses only an order about a VM.**
-     The one refusal left to a device is the order to create or start a VM that its hardware cannot hold at that moment, because memory, disk or cores are short.
+  5. **For want of room a device refuses only a VM.**
+     The one refusal for want of capacity left to a device is the order to create or start a VM that its hardware cannot hold at that moment, because memory or disk is short.
      It refuses loudly, with the measured figures and the figure the VM needs, and the hub decides what follows.
      This refusal is about the VM alone; nothing in it names, weighs or ranks a session.
+     Two refusals stay beside it, and neither weighs anything: an order that is incomplete or malformed is refused as such, and an order that fails the checks which protect the device against a dishonest hub is refused as such.
   6. **No exception.**
      Only the owner can change this rule.
      What contradicts it today is an open deviation that is removed: it is no permission, it is set up nowhere anew and it is not extended.
@@ -5123,7 +5124,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - **Measuring is no judging.**
     The device may report the memory, disk and load of a VM as it sees them from outside.
     The sentence "this VM is full" is a judgement, and a device never forms it.
-  - **The refusal of point 5 is the last lock of [E-76](#e-76)**, narrowed to its subject.
+  - **The refusal for want of room in point 5 is the last lock of [E-76](#e-76)**, narrowed to its subject.
+    It names memory and disk and no cores: a device does not refuse for its CPU ([E-71](#e-71)).
     It guards against an order the hardware cannot carry out, and it is reached only when the state of the device changed after its last report.
     A hub that sends orders into that lock again and again calculates differently from the device, and that difference is a defect of the hub.
   - Neither the rule nor any step towards it has a feature switch.
@@ -5131,7 +5133,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Keeps [E-78](#e-78) (devices are interchangeable hosts of VMs) and [E-92](#e-92) (every VM is self-contained and placed independently).
   Keeps [E-71](#e-71) and [E-84](#e-84): the hub places by what is really free, and the size of a VM is the hub's.
   Goes together with [E-109](#e-109): once no agent rests, no resumed session has to be placed, and until then the place a session continues on is named by the hub like the place of a start.
-- **Umsetzung:** offen – [ADR-5880](adr/5880-a-runner-device-manages-lima-vms-and-nothing-inside-them.md) (the boundary, the built state against it, the ordered steps); the items and the work package are in [runner-logic-inventory.md](runner-logic-inventory.md) (VM-09 to VM-13, SE-08, SE-09, SE-35, SE-39 and SE-52, package WP-01).
+- **Umsetzung:** offen – [ADR-5880](adr/5880-a-runner-device-manages-lima-vms-and-nothing-inside-them.md) (the boundary, the built state against it, the ordered steps); the items and their work packages are in [runner-logic-inventory.md](runner-logic-inventory.md) (VM-09 to VM-13 in package WP-01, SE-08 and SE-09 in WP-06, SE-35, SE-39 and SE-52 in WP-07).
   What contradicts the rule today is listed under [Offene Abweichungen](#d-offen).
   The rule texts of `CONTRIBUTING.md` and `REVIEW.md` come in a pull request of their own, because rules documents change only alone ([E-108](#e-108)).
 
@@ -5567,9 +5569,9 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 - Regel / Stelle: [E-110](#e-110) A runner device manages its Lima VMs and nothing inside them
   - Gebauter Stand heute (`develop` 170e69b4): The runner on the operating system of a device chooses the VM of a session in five places (start, start set up again, resume, subagent start and terminal wake), all through `VmManager.ensure_vm` (`src/agent_runner/vm/lifecycle.py`).
     It judges from the guest's figures whether one more session fits into a VM and passes VMs over (`src/agent_runner/vm/room.py`), and it holds a resume back with `vm_full`.
-    The hub sends only a preference for a VM (`vm_id_pref`), which the device may override without a report.
+    The hub sends only a preference for a VM (`vm_id_pref`); the device may take another VM, and the hub learns the VM only afterwards, with the report that it is ready.
     The hub asks for less memory for a new session VM than the device's last lock does, so a device refuses starts the hub had just placed on it
-  - Schließt: the steps 3 to 6 of [ADR-5880](adr/5880-a-runner-device-manages-lima-vms-and-nothing-inside-them.md) (package WP-01 of [runner-logic-inventory.md](runner-logic-inventory.md) and the session items it names), none behind a feature switch
+  - Schließt: the steps 3 to 6 of [ADR-5880](adr/5880-a-runner-device-manages-lima-vms-and-nothing-inside-them.md) (package WP-01 of [runner-logic-inventory.md](runner-logic-inventory.md) and the items of this rule in its packages WP-06 and WP-07), none behind a feature switch
 - Regel / Stelle: [E-92](#e-92) In sich geschlossene VMs und unabhängige Platzierung
   - Gebauter Stand heute (`develop` 0e570ae): Die VMs einer Session hängen an deren Gerät: die Arbeits-VM (ihr Spiegel kommt vom Gerät der Session), die Browser-VM und, solange es nicht stärker belegt ist, der Subagent; eine Arbeits-VM, die dort nicht passt, kommt nur auf ein anderes Gerät, wenn die ganze Session umzieht, sonst bleibt sie auf dem Gerät der Session.
     Den `test.run` platziert der Hub auf dem am wenigsten belasteten geeigneten Gerät ([ADR-1776](adr/1776-placed-test-runs.md)), solange der Schalter `placed_test_runs` an ist (`src/agent_hub/features.json`); solange er aus ist, läuft der `test.run` wie bisher auf dem Gerät der Session.
