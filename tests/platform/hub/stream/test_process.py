@@ -19,6 +19,10 @@ from tests.platform.hub.conftest import HubDatabase, HubHarness, KeyRing, hub_en
 from tests.platform.hub.events.support import Scene
 from tests.platform.hub.stream.support import SystemClock, free_port, open_stream
 
+START_SECONDS = 60
+"""How long the test waits for the process to answer. It judges no start time: a start warms the connections and folds
+the usage of the days before it answers, which took 19 to 25 seconds on a test VM with 4 cores."""
+
 
 def _start(database: HubDatabase, port: int) -> subprocess.Popen[str]:
     environ = {name: value for name, value in os.environ.items() if not name.startswith("AGENT_HUB_")}
@@ -26,7 +30,7 @@ def _start(database: HubDatabase, port: int) -> subprocess.Popen[str]:
     process = subprocess.Popen(
         [sys.executable, "-m", "agent_hub"], env=environ, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
     )
-    deadline = time.monotonic() + 20
+    deadline = time.monotonic() + START_SECONDS
     while time.monotonic() < deadline:
         try:
             if httpx.get(f"http://127.0.0.1:{port}/v1/health", timeout=1).status_code == 200:

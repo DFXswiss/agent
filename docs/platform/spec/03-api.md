@@ -2275,9 +2275,13 @@ the hub's textfile reports it per device (`agent_hub_device_start_failures`, ale
 least three prompts wait longer than 10 seconds for their delivery is no candidate of a new session while a device that
 passed the points before has fewer than three; when every such device has that many, all stay eligible.
 The same holds for a device whose reports run more than 5 minutes behind: the hub time less the device time of the newest transition it reported for one of its open sessions, as the watchdog reads it, within the last 20 minutes.
+It holds as well for a device whose reports do not come at all: its heartbeat, which does not pass the outbox, named an open session further on than the hub reads it, and the report of that is still missing after more than 5 minutes (`watchdog.unheard`).
+The hub counts from the heartbeat that first showed it, and takes the larger of the two delays.
+A device that has nothing to report names its sessions as the hub reads them and is not delayed.
+Neither is one whose report the hub refused: a later sample of its VM start queue (`hub.device_vm_queue`) came through the same outbox, so nothing waits there.
+Without any such sample the hub cannot tell the two apart and counts no missing report.
 A start on such a device waits although no prompt does, since the device creates the session in its VM only once the hub took the report of the VM.
-A move, a child, a placed test run and a placed work VM are tested for their room only after the order, so there such a
-device comes after every other one instead: it still takes the work when no other device has the room for it.
+A move, a child, a placed test run, a placed work VM, a CI check, a central build, the build of a VM image and a measuring VM leave no such device out: there it comes after every other one, and it still takes the work when no other device has the room for it.
 A move that only evens out idle work (ADR-1452) never goes to such a device.
 A prompt waits for a session on a connected device that could take it now: a session in `prompt_delivering` (a main
 session only with an undelivered prompt of the queue) or an `idle` or `suspended` main session with one, from the
@@ -8773,7 +8777,8 @@ JSON bodies except tar streams.
     any other failure `503 unavailable` with `detail.cause` (`file_changed`, `owner_unknown`, `out_of_memory` or the error number of a failed file operation such as `enospc`; CHECKPOINT-CAUSE)
 - Endpoint: `POST /v1/contexts/{id}/stage`
   - Request → Response: body `application/x-tar` (a context archive, ≤ 16 GiB; every transcript `.jsonl` line complete JSON) → `{files,bytes}`; root-only staging for the session `{id}` that `POST /v1/sessions` with `restore` creates;
-    optional header `X-Folder-Key` (ADR-776 section 4, `GUEST-FSCRYPT`): the staging is encrypted with the session folder's key (a malformed one `400 request_invalid`, a refusal of the kernel `503 unavailable`); an existing session that is not `suspended` `409 state_conflict`
+    optional header `X-Folder-Key` (ADR-776 section 4, `GUEST-FSCRYPT`): the staging is encrypted with the session folder's key (a malformed one `400 request_invalid`, a refusal of the kernel `503 unavailable`); an existing session that is not `suspended` `409 state_conflict`;
+    the transcript of an archive whose `cwd` is `/srv/sessions/<uuid>/work` is staged for a new sandbox with these paths as they are (only the archived session's own directory, where the transcript names it beside them, is replaced), and the session is then shown its directory under that ID (`RESTORE-KEEPS-PATH`, 05-runner.md §4.3)
 - Endpoint: `POST /v1/sessions/{id}/pings`
   - Request → Response: `{ping_id,kind:"whiteboard.entry"|"subagent.finished"|"operation.finished",level?,ref}` → `{}`
 - Endpoint: `POST /v1/sessions/{id}/monitor/check` **(ADR-940 P2)**

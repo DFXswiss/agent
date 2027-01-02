@@ -2,7 +2,9 @@
 
 Claude Code writes its transcript to ``<session base>/home/.claude/projects/<cwd key>/<claude session id>.jsonl``
 (``CLAUDE_CONFIG_DIR`` of the session unit; the cwd key is the workspace path with every character other than
-``A-Za-z0-9`` replaced by ``-``). The file is display content only (usage comes from the gateway, 05 section 10.4).
+``A-Za-z0-9`` replaced by ``-``). The workspace path is the one Claude Code itself names, which for a restored session
+is the path its conversation was written with (``agent_guest.shown``), so the follower takes the key of
+``shown.work``. The file is display content only (usage comes from the gateway, 05 section 10.4).
 
 ``TranscriptParser`` (pure) turns transcript entries into journal bodies:
 
@@ -68,7 +70,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
-from agent_guest import contentfree
+from agent_guest import contentfree, shown
 from agent_guest.clock import iso_ms
 from agent_guest.journal import Journal
 from agent_guest.scanner import open_dir, open_file
@@ -578,7 +580,7 @@ class TranscriptFollower:
 
     @property
     def project_parts(self) -> list[str]:
-        return ["home", ".claude", "projects", cwd_key(f"{self.base}/work")]
+        return ["home", ".claude", "projects", cwd_key(shown.work(f"{self.base}/work"))]
 
     def _candidates(self, fd: int) -> dict[str, int]:
         found = {}

@@ -865,6 +865,11 @@ def test_no_pull_request_table(ops: Ops) -> None:
         ("pr_link_outcome_report_day",),
         ("pr_link_pull",),
         ("pr_link_watch",),
+        # which tasks took part in a pull request and how many they are, kept from `pr_involvement` and `pr_link`
+        # (KONZEPT E-101, migration `20270102011538_pr_task_part`): workgroup, epoch and opaque tag with the task's ID
+        # and time, or the number alone - no repository, number, branch, title or URL
+        ("pr_part_total",),
+        ("pr_task_part",),
         # the records of a core pull request and their findings in the clear facts of
         # docs/platform/pull-request-records.md (`pull_record.repo_id` references `hub.core_repo`,
         # `CORE_REPO_REFERRERS`), their texts sealed
