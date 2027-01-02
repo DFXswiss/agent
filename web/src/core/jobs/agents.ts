@@ -1,5 +1,6 @@
 // Job "agents" (ADR-082 sections 4 and 9; 06-web.md section 11): every client of the user keeps the user's agents in
-// the membership logs as the verified logs and the hub's agent list say. Per org, at most one batch per run:
+// the membership logs as the verified logs and the hub's agent list say. Per org and run, at most one batch of steps 1
+// and 2 and one of step 3:
 // 1. every agent of the user that is active in this log but revoked – superseded (by a higher generation added without
 //    `alongside`) or removed otherwise in any verified log of the user (`revokedAgents`), or revoked or expired at the
 //    hub (`GET /v1/me/agents`; the hub can only make a client remove an agent, never keep one) – is removed:
@@ -16,6 +17,9 @@
 //    every scope the user reads. An agent without a certificate from either, one this log ever removed other than with
 //    its user, or one whose generation equals another agent's of the user or is not above that of an agent added
 //    without `alongside` is left alone.
+// 3. then, in a batch of its own, the full access the user confirmed once is stated for every agent this log names
+//    without a kind (`agents/grant.ts`, `carryFullAccess`; ADR-4749 group C): `agent_access {access: full}` by the
+//    user, for an agent added in step 2 and for one a log did not take the statement for before. Nothing is asked.
 // Pending rotations stay with the job `rotation`. The batch goes through `submitBatch` (rebuilt after `seq_conflict`);
 // a run that started before a sign-out sends nothing.
 // The work is in `agents/sync.ts`, imported when a run needs it (not part of the first load, 06-web.md section 12.2).

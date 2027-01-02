@@ -11,7 +11,6 @@ import { register } from '../../src/core/account/register';
 import { fingerprint, sealLabel } from '../../src/core/crypto/agent';
 import { Identity } from '../../src/core/crypto/keys';
 import { formatTime } from '../../src/core/encoding/time';
-import { HubError } from '../../src/core/net/signedFetch';
 import { takeConnectFragment } from '../../src/ui/screens/connect/fragment';
 import { FakeAuthenticator, giveRecoveryCode } from '../core/account/authenticator';
 import { HubFailure, ORIGIN, SimHub } from '../core/account/hub';
@@ -24,6 +23,7 @@ configure({ asyncUtilTimeout: 10_000 });
 const grant = vi.hoisted(() => ({
   grantable: vi.fn(() => false),
   grantFullAccess: vi.fn(async (_context: unknown, _agentId: string) => undefined),
+  carryFullAccess: vi.fn(async () => false),
 }));
 vi.mock('../../src/core/agents/grant', () => grant);
 
@@ -143,27 +143,18 @@ describe('ConnectScreen', () => {
     expect(JSON.parse(begin.body)).toEqual({ pairing_id: PAIRING });
   });
 
-  it('states the full access with the same confirmation, after it and before the handover (ADR-4749)', async () => {
-    const { confirmations } = await connectPage();
+  it('takes the full access with the same confirmation and remembers it for the statement (ADR-4749)', async () => {
+    const { confirmations, app } = await connectPage();
     expect(await screen.findByTestId('connect.github')).toHaveTextContent('act there with your own account');
-    expect(grant.grantFullAccess).not.toHaveBeenCalled();
-    grant.grantFullAccess.mockImplementation(async () => {
-      expect(confirmations).toHaveLength(1);
-      expect(submitted).toHaveLength(0);
-    });
     fireEvent.click(screen.getByTestId('connect.confirm'));
     await waitFor(() => expect(submitted).toHaveLength(1));
-    expect(grant.grantFullAccess.mock.calls.map(([, agentId]) => agentId)).toEqual([PAIRING]);
-    expect(screen.queryByTestId('connect.github.later')).toBeNull();
-  });
-
-  it('hands over all the same when an organization does not take the statement yet, and says so', async () => {
-    await connectPage();
-    grant.grantFullAccess.mockRejectedValue(new HubError('peer_outdated', 409));
-    fireEvent.click(await screen.findByTestId('connect.confirm'));
-    await waitFor(() => expect(submitted).toHaveLength(1));
+    expect(confirmations).toHaveLength(1);
+    // the one confirmation is remembered in this browser: the entry follows without the user once the agent claimed,
+    // written by the job `agents`; the hub takes none before, so the page sends none and asks for nothing
+    expect(app.prefs.statedFull(app.userId!)).toEqual([PAIRING]);
+    expect(grant.grantFullAccess).not.toHaveBeenCalled();
     expect(screen.getByTestId('connect.handover')).toBeInTheDocument();
-    expect(screen.getByTestId('connect.github.later')).toHaveAttribute('data-code', 'peer_outdated');
+    expect(screen.queryByTestId('connect.github.later')).toBeNull();
   });
 
   it("quotes the agent's personal message as plain text (E-28)", async () => {

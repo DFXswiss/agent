@@ -114,6 +114,7 @@
     "agents.dialog.held": "warning",
     "agents.full.body": "consent",
     "agents.full.failed": "error",
+    "agents.full.notice": "state",
     "agents.held": "warning",
     "agents.hint.connected": "state",
     "agents.hint.failed": "state",

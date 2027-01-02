@@ -16,12 +16,14 @@
 // pairing-tagged sign-in, so the page confirms at once with the unlocked identity – no second gesture unless the hub
 // asks for one (`pairing_gesture_required`).
 //
-// The same confirmation also states the full access in the verified logs (`grantFullAccess`, ADR-4749 group C), so the
-// agent acts on GitHub with the user's own account from the start and nothing is asked of the user later. The page says
-// so before the confirmation. An organization that does not take the statement yet never stops the pairing: the page
-// names it (`connect.github.later`) and the statement stays offered under "Connected agents". The same holds while the
-// hub does not take it: it takes the statement only for an agent that is active, so one whose certificate names no kind
-// is stated there once it has claimed its pairing.
+// The same confirmation is the user's one statement of the agent's full access (ADR-4749 group C): the agent acts on
+// GitHub with the user's own account and nothing is asked of the user later. The page says so before the confirmation.
+// An agent tool that reads the form gets a certificate that names the full access. For one that does not, the entry
+// `agent_access` states it, and the hub takes that entry only for an agent that is active: the page remembers the
+// confirmation in this browser (`Prefs.statedFull`), and the entry is written without the user once the agent has
+// claimed its pairing - by this page while it waits for a remote agent's claim (`grantFullAccess`), else by the job
+// `agents` (`carryFullAccess`), which also goes on in an organization that does not take the statement yet. The page
+// names such an organization once (`connect.github.later`); the user has nothing to do.
 //
 // A pairing from another computer (`m=remote`, ADR-067): the link's mode must agree with the hub's (else "This link
 // is not valid"), the page shows the warning of section 4.2 and asks for the agent code; "Confirm with passkey" stays
@@ -125,6 +127,10 @@ export function ConnectScreen() {
       if (!live) return;
       const outcome = pairingOutcome(app.store.getState().agents.entries, link!.pairingId);
       if (outcome !== 'waiting') setStatus((current) => ({ ...(current as Returned), outcome }));
+      // the agent is active now: the hub takes the statement of the full access the user confirmed above
+      // (this effect ends with the wait, so its `live` says nothing here; a page that is gone shows nothing anyway)
+      if (outcome === 'connected')
+        await grantFullAccess(app.tasks, link!.pairingId).catch((caught: unknown) => setLater(errorCode(caught)));
     };
     void poll();
     const timer = setInterval(() => void poll(), POLL_MS);
@@ -172,7 +178,8 @@ export function ConnectScreen() {
       fail(caught);
       return;
     }
-    await grantFullAccess(app.tasks, prepared.current.agent.id).catch((caught: unknown) => setLater(errorCode(caught)));
+    // this confirmation is the user's one statement of the agent's full access (module comment)
+    app.prefs.addStatedFull(userId, [prepared.current.agent.id]);
     if (prepared.current.returnCode !== null) {
       setStatus({ step: 'returned', code: prepared.current.returnCode, outcome: 'waiting' });
       return;

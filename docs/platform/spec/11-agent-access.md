@@ -1393,7 +1393,8 @@ commands and options as `agent-platform <group> --help` lists them):
   - Effect: the agent that holds the identity of an account without a passkey states the full access of the account's other agents (ADR-5003 section 9): `agent_access {subject, access: full}`, signed by the identity, in every organization whose log names the agent without full access;
     the hub takes it only for an active local agent or hosted orchestrator of the same user, audits it as the agent's act and tells the user;
     returns per agent `stated`, `already` and `missing`, and `unread`, the organizations whose log was not read (an agent is `missing` only when every log was read; a hub that does not answer is named `hub_unreachable` or `hub_timeout`, never `not_found`);
-    `not_own_account` (`identity_not_held`) for an agent with a key of its own, `partly_refused` where an agent stands in no log or an organization refused
+    `not_own_account` (`identity_not_held`) for an agent with a key of its own, `partly_refused` where an agent stands in no log or an organization refused;
+    the statement is made once: before every writing command the agent that holds the identity states it by itself in a log that names the agent without a kind while another log of the account states its full access (`stateaccess.carry`, `upkeep.agent_access`), so an organization founded or joined later needs no second run
 - Command: `passkey list|remove|add`, `recovery new`, `agents list|revoke`, `platform invite|list|revoke`, `security`
   - Effect: the account's security: passkeys (`add` opens the settings page), a new recovery code, the agents, platform invitations (inviters), the web build check
 - Command: `agents people|list --org|show|rename`, `task list --by-person`

@@ -34,7 +34,10 @@
 //    platform log (`checkSessionPairing`; `pairing_mismatch` stops here), the confirmation (`preparePairing`,
 //    `confirmPairing`: certificate, one batch per organization that adds the agent next to the user's other agents,
 //    `alongside`, ADR-432 – the user's other orchestrators stay connected), the signed handover (`handOver`) and the
-//    session's claim (the agent list, every `POLL_MS`, at most `CLAIM_MS`).
+//    session's claim (the agent list, every `POLL_MS`, at most `CLAIM_MS`). The start gives the orchestrator full
+//    access (ADR-4749 group C): once it claimed, the entry `agent_access` states it in every log whose certificate
+//    names no kind (`grantFullAccess`), and the browser remembers the confirmation so the job `agents` goes on where
+//    a log did not take it. The user is asked nothing besides the start.
 //    Until the hub accepted the confirmation, it ends at the latest when the pairing expires (stop `expired`; nothing is
 //    sent from then on): it waits for the browser's own jobs, which have no bound of their own, and an expired pairing
 //    can never be confirmed. From the hub's acceptance on, the rest of the confirmation (its log jobs and the
@@ -56,6 +59,7 @@
 // steps after the hub accepted the confirmation did not end in time (`unfinished`), or the hub names another
 // orchestrator meanwhile; the page says which
 // (never "the platform is not reachable", which stays for requests that got no answer).
+import type { Prefs } from '../account/prefs';
 import { parseTime } from '../encoding/time';
 import { HubError } from '../net/signedFetch';
 import { verifiedPlatform } from '../org/batch';
@@ -63,6 +67,7 @@ import { isRecord } from '../registry';
 import { orgEntry } from '../store/slices/orgs';
 import type { TasksContext } from '../tasks/pull';
 import { loadTask, prepareFollowUp, prepareTask, sendFollowUp, sendTask } from '../tasks/send';
+import { grantFullAccess } from './grant';
 import { loadAgents } from './list';
 import {
   checkSessionPairing,
@@ -263,6 +268,8 @@ export function privateOrg(context: TasksContext, userId: string): string | null
 export interface HostedEnv extends Waiting {
   readonly tasks: TasksContext;
   readonly confirm: ConfirmContext;
+  /** This browser's preferences: the start remembers there that the user gave the orchestrator full access. */
+  readonly prefs?: Pick<Prefs, 'addStatedFull'>;
   readonly userId: string;
   readonly rootKey: string;
   /** The first prompt of the orchestrator's task, its title and the label the browser seals for it (in the user's
@@ -443,6 +450,9 @@ async function pair(env: HostedEnv, org: string, sessionId: string): Promise<voi
   const state = orgEntry(store.getState().orgs, org).log?.state ?? null;
   const found = await checkSessionPairing(view, verifiedPlatform(store), view.pairing!, state, env.userId);
   const gen = await pairingGen(client, found.pairingId);
+  // the start is the user's one confirmation of the orchestrator's full access: remembered before anything is sent, so
+  // the job `agents` states it also when this page is left before the claim (`grant.ts`)
+  env.prefs?.addStatedFull(env.userId, [found.pairingId]);
   await beforeExpiry(env, found.expiresAt, async ({ still, gate }) => {
     const label = sessionLabel(null, env.label);
     const prepared = await preparePairing(found, label, env.userId, identity, env.rootKey, gen, 'full');
@@ -460,7 +470,12 @@ async function pair(env: HostedEnv, org: string, sessionId: string): Promise<voi
   for (;;) {
     await loadAgents(env.tasks);
     const outcome = pairingOutcome(store.getState().agents.entries, found.pairingId);
-    if (outcome === 'connected') return;
+    if (outcome === 'connected') {
+      // where the certificate names no kind, the entry states it now that the agent is active: with the same start,
+      // never as a second act of the user. A log that refuses it does not stop the start: the job `agents` goes on.
+      await grantFullAccess(env.tasks, found.pairingId).catch(() => undefined);
+      return;
+    }
     if (outcome === 'failed') stop('claim_failed');
     if (env.live?.() === false) fail('unavailable');
     if (env.now() >= until) stop('claim');

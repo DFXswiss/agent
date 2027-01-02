@@ -11,15 +11,28 @@
 //   `peer_outdated`) does not keep the others from it; the first refusal is thrown at the end, and asking again goes on
 //   where it stopped.
 //
-// Only a page calls it, after the person confirmed there: `/connect` with the confirmation of the pairing itself, and
-// the dialog under "Connected agents", once for all of the person's agents whose access no log names. No job writes
-// this entry: the browser signs it only after the person confirmed it on one of these two pages, and never from the list
-// of agents alone.
+//
+// The person confirms once: on `/connect` with the confirmation of the pairing itself, with the start of the hosted
+// orchestrator, or in the dialog under "Connected agents", once for all of the person's agents whose access no log
+// names. The browser remembers the confirmed agents (`Prefs.statedFull`), and from then on nothing is asked again:
+//
+// - `carryFullAccess(context, org, rows, remembered)`: the job `agents` states the full access in a log that names the
+//   agent and no kind - an organization the person joined or founded later, one that refused before, an agent that had
+//   not claimed its pairing yet -, in one batch per log. It does so only for an agent the hub lists as active with full
+//   access and a key of its own, that no log calls revoked, and whose full access the person confirmed: this browser
+//   remembers it, or another verified log of the person states it, which only the person's own key writes. The list
+//   of agents alone never suffices. `peer_outdated` leaves the log for the next run.
 import { verifiedLogs } from '../jobs/credential-rewrap';
+import type { LogFields } from '../log/entries';
 import type { OrgState } from '../log/state';
+import type { VerifiedLog } from '../log/verify';
 import { revokedAgents } from '../log/wraps';
 import { actionErrorCode, type OrgContext, refuse, submitBatch } from '../org/batch';
 import type { Store } from '../store/store';
+import type { Row } from './list';
+
+/** The most agents one batch states (the hub's `agents.statement.MAX_SUBJECTS`); the next run states the rest. */
+export const MAX_STATED = 16;
 
 const unnamed = (state: OrgState, user: string, agentId: string): boolean =>
   state.activeAgents(user).some((agent) => agent.id === agentId && (agent.access ?? null) === null);
@@ -62,4 +75,65 @@ export async function grantFullAccess(context: OrgContext, agents: string | read
   }
   const [code] = refused;
   if (code !== undefined) refuse(code);
+}
+
+/**
+ * The agents of `me` whose full access the log of `org` owes (module comment), in the order of their IDs: active there
+ * without a kind, in `listed` (the hub: active, full access, a key of its own), revoked in none of `logs`, and
+ * confirmed by the person - `remembered`, or stated `full` in another log of `logs`.
+ */
+export function owedStatements(
+  logs: readonly VerifiedLog[],
+  org: string,
+  me: string,
+  listed: ReadonlySet<string>,
+  remembered: ReadonlySet<string>,
+): string[] {
+  const here = logs.find((log) => log.state.org === org);
+  if (here === undefined) return [];
+  const ended = revokedAgents(logs.map((log) => log.state));
+  const elsewhere = logs.filter((log) => log.state.org !== org);
+  const stated = (id: string) =>
+    elsewhere.some((log) => log.state.activeAgents(me).some((agent) => agent.id === id && agent.access === 'full'));
+  return here.state
+    .activeAgents(me)
+    .filter((agent) => (agent.access ?? null) === null && listed.has(agent.id) && !ended.has(agent.id))
+    .filter((agent) => remembered.has(agent.id) || stated(agent.id))
+    .map((agent) => agent.id)
+    .sort();
+}
+
+/** The agents of the hub's list that are active with full access and a key of their own. */
+const listedFull = (rows: readonly Row[]): Set<string> =>
+  new Set(
+    rows
+      .filter((row) => row.state === 'active' && row.own_identity === true && row.full_access === true)
+      .map((row) => row.agent_id),
+  );
+
+/** One run of the job `agents` for `org` (module comment); whether a batch was sent. `live` false sends nothing. */
+export async function carryFullAccess(
+  context: OrgContext,
+  org: string,
+  rows: readonly Row[],
+  remembered: readonly string[],
+  live: () => boolean = () => true,
+): Promise<boolean> {
+  const listed = listedFull(rows);
+  const kept = new Set(remembered);
+  if (listed.size === 0) return false;
+  try {
+    const { built } = await submitBatch(context, org, (log, me) => {
+      if (!live()) return null;
+      const others = verifiedLogs(context.store).filter((other) => other.state.org !== org);
+      const owed = owedStatements([...others, log], org, me, listed, kept).slice(0, MAX_STATED);
+      const entries = owed.map((subject): LogFields => ({ type: 'agent_access', subject, access: 'full' }));
+      return entries.length === 0 ? null : { entries };
+    });
+    return built !== null;
+  } catch (error) {
+    // a device of this organization does not read the entry yet: the next run states it
+    if (actionErrorCode(error) === 'peer_outdated') return false;
+    throw error;
+  }
 }

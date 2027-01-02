@@ -57,6 +57,19 @@ describe('community preferences', () => {
     expect(prefs.confirmedAgents('u2')).toEqual({});
   });
 
+  it('remembers the agents whose full access the user confirmed here, per user (ADR-4749)', () => {
+    const storage = new MemoryStorage();
+    const prefs = new Prefs(storage);
+    expect(prefs.statedFull('u1')).toEqual([]);
+    prefs.addStatedFull('u1', ['a1']);
+    prefs.addStatedFull('u1', ['a2', 'a1']);
+    expect(prefs.statedFull('u1')).toEqual(['a1', 'a2']);
+    expect(prefs.statedFull('u2')).toEqual([]);
+    storage.items.set('agent-platform.stated-full.u2', 'not json');
+    expect(prefs.statedFull('u2')).toEqual([]);
+    expect(new Prefs(null).statedFull('u1')).toEqual([]);
+  });
+
   it('remembers the handled credential-key losses per user and reads malformed data as none', () => {
     const storage = new MemoryStorage();
     const prefs = new Prefs(storage);

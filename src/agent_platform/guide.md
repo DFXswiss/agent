@@ -3761,6 +3761,7 @@ It writes `agent_access {access: full}` into every organization whose log names 
 The hub takes it only for an active agent of the same account and never for an agent made from a session of a task; it records the step as yours, and the account's notifications show it at once.
 The result names per agent where it was written (`stated`), where the log named full access already (`already`) and whether no log names the agent (`missing`, then the answer is `partly_refused`).
 The agent's certificate stays as it is: it connects further agents itself only after it was connected again once.
+You state it once: when the account founds or joins an organization later, your next writing command states it there by itself for every agent another log already names with full access (`upkeep.agent_access` in the answer).
 
 **What you cannot do yet:** ADR-4749 section 4 lists the steps the platform still keeps for your user, each as a defect to be opened.
 Everything else is a command.

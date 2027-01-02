@@ -10,7 +10,8 @@
 // the credential key is rotated); the dialog stays open meanwhile. `?agent=connected|failed` (the agent's redirect
 // after a pairing) is only a hint above the list; the state shown is always the hub's. Above the list, the
 // organizations that wait for the user's explicit confirmation after a re-pairing or a disconnect (`Unconfirmed`,
-// ADR-082 section 9.1 as amended). Where the agent runs: "Runs on another computer" (ADR-067), "On DFX hardware, in a
+// ADR-082 section 9.1 as amended), and the one line that names the agents that wait for the user's one-time
+// confirmation of full access (`FullAccessNotice`, ADR-4749 group C). Where the agent runs: "Runs on another computer" (ADR-067), "On DFX hardware, in a
 // session of one of your tasks" for the orchestrator session (ADR-082 section 6; revoked with the reason
 // `session_ended` when the session ends) or, for another agent with its own key, on its computer.
 import { useCallback, useState } from 'react';
@@ -27,6 +28,7 @@ import { PART, PART_HEAD, PART_TITLE } from '../../../screens/task/look';
 import { useAppEnv } from '../../../shell/context';
 import { useReason } from '../github/reason';
 import { DisconnectDialog, type DisconnectTarget } from './Disconnect';
+import { FullAccessNotice } from './FullAccess';
 import {
   agentAttributes,
   AgentCreated,
@@ -120,6 +122,7 @@ export function AgentsSection() {
         </div>
       )}
       <Unconfirmed />
+      <FullAccessNotice entries={orchestrators} />
       {!known && code === null && <p data-testid="agents.loading">{t('agents.loading')}</p>}
       {known && none && <p data-testid="agents.empty">{t('agents.empty')}</p>}
       {known && !none && (

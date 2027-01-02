@@ -5,6 +5,7 @@ import type { OrgState } from '../log/state';
 import type { VerifiedLog } from '../log/verify';
 import { revokedAgents } from '../log/wraps';
 import { type AgentAccess, certAccess, type ChainLink } from '../crypto/agent';
+import { carryFullAccess } from './grant';
 import { fetchAgentRows, type Row } from './list';
 import { type OrgContext, type Planner, submitBatch } from '../org/batch';
 import { isRecord } from '../registry';
@@ -156,7 +157,8 @@ export async function syncAgents(context: JobContext, run: JobRun): Promise<bool
   if (store.getState().me.identity === null || orgEntry(store.getState().orgs, run.org).log === null) return false;
   const { userId, identity } = store.getState().me;
   const confirmed = context.prefs?.confirmedAgents(userId!) ?? {};
-  const hub = await hubAgents(await fetchAgentRows(context.client), userId!, identity!.sigPublic(), confirmed);
+  const rows = await fetchAgentRows(context.client);
+  const hub = await hubAgents(rows, userId!, identity!.sigPublic(), confirmed);
   const orgContext: OrgContext = {
     store,
     client: context.client,
@@ -167,5 +169,9 @@ export async function syncAgents(context: JobContext, run: JobRun): Promise<bool
   const { built } = await submitBatch(orgContext, run.org, (log, me) =>
     current(context, run) ? planner(log, me) : null,
   );
-  return built !== null;
+  // the full access the person confirmed is stated where this log names the agent and no kind (`grant.ts`): with the
+  // batch that brought the agent into it, and in a log that did not take the statement before
+  const remembered = context.prefs?.statedFull(userId!) ?? [];
+  const carried = await carryFullAccess(orgContext, run.org, rows, remembered, () => current(context, run));
+  return built !== null || carried;
 }

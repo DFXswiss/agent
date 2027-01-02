@@ -23,6 +23,10 @@ orchestrator.
 
 An agent that signs with a key of its own holds no identity and writes nothing (`not_own_account`, reason
 `identity_not_held`).
+
+The statement is made once. `carry`, an upkeep step before every writing command of the agent that holds the identity,
+states it in a log that names the agent without a kind while another log of the account states its full access: an
+organization founded or joined later needs no second run of the command (ADR-4749 group C).
 """
 
 from __future__ import annotations
@@ -112,6 +116,72 @@ def state_full(account: Account, agents: Sequence[str]) -> dict[str, Any]:
             refusals.refuse(STEP, PlatformError("not_found"), agent_id=agent)
         rows.append({"agent_id": agent, "stated": stated[agent], "already": already[agent], "missing": missing})
     return {"access": ACCESS_FULL, "agents": rows, "unread": unread}
+
+
+def _carried(logs: dict[str, VerifiedLog], me: str) -> dict[str, list[str]]:
+    """Per organization, the active agents of `me` its log names without a kind of access while another log of `logs`
+    states their full access; none that any of the logs removed."""
+    full: set[str] = set()
+    gone: set[str] = set()
+    for log in logs.values():
+        for principal in log.state.principals.values():
+            if principal.kind != AGENT or principal.parent != me:
+                continue
+            if not principal.active:
+                gone.add(principal.id)
+            elif principal.access == ACCESS_FULL:
+                full.add(principal.id)
+    owed: dict[str, list[str]] = {}
+    for org, log in logs.items():
+        here = [p.id for p in log.state.principals.values() if p.kind == AGENT and p.parent == me and p.active]
+        named = sorted(agent for agent in here if agent in full - gone and log.state.principals[agent].access is None)
+        if named:
+            owed[org] = named[:MAX_AGENTS]
+    return owed
+
+
+def _follow(agents: Sequence[str]) -> membership.Planner:
+    """The statement for those of `agents` the log still names as active agents of the user without a kind."""
+
+    def plan(log: VerifiedLog, me: str) -> membership.Fields | None:
+        owed = [agent for agent in _named(log, me, agents) if log.state.principals[agent].access is None]
+        return [{"type": STEP, "subject": agent, "access": ACCESS_FULL} for agent in owed] or None
+
+    return plan
+
+
+def carry(account: Account, orgs: Sequence[str]) -> tuple[list[dict[str, Any]], list[tuple[str, PlatformError]]]:
+    """An upkeep step of the agent that holds the account's identity (`upkeep.prepare`): the full access one log of the
+    account states for an agent is stated in every other log that names the agent without a kind - an organization
+    the account founded or joined since, into which the agent added itself. The statement was made once (`agents
+    access`, or the confirmation that connected the agent); this writes no new one, it only follows the agent into the
+    log. `orgs` are the organizations of the account. Returns what was written (`{org_id, agents}`) and the refusals
+    per organization. An agent with a key of its own writes nothing: the entry is the user's key's alone."""
+    if account.identity is None:
+        return [], []
+    done: list[dict[str, Any]] = []
+    failed: list[tuple[str, PlatformError]] = []
+    logs: dict[str, VerifiedLog] = {}
+    for org in sorted(orgs):
+        try:
+            logs[org] = account.org_log(org)
+        except PlatformError as error:
+            failed.append((org, error))
+    for org, agents in _carried(logs, account.user_id).items():
+        try:
+            built = membership.submit(account, org, _follow(agents))
+        except PlatformError as error:
+            if error.fields.get("hub_error") == "forbidden":
+                # the hub takes the entry from this agent only in an account without a passkey (`agents.statement`);
+                # in one with a passkey the person's own client states it, so nothing of this command is missing
+                refusals.settled(error)
+                continue
+            failed.append((org, error))
+            continue
+        written = sorted(_written(built))
+        if written:
+            done.append({"org_id": org, "agents": written})
+    return done, failed
 
 
 def _access(account: Account, args: Any, context: Context) -> dict[str, Any]:

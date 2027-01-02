@@ -182,7 +182,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: anon
 - Route: `/connect` (pairing in fragment `#…`)
   - Screen: confirm the pairing of the user's AI agent with one passkey gesture (`11-agent-access.md` §5.1); shows the agent's request message (`t`) as a quote
-  - Full access: the page says that it includes acts on GitHub with the person's own account; the same confirmation states it in the verified logs (`agent_access`, §8.3), and a refused statement never stops the pairing (`connect.github.later`)
+  - Full access: the page says that it includes acts on GitHub with the person's own account; the same confirmation is the person's one statement: the certificate names it for an agent tool that reads that form, else the entry `agent_access` follows without the person once the agent claimed its pairing (§8.3); a refused statement never stops the pairing and is named once (`connect.github.later`)
   - Right: anon → user
 - Route: `/login`
   - Screen: login and unlock (§3.4)
@@ -6100,7 +6100,12 @@ read names no source and says so).
 - "Confirm full access" (ADR-4749 group C): the menu of an agent the hub lists with `full_access` offers it while one of the person's verified logs names no kind of access for the agent.
   Its dialog says what the agent may then do and how to end it; its confirm button alone appends `agent_access` with `full` to each of these logs with the person's own key.
   One confirmation covers every agent of the person that waits for it: the dialog names them all, and the button states the access of each, agent by agent and log by log (`grantFullAccess`).
-  An agent connected at `/connect` has that statement already; the entry is for one connected without it and for a hosted orchestrator.
+  The person states the full access of an agent once at most, and never again per step or per later event.
+  An agent connected at `/connect` and a hosted orchestrator the page starts get the statement with that confirmation; the dialog is for an agent connected without it.
+  One line above the list names the agents that wait for the confirmation and opens the dialog (`agents.full.notice`); it is the one place that says so.
+  The browser remembers the agents the person confirmed (`Prefs.statedFull`), on `/connect`, at the start of the hosted orchestrator and in the dialog; neither the line nor a menu offers a remembered agent again.
+  The job `agents` states the full access by itself in every log that names such an agent without a kind (`carryFullAccess`): an organization the person joined or founded later, in the run that adds the agent there; an organization that refused the statement (`peer_outdated`), named once by the dialog, which then has only "Close"; an agent that had not claimed its pairing yet.
+  It does so only for an agent the hub lists as active with `full_access` and a key of its own, that no log calls revoked, and that this browser remembers or another verified log of the person states `full` for.
   An agent that holds the person's identity is never offered it and needs none.
   It never changes a kind a log already names, and refuses an agent that any verified log calls revoked.
   An organization whose devices do not know the entry yet refuses it (`peer_outdated`); the others keep theirs, and asking again goes on with the rest.

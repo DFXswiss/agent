@@ -2,7 +2,8 @@
 // names no kind, signed by the person's own key; never for an agent of a session, of another person or one that a log
 // calls revoked; an organization that refuses does not keep the others from it.
 import { describe, expect, it } from 'vitest';
-import { grantable, grantFullAccess } from '../../../src/core/agents/grant';
+import { carryFullAccess, grantable, grantFullAccess, owedStatements } from '../../../src/core/agents/grant';
+import type { Row } from '../../../src/core/agents/list';
 import { CERT_VERSION, CERT_VERSION_ACCESS, signCert } from '../../../src/core/crypto/agent';
 import type { LogFields } from '../../../src/core/log/entries';
 import { checkBatch } from '../../../src/core/log/rotation';
@@ -140,5 +141,86 @@ describe('the full access of an agent', () => {
     await expect(grantFullAccess(context, [gone.id])).rejects.toMatchObject({ code: 'key_revoked' });
     await grantFullAccess(context, []);
     expect(sent().flat()).toHaveLength(4);
+  });
+});
+
+/** The row of `GET /v1/me/agents` of an active agent with a key of its own and full access. */
+const listed = (agent: Actor, extra: Partial<Row> = {}): Row =>
+  ({ agent_id: agent.id, state: 'active', own_identity: true, full_access: true, ...extra }) as Row;
+
+describe('the full access the person confirmed once, stated by the job', () => {
+  it('is written where a log names no kind: remembered in this browser, then carried from a log that states it', async () => {
+    const { t, bot, other, sent, stated, context } = await setup();
+    const entry = ['agent_access', t.me.id, bot.id, 'full'];
+    // neither remembered nor stated anywhere: the list of agents alone never suffices
+    expect(await carryFullAccess(context, t.org, [listed(bot)], [])).toBe(false);
+    expect(sent()).toEqual([[], []]);
+    // the person confirmed it in this browser: the log gets the entry without a question
+    expect(await carryFullAccess(context, t.org, [listed(bot)], [bot.id])).toBe(true);
+    expect(sent()).toEqual([[entry], []]);
+    // another browser of the person, which remembers nothing: the statement of one log is carried to the other
+    expect(await carryFullAccess(context, other.org, [listed(bot)], [])).toBe(true);
+    expect(sent()).toEqual([[entry], [entry]]);
+    expect(stated()).toEqual(['full', 'full']);
+    // nothing is left to state
+    expect(await carryFullAccess(context, t.org, [listed(bot)], [bot.id])).toBe(false);
+    expect(await carryFullAccess(context, other.org, [listed(bot)], [bot.id])).toBe(false);
+    expect(sent().flat()).toHaveLength(2);
+  });
+
+  it('is never written for an agent the hub does not list as active with full access and a key of its own', async () => {
+    const { bot, sent, context, t } = await setup();
+    const remembered = [bot.id];
+    for (const row of [
+      listed(bot, { full_access: false }),
+      listed(bot, { full_access: 'yes' }),
+      listed(bot, { own_identity: false }),
+      listed(bot, { state: 'confirmed' }),
+      listed(bot, { state: 'revoked' }),
+    ]) {
+      expect(await carryFullAccess(context, t.org, [row], remembered)).toBe(false);
+    }
+    expect(await carryFullAccess(context, t.org, [], remembered)).toBe(false);
+    // a run that is no longer current sends nothing
+    expect(await carryFullAccess(context, t.org, [listed(bot)], remembered, () => false)).toBe(false);
+    expect(sent()).toEqual([[], []]);
+  });
+
+  it('is never written for an agent of a session or one a log calls revoked', async () => {
+    const session = await setup('session');
+    const row = [listed(session.bot)];
+    expect(await carryFullAccess(session.context, session.t.org, row, [session.bot.id])).toBe(false);
+    expect(session.sent()).toEqual([[], []]);
+    const there = await setup();
+    await there.other.batch(there.t.me, [{ type: 'remove', subject: there.bot.id }]);
+    setLog(there.t.store, there.other.org, there.other.log!);
+    expect(await carryFullAccess(there.context, there.t.org, [listed(there.bot)], [there.bot.id])).toBe(false);
+    expect(there.sent()).toEqual([[], []]);
+  });
+
+  it('leaves an organization that does not read the entry yet to the next run, and goes on there by itself', async () => {
+    const { t, bot, other, refusals, stated, context } = await setup();
+    refusals.set(t.org, new HubError('peer_outdated', 409));
+    expect(await carryFullAccess(context, t.org, [listed(bot)], [bot.id])).toBe(false);
+    expect(stated()).toEqual([null, null]);
+    refusals.clear();
+    expect(await carryFullAccess(context, t.org, [listed(bot)], [bot.id])).toBe(true);
+    expect(stated()).toEqual(['full', null]);
+    // every other refusal is the job's failure, which it retries
+    refusals.set(other.org, new HubError('forbidden', 403));
+    const failed = carryFullAccess(context, other.org, [listed(bot)], []);
+    await expect(failed).rejects.toMatchObject({ code: 'forbidden' });
+    expect(stated()).toEqual(['full', null]);
+  });
+
+  it('names the agents a log owes in the order of their IDs', async () => {
+    const { t, bot, other } = await setup();
+    const logs = [t.world.log!, other.log!];
+    const all = new Set([bot.id]);
+    expect(owedStatements(logs, t.org, t.me.id, all, all)).toEqual([bot.id]);
+    expect(owedStatements(logs, t.org, t.me.id, all, new Set())).toEqual([]);
+    expect(owedStatements(logs, t.org, t.me.id, new Set(), all)).toEqual([]);
+    expect(owedStatements(logs, 'unknown org', t.me.id, all, all)).toEqual([]);
+    expect(owedStatements(logs, t.org, 'another user', all, all)).toEqual([]);
   });
 });

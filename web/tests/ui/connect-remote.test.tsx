@@ -13,6 +13,7 @@ import { agentCode, fingerprint, formatCode, openHandover, returnCode, sealLabel
 import { Identity } from '../../src/core/crypto/keys';
 import { b64uDecode } from '../../src/core/encoding/b64u';
 import { formatTime } from '../../src/core/encoding/time';
+import { HubError } from '../../src/core/net/signedFetch';
 import { receive } from '../../src/core/store/slices/notifications';
 import { POLL_MS } from '../../src/ui/screens/connect/ConnectScreen';
 import { forgetFragment } from '../../src/ui/screens/invite/fragment';
@@ -24,6 +25,18 @@ import { renderApp } from './harness';
 // the passkey flows run real WebCrypto: allow them time on a loaded machine
 configure({ asyncUtilTimeout: 10_000 });
 
+// the statement of full access as it is, watched: which agents the page states, and a refusal a test asks for
+const grant = vi.hoisted(() => ({ asked: [] as unknown[], refusal: null as Error | null }));
+vi.mock('../../src/core/agents/grant', async (original) => {
+  const actual = await original<typeof import('../../src/core/agents/grant')>();
+  const grantFullAccess: typeof actual.grantFullAccess = async (context, agents) => {
+    grant.asked.push(agents);
+    if (grant.refusal !== null) throw grant.refusal;
+    return actual.grantFullAccess(context, agents);
+  };
+  return { ...actual, grantFullAccess };
+});
+
 const PAIRING = '01a1ee56-5e00-7242-9e24-f87629ad2977';
 const OLD = '01a1ee56-5e00-7aaa-8d68-1fafbfc5d917';
 const NONCE = 'yw1CyUW_rzOg-hZzWeorVQ';
@@ -33,6 +46,8 @@ let submitted: HTMLFormElement[] = [];
 
 beforeEach(() => {
   submitted = [];
+  grant.asked = [];
+  grant.refusal = null;
   vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(function (this: HTMLFormElement) {
     submitted.push(this);
   });
@@ -158,9 +173,32 @@ describe('ConnectScreen for an agent on another computer', () => {
     const handover = await openHandover(w.agent.kem, PAIRING, app.userId!, w.confirmations[0]!.handover_ct!);
     expect(handover.rootKey).toBe(app.rootKey);
     expect(shown).toHaveTextContent(formatCode(await returnCode(handover.secret, PAIRING, app.userId!)));
+    // the confirmation is remembered; the statement is sent only once the agent is active, never before its claim
+    expect(app.prefs.statedFull(app.userId!)).toEqual([PAIRING]);
+    expect(grant.asked).toEqual([]);
     w.agents = [row(PAIRING, 'active', true)];
     expect(await screen.findByTestId('connect.outcome.connected')).toHaveTextContent('Your agent is connected.');
     expect(screen.getByTestId('connect.returned')).toHaveAttribute('data-outcome', 'connected');
+    await waitFor(() => expect(grant.asked).toEqual([PAIRING]));
+    expect(screen.queryByTestId('connect.github.later')).toBeNull();
+  });
+
+  it('names an organization that does not take the statement yet once, and asks the user for nothing', async () => {
+    const w = await world();
+    window.history.replaceState(null, '', `/connect#${remoteFragment(w)}`);
+    await account(w, '/connect', true);
+    fireEvent.change(await screen.findByTestId('connect.code.input'), { target: { value: w.code } });
+    w.hub.override.set('POST /v1/me/agents', (body) => {
+      w.confirmations.push(body as Record<string, string>);
+      w.agents = [row(PAIRING, 'active', true)];
+      return { agent_id: PAIRING };
+    });
+    grant.refusal = new HubError('peer_outdated', 409);
+    fireEvent.click(screen.getByTestId('connect.confirm'));
+    expect(await screen.findByTestId('connect.outcome.connected')).toBeInTheDocument();
+    const later = await screen.findByTestId('connect.github.later');
+    expect(later).toHaveTextContent('That follows by itself; you have nothing to do.');
+    expect(grant.asked).toEqual([PAIRING]);
   });
 
   it('reports a claim that did not happen', async () => {

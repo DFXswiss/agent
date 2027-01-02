@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from agent_platform import refusals, stateaccess
+from agent_platform import credkey, refusals, revoke, selfadd, stateaccess, trust, upkeep
 from agent_platform.account import Account
 from agent_platform.cli import build_parser
 from agent_platform.errors import PlatformError
@@ -179,6 +179,78 @@ def test_a_hub_that_does_not_answer_a_write_is_no_missing_agent() -> None:
     assert [(item["step"], item["error"], item["org_id"]) for item in ledger.refused] == [
         ("agent_access", "hub_timeout", v.ORG)
     ]
+
+
+def test_the_statement_follows_the_agent_into_a_log_that_names_no_kind_without_a_second_run() -> None:
+    """`logs()`: the second organization states the full access of `bot6`, the first names it without a kind."""
+    hub = Hub(logs())
+    done, failed = stateaccess.carry(account(hub), [v.ORG, v.ORG_B])
+    assert (done, failed) == ([{"org_id": v.ORG, "agents": [v.pid("bot6")]}], [])
+    [(org, body)] = hub.sent
+    [entry] = body["entries"]
+    stated = {key: entry["body"][key] for key in ("type", "subject", "access", "by")}
+    assert (org, stated) == (
+        v.ORG,
+        {"type": "agent_access", "subject": v.pid("bot6"), "access": "full", "by": ALICE},
+    )
+    assert verified(hub.logs[v.ORG]).state.principals[v.pid("bot6")].access == "full"
+    # bob's agent is nobody's to state here, and a second run finds nothing left
+    assert verified(hub.logs[v.ORG]).state.principals[v.pid("bot2")].access is None
+    assert stateaccess.carry(account(hub), [v.ORG, v.ORG_B]) == ([], [])
+    assert len(hub.sent) == 1
+
+
+def test_nothing_follows_without_a_statement_in_a_log_that_was_read() -> None:
+    held = logs()
+    for read in ([v.ORG], [], [v.ORG_B]):
+        hub = Hub(held)
+        assert stateaccess.carry(account(hub), read) == ([], []), read
+        assert hub.sent == []
+
+
+def test_an_agent_with_a_key_of_its_own_carries_nothing() -> None:
+    hub = Hub(logs())
+    assert stateaccess.carry(account(hub, holds_identity=False), [v.ORG, v.ORG_B]) == ([], [])
+    assert hub.sent == []
+
+
+def test_the_limits_of_a_session_are_never_widened_by_following() -> None:
+    first = v.LogBuilder()
+    first.genesis()
+    first.agent_add("alice", "bot6", "alice", 2, alongside=True, access="session")
+    hub = Hub({v.ORG: first.entries, v.ORG_B: logs()[v.ORG_B]})
+    assert stateaccess.carry(account(hub), [v.ORG, v.ORG_B]) == ([], [])
+    assert hub.sent == []
+
+
+def test_a_refusal_while_following_is_named_and_one_of_an_account_with_a_passkey_is_none() -> None:
+    hub = Hub(logs(), refuse="peer_outdated")
+    done, failed = stateaccess.carry(account(hub), [v.ORG, v.ORG_B])
+    assert done == []
+    assert [(org, error.fields["hub_error"]) for org, error in failed] == [(v.ORG, "peer_outdated")]
+    # the hub takes the entry from the agent only in an account without a passkey: elsewhere the person's client
+    # states it, and the command this step runs around misses nothing
+    hub = Hub(logs(), refuse="forbidden")
+    with refusals.running() as ledger:
+        assert stateaccess.carry(account(hub), [v.ORG, v.ORG_B]) == ([], [])
+    assert ledger.refused == []
+    assert ledger.close({})["ok"] is True
+    assert len(hub.sent) == 1
+
+
+def test_the_upkeep_before_a_writing_command_follows_in_the_logs_it_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(revoke, "cleanup", lambda account: [])
+    monkeypatch.setattr(selfadd, "add_everywhere", lambda account: ([], []))
+    monkeypatch.setattr(upkeep, "_orgs", lambda account, report: [v.ORG, v.ORG_B])
+    monkeypatch.setattr(upkeep, "owes", lambda account, org: False)
+    monkeypatch.setattr(credkey, "rotate_if_owed", lambda account: {"status": "not_owed"})
+    monkeypatch.setattr(credkey, "follow_replacements", lambda account: {})
+    monkeypatch.setattr(trust, "pending", lambda account, orgs: [])
+    hub = Hub(logs())
+    report: dict[str, Any] = {}
+    upkeep.prepare(account(hub), report)
+    assert report["agent_access"] == [{"org_id": v.ORG, "agents": [v.pid("bot6")]}]
+    assert [org for org, _body in hub.sent] == [v.ORG]
 
 
 def test_every_agent_is_named_by_its_id() -> None:
