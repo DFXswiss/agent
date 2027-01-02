@@ -236,8 +236,9 @@ jobs:
   # `heavy test rows` of the job of this name, so the lists stay here. Every run has these three parts, a push and a
   # dispatch on staging these alone. The static checks run here since ADR-2775, on every event platform-static.yml runs
   # for, with one checkout, one Python and one environment; a failure of them fails this part and so `check`, and on a
-  # dispatch the job `check` posts their commit status `platform-static / static (workflow_dispatch)`. This part runs code of the branch, so its token only reads: what is
-  # posted leaves it as outputs, which are data and no code (ADR-2559, amendment of 2026-12-27, point 3).
+  # dispatch the job `check` posts their commit status `platform-static / static (workflow_dispatch)`. This part runs
+  # code of the branch, so its token only reads: what is posted leaves it as outputs, which are data and no code
+  # (ADR-2559, amendment of 2026-12-27, point 3).
   platform:
     name: platform tests
     # No CI before Review 1 (ADR-902): a push to develop, staging or main, the dispatch of the gate (or a person), or

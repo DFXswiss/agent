@@ -186,7 +186,7 @@ def platform_estimate(event: str) -> int:
     return STATIC_BASIS[0] + SAVES_ESTIMATE + steps
 
 
-def tests_estimate(event: str) -> int:
+def share_estimate(event: str) -> int:
     """Each of the parts `TESTS`: half of what the one job took besides the work the part `platform` keeps, rounded up,
     and a setup of its own. What the guards and the Markdown checks took stays in it, so it errs on the long side."""
     if event == "pull_request":
@@ -214,7 +214,7 @@ and the run at 1cab3c27 was cold too; that run passed and measured the saves of 
 longest measurement of every job: its cold runs since ADR-2775 took at most 166 s, so the part `web` keeps its longest
 run before it, 194 s (`WEB_UPDATE`). The job `static` (111 s before) took a new figure although a shorter measurement
 never lowers one: it changed in kind with ADR-2775 and runs no check any more. The part `platform` of these runs still
-ran the consistency tests; its 308 s are the basis of the three estimates that replaced it (`tests_estimate`)."""
+ran the consistency tests; its 308 s are the basis of the three estimates that replaced it (`share_estimate`)."""
 WARM_UPDATE: dict[tuple[str, str], tuple[int, str]] = {
     (CHECK, "platform"): (193, "51945072520"),
     (CHECK, "web"): (150, "51945072520"),
@@ -226,7 +226,7 @@ WARM_UPDATE: dict[tuple[str, str], tuple[int, str]] = {
 the part `platform` still ran the consistency tests."""
 ESTIMATES: dict[tuple[str, tuple[str, str]], int] = {
     **{(event, (CHECK, "platform")): platform_estimate(event) for event in ("pull_request", *PLATFORM_BASIS)},
-    **{(event, (CHECK, job)): tests_estimate(event) for event in ("pull_request", *PLATFORM_BASIS) for job in TESTS},
+    **{(event, (CHECK, job)): share_estimate(event) for event in ("pull_request", *PLATFORM_BASIS) for job in TESTS},
     **{(event, (STATIC, "static")): STATIC_ESTIMATE for event in PLATFORM_BASIS},
     **{(event, (CHECK, BEGIN)): BEGIN_ESTIMATE for event in ("pull_request", *PLATFORM_BASIS)},
 }
@@ -245,7 +245,7 @@ INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
         (CHECK, BEGIN): (BEGIN_ESTIMATE, ESTIMATE),
         # the three parts that share the one job of the cold run 51930691708 (308 s, `COLD_UPDATE`), two setups more
         (CHECK, "platform"): (platform_estimate("pull_request"), ESTIMATE),
-        **{(CHECK, job): (tests_estimate("pull_request"), ESTIMATE) for job in TESTS},
+        **{(CHECK, job): (share_estimate("pull_request"), ESTIMATE) for job in TESTS},
         # the part itself, which runs the web checks and the release build on one runner: the longest of the runs
         # 51677963302 (194 s) and 51679698191 (192 s) before ADR-2775 and the cold runs 51930691708 (166 s) and
         # 51934542603 (152 s) since, with the extra `login` and the cached environment
@@ -260,7 +260,7 @@ INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
     "develop": {
         (CHECK, BEGIN): (BEGIN_ESTIMATE, ESTIMATE),
         (CHECK, "platform"): (platform_estimate("develop"), ESTIMATE),
-        **{(CHECK, job): (tests_estimate("develop"), ESTIMATE) for job in TESTS},
+        **{(CHECK, job): (share_estimate("develop"), ESTIMATE) for job in TESTS},
         (CHECK, "web"): push_web("develop"),
         (CHECK, "check"): (4, "51629369440"),
         (STATIC, "static"): (STATIC_ESTIMATE, ESTIMATE),
@@ -275,7 +275,7 @@ INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
     "staging": {
         (CHECK, BEGIN): (BEGIN_ESTIMATE, ESTIMATE),
         (CHECK, "platform"): (platform_estimate("staging"), ESTIMATE),
-        **{(CHECK, job): (tests_estimate("staging"), ESTIMATE) for job in TESTS},
+        **{(CHECK, job): (share_estimate("staging"), ESTIMATE) for job in TESTS},
         (CHECK, "web"): push_web("staging"),
         (CHECK, "check"): (4, "51629369440"),
         (STATIC, "static"): (STATIC_ESTIMATE, ESTIMATE),
@@ -288,7 +288,7 @@ INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
     "main": {
         (CHECK, BEGIN): (BEGIN_ESTIMATE, ESTIMATE),
         (CHECK, "platform"): (platform_estimate("main"), ESTIMATE),
-        **{(CHECK, job): (tests_estimate("main"), ESTIMATE) for job in TESTS},
+        **{(CHECK, job): (share_estimate("main"), ESTIMATE) for job in TESTS},
         (CHECK, "web"): push_web("main"),
         (CHECK, "check"): (4, "51629369440"),
         (STATIC, "static"): (STATIC_ESTIMATE, ESTIMATE),
@@ -724,7 +724,7 @@ def documented() -> list[tuple[str, tuple[str, ...], Rows]]:
                 "Estimate of each part of the consistency tests",
             ),
             [
-                (f"`{event}`", str(part), run_link(run), str(platform_estimate(event)), str(tests_estimate(event)))
+                (f"`{event}`", str(part), run_link(run), str(platform_estimate(event)), str(share_estimate(event)))
                 for event, ((part, run), _static) in PLATFORM_BASIS.items()
             ],
         ),
@@ -847,10 +847,10 @@ def test_seconds_stated_in_the_prose_of_the_budget_document_are_found(tmp_path: 
     """Mutation: the sentence on the two lists states its estimate itself again instead of naming the table, where the
     figure is compared with `LISTS_ESTIMATE`."""
     text = BUDGET_DOC.read_text("utf-8")
-    pointer = "with the estimate of that step in [Basis of the estimates](#basis-of-the-estimates) the sum"
+    pointer = "With the estimates of both in [Basis of the estimates](#basis-of-the-estimates) the sum"
     assert text.count(pointer) == 1
     changed = tmp_path / "ci-runner-budget.md"
-    changed.write_text(text.replace(pointer, f"with its about {figure} the sum"), encoding="utf-8")
+    changed.write_text(text.replace(pointer, f"With about {figure} of both the sum"), encoding="utf-8")
     assert doc_problems(changed) == [f"seconds in the prose: {figure}"]
 
 
