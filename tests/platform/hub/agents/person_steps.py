@@ -6,14 +6,14 @@ gesture or a confirmation of the person is therefore either open to that agent -
 agent's own with the proof of its own key (ADR-4880) - or it is a defect that names the pull request that opens it. This
 module holds both halves of that statement:
 
-- `scan` reads the source of the hub and finds every such place (`SIGNS` says by what), and `gate_routes` the routes the
+- `scan` reads the source of the hub and finds every such place, and `gate_routes` the routes the
   request gate keeps (`agents.scope.EXCEPTIONS` and `ORCHESTRATOR_EXCEPTIONS`).
 - `PLACES` and `GATE` list every place and route found, each with what the person does there, its state and who opens
   it.
 
 `tests/platform/test_person_steps.py` holds the two equal among the light checks of every pull request, so a step that
 asks for the person can not be added without its row, and a row can not stay once its place is gone. The table of
-`docs/platform/agent-parity-inventory/person-steps.md` is written from this module (`document_rows`).
+`docs/platform/agent-parity-inventory/person-steps.md` is written from this module (`place_rows`, `gate_rows`).
 
 A place is named by its file below `src/agent_hub/` and the function that holds it, never by a line, so a change beside
 it moves nothing.
