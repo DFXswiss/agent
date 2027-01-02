@@ -515,8 +515,10 @@ def test_outside_the_reasons_of_the_row(row: Any, reason: str) -> None:
     assert (decided.reason, decided.record) == (reason, None)
     accepting = reason in review_records.ACCEPTING
     assert review_records.refusal(decided) == (None if accepting else ("rejected", "params_invalid"))
-    waits = row is not None and row[1] != HEAD  # another head: when the verdict first came is read
-    expected = [admins.OWNER] if reason == "other_task" else [awaited.SINCE] if waits else []
+    expected = [admins.OWNER] if reason == "other_task" else []
+    if row is not None and row[1] != HEAD:
+        # another head: what GitHub named already is read, unless the hub read a merge, then when the verdict first came
+        expected = [awaited.SINCE] if reason == "stale_head" else [outside.TOLD_AT, awaited.SINCE]
     assert connection.sent == [outside.HELD, *expected]
 
 
