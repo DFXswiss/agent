@@ -18,6 +18,9 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    within the raw retention are locked without waiting (`claim_workvms`, WORKVM-CAP):
    the push ends before the first new item that names a work VM another push holds now, or that would take the part
    over 256 work VMs; it is answered as after a reseal (`acked_through` = the item before, no later result).
+   A `metrics` item that finds a work VM open only at its own read locks it itself, and while another push holds it
+   the part is rolled back and the push ends before that item the same way (`WorkvmHeld`, `stop`): no sample is
+   acknowledged that another push may turn out not to store.
 2. **Consecutive parts, each complete in one transaction** (`part_of`). Every append of a workgroup waits for the
    transaction that holds its scope head, so no item may wait for a lock - the audit lock above all, which the writers
    of every other scope hold - while the push holds a head. A part that holds events and items therefore takes the
@@ -508,6 +511,9 @@ def claim_workvms(push: PushContext, planned: list[Planned]) -> list[Planned]:
     never hold that device's pushes back. `now` is from before the push waited, and the rollup may have pruned the
     samples behind such a newest row since: the item that finds its work VM open at its own read takes the lock
     itself before it writes (`handlers_metrics.hold`), so it skips the IDs locked here (`PushContext.claimed`).
+    A lock taken here is no claim yet: the push may still drop its samples of that work VM in its checks, be refused
+    or be rolled back. So a push that meets it never takes it for a stored sample: it ends before its item, here or
+    at the item's own lock (`WorkvmHeld`), and reads what was committed with its next push.
     Returns the items to process."""
     connection, now = push.connection, push.now
     ids: set[str] = set()
@@ -1269,6 +1275,15 @@ def _without_own_rows(planned: Sequence[Planned]) -> int:
     return len(planned)
 
 
+def _before(planned: Sequence[Planned], stop: int | None) -> list[Planned]:
+    """The items of `planned` before the new item `stop`, where the push ends (`WorkvmHeld`); all of them without one,
+    and when another push of the device stored that item meanwhile, which makes it a resend."""
+    for at, entry in enumerate(planned):
+        if stop is not None and not entry.resend and entry.origin_seq == stop:
+            return list(planned[:at])
+    return list(planned)
+
+
 def _taken(planned: Sequence[Planned], limit: int | None, *, audited: bool) -> int:
     """How many of `planned` the part takes after what its earlier runs found (`process`: `limit`, `audited`)."""
     size = len(planned) if limit is None else _shortened(planned, limit)
@@ -1336,6 +1351,7 @@ def process(
     before: Outcome | None = None,
     clock: Clock | None = None,
     spent: bool = False,
+    stop: int | None = None,
 ) -> Outcome:
     """Apply the next part of a push (rule 2) in the caller's transaction (module docstring): the first, or the one
     behind `before`, what the parts so far left; `Outcome.following` says where the next one begins. `online_seconds`
@@ -1352,7 +1368,10 @@ def process(
     of the part. `clock`: `PushContext.clock`. With `spent` the push has run its `PARTS` and the part is stored only
     if it is quiet (`Outcome.quiet`): `PartsSpent` before its first item when it holds an event or an item that may
     take the audit lock, and before the audit row of a refused item (`PushContext.spent`); the caller rolls it back
-    and ends the push."""
+    and ends the push. It may raise `WorkvmHeld` (rule 1) from a `metrics` item whose work VM another push holds: the
+    caller rolls the part back and runs it again with `stop`, the `origin_seq` of that item, before which the part
+    and the push then end; an item before it may raise it again, never the same one, so no part runs again without
+    end."""
     begun = 0 if before is None or before.following is None else before.following
     rest = items[begun:]
     found = seen(connection, device, rest)
@@ -1399,7 +1418,8 @@ def process(
         lambda item: _unlogged(parsed[item.origin_seq]),
     )
     size = _taken(planned[:size], limit, audited=audited)
-    planned = claim_workvms(push, planned[:size])
+    # a part that ends before a held work VM (`stop`) is shorter than `size`, so no part follows it
+    planned = claim_workvms(push, _before(planned[:size], stop))
     fresh = [entry for entry in planned if not entry.resend]
     unlogged = {entry.origin_seq for entry in fresh if _unlogged(parsed[entry.origin_seq])}  # rule 3a
     new = [entry for entry in fresh if entry.origin_seq not in unlogged]

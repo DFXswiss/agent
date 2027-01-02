@@ -1917,6 +1917,8 @@ WORK ops.sources,0,0,,500,
 
 WORK opssources.probe,0,0,,500,
 
+WORK outbox.workvm_contested,0,0,,500,
+
 WORK outcomes.of_former,0,0,,500,
 
 WORK outside_hold.follow,0,0,,500,
