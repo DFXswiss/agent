@@ -17,13 +17,12 @@ numbered item and are read first; both are read in one snapshot.
   message when the next prompt was accepted (`ceiling_message`); once known, its `message_id` is kept on the
   instruction and read again (`message`).
 - `keep` / `kept`: the drafts last only until the retention prunes them, an hour after the hub acknowledged them
-  (`sync.outbox.prune`). So the result text of an instruction is kept with the instruction once the end of its turn
-  was handled (`turns.Turns._turn_ended`; for a child on another device `remote.Remote.tick`), or once the end of a
-  child stopped before that settled (`turns.Turns.keep_ended`; elsewhere `remote.keep_dropped`): the text as the answer
-  carries it (cut to 64 KiB), sealed with the key of the child's task (`taskseal.wrap_text`,
-  `runner.subagent_instruction.final_text`). `get_subagent_result` reads it from there at any later time, also after
-  the child ended; the wipe of the closed task deletes the row and destroys the key (ADR-776). A turn that ended
-  without a message keeps nothing, and its answer is read from the drafts as before.
+  (`sync.outbox.prune`). So the result text is kept with the instruction once the end of its turn was handled
+  (`turns.Turns._turn_ended`, `remote.Remote.tick`) or its child was stopped before that (`turns.Turns.keep_ended`,
+  `remote.keep_dropped`): the text as the answer carries it (cut to 64 KiB), sealed with the key of the child's task
+  (`taskseal.wrap_text`, `runner.subagent_instruction.final_text`). `get_subagent_result` reads it from there at any
+  later time, also after the child ended; the wipe of the closed task deletes the row and destroys the key (ADR-776).
+  A turn that ended without a message keeps nothing, and its answer is read from the drafts as before.
 - `newest`: the transcript turn (each `session.output` names it, `turn`) and the `message_id` of the child's newest
   message.
 - `turn_end`: `Stop` or `StopFailure` of the newest such `session.hook` record of the child (None without one).
