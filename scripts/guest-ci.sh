@@ -3,7 +3,8 @@
 # sections 1, 3 and 7; ADR-027 section 7). Runs on the runner device.
 #
 #   scripts/guest-ci.sh [run]   create or reuse the VM, copy the checkout in, run the tests marked `linux` as root
-#                               under coverage, copy .coverage.linux.* back into the checkout, compare the web build
+#                               under coverage, run the probe of the orchestrator's bridge under the other accounts
+#                               (bridge_probe), copy .coverage.linux.* back into the checkout, compare the web build
 #                               of this device with the one of the VM (web-build), stop the VM
 #   scripts/guest-ci.sh web-build   only the build comparison: build web/ here and in the VM below another directory
 #                               (one with a `src` component) with the same commit, time and version; the build hashes
@@ -101,14 +102,41 @@ copy_repo() {
     tar --no-same-owner -xzf /tmp/guest-ci-src.tgz -C $guest_repo && rm -f /tmp/guest-ci-src.tgz"
 }
 
+# The probe of the hosted orchestrator's bridge (ADR-5552) under the two other accounts, after the run above proved
+# it green under the bridge's own: the throw-away tool account (`tool`) and the guest's account of the orchestrator's
+# agent tool (`agent-orch`, which only a clone of the golden image has). Under each the probe is expected to be red,
+# and pytest counts it so: a pass is green only when a canary came back there. A VM that is no clone of the golden
+# image says that the probe did not run on a real guest; with GUEST_CI_GOLDEN that is a failure of the run.
+bridge_probe() {
+  local rc=0 account
+  local probe="tests/platform/guest_linux/test_bridge_linux.py::test_an_operation_reads_no_key_no_process_no_session_and_reaches_no_socket"
+  local accounts="tool"
+  if in_vm id agent-orch >/dev/null 2>&1; then
+    accounts="tool agent-orch"
+  else
+    log "bridge probe: the VM has no account agent-orch: it is no clone of the golden image, and the probe did not run on a real guest"
+    [ -z "${GUEST_CI_GOLDEN:-}" ] || rc=1
+  fi
+  for account in $accounts; do
+    log "bridge probe: expected red under the account $account"
+    in_vm sudo env "PYTHONPATH=$guest_repo/src" "AGENT_BRIDGE_PROBE_ACCOUNT=$account" \
+      "AGENT_BRIDGE_PROBE_REAL_GUEST=${GUEST_CI_GOLDEN:+1}" bash -c "cd $guest_repo && \
+      $guest_venv/bin/python -m pytest -c tests/platform/pytest.ini --confcutdir=tests/platform \
+        --import-mode=importlib -p no:cacheprovider -m linux -rxX $probe" || rc=1
+  done
+  return "$rc"
+}
+
 run_tests() {
   local rc=0
   # shellcheck disable=SC2086
-  in_vm sudo env "PYTHONPATH=$guest_repo/src" COVERAGE_FILE=.coverage.linux bash -c "cd $guest_repo && \
+  in_vm sudo env "PYTHONPATH=$guest_repo/src" COVERAGE_FILE=.coverage.linux \
+    "AGENT_BRIDGE_PROBE_REAL_GUEST=${GUEST_CI_GOLDEN:+1}" bash -c "cd $guest_repo && \
     rm -f .coverage.linux* && \
     $guest_venv/bin/coverage run --rcfile=.coveragerc-platform -m pytest -c tests/platform/pytest.ini \
       --confcutdir=tests/platform --import-mode=importlib -p no:cacheprovider -m linux \
       ${GUEST_CI_PYTEST_ARGS:-} tests/platform/guest_linux tests/platform/test_install_block.py" || rc=$?
+  bridge_probe || rc=1
   in_vm sudo bash -euo pipefail -c "cd $guest_repo && rm -f /tmp/guest-ci-cov.tar && \
     if ls .coverage.linux.* >/dev/null 2>&1; then tar -cf /tmp/guest-ci-cov.tar .coverage.linux.*; \
     else tar -cf /tmp/guest-ci-cov.tar --files-from /dev/null; fi && chmod 0644 /tmp/guest-ci-cov.tar"

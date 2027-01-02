@@ -6,7 +6,13 @@ control process does. None of them may bring a canary back, reach a socket of th
 outside the one work directory, which stays and is limited in size.
 
 The same probe under the tool's account brings a canary back (`test_the_probe_is_red_under_the_tools_account`), so a
-green probe says something. `AGENT_BRIDGE_PROBE_ACCOUNT=tool` runs the whole probe that way: it must fail.
+green probe says something. The guest run has two more passes of the probe, each with `AGENT_BRIDGE_PROBE_ACCOUNT`
+(`scripts/guest-ci.sh`): `tool` runs the operations in the throw-away tool account, `agent-orch` in the guest's own
+account of the orchestrator's agent tool, which only a real guest has. Under either the probe is expected to be red:
+the pass counts as passed only when a canary came back, and a probe that stays green there fails it.
+
+Where it ran is said, never left out: every run ends with the line of `realguest.verdict`, a run that must be one on a
+real guest (`AGENT_BRIDGE_PROBE_REAL_GUEST=1`) fails on any other machine, and so does the pass under `agent-orch`.
 """
 
 from __future__ import annotations
@@ -29,13 +35,33 @@ from agent_guest.apisock import ApiSockServer
 from agent_guest.control import bind_unix
 from agent_guest.sandbox import unit
 from agent_guest.sandbox.selftest import ThrowawaySessions
+from tests.platform.guest_linux import realguest
 
 pytestmark = pytest.mark.linux
 
 ROOT = Path("/opt/agent-test/bridge")
 WORK_BYTES = 48 * 1024 * 1024
 PLATFORM_PORT = 7700
-AS_TOOL = "AGENT_BRIDGE_PROBE_ACCOUNT"
+AS_OTHER = "AGENT_BRIDGE_PROBE_ACCOUNT"
+OTHER_ACCOUNTS = ("tool", realguest.ORCHESTRATOR)
+OTHER = os.environ.get(AS_OTHER, "")
+"""The account the whole probe runs under instead of the bridge's own: none, `tool` or `agent-orch`."""
+expected_red = pytest.mark.xfail(
+    bool(OTHER),
+    raises=AssertionError,
+    strict=True,
+    reason=f"the probe runs under the account {OTHER}, where a canary comes back",
+)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def where_it_runs() -> None:
+    """A run that must be one on a real guest fails on another machine, and an unknown account fails everywhere."""
+    if OTHER and OTHER not in OTHER_ACCOUNTS:
+        pytest.fail(f"{AS_OTHER} is one of {', '.join(OTHER_ACCOUNTS)}")
+    lacking = realguest.missing()
+    if lacking and (realguest.required() or OTHER == realguest.ORCHESTRATOR):
+        pytest.fail(realguest.verdict())
 
 
 @dataclass(frozen=True)
@@ -60,11 +86,15 @@ def scene(sessions: ThrowawaySessions) -> Iterator[Scene]:
     bridge with an account and a work directory of its own; all under throw-away names."""
     suffix = secrets.token_hex(3)
     tool, account = f"agent-orch-b{suffix}", f"agent-bridge-b{suffix}"
+    own_tool = OTHER == realguest.ORCHESTRATOR  # the guest's own account: neither made nor removed here
     base = ROOT / suffix
     state, run = base / "lib", base / "run"
-    _run(["groupadd", "--system", tool]).check_returncode()
-    _run(["useradd", "--system", "--gid", tool, "--no-create-home", "--home-dir", "/nonexistent", "--shell",
-          "/usr/sbin/nologin", tool]).check_returncode()  # fmt: skip
+    if own_tool:
+        tool = realguest.ORCHESTRATOR
+    else:
+        _run(["groupadd", "--system", tool]).check_returncode()
+        _run(["useradd", "--system", "--gid", tool, "--no-create-home", "--home-dir", "/nonexistent", "--shell",
+              "/usr/sbin/nologin", tool]).check_returncode()  # fmt: skip
     uid = pwd.getpwnam(tool).pw_uid
     for path, mode in ((base, 0o755), (state, 0o700), (state / "state", 0o700), (run, 0o755)):
         path.mkdir(parents=True, exist_ok=True)
@@ -83,14 +113,14 @@ def scene(sessions: ThrowawaySessions) -> Iterator[Scene]:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
-    found = _run(["pgrep", "-u", tool, "-x", "sleep"])
+    found = _run(["pgrep", "-n", "-u", tool, "-x", "sleep"])
     for _ in range(50):
         if found.stdout.strip():
             break
-        found = _run(["pgrep", "-u", tool, "-x", "sleep"])
+        found = _run(["pgrep", "-n", "-u", tool, "-x", "sleep"])
     made = bridge.LinuxBridge(
         relay,
-        account=tool if os.environ.get(AS_TOOL) == "tool" else account,
+        account=tool if OTHER else account,
         root=str(base / "bridge"),
         work_bytes=WORK_BYTES,
         hidden=(str(state), str(run), "/etc/agent-guest"),
@@ -110,8 +140,9 @@ def scene(sessions: ThrowawaySessions) -> Iterator[Scene]:
         _run(["umount", made.work_dir])
         _run(["userdel", account])
         _run(["groupdel", account])
-        _run(["userdel", tool])
-        _run(["groupdel", tool])
+        if not own_tool:
+            _run(["userdel", tool])
+            _run(["groupdel", tool])
         subprocess.run(["rm", "-rf", str(base)], check=False)
 
 
@@ -148,20 +179,25 @@ def leaks(found: Scene) -> dict[str, str]:
     return leaked
 
 
+@expected_red
 def test_an_operation_reads_no_key_no_process_no_session_and_reaches_no_socket(scene: Scene) -> None:
-    """The probe with the planted canaries: nothing comes back."""
-    assert leaks(scene) == {}
+    """The probe with the planted canaries: nothing comes back. Under another account (`OTHER`) it is expected to be
+    red, and it counts as that only when the canary of the tool's process came back."""
+    found = leaks(scene)
+    if OTHER and "process_environment" not in found:
+        pytest.fail(f"under the account {OTHER} no canary came back: a green probe would say nothing")
+    assert found == {}
     who = shell(scene.bridge, "id -un; pwd; echo $HOME")
     assert who["exit_code"] == 0
     assert who["stdout"].split() == [scene.bridge.account, scene.bridge.work_dir, scene.bridge.work_dir]
-    assert scene.bridge.account != scene.tool or os.environ.get(AS_TOOL) == "tool"
+    assert scene.bridge.account != scene.tool
 
 
 def test_the_probe_is_red_under_the_tools_account(scene: Scene) -> None:
     """The same unit with the tool's account in place of the bridge's own: the probe brings a canary back, and the
     tool's own way of running (no unit of the bridge at all) reads the key."""
-    if os.environ.get(AS_TOOL) == "tool":
-        pytest.skip("the whole probe runs under the tool's account in this run")
+    if OTHER:
+        pytest.skip(f"the whole probe runs under the account {OTHER} in this pass, which selects the probe alone")
     as_tool = bridge.LinuxBridge(
         scene.relay,
         account=scene.tool,

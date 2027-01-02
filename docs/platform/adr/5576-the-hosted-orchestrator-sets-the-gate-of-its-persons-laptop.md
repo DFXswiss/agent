@@ -16,6 +16,15 @@ A person sets the gate of the bridge on the laptop: the question before each ope
 The agent on that laptop sets it there as the person does.
 The hosted orchestrator has the person's rights and runs elsewhere, and its session refused the three commands of the gate.
 
+## The rule that holds
+
+1. What a person can do, the person's agent with full access can do through the platform, and the platform is never stricter for that agent than for the person (ADR-4749).
+2. So the protection level of the person's own laptop, which the person sets, is open to that agent: it changes it with its own signature under full access.
+3. Every such change is recorded as the agent's own act and names agent and person in the audit, and the person is told at once, after the commit.
+4. The agent's key under full access stands for the person there.
+   Revoking the agent ends it at once: the hub takes no further order, and the laptop removes what that agent set before its next request runs.
+5. A session without full access, a revoked agent, another user and a request that is repeated or altered gain nothing.
+
 ## Decision
 
 ### 1. The order

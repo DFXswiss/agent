@@ -65,11 +65,22 @@ A poll or an answer the hub did not receive is no refusal: the polling goes on a
 
 ## The probe
 
-`tests/platform/guest_linux/test_bridge_linux.py` runs as root on a real Linux kernel with systemd, in the guest test VM of `make platform-ci-linux` and in the `ubuntu-24.04` job of the repository's workflow.
+`tests/platform/guest_linux/test_bridge_linux.py` runs as root on a real Linux kernel with systemd, as a part of the guest run `make platform-ci-linux` (`scripts/guest-ci.sh`).
 It plants a canary in a key file of a tool account and in the environment of a process of that account, opens a relay socket, and runs operations through `LinuxBridge.run`.
 An operation must read neither canary, list no process of another account, enter no session directory, reach no socket of the guest and no network; the work directory must stay between operations and refuse more than its size; the unit must end at its timeout and with the stop.
-With `AGENT_BRIDGE_PROBE_ACCOUNT=tool` the same operations run in the tool's account, and the probe must fail.
-Result at the head of this decision's pull request, on Linux 6.8 with systemd 255: six tests passed; with the variable set the probe failed, as it must.
+
+The guest run has three passes of the probe, and it is green only with all three:
+
+1. Under the bridge's own account `agent-bridge` no canary comes back.
+2. With `AGENT_BRIDGE_PROBE_ACCOUNT=tool` the same operations run in the throw-away tool account, and a canary comes back.
+3. With `AGENT_BRIDGE_PROBE_ACCOUNT=agent-orch` they run in the guest's own account of the orchestrator's agent tool, and a canary comes back.
+
+Passes 2 and 3 are expected to be red and are counted so: each passes only when the canary of the tool's process came back, and a probe that stays green there fails the run.
+
+The real guest is the guest test VM that is a clone of the golden work image (`GUEST_CI_GOLDEN`): it has the guest's files under `/usr/local/lib/agent-guest` and the account `agent-orch`.
+The same VM from the plain Ubuntu template, a test VM of the platform and a work VM are another Linux, and no workflow of the repository runs the guest tests.
+The probe says where it ran and skips nowhere in silence: every run ends with a line that names the machine as a guest or not (`tests/platform/guest_linux/realguest.py`), pass 3 fails on a machine without the guest's parts, and a run with `GUEST_CI_GOLDEN` fails on a VM that is no clone of the image.
+The probe on a real guest is the condition of the merge of this decision's pull request, and its result stands in the pull request.
 
 ## Tests
 

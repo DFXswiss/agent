@@ -27,6 +27,7 @@ import pytest
 import agent_guest
 from agent_guest.sandbox import unit
 from agent_guest.sandbox.selftest import ThrowawaySessions
+from tests.platform.guest_linux import realguest
 from tests.platform.guest_linux.listener import LISTENER
 
 SRC = Path(agent_guest.__file__).resolve().parents[1]
@@ -89,6 +90,13 @@ class Guest:
     exec_paths: tuple[str, ...]
     claude: str
     interpreter: str
+
+
+def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
+    """A run of the bridge's probe ends with the line that says whether it ran on a real guest (`realguest`)."""
+    reports = [report for found in terminalreporter.stats.values() for report in found]
+    if any("test_bridge_linux" in str(getattr(report, "nodeid", "")) for report in reports):
+        terminalreporter.write_line(realguest.verdict())
 
 
 @pytest.fixture(scope="session", autouse=True)
