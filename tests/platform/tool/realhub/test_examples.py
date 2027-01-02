@@ -23,14 +23,17 @@ from __future__ import annotations
 import itertools
 import re
 import shlex
+import time
+from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
 from agent_hub.events import paging
 from agent_hub.http import limits
-from agent_platform import cli, creds, lookup
+from agent_platform import cli, coordinatorfigures, creds, lookup
 from agent_runner.crypto.ids import uuid7
 from tests.platform.tool.conftest import Tool, make_tool
 
@@ -94,9 +97,10 @@ RESTORE = {
 # 600 s until the sandbox's session has one), which the device double never gives: the wait is cut to one second, as a
 # written `--wait` is (the wait itself is not under test).
 SHORT_WAIT = ("mac restore", "browser open")
-# The longest default `--wait` in seconds a command outside `SHORT_WAIT` may have: a longer one could use up the time
-# limit of a whole part.
-LONGEST_WAIT = 60
+# The seconds one example may take: none needs more than about two, so a longer one waits for something this suite never
+# gives, and a few of these would use up the time limit of their part. Measured, not read from the commands: a wait may
+# be a default, an option of another name or fixed in the code.
+LONGEST_EXAMPLE = 30.0
 # Commands whose `<session_id>` is the live session of the account (`live_session`), not a well-formed unknown one:
 # the hub refuses an unknown agent of a booking as `request_invalid` (`agent_hub.macbooking.routes`). The other
 # examples keep an unknown session, which they refuse on the merits.
@@ -202,6 +206,37 @@ def acceptable(code: int, document: dict[str, Any]) -> bool:
     )
 
 
+def judged(
+    tool: Tool, example: str, argv: list[str], stdin: str, clock: Callable[[], float] = time.monotonic
+) -> list[str]:
+    """Run an example: what is wrong with it, nothing when it is `acceptable` within `LONGEST_EXAMPLE`. One the time
+    limit of the test stops is named in that failure."""
+    started = clock()
+    try:
+        code, document = tool.run(*argv, stdin=stdin)
+    except BaseException as error:
+        error.add_note(f"The example that ran: {example}")
+        raise
+    seconds = clock() - started
+    found = [] if acceptable(code, document) else [f"{example}\n    -> {document}"]
+    return [*found, f"{example}\n    -> took {seconds:.0f} s: cut its wait"] if seconds > LONGEST_EXAMPLE else found
+
+
+def test_an_example_that_waits_long_is_named() -> None:
+    def stopped(*argv: str, stdin: str) -> tuple[int, dict[str, Any]]:
+        raise TimeoutError
+
+    example, argv = "agent-platform status", ["status"]
+    answered = cast(Tool, SimpleNamespace(run=lambda *argv, stdin: (0, {"ok": True})))
+    assert judged(answered, example, argv, "", iter([0.0, 2.0]).__next__) == []
+    assert judged(answered, example, argv, "", iter([0.0, 31.0]).__next__) == [
+        f"{example}\n    -> took 31 s: cut its wait"
+    ]
+    with pytest.raises(TimeoutError) as caught:
+        judged(cast(Tool, SimpleNamespace(run=stopped)), example, argv, "")
+    assert caught.value.__notes__ == [f"The example that ran: {example}"]
+
+
 def test_the_examples_name_commands_and_the_exceptions_exist() -> None:
     found = commands()
     assert set(EXCEPTIONS) <= set(found)
@@ -209,10 +244,6 @@ def test_the_examples_name_commands_and_the_exceptions_exist() -> None:
     assert set(ALONE) <= set(found) - set(EXCEPTIONS) - set(LAST)
     assert set(RESTORE) <= set(found) - set(EXCEPTIONS) - set(LAST)
     assert all(name in found and "--wait" not in found[name] for name in SHORT_WAIT)
-    # a command that waits long by default is named here, before its example uses up the time of its part
-    waits = {name: parser.get_default("wait") for name, parser in lookup.walk(cli.build_parser())}
-    long = {name for name, wait in waits.items() if isinstance(wait, int | float) and wait > LONGEST_WAIT}
-    assert {name for name in long - set(EXCEPTIONS) if "--wait" not in found[name]} <= set(SHORT_WAIT)
     assert all(name in found and "<session_id>" in found[name] for name in LIVE_SESSION)
     assert set(OWN_FORM) <= set(found) - set(EXCEPTIONS)
     assert all(placeholder in found[name] for name, values in OWN_FORM.items() for placeholder in values)
@@ -357,6 +388,9 @@ def account(real: RealHub) -> tuple[dict[str, str], Tool]:
 def test_every_example_runs_against_the_real_hub(real: RealHub, monkeypatch: pytest.MonkeyPatch, part: int) -> None:
     # a device request the device double never answers (`credentials check`) waits one second, not its default 60
     monkeypatch.setattr(creds, "DEFAULT_WAIT_S", 1)
+    # a job of the hub computes the figures of `wg coordinator-figures`, and this hub runs no jobs: the command asks
+    # for one second, not its fixed 120
+    monkeypatch.setattr(coordinatorfigures, "WAIT_S", 1)
     # the examples run back to back, far faster than any person: without the limit of an agent's key each one is judged
     # on its merits (the tool waits out a `429 rate_limited`, `agent_platform.hub`, so at 600 a minute the run would
     # take minutes; a refusal for the rate is no answer of an example)
@@ -381,9 +415,7 @@ def test_every_example_runs_against_the_real_hub(real: RealHub, monkeypatch: pyt
                 argv = [*argv, "--wait", "1"]
             if name == "recover":  # the code of an agent alone: its account moves to this computer
                 stdin = values["recovery_code"]
-            code, document = runner.run(*argv, stdin=stdin)
-            if not acceptable(code, document):
-                failures.append(f"{example}\n    -> {document}")
+            failures += judged(runner, example, argv, stdin)
         if name in RESTORE:
             run_ok(ada, *split(RESTORE[name], values)[0])
     assert not failures, "\n".join(failures)
