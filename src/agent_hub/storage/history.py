@@ -978,7 +978,13 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         ),
         # the repositories an organization's installation reaches as GitHub last answered (ADR-1316 D-2, migration
         # 20261222193000_pr_link_pull): a new list is kept, an answer or failed ask that moves only its times is not
-        "installation_reach": (Kept(ORG, ("org_id",), bumped=("read_at", "failed_at", "writes_at")),),
+        "installation_reach": (
+            Kept(
+                ORG,
+                ("org_id",),
+                bumped=("read_at", "failed_at", "writes_at", "partial_at", "partial_owners", "sure_at", "ended_at"),
+            ),
+        ),
         "core_branch": (Kept(ORG, ("id",), bumped=("read_at",)),),
         # whether a branch is in the repository (HOT-33, 20270101060000_core_branch_place): a push to a branch that is
         # there moves only the times

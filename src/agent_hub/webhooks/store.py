@@ -60,7 +60,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.http.timing import TimedConnection
 from agent_hub.stream.bus import DELIVERY, DELIVERY_CHANNEL
-from agent_hub.webhooks.deliveries import Delivery
+from agent_hub.webhooks.deliveries import INSTALLATION_EVENTS, REPOSITORY_ACTIONS, Delivery
 
 SECRET_BYTES = 32
 MAX_ACTIVE = 20
@@ -233,7 +233,7 @@ def relay_lock(connection: Any) -> bool:
 
 NEXT_RAW = (
     "SELECT p.seq, r.seq, r.delivery_id, r.hook_id, r.event, r.body, r.received_at, COALESCE(h.kind, 'owner'),"
-    " r.action, r.repository FROM hub.github_delivery_relay p"
+    " r.action, r.repository, p.installation_seq FROM hub.github_delivery_relay p"
     " LEFT JOIN LATERAL (SELECT x.seq, x.delivery_id, x.hook_id, x.event, x.body, x.received_at, x.action, x.repository"
     " FROM hub.github_delivery_raw x WHERE x.seq > p.seq ORDER BY x.seq LIMIT 1) r ON true"
     " LEFT JOIN hub.github_hook h ON h.id = r.hook_id WHERE p.id = 1"
@@ -245,25 +245,46 @@ S1b). `hook_id` has no foreign key, so a row of a hook the hub does not know is 
 row was before."""
 
 
-def next_step(connection: Any) -> tuple[int, Stored | None]:
-    """The relay's position and the first stored delivery after it, None when it has handed on every one
-    (`NEXT_RAW`)."""
+def next_step(connection: Any) -> tuple[int, int, Stored | None]:
+    """The relay's position, the newest delivery up to it that told of a change of an installation (0: none,
+    `advance`) and the first stored delivery after it, None when it has handed on every one (`NEXT_RAW`)."""
     row = connection.execute(NEXT_RAW).fetchone()
     if row is None:  # no position row: the migration writes it, so only a broken database lacks it
-        return 0, None
-    position, seq, delivery_id, hook_id, event, body, received, kind, action, repo = row
+        return 0, 0, None
+    position, seq, delivery_id, hook_id, event, body, received, kind, action, repo, installation = row
     if seq is None:
-        return int(position), None
-    return int(position), Stored(
+        return int(position), int(installation), None
+    found = Stored(
         int(seq), str(delivery_id), UUID(str(hook_id)), str(event), bytes(body), received, str(kind), action, repo
     )
+    return int(position), int(installation), found
 
 
-def advance(connection: Any, seq: int, now: datetime) -> None:
-    """Move the relay's position to `seq` (forward only)."""
+def advance(connection: Any, seq: int, now: datetime, *, installation: bool = False) -> None:
+    """Move the relay's position to `seq` (forward only). `installation`: that delivery told of a change of an
+    installation (`deliveries.changes_installation`), which is kept with the position, so every process of the hub sees
+    it, also when this one stops before it asks GitHub (`agent_hub.webhooks.relay`, `SEEN`)."""
     connection.execute(
-        "UPDATE hub.github_delivery_relay SET seq = %s, relayed_at = %s WHERE id = 1 AND seq < %s", (seq, now, seq)
+        "UPDATE hub.github_delivery_relay SET seq = %(seq)s, relayed_at = %(now)s,"
+        " installation_seq = CASE WHEN %(installation)s THEN %(seq)s ELSE installation_seq END"
+        " WHERE id = 1 AND seq < %(seq)s",
+        {"seq": seq, "now": now, "installation": installation},
     )
+
+
+ONLY_SPACED = (
+    "SELECT NOT EXISTS (SELECT 1 FROM hub.github_delivery_raw x LEFT JOIN hub.github_hook h ON h.id = x.hook_id"
+    " WHERE x.seq > %s AND x.seq <= %s AND (x.event = ANY (%s)"
+    " OR (x.event = 'repository' AND x.action = ANY (%s) AND COALESCE(h.kind, 'owner') <> 'app')))"
+)
+"""A range of the primary key: what the relays handed on since this process last read their position."""
+
+
+def only_spaced(connection: Any, after: int, upto: int) -> bool:
+    """Whether the stored deliveries after `after` up to `upto` that changed what an installation reaches were all
+    `repository` deliveries of an `app` hook, whose asks of GitHub are spaced (`relay.Step.spaced`)."""
+    values = (after, upto, sorted(INSTALLATION_EVENTS), sorted(REPOSITORY_ACTIONS))
+    return bool(connection.execute(ONLY_SPACED, values).fetchone()[0])
 
 
 def _active(now: datetime) -> tuple[str, dict[str, Any]]:

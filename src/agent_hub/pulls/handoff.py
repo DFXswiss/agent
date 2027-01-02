@@ -1066,11 +1066,12 @@ PLACE = (
     " SET (present, at, pushed_at, pushed_from, pushed_until, deleted_from, deleted_until, judged_at) ="
     " (SELECT p.present, EXCLUDED.at, CASE WHEN p.present THEN n.pf WHEN NOT p.present THEN n.df"
     "  ELSE greatest(n.pu, n.du) END, n.pf, n.pu, n.df, n.du, EXCLUDED.at"
-    " FROM (SELECT greatest(EXCLUDED.pushed_from, CASE WHEN o.judged THEN b.pushed_from WHEN b.present THEN b.pushed_at"
-    "  END), greatest(EXCLUDED.pushed_until, CASE WHEN o.judged THEN b.pushed_until WHEN b.present THEN o.one"
-    "  WHEN b.present IS NULL THEN o.latest END), greatest(EXCLUDED.deleted_from, CASE WHEN o.judged THEN"
-    "  b.deleted_from WHEN NOT b.present THEN b.pushed_at END), greatest(EXCLUDED.deleted_until, CASE WHEN o.judged"
-    "  THEN b.deleted_until WHEN NOT b.present THEN o.one WHEN b.present IS NULL THEN o.latest END)"
+    " FROM (SELECT greatest(EXCLUDED.pushed_from, b.pushed_from, CASE WHEN o.judged THEN NULL WHEN b.present THEN"
+    "  b.pushed_at END), greatest(EXCLUDED.pushed_until, b.pushed_until, CASE WHEN o.judged THEN NULL WHEN b.present"
+    "  THEN o.one WHEN b.present IS NULL THEN o.latest END), greatest(EXCLUDED.deleted_from, b.deleted_from,"
+    "  CASE WHEN o.judged THEN NULL WHEN NOT b.present THEN b.pushed_at END), greatest(EXCLUDED.deleted_until,"
+    "  b.deleted_until, CASE WHEN o.judged THEN NULL WHEN NOT b.present THEN o.one WHEN b.present IS NULL THEN"
+    "  o.latest END)"
     "  FROM (SELECT coalesce(b.judged_at = b.at, false), coalesce(b.pushed_at, b.at), greatest(b.pushed_at, b.at))"
     "  o (judged, one, latest)) n (pf, pu, df, du)"
     " CROSS JOIN LATERAL (SELECT CASE WHEN n.du IS NULL OR n.pf > n.du THEN true"
@@ -1090,8 +1091,8 @@ migration `20270101150500_core_branch_place_unknown`). A task's write from befor
 
 `at` and `pushed_at` stay what a hub of before reads: when the newest delivery was received, and GitHub's time of what
 `present` says, or the latest time of all while it says nothing. That hub writes them without the bounds, so `judged_at`
-repeats `at`: where the two differ, the bounds are taken anew from that hub's row, a null `present` as both of them at
-the later of its two times."""
+repeats `at`: where the two differ, the bounds are raised by that hub's row as by a delivery, a null `present` as both
+of them at the later of its two times, and none known before is forgotten (Review 2 of #5535)."""
 
 
 def _place(ref: object) -> str | None:

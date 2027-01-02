@@ -187,10 +187,12 @@ import asyncio
 import functools
 import logging
 import threading
+import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 from typing import Any, LiteralString, cast
 from uuid import UUID, uuid4
 
@@ -210,6 +212,7 @@ from agent_hub.webhooks import deliveries
 
 LOG = logging.getLogger("agent_hub.pulls")
 Connection = psycopg.Connection[Any]
+_monotonic = time.monotonic
 
 PASS_SECONDS = 60.0
 """The period of the job `pulls.linked`."""
@@ -1221,6 +1224,9 @@ Change = tuple[str, str, str]
 """What changed (`deliveries.RIGHT`, `deliveries.NAME`), which way (`deliveries.GAINED`, `deliveries.LOST`) and of whom:
 a repository `owner/name`, or, as a delivery tells it, also an account for all its repositories
 (`deliveries.installation_tells`)."""
+UNSAID: Change = ("", "", "")
+"""Another process of the hub relayed a delivery about an installation (`agent_hub.webhooks.relay`): something changed,
+and nobody here knows what, so the next answer is not judged."""
 
 
 @dataclass
@@ -1239,7 +1245,11 @@ class _State:
     (`_keep`)."""
     owed: tuple[Change, ...] = ()
     """What deliveries told of since the last complete answer, in the order they came and without those that already
-    answered for a change of it: the next one, whoever asks, is measured by it."""
+    answered for a change of it: the next one, whoever asks, is measured by it. An answer given while GitHub did not
+    confirm the installations may be older than what was told, so it empties only what it shows (`_unanswered`)."""
+    doubt: frozenset[Change] = frozenset()
+    """The changes whose delivery came right behind the answer, but after one of the opposite: judged by the next
+    complete answer (`_judged`, `_stands`)."""
     loop: asyncio.AbstractEventLoop = field(default_factory=asyncio.new_event_loop)
 
 
@@ -1270,15 +1280,42 @@ TOLD = Told()
 """What `installation_told` told since the last ask."""
 
 
-def installation_told(changes: tuple[Change, ...]) -> None:
+class Spacing:
+    """When the deliveries whose number is not the hub's to bound begin a pass: the first at once, and those that follow
+    it share one pass `PASS_SECONDS` after it, however many they are."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._begins: float | None = None
+        """When the newest pass they began, or will begin, begins (`_monotonic`)."""
+
+    def wait(self) -> float | None:
+        """The seconds until the pass for a delivery that came now begins; None while one is on its way already."""
+        now = _monotonic()
+        with self._lock:
+            if self._begins is not None and self._begins > now:
+                return None
+            self._begins = now if self._begins is None else max(now, self._begins + PASS_SECONDS)
+            return self._begins - now
+
+
+SPACING = Spacing()
+
+
+def installation_told(changes: tuple[Change, ...], *, spaced: bool = False) -> None:
     """Have the job ask GitHub at once what its installations reach and may do, after a delivery that says that one
-    changed - an organization accepted further permissions, chose other repositories, suspended or removed it. The
-    delivery decides nothing itself: GitHub's answer to the hub does (`Scope.refresh_installed`, `anew`). Until the
-    answer is kept, and when the delivery is lost, the timed ask is the safety net (KONZEPT E-105), and what that one
-    finds is logged (`_keep`, `UNTOLD`). `changes` is what the delivery says changed, only to tell such a find from a
-    change it told of."""
+    changed - an organization accepted further permissions, chose other repositories, suspended or removed it - or that
+    a repository is new, gone, renamed or moved (`deliveries.changes_installation`). The delivery decides nothing
+    itself: GitHub's answer to the hub does (`Scope.refresh_installed`, `anew`). Until the answer is kept, and when the
+    delivery is lost, the timed ask is the safety net (KONZEPT E-105), and what that one finds is logged (`_keep`,
+    `UNTOLD`). `changes` is what the delivery says changed, only to tell such a find from a change it told of. With
+    `spaced` only the first of several asks at once (`Spacing`); what the others told is asked for by the next pass,
+    whatever begins it. Until then no branch of a repository they name goes to a fork: the answer that is kept is
+    older than its delivery (`agent_hub.pulls.device_writer`, `_TOLD_SINCE`)."""
     TOLD.tell(changes)
-    wake_job(JOB)
+    wait = SPACING.wait() if spaced else 0.0
+    if wait is not None:
+        wake_job(JOB, wait)
 
 
 UNTOLD = (
@@ -1304,21 +1341,36 @@ def _spare(app: GitHubApp, now: datetime) -> bool:
 
 
 _ANSWERED: LiteralString = (
-    "INSERT INTO hub.installation_reach AS r (org_id, repos, read_only, writable, read_at, writes_at, failed_at)"
-    " VALUES (%s, %s, %s, %s, %s, %s, %s)"
+    "INSERT INTO hub.installation_reach AS r (org_id, repos, read_only, writable, read_at, writes_at, partial_at,"
+    " partial_owners, sure_at, failed_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
     " ON CONFLICT (org_id) DO UPDATE SET repos = EXCLUDED.repos, read_only = EXCLUDED.read_only,"
     " writable = EXCLUDED.writable, read_at = EXCLUDED.read_at, writes_at = EXCLUDED.writes_at,"
+    " partial_at = EXCLUDED.partial_at, partial_owners = EXCLUDED.partial_owners,"
+    " sure_at = EXCLUDED.sure_at,"
     " failed_at = GREATEST(r.failed_at, EXCLUDED.failed_at)"
-    " WHERE r.read_at IS NULL OR r.read_at < EXCLUDED.read_at"
+    " WHERE (r.read_at IS NULL OR r.read_at < EXCLUDED.read_at)"
+    " AND (r.ended_at IS NULL OR r.ended_at < EXCLUDED.read_at)"
 )
 """Keep a new answer of GitHub on the installation's repositories, only over an older one (another process may keep an
 older answer later): the list, those of it the installation may only read and those it may write, and its time; a failed
-ask keeps its newest time."""
+ask keeps its newest time. Nor over a later word that the installation ended (`_ENDED`, `ended_at`): an answer whose ask
+began before it would bring the rights back."""
 _FAILED: LiteralString = (
     "INSERT INTO hub.installation_reach AS r (org_id, repos, read_at, failed_at) VALUES (%s, '{}', NULL, %s)"
     " ON CONFLICT (org_id) DO UPDATE SET failed_at = GREATEST(r.failed_at, EXCLUDED.failed_at)"
 )
 """Keep the time of a failed ask, never an older one over a newer one; the list stays."""
+_ENDED: LiteralString = (
+    "UPDATE hub.installation_reach SET writable = '{}', read_only = ARRAY(SELECT DISTINCT n COLLATE \"C\""
+    " FROM unnest(read_only || repos) AS n WHERE n = ANY(read_only) OR split_part(n, '/', 1) = %(account)s ORDER BY 1),"
+    " ended_at = GREATEST(ended_at, %(at)s), partial_at = NULL, partial_owners = NULL"
+    " WHERE org_id = %(org)s AND (read_at IS NULL OR read_at <= %(at)s)"
+)
+"""GitHub said that the installation is removed or suspended (`github_access.Answer.ended`): the last answer's rights
+hold no more. The repositories of its account are ones it may not write; of every other one nobody knows the right,
+since the hub asks for no further installation without its own. A doubt of before (`partial_at`) ends with it: the App
+writes nothing now. `ended_at` keeps when GitHub last said so, each time it
+does. Never over a later answer, and the next one brings the rights back."""
 
 
 def _on(seconds: float | None) -> datetime | None:
@@ -1346,7 +1398,9 @@ def _changed(before: dict[str, bool | None], after: dict[str, bool | None]) -> f
 def _untold(changes: frozenset[Change], owed: tuple[Change, ...]) -> frozenset[Change]:
     """The changes an answer shows and the deliveries before it do not tell of: the last one about the repository, or
     its account, and about this kind of change has to say what the answer says. One that says the opposite was followed
-    by a change nobody told of, whatever an earlier one said."""
+    by a change nobody told of, whatever an earlier one said. None while it is not known what was told (`UNSAID`)."""
+    if UNSAID in owed:
+        return frozenset()
 
     def last(what: str, name: str) -> str | None:
         about = (name, name.partition("/")[0])
@@ -1355,50 +1409,118 @@ def _untold(changes: frozenset[Change], owed: tuple[Change, ...]) -> frozenset[C
     return frozenset((what, way, name) for what, way, name in changes if last(what, name) != way)
 
 
-def _judged(untold: frozenset[Change], told: tuple[Change, ...]) -> tuple[frozenset[Change], tuple[Change, ...]]:
-    """The changes of an answer that the deliveries right behind it do not tell of either, and the deliveries left for
-    the next answer. One of the same kind, way and repository, or account, tells of the change, whatever came beside it:
-    an opposite one is about a later change. It is used up by it, so it says nothing of what the next answer shows."""
-    missed, used = set[Change](), set[int]()
-    for what, way, name in untold:
-        about = ((what, way, name), (what, way, name.partition("/")[0]))
-        found = next((at for at, change in enumerate(told) if change in about), None)
-        if found is None:
-            missed.add((what, way, name))
-        else:
-            used.add(found)
-    return frozenset(missed), tuple(change for at, change in enumerate(told) if at not in used)
+def _about(told: Change, change: Change) -> bool:
+    """Whether a delivery is about the same kind of change of the same repository, or of its account, either way."""
+    return told[0] == change[0] and told[2] in (change[2], change[2].partition("/")[0])
+
+
+def _judged(
+    untold: frozenset[Change], told: tuple[Change, ...]
+) -> tuple[frozenset[Change], frozenset[Change], tuple[Change, ...]]:
+    """The changes of an answer that the deliveries right behind it do not tell of either, those of them in doubt, and
+    the deliveries left for the next answer. One of the same kind, way and repository, or account, tells of the change.
+    It is used up by it, so it says nothing of what the next answer shows.
+
+    In doubt is a change whose delivery came after an opposite one. A repository that was there is removed before it is
+    added again, so `added, removed` behind a removal means either that the two came in the wrong order, and then the
+    repository is there again, or that a removal before them was never told of, and then it is still gone: the next
+    answer says which (`_stands`)."""
+    if UNSAID in told:
+        return frozenset(), frozenset(), told
+    missed, doubtful, used = set[Change](), set[Change](), set[int]()
+    for change in untold:
+        about = [at for at, one in enumerate(told) if _about(one, change)]
+        same = next((at for at in about if told[at][1] == change[1]), None)
+        if same is None:
+            missed.add(change)
+            continue
+        used.add(same)
+        if same != about[0]:
+            doubtful.add(change)
+    return frozenset(missed), frozenset(doubtful), tuple(one for at, one in enumerate(told) if at not in used)
+
+
+def _stands(change: Change, said: dict[str, bool | None]) -> bool:
+    """Whether an answer still shows `change`."""
+    what, way, name = change
+    shown = name in said if what == deliveries.NAME else said.get(name)
+    return shown is (way == deliveries.GAINED)
+
+
+def _unanswered(owed: tuple[Change, ...], changes: frozenset[Change]) -> tuple[Change, ...]:
+    """What was told and an answer that may be older than it does not show: owed to the next one."""
+    return tuple(one for one in owed if not any(_about(one, change) for change in changes))
+
+
+RENAMED = ((deliveries.NAME, deliveries.LOST), (deliveries.NAME, deliveries.GAINED))
+"""How a renaming is told (`deliveries.installation_tells`): the old name went, and right behind it the new one came."""
+
+
+def _in_doubt(answer: github_access.Answer, owed: tuple[Change, ...]) -> github_access.Answer:
+    """The answer with the new name of every account it is in doubt of by its old one: GitHub told of the renaming, and
+    the installation there is not verified since, so the answer knows neither the name nor its repositories (Review 2 of
+    #5708). Where another process was told (`UNSAID`), the name is not known here either (the empty one)."""
+    if not answer.partial or answer.lacking is None:
+        return answer
+    lacking = set(answer.lacking) | ({""} if UNSAID in owed else set())
+    for lost, gained in pairwise(owed):
+        ways = (lost[:2], gained[:2])
+        if ways == RENAMED and lost[2] in lacking and "/" not in gained[2]:
+            lacking.add(gained[2])
+    return replace(answer, lacking=frozenset(lacking))
+
+
+def _ended(known: dict[str, bool | None], account: str) -> dict[str, bool | None]:
+    """What is known once GitHub said that the installation of `account` ended: it writes none of its repositories."""
+    lost = [name for name, writes in known.items() if writes and name.partition("/")[0] == account]
+    return known | dict.fromkeys(lost, False)
 
 
 def _keep(context: Any, scope: github_access.Scope) -> None:
-    """Ask GitHub what the installations reach and may do, at once after a delivery about one (`installation_told`) and
-    else when due, and keep a new answer (`keep_installed`).
+    """Ask GitHub what the installations reach and may do, after a delivery about one (`installation_told`; also in a
+    pass something else began before the one that delivery waits for, `Spacing`) and else when due, and keep a new
+    answer (`keep_installed`).
 
     The timed ask is the safety net of these deliveries, so a changed answer without one is a defect of the event path
     and logged as such (`UNTOLD`, KONZEPT E-105 point 6), also when the ask of another job found it first. The pass
     after it judges: a delivery that came by then was on its way while GitHub was asked, and nothing is logged of what
     it told. A delivery answers only for the changes it names and the way it names (`_untold`, `_judged`), so one about
     another account, another repository, another kind of change or the opposite change hides no missed one. Not judged
-    are the first answer of a process, which takes over what changed while the hub was stopped, and one that may lack a
-    further installation (`Answer.partial`)."""
+    are the first answer of a process, which takes over what changed while the hub was stopped, one that may lack a
+    further installation (`Answer.partial`), and one after a delivery another process relayed (`UNSAID`). An answer
+    while GitHub did not confirm the installations may still say what held before a delivery: what was told and it does
+    not show waits for the next one. That GitHub called the installation ended (`Answer.ended`) is a change of
+    its rights like any other: it is judged once, and it answers what was told of that account, so a later return nobody
+    told of is one of its own."""
     told = TOLD.take()  # before the ask: a change GitHub tells of meanwhile is asked for by the next pass
-    untold, left = _judged(STATE.untold, told or ())
-    STATE.untold, STATE.owed = frozenset(), STATE.owed + left
+    untold, doubtful, left = _judged(STATE.untold, told or ())
+    STATE.untold, STATE.owed, STATE.doubt = frozenset(), STATE.owed + left, STATE.doubt | doubtful
     if untold:
         LOG.warning(UNTOLD, scope.org_id, len(untold))
-    if not scope.refresh_installed(anew=told is not None):  # GitHub's word, outside every transaction (ADR-1778)
+    confirmed = scope.refresh_installed(anew=told is not None)  # GitHub's word, outside every transaction (ADR-1778)
+    if not confirmed:
         TOLD.tell()
     answer = scope.answered()  # one value: an answer that arrives meanwhile is kept next pass
     counts = (answer.answers, answer.failures)
     if counts == STATE.kept:
         return
     with transaction(context.pool) as connection:
-        keep_installed(connection, scope.org_id, answer)
+        keep_installed(connection, scope.org_id, _in_doubt(answer, STATE.owed))
     if answer.answers > STATE.kept[0] and not answer.partial:
         said = _said(answer)
-        if STATE.known is not None:
-            STATE.untold = _untold(_changed(STATE.known, said), STATE.owed)
-        STATE.known, STATE.owed = said, ()
+        changes = frozenset[Change]() if STATE.known is None else _changed(STATE.known, said)
+        STATE.untold = _untold(changes, STATE.owed)
+        if confirmed:
+            stands = [change for change in STATE.doubt if UNSAID not in STATE.owed and _stands(change, said)]
+            if stands:
+                LOG.warning(UNTOLD, scope.org_id, len(stands))
+            STATE.doubt = frozenset()
+        STATE.known, STATE.owed = said, () if confirmed else _unanswered(STATE.owed, changes)
+    if answer.ended and STATE.known is not None:
+        ended = _ended(STATE.known, answer.ended)
+        STATE.untold |= _untold(_changed(STATE.known, ended), STATE.owed)
+        STATE.known = ended
+        STATE.owed = tuple(change for change in STATE.owed if change[2].partition("/")[0] != answer.ended)
     STATE.kept = counts
 
 
@@ -1414,14 +1536,24 @@ def keep_installed(connection: Connection, org_id: str, answer: github_access.An
     `20270102001700_installation_reach_read_only` and `20270102015100_installation_reach_writable`): the hub names its
     App only to write one of the first (`agent_hub.pulls.device_writer`). Both only where this very answer said it, so a
     repository of neither is one whose rights nobody knows, and `writes_at` repeats the time of the answer: a hub of
-    before moves `read_at` alone. `answer` is one value, so names, rights and times are of one answer."""
+    before moves `read_at` alone. `partial_at` repeats it too where the answer may lack repositories (`Answer.partial`,
+    hub migration `20270102060000_installation_reach_partial`): a name it does not have is then no refusal where it is
+    of an account of `partial_owners`, or of any where that is NULL or has the empty name (`Answer.lacking`). `sure_at`
+    is the time before which GitHub told of nothing the answer does not know (`Answer.sure_on`). Once GitHub said that
+    the installation ended, the rights of the last answer are taken back (`_ENDED`). `answer` is one value, so names,
+    rights and times are of one answer."""
     if answer.answers > STATE.kept[0]:
         said = _said(answer)
         rights = ([name for name in said if said[name] is False], [name for name in said if said[name] is True])
         at = _on(answer.answered_on)
-        connection.execute(_ANSWERED, (org_id, list(said), *rights, at, at, _on(answer.failed_on)))
-    else:  # the caller keeps only what changed: no new answer, so a new failed ask
+        partial = at if answer.partial else None
+        owners = None if partial is None or answer.lacking is None else sorted(answer.lacking)
+        times = (at, at, partial, owners, _on(answer.sure_on), _on(answer.failed_on))
+        connection.execute(_ANSWERED, (org_id, list(said), *rights, *times))
+    if answer.failed_on is not None:  # also where the row did not take the answer: the time of an end is never lost
         connection.execute(_FAILED, (org_id, _on(answer.failed_on)))
+    if answer.ended is not None:
+        connection.execute(_ENDED, {"account": answer.ended, "org": org_id, "at": _on(answer.failed_on)})
 
 
 def delivery_orgs(connection: Connection, repo: str) -> list[UUID]:

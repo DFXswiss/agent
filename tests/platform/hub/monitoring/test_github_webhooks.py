@@ -509,8 +509,10 @@ def test_a_change_of_an_installation_has_the_hub_ask_github_at_once(
     repositories, wakes the job that keeps them, also through an `app` hook whose deliveries nobody else is handed. Red
     before: the answer came with the ask of every 300 seconds."""
     woken: list[str] = []
-    monkeypatch.setattr(linked, "wake_job", woken.append)
+    monkeypatch.setattr(linked, "wake_job", lambda job, _after: woken.append(job))
     linked.TOLD.take()
+    monkeypatch.setattr(linked, "SPACING", linked.Spacing())
+    monkeypatch.setattr(relay, "SEEN", relay._Seen())
     secret = secret_of(create_app(admin(watch)))
     bind(watch, BOUND)
     assert post(watch, gh.deliver("push", app_push("DFX-Org", BOUND), secret)).status_code == 200
@@ -520,6 +522,121 @@ def test_a_change_of_an_installation_has_the_hub_ask_github_at_once(
     assert post(watch, gh.deliver("installation", accepted, secret)).status_code == 200
     assert (relayed(watch), woken) == (1, ["pulls.linked"])
     assert linked.TOLD.take() == (("right", "gained", "dfx-org"),)
+    renamed = {**app_push("DFX-Org", BOUND), "action": "renamed"}
+    renamed["changes"] = {"repository": {"name": {"from": "before"}}}
+    assert post(watch, gh.deliver("repository", renamed, secret)).status_code == 200
+    assert (relayed(watch), woken) == (1, ["pulls.linked"] * 2)
+    now = renamed["repository"]["full_name"].lower()
+    told = (("name", "lost", "dfx-org/before"), ("name", "gained", now))
+    assert linked.TOLD.take() == told
+    assert post(watch, gh.deliver("repository", {**renamed, "action": "edited"}, secret)).status_code == 200
+    assert (relayed(watch), woken, linked.TOLD.take()) == (1, ["pulls.linked"] * 2, None)
+
+
+def test_repository_deliveries_of_an_app_hook_ask_github_first_at_once_then_spaced(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reviews 1 of #5708: whoever bound an installation decides how often its repositories are renamed, so the asks for
+    them are bounded; yet a single rename does not wait. One of an `owner` hook always asks at once."""
+    woken: list[float] = []
+    now = [1000.0]
+    monkeypatch.setattr(linked, "wake_job", lambda _job, after: woken.append(after))
+    monkeypatch.setattr(linked, "_monotonic", lambda: now[0])
+    monkeypatch.setattr(linked, "SPACING", linked.Spacing())
+    monkeypatch.setattr(relay, "SEEN", relay._Seen())
+    linked.TOLD.take()
+    secret = secret_of(create_app(admin(watch)))
+    bind(watch, BOUND)
+    renamed = {**app_push("DFX-Org", BOUND), "action": "renamed"}
+    renamed["changes"] = {"repository": {"name": {"from": "before"}}}
+
+    def renames(seconds: float) -> list[float]:
+        """One more rename so many seconds after the first one: the waits of all passes begun until then."""
+        now[0] = 1000.0 + seconds
+        assert post(watch, gh.deliver("repository", renamed, secret)).status_code == 200
+        assert relayed(watch) == 1
+        return list(woken)
+
+    assert renames(0) == [0.0]
+    assert renames(10) == [0.0, 50.0]  # 60 s after the first one
+    assert renames(30) == [0.0, 50.0]  # shares that pass
+    assert len(linked.TOLD.take() or ()) == 6  # and nothing of what the three told is lost
+    assert renames(70) == [0.0, 50.0, 50.0]  # 60 s after the second pass
+    assert renames(500) == [0.0, 50.0, 50.0, 0.0]  # a single one again
+    with monkeypatch.context() as owner:
+        owner.setattr(relay, "trusted", lambda _stored: True)  # as one of an `owner` hook
+        assert renames(501) == [0.0, 50.0, 50.0, 0.0, 0.0]
+    assert renames(502) == [0.0, 50.0, 50.0, 0.0, 0.0, 58.0]
+    linked.TOLD.take()
+
+
+def test_another_process_spaces_its_asks_for_the_same_deliveries(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #5708: a second process of the hub only finds that the first one relayed a delivery. For repository
+    deliveries of an `app` hook it asks as seldom as the first one, and at once again when one about an installation
+    was among them, whichever came last. Red before: it asked at once for every one it found."""
+    woken: list[float] = []
+    now = [1000.0]
+    monkeypatch.setattr(linked, "wake_job", lambda _job, after: woken.append(after))
+    monkeypatch.setattr(linked, "_monotonic", lambda: now[0])
+    first, second = ((relay._Seen(), linked.Spacing()) for _ in range(2))
+    secret = secret_of(create_app(admin(watch)))
+    bind(watch, BOUND)
+    renamed = {**app_push("DFX-Org", BOUND), "action": "renamed"}
+    accepted = {**installation_event("installation", BOUND, "DFX-Org"), "action": "new_permissions_accepted"}
+
+    def passed(process: tuple[relay._Seen, linked.Spacing]) -> int:
+        monkeypatch.setattr(relay, "SEEN", process[0])
+        monkeypatch.setattr(linked, "SPACING", process[1])
+        return relayed(watch)
+
+    def found(seconds: float, *events: tuple[str, dict[str, Any]]) -> list[float]:
+        """The first process relays `events`; the waits of the passes the second one begins for them."""
+        now[0] = 1000.0 + seconds
+        for event, payload in events:
+            assert post(watch, gh.deliver(event, payload, secret)).status_code == 200
+        assert passed(first) == len(events)
+        woken.clear()
+        linked.TOLD.take()
+        assert passed(second) == 0
+        assert linked.TOLD.take() == ((linked.UNSAID,) if events else None)
+        return list(woken)
+
+    repository = ("repository", renamed)
+    assert found(0) == []
+    assert found(0, repository) == [0.0]
+    assert found(10, repository, repository) == [50.0]
+    assert found(20, repository) == []  # shares that pass
+    assert found(30, ("installation", accepted), repository) == [0.0]
+    assert found(40, repository) == []
+    # where the deliveries in between cannot be read, it asks at once and the pass goes on (Review 1 of #5708)
+    failing = "agent_hub.webhooks.store.only_spaced"
+    monkeypatch.setattr(failing, lambda *_: (_ for _ in ()).throw(RuntimeError("no database")))
+    assert found(50, repository) == [0.0]
+
+
+@pytest.mark.parametrize("more", [False, True], ids=["nothing waits", "another delivery waits"])
+def test_a_change_of_an_installation_outlives_the_process_that_relayed_it(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch, *, more: bool
+) -> None:
+    """Review 2 of #5698: the process that relayed the delivery stops right after its commit, or is the old one of a
+    rollout. The next pass of another process asks GitHub, once. Red before: only the relaying process knew of it."""
+    secret = secret_of(create_app(admin(watch)))
+    bind(watch, BOUND)
+    accepted = installation_event("installation", BOUND, "DFX-Org")
+    assert post(watch, gh.deliver("installation", accepted, secret)).status_code == 200
+    with monkeypatch.context() as stopped:
+        stopped.setattr(linked, "installation_told", lambda *_, **__: (_ for _ in ()).throw(RuntimeError("stopped")))
+        with pytest.raises(RuntimeError, match="stopped"):
+            relayed(watch)
+    monkeypatch.setattr(relay, "SEEN", relay._Seen())  # the memory of another process
+    linked.TOLD.take()
+    if more:
+        assert post(watch, gh.deliver("push", app_push("DFX-Org", BOUND), secret)).status_code == 200
+    assert (relayed(watch), linked.TOLD.take()) == (int(more), (linked.UNSAID,))
+    assert (relayed(watch), linked.TOLD.take()) == (0, None)
+
+
+NEW = {"full_name": "DFX-Org/New"}
 
 
 @pytest.mark.parametrize(
@@ -560,6 +677,30 @@ def test_a_change_of_an_installation_has_the_hub_ask_github_at_once(
         ("installation_repositories", {"repositories_removed": [{"full_name": "DFX-Org/Gone"}]}, ()),
         ("installation_target", {"action": "of_tomorrow", "changes": {"login": {"from": "Old-Org"}}}, ()),
         ("installation_repositories", {"action": "added", "repositories_added": None}, ()),
+        ("repository", {"action": "created", "repository": NEW}, (("name", "gained", "dfx-org/new"),)),
+        ("repository", {"action": "deleted", "repository": NEW}, (("name", "lost", "dfx-org/new"),)),
+        (
+            "repository",
+            {"action": "renamed", "repository": NEW, "changes": {"repository": {"name": {"from": "Old"}}}},
+            (("name", "lost", "dfx-org/old"), ("name", "gained", "dfx-org/new")),
+        ),
+        ("repository", {"action": "renamed", "repository": NEW}, (("name", "gained", "dfx-org/new"),)),
+        (
+            "repository",
+            {"action": "transferred", "repository": NEW, "changes": {"owner": {"from": {"user": {"login": "Ann"}}}}},
+            (("name", "lost", "ann/new"), ("name", "gained", "dfx-org/new")),
+        ),
+        (
+            "repository",
+            {
+                "action": "transferred",
+                "repository": NEW,
+                "changes": {"owner": {"from": {"organization": {"login": "Old-Org"}}}},
+            },
+            (("name", "lost", "old-org/new"), ("name", "gained", "dfx-org/new")),
+        ),
+        ("repository", {"action": "archived", "repository": NEW}, ()),
+        ("repository", {"action": "deleted"}, ()),
     ],
 )
 def test_an_installation_delivery_tells_only_of_what_it_names(
@@ -648,9 +789,9 @@ def test_a_stored_delivery_of_an_unknown_hook_is_relayed_as_an_owner_hook_s(watc
     raw = store.Raw("unknown-1", UUID(uuid7()), "ping", None, None, None, {}, body, store.body_digest(body))
     with watch.hub.pool.connection() as connection, connection.transaction():
         store.store_raw(connection, raw, watch.now())
-        position, found = store.next_step(connection)
+        position, installation, found = store.next_step(connection)
     assert found is not None
-    assert (position, found.delivery_id, found.kind) == (0, "unknown-1", store.OWNER)
+    assert (position, installation, found.delivery_id, found.kind) == (0, 0, "unknown-1", store.OWNER)
 
 
 @pytest.mark.parametrize(("kind", "owner_kind"), [("github", "user"), ("claude_subscription", "org")])
@@ -1014,7 +1155,7 @@ def test_a_relay_that_breaks_hands_the_delivery_on_again(watch: Watch, monkeypat
     post(watch, delivery)
     original = store.advance
 
-    def broken(*args: Any) -> None:
+    def broken(*args: Any, **named: Any) -> None:
         raise RuntimeError("the connection broke")
 
     monkeypatch.setattr(store, "advance", broken)

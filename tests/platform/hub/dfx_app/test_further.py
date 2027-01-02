@@ -12,6 +12,7 @@ whose refusal ends them all.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import itertools
 import logging
 import threading
@@ -1270,6 +1271,109 @@ def test_without_an_answer_since_the_start_the_reach_says_so_and_is_asked_again_
     assert (scope.reaches(GIFT), scope.decides(GIFT), scope.decides("nobody/site")) == (True, True, True)
 
 
+@pytest.mark.parametrize("failing", ["gifts", "database", "listing"])
+def test_a_kept_list_github_did_not_confirm_is_no_complete_answer(
+    world: World, key: rsa.RSAPrivateKey, failing: str
+) -> None:
+    """Review 2 of #5708: the further installation was verified, a repository is added to it, and the check that would
+    read it fails. What is kept stays reachable, yet the answer says that it may lack some, until the next ask after
+    GitHub answers again. Red before: the old list counted as complete."""
+    made = _verified(world, key)
+    world.gifts.selected = frozenset({"shop", "shop-api", "new"})
+    world.failing.append(failing)
+    with contextlib.suppress(DfxAppError):
+        made.verify_further()
+    found = made.reach()
+    assert found is not None
+    assert (GIFT in found[0], "gift-org/new" in found[0], found[1]) == (True, False, True)
+    world.failing.clear()
+    found = made.reach()
+    assert found is not None
+    assert (GIFT in found[0], "gift-org/new" in found[0], found[1]) == (True, True, False)
+
+
+def test_a_renewal_without_an_answer_leaves_every_installation_in_doubt(world: World, key: rsa.RSAPrivateKey) -> None:
+    """Review 1 of #5708: GitHub told of a change of an installation and then fails for the App itself, while the
+    verifications in force are young and the lists are read. The answer names the accounts it may be wrong about, and
+    the next renewal settles them. Red before: it counted as complete."""
+    made = _verified(world, key)
+    found = made.reach_answer()
+    assert found is not None
+    assert (found.partial, found.lacking, found.sure) == (False, frozenset(), world.own.clock[0])
+    checked = world.own.clock[0]
+    world.own.clock[0] += 30
+    found = made.reach_answer()
+    assert found is not None
+    assert found.sure == checked  # the checks it rests on, not the ask
+    world.failing.append("gifts")
+    world.own.installation_status = 500
+    assert not made.renew()
+    found = made.reach_answer()
+    assert found is not None
+    assert (found.partial, found.lacking) == (True, frozenset({"dfxswiss", "gift-org"}))
+    world.own.installation_status = 200
+    assert made.renew()
+    found = made.reach_answer()
+    assert found is not None
+    # the other accounts are decided, and what is in doubt makes them no older
+    assert (found.partial, found.lacking, found.sure) == (True, frozenset({"gift-org"}), checked + 30)
+    world.failing.clear()
+    found = made.reach_answer()
+    assert found is not None
+    assert (found.partial, found.lacking) == (False, frozenset())
+
+
+def test_an_installation_only_an_unread_list_names_is_in_doubt(world: World, key: rsa.RSAPrivateKey) -> None:
+    """Review 2 of #5708: the organization named none, then names one, and the list cannot be read when GitHub's
+    delivery about it has the hub ask. Red before: none was open, so the answer counted as complete and was not asked
+    again."""
+    world.named = ()
+    made = _verified(world, key)
+    assert not made.further_pending()
+    world.named = (GIFTS,)
+    world.failing.append("database")
+    assert made.renew()
+    found = made.reach_answer()
+    assert found is not None
+    assert (GIFT in found.repos, found.partial, found.lacking) == (False, True, frozenset({""}))
+    world.failing.clear()
+    found = made.reach_answer()
+    assert found is not None
+    assert (GIFT in found.repos, found.partial, found.lacking) == (True, False, frozenset())
+
+
+def test_a_suspension_outlives_a_failure_right_behind_it(world: World, key: rsa.RSAPrivateKey) -> None:
+    """Review 2 of #5708: GitHub says that the installation is suspended, and fails at the very next request. Red
+    before: the ask verified it a second time and lost the word, so the rights stayed."""
+    made = _verified(world, key)
+
+    def renew() -> bool:
+        found = made.renew()
+        world.own.installation_status = 500
+        return found
+
+    scope = Scope(TENANT, reach=made.reach_answer, renew=renew, ended=made.ended, clock=lambda: 0.0)
+    world.own.installation["suspended_at"] = "2027-01-02T00:00:00Z"
+    assert scope.refresh_installed(anew=True)
+    assert scope.answered().ended == "dfxswiss"
+    assert scope.refresh_installed(anew=True) is False  # a failure alone still says nothing
+    assert scope.answered().ended is None
+
+
+def test_an_open_installation_never_verified_has_no_account_to_name(world: World, key: rsa.RSAPrivateKey) -> None:
+    world.failing.append("gifts")
+    made = _provider(world, key)
+    made.verify()
+    found = made.reach_answer()
+    assert found is not None
+    assert (found.partial, found.lacking) == (True, frozenset({""}))
+    world.own.installation_status = 500
+    assert not made.renew()
+    found = made.reach_answer()
+    assert found is not None
+    assert found.lacking == frozenset({"", "dfxswiss"})  # the one it knows is not lost beside it
+
+
 def test_a_check_that_ends_after_the_answer_never_makes_it_look_complete(
     world: World, key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1517,5 +1621,20 @@ def test_a_renewal_takes_a_new_grant_at_once_and_says_whether_github_answered(
     assert scope.answered().facts_on == scope.answered_on
     world.failing.append("gifts")
     assert made.renew()
+    assert made.ended() is None
     world.own.installation_status = 404
     assert made.renew()
+    assert made.ended() == "dfxswiss"
+    world.own.installation_status = 200
+    assert made.renew()
+    assert made.ended() is None
+    world.own.installation["suspended_at"] = "2027-01-02T00:00:00Z"
+    assert made.renew()
+    assert made.ended() == "dfxswiss"
+    world.own.installation_status = 500
+    assert not made.renew()  # the refusal from before is no answer of now
+    assert made.ended() is None
+    world.own.installation_status = 200
+    fresh = _provider(world, key)
+    assert fresh.renew()
+    assert fresh.ended() == ""  # no verification named the account

@@ -1177,14 +1177,25 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
 - Table: `installation_reach` **(new, ADR-1316 D-2)**
   - Columns: `org_id` uuid PK, `repos` text[] (`owner/name` in lower case, sorted), `read_at` NULL (the hub's time of GitHub's last answer), `failed_at` NULL (the newest failed ask),
     `read_only` text[] (the names of `repos` whose installation lacks the right to write contents or pull requests, by the hub's verification of it at that answer, hub migration `20270102001700_installation_reach_read_only`),
-    `writable` text[] (those of `repos` of which that very answer said that the installation may write both) and `writes_at` NULL (the `read_at` of that answer), both since hub migration `20270102015100_installation_reach_writable`;
-    writer grants SELECT, INSERT, UPDATE; history trigger `installation_reach_history` (bump columns `read_at`, `failed_at`, `writes_at`: only a changed list is kept)
+    `writable` text[] (those of `repos` of which that very answer said that the installation may write both) and `writes_at` NULL (the `read_at` of that answer), both since hub migration `20270102015100_installation_reach_writable`,
+    `partial_at` NULL (the `read_at` of an answer that may hold an older word of GitHub about an account), `partial_owners` text[] NULL (the logins of those accounts in lower case, sorted, the empty name for one the hub does not know; NULL: not said which),
+    `sure_at` NULL (the time before which GitHub told of nothing the answer does not know: when the oldest check of an installation it rests on asked GitHub, but for those accounts)
+    and `ended_at` NULL (when GitHub last said that the App's own installation is removed or suspended), the four since hub migration `20270102060000_installation_reach_partial`;
+    writer grants SELECT, INSERT, UPDATE; history trigger `installation_reach_history` (bump columns `read_at`, `failed_at`, `writes_at`, `partial_at`, `partial_owners`, `sure_at`, `ended_at`: only a changed list is kept)
   - Notes: the repositories an organization's installation reaches as GitHub last answered (`GET /installation/repositories`), kept by the hub's synchronizer (the job `pulls.linked`, `agent_hub.pulls.linked.keep_installed`, hub migration `20261222193000_pr_link_pull`);
     `GET /v1/device/core-repos` answers from it (KONZEPT E-93) while `read_at` is younger than an hour (`agent_hub.pulls.tasks.INSTALLED_FRESH_S`), else with the core repositories alone, and a delivery's state is written for the organizations whose list names its repository.
     A failed ask keeps the last answer, and an older answer never replaces a newer one; the hub deletes no row (E-66)
     Names, rights and times of a row come from one answer; where `writes_at` is not `read_at`, as after an answer a hub of before kept, or a name is neither in `writable` nor in `read_only`, nobody knows the rights.
-    A delivery about an installation itself (`installation`, `installation_repositories`, `installation_target`) makes the job verify the installations again and ask GitHub at once (`agent_hub.pulls.linked.installation_told`); the ask every 300 seconds is the safety net.
-    A changed answer that ask finds without such a delivery is logged as a defect of the event path, by the number of repositories (`agent_hub.pulls.linked.UNTOLD`).
+    While `partial_at` is `read_at`, a repository of an account of `partial_owners` is not known to be out of reach or read only, nor, where that is NULL or has the empty name, any the answer does not name.
+    The same holds after a delivery since `sure_at` (`read_at` where that is NULL), or since the minute before `ended_at` where that is later (`github_delivery_raw`, `agent_hub.pulls.device_writer`):
+    a `repository` delivery `created`, `renamed` or `transferred` of an unnamed repository, `installation_repositories` `added` or `installation_target` `renamed` of the account of one,
+    and `installation` `created`, `unsuspend` or `new_permissions_accepted` of the account of any repository that is not in `writable`.
+    Once GitHub says that the installation is removed or suspended, `writable`, `partial_at` and `partial_owners` are emptied and the repositories of its account join `read_only`, until a later answer.
+    `ended_at` keeps the time of that word, so an answer whose ask began before it and that another process keeps afterwards is not taken.
+    `read_at` is the time at which the ask of the answer began.
+    A delivery about an installation itself (`installation`, `installation_repositories`, `installation_target`) or about a new, deleted, renamed or transferred repository (`repository`) makes the job verify the installations again and ask GitHub at once (`agent_hub.pulls.linked.installation_told`); the ask every 300 seconds is the safety net.
+    Of the `repository` deliveries of an `app` hook only the first asks at once; those that follow it share one ask, at the latest 60 seconds after it, in each process of the hub.
+    A change that ask finds and no delivery told of is logged as a defect of the event path, by the number of repositories (`agent_hub.pulls.linked.UNTOLD`): one about another account, another repository, another kind of change or the opposite one does not count.
 - Table: `pr_link_watch`
   - Columns: (`wg_id`,`epoch`,`tag`) PK → `pr_link` on delete cascade, `state` text (`clean`, `conflict`, `checking`, `merged`, `closed`), `conflict_key` text NULL (43 b64u), `checked_at` (the newest report that read the pull request - for a link whose first report was `checking`, that report - or the hub's own write below, whichever came last),
     `polled_at` (the newest report at all or the hub's own write below, whichever came last;
@@ -2597,7 +2608,8 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: every GitHub delivery the hub accepted, of every event, completely and in the clear for every repository (rule E-94, ADR-1937 section 4.4, hub migration `20261221213000_github_delivery_raw`): GitHub's delivery headers with the signature, the body byte for byte, the owner and repository it names;
     append-only (E-66: the writer may only read and insert, the triggers refuse every change); the body keeps PostgreSQL's default storage (pglz), the figures of other storages are in `measurements/github-webhooks.md`; not exported (another owner's texts and code; who may read a body is step 2 of E-94)
 - Table: `github_delivery_relay`
-  - Columns: `id` smallint PK (= 1), `seq` bigint (the newest stored delivery handed on), `relayed_at` NULL
+  - Columns: `id` smallint PK (= 1), `seq` bigint (the newest stored delivery handed on), `relayed_at` NULL,
+    `installation_seq` bigint (the newest of them that told of a change of an installation, 0 before the first, hub migration `20270102070000_github_delivery_installation`: every process of the hub asks GitHub again for it, also when the one that relayed it stopped)
   - Notes: the one position of the relay `webhooks.relay` in `github_delivery_raw` (ADR-1937 section 4.5), seeded at 0 by its migration and only moved forward; not exported
 - Table: `gh_hook_health` **(new, ADR-2032 S1a)**
   - Columns: `hook` text PK (`<kind>:<key>`: `app:<App ID>`; `owner:<login>/<hook ID>` reserved for an owner's webhook of decision O-3), `kind` (`app`, `owner`, the key's prefix), `created_at`, `updated_at`, `lease_until` NULL, `lease_holder` uuid NULL (the pass holding the lease), `compared_through` NULL, `compared_at` NULL;
@@ -2910,8 +2922,8 @@ The backup exports none of them: a restored hub projects its audit again.
     `pushed_from` and `deleted_from` are the newest time GitHub named for a push and for a deletion, `pushed_until` and `deleted_until` the latest time one can have happened, without GitHub's time when the hub received it.
     Every delivery only raises them, so their order changes nothing.
     `present` is true while `pushed_from` is later than `deleted_until` or there is no deletion, false the other way round, and NULL while neither is proven.
-    `at` and `pushed_at` stay for a hub of before, which writes no bounds: where `judged_at` is not `at`, they are taken from its row again.
-    `GET /v1/device/core-writer/{owner}/{name}` reads it: a write of a task (`core_head_write`) counts until the latest possible deletion, by the time its operation began, and after a later lost push (`gh_delivery_gap`) neither the row nor a write from before it counts.
+    `at` and `pushed_at` stay for a hub of before, which writes no bounds: where `judged_at` is not `at`, its row raises them, and none known before is forgotten.
+    `GET /v1/device/core-writer/{owner}/{name}` reads it: a write of a task (`core_head_write`) counts until the latest possible deletion, by the time its operation began, and after a lost push (`gh_delivery_gap`) that GitHub's own time of the row does not prove to be older neither the row nor a write from before it counts.
     Never deleted; a change of `present` is kept in `row_history` (trigger `core_branch_place_history`, E-66), a time alone is not.
 - Table: `core_branch_head` **(new, ADR-4679)**
   - Columns: `branch_id` → `core_branch`, `org_id`, `head_sha`, `before_sha` NULL (the head a plain push named before it; NULL where the hub does not know it), `seen_at`,

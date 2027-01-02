@@ -1,5 +1,5 @@
-"""MIG-01 for the migrations 20270101060005_core_check_lock_order, 20270101060010_list_totals_lock_order,
-20270101060020_core_pull_wait_lock_order, 20270101060030_release_lock_name_order,
+"""MIG-01 for the migrations 20270101060004_release_lock_bound, 20270101060005_core_check_lock_order,
+20270101060010_list_totals_lock_order, 20270101060020_core_pull_wait_lock_order, 20270101060030_release_lock_name_order,
 20270101060040_core_pull_order_lock_order, 20270101060050_rules_release_lock_order and
 20270101060100_release_tables_lock_order: the migrations that wait for the next release run beside a hub of the release
 before and beside a rebuild, and neither waits for the other."""
@@ -21,7 +21,7 @@ from agent_hub.db.migrate import run_migrate
 from tests.platform.hub.conftest import HubDatabase
 
 MIGRATIONS = Path(migrate.__file__).with_name("migrations")
-STEP = "20270101060005_core_check_lock_order"
+STEP = "20270101060004_release_lock_bound"
 NEWEST = "20270101205000_ci_placement_task_ended"
 """The newest migration of the release before."""
 DELIVERED = 810
@@ -29,6 +29,7 @@ DELIVERED = 810
 a new migration belongs into `PENDING`, also one whose number is below `NEWEST`."""
 PENDING = frozenset(
     {
+        "release_lock_bound",
         "core_check_lock_order",
         "core_pull_wait_lock_order",
         "release_lock_name_order",
@@ -45,6 +46,9 @@ PENDING = frozenset(
         "browser_operate",
         "installation_reach_read_only",
         "installation_reach_writable",
+        "installation_reach_partial",
+        "github_delivery_installation",
+        "support_people_due",
         "core_branch_place_characters",
         "release_total",
         "pull_record_pull_no_checks_held",
@@ -58,7 +62,6 @@ PENDING = frozenset(
         "list_totals_lock_order",
         "pr_task_part",
         "attention_org_total",
-        "support_people_due",
         "core_check_counted_at",
     }
 )
@@ -113,6 +116,16 @@ def test_every_migration_is_of_the_release_before_or_named() -> None:
     delivered = [path.stem for path in _delivered()]
     assert delivered[-1] == NEWEST, "name the new migration in PENDING"
     assert len(delivered) == DELIVERED, "name the new migration in PENDING, or count again after a release"
+
+
+def test_a_name_stands_for_one_waiting_migration_of_its_kind() -> None:
+    """Review 2 of #5698: a second migration of a name that is listed already counted as named, and one in a
+    transaction passed as one that runs alone, so nobody compared its locks with those of the step."""
+    waiting = [one for one in migrate.load_migrations() if _pending(one.stem, PENDING | EARLIER | ALONE)]
+    names = [one.stem.split("_", 1)[1] for one in waiting]
+    assert sorted(names) == sorted(set(names)), "give the new migration a name of its own"
+    alone = {name for name, one in zip(names, waiting, strict=True) if migrate.outside_transaction(one)}
+    assert alone == ALONE & set(names), "ALONE names exactly the migrations with `-- transaction: none`"
 
 
 @pytest.mark.parametrize(
@@ -195,10 +208,42 @@ def test_the_pending_migrations_take_no_lock_the_step_did_not_take(hub_db: HubDa
 
 
 def test_the_step_takes_its_tables_in_the_order_of_a_rebuild() -> None:
-    first = (MIGRATIONS / f"{STEP}.sql").read_text().partition("LOCK TABLE")[2].partition(" IN SHARE UPDATE")[0]
-    tables = re.findall(r"hub\.(\w+)", first)
-    assert len(tables) == 24
+    first = (MIGRATIONS / f"{STEP}.sql").read_text().partition("IN ARRAY ARRAY[")[2].partition("]")[0]
+    tables = re.findall(r"'(\w+)'", first)
+    assert len(tables) == 25
     assert tables == sorted(tables)
+
+
+def test_the_step_waits_for_all_its_tables_together_no_longer_than_the_run_may(
+    hub_db: HubDatabase, tmp_path: Path
+) -> None:
+    """Review 2 of #5698: two requests hold two of the tables, and the second still does when the time of the run is
+    over. Red before: the time began anew for the second table, so the run held the first ones for longer than it."""
+    _released(hub_db, tmp_path)
+    blocked = (
+        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
+        " AND cardinality(pg_catalog.pg_blocking_pids(pid)) > 0"
+    )
+    with (
+        hub_db.admin() as admin,
+        hub_db.connect(hub_db.owner_role) as first,
+        hub_db.connect(hub_db.owner_role) as second,
+        ThreadPoolExecutor(max_workers=1) as threads,
+    ):
+        first.execute("LOCK TABLE hub.core_pull IN SHARE UPDATE EXCLUSIVE MODE")
+        second.execute("LOCK TABLE hub.wg IN SHARE UPDATE EXCLUSIVE MODE")
+        running = threads.submit(run_migrate, hub_db.migrate_env(), lock_timeout_ms=6000)
+        end = time.monotonic() + 30
+        while admin.execute(blocked).fetchone() == (0,):
+            assert time.monotonic() < end
+            time.sleep(0.01)
+        began = time.monotonic()
+        time.sleep(4)
+        first.rollback()
+        assert running.result(30)[1] == 1
+        assert time.monotonic() - began < 8  # 6 seconds for both; 4 and 6 more before
+        second.rollback()
+    assert run_migrate(hub_db.migrate_env()) == (f"applied {len(migrate.load_migrations())}", 0)
 
 
 def test_the_pending_migrations_end_in_no_deadlock_with_a_rebuild(hub_db: HubDatabase, tmp_path: Path) -> None:

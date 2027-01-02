@@ -930,7 +930,7 @@ github_delivery: webhooks | seq:number delivery_id:code hook_id:uuid event:code 
 github_delivery_count: webhooks | day:time outcome:code reason:code count:number
 github_delivery_raw: webhooks | seq:number delivery_id:code hook_id:uuid event:code action:code owner:code
   repository:code headers:clear body:bytes size:number digest:bytes received_at:time
-github_delivery_relay: webhooks | id:number seq:number relayed_at:time
+github_delivery_relay: webhooks | id:number seq:number relayed_at:time installation_seq:number
 github_held_total: metrics | resource:code seconds:number start:time held:number
 github_hook: webhooks | id:uuid owner:code secret:bytes created_at:time created_by:uuid retired_at:time kind:code
   app_id:number
@@ -969,7 +969,7 @@ hub_start: metrics | id:uuid kind:code at:time version:code commit_sha:code clea
 hub_wait: metrics | slot:number minute:time kind:code subject:code holder:clear holder_state:clear place:clear
   samples:number waiting:number waited_seconds:number held_seconds:number seen_at:time
 installation_reach: corepulls | org_id:uuid repos:codes read_at:time failed_at:time read_only:codes
-  writable:codes writes_at:time
+  writable:codes writes_at:time partial_at:time partial_owners:codes sure_at:time ended_at:time
 issue_type: issuetypes | id:uuid org_id:uuid level:code icon:code color:code created_by:uuid created_at:time
   archived_at:time
 launcher_order: operations | id:uuid device_id:uuid kind:code spec:clear boot:bytes state:code created_at:time
