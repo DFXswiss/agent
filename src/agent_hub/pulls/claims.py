@@ -14,7 +14,7 @@ It never waits for a row, since the writers of titles wait for the claim lock: a
 mark (`hub.core_pull_claim_store()`), whose commit is the next pass.
 
 Until then the row keeps the value from before the change, for about as long as the route waited before. Lists, filters
-and notices read it so and follow with the frame below. Whoever decides by the responsible task reads
+and notices read it so and follow with the frame below. The decisions about a session's work read
 `agent_hub.pulls.responsible.NOW`, the rule itself while a mark stands.
 
 **No timer brings a value** (CONTRIBUTING E-105): the trigger wakes the job in every hub process with the commit of the

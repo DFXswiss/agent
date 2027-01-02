@@ -29,8 +29,9 @@ lock of a commit or of the heads, but some change the claims (a device's involve
 opened again). They wait for none of the locks above: they only try the lock of the claims, write the free rows of
 `hub.core_pull` where they get it, and leave everything else to the job `pulls.claims` (`agent_hub.pulls.claims`), a
 fifth writer that takes the heads, then the claims, and never waits for a row. Nobody who holds the claims waits for a
-push, a check or a reconciliation to let the heads go. `tests/platform/hub/contexts/test_heads_lock_timing.py` measures
-the routes beside each holder.
+push, a check or a reconciliation to let the heads go. One wait stays: a new task takes the lock of its organization and
+prefix (`hub.core_pull_title_lock`, one of 256), which the writer of a title holds while it waits for its row.
+`tests/platform/hub/contexts/test_heads_lock_timing.py` measures the routes beside each holder.
 
 One more writer writes several checks in one transaction, under the lock of their commit but without that of the heads:
 `_merge_checks` of `agent_hub.automerge.hubfacts`, those of the commit with which GitHub tries a merge. That is harmless

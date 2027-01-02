@@ -370,10 +370,12 @@ What the fourth amendment says of waiting routes in its points 2, 4 and 5 is rep
    The mark commits with its change, and the job removes only marks it read before it asked the rule, so no change is lost.
    The commit wakes the job `pulls.claims` (`agent_hub.pulls.claims`), which waits for the holder in the background, stores what the rule says and tells the open pages with the frame `pulls`.
    The timer of the job is only the safety net and logs what it finds as a defect of the event path ([KONZEPT E-105](../KONZEPT.md#e-105)).
-2. **A decision never reads the older value.**
+   One wait stays, as before this amendment: a new task takes the lock of its organization and prefix exclusive, and whoever writes a title of that bucket (one of 256) holds it shared while it waits for the row.
+2. **The decisions about a session's work never read the older value.**
    Until the job ran, the row keeps the value from before the change, for about the time the route waited before.
    Lists, filters and notices read it so.
-   Whoever decides by the responsible task - the gate of a session's operations, the reviews, the notes, the open work, the repairs and the ignores - reads `agent_hub.pulls.responsible.NOW`, which applies the rule itself while a mark stands.
+   The gate of a session's operations, the reviews, the notes, the open work, the repairs and the ignores read `agent_hub.pulls.responsible.NOW`, which applies the rule itself while a mark stands.
+   The start of the checks, the coordinator and the repository of a device's next write still read the stored value, so for that moment they follow the task from before, as they did while the route waited.
 3. **The job keeps the lock order.**
    It takes the lock of the repository's heads, then the claim lock, then the free rows, and never waits for a row while it holds the claim lock: a row that is still held gets a new mark.
    One step settles at most 50 marks, so a read waits for its claim lock only for a moment, and no route does.

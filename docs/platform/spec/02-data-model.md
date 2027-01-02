@@ -3042,7 +3042,7 @@ The backup exports none of them: a restored hub projects its audit again.
     `responsible_task` is the task of the rule of ADR-1137 §6 (the rows, else the title match), kept by the database in the transaction of every write of its inputs, with the locks and their order below;
     the writes are (`hub.core_pull_claimed()`) a pull request written or its title changed, a link written, a task closed or opened again, a task created whose prefix a title names, and a repository's `coordinated` changed;
     a link, a close, a reopening and a new task only try the repository's claim lock and never wait for it or for a row another transaction holds: where one is held they leave a mark in `core_pull_claim_due` and the row keeps the value from before for a moment;
-    whoever decides by the task reads it with `hub.core_pull_task_now()`, which applies the rule itself while a mark stands (`agent_hub.pulls.responsible`);
+    the decisions about a session's work (ADR-3826, fifth amendment, point 2) read it with `hub.core_pull_task_now()`, which applies the rule itself while a mark stands (`agent_hub.pulls.responsible`);
     a link of role `created` takes its task's lock shared, as a working link does;
     the advisory lock of an organization and a task prefix is one of 256 in all (`hub.core_pull_title_lock`: the key of `core_pull_title:<bucket>`, the bucket the hash of the organization and the prefix together modulo 256), so a transaction of many tasks or titles holds at most 256, whatever the number of organizations, and two prefixes of one bucket only wait for each other;
     between the task and the repositories comes that lock: a task's insert takes it exclusive after the audit lock and before it looks for the pull requests of its prefix,

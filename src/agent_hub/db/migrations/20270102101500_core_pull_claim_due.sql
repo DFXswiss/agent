@@ -16,12 +16,13 @@
 --
 -- Nothing is lost: the mark is written in the transaction of the change, so whoever reads the mark also reads the change.
 -- The job removes only marks it read before it asked the rule, and it stores under the claim lock; whoever worked out an
--- older value under that lock removes no mark. Until then the row keeps the value from before the change. Whoever decides
--- by the responsible task reads it with `hub.core_pull_task_now()`, which applies the rule itself while a mark stands.
+-- older value under that lock removes no mark. Until then the row keeps the value from before the change. The decisions
+-- about a session's work read the responsible task with `hub.core_pull_task_now()`, which applies the rule itself while a
+-- mark stands.
 --
 -- The two locks by which the writers of the rule's inputs see each other stay, and only such writers hold them: the lock
 -- of the task's state (a link and the close of its task) and that of the organization and prefix (a title and the new
--- task it names).
+-- task it names). A new task still waits for the second one while the writer of a title of its bucket waits for a row.
 --
 -- Branch 4 looks for the not claimed pull requests of the task's prefix. One whose claim ended but whose row still waits
 -- reads as claimed, so the branch counts a marked one as well.
@@ -94,8 +95,8 @@ GRANT EXECUTE ON FUNCTION hub.core_pull_task_now(uuid, integer, uuid, text, uuid
 -- The locks (the header of `20261222190503_core_pull_responsible_task`): every branch takes them before it reads, and
 -- each statement of this function reads with a new snapshot (READ COMMITTED, a volatile function), so it reads what the
 -- transaction it waited for committed. Nobody else writes the two columns of a repository while its claim lock is held,
--- so the values found stay right until they are stored, or a mark stands. A lock that is only tried is part of no
--- deadlock, whatever its order.
+-- so the values found stay right until they are stored, or a mark stands. Trying a lock never waits; once it is held
+-- others may wait for it, and the branches that only try wait for nothing after it.
 CREATE OR REPLACE FUNCTION hub.core_pull_claimed() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
   repo_key bigint;
