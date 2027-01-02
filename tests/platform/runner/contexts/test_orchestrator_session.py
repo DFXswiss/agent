@@ -5,35 +5,41 @@ was due before it became the orchestrator is not taken. A terminal on it holds i
 
 from __future__ import annotations
 
+import random
 from typing import Any
 
 import pytest
 
 from agent_runner.contexts import rest, store, vm_retire
 from agent_runner.contexts.checkpoint import Checkpointer
+from agent_runner.crypto import context as crypto
+from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.crypto.ids import uuid7
 from agent_runner.orchestrator import store as orchestrator_store
-from agent_runner.store.migrate import MIGRATIONS_DIR
 from agent_runner.terminal import requests as terminal
 
 from ..prompts.kit import run
-from ..reconcile.rig import Rig
+from ..reconcile.rig import Rig, scope_key
 from ..sessions.kit import TASK, WG, session_id
 from ..terminal.test_requests import BODY, Flow, Wire, joined, options
-from .test_checkpoint import AT, due_rows, objects, objects_due, observe, prepared, turn_start
-from .test_rest import api, attaches, reports, says, stored
+from .kit import CKit, bulky
+from .test_checkpoint import (
+    AT,
+    due_now,
+    due_rows,
+    expire_after_first_chunk,
+    objects,
+    objects_due,
+    observe,
+    prepared,
+    turn_start,
+)
+from .test_rest import api, attaches, reports, says, stored, updated
 
 
 async def make_orchestrator(env: Any, sid: str, at: Any) -> None:
     async with env.pool.connection() as conn:
         await orchestrator_store.register(conn, sid, session_id(9), at)
-
-
-async def updated(conn: Any) -> None:
-    """The store of the runner before meets the migrations of this update."""
-    await conn.execute("ALTER TABLE runner.session DROP COLUMN was_orchestrator")
-    for name in ("20270101234653_rest_modes_proof", "20270102052000_session_was_orchestrator"):
-        await conn.execute((MIGRATIONS_DIR / f"{name}.sql").read_bytes())
 
 
 @pytest.mark.parametrize(("way", "asked"), [("never", 1), ("forget", 0), ("move", 0)])
@@ -149,6 +155,83 @@ def test_the_update_asks_for_nothing_of_a_former_orchestrator(rig: Rig, left: st
         assert await Checkpointer(ck.contexts).round() == 0
         assert await objects_due(ck, vm.id) == []
         assert all(name != "export_context" for name, _value in ck.guest.calls)
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("private", [False, True])
+def test_the_first_checkpoint_of_a_stopped_session_outlasts_the_update(rig: Rig, *, private: bool) -> None:
+    """The session stopped right before the update, and its first checkpoint is still due. In an organization that is
+    not private no session was ever the orchestrator, so the checkpoint is taken and the next session has the
+    conversation. Red before: the update ended each due request of an ended session. In a private one it ends."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        api(ck, rest.BOUND_API)
+        await observe(ck, sid, state="stopped", at=AT)
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET state = 'stopped' WHERE id = %s", (sid,))
+            await updated(conn, private=private)
+        assert [row.session_id for row in await due_rows(ck)] == ([] if private else [sid])
+        assert await Checkpointer(ck.contexts).round() == (0 if private else 1)
+        assert [obj.session_id for obj in await objects(ck)] == ([] if private else [sid])
+        marked = await env.rows("SELECT was_orchestrator FROM runner.session WHERE id = %s", sid)
+        assert marked == [(private,)]
+
+    run(rig, body)
+
+
+def content(ck: CKit, obj: store.StoredObject) -> bytes:
+    """The compressed archive of a cached object, opened with the workgroup key of its manifest's epoch."""
+    epoch = int(obj.manifest["epoch"])
+    key = crypto.context_key(scope_key("wg", WG, epoch), b64u_decode(obj.manifest["salt"]), obj.object_id)
+    found = []
+    for index in range(int(obj.manifest["chunks"])):
+        sealed = ck.contexts.cache.read_chunk(obj.task_id, obj.object_id, index)
+        assert sealed is not None
+        found.append(crypto.open_chunk(key, obj.object_id, index, sealed))
+    return b"".join(found)
+
+
+@pytest.mark.parametrize("whole", [True, False])
+def test_an_upload_that_expires_across_the_update_goes_up_again_from_the_cache(rig: Rig, *, whole: bool) -> None:
+    """The last checkpoint of a session waits for its upload while the runner is updated, and the hub drops what it has
+    of it. The session counts as a former orchestrator and is exported no more. Red before: the object ended `refused`
+    and the hub never got another one. Now its cached archive goes up as a new object of the same time, with a second
+    expiry too. Without the cached chunks (`whole` false) nothing can be sent, and nothing is exported either."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env, data=bulky(random.Random(7).randbytes(3 * crypto.CHUNK_BYTES)))
+        await observe(ck, sid, state="stopped", at=AT)
+        worker = Checkpointer(ck.contexts)
+        assert await worker.take(await due_now(ck, sid)) == "taken"
+        [old] = await objects(ck)
+        archive = content(ck, old)
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET state = 'stopped' WHERE id = %s", (sid,))
+            await updated(conn)
+        expire_after_first_chunk(ck)
+        if not whole:
+            ck.contexts.cache.remove(old.object_id)
+            assert await worker._expired(old, "not_found") == "expired"
+            assert [(obj.object_id, obj.state) for obj in await objects(ck)] == [(old.object_id, "refused")]
+            return
+        ck.contexts.upload_wake.clear()
+        before = old
+        for _ in range(2):
+            assert await worker.upload_round() == 1
+            [new] = await objects(ck)  # the refused one left the cache with the newer one
+            assert (new.state, new.object_id != before.object_id) == ("sealed", True)
+            assert (new.created_at, new.manifest["ts"]) == (old.created_at, old.manifest["ts"])
+            assert content(ck, new) == archive
+            assert ck.contexts.upload_wake.is_set()
+            before = new
+        vars(ck.store).pop("route", None)
+        assert await worker.upload_round() == 1
+        assert [(obj.object_id, obj.state) for obj in await objects(ck)] == [(before.object_id, "committed")]
+        assert ck.store.committed[before.object_id]["sig"] == before.sig
+        assert await due_rows(ck) == []
+        assert [name for name, _value in ck.guest.calls].count("export_context") == 1
 
     run(rig, body)
 

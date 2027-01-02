@@ -2894,6 +2894,7 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
   `workspace` is the newest answer of this rest (`context_session.workspace_state`), also from an export refused for its conversation (section 4.4); a later request without an answer takes none away.
   A request that was `dropped` without an answer is made again an hour later while the VM exists, for a session that ended only while its VM runs (`store.mark_unanswered`).
   It is never made again for a session that is or was the main orchestrator (section 17.6).
+  An answer an update took back is asked for again once the corrected report is queued (`context_session.recheck`), by no time.
   Only a hub with `contexts.api` 3 or more gets it; one with 3 gets no `attaches`, and `unknown` instead of `git`.
   No report proves that a terminal may be granted; only the hub's answer to the join does (section 11, `Agent-Terminal-Held`).
 - The daemon task `contexts` runs two loops: exports (up to four at a time, one per session, coalesced) and uploads.
@@ -2936,6 +2937,7 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
   session whose sealed size is above it is not sent at all (`refused`, log line `upload_skipped`); `404` after
   accepted chunks
   or a commit refused for missing chunks (the hub expired the upload) makes the checkpoint due again as a new object.
+  A session marked as a former orchestrator (section 17.6) is exported no more: its cached archive is sealed again as a new object with the time of the checkpoint, and goes up.
   Tables `runner.context_session`, `runner.context_object`, `runner.context_pr_link` (migration `0017_context.sql`).
   KOR-43 (migration `0022_test_runs.sql`): `runner.context_object.kind` (`context`, `log`; since the ADR-080
   addendum of 2026-12-12 no log is sealed and one an older runner sealed is never sent, 13-work-vm.md §12.3),

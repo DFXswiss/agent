@@ -25,6 +25,7 @@ from agent_runner.terminal import requests as terminal
 
 from ..prompts.kit import run
 from ..reconcile.rig import Rig
+from ..sessions.kit import ORG
 from ..terminal.test_requests import BODY, Flow, Wire, joined, options
 from .kit import CONVERSATION, TURN, CKit, context_json, tar_bytes
 from .test_checkpoint import AT, due_rows, guest_changes, idle_for, objects_due, observe, prepared, turn_start
@@ -173,6 +174,18 @@ def test_a_dropped_request_without_an_answer_is_made_again(rig: Rig) -> None:
     run(rig, body)
 
 
+async def updated(conn: Any, *, private: bool = True) -> None:
+    """The store of the runner before, whose verified log calls the organization `private` or not, meets the migrations
+    of this update."""
+    await conn.execute("ALTER TABLE runner.session DROP COLUMN was_orchestrator")
+    await conn.execute("ALTER TABLE runner.context_session DROP COLUMN recheck")
+    genesis = {"body": {"type": "genesis", "private": private}, "sig": "x"}
+    await conn.execute("DELETE FROM runner.log_entry WHERE org_id = %s", (ORG,))
+    await conn.execute("INSERT INTO runner.log_entry VALUES (%s, 0, %s, 'x')", (ORG, json.dumps(genesis)))
+    for name in ("20270101234653_rest_modes_proof", "20270102052000_session_was_orchestrator"):
+        await conn.execute((MIGRATIONS_DIR / f"{name}.sql").read_bytes())
+
+
 @pytest.mark.parametrize("modes_known", [True, False])
 def test_a_proof_from_contents_alone_ends_with_the_restart_of_the_update(rig: Rig, *, modes_known: bool) -> None:
     """Somebody changed only an execute bit, and the runner before called the workspace `git`. That report may still
@@ -190,14 +203,16 @@ def test_a_proof_from_contents_alone_ends_with_the_restart_of_the_update(rig: Ri
         await observe(ck, sid, state="idle", at=AT)
         await says(ck, sid, "git")
         assert await rest.round(ck.contexts) == 1
+        now = ck.contexts.now()
         async with env.pool.connection() as conn:  # the restart with the update
-            await conn.execute((MIGRATIONS_DIR / "20270101234653_rest_modes_proof.sql").read_bytes())
+            await conn.execute("UPDATE runner.context_session SET last_at = %s", (now,))
+            await updated(conn)
+        assert await env.rows("SELECT last_at FROM runner.context_session") == [(now,)]
+        assert await due_rows(ck) == []  # not before the correction
         assert await rest.round(ck.contexts) == 1
         assert await reports(ck) == [("git", False), ("unknown", False)]
-        async with env.pool.connection() as conn:
-            await conn.execute("UPDATE runner.context_session SET last_at = %s", (ck.contexts.now() - rest.AGAIN,))
+        assert [row.session_id for row in await due_rows(ck)] == [sid]  # right behind it, by no time
         assert await rest.round(ck.contexts) == 0
-        assert [row.session_id for row in await due_rows(ck)] == [sid]
         # what the guest finds: the changed bit where the request names the modes, else equal contents
         paths = ["repos/o/r/run.sh"] if modes_known else []
         unsaved = {"changed": len(paths), "deleted": 0, "outside": 0, "unread": 0, "paths": paths}
@@ -208,6 +223,43 @@ def test_a_proof_from_contents_alone_ends_with_the_restart_of_the_update(rig: Ri
         assert await stored(ck, sid) == (("git_unsaved", "git_unsaved") if modes_known else ("git", None))
         assert await rest.round(ck.contexts) == (1 if modes_known else 0)
         assert (await reports(ck))[-1] == ("git_unsaved" if modes_known else "unknown", False)
+
+    run(rig, body)
+
+
+def test_each_rest_is_checked_again_only_behind_its_own_correction(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A device with more resting sessions than one round reports: the check of a session no round has reported yet
+    would answer before the hub hears that the old answer is void. An earlier session of a task is never reported, so
+    it waits for nothing, and a check that fails again waits its hour."""
+    monkeypatch.setattr(rest, "LIMIT", 1)
+
+    async def body(env: Any) -> None:
+        ck, old = await prepared(env, state="idle")
+        api(ck, rest.BOUND_API)
+        sids = [await ck.pk.add_session(number, task=uuid7()) for number in (2, 3)]
+        newer = await ck.pk.add_session(4)
+        for sid in (old, *sids, newer):
+            await observe(ck, sid, state="idle", at=AT)
+            await says(ck, sid, "git" if sid != newer else "git_unsaved")
+        async with env.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.session SET created_at = created_at + interval '1 minute' WHERE id = %s", (newer,)
+            )
+            await conn.execute(
+                "UPDATE runner.context_session SET rest_reported = workspace_state, last_at = %s", (ck.contexts.now(),)
+            )
+            await updated(conn)
+        seen = []
+        for _ in range(2):
+            assert await rest.round(ck.contexts) == 1
+            seen.append({row.session_id for row in await due_rows(ck)})
+        assert (len(seen[0] - {old}), seen[1]) == (1, {old, *sids})
+        assert old in seen[0]
+        async with env.pool.connection() as conn:
+            for row in await due_rows(ck):
+                await store.drop_due(conn, row.session_id, due_seq=row.due_seq, at=ck.contexts.now())
+        await rest.round(ck.contexts)
+        assert await due_rows(ck) == []
 
     run(rig, body)
 
@@ -226,7 +278,7 @@ def test_a_proof_of_a_session_that_ended_before_the_update_ends_without_a_new_ch
         async with env.pool.connection() as conn:
             await conn.execute("UPDATE runner.session SET state = 'stopped' WHERE id = %s", (sid,))
             await conn.execute("UPDATE runner.vm SET state = %s WHERE id = %s", (vm_state, vm.id))
-            await conn.execute((MIGRATIONS_DIR / "20270101234653_rest_modes_proof.sql").read_bytes())
+            await updated(conn)
             await conn.execute("UPDATE runner.context_session SET last_at = %s", (ck.contexts.now() - rest.AGAIN,))
         assert await rest.round(ck.contexts) == 1
         assert await reports(ck) == [("unknown", False)]

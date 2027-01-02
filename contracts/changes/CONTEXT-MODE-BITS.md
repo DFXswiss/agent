@@ -6,9 +6,10 @@ Repair of #5176, pull request #5387, [ADR-4681](../../docs/platform/adr/4681-the
   Bit `n % 8` of byte `n / 8` is set when the path at place `n` in code point order has mode `100755`.
   100,000 paths take 16,667 characters, however long the paths are; `executable` repeats each path and could take the request over its limit.
 - It means the same as `executable`; a tree with both, a bit set of another length or a bit behind the last path is `400 request_invalid`.
-- Runner migration `20270101234653_rest_modes_proof` ends every stored answer `git` of a session at rest; the session is reported `unknown`, and one that did not end is checked again.
+- Runner migration `20270101234653_rest_modes_proof` ends every stored answer `git` of a session at rest; the session is reported `unknown`, and one that did not end is checked again once that report is queued (`recheck`).
 - Runner migration `20270102052000_session_was_orchestrator` keeps known that a session was the main orchestrator, so no checkpoint of it is asked for again.
-  Each session that ended before the update counts as one, since nothing tells it apart: its rest stays `unknown` until its VM is deleted, and a request still due for it ends.
+  Each session that ended before the update counts as one, except in an organization whose verified log says that it is not private: there a request still due stays, elsewhere it ends.
+  When the hub drops the interrupted upload of such a session, the cached archive is sent again as a new object.
 
 ## Old and new side by side
 

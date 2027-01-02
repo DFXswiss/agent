@@ -234,14 +234,21 @@ async def mark_unanswered(conn: AsyncConnection[Any], *, at: datetime, after: ti
     ever (`contexts.rest`). One that ended is asked only while its VM runs, since nothing starts a VM for it and a due
     request of it would keep the stopped VM from being replaced (`vm_retire.pending`). One that ever was the main
     orchestrator is never asked, also when its request was dropped after its row was deleted (`was_orchestrator`,
-    `orchestrator.store.forget`). Returns how many became due."""
+    `orchestrator.store.forget`).
+
+    A rest whose answer an update took back (`recheck`, migration `20270101234653_rest_modes_proof`) waits for no time:
+    it is checked once its report `unknown` is queued (`rest_reported`), so the hub hears the correction first. An
+    earlier session of the task is never reported and waits for nothing. Returns how many became due."""
     cur = await conn.execute(
         f"UPDATE runner.context_session c SET due_at = %s, {_NEXT_REQUEST.format(row='c')}, attempts = 0,"
-        " next_at = NULL FROM runner.session s JOIN runner.vm v ON v.id = s.vm_id"
+        " next_at = NULL, recheck = false FROM runner.session s JOIN runner.vm v ON v.id = s.vm_id"
         " WHERE s.id = c.session_id AND s.depth = 0 AND c.turn_ended AND c.due_at IS NULL"
         " AND CASE WHEN s.state IN ('idle', 'suspended') THEN v.state <> 'deleted'"
         " ELSE s.state IN ('stopped', 'failed') AND v.state = 'running' END"
-        " AND c.workspace_state IS NULL AND c.checkpoint_state = 'dropped' AND c.last_at <= %s"
+        " AND c.workspace_state IS NULL AND c.checkpoint_state = 'dropped'"
+        " AND CASE WHEN c.recheck THEN c.rest_reported IS NOT NULL OR EXISTS (SELECT 1 FROM runner.session n"
+        " WHERE n.task_id = s.task_id AND n.depth = 0 AND (n.created_at, n.id) > (s.created_at, s.id))"
+        " ELSE c.last_at <= %s END"
         f" AND {_NOT_ORCHESTRATOR.format(column='s.id')}",
         (at, at - after),
     )
@@ -710,6 +717,20 @@ async def has_object(conn: AsyncConnection[Any], session_id: str) -> bool:
         "SELECT 1 FROM runner.context_object WHERE session_id = %s AND kind = 'context' LIMIT 1", (session_id,)
     )
     return await cur.fetchone() is not None
+
+
+async def sent_again(conn: AsyncConnection[Any], obj: StoredObject) -> bool:
+    """Whether the cached archive of `obj`, whose upload the hub expired, goes up again as it is: its session was the
+    main orchestrator or may have been (`was_orchestrator`), so `mark_due` asks for no new export, and no newer
+    checkpoint of it is in the cache."""
+    cur = await conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM runner.session s WHERE s.id = %(session)s AND s.was_orchestrator)"
+        " AND NOT EXISTS (SELECT 1 FROM runner.context_object o WHERE o.session_id = %(session)s"
+        " AND o.kind = 'context' AND (o.created_at, o.object_id) > (%(at)s::timestamptz, %(object)s::uuid))",
+        {"session": obj.session_id, "at": obj.created_at, "object": obj.object_id},
+    )
+    row = await cur.fetchone()
+    return row is not None and bool(row[0])
 
 
 async def get_object(conn: AsyncConnection[Any], object_id: str) -> StoredObject | None:
