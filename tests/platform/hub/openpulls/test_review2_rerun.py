@@ -366,12 +366,37 @@ def test_two_passes_at_once_replace_the_stale_word_once(ops: Ops) -> None:
     assert _steps(ops, scene.task) == ["notice", "retired", "notice"]
 
 
-def test_the_stale_word_of_a_closed_task_goes_to_its_new_session(ops: Ops) -> None:
+def test_the_stale_word_of_a_session_the_hub_started_is_replaced(ops: Ops) -> None:
+    """The word came with the start of a new session, whose notice no device took yet: that session gets the new one."""
+    scene = _own_with_another_model(ops)
+    _shown(ops, scene, "draft")
+    _session(ops, scene.session, "stopped", scene.ended)
+    at = scene.ended + LATER
+    _left_by_the_hub(ops, scene, at, SERVED)
+    assert _sweep_with(ops, at) == {"start": 1}
+    started = _main_sessions(ops, scene.task)[1][0]
+    ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", ops.device.id, started)
+    _session(ops, started, "idle", at)
+    [word] = _notices(ops)
+    assert pull.LEFT_BY_HUB in word["text"]
+    assert PREFERRED in word["text"]
+    _reviewed_with(ops, scene, PREFERRED)
+    at += timedelta(minutes=1)
+    assert _sweep_with(ops, at) == {"notice": 1}
+    [notice] = _notices(ops)
+    assert notice["session_id"] == started
+    assert pull.LEFT_BY_HUB in notice["text"]
+    assert PREFERRED not in notice["text"]
+    assert _steps(ops, scene.task) == ["start", "retired", "notice"]
+    assert _sweep_with(ops, at) == {"told": 1}
+
+
+def test_the_stale_word_holds_no_start_of_a_closed_task_back(ops: Ops) -> None:
     scene, at = _told_of_the_model(ops)
     _reviewed_with(ops, scene, PREFERRED)
     _closed(ops, scene.task)
+    _session(ops, scene.session, "stopped", at)
     assert _sweep_with(ops, at + LATER) == {"start": 1}
-    assert _steps(ops, scene.task) == ["notice", "retired", "start"]
     assert _orders(ops, scene.repo)[-1][3] is None
 
 

@@ -352,19 +352,25 @@ gives this pull request no job (`agent_hub.coordinator.store.left_to_task`), and
 pull request for another one (`driven_by_other`)."""
 
 
+def _told_nobody(order: str) -> str:
+    """The SQL condition that the order `order` (an alias of `hub.core_pull_order`) was retired before a device took it:
+    its session never got the word. Also a start, which `wakes.gone` leaves out since its session ran."""
+    return f"({order}.retired_at IS NOT NULL AND {order}.delivered_at IS NULL)"
+
+
 def _left(*, repo: str, repo_id: str, number: str, key: str) -> str:
     """The SQL condition that the mode `coordinator` of the row `m` of `hub.task_mode` went off while the machine drove
     the pull request `(repo_id, number)` for its task (its repository's name `repo`, its key `key` in the driver state,
     `coordinator.store.key_of`; SQL expressions of the outer query), and that no notice or start of the pull request was
-    ordered or handed since (module docstring, "Left by the hub"), other than a retired notice, which told nobody
-    (`wakes.gone`); by the index `core_pull_order_head`."""
+    ordered or handed since (module docstring, "Left by the hub"), other than a retired one that told nobody
+    (`_told_nobody`); by the index `core_pull_order_head`."""
     return (
         f"m.mode = %(mode)s AND m.state = 'off' AND ((m.driver_state ->> 'repo' = {repo}"
         f" AND m.driver_state ->> 'number' = {number}::text)"
         f" OR m.driver_state -> '{coordinator.OTHERS}' -> {key} IS NOT NULL)"
         f" AND NOT EXISTS (SELECT 1 FROM hub.core_pull_order o WHERE o.repo_id = {repo_id} AND o.number = {number}"
         " AND o.kind = ANY(%(kinds)s) AND (o.ordered_at >= m.changed_at OR o.delivered_at >= m.changed_at)"
-        f" AND NOT {wakes.gone('o')})"
+        f" AND NOT {_told_nobody('o')})"
     )
 
 
@@ -380,7 +386,7 @@ def _word(*, order: str, repo: str) -> str:
         f" OR m.driver_state -> '{coordinator.OTHERS}' -> ({repo} || '#' || {order}.number) IS NOT NULL)"
         f" AND {order}.ordered_at >= m.changed_at AND NOT EXISTS (SELECT 1 FROM hub.core_pull_order x"
         f" WHERE x.repo_id = {order}.repo_id AND x.number = {order}.number AND x.kind IN ('{NOTICE}', '{START}')"
-        f" AND x.id <> {order}.id AND NOT {wakes.gone('x')} AND ((x.ordered_at >= m.changed_at"
+        f" AND x.id <> {order}.id AND NOT {_told_nobody('x')} AND ((x.ordered_at >= m.changed_at"
         f" AND (x.ordered_at, x.id) < ({order}.ordered_at, {order}.id))"
         f" OR (x.delivered_at >= m.changed_at AND x.delivered_at <= {order}.ordered_at))))"
     )

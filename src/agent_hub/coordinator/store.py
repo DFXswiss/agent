@@ -790,11 +790,11 @@ _LEFT_CONFLICTS = (
     " CROSS JOIN LATERAL (SELECT CASE WHEN tm.driver_state ->> 'repo' = r.full_name"
     f" AND tm.driver_state ->> 'number' = p.number::text THEN tm.driver_state - '{OTHERS}'"
     f" ELSE tm.driver_state -> '{OTHERS}' -> (r.full_name || '#' || p.number) END AS state) s"
-    " WHERE p.id = %s AND (tm.state = 'off' OR lt.state = 'closed') AND s.state ->> 'head' = p.head_sha"
+    " WHERE p.id = %s AND (tm.state = 'off' OR lt.state = 'closed') AND s.state -> 'order' ->> 'head' = p.head_sha"
     f" AND s.state -> 'order' ->> 'kind' = '{machine.CONFLICT}' AND s.state -> 'order' ->> 'delivered_at' IS NOT NULL"
 )
-"""The states with a delivered conflict job that tasks out of the machine - the mode off, or closed - keep of the pull
-request at exactly its present head (`still_fixing`), by the index `core_pull_task_pull` and the key of the mode."""
+"""The states with a delivered conflict job for exactly the present head of the pull request that tasks out of the
+machine (mode off, or closed) keep (`still_fixing`), by the index `core_pull_task_pull` and the key of the mode."""
 _ON_CONFLICT = (
     "SELECT s.state, GREATEST(s.wait_until, s.github_wait_until, s.retry_wait_until),"
     " (SELECT max(t.at) FROM hub.session_transition t WHERE t.session_id = s.id),"
