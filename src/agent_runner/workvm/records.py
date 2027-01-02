@@ -280,6 +280,21 @@ async def delete_reason(db: Any, workvm_id: str) -> str | None:
     return str(rows[0]["delete_reason"]) if rows and rows[0]["delete_reason"] is not None else None
 
 
+async def unmark(db: Any, vm: WorkVm) -> bool:
+    """Take the teardown reason off a live VM (`delete_reason`) only while a session that stays may use it: the VM's own
+    session, else any session of its task, that neither ended nor is ending. That session's row is locked with the same
+    statement, so an end under way is waited for and judged as it was committed. False: nothing changed."""
+    rows = await _rows(
+        db,
+        "WITH stays AS (SELECT id FROM runner.session WHERE CASE WHEN %s::uuid IS NULL THEN task_id = %s"
+        " ELSE id = %s::uuid END AND state NOT IN ('stopping', 'stopped', 'failed') ORDER BY id LIMIT 1 FOR SHARE)"
+        " UPDATE runner.workvm SET delete_reason = NULL WHERE id = %s AND state IN ('running', 'stopped')"
+        " AND delete_reason IS NOT NULL AND EXISTS (SELECT 1 FROM stays) RETURNING id",
+        (vm.session_id, vm.task_id, vm.session_id, vm.id),
+    )
+    return bool(rows)
+
+
 async def update(db: Any, workvm_id: str, *, expect: Sequence[str] | None = None, **fields: Any) -> WorkVm | None:
     """Set columns of a row (only while it is in one of the `expect` states, when given); None: no such row."""
     names = sorted(fields)
@@ -763,6 +778,14 @@ async def ended_sessions(db: Any, session_ids: Sequence[str]) -> list[str]:
         (list(session_ids),),
     )
     return [str(row["id"]) for row in rows]
+
+
+async def session_states(db: Any, session_ids: Sequence[str]) -> dict[str, str]:
+    """The state of each of `session_ids` this device has a row of."""
+    rows = await _rows(
+        db, "SELECT id::text AS id, state FROM runner.session WHERE id = ANY(%s::uuid[])", (list(session_ids),)
+    )
+    return {str(row["id"]): str(row["state"]) for row in rows}
 
 
 async def live_main_sessions(db: Any, task_id: str, *, except_id: str) -> int:

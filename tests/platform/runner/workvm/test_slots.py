@@ -26,7 +26,7 @@ from agent_runner.metrics import workvm as workvm_metrics
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.sessions.records import LocalSession
 from agent_runner.vm.lima import Instance, LimaError
-from agent_runner.workvm import records, service
+from agent_runner.workvm import manager, records, service
 from agent_runner.workvm.manager import (
     RELEASE_FAILED,
     RUN_SCOPE,
@@ -1043,6 +1043,168 @@ def test_a_new_session_of_the_task_takes_over_a_vm_held_for_a_job(world: World) 
 
     world.run(body)
     assert reasons_of(world) == [("deleted", "session_ended")]
+
+
+def set_session(world: World, session_id: str, state: str) -> None:
+    with psycopg.connect(world.dsn, autocommit=True) as conn:
+        conn.execute("UPDATE runner.session SET state = %s WHERE id = %s", (state, session_id))
+
+
+@pytest.mark.parametrize("row", ["stopped", "failed", None])
+def test_a_session_that_ended_without_its_guest_holds_no_vm_at_a_later_end(world: World, row: str | None) -> None:
+    """ADR-093 addendum PR-5608: no guest reports its end, so no teardown runs. The slot pass forgets it, and the
+    ordinary end of the task's last session deletes the task VM at once as before."""
+    if row is not None:
+        add_session(world, CHILD, TASK, row)
+    add_session(world, SESSION, TASK, "working")
+
+    async def body(vms: WorkVms) -> None:
+        await task_vm_with_a_job(world, vms)
+        vms.end_begins(TASK, {CHILD})
+        assert await vms.slot_pass() == []
+        assert vms.ending == {}
+        await vms.session_ended(session())
+
+    world.run(body)
+    assert reasons_of(world) == [("deleted", "session_ended")]
+    assert not any("kept_for_job" in line for line in world.logs)
+
+
+@pytest.mark.parametrize("case", ["still_ending", "turn_failed"])
+def test_an_end_for_a_move_holds_the_vm_until_the_pass_settled_it(world: World, case: str) -> None:
+    """The session is still `stopping`, or the turn of its VM in the pass failed, so the VM has no mark yet."""
+    add_session(world, CHILD, TASK, "stopping" if case == "still_ending" else "stopped")
+
+    async def body(vms: WorkVms) -> None:
+        await task_vm_with_a_job(world, vms)
+        vms.end_begins(TASK, {CHILD})
+        delete = vms.delete
+
+        async def broken(*_args: Any, **_kwargs: Any) -> bool:
+            raise RuntimeError("store")
+
+        vms.delete = broken  # type: ignore[method-assign]
+        assert await vms.slot_pass() == []
+        assert vms.ending == {CHILD: TASK}
+        assert reasons_of(world) == [("running", None)]
+        vms.delete = delete  # type: ignore[method-assign]
+        set_session(world, CHILD, "stopped")
+        assert await vms.slot_pass() == []
+        assert vms.ending == {}
+
+    world.run(body)
+    assert reasons_of(world) == [("running", "session_ended")]
+
+
+def test_a_teardown_beside_the_slot_pass_keeps_its_mark(world: World) -> None:
+    """The pass sees the last session `stopping`, so the VM is needed. Before it goes on the session ends, and its
+    teardown marks the VM for the job in it: the pass leaves that mark, and the next one leaves the job."""
+    add_session(world, SESSION, TASK, "stopping")
+
+    async def body(vms: WorkVms) -> None:
+        _ident, job = await task_vm_with_a_job(world, vms)
+        vms.end_begins(TASK, {SESSION})
+        needed = vms._needed
+
+        async def then_it_ends(vm: WorkVm) -> bool:
+            found = await needed(vm)
+            if found:
+                set_session(world, SESSION, "stopped")
+                await vms.session_ended(session())
+            return found
+
+        vms._needed = then_it_ends  # type: ignore[method-assign]
+        for _ in range(2):
+            assert await vms.slot_pass() == []
+            assert reasons_of(world) == [("running", "session_ended")]
+        assert world.helper.jobs[job].state == "running"
+
+    world.run(body)
+
+
+@pytest.mark.parametrize(
+    ("scope", "own", "other", "cleared"),
+    [
+        ("task", "stopped", "idle", True),
+        ("task", "stopped", "stopping", False),
+        ("session", "suspended", "stopped", True),
+        ("session", "stopped", "idle", False),  # another session of the task does not use it
+    ],
+)
+def test_only_a_session_that_stays_and_may_use_the_vm_takes_its_mark(
+    world: World, scope: str, own: str, other: str, cleared: bool
+) -> None:
+    add_session(world, CHILD, TASK, own)
+    add_session(world, SESSION, TASK, other)
+
+    async def body(vms: WorkVms) -> bool:
+        ident = (await vms.request(session(CHILD), {"cpus": 4, "scope": scope}))["workvm_id"]
+        vm = await records.update(vms.deps.db, ident, delete_reason="session_ended")
+        assert vm is not None
+        return await records.unmark(vms.deps.db, vm)
+
+    assert world.run(body) is cleared
+    assert reasons_of(world) == [("running", None if cleared else "session_ended")]
+
+
+def test_an_end_under_way_is_waited_for_before_the_mark_goes(world: World) -> None:
+    add_session(world, SESSION, TASK, "working")
+
+    async def body(vms: WorkVms) -> bool:
+        ident = (await vms.request(session(), {"cpus": 4}))["workvm_id"]
+        vm = await records.update(vms.deps.db, ident, delete_reason="session_ended")
+        assert vm is not None
+        with psycopg.connect(world.dsn) as conn:
+            conn.execute("UPDATE runner.session SET state = 'stopping' WHERE id = %s", (SESSION,))
+            unmark = asyncio.ensure_future(records.unmark(vms.deps.db, vm))
+            await asyncio.sleep(0.3)
+            assert not unmark.done()
+        return await unmark
+
+    assert world.run(body) is False
+    assert reasons_of(world) == [("running", "session_ended")]
+
+
+@pytest.mark.parametrize(("state", "stays"), [("suspended", True), ("stopping", False), ("stopped", False)])
+def test_the_slot_pass_settles_an_end_nobody_could_read(world: World, state: str, stays: bool) -> None:
+    """By the row of the child the end was for; a session below it goes or stays with it."""
+    add_session(world, CHILD, TASK, state)
+    add_session(world, SESSION, TASK, "suspended")
+
+    async def body(vms: WorkVms) -> None:
+        vms.end_begins(TASK, {CHILD, SESSION})
+        vms.end_unsure(CHILD, {CHILD, SESSION})
+        await vms.slot_pass()
+        below = {} if stays else {SESSION: TASK}
+        assert vms.ending == ({CHILD: TASK} | below if state == "stopping" else below)
+        assert vms.unsure == {}
+        vms.end_unsure(CHILD, {CHILD, SESSION})
+        vms.end_begins(TASK, {SESSION})  # a later end of its own decides for it
+        assert vms.unsure == {CHILD: CHILD}
+
+    world.run(body)
+
+
+def test_a_job_from_before_the_daemon_counts_until_its_vm_says_it_ended(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    add_session(world, SESSION, TASK, "working")
+    world.run(lambda vms: task_vm_with_a_job(world, vms))
+
+    async def body(vms: WorkVms) -> None:  # the next daemon
+        assert vms.job_sessions() == set()
+        assert await vms.older_vms() is True
+        assert vms.older_job(TASK_B, {SESSION}) is False  # a VM of another task
+        assert vms.older_job(TASK, {SESSION}) is None
+        await until(lambda: vms.older_job(TASK, {SESSION}) is not None, "the VM answered")
+        assert vms.older_job(TASK, {SESSION}) is True
+        for job in world.helper.jobs.values():
+            job.state, job.exit_code = "exited", 0
+        monkeypatch.setattr(manager, "OLDER_AGAIN_SECONDS", 0.0)
+        await until(lambda: vms.older_job(TASK, {SESSION}) is False, "the VM answered again")
+        assert await vms.older_vms() is False
+
+    world.run(body)
 
 
 @pytest.mark.parametrize("case", ["no_job", "task_closed"])

@@ -4655,6 +4655,7 @@ covers that.
   - Where: `src/agent_runner/subagents/turns.py` `Turns._ends_with`, `JOBS_S`, asked in `rests` and again in `_release`
   - Decides: that a resting child is not ended for the move of its VM while a job runs or starts for it or for a session below it: a job of this daemon, any job in a work VM the child's end would delete, or a job below it the hub names (`jobs_below`).
     Once the end began no job starts for these sessions, and the task VM stays after it while a job runs in it.
+    After a restart the daemon asks the work VMs for the jobs of the one before (`WorkVms.older_job`), every 5 s until none runs.
     The work VMs are asked for at most 5 s, and no answer in time or an unreadable one counts as a running job, so nothing is ended on a guess.
     Whether the child is ended for the move at all is SE-58, which moves; this item only holds that end back for a fact of the device's own work VMs, as SE-33 does for a main session that leaves the device.
   - Package: -

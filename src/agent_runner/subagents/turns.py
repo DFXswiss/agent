@@ -550,22 +550,23 @@ class Turns:
 
     async def _end(self, child: LocalSession, going: set[str]) -> bool:
         """Stop the child while no job starts for the sessions `going` that end with it (`WorkVms.end_begins`, in one
-        step with the look of `_ends_with`); they may start one again when the child does not end after all. A stop that
-        failed or that its guest did not confirm yet leaves the child `stopping`: it ends."""
+        step with the look of `_ends_with`); they may start one again only once the child's row says that it stays. A
+        stop that failed or that its guest did not confirm yet leaves the child `stopping`: it ends. When the row could
+        not be read, the slot pass of the work VMs reads it (`WorkVms.end_unsure`)."""
         vms = self._work_vms()
         if vms is None:
             return await stop_session(self.env, child.id)
         vms.end_begins(child.task_id, going)
-        ends = False
         try:
+            return await stop_session(self.env, child.id)
+        finally:
             try:
-                return await stop_session(self.env, child.id)
-            finally:
                 async with store_session(self.env.db) as conn:
                     after = await records.get(conn, child.id)
-                ends = after is None or after.state in ENDING
-        finally:
-            if not ends:
+            except BaseException:  # the store failed, or this wait was cancelled
+                vms.end_unsure(child.id, going)
+                raise
+            if after is not None and after.state not in ENDING:
                 vms.end_withdrawn(going)
 
     async def final_ping_id(self, child: LocalSession) -> str | None:
