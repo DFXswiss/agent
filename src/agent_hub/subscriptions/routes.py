@@ -106,7 +106,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.background import BackgroundTask
 
 from agent_hub.agents.notify import account_change
-from agent_hub.agents.scope import session_paired
 from agent_hub.central.renewals import may_hand_over
 from agent_hub.central.store import measuring
 from agent_hub.credentials import claims, notices, orgkas, records, renewal
@@ -1582,8 +1581,8 @@ async def get_org_subscriptions(
     every subscription record sealed as stored (`records`, `onelist.sealed`, ADR-1892 amendment of 2026-12-23), so
     an admin's client opens them in one request, and their addresses sealed for the members with the ones that are due
     (`addresses`, `addresses.org_addresses`, ADR-1892 section 6c), which that client then writes. An admin's agent
-    paired to a platform session never gets the KAS login (`agent_hub.credentials.orgkas`, "Never to a session"): its
-    `kas` item is left out.
+    of an ordinary session never gets the KAS login (`agent_hub.credentials.orgkas`, "Never to an ordinary session"):
+    its `kas` item is left out. The person's hosted orchestrator gets it like its person (ADR-4749 D6).
 
     With `limit` at most that many rows of `subscriptions` and of `program_records` with `subscriptions_total` and
     `program_records_total`, and at most as many keys of `owner_requests` and `unchecked`, whose `count` stays the whole
@@ -1596,7 +1595,7 @@ async def get_org_subscriptions(
     also names `primary_held` (whether the organization holds its primary subscription of the second program, listed or
     not) and with `sort` `waiting_total` and `unlisted`, and `records` and `addresses` are those of the listed rows."""
     user, found, now = user_id(principal), path_id(org), context.clock()
-    root, session = context.config.platform_root_key, session_paired(principal)
+    root, session = context.config.platform_root_key, orgkas.limited(principal)
     if records not in (None, "sealed"):
         raise HubError("request_invalid", detail={"pointers": ["/records"]})
     sealed, one = records == "sealed", onelist.asked(list)
@@ -1881,9 +1880,8 @@ async def put_subscription_transfer_item(
 )
 async def post_org_rotate(context: Context, principal: CurrentPrincipal, org: str, body: RotateBody) -> dict[str, Any]:
     """Rotate the organization's credential key (`orgowned.rotate_org`): an active admin's client after an admin
-    left; an admin's agent paired to a platform session not while the organization holds its KAS login (`session`)."""
+    left; an admin's agent of an ordinary session not while the organization holds its KAS login (`caller`)."""
     user, found, now = user_id(principal), path_id(org), context.clock()
-    session = session_paired(principal)
 
     def work(connection: Any) -> records.Rotation:
         return orgowned.rotate_org(
@@ -1896,7 +1894,7 @@ async def post_org_rotate(context: Context, principal: CurrentPrincipal, org: st
             record_list=body.records,
             now=now,
             root_key=context.config.platform_root_key,
-            session=session,
+            caller=principal,
         )
 
     rotation = await _in_transaction(context, work, once_more=True)
@@ -1918,7 +1916,6 @@ async def post_org_rotation_records(
     """Upload one part of the records of a rotation of the organization's credential key
     (`orgowned.put_rotation_records`); the organization's key and records stay as they are."""
     user, found, rotation, now = user_id(principal), path_id(org), path_id(id), context.clock()
-    session = session_paired(principal)
 
     def work(connection: Any) -> int:
         return orgowned.put_rotation_records(
@@ -1930,7 +1927,7 @@ async def post_org_rotation_records(
             epoch=body.epoch,
             record_list=body.records,
             now=now,
-            session=session,
+            caller=principal,
         )
 
     return {"records": await _in_transaction(context, work)}
@@ -1948,7 +1945,6 @@ async def post_org_rotation_finish(
     """Rotate the organization's credential key with the records uploaded for the rotation
     (`orgowned.finish_rotation`)."""
     user, found, rotation, now = user_id(principal), path_id(org), path_id(id), context.clock()
-    session = session_paired(principal)
 
     def work(connection: Any) -> tuple[records.Rotation, int]:
         return orgowned.finish_rotation(
@@ -1961,7 +1957,7 @@ async def post_org_rotation_finish(
             wraps=body.wraps,
             now=now,
             root_key=context.config.platform_root_key,
-            session=session,
+            caller=principal,
         )
 
     rotated, count = await _in_transaction(context, work, once_more=True)

@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/vault-item-reveal.response.json",
+  "title": "POST /v1/vault/items/{id}/reveal response",
+  "description": "Without proof: the tool may give out the value now. With proof: the request came from an agent without its proof, nothing is recorded as shown, and proof is the statement the agent signs with its own key (agent_hub.agents.proof, ADR-4880) before it sends the request again with proof_id and its signature: the act vault_reveal, the item's ID as target, the SHA-256 of the canonical JSON {field, item_id, version} as content, the agent, its person, the hub's challenge and the end of its validity. No answer carries a value.",
+  "type": "object",
+  "properties": {
+    "proof": {
+      "type": "object",
+      "properties": {
+        "proof_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "act": {
+          "type": "string",
+          "enum": [
+            "vault_reveal"
+          ]
+        },
+        "agent": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "challenge": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        },
+        "content": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        },
+        "expires": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "person": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "target": {
+          "$ref": "../common.json#/$defs/uuid"
+        }
+      },
+      "required": [
+        "proof_id",
+        "act",
+        "agent",
+        "challenge",
+        "content",
+        "expires",
+        "person",
+        "target"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [],
+  "additionalProperties": false
+}

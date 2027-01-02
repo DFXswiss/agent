@@ -593,15 +593,6 @@ def test_the_kas_options_need_from_kas(tool: Tool, account: User, argv: tuple[st
     assert (code, answer["error"], answer["reason"]) == (1, "invalid_argument", reason)
 
 
-def test_only_the_users_own_identity_takes_mailboxes_over() -> None:
-    agent = SimpleNamespace(identity=None)
-    args = SimpleNamespace(id=None, all_missing=True, dry_run=True, wait=0)
-    with pytest.raises(PlatformError) as refused:
-        kas_mailbox.from_kas(cast(Any, agent), args, cast(Any, None))
-    assert refused.value.to_json()["reason"] == "owner_only"
-    assert "own identity" in str(refused.value.to_json()["next"])
-
-
 def test_new_passwords_are_long_random_and_mixed(monkeypatch: pytest.MonkeyPatch) -> None:
     seen = {kas_mailbox.new_password() for _ in range(50)}
     assert len(seen) == 50

@@ -2,9 +2,56 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-kas-reveal.response.json",
   "title": "POST /v1/orgs/{org}/kas/reveal response",
-  "description": "The reveal is recorded; the client may show the password now.",
+  "description": "Without proof: the reveal is recorded; the client may show the password now. With proof: the request came from an agent without its proof, nothing is recorded as shown, and proof is the statement the agent signs with its own key (agent_hub.agents.proof, ADR-4880) before it sends the request again with proof_id and its signature: the act kas_reveal, the target <org>/<record_id>, the SHA-256 of the canonical JSON {record_id, version} as content, the agent, its person, the hub's challenge and the end of its validity.",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "proof": {
+      "type": "object",
+      "properties": {
+        "proof_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "act": {
+          "type": "string",
+          "enum": [
+            "kas_reveal"
+          ]
+        },
+        "agent": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "challenge": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        },
+        "content": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        },
+        "expires": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "person": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "target": {
+          "type": "string",
+          "pattern": "^[0-9a-f-]{36}/[0-9a-f-]{36}$"
+        }
+      },
+      "required": [
+        "proof_id",
+        "act",
+        "agent",
+        "challenge",
+        "content",
+        "expires",
+        "person",
+        "target"
+      ],
+      "additionalProperties": false
+    }
+  },
   "required": [],
   "additionalProperties": false
 }

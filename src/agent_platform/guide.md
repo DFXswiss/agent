@@ -2468,6 +2468,7 @@ agent-platform vault policy --id <item_id> --wg <wg_id> --tool web_request # who
 agent-platform vault vm --id <item_id> --task <task_id> --minutes 120     # into the work and test VMs of one task
 agent-platform vault vm --id <item_id> --off                     # end that release at once
 agent-platform vault revoke --id <item_id>                       # at once: no session or device uses it again
+agent-platform vault show --id <item_id> --field password        # one value of an own personal item; --output FILE
 ```
 
 The vault keeps secrets that sessions use without seeing them: an item is sealed on this computer under the key of
@@ -2475,7 +2476,13 @@ its collection - your personal one (only you read it), a workgroup's (its member
 sees only ciphertext, kind, version, expiry, policy and revocation.
 The fields come as one JSON object on stdin, for
 example `{"key": "...", "url": "https://api.example.com"}` for `api_key` or `{"username": "...", "password": "...",
-"url": "https://app.example.com"}` for `login`; no command prints them.
+"url": "https://app.example.com"}` for `login`; no command prints them but `vault show`.
+`vault show` gives one field of an item of your own personal collection, as the web client shows it to you: in the
+answer, or with `--output FILE` in a file only you read (then the answer names the file and its size, never the
+value).
+Your connected agent with full access proves the act with its own key, the hub records which item, version and field
+it was (never the value) and tells you at once (ADR-5437); an ordinary session or subagent is refused
+(`human_only`), and so is an item of a workgroup or an organization.
 `url` names the origin (scheme, host, port)
 the item may be sent to - a web request goes nowhere else, and an item without `url` is never sent.
 An `api_key` may
@@ -2966,8 +2973,8 @@ agent-platform vnc --session <session_id> --trace vnc-trace.jsonl   # only when 
 printf '%s' "$PASSWORD" | agent-platform subscriptions mailbox --id <subscription_id> --mailbox-host imap.example.com --mailbox-user me --mailbox-email me@example.com --mailbox-password-stdin
 agent-platform subscriptions mailbox --id <subscription_id> --check   # or --clear: the single mailbox is used again
 printf '%s' "$KAS_PASSWORD" | agent-platform credentials set-kas --login w0000000   # once: the KAS login of the mail provider
-agent-platform credentials show-kas   # with org_kas and org_subscriptions on: the organization's KAS login (admins; --org <org_id> among several): login, version, last change (never the password; never a session)
-agent-platform credentials reveal-kas   # its password, never for an agent of a person (audited; never a session)
+agent-platform credentials show-kas   # with org_kas and org_subscriptions on: the organization's KAS login (admins; --org <org_id> among several): login, version, last change (never the password; never the agent of an ordinary session)
+agent-platform credentials reveal-kas   # its password, on the proof of your own key (audited with you, your user is told; never the agent of an ordinary session)
 agent-platform credentials move-kas   # your user's own KAS login from before moves to the organization (no password typed)
 agent-platform credentials delete-kas   # removes the organization's KAS login (never a session)
 agent-platform subscriptions mailbox --from-kas --all-missing --dry-run   # which subscription takes which mail account
@@ -3290,21 +3297,23 @@ A member that is no admin sees none of it.
 A subscription logs in again by itself (`subscriptions login --automatic`) only
 with its own mailbox.
 When the subscriptions' addresses are mail accounts of one KAS account at the mail provider,
-`subscriptions mailbox --from-kas` sets them up at once, only where the tool holds the account's own identity (an
-account of an agent alone; the agent of a person is refused, `owner_only`): your user stores the KAS login once
+`subscriptions mailbox --from-kas` sets them up at once (outside a session; it replaces the mail accounts' passwords
+at the provider, and every write is audited with you and told to your user): your user stores the KAS login once
 with `credentials set-kas` (password on stdin, sealed like every credential; `credentials list` shows the login only).
 On a hub whose `GET /v1/config` names both `org_kas` and `org_subscriptions` on, the KAS login belongs to the
 organization instead (ADR-418 as amended on 2026-12-23; with either switch off everything is as with `org_kas` off,
 and "with `org_kas` on" below means both): an admin stores it once with `credentials set-kas` (password on stdin, sealed under the organization's
 key; `--org <org_id>` names the organization, see below), and every active admin reads it alike -
 `credentials show-kas` shows the login, `credentials reveal-kas` prints the password to sign in to the provider's web
-panel (only for the agent of an account without a person, never for an agent of a person or in a session; each reveal is in the
-organization's audit, never the value), `credentials delete-kas` removes the login it read (`version_conflict` when
+panel (for an admin and for the admin's agent with full access, which proves the reveal with its own key: the command
+does that by itself; each reveal is in the organization's audit with the agent, never the value, and your user is
+told), `credentials delete-kas` removes the login it read (`version_conflict` when
 another admin stored one meanwhile: look with `show-kas`, then delete again; `kas_takeover_running` while a
 `--from-kas` run holds it).
-None of it runs in a session: the hub never gives an agent paired to a session the organization's KAS login (`403
-forbidden`, `human_only`), and the tool refuses `show-kas`, `reveal-kas`, `move-kas`, `delete-kas`, `--from-kas` and,
-with `org_kas` on, `set-kas` there (`not_in_session`).
+In a session the hub decides: your user's hosted orchestrator runs all of it like your user, and the agent of any
+other session gets nothing of the organization's KAS login (`403 forbidden`, `human_only`).
+Only `--from-kas` is refused in every session (`not_in_session`): it calls the mail provider from the computer the
+tool runs on.
 Before an admin leaves the organization or loses the admin role, an admin who stays runs `agent-platform subscriptions
 org-rotate --org <org>` first (in a new organization the admin's first `set-kas` makes the key's first epoch): if the
 admin who made the current epoch goes first, `show-kas`, `reveal-kas`, `set-kas`, `move-kas`, `--from-kas` and

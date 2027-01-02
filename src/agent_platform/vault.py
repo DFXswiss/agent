@@ -6,7 +6,8 @@ signed by the actor: the personal collection (no option; the user's newest `CK`)
 the wraps of its organization's verified log) or an organization's (`--org`; its `OK`). The hub sees only ciphertext
 and routing metadata. The body is `{name, purpose?, tags?, fields}` (`contracts/vault/<kind>.json`); `fields` holds
 the kind's values (`FIELDS`), read as one JSON object from stdin and never printed - no command of this module puts a
-plain value into its output, a log or an error (ADR-101 decision 5).
+plain value into its output, a log or an error (ADR-101 decision 5), but `vault show`, which gives out the one value
+it is asked for and nothing else.
 
 - `vault add --kind --name [--purpose] [--tag]... [--wg|--org] [--expires]`: a new item (UUIDv7, version 1). With
   `--generate [--username] [--url] [--length] [--without]... [--symbols]` a `login` whose password is made here
@@ -21,6 +22,16 @@ plain value into its output, a log or an error (ADR-101 decision 5).
 - `vault rotate --id [--expires] [--merge]`: the item opened, its `fields` replaced by stdin (with `--merge` only the
   fields stdin names, the others keep their stored values - the change of the web view, ADR-904 stage S1e) and sealed
   again as version + 1 under the collection's newest key; one retry after `version_conflict`/`epoch_stale`.
+- `vault show --id --field [--output FILE]`: one value of an item of the caller's own personal collection, as the web
+  view shows it to the person (ADR-4749 D7, ADR-101 decision 5 as amended): for the person's own identity and for the
+  person's agent with full access, never the agent of an ordinary session (the hub refuses it, `human_only`). The tool
+  opens the item, asks the hub with the item, the version it opened and the name of the field (`POST
+  /v1/vault/items/{id}/reveal`, never the value) and gives the value out only after that answered: in this command's
+  answer on standard output (`value`), or with `--output` as the whole content of that file (mode 0600) and not in
+  the answer. An agent with its own identity proves the act with its own key (`_recorded`, `agent_platform.ownproof`);
+  the hub records it as the agent's act and tells the person. An item of a workgroup's or an organization's
+  collection is `invalid_argument` `vault_personal_only`, a field the item has not `invalid_argument` `vault_field`
+  with the names of its fields (`known`); no error, log or argument carries a value.
 - `vault revoke --id`: the revocation (a mark at the hub; no device gets the item again).
 - `vault policy --id [--wg]... [--no-wg] [--task]... [--any-task] [--tool]... [--any-tool]`: the workgroups, tasks
   and tools that may use the item (ADR-101 decision 4); what is not given stays. A personal item is released only to
@@ -76,7 +87,7 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import refusals
+from agent_platform import ownproof, refusals
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -576,6 +587,71 @@ def reseal_personal(account: Account, resigner: Resigner | None) -> int:
     return done
 
 
+REVEAL = "vault_reveal"
+"""The act an agent proves with its own key before a value is given out (the hub's `vault.reveal.ACT`)."""
+
+
+def _recorded(account: Account, item_id: str, version: int, field: str) -> None:
+    """The hub let this caller give out the field `field` of the item `item_id` in `version` (`POST
+    /v1/vault/items/{id}/reveal`; the request names the field, never its value). The person's own identity is answered
+    `{}` at once. An agent with its own identity is answered the statement to sign (`proof`): the tool signs it with
+    the agent's key only when it names exactly this act, this item, version and field, this agent and its person
+    (`ownproof.signed`), and sends the request again with the proof; only that request lets the value out. Any other
+    answer is `response_invalid`."""
+    path, named = f"/v1/vault/items/{segment(item_id)}/reveal", {"version": version, "field": field}
+    answer = account.call("POST", path, named)
+    if answer == {}:
+        return
+    if set(answer) != {"proof"}:
+        raise unverified("response_invalid")
+    content = {"field": field, "item_id": item_id, "version": version}
+    proof = ownproof.signed(account, answer["proof"], act=REVEAL, target=item_id, content=content)
+    if account.call("POST", path, {**named, "proof": proof}) != {}:
+        raise unverified("response_invalid")
+
+
+def _written(path: str, value: object) -> int:
+    """`value` as the whole content of the file `path` (created or replaced, mode 0600, never through a link); the
+    count of its bytes. A failure names the file, never the value."""
+    data = str(value).encode("utf-8")
+    try:
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(descriptor, "wb") as handle:
+            os.fchmod(descriptor, 0o600)  # also of a file that existed with other rights
+            handle.write(data)
+    except OSError:
+        raise PlatformError("invalid_argument", reason="output_unwritable", file=path) from None
+    return len(data)
+
+
+def show(account: Account, args: Any, _context: Context) -> dict[str, Any]:
+    """`vault show --id --field [--output FILE]` (module docstring): one value of an item of the caller's own personal
+    collection, after the hub let it out (`_recorded`). The value is in this command's answer alone, or with
+    `--output` in that file alone; no error carries it."""
+    item_id = uuid_argument(args.id)
+    meta = fetch(account, item_id)
+    if meta.get("scope") != CRED:
+        raise PlatformError("invalid_argument", reason="vault_personal_only")
+    header, body = _verified(account, meta)
+    try:
+        if args.field not in body["fields"]:
+            raise PlatformError("invalid_argument", reason="vault_field", known=sorted(body["fields"]))
+        version = int(str(header["version"]))
+        try:
+            _recorded(account, item_id, version, args.field)
+        except PlatformError as error:
+            if error.detail.get("reason") != "human_only":
+                raise
+            raise PlatformError("hub_refused", hub_error="forbidden", reason="human_only") from None
+        value = body["fields"][args.field]
+    finally:
+        body.clear()
+    shown: dict[str, Any] = {"item_id": item_id, "kind": header["kind"], "version": version, "field": args.field}
+    if args.output is None:
+        return {**shown, "value": value}
+    return {**shown, "file": args.output, "bytes": _written(args.output, value)}
+
+
 def revoke(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     item_id = uuid_argument(args.id)
     answer = account.call("POST", f"/v1/vault/items/{segment(item_id)}/revoke", {})
@@ -795,6 +871,21 @@ def _collection_options(sub: Any) -> None:
     sub.add_argument("--org", help="the collection of this organization")
 
 
+def _register_show(tree: Tree, group: Any) -> None:
+    sub = tree.command(
+        group,
+        "show",
+        show,
+        "one value of an item of your own personal collection, in this answer or with --output in a file",
+        writes=True,
+        example="agent-platform vault show --id <item_id> --field password",
+        words="tresor wert anzeigen zeigen geheimnis passwort lesen vault show reveal value secret password read",
+    )
+    sub.add_argument("--id", required=True)
+    sub.add_argument("--field", required=True, help="the field of the item's kind, for example password or key")
+    sub.add_argument("--output", help="write the value into this file (created or replaced, mode 0600), not the answer")
+
+
 def _register_add(tree: Tree, group: Any) -> None:
     sub = tree.command(
         group,
@@ -826,7 +917,7 @@ def _register_add(tree: Tree, group: Any) -> None:
 
 
 def register(tree: Tree) -> None:
-    group = tree.group("vault", "the agent vault: items sessions use without seeing them (never a plain value)")
+    group = tree.group("vault", "the agent vault: items sessions use without seeing them (a value only with show)")
     sub = tree.command(
         group,
         "list",
@@ -861,6 +952,7 @@ def register(tree: Tree) -> None:
         words="tresor widerrufen sperren geheimnis vault revoke disable secret",
     )
     sub.add_argument("--id", required=True)
+    _register_show(tree, group)
     sub = tree.command(
         group,
         "policy",
