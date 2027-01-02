@@ -101,7 +101,8 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    acknowledges the item as `rejected` with the error code (`request_invalid` when the refusal is no `HubError`; a
    `session_transition` the state machine refused also names the hub's state of the session, `state`, and is logged
    with both states, HOT-44); the sequence continues. The step of a start the hub took before, ahead of the queue
-   (`agent_hub.outbox.ahead`), is acknowledged `replayed` with its receipt and changes nothing. A single item's
+   (`agent_hub.outbox.ahead`), is acknowledged `replayed` with its receipt and changes nothing but a missing or former
+   VM of the session (`agent_hub.outbox.handlers_session`). A single item's
    content never fails the whole push; a failure of the hub's own state (any other exception, also a plain
    `ValueError`) always does. The route runs a part first without these savepoints (`bare`): each costs two
    statements while the part holds the audit lock that the pushes of all devices wait for, and it is needed only for
