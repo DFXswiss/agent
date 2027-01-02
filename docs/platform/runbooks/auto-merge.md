@@ -248,7 +248,9 @@ The hub's answer tells the device what to tell the task's live session, and the 
 - `checks_unread` in place of a red check or the gate's red verdict while the hub could not read all checks or workflow runs of the head and nothing it did read is a failure: it does not know whether a check is red, reads again by itself, and the session looks at the checks.
   It is told at most once per head and never after a red check or guard was told for it; a failure found later is still told.
   A gate verdict whose own text names a reason no check explains, such as a head two open pull requests share, is told as the red guard.
-  The link shows `checks` or `guard` meanwhile, and a runner without `notice.checks_unread` is told these;
+  It is told as well where a rule or the verdict of the gate, the migrations or an ignored row did not read and nothing else holds the head.
+  The link shows `checks`, `guard` or `migrations` meanwhile, and a runner without `notice.checks_unread` is told these.
+  After a deployment that changes what a build says for these notices, a red check, guard or migration status is told from the next build of the head on, within eight minutes;
 - `readied` once the hub had a finished draft marked ready - since WP-29b (ADR-1939) with its own writer, only where
   it cannot write for the organization by the order of before to a runner of version 7 or later without `ready.hub`
   (a runner below 7 or of an unknown version gets no `ready` order, ADR-1932 amendment of 2026-12-22 point 3) -, and

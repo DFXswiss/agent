@@ -648,20 +648,22 @@ Then the hub orders the merge at once, with the head and the method in the attem
    So does a check that ended skipped or neutral without being a documented skip: `checks` stays `failure` there whatever the running checks bring.
    Lists of checks or workflow runs that did not read are no failure, but nobody knows whether a check is red there.
    While nothing that did read is a failure (the fact `checks_unread`), `checks` or the gate's verdict is told under a reason of its own, `checks_unread`: the hub could not read everything, the merge stays held, the hub reads again by itself, and the session looks at the checks and repairs a red one.
-   It is a reason of the notice alone; the link goes on showing `checks` or `guard`.
-   It is told once per head for both, and not after `checks` or `guard` was told for that head; it has a key of its own in `told_key`, so a failure found later at the same head is still told once.
+   The same reason is told where a rule of the gate, the gate's verdict, the migrations or an ignored row did not read and nothing that did read holds the head; a red check beside them is told as `checks`.
+   It is a reason of the notice alone; the link goes on showing `checks`, `guard` or `migrations`.
+   It is told once per head for all of them, and not after the reason it stands for was told for that head; it has a key of its own in `told_key`, so a failure found later at the same head is still told once.
    This gives at most one notice more per head than without it.
    Like every notice it is handed to an idle session as a prompt and starts a turn of the model.
-   A runner that did not announce `notice.checks_unread` has no text for it and is told `checks` or `guard`, and a failure found later once more.
+   A runner that did not announce `notice.checks_unread` has no text for it and is told the reason the link shows, and a failure found later once more.
    A failure that did read is told at once as what it is: a check of the head or of the merge commit alone, also while the statuses of that commit did not read, a light check of the head that failed while the runs of the merge commit did not read, a failed judgement of the database change notice, or a row the pull request may not ignore.
    The gate's verdict stays `guard` where its own text names a reason no check explains (`guard_refused`): a head several open pull requests share, a conflict, changed CI workflows, or a base or source the policy does not allow.
    The hub's mirror of the check runs does not hold that text, and a verdict it answers is told as `checks_unread`.
    These proofs are for the notice alone: an incomplete list counts as unread for the merge, the facts key and every kept result.
    Own check runs of the platform whose newer green status may not have read are no proof.
    A check that ended skipped or neutral counts there as well, unless it is not required and the lifecycle ignores workflows whose runs did not read: nobody knows then whether it is one of them.
-   A failed read of the gate, of its verdict, of the migrations or of an ignored row sets no `checks_unread` and is told like a failure.
-   A skipped check of a workflow the base deleted may count as failed while the workflow runs did not read.
-   Facts kept by a build before `checks_unread` are judged without it.
+   The same holds for a failed or cancelled check, and for a skipped one that may belong to a workflow the base deleted while that did not read.
+   A required workflow whose only run on the head had no job proves no failure beside a list that did not read.
+   A rule of the gate or an ignored row that did not read is told only once no check runs any more, since the gate holds the head until then anyway.
+   Facts a build of an earlier release kept do not say whether a `failure` only did not read: `checks`, `guard` and `migrations` are told from the next build of the head on, which is due within eight minutes anyway (`tell_check`).
    This changes only the notice, no merge condition.
    No time bounds the silence of a running check: while it never ends, the task is told nothing of `checks` and the gate's verdict.
    A check that fails is told at once, also while others run, and a head still held when nothing runs any more is told as well.
