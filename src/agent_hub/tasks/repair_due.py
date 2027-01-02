@@ -103,8 +103,8 @@ _ASSIGNED = (
     f" FROM {ROWS} LEFT JOIN hub.core_list_row o ON o.repo_id = r.repo_id AND o.branch = 'develop' AND o.list = r.list"
     f" AND o.entry = r.entry WHERE r.task_id = ANY(%(tasks)s::uuid[]) AND {free_sql('k.id')}"
 )
-"""The assignments of some tasks that never had a session (`Assigned`), with the row `o` as it is now, also one that
-asks for nothing any more."""
+"""The assignments of some tasks that never had a session (`Assigned`), by the index `entry_repair_task`, with the row
+`o` as it is now, also one that asks for nothing any more."""
 _STORED = (
     "SELECT task_id, repair_since, category, reason, since FROM hub.task_attention WHERE task_id = ANY(%b::uuid[])"
 )

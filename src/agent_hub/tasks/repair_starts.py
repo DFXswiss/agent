@@ -76,15 +76,24 @@ QUEUED = timedelta(seconds=30)
 BUSY_AGAIN_S = 5.0
 """The pause before the job tries a task again that another writer held."""
 STARTED, BUSY, FULL, GONE, NO_RIGHT = "started", "busy", "full", "gone", "no_right"
-_DUE = (
-    "SELECT t.id, t.org_id, d.named_at, d.operations FROM (SELECT r.task_id, min(r.assigned_at) AS since,"
-    f" min({repair_due.NAMED_AT}) AS named_at, array_agg(r.operation_id) AS operations FROM {repair_due.ROWS}"
-    f" WHERE (%(task)s::uuid IS NULL OR r.task_id = %(task)s) AND {repair_due.DUE}"
-    f" GROUP BY r.task_id) d JOIN hub.task t ON t.id = d.task_id WHERE {repair_due.free_sql('t.id')}"
-    " ORDER BY d.since, t.id"
-)
-"""The tasks to start, the longest assigned first, each with its organization, when an event made it due, NULL where
-only the hour did, and the operations that assigned it; of `task` alone for the check under its lock."""
+
+
+def _due_sql(asked: str) -> str:
+    """SQL: the tasks to start whose assignments fulfil `asked`, the longest assigned first, each with its organization,
+    when an event made it due, NULL where only the hour did, and the operations that assigned it."""
+    return (
+        "SELECT t.id, t.org_id, d.named_at, d.operations FROM (SELECT r.task_id, min(r.assigned_at) AS since,"
+        f" min({repair_due.NAMED_AT}) AS named_at, array_agg(r.operation_id) AS operations FROM {repair_due.ROWS}"
+        f" WHERE {asked} AND {repair_due.DUE}"
+        f" GROUP BY r.task_id) d JOIN hub.task t ON t.id = d.task_id WHERE {repair_due.free_sql('t.id')}"
+        " ORDER BY d.since, t.id"
+    )
+
+
+_DUE = _due_sql("r.task_id IS NOT NULL")
+"""All of them, out of every assignment of a task."""
+_DUE_OF = _due_sql("r.task_id = %(task)s")
+"""One task, for the check under its lock, by the index `entry_repair_task`."""
 _SAID = "SELECT task_id FROM hub.task_attention WHERE repair_since IS NOT NULL"
 """The tasks with a stored wait for a place, by the partial index `task_attention_repair`."""
 _RESTS = "s.state IN ('idle', 'suspended', 'stopping', 'stopped', 'failed')"
@@ -146,8 +155,9 @@ def answer(connection: Connection, task_ids: Sequence[UUID]) -> tuple[set[UUID],
 
 
 def _due(connection: Connection, now: datetime, task: UUID | None = None) -> dict[UUID, Due]:
-    """`_DUE`, in the order of the starts."""
-    return {row[0]: Due(*row[1:]) for row in connection.execute(_DUE, {"now": now, "task": task}).fetchall()}
+    """`_DUE`, in the order of the starts; `task`: of this one alone (`_DUE_OF`)."""
+    query = _DUE if task is None else _DUE_OF
+    return {row[0]: Due(*row[1:]) for row in connection.execute(query, {"now": now, "task": task}).fetchall()}
 
 
 def _report(due: dict[UUID, Due], seen: set[UUID] | None, now: datetime) -> None:

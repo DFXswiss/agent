@@ -1,6 +1,7 @@
-"""MIG-01 for the migrations 20270101060030_release_lock_name_order, 20270101060040_core_pull_order_lock_order,
-20270101060050_rules_release_lock_order and 20270101060100_release_tables_lock_order: the migrations that wait for the
-next release run beside a hub of the release before and beside a rebuild, and neither waits for the other."""
+"""MIG-01 for the migrations 20270101060020_task_attention_lock_order, 20270101060030_release_lock_name_order,
+20270101060040_core_pull_order_lock_order, 20270101060050_rules_release_lock_order and
+20270101060100_release_tables_lock_order: the migrations that wait for the next release run beside a hub of the release
+before and beside a rebuild, and neither waits for the other."""
 
 from __future__ import annotations
 
@@ -19,11 +20,13 @@ from agent_hub.db.migrate import run_migrate
 from tests.platform.hub.conftest import HubDatabase
 
 MIGRATIONS = Path(migrate.__file__).with_name("migrations")
-STEP = "20270101060030_release_lock_name_order"
+STEP = "20270101060020_task_attention_lock_order"
 NEWEST = "20270101205000_ci_placement_task_ended"
 """The newest migration of the release before."""
 PENDING = frozenset(
     {
+        "task_attention_lock_order",
+        "task_repair_since",
         "release_lock_name_order",
         "core_pull_order_lock_order",
         "core_pull_order_retired_session",
@@ -89,6 +92,8 @@ def _released(hub_db: HubDatabase, tmp_path: Path) -> None:
         ("core_pull_order", "core_pull"),
         ("core_pull", "task_mode"),
         ("task_mode", "core_pull"),
+        ("core_pull", "task_attention"),
+        ("task_attention", "core_pull"),
     ],
     ids=" then ".join,
 )
@@ -154,7 +159,7 @@ def test_the_pending_migrations_take_no_lock_the_step_did_not_take(hub_db: HubDa
 def test_the_step_takes_its_tables_in_the_order_of_a_rebuild() -> None:
     first = (MIGRATIONS / f"{STEP}.sql").read_text().partition("LOCK TABLE")[2].partition(" IN SHARE UPDATE")[0]
     tables = re.findall(r"hub\.(\w+)", first)
-    assert len(tables) == 19
+    assert len(tables) == 20
     assert tables == sorted(tables)
 
 

@@ -34,6 +34,7 @@ from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.tasks import repair_due, repair_starts
 from agent_hub.tasks import signals as tasks_signals
 from agent_runner.notices.delivery import TEXT_MAX
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.redrepair.support import MINUTE, OVER_HOUR, REPO, Red
 
@@ -1007,6 +1008,30 @@ def test_a_look_costs_the_same_for_every_wait(red: Red, monkeypatch: pytest.Monk
         _list_stored(red)
     red.writer.execute("UPDATE hub.core_list_row SET ignored_until = %s", (red.clock() + timedelta(hours=1),))
     assert look(tasks) == look(tasks[:1]) == one
+
+
+def test_the_rows_of_a_task_are_found_by_an_index(red: Red, migrated_db: HubDatabase) -> None:
+    """Red before: no index began with the task, so its order, its start and its wait read every assignment."""
+    task = UUID(_named(red))
+    with migrated_db.admin() as admin:
+        admin.execute(
+            "INSERT INTO hub.entry_repair (org_id, repo_id, list, entry, task_id, asking_task_id, operation_id,"
+            " assigned_at) SELECT org_id, repo_id, list, 'other' || n, gen_random_uuid(), asking_task_id, operation_id,"
+            " assigned_at FROM hub.entry_repair CROSS JOIN generate_series(1, 500) n"
+        )
+        admin.execute("ANALYZE hub.entry_repair")
+    now = red.clock()
+    asked: list[tuple[str, Any]] = [
+        (repair_due._ASSIGNED, {"now": now, "tasks": [task]}),
+        (repair_starts._DUE_OF, {"now": now, "task": task}),
+        (row_repair._OPEN, (UUID(str(red.ops.device.id)), 10)),
+    ]
+    with red.ops.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SET LOCAL enable_seqscan = off")
+        for query, params in asked:
+            plan = [str(row[0]) for row in connection.execute(f"EXPLAIN {query}", params).fetchall()]
+            [at] = [at for at, line in enumerate(plan) if "entry_repair_task" in line]
+            assert "Index Cond: (task_id = " in plan[at + 1], plan
 
 
 def test_the_writers_of_many_workgroups_are_those_each_question_names(red: Red) -> None:

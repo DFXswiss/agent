@@ -79,6 +79,9 @@ It amends points 2, 4 and 12 of [ADR-2778](2778-a-session-assigns-who-repairs-an
 5. **Nothing new is stored for the start and the order.**
    The session, its transitions and the prompts of the task say everything about them.
    Only the beginning of a wait is stored, in one nullable column with a partial index (migration `20270102084000_task_repair_since`, amendment of 2027-01-02): nothing else keeps it while a stronger reason stands in the record.
+   The index `entry_repair_task` finds the rows of one task (migration `20270102084100_entry_repair_task`).
+   It is built concurrently, after the transaction of the other migrations: a registration writes `task_attention` before and after `entry_repair`, so no transaction holds both for a migration.
+   The step `20270101060020_task_attention_lock_order` takes `task_attention` together with the other tables this release changes, because a running hub reads them in the same transactions.
 6. The task that asks still never waits for the repair.
    No ignore gets longer, no check weaker, and no setting or switch turns this on.
 
