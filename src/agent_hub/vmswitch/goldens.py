@@ -38,12 +38,17 @@ def store(connection: Connection, device: UUID, body: GoldensBody, at: datetime)
 
 def goldens_json(stored: Mapping[str, Any] | None, vms: Iterable[Mapping[str, Any]]) -> dict[str, Any] | None:
     """`goldens` of a device row of the fleet from its stored report and the workgroup and pool VMs `vms` listed on it
-    (each with its `stand`); None for a device that never reported its goldens."""
+    (each with its `stand` and `broken`); None for a device that never reported its goldens. A VM set aside after a
+    failed restart (HOT-34) keeps its disk for the analysis and so its golden: `set_aside_total` counts those among the
+    VMs of `kept_by_total`, since no switch ever ends their stay."""
     if stored is None:
         return None
     clones: dict[str, list[str]] = {}
+    aside: dict[str, int] = {}
     for vm in vms:
-        clones.setdefault(vm["stand"]["golden_version"], []).append(vm["vm_id"])
+        version = vm["stand"]["golden_version"]
+        clones.setdefault(version, []).append(vm["vm_id"])
+        aside[version] = aside.get(version, 0) + bool(vm["broken"])
     return {
         "reported_at": stored["at"],
         "items": [
@@ -51,6 +56,7 @@ def goldens_json(stored: Mapping[str, Any] | None, vms: Iterable[Mapping[str, An
                 **golden,
                 "kept_by": sorted(clones.get(golden["version"], ()))[:KEPT_BY_MAX],
                 "kept_by_total": len(clones.get(golden["version"], ())),
+                "set_aside_total": aside.get(golden["version"], 0),
             }
             for golden in stored["goldens"]
         ],

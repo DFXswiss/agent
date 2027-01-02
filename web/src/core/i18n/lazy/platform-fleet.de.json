@@ -187,6 +187,7 @@
   "golden.built": "Gebaut",
   "golden.kept.one": "1 VM davon kopiert",
   "golden.kept.many": "{count} VMs davon kopiert",
+  "golden.set-aside": "{count} nach einem fehlgeschlagenen Neustart beiseitegestellt",
   "golden.vm": "VM",
   "wg.unnamed": "Workgroup ohne lesbaren Namen",
   "group.agent": "Agenten-VMs",

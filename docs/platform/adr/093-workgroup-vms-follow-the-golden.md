@@ -973,6 +973,8 @@ No answer named the golden images of a device either, so a retired one kept for 
    A VM stopped before the column came has none, and the hub invents none.
 4. **The device reports its golden images** with the outbox item `goldens`, the whole set when it, a state or a size in GiB changes.
    It measures and reports only; the hub finds the VMs that keep each (rule E-76).
+   A VM set aside after a failed restart (HOT-34) also keeps its golden, and a runner from before addendum PR-5895 reports neither `upgrade` nor a hold for it.
+   It counts as outdated by its retired golden, and each golden says how many of its VMs are set aside (`set_aside_total`).
    A metric sample would have lost the set while the device is offline, and a heartbeat would have carried it unchanged every time.
 5. **A change reaches the open overview by an event**: the report wakes the build of the stored answer, and its commit sends the frame `platform_fleet` (rule E-105).
    The poll of the page stays as the safety net.

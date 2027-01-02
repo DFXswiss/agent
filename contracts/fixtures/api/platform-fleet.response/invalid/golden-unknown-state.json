@@ -52,7 +52,8 @@
             "built_at": null,
             "allocated_bytes": null,
             "kept_by": [],
-            "kept_by_total": 0
+            "kept_by_total": 0,
+            "set_aside_total": 0
           },
           {
             "version": "2027.01.02-1",
@@ -62,7 +63,8 @@
             "kept_by": [
               "vm-0a000092"
             ],
-            "kept_by_total": 1
+            "kept_by_total": 1,
+            "set_aside_total": 0
           },
           {
             "version": "2026.12.20-1",
@@ -72,7 +74,8 @@
             "kept_by": [
               "vm-0a000091"
             ],
-            "kept_by_total": 1
+            "kept_by_total": 1,
+            "set_aside_total": 0
           }
         ]
       }

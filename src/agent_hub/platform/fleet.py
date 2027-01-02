@@ -1054,7 +1054,7 @@ def of_devices(column: str, devices: list[str] | None, hidden: list[str] | None 
 
 AGENT_DETAILS_SQL = (
     "SELECT v.id, v.device_id::text, v.wg_id::text, w.org_id::text, v.state, v.cpus, v.memory_mib, v.disk_gib,"
-    f" {stand.STATES_SQL.format(vm='v.id')}, v.golden_version, v.upgrade IS NOT NULL, v.stopped_at,"
+    f" {stand.STATES_SQL.format(vm='v.id')}, v.golden_version, {stand.OUTDATED_SQL}, v.stopped_at,"
     " v.upgrade->'holds' FROM unnest(%s::text[]) WITH ORDINALITY AS k(id, n) JOIN hub.vm v ON v.id = k.id"
     " LEFT JOIN hub.wg w ON w.id = v.wg_id"
     " WHERE v.state <> 'deleted' ORDER BY k.n"

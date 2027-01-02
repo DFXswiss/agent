@@ -1543,6 +1543,10 @@
               },
               "kept_by_total": {
                 "$ref": "../common.json#/$defs/count"
+              },
+              "set_aside_total": {
+                "$ref": "../common.json#/$defs/count",
+                "description": "how many of kept_by_total were set aside after a failed restart (`broken` of the VM, HOT-34): their disk is kept for the analysis, and no switch ends their stay"
               }
             },
             "required": [
@@ -1551,7 +1555,8 @@
               "built_at",
               "allocated_bytes",
               "kept_by",
-              "kept_by_total"
+              "kept_by_total",
+              "set_aside_total"
             ],
             "additionalProperties": false
           },

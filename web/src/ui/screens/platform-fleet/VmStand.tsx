@@ -113,6 +113,11 @@ export function Goldens({ goldens }: { readonly goldens: DeviceGoldens | null | 
                   ? t('platform-fleet.golden.kept.one')
                   : t('platform-fleet.golden.kept.many', { count: units.number(golden.kept_by_total) })}
               </span>
+              {golden.set_aside_total > 0 && (
+                <span data-testid="platform-fleet.golden.set-aside">
+                  {t('platform-fleet.golden.set-aside', { count: units.number(golden.set_aside_total) })}
+                </span>
+              )}
               {golden.kept_by.slice(0, KEPT_SHOWN).map((vm) => (
                 <NameWithId key={vm} name={t('platform-fleet.golden.vm')} id={vm} testId="platform-fleet.golden.vm" />
               ))}

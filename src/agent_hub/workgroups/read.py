@@ -192,13 +192,14 @@ def host_name_json(stored: str | None) -> dict[str, str]:
 def _vm_rows(
     connection: Connection, where: str, params: tuple[Any, ...], *, prepare: bool | None = None
 ) -> list[tuple[Any, ...]]:
-    """`(device_id, vm_id, wg_id, state, sessions per state, golden_version, upgrade, upgrade_shown, stopped_at, disk)`
-    of the live VMs matching `where`, ordered by VM ID; the IDs of the device and the workgroup as text, as the answers
-    write them, the sessions and the disk as `agent_hub.vmswitch.stand` reads them. `prepare`: psycopg's (None: by its
-    threshold)."""
+    """`(device_id, vm_id, wg_id, state, sessions per state, golden_version, upgrade, upgrade_shown, stopped_at, disk,
+    outdated)` of the live VMs matching `where`, ordered by VM ID; the IDs of the device and the workgroup as text, as
+    the answers write them, the sessions, the disk and `outdated` as `agent_hub.vmswitch.stand` reads them. `prepare`:
+    psycopg's (None: by its threshold)."""
     return connection.execute(
         f"SELECT v.device_id::text, v.id, v.wg_id::text, v.state, {stand.STATES_SQL.format(vm='v.id')},"
-        f" v.golden_version, v.upgrade, v.upgrade_shown, v.stopped_at, {stand.DISK_SQL.format(vm='v.id')} FROM hub.vm v"
+        f" v.golden_version, v.upgrade, v.upgrade_shown, v.stopped_at, {stand.DISK_SQL.format(vm='v.id')},"
+        f" {stand.OUTDATED_SQL} FROM hub.vm v"
         f" WHERE v.state <> 'deleted' AND v.wg_id IS NOT NULL AND {where} ORDER BY v.id",
         params,
         prepare=prepare,
@@ -207,13 +208,13 @@ def _vm_rows(
 
 def _vm_json(row: tuple[Any, ...]) -> dict[str, Any]:
     """What both lists show of a VM of `_vm_rows`: its ID, its state, its occupying sessions and its `stand`."""
-    _device, vm_id, _wg, state, states, golden, upgrade, _derived, stopped_at, disk = row
+    _device, vm_id, _wg, state, states, golden, upgrade, _derived, stopped_at, disk, outdated = row
     holds = None if upgrade is None else upgrade.get("holds")
     return {
         "vm_id": vm_id,
         "state": state,
         "sessions": stand.occupying(states),
-        "stand": stand.stand_json(golden, states, stopped_at, holds, outdated=upgrade is not None, disk=disk),
+        "stand": stand.stand_json(golden, states, stopped_at, holds, outdated=outdated, disk=disk),
     }
 
 

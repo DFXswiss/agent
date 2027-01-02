@@ -6493,7 +6493,7 @@
         },
         "outdated": {
           "type": "boolean",
-          "description": "the device has a newer golden and reported that the VM waits for or is at the switch to it (upgrade is set)"
+          "description": "the VM has an older golden than its device: the device reported that it waits for or is at the switch (upgrade is set), or it reported the VM's golden as retired, as for a VM set aside after a failed restart, which the switch never visits"
         },
         "sessions": {
           "type": "object",
@@ -6551,7 +6551,7 @@
             "additionalProperties": false
           },
           "minItems": 0,
-          "maxItems": 8
+          "maxItems": 9
         }
       },
       "required": [

@@ -779,8 +779,9 @@ The platform never writes an allowed-signers list: the line of a retired approva
 
 - Endpoint: `GET /v1/workgroups/{wg}`
   - Right: wg:read
-  - Request → Response: `?outdated` → `{wg_id,org_id,is_default,epoch,outdated_total?,outdated_more?,devices:[{device_id,kind,online,capacity,assigned_via:"workgroup"|"org",vms:[{vm_id,state,sessions,golden_version?,upgrade?}]}],members:[{user_id,access}],placement:{device_id,vm_id}|null,effective_placement:{device_id,vm_id}|null,default_stale:bool,vm_per_task?:bool,session_vm_cpus?:int}` (`vms`:
-    the workgroup's live VMs on the device with their occupying sessions, ADR-075; `placement`, `effective_placement` and `default_stale` as in `GET /v1/workgroups/{wg}/placement`;
+  - Request → Response: `?outdated` → `{wg_id,org_id,is_default,epoch,outdated_total?,outdated_more?,devices:[{device_id,kind,online,capacity,assigned_via:"workgroup"|"org",vms:[{vm_id,state,sessions,golden_version?,upgrade?,stand?}]}],members:[{user_id,access}],placement:{device_id,vm_id}|null,effective_placement:{device_id,vm_id}|null,default_stale:bool,vm_per_task?:bool,session_vm_cpus?:int}`
+    (`vms`: the workgroup's live VMs on the device with their occupying sessions, ADR-075; `placement`, `effective_placement` and `default_stale` as in `GET /v1/workgroups/{wg}/placement`;
+    `stand`: what keeps the VM on its device and what it costs there, its suspended sessions included, as in `GET /v1/platform/fleet` (§4.11, contracts/changes/VM-STAND.md);
     `vm_per_task`: a test workgroup whose every task runs in a fresh VM of its own, ADR-112;
     `session_vm_cpus`: the size of the workgroup's session VM in packages of 1 CPU core and 2 GiB RAM, `13-work-vm.md` §2) – `members` and `my_access` (of `GET /v1/orgs/{org}`) carry the effective access, so every admin appears with `read` unless it has explicit access (ADR-058); no marker, a client derives the source from the verified log
     `outdated` (1 to 50, `400 request_invalid` at `/outdated` otherwise) gives what a row of the list of workgroups shows (contracts/changes/LISTS-ADMIN.md):
@@ -1339,7 +1340,8 @@ The platform never writes an allowed-signers list: the line of a retired approva
 - Endpoint: `GET /v1/orgs/{org}/devices`
   - Right: org:member
   - Request → Response: `?before=&limit=&retired=none|only&kind=org|platform&device=` (all optional) → devices of the org and platform devices assigned to its workgroups:
-    `{device_id,kind,state,online,last_seen_at,agent_version,capacity,assigned_wgs,assigned_org,vms:[{vm_id,wg_id,state,sessions}],retired}` (`assigned_org`: assigned to the whole organization, ADR-075 §5; `vms` only of workgroups the caller may read;
+    `{device_id,kind,state,online,last_seen_at,agent_version,capacity,assigned_wgs,assigned_org,vms:[{vm_id,wg_id,state,sessions,stand?}],retired}` (`assigned_org`: assigned to the whole organization, ADR-075 §5; `vms` only of workgroups the caller may read;
+    `stand`: what keeps the VM on its device and what it costs there, its suspended sessions included, as in `GET /v1/platform/fleet` (§4.11, contracts/changes/VM-STAND.md);
     `retired`: null, or `{at,by,reason}` for a device a platform operator retired, ADR-1006 - its row stays with `state: "removed"` and no VMs while it is still an active member of the org, and the clients leave it out of their device lists and show its owed removal to the org's admins); without paging at most 10 000 (`truncated`);
     `retired=none` leaves the retired devices out, `retired=only` keeps them alone, `kind` keeps the organization's own or the platform's devices, `device` the one of that ID, any other value is `400 request_invalid`;
     every page (`before` or `limit`) also names `total`, the devices the filters leave, counted up to 10 001, which means more than 10 000; it does not depend on the cursor, but may change between two requests;
@@ -5040,6 +5042,12 @@ row a reader does not see.
     `need` is the one not met: `start`, one more VM start, or `build`, the build of the next image where a start still fits; a build counts with the whole disk of its VM of the default size, at least the clone base the device reports.
     `build` is named only for a device the hub places image builds on: a platform device that announced `vm.image_build`, while the switch `central_images` is on; on every other device the start alone decides, and `agent-runner doctor` judges the room of a golden the device builds by itself.
     The notice is computed with the stored answer, is no `status` and no reason of one, and deletes nothing.
+    `goldens` of a device (contracts/changes/VM-STAND.md, `agent_hub.vmswitch.goldens`): `{reported_at,items:[{version,state,built_at,allocated_bytes,kept_by,kept_by_total,set_aside_total}]}`, null until the device reported its golden images.
+    `kept_by` names the first 20 VMs cloned from the golden that are still on the device, `kept_by_total` counts all of them; a `retired` golden keeps its disk until the last of them is gone.
+    `set_aside_total` counts those of them that were set aside after a failed restart (`broken`), which keep their disk for the analysis; no switch ends their stay, and a runner from before PR-5895 names no hold for them.
+    `stand` of an agent or pool VM (`common.json#/$defs/vm_stand`, `agent_hub.vmswitch.stand`): `{golden_version,outdated,sessions,stopped_at,disk_used_bytes,holds:[{reason,count,since}]}`; a work, CI or test VM has none.
+    `stand.sessions` counts every bound session that has not ended, per state; the VM's `sessions` counts only those that take a place on it, so a stopped VM with suspended sessions reads 0 there.
+    After a `vm_state` or `goldens` report of a device the hub builds the stored answer anew while somebody reads it and sends the frame `platform_fleet` (§5).
     Every read is bounded (ADR-086 §2).
     Assignments (contracts/changes/FLEET-ASSIGNMENT.md): a work, CI or test VM names its session's `task_id` (an ID) and its `assignment`; an agent or pool VM names neither.
     The `assignment` holds `role` as its runner reported it, `image` (the index of the work image's name in the answer's `images`), `activity` (`starting`, `executing`, `idle`, or `unknown` without a fresh sample and report within 60 s), `reported_at` (null when it is the time of the VM's newest sample) and `ci` (the check's name and ID while the report is fresh).
@@ -6189,7 +6197,7 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     Default `24h`; another `range` or `sort` and an `after` that is no `next_after` are `400 request_invalid`.
 - Method and path: `GET /v1/platform/alerts` **(new, ADR-4754)**
   - Auth, right: browser, `platform:admin`
-  - Answer: `{alerts:[{rule, title, severity, component, operator, threshold, for_seconds, labels, device_name, state, since, value, reason, evaluated_at, stale_at}]}`: every alert rule of the platform (`08-monitoring.md` §6.5) as the jobs `alerts.evaluate` and `alerts.connections` stored it last, at most 1470 rows (read resource `platform.alerts`).
+  - Answer: `{alerts:[{rule, title, severity, component, operator, threshold, for_seconds, labels, device_name, state, since, value, reason, evaluated_at, stale_at}]}`: every alert rule of the platform (`08-monitoring.md` §6.5) as the jobs `alerts.evaluate` and `alerts.connections` stored it last, at most 1491 rows (read resource `platform.alerts`).
     A rule has one row, or one per series that is not in order; the rows stand in the stored order: firing critical, firing warning, pending, no data, in order.
     `state` is `firing`, `pending`, `no_data` or `ok`; `no_data` names its `reason`, and the reason `more_series` says that a rule has more series that are not in order than the list shows.
     From `stale_at` on a reader shows the state as unknown, also an `ok`.
@@ -6818,6 +6826,8 @@ A refused client waits the
     With `changed` true the client reads `GET /v1/platform/alerts` again; otherwise what it shows holds until the new `stale_at`.
 - Frame: `platform_operations`
   - Data: `{}` – an item of the operations page appeared, left, changed or was measured again (ADR-4753, §4.17), to the user channel of each platform admin; the client reads `GET /v1/platform/operations` again
+- Frame: `platform_fleet`
+  - Data: `{}`: a device reported another state of a VM or other golden images and the stored answer of the platform overview holds it (contracts/changes/VM-STAND.md, §4.11), to the user channel of each platform admin; the client reads the part of `GET /v1/platform/fleet` it shows again
 - Frame: `platform_ops_sources`
   - Data: `{}`: an operations source was registered or retired, or results were stored, also unchanged ones, or ended (ADR-4755, §4.11c), to the user channel of each platform admin; the page reads the list again
 - Frame: `attention_orgs`
@@ -6952,6 +6962,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     the hub accepts `quota.account_ref`, and `duplicates` names the owners whose `CK` the device holds and whose own subscription is an account that already is a subscription of one of their organizations (since ADR-818 the hub leaves that own subscription out of its decision;
     a runner that obeys access orders no longer reads the list, a runner before it skips that own subscription in its selection).; `vm_switch:[vm_id]` – the device's live workgroup VMs a member asked to switch to the newest golden now, oldest request first, until the VM is current or deleted; always present, so the runner knows the hub reads `upgrade`/`replaced_by` of `vm_state` (ADR-093 §5);
     `vm_switch_at:{vm_id:time}` – the time of each request; `vm_upgrade_version` (always 2) – the hub also reads the hold reason `checkpoint_impossible` and the hold field `checkpoint_at` (a runner reports `checkpoint_missing` without `checkpoint_at` to a hub without it; ADR-093 addendum HOT-24).
+    `report_goldens` is the constant true, sent by every hub that accepts the outbox item `goldens`; absent from an older hub, and a runner then reports none (contracts/changes/VM-STAND.md).
     `subscriptions.usage_unknown` (ADR-103 §1) is the constant true, sent by every hub that accepts `usage.subscription_unknown`; absent from an older hub.
     `subscriptions.usage_parts` is the constant true, sent by every hub that accepts `usage.parts`; absent from an older hub, and a runner then leaves them out.
     `subscriptions.run_usage_records` is the constant true, sent by every hub that accepts `run_usage.subscription_id`; absent from an older hub, and a runner then leaves it out.
@@ -8273,7 +8284,11 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
 - `item_kind`: `vm_state`
   - Body: `{vm_id,wg_id,state,golden_version,cpus,memory_mib,disk_gib,at,upgrade?,replaced_by?}`
   - Effect: `vm` row; `upgrade` (absent: unchanged, `null`: current) is the switch status of an outdated workgroup VM (`holds[]`: `{reason,session_id?,since,checkpoint_at?}`, `checkpoint_at` only with `checkpoint_impossible`, HOT-24) and `replaced_by` names its successor on the `deleted` report – the hub moves a workgroup default or task choice of the old VM to it (ADR-093 §3);
-    for a device that did not announce `vm.choice` (one VM per wg and device): `assigning`/`running` with a wg sets `session.vm_id` of the device's open sessions of that wg (a `session_transition` of an open session without VM takes it too)
+    for a device that did not announce `vm.choice` (one VM per wg and device): `assigning`/`running` with a wg sets `session.vm_id` of the device's open sessions of that wg (a `session_transition` of an open session without VM takes it too);
+    the hub keeps `at` of the report that brought the VM to `stopped` in `vm.stopped_at` and clears it with any other state
+- `item_kind`: `goldens` **(VM-STAND)**
+  - Body: `{at,goldens:[{version,state:"building"|"ready"|"retired",built_at,allocated_bytes}]}` (at most 32, the newest first; `allocated_bytes` null while it is built), named only while the device state carries `report_goldens`
+  - Effect: the whole set of golden images on the device replaces the one before in `device.goldens`, unless that one is newer
 - `item_kind`: `access_refused` **(new, ADR-818 §5)**
   - Body: `{session_id,seq,reason:"not_released"|"sealed_use"|"record_invalid"|"token_expired"|"unreadable"|"missing"|"order_invalid"|"model_not_served"|"logs_read"}`
   - Effect: the runner's own check refused the access order `seq` of a session, so it provisioned nothing for it and takes no other access in its place (`logs_read`: an order of DFX access for a task that has read production logs, or whose claim the hub refused, ADR-775 §3 - the hub keeps no limit for it and only decides again; `device:session`;

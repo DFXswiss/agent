@@ -6,7 +6,7 @@ import { isRecord } from '../registry';
 
 export interface VmStand {
   readonly golden_version: string;
-  /** The device has a newer golden and reported that the VM waits for the switch to it. */
+  /** The VM has an older golden than its device; also true for one set aside, which waits for no switch. */
   readonly outdated: boolean;
   /** Every bound session that has not ended, per state: also the suspended ones, which `sessions` of the VM leaves
    *  out because they take no place on it. */
@@ -30,6 +30,8 @@ export interface DeviceGolden {
   /** The first VMs cloned from it that are still on the device, by ID, and the number of all of them. */
   readonly kept_by: readonly string[];
   readonly kept_by_total: number;
+  /** How many of them were set aside after a failed restart: their disk is kept for the analysis. */
+  readonly set_aside_total: number;
 }
 
 export interface DeviceGoldens {
@@ -65,6 +67,7 @@ function goldenOf(value: unknown): DeviceGolden | null {
   if (!isRecord(value) || typeof value.version !== 'string' || !isTimeOrNull(value.built_at)) return null;
   const state = GOLDEN_STATES.find((known) => known === value.state);
   if (state === undefined || !isCountOrNull(value.allocated_bytes) || !isCount(value.kept_by_total)) return null;
+  if (!isCount(value.set_aside_total)) return null;
   if (!Array.isArray(value.kept_by) || !value.kept_by.every((id): id is string => typeof id === 'string')) return null;
   return {
     version: value.version,
@@ -73,6 +76,7 @@ function goldenOf(value: unknown): DeviceGolden | null {
     allocated_bytes: value.allocated_bytes,
     kept_by: value.kept_by,
     kept_by_total: value.kept_by_total,
+    set_aside_total: value.set_aside_total,
   };
 }
 

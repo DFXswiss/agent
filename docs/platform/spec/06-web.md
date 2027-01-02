@@ -5291,6 +5291,7 @@ all still shown, in these places:
   Each figure shows only where the runner reports it, the region not at all without any; for an offline device it says that the figures are its last report.
   Below it the same closed values list "VM images on this device" / "VM-Images auf diesem Gerät" (`goldens`, contracts/changes/VM-STAND.md), at most ten: the version, "Being built", "In use" or "Replaced", its written disk, when it was built, how many VMs were copied from it and the first three of them, each with the copy control of its ID.
   A device that reported none yet has no such list.
+  VMs set aside among them are counted beside that number ("1 set aside after a failed restart", `set_aside_total`); each such VM stands in the group "Set aside" with the reason it stays.
   The values of an agent or reserve VM name what keeps it (`stand`): every bound session per state, also the suspended ones ("Suspended: 3"), its image version, its written disk, since when it is stopped and each cause that holds it with its number and since when.
   A VM the hub calls outdated also says "Older image" / "Älteres Image" in its line; an older hub without `stand` shows its one number of sessions as before.
   After the values of the host, a block "Scheduling: central work starts waiting" of its own shows the device's central waits, the oldest wait and the reasons in words in one line that wraps, each label beside its value (a device with every reason keeps its page within the calm height).

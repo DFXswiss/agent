@@ -39,6 +39,14 @@ DISK_SQL = (
     " AND m.entity_id = l.entity_id AND m.ts = l.ts WHERE l.entity_kind = 'vm' AND l.entity_id = {vm})"
 )
 """The written blocks of the disk of the VM `{vm}` by its newest sample: two probes of primary keys."""
+OUTDATED_SQL = (
+    "(v.upgrade IS NOT NULL OR EXISTS (SELECT 1 FROM hub.device g WHERE g.id = v.device_id AND g.goldens @>"
+    " jsonb_build_object('goldens', jsonb_build_array("
+    "jsonb_build_object('version', v.golden_version, 'state', 'retired')))))"
+)
+"""Whether the VM `v` has an older golden than its device: the device reported it as waiting for or at the switch, or
+it reported the VM's golden as retired. The second names a VM set aside after a failed restart (HOT-34), which keeps its
+retired golden and has no `upgrade` from a runner before PR-5895. A probe of a primary key."""
 
 
 def occupying(states: Mapping[str, int] | None) -> int:
@@ -67,8 +75,8 @@ def stand_json(
     outdated: bool,
     disk: int | None,
 ) -> dict[str, Any]:
-    """`common.json#/$defs/vm_stand` of one workgroup or pool VM. `outdated`: the device last reported it as waiting for
-    or at the switch to a newer golden (`hub.vm.upgrade`), as `outdated_total` of a workgroup counts it."""
+    """`common.json#/$defs/vm_stand` of one workgroup or pool VM; `outdated` is its `OUTDATED_SQL`. `outdated_total` of
+    a workgroup counts only the VMs the device reported (`hub.vm.upgrade`)."""
     return {
         "golden_version": golden,
         "outdated": outdated,

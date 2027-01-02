@@ -53,6 +53,7 @@ describe('the golden images of a device', () => {
       { ...goldens, items: [{ ...item, allocated_bytes: -1 }] },
       { ...goldens, items: [{ ...item, kept_by: [1] }] },
       { ...goldens, items: [{ ...item, kept_by_total: null }] },
+      { ...goldens, items: [{ ...item, set_aside_total: null }] },
     ]) {
       expect(deviceGoldensOf(bad), JSON.stringify(bad)).toBeNull();
     }

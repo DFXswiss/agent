@@ -4633,6 +4633,7 @@ describe('platform overview: what keeps a VM and a golden image on a device (VM-
         allocated_bytes: 12 * GIB,
         kept_by: [],
         kept_by_total: 0,
+        set_aside_total: 0,
       },
       {
         version: '2026.12.20-1',
@@ -4641,6 +4642,7 @@ describe('platform overview: what keeps a VM and a golden image on a device (VM-
         allocated_bytes: 11 * GIB,
         kept_by: [KEPT],
         kept_by_total: 1,
+        set_aside_total: 1,
       },
     ],
   };
@@ -4675,6 +4677,10 @@ describe('platform overview: what keeps a VM and a golden image on a device (VM-
     expect(images[0]).toHaveTextContent('0 VMs copied from it');
     expect(images[1]).toHaveTextContent('Disk: 11 GiB');
     expect(images[1]).toHaveTextContent('1 VM copied from it');
+    expect(within(images[0]!).queryByTestId('platform-fleet.golden.set-aside')).toBeNull();
+    expect(within(images[1]!).getByTestId('platform-fleet.golden.set-aside')).toHaveTextContent(
+      '1 set aside after a failed restart',
+    );
     // the VM that keeps it is named with the copy control of its ID, never by the ID itself
     expect(within(images[1]!).getAllByTestId(/^platform-fleet\.golden\.vm/).length).toBeGreaterThan(0);
     expect(images[1]!.textContent).not.toContain(KEPT);

@@ -10,6 +10,8 @@ Nothing named its golden in the platform overview, since when it was stopped, no
 - `api/platform-fleet.response.json`, `api/org-devices.response.json` and `vm_load` of `api/objects.json` (`GET /v1/workgroups/{wg}`): optional `stand` of an agent or pool VM.
   The count `sessions` beside it keeps its meaning.
 - `api/platform-fleet.response.json`: optional `goldens` per device, null until it reported them, with the VMs that keep each (`kept_by` at most 20, `kept_by_total` all).
+  `set_aside_total` counts those of them that were set aside after a failed restart: their disk is kept for the analysis, and no switch ends their stay.
+  `outdated` is also true for a VM whose golden the device reported as retired, so it holds for a VM set aside too, also from a runner that does not report the hold `set_aside` (PR-5895).
 - `outbox/goldens.json` (new item kind `goldens`): the whole set of golden images on the device with their measured size.
 - `api/device-state.response.json`: optional `report_goldens`, the constant true.
 - `ws/sse/platform_fleet.json`: the empty frame `platform_fleet` to the platform admins after the stored overview took such a report.

@@ -142,9 +142,9 @@ def test_the_newest_report_of_the_goldens_is_shown_with_what_keeps_each(outbox: 
     assert shown[outbox.device.id] == {
         "reported_at": newest["body"]["at"],
         "items": [
-            {**found[0], "kept_by": [], "kept_by_total": 0},
-            {**found[1], "kept_by": [current], "kept_by_total": 1},
-            {**found[2], "kept_by": [old], "kept_by_total": 1},
+            {**found[0], "kept_by": [], "kept_by_total": 0, "set_aside_total": 0},
+            {**found[1], "kept_by": [current], "kept_by_total": 1, "set_aside_total": 0},
+            {**found[2], "kept_by": [old], "kept_by_total": 1, "set_aside_total": 0},
         ],
     }
     assert shown[outbox.scene.other_device.id] is None
@@ -155,15 +155,43 @@ def test_the_newest_report_of_the_goldens_is_shown_with_what_keeps_each(outbox: 
     assert (retired["state"], retired["kept_by"], retired["kept_by_total"]) == ("retired", [], 0)
 
 
+def test_a_vm_set_aside_is_named_among_what_keeps_a_retired_golden(outbox: Outbox) -> None:
+    """HOT-34: a runner from before PR-5895 reports no `upgrade` and no hold for it. It is outdated all the same, in
+    every answer, and the golden says how many of its VMs are set aside."""
+    reader = operator(outbox)
+    aside, current = new_vm(), new_vm()
+    broken = sample("vm", aside, outbox.now(-1), state="broken", disk_used_bytes=5 * GIB)
+    outbox.ok(
+        outbox.vm(1, aside, state="stopped"),
+        outbox.vm(2, current, golden_version="golden-2"),
+        item(3, "metrics", {"samples": [broken]}),
+        report(outbox, 4, golden("golden-2"), golden("golden-1", "retired")),
+    )
+    bound(outbox, aside, "suspended")
+    found = overview(reader)
+    vms = {row["vm_id"]: row for row in found["vms"]}
+    assert (vms[aside]["group"], vms[aside]["broken"]) == ("broken", True)
+    shown = vms[aside]["stand"]
+    assert (shown["outdated"], shown["holds"], shown["disk_used_bytes"]) == (True, [], 5 * GIB)
+    assert shown["sessions"] == {"suspended": 1}
+    assert vms[current]["stand"]["outdated"] is False
+    items = {row["device_id"]: row["goldens"] for row in found["devices"]}[outbox.device.id]["items"]
+    assert [(row["kept_by"], row["set_aside_total"]) for row in items] == [([current], 0), ([aside], 1)]
+    member = outbox.scene.reader.browser.get(f"/v1/workgroups/{outbox.desk.wg}").json()
+    own = {row["vm_id"]: row["stand"] for device in member["devices"] for row in device["vms"]}
+    assert (own[aside], own[current]["outdated"]) == (shown, False)
+
+
 def test_a_golden_names_at_most_so_many_vms() -> None:
     clones = [
-        {"vm_id": f"vm-{number:08x}", "stand": {"golden_version": "g"}} for number in range(goldens.KEPT_BY_MAX + 5)
+        {"vm_id": f"vm-{number:08x}", "broken": number < 2, "stand": {"golden_version": "g"}}
+        for number in range(goldens.KEPT_BY_MAX + 5)
     ]
     found = goldens.goldens_json({"at": "2027-01-02T10:00:00.000Z", "goldens": [golden("g")]}, reversed(clones))
     assert found is not None
     [shown] = found["items"]
     assert shown["kept_by"] == [vm["vm_id"] for vm in clones[: goldens.KEPT_BY_MAX]]
-    assert shown["kept_by_total"] == len(clones)
+    assert (shown["kept_by_total"], shown["set_aside_total"]) == (len(clones), 2)
 
 
 @pytest.mark.parametrize("body", [{"goldens": []}, {"at": "2027-01-02T10:00:00.000Z", "goldens": [{"version": "g"}]}])
