@@ -60,7 +60,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.http.timing import TimedConnection
 from agent_hub.stream.bus import DELIVERY, DELIVERY_CHANNEL
-from agent_hub.webhooks.deliveries import Delivery
+from agent_hub.webhooks.deliveries import INSTALLATION_EVENTS, REPOSITORY_ACTIONS, Delivery
 
 SECRET_BYTES = 32
 MAX_ACTIVE = 20
@@ -270,6 +270,21 @@ def advance(connection: Any, seq: int, now: datetime, *, installation: bool = Fa
         " WHERE id = 1 AND seq < %(seq)s",
         {"seq": seq, "now": now, "installation": installation},
     )
+
+
+ONLY_SPACED = (
+    "SELECT NOT EXISTS (SELECT 1 FROM hub.github_delivery_raw x LEFT JOIN hub.github_hook h ON h.id = x.hook_id"
+    " WHERE x.seq > %s AND x.seq <= %s AND (x.event = ANY (%s)"
+    " OR (x.event = 'repository' AND x.action = ANY (%s) AND COALESCE(h.kind, 'owner') <> 'app')))"
+)
+"""A range of the primary key: what the relays handed on since this process last read their position."""
+
+
+def only_spaced(connection: Any, after: int, upto: int) -> bool:
+    """Whether the stored deliveries after `after` up to `upto` that changed what an installation reaches were all
+    `repository` deliveries of an `app` hook, whose asks of GitHub are spaced (`relay.Step.spaced`)."""
+    values = (after, upto, sorted(INSTALLATION_EVENTS), sorted(REPOSITORY_ACTIONS))
+    return bool(connection.execute(ONLY_SPACED, values).fetchone()[0])
 
 
 def _active(now: datetime) -> tuple[str, dict[str, Any]]:

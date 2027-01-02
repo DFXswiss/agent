@@ -107,7 +107,8 @@ the merge writer, the coordination writes and the approval check - takes its tok
   (`binding.FURTHER_BOUND`). The installation of a repository is the one on its owner's account; its permissions, its
   tokens and its rate guard are its own (`guard_of`). `verify_further` checks each of them in the job `dfx_app.verify`
   after the provider's own verification, and before each answer of `installed_repositories` while one is open
-  (`further_pending`): it had no definite result since the start, a refusal or its naming, or an earlier one of two
+  (`further_pending`): GitHub did not answer its last check, so what is kept of it may lack a repository made since, it
+  had no definite result since the start, a refusal or its naming, or an earlier one of two
   checks at once contradicted the later one after it had ended, or was refused while it still asked, or a good result
   was cut by an answer that arrived after its check was sent, or not taken as a definite refusal arrived after its
   check was sent (`_take_further`).
@@ -597,8 +598,8 @@ class DfxAppProvider:
         """The verified further installations by their ID (module docstring, "Further installations"). Never changed in
         place: every change puts a new mapping here under the lock, so `further_on` reads it without the lock."""
         self._further_open: frozenset[int] | None = None
-        """The named installations without a definite result, or whose checks at once contradicted each other
-        (`_take_further`); None while no list was read since the provider's own binding was last refused
+        """The named installations whose last check has no definite result, or whose checks at once contradicted each
+        other (`_take_further`); None while no list was read since the provider's own binding was last refused
         (`further_pending`)."""
         self._further_naming = threading.Lock()
         """Held by `verify_further` while it reads the organization's list and takes it, never during a request to
@@ -1402,8 +1403,9 @@ class DfxAppProvider:
         return found
 
     def further_pending(self) -> bool:
-        """Whether a further installation the organization named may be missing from `installed_repositories`: it has no
-        definite answer yet (`TRANSIENT`), or two checks at once left it open (`_take_further`), from memory."""
+        """Whether a further installation the organization named, or some of its repositories, may be missing from
+        `installed_repositories`: its last check has no definite answer (`TRANSIENT`), or two checks at once left it
+        open (`_take_further`), from memory."""
         still = self._further_open  # read once: another thread may replace it meanwhile
         return self._further_binding is not None and (still is None or bool(still))
 
@@ -1431,7 +1433,10 @@ class DfxAppProvider:
         with self._further_naming:
             try:
                 chosen = listed(self.tenant, self.identity.app_id)
-            except Exception:  # nothing of a failed read is named
+            except Exception:  # nothing of a failed read is named, and no installation is checked
+                with self._lock:
+                    if self._further_open is not None:
+                        self._further_open |= frozenset(self._further_named)
                 raise DfxAppError("binding_unavailable") from None
             ambiguous = any(item.ambiguous for item in chosen)
             wanted = {
@@ -1519,7 +1524,8 @@ class DfxAppProvider:
         this, still = frozenset({installation_id}), self._further_open or frozenset()
         kept = self._further.get(installation_id)
         if not isinstance(result, Further) and result in TRANSIENT:
-            self._further_open = still if kept is not None else still | this
+            # also with a kept verification: its list may lack a repository made since (Review 2 of #5708)
+            self._further_open = still | this
             return result
         if not isinstance(result, Further):
             self._refusal_arrived(installation_id)

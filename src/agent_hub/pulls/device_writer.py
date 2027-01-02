@@ -46,8 +46,10 @@ the first that applies:
   then has the fork for its `home`, the only place the acting account can write; a new pull request has the repository,
   where the hub knows its head there;
 - `unread`: the hub does not know whether one of them could: GitHub never answered what the platform's App reaches, its
-  last answer may lack the repositories of this owner (`partial_at`, as `github_access.Seen.decides`), or the workgroup
-  may use another App, of whose installation the hub keeps nothing;
+  last answer does not name the repository and may lack some (`partial_at`: a further installation could not be
+  verified, and a new repository of an owner the answer names may be one of those) or is older than a delivery that
+  made, renamed or moved it (`_TOLD_SINCE`), or the workgroup may use another App, of whose installation the hub keeps
+  nothing;
 - `unknown`: nothing the hub keeps says whether the head of a new pull request is in the repository, or, outside the
   core repositories, where the head of the acting account's open pull request is. Only a pull request needs a branch
   that exists; a commit or a push makes it;
@@ -95,8 +97,9 @@ merge or change protected paths follows from the task and the paths, never from 
 branch has, the branch's row of `hub.core_branch_place` by its key and, for a core repository, the newest
 lost push by four entries of `gh_delivery_gap_lost`, the pull request by its number there and in `hub.covered_pull`
 (`covered_repo_name`), the open pull requests there (`covered_pull_open`) with the mirror's row by its number,
-`github_enablement_wg` with the records by their keys and the organization's row of `hub.installation_reach`. Nothing
-is written. The App's identity is read once, when the hub starts (`APP_ID`).
+`github_enablement_wg` with the records by their keys and the organization's row of `hub.installation_reach`. Only for a
+repository that row does not name it also reads the deliveries stored since that answer, by
+`github_delivery_raw_received` and at most `TOLD_MAX`. Nothing is written. The App's identity is read once, when the hub starts (`APP_ID`).
 """
 
 from __future__ import annotations
@@ -113,6 +116,7 @@ from agent_hub.device.access import DeviceView
 from agent_hub.dfx_app import identity
 from agent_hub.ghmirror import losses
 from agent_hub.pulls.covered.created import UNREAD
+from agent_hub.webhooks import deliveries
 
 Connection = psycopg.Connection[Any]
 BRANCH, PULL, CHANGE = "branch", "pull", "change"
@@ -169,6 +173,21 @@ _NEWEST: LiteralString = (
 _LAST: LiteralString = " ORDER BY h.operation_id DESC LIMIT 1"
 """The write of the branch whose operation began last (`_NEWEST`), one row of an index: where it does not count, no
 earlier one does."""
+TOLD_MAX = 5000
+"""The newest stored deliveries `_TOLD_SINCE` looks through at most, above an hour of them at the highest day's rate
+(`agent_hub.webhooks.relay.PASS_LIMIT`), while the hub asks GitHub every 300 seconds."""
+NAMING = tuple(sorted(deliveries.REPOSITORY_ACTIONS - {"deleted"}))
+"""The actions of a `repository` delivery that give a repository the name it carries."""
+_TOLD_SINCE: LiteralString = (
+    "(SELECT count(*) >= %(most)s OR coalesce(bool_or(d.event = 'repository' AND d.repository = %(name)s"
+    " AND d.action = ANY (%(naming)s)), false) FROM (SELECT x.event, x.action, x.repository"
+    " FROM hub.github_delivery_raw x WHERE x.received_at > i.read_at - interval '1 minute'"
+    " ORDER BY x.received_at DESC LIMIT %(most)s) d)"
+)
+"""Whether GitHub told of a repository of this name after the kept answer `i`, or in the minute before it, in which that
+answer may have been on its way: the answer then does not say that no App reaches it (Review 2 of #5708). Of the stored
+deliveries, so it holds from the moment one is accepted, for every process of the hub and however long the next ask
+waits (`agent_hub.pulls.linked.Spacing`). More deliveries than it looks through say nothing either."""
 READ = (
     "SELECT s.wg_id,"
     " EXISTS (SELECT 1 FROM hub.core_pull p JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
@@ -179,9 +198,8 @@ READ = (
     "   AND (z.owned IS NULL OR n.began >= z.owned) END, false)),"
     " w.id, w.slug, coalesce(i.writes_at = i.read_at AND %(name)s = ANY (i.writable), false),"
     " (w.id IS NOT NULL AND (i.read_at IS NULL OR i.writes_at IS DISTINCT FROM i.read_at"
-    "  OR (%(name)s = ANY (i.repos) AND %(name)s <> ALL (i.writable || i.read_only))"
-    "  OR (coalesce(i.partial_at = i.read_at, false) AND NOT EXISTS (SELECT 1 FROM unnest(i.repos) AS n(name)"
-    "   WHERE split_part(n.name, '/', 1) = split_part(%(name)s, '/', 1)))))"
+    "  OR CASE WHEN %(name)s = ANY (i.repos) THEN %(name)s <> ALL (i.writable || i.read_only)"
+    f"  WHEN i.partial_at = i.read_at THEN true ELSE {_TOLD_SINCE} END))"
     f" OR EXISTS (SELECT 1{_ENABLED} AND a.app_id <> %(app)s),"
     f" o.id, o.slug, CASE WHEN {_KEPT} THEN b.present END, z.owned,"
     "  EXISTS (SELECT 1 FROM hub.core_head_write h WHERE h.repo_id = r.id AND h.branch = %(branch)s"
@@ -350,6 +368,8 @@ def device_writer(connection: Connection, view: DeviceView, device: UUID, repo: 
         "opened": asked.opened,
         "unread": UNREAD,
         "app": APP_ID,
+        "most": TOLD_MAX,
+        "naming": list(NAMING),
     }
     found = connection.execute(READ, values).fetchone()
     row = None if found is None else _Row(*found)

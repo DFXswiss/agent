@@ -47,7 +47,7 @@ that commit, in the order of arrival, from the relay's position (`hub.github_del
   process that sees a newer one than it was told of (`SEEN`) asks as well, so no ask is lost when the process that
   relayed the delivery stops before it, or is the old one of a rollout. Of the
   `repository` deliveries the relay does not trust only the first asks at once, those that follow it share one ask
-  (`Step.spaced`).
+  (`Step.spaced`), also in a process that only finds them relayed (`_seen`).
 
 One delivery is one transaction: the feed row, the hand-off and the move of the position commit together, so each
 stored delivery is handed on exactly once. A relay holds the try lock `store.RELAY_LOCK` and never waits for another
@@ -345,18 +345,27 @@ class _Seen:
     """The newest delivery about an installation this process was told of, by its `seq`; 0 at its start."""
 
     seq: int = 0
+    read: int | None = None
+    """The relays' position this process read last; None before its first pass."""
 
 
 SEEN = _Seen()
 
 
-def _seen(before: int) -> None:
+def _seen(context: Any, before: int, position: int) -> None:
     """Have the job ask GitHub when another process relayed a delivery about an installation: that one may have stopped
     before it asked, and its memory is not this one's. What the delivery told is not known here (`linked.UNSAID`). The
-    first pass of a process asks for the same reason where there ever was such a delivery."""
+    first pass of a process asks for the same reason where there ever was such a delivery. The asks are spaced as the
+    relaying process's own where every such delivery since the position this process knew is one whose number is not the
+    hub's to bound (`store.only_spaced`, Review 2 of #5708). `position` is the one it knows from now on."""
     if before > SEEN.seq:
+        spaced = False
+        if SEEN.read is not None and not APP_HOOK_HANDOFF:
+            with transaction(context.pool) as connection:
+                spaced = store.only_spaced(connection, SEEN.read, before)
         SEEN.seq = before
-        linked.installation_told((linked.UNSAID,))
+        linked.installation_told((linked.UNSAID,), spaced=spaced)
+    SEEN.read = position
 
 
 def relay_one(connection: Any, now: datetime, *, count_contained: bool = False) -> Step | Idle:
@@ -418,7 +427,7 @@ def drain(
                 step = relay_one(connection, now_of(), count_contained=counted)
             if isinstance(step, Idle):
                 position = step.position
-                _seen(step.before)
+                _seen(context, step.before, step.position)
                 break
             if step is BUSY:
                 if busy is not None:
@@ -430,7 +439,7 @@ def drain(
             handoff.enqueue(step.reads)
             if step.named is not None:
                 signal.note(context, *step.named)
-            _seen(step.before)
+            _seen(context, step.before, step.seq)
             if step.installation is not None:
                 SEEN.seq = max(SEEN.seq, step.seq)
                 linked.installation_told(step.installation, spaced=step.spaced)

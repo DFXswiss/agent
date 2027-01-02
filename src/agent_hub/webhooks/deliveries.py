@@ -231,14 +231,14 @@ _LISTED_ACTIONS: Mapping[str | None, tuple[str, str]] = {
     "removed": ("repositories_removed", LOST),
 }
 """The list an action of `installation_repositories` names, and which way its repositories changed."""
-_REPOSITORY_ACTIONS = frozenset({"created", "deleted", "renamed", "transferred"})
+REPOSITORY_ACTIONS = frozenset({"created", "deleted", "renamed", "transferred"})
 """The actions of a `repository` delivery that change which names an installation reaches. GitHub sends no installation
 event for a renamed repository, nor for every new one of an installation of all repositories."""
 
 
 def changes_installation(event: str, action: str | None) -> bool:
     """Whether a delivery says that what an installation reaches or may do changed, so the hub asks GitHub again."""
-    return event in INSTALLATION_EVENTS or (event == "repository" and action in _REPOSITORY_ACTIONS)
+    return event in INSTALLATION_EVENTS or (event == "repository" and action in REPOSITORY_ACTIONS)
 
 
 def installation_tells(event: str, payload: Mapping[str, Any]) -> tuple[tuple[str, str, str], ...]:
@@ -269,7 +269,7 @@ def _repository_tells(action: str | None, payload: Mapping[str, Any]) -> tuple[t
     """`installation_tells` of a `repository` delivery: the payload names the repository as it is now, and in `changes`
     the old name of a renamed one or the old owner of a transferred one."""
     name = repo_of(payload)
-    if name is None or action not in _REPOSITORY_ACTIONS:
+    if name is None or action not in REPOSITORY_ACTIONS:
         return ()
     if action == "deleted":
         return ((NAME, LOST, name),)

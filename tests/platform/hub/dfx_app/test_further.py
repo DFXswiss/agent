@@ -12,6 +12,7 @@ whose refusal ends them all.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import itertools
 import logging
 import threading
@@ -1268,6 +1269,27 @@ def test_without_an_answer_since_the_start_the_reach_says_so_and_is_asked_again_
     now[0] += INSTALLED_RETRY_SECONDS
     scope.refresh_installed()
     assert (scope.reaches(GIFT), scope.decides(GIFT), scope.decides("nobody/site")) == (True, True, True)
+
+
+@pytest.mark.parametrize("failing", ["gifts", "database", "listing"])
+def test_a_kept_list_github_did_not_confirm_is_no_complete_answer(
+    world: World, key: rsa.RSAPrivateKey, failing: str
+) -> None:
+    """Review 2 of #5708: the further installation was verified, a repository is added to it, and the check that would
+    read it fails. What is kept stays reachable, yet the answer says that it may lack some, until the next ask after
+    GitHub answers again. Red before: the old list counted as complete."""
+    made = _verified(world, key)
+    world.gifts.selected = frozenset({"shop", "shop-api", "new"})
+    world.failing.append(failing)
+    with contextlib.suppress(DfxAppError):
+        made.verify_further()
+    found = made.reach()
+    assert found is not None
+    assert (GIFT in found[0], "gift-org/new" in found[0], found[1]) == (True, False, True)
+    world.failing.clear()
+    found = made.reach()
+    assert found is not None
+    assert (GIFT in found[0], "gift-org/new" in found[0], found[1]) == (True, True, False)
 
 
 def test_a_check_that_ends_after_the_answer_never_makes_it_look_complete(

@@ -1171,10 +1171,12 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     `GET /v1/device/core-repos` answers from it (KONZEPT E-93) while `read_at` is younger than an hour (`agent_hub.pulls.tasks.INSTALLED_FRESH_S`), else with the core repositories alone, and a delivery's state is written for the organizations whose list names its repository.
     A failed ask keeps the last answer, and an older answer never replaces a newer one; the hub deletes no row (E-66)
     Names, rights and times of a row come from one answer; where `writes_at` is not `read_at`, as after an answer a hub of before kept, or a name is neither in `writable` nor in `read_only`, nobody knows the rights.
-    While `partial_at` is `read_at`, a repository of an owner the answer names nowhere is not known to be out of reach.
+    While `partial_at` is `read_at`, a repository the answer does not name is not known to be out of reach.
+    Nor is one that a `repository` delivery `created`, `renamed` or `transferred` named since `read_at` or in the minute before it (`github_delivery_raw`, `agent_hub.pulls.device_writer`).
     Once GitHub says that the installation is removed or suspended, `writable` is emptied and the repositories of its account join `read_only`, until a later answer.
+    `failed_at` keeps the time of that word, so an answer from before it that another process keeps afterwards is not taken.
     A delivery about an installation itself (`installation`, `installation_repositories`, `installation_target`) or about a new, deleted, renamed or transferred repository (`repository`) makes the job verify the installations again and ask GitHub at once (`agent_hub.pulls.linked.installation_told`); the ask every 300 seconds is the safety net.
-    Of the `repository` deliveries of an `app` hook only the first asks at once; those that follow it share one ask, at the latest 60 seconds after it.
+    Of the `repository` deliveries of an `app` hook only the first asks at once; those that follow it share one ask, at the latest 60 seconds after it, in each process of the hub.
     A change that ask finds and no delivery told of is logged as a defect of the event path, by the number of repositories (`agent_hub.pulls.linked.UNTOLD`): one about another account, another repository, another kind of change or the opposite one does not count.
 - Table: `pr_link_watch`
   - Columns: (`wg_id`,`epoch`,`tag`) PK → `pr_link` on delete cascade, `state` text (`clean`, `conflict`, `checking`, `merged`, `closed`), `conflict_key` text NULL (43 b64u), `checked_at` (the newest report that read the pull request - for a link whose first report was `checking`, that report - or the hub's own write below, whichever came last),

@@ -2800,6 +2800,40 @@ def test_an_installation_github_ended_is_no_writer_any_more(ops: Ops, core_org: 
     assert told() == (both, [], both)
 
 
+@pytest.mark.parametrize("end_first", [True, False], ids=["the end is kept first", "the grant is kept first"])
+@pytest.mark.parametrize("prior", [True, False], ids=["an earlier answer", "no row yet"])
+def test_an_answer_from_before_the_end_never_brings_the_rights_back(
+    ops: Ops, core_org: CoreOrg, *, prior: bool, end_first: bool
+) -> None:
+    """Review 2 of #5708: one process gets GitHub's grant, another one GitHub's word that the installation ended after
+    it, and they keep them in either order. The rights stay taken back until an answer from after the end. Red before:
+    the grant kept last restored them."""
+    core_org(ops.scene.org)
+    now = at(ops).timestamp()
+    facts = {NAME: RepositoryFacts(1, False, False, "main", writes=True)}
+
+    def grant(seconds: int) -> github_access.Answer:
+        on = now + seconds
+        return github_access.Answer(installed=frozenset({NAME}), answers=1, answered_on=on, facts=facts, facts_on=on)
+
+    def keep(answer: github_access.Answer) -> list[str]:
+        linked.STATE.kept = (0, 0)  # each of a process of its own
+        with transaction(ops.hub.pool) as connection:
+            linked.keep_installed(connection, ops.scene.org, answer)
+        return list(ops.desk.rows("SELECT writable FROM hub.installation_reach")[0][0])
+
+    if prior:
+        assert keep(grant(10)) == [NAME]
+    end = github_access.Answer(failures=1, failed_on=now + 30, ended=NAME.partition("/")[0])
+    for answer in (end, grant(20)) if end_first else (grant(20), end):
+        kept = keep(answer)
+    assert kept == []
+    # one process had both, and an answer from between them comes last
+    assert keep(replace(grant(20), failures=1, failed_on=now + 50, ended=NAME.partition("/")[0])) == []
+    assert keep(grant(40)) == []
+    assert keep(grant(60)) == [NAME]
+
+
 @pytest.mark.parametrize("told", ["never", "before", "right behind", "of another account", "of its return"])
 def test_an_ended_installation_only_the_timed_ask_found_is_logged_once(
     ops: Ops, core_org: CoreOrg, caplog: pytest.LogCaptureFixture, told: str

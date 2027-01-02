@@ -1309,7 +1309,8 @@ def installation_told(changes: tuple[Change, ...], *, spaced: bool = False) -> N
     delivery is lost, the timed ask is the safety net (KONZEPT E-105), and what that one finds is logged (`_keep`,
     `UNTOLD`). `changes` is what the delivery says changed, only to tell such a find from a change it told of. With
     `spaced` only the first of several asks at once (`Spacing`); what the others told is asked for by the next pass,
-    whatever begins it."""
+    whatever begins it. Until then no branch of a repository they name goes to a fork: the answer that is kept is
+    older than its delivery (`agent_hub.pulls.device_writer`, `_TOLD_SINCE`)."""
     TOLD.tell(changes)
     wait = SPACING.wait() if spaced else 0.0
     if wait is not None:
@@ -1345,11 +1346,14 @@ _ANSWERED: LiteralString = (
     " writable = EXCLUDED.writable, read_at = EXCLUDED.read_at, writes_at = EXCLUDED.writes_at,"
     " partial_at = EXCLUDED.partial_at,"
     " failed_at = GREATEST(r.failed_at, EXCLUDED.failed_at)"
-    " WHERE r.read_at IS NULL OR r.read_at < EXCLUDED.read_at"
+    " WHERE (r.read_at IS NULL OR r.read_at < EXCLUDED.read_at)"
+    " AND NOT (r.writable = '{}' AND coalesce(r.failed_at > EXCLUDED.read_at, false))"
 )
 """Keep a new answer of GitHub on the installation's repositories, only over an older one (another process may keep an
 older answer later): the list, those of it the installation may only read and those it may write, and its time; a failed
-ask keeps its newest time."""
+ask keeps its newest time. Nor over the word that the installation ended (`_ENDED`), which leaves nothing writable and
+the time of its ask in `failed_at`: an answer from before it would bring the rights back. A plain failure on a row that
+names nothing writable looks the same, so an older answer another process keeps after it waits for the next one."""
 _FAILED: LiteralString = (
     "INSERT INTO hub.installation_reach AS r (org_id, repos, read_at, failed_at) VALUES (%s, '{}', NULL, %s)"
     " ON CONFLICT (org_id) DO UPDATE SET failed_at = GREATEST(r.failed_at, EXCLUDED.failed_at)"
@@ -1521,7 +1525,7 @@ def keep_installed(connection: Connection, org_id: str, answer: github_access.An
         at = _on(answer.answered_on)
         partial = at if answer.partial else None
         connection.execute(_ANSWERED, (org_id, list(said), *rights, at, at, partial, _on(answer.failed_on)))
-    else:  # the caller keeps only what changed: no new answer, so a new failed ask
+    if answer.failed_on is not None:  # also where the row did not take the answer: the time of an end is never lost
         connection.execute(_FAILED, (org_id, _on(answer.failed_on)))
     if answer.ended is not None:
         connection.execute(_ENDED, (answer.ended, org_id, _on(answer.failed_on)))

@@ -53,7 +53,9 @@ the workgroup, and what the installation reaches."""
 GAPS = 20_000
 OUTSIDE = "someone-else/tool"
 LACKING = "another-owner/tool"
-"""A repository of an owner the kept answer, which may lack some, does not name: all its names are looked through."""
+"""A repository the kept answer does not name: the deliveries since that answer are looked through."""
+DELIVERIES = 6_000
+"""The deliveries stored since that answer, more than the statement looks through (`device_writer.TOLD_MAX`)."""
 EARLY = UUID("00000000-0001-7000-8000-000000000000")
 """The event of a write long before every other one."""
 SEEDED = (
@@ -66,6 +68,7 @@ SEEDED = (
     "hub.gh_pull",
     "hub.installation_reach",
     "hub.gh_delivery_gap",
+    "hub.github_delivery_raw",
 )
 _PULLS = """
 INSERT INTO hub.{table} SELECT (jsonb_populate_record(p, jsonb_build_object('id', gen_random_uuid(), 'number', 100 + i,
@@ -105,6 +108,16 @@ SELECT 'app:agent', 'gap-' || i, 'push', 502, 'failed', now() - interval '1 year
 FROM generate_series(1, %s) i
 """
 """The lost pushes of the core repository and of none (`GAPS`), all from before the kept places."""
+_DELIVERIES = """
+INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, action, owner, repository, headers, body, size,
+  digest, received_at)
+SELECT i, 'd-' || i, gen_random_uuid(), 'push', NULL, 'someone-else', 'someone-else/repo-' || i %% 500,
+  jsonb_build_object('user-agent', repeat('x', 600)), b.body, octet_length(b.body), sha256(b.body),
+  now() - interval '30 seconds' + i * interval '1 millisecond'
+FROM generate_series(1, %s) i, LATERAL (SELECT convert_to(string_agg(md5(i || '-' || n), ''), 'UTF8') AS body
+  FROM generate_series(1, 50) n) b
+"""
+"""Deliveries of 1600 bytes, which stand in the row itself: larger ones are kept beside it and cost the read less."""
 
 
 def _filled(ops: Ops, repo_id: str, outside: str) -> None:  # noqa: F811
@@ -124,7 +137,7 @@ def _filled(ops: Ops, repo_id: str, outside: str) -> None:  # noqa: F811
     for index in range(APPS):
         record(ops, app=OTHER_APP + index, slug=f"other-app-{index}")
     reach(ops, *(f"someone-else/repo-{index}" for index in range(REPOS)), OUTSIDE, REPO.lower())
-    ops.desk.execute("UPDATE hub.installation_reach SET partial_at = read_at")
+    ops.desk.execute(_DELIVERIES, DELIVERIES)
 
 
 @pytest.fixture

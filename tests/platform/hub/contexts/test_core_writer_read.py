@@ -755,8 +755,9 @@ def test_an_app_whose_right_to_write_the_kept_answer_does_not_say_is_a_gap(ops: 
 
 def test_an_answer_that_may_lack_repositories_refuses_no_writer(ops: Ops) -> None:
     """Review 2 of #5535: a further installation could not be verified, so the kept list does not name its repositories.
-    That is no word that nobody writes them. An owner the list names is complete, and so is a later full answer. Red
-    before: `no_writer`, and the branch went to a fork."""
+    That is no word that nobody writes them, also for an owner the list names: what is kept of that installation may be
+    older than a new repository (Review 2 of #5708). A later full answer is. Red before: `no_writer`, and the branch
+    went to a fork."""
     record(ops)
     client = ops.fleet.client(ops.device)
     _task, session = ops.session()
@@ -764,10 +765,62 @@ def test_an_answer_that_may_lack_repositories_refuses_no_writer(ops: Ops) -> Non
     missing, listed = path(session, "someone-else/tool"), path(session, "example-org/two")
     assert [error(client.get(ask)) for ask in (missing, listed)] == [none("no_writer")] * 2
     ops.desk.execute("UPDATE hub.installation_reach SET partial_at = read_at")
-    assert [error(client.get(ask)) for ask in (missing, listed)] == [none("unread"), none("no_writer")]
+    assert [error(client.get(ask)) for ask in (missing, listed)] == [none("unread")] * 2
     moved = "read_at = read_at + interval '1 second', writes_at = writes_at + interval '1 second'"
     ops.desk.execute(f"UPDATE hub.installation_reach SET {moved}")
-    assert error(client.get(missing)) == none("no_writer")
+    assert [error(client.get(ask)) for ask in (missing, listed)] == [none("no_writer")] * 2
+
+
+def delivered(ops: Ops, event: str, action: str | None, name: str, seconds: float) -> None:
+    """A delivery about the repository `name`, stored `seconds` after the kept answer."""
+    ops.desk.execute(
+        "INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, action, owner, repository, headers,"
+        " body, size, digest, received_at) SELECT (SELECT coalesce(max(seq), 0) + 1 FROM hub.github_delivery_raw),"
+        " %s, %s, %s, %s, split_part(%s, '/', 1), %s, '{}', '{}', 2, sha256('{}'), i.read_at + %s * interval '1 second'"
+        " FROM hub.installation_reach i",
+        new_id(),
+        new_id(),
+        event,
+        action,
+        name,
+        name,
+        seconds,
+    )
+
+
+def test_an_answer_older_than_a_repository_refuses_no_writer(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #5708: a second repository is made within the minute in which the asks of GitHub are spaced. The kept
+    answer cannot name it, so the hub says that it does not know, from the moment the delivery is stored. Red before:
+    `no_writer`, and the first branch went to a fork for up to 59 seconds."""
+    writer = record(ops)
+    client = ops.fleet.client(ops.device)
+    _task, session = ops.session()
+    reach(ops, "example-org/one")
+    new, other = path(session, "Example-Org/New"), path(session, "example-org/other")
+    for event, action, name, seconds in (
+        ("repository", "created", "example-org/new", -61),  # the answer came after it
+        ("repository", "deleted", "example-org/new", 5),
+        ("repository", "edited", "example-org/new", 5),
+        ("push", None, "example-org/new", 5),
+    ):
+        delivered(ops, event, action, name, seconds)
+        assert error(client.get(new)) == none("no_writer"), (event, action)
+    delivered(ops, "repository", "created", "example-org/new", 5)
+    assert [error(client.get(ask)) for ask in (new, other)] == [none("unread"), none("no_writer")]
+    delivered(ops, "repository", "renamed", "example-org/other", -5)  # the answer may have been on its way
+    assert error(client.get(other)) == none("unread")
+    # the next answer names one of them, and not the other
+    reached = "repos = %s, writable = %s, read_at = read_at + interval '90 seconds'"
+    ops.desk.execute(
+        f"UPDATE hub.installation_reach SET {reached}, writes_at = read_at + interval '90 seconds'",
+        ["example-org/new"],
+        ["example-org/new"],
+    )
+    assert [error(client.get(ask)) for ask in (new, other)] == [named(writer), none("no_writer")]
+    # more deliveries than are looked through since the answer: nothing is known of a name
+    monkeypatch.setattr(device_writer, "TOLD_MAX", 1)
+    delivered(ops, "push", None, "example-org/new", 1)
+    assert error(client.get(other)) == none("unread")
 
 
 @pytest.mark.parametrize("cause", ["a deletion", "a lost push"])

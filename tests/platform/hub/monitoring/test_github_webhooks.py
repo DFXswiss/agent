@@ -570,6 +570,46 @@ def test_repository_deliveries_of_an_app_hook_ask_github_first_at_once_then_spac
     linked.TOLD.take()
 
 
+def test_another_process_spaces_its_asks_for_the_same_deliveries(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #5708: a second process of the hub only finds that the first one relayed a delivery. For repository
+    deliveries of an `app` hook it asks as seldom as the first one, and at once again when one about an installation
+    was among them, whichever came last. Red before: it asked at once for every one it found."""
+    woken: list[float] = []
+    now = [1000.0]
+    monkeypatch.setattr(linked, "wake_job", lambda _job, after: woken.append(after))
+    monkeypatch.setattr(linked, "_monotonic", lambda: now[0])
+    first, second = ((relay._Seen(), linked.Spacing()) for _ in range(2))
+    secret = secret_of(create_app(admin(watch)))
+    bind(watch, BOUND)
+    renamed = {**app_push("DFX-Org", BOUND), "action": "renamed"}
+    accepted = {**installation_event("installation", BOUND, "DFX-Org"), "action": "new_permissions_accepted"}
+
+    def passed(process: tuple[relay._Seen, linked.Spacing]) -> int:
+        monkeypatch.setattr(relay, "SEEN", process[0])
+        monkeypatch.setattr(linked, "SPACING", process[1])
+        return relayed(watch)
+
+    def found(seconds: float, *events: tuple[str, dict[str, Any]]) -> list[float]:
+        """The first process relays `events`; the waits of the passes the second one begins for them."""
+        now[0] = 1000.0 + seconds
+        for event, payload in events:
+            assert post(watch, gh.deliver(event, payload, secret)).status_code == 200
+        assert passed(first) == len(events)
+        woken.clear()
+        linked.TOLD.take()
+        assert passed(second) == 0
+        assert linked.TOLD.take() == ((linked.UNSAID,) if events else None)
+        return list(woken)
+
+    repository = ("repository", renamed)
+    assert found(0) == []
+    assert found(0, repository) == [0.0]
+    assert found(10, repository, repository) == [50.0]
+    assert found(20, repository) == []  # shares that pass
+    assert found(30, ("installation", accepted), repository) == [0.0]
+    assert found(40, repository) == []
+
+
 @pytest.mark.parametrize("more", [False, True], ids=["nothing waits", "another delivery waits"])
 def test_a_change_of_an_installation_outlives_the_process_that_relayed_it(
     watch: Watch, monkeypatch: pytest.MonkeyPatch, *, more: bool
