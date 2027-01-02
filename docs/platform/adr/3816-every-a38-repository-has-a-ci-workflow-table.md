@@ -10,7 +10,7 @@ The amendment replaces points 2 to 5 of the decision.
 - Summary: The file `docs/ci-workflows.md` is a minimum requirement of the A38 quality rules (rule 8 in `docs/a38.md`).
   It is one table with the mean time of a run of every workflow on a pull request and on each long-lived branch, and a total per column.
   No run takes longer than 3 minutes and no total more than 10; only the jobs that carry out a deployment are exempt.
-  In this repository `tests/platform/test_ci_workflows.py` compares the table with the workflow files; in every other repository the reviews judge it.
+  One script checks the table against the workflow files in the light check of each repository, and the reviews judge the rule.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -83,16 +83,28 @@ The owner decided the shape and the limits on that day, for every repository tha
 3. The workflows and platform checks that start nothing by themselves stand in one line below the table, so that every file is still named exactly once.
 4. The last row is the total of each column.
    It carries `≥` while a cell above it is not measured, so an incomplete sum never reads as a complete one.
+   It adds the exact means and is rounded up once, so it can be a little lower than the sum of the rounded cells.
 5. No run takes longer than 3 minutes, and no total is more than 10 minutes.
 6. Only the jobs that carry out a deployment are exempt: the build and publish of what is deployed, the rollout, and the release of an app to a store.
    Their time stands in round brackets and counts in neither limit.
    Checks and tests are never exempt, also beside a deployment in one workflow; release checks and the workflow that opens a release pull request are no deployment.
+   The script judges each such job by its actions and commands and by its ID and name, never by the name of a step.
+   A job with a check in it is a check as a whole, and a build is exempt when a job that deploys waits for it.
+   Of a called workflow only the jobs that deploy are exempt, each named as `<calling job>/<job>`.
 7. There is no other exemption, no deviation with a reason and no switch.
    A value over a limit is an open defect, repaired by making the run faster, never by dropping a test or hiding a workflow.
    It holds a pull request only when that pull request changes the workflow and makes it slower, so a repository over a limit is not blocked before its repair.
+   A time the base did not measure proves nothing slower and is an open defect; a new workflow brings all of its time.
 8. `scripts/ci_workflow_table.py` makes the table from `docs/ci-workflow-runs.json`, renews the times from the newest 20 successful first attempts per cell, and checks both files.
    The start and end of each run are recorded, so every mean can be computed again.
 9. The budget of 10 runner minutes ([ADR-3413](3413-every-a38-repository-states-its-ci-runner-budget.md)) stays beside these limits: it counts the seconds of every job on a runner, parallel ones each, and no wait.
+10. The light check of every repository holds the table and its limits with that script.
+    Here it runs with the guards of what a change touches (`scripts/light_consistency.py`).
+    A pull request is red for an error of the table it brings itself; one its base already has is an open defect, and on a branch without a base every error is red.
+    A value over a limit counts as point 7 says.
+    A workflow that certainly starts by itself has a cell there; a start that hangs on a job condition the script cannot read is left to the reviews.
+    A workflow switched off on GitHub stands under `disabled` in the record, with the day that was read, because its file does not show it.
+    Another repository adds one step to its existing light workflow, `DFXswiss/agent/.github/actions/ci-workflow-table` at a full commit SHA, so the rule has one implementation and no repository carries a copy.
 
 What starts a workflow is no longer in the table.
 In this repository `tests/platform/ci_workflows.py` still records the starts and compares them with the workflow files, and the test holds the filled cells of the table against them.

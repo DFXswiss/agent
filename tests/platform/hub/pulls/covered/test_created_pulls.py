@@ -5,7 +5,6 @@ reaches and in one GitHub refuses; how the ones from before are taken in, how on
 from __future__ import annotations
 
 import threading
-import time
 from contextlib import nullcontext
 from datetime import timedelta
 from types import SimpleNamespace
@@ -23,7 +22,7 @@ from agent_hub.pulls import store as core_store
 from agent_hub.pulls.covered import created, delivery, reader, repos, store
 from agent_hub.tasks import completion, hub_booking, hub_outcomes
 from tests.platform.hub.conftest import FIXED_NOW
-from tests.platform.hub.pulls.covered.support import HEAD, HOME, ORG, OTHER_ORG, World, fact
+from tests.platform.hub.pulls.covered.support import HEAD, HOME, ORG, OTHER_ORG, World, fact, until_blocked
 from tests.platform.hub.pulls.covered.test_covered_reader import (
     NAME,
     QUIET,
@@ -355,22 +354,19 @@ def test_the_registration_waits_for_no_batch_that_adds_the_row_of_its_repository
     and took the rows of the others in one transaction, so it could wait for a holder of a later name with the new row
     not committed, and the registration of a release pull request in the new repository waited for both. The batch
     adds the rows of new repositories in a transaction of its own first. Three real connections: a writer holds the
-    row of the later name, the batch is seen waiting for it in the database's list of the locks, and the request is
+    row of the later name, a backend of the batch is seen waiting for that writer (`until_blocked`), and the request is
     answered. Red before: the request waited for the batch, here until its lock timeout."""
     world = scene.world
     assert NONE < NAME
     made(world, NONE, 31, "b")  # in a repository the hub has no row of
     made(world, NAME, 11, "c")  # and in one whose row another writer holds
-    waits = "SELECT count(*) FROM pg_catalog.pg_locks WHERE NOT granted"
+    workers, holder = world.lend(), world.writer.info.backend_pid
     thread = threading.Thread(target=take, args=(world,))
     try:
         with world.writer.transaction():
             store.hold(world.writer, world.repo(NAME))  # a write transaction of the reader, still open
             thread.start()
-            ends = time.monotonic() + 30
-            while world.one(waits) == (0,):  # the batch has not reached the held row yet
-                assert time.monotonic() < ends, "the batch never waited for the held row"
-                assert thread.is_alive()
+            until_blocked(world.writer, holder, workers, thread, "the batch")
             assert kept_by_a_request(world, 32, NONE)
     finally:
         if thread.ident is not None:  # the hold ended above, so the batch goes on
@@ -385,9 +381,9 @@ def test_the_registration_waits_for_no_batch_of_deliveries_that_adds_the_row_of_
     `pulls.covered_repos` added the rows of new names and wrote the rows of known ones in one statement (`repos.SEEN`),
     so it could wait for a holder of a later name with the new row not committed, and the registration of a release
     pull request in the new repository waited for both. The job adds the rows of new names in a transaction of its own
-    first (`repos.unseen`, `repos.add_seen`). Three real connections: a writer holds the row of the later name, the
-    batch is seen waiting for it in the database's list of the locks, and the request is answered. Red before: the
-    request waited for the batch, here until its lock timeout."""
+    first (`repos.unseen`, `repos.add_seen`). Three real connections: a writer holds the row of the later name, a
+    backend of the batch is seen waiting for that writer (`until_blocked`), and the request is answered. Red before:
+    the request waited for the batch, here until its lock timeout."""
     world = scene.world
     (hook,) = world.one("SELECT id FROM hub.github_hook WHERE owner = 'second-org'")
     early, late = "second-org/a-new", "second-org/z-known"
@@ -397,17 +393,14 @@ def test_the_registration_waits_for_no_batch_of_deliveries_that_adds_the_row_of_
     assert world.states()[late] == "not_installed"
     world.delivered(hook, late, github_id=99)  # the batch learns GitHub's ID of a row another writer holds
     world.delivered(hook, early)  # and names a repository the hub has no row of
-    waits = "SELECT count(*) FROM pg_catalog.pg_locks WHERE NOT granted"
     held = "SELECT id FROM hub.covered_repo WHERE full_name = %s FOR NO KEY UPDATE"
+    workers, holder = world.lend(), world.writer.info.backend_pid
     thread = threading.Thread(target=world.pass_, args=(60,))
     try:
         with world.writer.transaction():
             world.writer.execute(held, (late,))
             thread.start()
-            ends = time.monotonic() + 30
-            while world.one(waits) == (0,):  # the batch has not reached the held row yet
-                assert time.monotonic() < ends, "the batch never waited for the held row"
-                assert thread.is_alive()
+            until_blocked(world.writer, holder, workers, thread, "the batch")
             assert kept_by_a_request(world, 6, early)
     finally:
         if thread.ident is not None:  # the hold ended above, so the batch goes on
@@ -929,6 +922,51 @@ def test_the_new_row_of_a_renamed_repository_without_a_webhook_is_never_one_the_
     with pytest.raises(RuntimeError):
         world.pass_(60)
     assert world.one(row, NEW) == ("covered", False)
+
+
+def test_the_new_row_of_a_renamed_repository_is_not_retired_before_its_pull_requests_moved(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #5565 (to-do 01a2d46e-98cb-7dc3-bc5e-91a1c84b876f): the pass adds the row of the new name of a
+    renamed repository in a transaction of its own (`repos.add`), `covered` and with `only_created`, and moves the
+    pull requests to it in the next one (`repos.settle`, `created.settle_moved`). Between the two the row has no pull
+    request yet, and a pass of the job `pulls.covered_created` retired it as a repository whose last pull request the
+    platform created ended (`created.RETIRED`), for a minute where the second transaction failed. `RETIRED` leaves a
+    row alone while another row of the same repository, by GitHub's ID, holds such an open pull request. Here the
+    second transaction fails, and a pass of that job runs between it and the next pass. Red before: `retired`."""
+    world, new = scene.world, "third-org/renamed"
+    world.facts = {FREE: fact(github_id=91)}
+    made(world, FREE, 21, "b")
+    take(world)
+    world.pass_(60)
+    world.clock.advance(60)
+    world.facts = {new: fact(github_id=91)}
+    world.reach(NAME, QUIET, new)
+    settle = repos.settle
+
+    def failing(*_given: Any) -> int:
+        raise RuntimeError("the transaction after the one that added the row fails")
+
+    monkeypatch.setattr(repos, "settle", failing)
+    with pytest.raises(RuntimeError):
+        world.pass_()
+    row = "SELECT state, only_created FROM hub.covered_repo WHERE full_name = %s"
+    where = "SELECT c.full_name FROM hub.covered_pull p JOIN hub.covered_repo c ON c.id = p.repo_id WHERE p.number = 21"
+    assert (world.one(row, new), world.one(where)) == (("covered", True), (FREE,))  # added, and nothing moved yet
+    assert take(world) == 0  # a pass of the other job between the two transactions
+    assert world.one(row, new) == ("covered", True)
+    assert world.pull(21, "state, platform") == ("open", True)
+    monkeypatch.setattr(repos, "settle", settle)
+    world.pass_()
+    assert world.one(where) == (new,)
+    assert (world.states()[FREE], world.states()[new]) == ("retired", "covered")
+    # once its last pull request the platform created has ended, the repository is retired as every other one
+    take(world)
+    assert world.states()[new] == "covered"
+    ended = "UPDATE hub.covered_pull SET state = 'closed', closed_at = %s WHERE number = 21"
+    world.writer.execute(ended, (world.clock(),))
+    take(world)
+    assert world.states()[new] == "retired"
 
 
 def test_a_delivery_before_the_rename_is_settled_keeps_its_row(scene: Scene) -> None:

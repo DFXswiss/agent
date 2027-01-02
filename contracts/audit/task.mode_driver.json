@@ -116,7 +116,7 @@
       ]
     },
     "head": {
-      "description": "ADR-1417: with job - the head SHA of the pull request the job is for; none on a hand_back row of a pull request the hub keeps no head of. Without job and reason, in step observe - the head of a pull request the hub kept when it ended the mode itself (chooser_left, hub_leads_off): its job is withdrawn and nobody names a wait from then on (addendum The way back)",
+      "description": "ADR-1417: with job - the head SHA of the pull request the job is for; none on a hand_back row of a pull request the hub keeps no head of. Without job and reason, in step observe - the head of a pull request the hub kept when the mode ended, whoever ended it (task.mode_off names the reason): its job is withdrawn and nobody names a wait from then on (addendum The way back)",
       "type": "string",
       "pattern": "^[0-9a-f]{40}$"
     },

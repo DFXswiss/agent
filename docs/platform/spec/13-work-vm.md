@@ -437,7 +437,7 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   the VM: release, idle teardown, session end, and the replacement of a VM too small for a job's declaration (§2.1).
 - `workvm_kill`: `signal` `TERM` (default), `INT`, `HUP` or `KILL` to every process of the job.
 - `workvm_status`: `workvm` null or `{workvm_id, state, scope, size, cpus, memory_mib, disk_gib, created_at,
-  last_used_at, started_at?, queue_position?}` and the last 50 jobs `{job_id, command, state, exit_code, started_at,
+  last_used_at, started_at?, queue_position?}` and 50 jobs at most, every running one and the newest others, `{job_id, command, state, exit_code, started_at,
   duration_ms}`.
   While an implicit start of the session's scope is in flight (§7) the VM is reported `starting` - also
   before its row exists, then with the shape of the VM about to start (`created_at` = the moment the start began) -
@@ -1450,6 +1450,7 @@ machine-id at first boot (cloud-init new instance-id).
   A command before that does not run: it fails `unavailable`, mostly because the volume of the VM cannot be opened, and its message says to try again.
   When a placed VM is stopped or deleted while its device gives no word on a job, the job is `lost` and the session hears that it is not known whether it finished, never that it did not finish.
   A placed VM, running or stopped, ends with `session_ended` once the session that requested it has ended, because the hub ends its placement then.
+  This also holds while a job runs in it and another session of the task ends for a move (ADR-093 addendum PR-5764).
   A call whose stream broke asks the hub every 2 s how the placement stands, and ends as soon as the hub says that it ended, else in time for the answer of its tool call; one whose stream holds is left to its own time.
   A `workvm_sync` is not tied to that answer: its export may outlast the answer and the stream's idle time, so it opens a stream again, at most three times for one call.
   While a stream holds it has its own 600 s, which do not count while its files travel on (at most an hour in all, section 12.2d), and it ends as soon as the hub says that the placement ended.

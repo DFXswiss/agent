@@ -674,9 +674,6 @@ def test_is_manual_only_is_canceller_and_other_repository_read_the_yaml() -> Non
     assert not cw.other_repository(FILES["build.yml"])
 
 
-# the cells of a light check while the controller serves the repository with its one release rule develop>staging
-
-
 def test_a_missing_or_extra_platform_check_fails() -> None:
     has(check(ci={"checks": CI["checks"][:1]}), "PLATFORM_CHECKS entry agent/suite has no check")
     extra = {"checks": [*CI["checks"], {"name": "more", "kind": "heavy"}]}

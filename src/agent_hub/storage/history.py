@@ -1030,7 +1030,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "covered_pull": (
             Kept(ORG, ("id",), bumped=("responsible_task", "changed_at", "read_at", "asked_at", "due_at")),
         ),
-        "core_check": (Kept(ORG, ("id",), bumped=("read_at",)),),
+        # `counted_at`, `known_at` and `paired_at`: 20270102084700_core_check_counted_at
+        "core_check": (Kept(ORG, ("id",), bumped=("read_at", "counted_at", "known_at", "paired_at")),),
         "core_review": (Kept(ORG, ("id",), bumped=("read_at",)),),
         # the to-dos of a task (docs/platform/pull-request-records.md, 20261223134000_pull_records): done, dropped and
         # opened again by `agent_hub.records.store`, never deleted; `pull_record` and `pull_finding` are append-only
@@ -1465,6 +1466,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the model list of an organization for each of its members, computed from the model catalog, the settings,"
             " the records of model access, their readings and limits by the job models.lists"
             " (20270101113202_org_model_list)",
+        ),
+        "org_model_list_alive": (
+            "3c",
+            "one row, the mark by which the job models.lists says that it lives and since when without a gap,"
+            " written again by each of its passes with the hub clock (20270102023127_org_model_list_alive)",
         ),
         "task_figure": (
             "3c",
