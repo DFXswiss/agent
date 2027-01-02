@@ -412,6 +412,20 @@ GitHub shows the newest check run of a name, so that one has to say the last rep
    The lookup still left out the runs from more than a minute before the request and then took the newest of the rest.
    So an older red run that ended just now was taken for the lost red one under a newer green one that had ended before.
    Now it takes the newest one first and then compares its time, its phase and its conclusion.
+7. **A result the ledger restores is a saved report as well, in every setting of `reports`.**
+   The controller keeps the end of a check that ran again or was ordered, and posts it again after a restart.
+   That counted as a report of the new start, so an old success went over the failure another controller had reported meanwhile.
+   Now it waits until the hub's record is whole for everything from before the start, and then gives way to whatever another controller said since.
+   - A check run is another controller's when it is newer than the file knew at the start and this process did not make it.
+     A commit status names no author, so the file keeps the state this controller posted last of each name (`posted`); another state is another controller's.
+     Where the repository reports statuses only, a status counts before a check run, which is from before the change of the setting.
+   - What the other one said is kept in the file as well (`others`) until a new result follows it, so a second restart repeats nothing either.
+   - A start nobody finishes is ended without a result: the check run as `cancelled`, a `pending` status with an `error` that says "outdated".
+   - `agent/ci` rests on a saved result as soon as one of its checks does: a success of it gives way in the same way.
+     A check whose saved success gave way counts there as not passed ("outdated"), and a new order of the check settles it.
+   - The comparison with a lost creation's time counts 60 seconds for the clocks, as the hub does: in doubt a saved success gives way and a saved failure is sent.
+   - Where the hub keeps no record of the repository nothing can be compared, and the saved report goes out as before.
+   - Two cases cannot be told apart: a status of another controller that equals the last one of this controller, and a check the runner joins under its old key within an hour, which counts as a new result.
 
 The order of release stays the one of point 2 of amendment 3: where the App lacks the right "Checks" the hub is released before the runner.
 None of the amendments 5, 6 and 7 adds an order of its own, and none takes that one away.
