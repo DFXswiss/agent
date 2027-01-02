@@ -4,6 +4,7 @@
     ["repo_id", "uuid"],
     ["number", "integer"]
   ],
+  "plaintext_allowed": ["repo_id"],
   "indexes": ["(repo_id, number)"],
   "writer": ["SELECT", "INSERT", "DELETE"],
   "notes": {
