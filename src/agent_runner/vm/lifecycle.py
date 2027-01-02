@@ -144,9 +144,9 @@ reasons `vm_start_failed` and `capacity_exhausted`.
 Further rules:
 - `health_pass()` (task `vm-idle`, every 5 s): a running VM whose guest fails the health probe 3 times in a row
   (unreachable, `broken`, or not assigned to its workgroup) is reported through `on_unreachable` (the session area
-  leaves the sessions that rest there as they are, suspends a working or idle main session and fails only a session
-  still starting or a child that was not resting with `guest_unreachable`, `SessionService.vm_unreachable`) and
-  restarted once; when it fails again after that restart it is stopped and reported (`vm.unhealthy_stopped`).
+  leaves the sessions that rest there as they are, suspends an idle main session and fails every other one with
+  `guest_unreachable`, also a working main session, `SessionService.vm_unreachable`) and restarted once; when it fails
+  again after that restart, or the restart fails, it stays stopped and is reported (`vm.unhealthy_stopped`).
 - A VM whose instance is gone when it is stopped (`LimaNotFound`, HOT-38) is never put back to `running`: its row is
   deleted at once (`_lost`, `vm.instance_missing`) and `rebuild_pass()` (task `vm-pool`) makes a fresh VM of the
   newest golden for its workgroup; the sessions continue from their checkpoints at their next prompt. A lost VM without

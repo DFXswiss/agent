@@ -312,11 +312,18 @@ def test_vm_unreachable_fails_a_session_that_is_still_starting(rig: Rig) -> None
 @pytest.mark.parametrize("event", ["vm_unreachable", "vm_lost"])
 def test_a_vm_that_answers_no_more_never_fails_a_session_that_rests_in_it(rig: Rig, event: str) -> None:
     """2027-01-01: three VMs failed their health probes and every session of them that had not ended was failed
-    `guest_unreachable`, most of them `suspended` ones and resting subagents that ran nothing. An unreachable VM and a
-    lost one (HOT-38) treat their sessions by one rule: what rests is left as it is, a working or idle main session
-    is suspended with the reason the hub knows as the platform's cut, and only a session still starting, one that is
-    stopping and a child that was not resting fail."""
+    `guest_unreachable`, most of them `suspended` ones and resting subagents that ran nothing. What rests is left as it
+    is, an idle main session is suspended with the reason the hub knows as the platform's cut, and a session still
+    starting, one that is stopping and a child that was not resting fail. Only a working main session differs: on a
+    lost VM (HOT-38) it is suspended through idle, on an unreachable one it fails, because the hub repeats its turn
+    only after a failure and a VM that stays stopped reports none."""
     from agent_hub.sessions.derive import ALLOWED, CUT_REASONS, step  # noqa: PLC0415 - the hub's state machine decides
+
+    cut = {
+        "vm_lost": ([("idle", "vm_lost"), ("suspended", "vm_lost")], "state=suspended reason=vm_lost"),
+        "vm_unreachable": ([("failed", "guest_unreachable")], "state=failed reason=guest_unreachable"),
+    }
+    steps, outcome = cut[event]
 
     async def body(env: Any) -> None:
         found = await kit(env)
@@ -344,7 +351,7 @@ def test_a_vm_that_answers_no_more_never_fails_a_session_that_rests_in_it(rig: R
         assert row is not None
         changed = await getattr(svc, event)(row)
         assert changed == (5 if event == "vm_lost" else None)
-        assert (await found.transitions(working))[before[working] :] == [("idle", "vm_lost"), ("suspended", "vm_lost")]
+        assert (await found.transitions(working))[before[working] :] == steps
         assert (await found.transitions(idle))[before[idle] :] == [("suspended", "vm_lost")]
         for sid in (starting, working_child, stopping):
             assert (await found.transitions(sid))[before[sid] :] == [("failed", "guest_unreachable")]
@@ -356,7 +363,7 @@ def test_a_vm_that_answers_no_more_never_fails_a_session_that_rests_in_it(rig: R
         told = [line for line in found.lines if line.startswith(f"runner.session {event} session_id=")]
         assert sorted(told) == sorted(
             [
-                f"runner.session {event} session_id={working} state=suspended reason=vm_lost",
+                f"runner.session {event} session_id={working} {outcome}",
                 f"runner.session {event} session_id={idle} state=suspended reason=vm_lost",
                 f"runner.session {event} session_id={starting} state=failed reason=guest_unreachable",
                 f"runner.session {event} session_id={working_child} state=failed reason=guest_unreachable",
@@ -368,7 +375,7 @@ def test_a_vm_that_answers_no_more_never_fails_a_session_that_rests_in_it(rig: R
         assert again == (0 if event == "vm_lost" else None)
         assert {sid: len(await found.transitions(sid)) for sid in ids} == {
             **before,
-            working: before[working] + 2,
+            working: before[working] + len(steps),
             idle: before[idle] + 1,
             starting: before[starting] + 1,
             working_child: before[working_child] + 1,
@@ -376,7 +383,7 @@ def test_a_vm_that_answers_no_more_never_fails_a_session_that_rests_in_it(rig: R
         }
         # the hub takes every step, and reads the reason of the pause as a turn the platform cut off
         assert service.VM_LOST in CUT_REASONS
-        for current, new in (("working", "idle"), ("idle", "suspended"), ("stopping", "failed")):
+        for current, new in (("working", "idle"), ("idle", "suspended"), ("working", "failed"), ("stopping", "failed")):
             assert step(current, new) == ALLOWED
 
     run(rig, body)

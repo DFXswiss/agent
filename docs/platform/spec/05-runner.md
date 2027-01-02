@@ -983,9 +983,11 @@ point 9), or a subagent whose refused turn is still continued: then it waits wit
   per-instance lock (KOR-03).
 - Clone or start failure: delete the half-created instance (`limactl delete -f`), retry once with a new name;
   second failure → the requesting session fails with reason `vm_start_failed`; metrics `agent_runner_vm_start_failures_total`.
-- Guest unhealthy (health probe fails 3 times, 5 s apart) on a running VM: its sessions are handled by the session area as those of a missing instance below (`vm_unreachable`), then the VM is restarted once; repeated failure → VM `stopped` and reported.
-  A suspended session, one being resumed and a resting child are left alone, a working or idle main session becomes `suspended` with reason `vm_lost`, and a session still starting, one that is `stopping` and a child that was not resting fail `guest_unreachable`.
+- Guest unhealthy (health probe fails 3 times, 5 s apart) on a running VM: its sessions are handled by the session area (`vm_unreachable`), then the VM is restarted once; repeated failure → VM `stopped` and reported.
+  A suspended session, one being resumed and a resting child are left alone, and an idle main session becomes `suspended` with reason `vm_lost`.
+  A working main session fails `guest_unreachable`, so the hub repeats its turn also when the VM stays stopped; a session still starting, one that is `stopping` and a child that was not resting fail the same way.
   The VM runs again with its own disk: a session its guest had suspended resumes there at its next prompt, and a session whose agent ran when the VM stopped is reported `failed` with `agent_exited` by that guest.
+  A VM left `stopped` is started again by the next prompt of a session of it, with the same outcome; for one that is set aside (next item) that prompt continues a main session on another VM from its newest checkpoint.
 - Restart of a stopped workgroup VM fails (`limactl start` twice, e.g. `lima_timeout` both times, or a guest that
   never becomes healthy for its workgroup; HOT-34): the VM is **set aside** (`runner.vm_broken`).
   It stays `stopped`
