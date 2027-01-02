@@ -530,9 +530,7 @@ def test_sink_moves_a_bounded_number_of_samples_per_round(store_dsn: str, monkey
     assert pending == [3, 2]
 
 
-def test_the_least_of_held_samples_counts_over_the_held_rounds(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_least_of_held_samples_counts_over_the_held_rounds(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """A small held round before a large one does not use up what a round moves of the held ones at least."""
     monkeypatch.setattr(outbox, "MOVE_SAMPLES", 8)
     monkeypatch.setattr(outbox, "HELD_SAMPLES", 4)

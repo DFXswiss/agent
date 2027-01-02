@@ -65,8 +65,8 @@ MOVE_SAMPLES = 2000
 ahead of its live items every 15 s, and these reached the hub up to 17 minutes late until all held samples were sent
 (production, 2027-01-02)."""
 HELD_SAMPLES = 500
-"""The held samples a round moves at least, of however many held rounds, also when the current round alone has `MOVE_SAMPLES` or more: the held ones
-become fewer in every round that moves any, so none waits until the age rule deletes it behind rounds that are newer."""
+"""The held samples a round moves at least, of however many held rounds, also when the current round alone has
+`MOVE_SAMPLES` or more: the held ones become fewer in every round that moves any, so none waits until the age rule deletes it behind rounds that are newer."""
 MOVE_ROWS = 100
 """The most held rounds one round reads: each is decoded in the daemon's event loop, also one that does not go out."""
 WORKVM_CAP = 256
