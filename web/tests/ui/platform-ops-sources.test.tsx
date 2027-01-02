@@ -439,6 +439,25 @@ describe('the operations sources', () => {
     expect(reads).toHaveLength(3); // a refused newest read asks for no other one
   });
 
+  it('keeps the read asked for after a refusal when an older one is refused behind it', async () => {
+    const w = await world();
+    w.client.on(READ, () => answer(source('hub-env-a', [item('hub', 'ok', 'green')])));
+    mount(w, at, PATH);
+    await settle();
+    const reads = held(w);
+    for (let count = 0; count < 3; count += 1) frame(w);
+    reads[0]!.reject(new HubError('forbidden', 403));
+    await settle();
+    expect(reads).toHaveLength(4);
+    reads[1]!.reject(new HubError('forbidden', 403));
+    await settle();
+    expect(rows()).toEqual([]);
+    expect(reads).toHaveLength(4);
+    reads[3]!.resolve(answer(source('hub-env-a', [item('hub', 'ok', 'green')])));
+    await settle();
+    expect(rows()).toHaveLength(1);
+  });
+
   it('asks once more however many of the waiting reads are refused, and not at all while hidden', async () => {
     const w = await world();
     w.client.on(READ, () => answer(source('hub-env-a', [item('hub', 'ok', 'green')])));
