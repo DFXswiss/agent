@@ -713,7 +713,13 @@ class QuotaNeed(Strict):
     stops the platform (null: the platform logs it in again by itself)."""
 
     cause: Literal[
-        "token_expiring", "token_expired", "token_refused", "renewal_failed", "address_unknown", "login_incomplete"
+        "token_expiring",
+        "token_expired",
+        "token_refused",
+        "renewal_failed",
+        "address_unknown",
+        "login_incomplete",
+        "login_ending",
     ]
     blocker: Literal["mailbox_missing", "human_check", "login_failed", "manual"] | None
     version: Annotated[int, Field(ge=1)] | None = None
@@ -768,6 +774,9 @@ class QuotaBody(Strict):
     the owner, without it the one record a runner before that level reads; absent: the first program's records."""
     read_copy: QuotaCopy | None = None
     """The record the device measured (only towards `subscriptions.read_copies`), of either program."""
+    login_ends_at: Time | None = None
+    """When the login the device measured ends, null when its record names no end (only towards
+    `subscriptions.login_ends_lead_s`, ADR-092 section 2); absent: the item says nothing about it."""
 
     @model_validator(mode="after")
     def _windows_once(self) -> QuotaBody:
@@ -782,7 +791,8 @@ class QuotaBody(Strict):
             return self
         if self.failure is not None:
             others = (self.account_ref, self.limited, self.need, self.unavailable)
-            if "windows" in self.model_fields_set or any(value is not None for value in others):
+            given = self.model_fields_set & {"windows", "login_ends_at"}
+            if given or any(value is not None for value in others):
                 raise ValueError("a failed measurement names only its cause")
             return self
         if self.account_ref is not None and self.unavailable is not None:

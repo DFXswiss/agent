@@ -322,7 +322,7 @@ export function Account({
   /** The row menu (`SubscriptionRows.tsx`). */
   readonly menu: ReactNode;
 }) {
-  const { t, age, title, detail, netText, statusText, failureLine } = useTexts();
+  const { t, age, clock, title, detail, netText, statusText, failureLine } = useTexts();
   const when = useWhen();
   const { open, button, id } = useOpen();
   const { row, account } = entry;
@@ -495,6 +495,7 @@ export function Account({
               </Fact>
               <Fact name="listed">{t(`subscriptions.source.${row.source}`)}</Fact>
               <Fact name="changed">{row.changedAt === null ? '—' : age(row.changedAt, now)}</Fact>
+              {row.loginEndsAt !== undefined && <Fact name="login-ends">{clock(row.loginEndsAt)}</Fact>}
             </dl>
             {row.source === 'shared' && (
               <Link

@@ -83,6 +83,8 @@ Amended by [ADR-538](538-a-runner-is-only-hardware.md) section 5a (2026-12-27, p
   Request: `POST CLAUDE_TOKEN_URL` (setting, default
   `https://platform.claude.com/v1/oauth/token`), JSON `{grant_type, refresh_token, client_id: CLAUDE_OAUTH_CLIENT_ID
   (setting), scope}` (the record's scopes), 30 s, no redirects.
+  The answer itself may take 60 s (added by #5754, for both agent programs): the provider may have replaced the refresh token by then, and an answer that is given up loses the only copy of the new one.
+  More is not given, because the renewals of a round wait for each other, and nothing smaller helps: a second request with the same refresh token is what ends a login.
 - **Crash-safe order:** the answer's new access and refresh token are first sealed as the next record version (under
   the newest `CK` epoch, author the device) and stored in the runner's store (`runner.subscription_renewal`: the
   sealed new record and the sealed record it replaces – ciphertext only); then `PUT /v1/device/subscriptions/{id}`
@@ -114,6 +116,24 @@ Amended by [ADR-538](538-a-runner-is-only-hardware.md) section 5a (2026-12-27, p
   An answer with a usable
   access token (and a usable or no refresh token) is never discarded for a secondary field: an `expires_in` out of
   form counts as 3600 s, scopes out of form are left out.
+- **Why a renewal was refused** (added by #5754, for both agent programs): the log line of a `400` or `401` names the status, one word of a closed set and whether an earlier request for the same login got no answer, never the provider's text.
+  The words are `expired`, `revoked`, `replaced`, `not_found` and `unknown`; an answer that fits none of them, or several at once, or that denies anything beside what it names, is `unknown`.
+  The words are logged only: `quota.need` is a closed contract whose causes say what a person has to do, which is the same for each of them, and `relogin` is a fixed word older clients check.
+  The note of an unanswered request is kept in memory, so `unanswered=yes` proves one and `unanswered=no` proves nothing: a restart, another device or a new version of the record forgets it.
+- **The end of a login** (added by #5754, for both agent programs): the record keeps when the login itself ends as `login_ends_at`, where the login's store (`refreshTokenExpiresAt`, ms) or the answer of a renewal (`refresh_token_expires_in`, seconds) tells it.
+  Both names are taken from public descriptions and were not verified against a live answer; an absent field, or one out of form, changes nothing and the record keeps the end it has.
+  An end that is less than 7 days away when it is first told is not taken: it would be the one of a refresh token that every renewal replaces, not of the login.
+  The field is sealed with the record, and the web client and the agent tool show it from there, also of a login whose renewal was refused.
+  The hub cannot open the record, so the measuring device tells it the time with every reading (`quota.login_ends_at`), and the lists of a person's and of an organization's subscriptions name it as `login_ends_at`.
+  It is a time and no secret; the hub keeps it only for the version the device read, and a new login or a logout ends it until the next reading.
+- **An end that is near is told before it comes** (added by #5754): the measuring device reports the need `login_ending` with the blocker `manual` once the end is as near as the hub says (`subscriptions.login_ends_lead_s` of the device state, 5 days).
+  The lead is the hub's, as every limit that decides something ([ADR-820](820-a-device-decides-nothing.md)); a hub that names none hears nothing.
+  The need stands behind every other one: the device reports it only after the usage endpoint took the token of that very version, and at the hub a refused reading and a block by the provider go before it.
+  The hub decides that, not the device: a device that was away may go by a reading from before the refusal another one reported.
+  So the need follows any other cause only when the hub holds a reading that worked after it and after the record's last write, or the record holds a login written after it and the device read that version.
+  A new key or an address is a new version with the same login, so it proves nothing.
+  The device never learns that the hub left the need out, so it repeats it every 900 s while it lasts.
+  The login still works: the subscription stays in service, the monitoring does not count it and the platform starts no login of its own for it, because a wrong time would log the record in again and again.
 - **Hub:** `PUT /v1/device/subscriptions/{id}` without `request_id` is also allowed when the record is a non-primary
   subscription of the owner and the device is the one that polls the owner now (`polls_for`, the rule of the
   `quota` items) **or wrote the stored version itself** (it finishes a renewal it began before the measuring duty

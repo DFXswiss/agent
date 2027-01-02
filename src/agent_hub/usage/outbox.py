@@ -86,6 +86,10 @@ With `failure` (ADR-1892 section 6d; only from a runner told `subscriptions.outc
 its cause is kept for the record (`agent_hub.subscriptions.outcomes.fail`) and nothing else of the item's owner changes;
 the next reading, or `unavailable: true`, ends it.
 
+A reading or a refusal of either program may carry `login_ends_at` (ADR-092 section 2): when the login the device read
+in the sealed record ends, null when the record names no end. It is kept for the lists while `read_copy` is the stored
+version (`agent_hub.credentials.records.keep_end`).
+
 A report of a measurement from before the stored record was created changes nothing at all when there was a record
 before it (`agent_hub.subscriptions.outcomes.of_former`; ADR-1892 section 6d): a reading, a refusal or a failure that
 waited in a device's outbox is about that one. It is acknowledged like an item the hub ignores. `read_copy` names the
@@ -118,6 +122,7 @@ from agent_hub import signals
 from agent_hub.central import runs
 from agent_hub.costs import record as cost_record
 from agent_hub.costs.periods import hour_of
+from agent_hub.credentials import records
 from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.errors import HubError
 from agent_hub.outbox.base import Handler, ItemContext, PushContext, moment, session_facts
@@ -363,6 +368,7 @@ def _need(item: ItemContext, body: QuotaBody, subscription: UUID | None, fetched
         )
         item.notices.extend(told)
     wanted = None if body.need is None else (body.need.cause, body.need.blocker, body.need.version)
+    copy = _read_copy(body)
     item.notices.extend(
         need.store(
             item.connection,
@@ -373,6 +379,7 @@ def _need(item: ItemContext, body: QuotaBody, subscription: UUID | None, fetched
             device=item.device,
             now=item.now,
             readable=not body.unavailable,
+            sig=None if copy is None else copy[1],
         )
     )
 
@@ -422,6 +429,14 @@ def _program_reading(item: ItemContext, body: QuotaBody, family: str, subscripti
     history.record_program_reading(item.connection, owner, family, subscription)
 
 
+def _keep_end(item: ItemContext, body: QuotaBody) -> None:
+    """Keep the end of the login the device read, where the item says anything about it (module docstring)."""
+    copy = _read_copy(body)
+    if copy is not None and "login_ends_at" in body.model_fields_set:
+        ends = None if body.login_ends_at is None else moment(body.login_ends_at)
+        records.keep_end(item.connection, *copy, ends)
+
+
 def _tell(owner: UUID) -> None:
     """Announce the stored report (`REPORTED`), after the commit."""
     signals.emit(REPORTED, owner_id=owner)
@@ -460,6 +475,7 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
         item.dropped = True  # the stored reading, limit and need stay as they are, for the next handler too
         return
     item.after.append(partial(_tell, UUID(body.owner_id)))
+    _keep_end(item, body)
     if body.family is not None:
         if body.account_ref is not None:
             _name_account(item, body, subscription, fetched, kind=kind_of(body.family))

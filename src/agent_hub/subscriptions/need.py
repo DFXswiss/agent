@@ -20,6 +20,11 @@ device that renews them, in an item of its own beside their readings:
   (`RESTART`). A more specific need stands, a reading that worked ends it (`read`). A device that renews a
   second-program record reports `unavailable` without a need when its renewal worked; that says nothing about the
   reading and leaves this cause alone.
+- `login_ending` (ADR-092 section 2) stands behind every other cause: the login works until something else is reported.
+  A refused reading replaces it (`refused`). It takes the place of any other cause only after the hub's own proof that
+  the login worked since (`_WORKS`), and never on the word of a device that read another version than the stored one;
+  the device repeats it, so a report that came too early is made up for. Where it and another cause follow each other,
+  the later one has a `since` and a notification of its own.
 - a need with a blocker means only a person can go on (a check for humans, a login with the owner's own way, a
   mailbox): when the blocker is new for the row, the owner gets the account-level notification `subscription.attention`
   (`ref` = `<blocker>:<record ID>:<cause>`), unless the same notification is still unread. The row stays until the
@@ -62,20 +67,51 @@ from agent_hub.subscriptions.reported import KEPT_BY_OWNER, kind_of
 Connection = psycopg.Connection[Any]
 KIND = "subscription.attention"
 PRIMARY = "SELECT id FROM hub.credential WHERE owner_id = %s AND kind = 'claude_subscription' AND is_primary"
+UNREADABLE, MANUAL, LOGIN_ENDING = "unreadable", "manual", "login_ending"
+_SINCE = (
+    f" since = CASE WHEN (hub.subscription_need.cause = '{LOGIN_ENDING}') <> (EXCLUDED.cause = '{LOGIN_ENDING}')"
+    " THEN EXCLUDED.since ELSE hub.subscription_need.since END,"
+)
+"""The login works while `login_ending` stands, so the cause after it starts anew, and so does `login_ending` after
+another one."""
+BEFORE = (
+    f"SELECT CASE WHEN (cause = '{LOGIN_ENDING}') <> (%s::text = '{LOGIN_ENDING}') THEN NULL ELSE blocker END"
+    " FROM hub.subscription_need WHERE credential_id = %s FOR UPDATE"
+)
+"""The blocker the owner was told of already, given the cause that comes now: none where `login_ending` and another
+cause follow each other."""
+LOGIN_AT = "CASE WHEN c.login_kept_version = c.version THEN c.login_at ELSE c.updated_at END"
+"""The text of `agent_hub.credentials.records.LOGIN_AT`, as in `agent_hub.models.limits`: this module imports nothing of
+the credentials area. `tests/platform/hub/usage/test_subscription_need.py` compares the two."""
+_WORKS = (
+    f"(EXCLUDED.cause <> '{LOGIN_ENDING}' OR hub.subscription_need.cause = '{LOGIN_ENDING}' OR %(readable)s"
+    " OR EXISTS (SELECT 1 FROM hub.subscription_quota q JOIN hub.credential c ON c.id = q.credential_id"
+    " WHERE q.credential_id = hub.subscription_need.credential_id AND NOT q.unreadable"
+    " AND q.fetched_at > hub.subscription_need.fetched_at AND q.fetched_at > c.updated_at)"
+    " OR EXISTS (SELECT 1 FROM hub.credential c WHERE c.id = hub.subscription_need.credential_id"
+    f" AND c.sig = %(sig)s::bytea AND {LOGIN_AT} > hub.subscription_need.fetched_at))"
+)
+"""`login_ending` takes the place of another cause, whichever it is, only when the hub knows that the login worked after
+it: the report is itself a reading that worked, the hub holds one from after the cause and after the last write of the
+record (an older one may be of the version before), or the cause is from before the stored login was written
+(`LOGIN_AT`) and the device read the stored version. A write that keeps the login, such as a new key or an address,
+proves nothing: the refused login is in it. The device's word alone never counts: it may rest on a reading from before
+another device's refusal."""
 UPSERT = (
     "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id,"
     " record_version)"
-    " SELECT c.id, c.owner_id, %(cause)s, %(blocker)s, %(fetched)s, %(fetched)s, %(device)s,"
+    " SELECT c.id, c.owner_id, %(cause)s::text, %(blocker)s, %(fetched)s, %(fetched)s, %(device)s,"
     " %(version)s::integer FROM hub.credential c"
     " WHERE c.id = %(id)s AND c.owner_id = %(owner)s AND c.kind IN ('claude_subscription', 'openai_subscription')"
     " AND (%(version)s::integer IS NULL OR c.version = %(version)s)"
-    " ON CONFLICT (credential_id) DO UPDATE SET cause = EXCLUDED.cause, blocker = EXCLUDED.blocker,"
+    f" AND (%(cause)s::text <> '{LOGIN_ENDING}' OR %(sig)s::bytea IS NULL OR c.sig = %(sig)s::bytea)"
+    f" ON CONFLICT (credential_id) DO UPDATE SET{_SINCE} cause = EXCLUDED.cause, blocker = EXCLUDED.blocker,"
     " fetched_at = EXCLUDED.fetched_at, device_id = EXCLUDED.device_id,"
     " record_version = EXCLUDED.record_version"
-    " WHERE hub.subscription_need.fetched_at <= EXCLUDED.fetched_at"
+    f" WHERE hub.subscription_need.fetched_at <= EXCLUDED.fetched_at AND {_WORKS}"
     " RETURNING credential_id"
 )
-UNREADABLE, MANUAL = "unreadable", "manual"
+"""The end of a login is one of the version the device read, so `login_ending` of another version changes nothing."""
 CLEAR = "DELETE FROM hub.subscription_need WHERE credential_id = %s AND owner_id = %s AND fetched_at <= %s"
 CLEAR_WORKED = (
     "DELETE FROM hub.subscription_need WHERE credential_id = %s AND owner_id = %s"
@@ -104,10 +140,10 @@ REFUSED = (
     " WHERE q.credential_id = c.id AND NOT q.unreadable AND q.fetched_at >= %(fetched)s)"
     f" AND NOT ({KEPT_BY_OWNER} AND EXISTS (SELECT 1 FROM hub.quota_snapshot s"
     " WHERE s.owner_id = c.owner_id AND s.fetched_at >= %(fetched)s))"
-    " ON CONFLICT (credential_id) DO UPDATE SET cause = EXCLUDED.cause, blocker = EXCLUDED.blocker,"
+    f" ON CONFLICT (credential_id) DO UPDATE SET{_SINCE} cause = EXCLUDED.cause, blocker = EXCLUDED.blocker,"
     " fetched_at = EXCLUDED.fetched_at, device_id = EXCLUDED.device_id, record_version = NULL"
     " WHERE hub.subscription_need.fetched_at <= EXCLUDED.fetched_at"
-    f" AND (hub.subscription_need.cause = '{UNREADABLE}' OR %(replace)s)"
+    f" AND (hub.subscription_need.cause IN ('{UNREADABLE}', '{LOGIN_ENDING}') OR %(replace)s)"
     " RETURNING credential_id"
 )
 """The hub's own need of a refused reading (module docstring); none for a refusal that is not newer than a
@@ -178,9 +214,11 @@ def store(
     device: UUID,
     now: datetime,
     readable: bool = True,
+    sig: bytes | None = None,
 ) -> list[Notification]:
     """Keep or clear the need of one record (module docstring); the notification rows written (sent after the
-    commit). `readable`: the report carries a reading that worked."""
+    commit). `readable`: the report carries a reading that worked; `sig`: the signature of the version the device read,
+    None when the report names none."""
     record = record_of(connection, owner, subscription)
     if record is None:
         return []
@@ -192,12 +230,13 @@ def store(
     cause, blocker, version = need
     if readable and cause != INCOMPLETE:
         connection.execute(CLEAR_INCOMPLETE, (record, owner))
-    before = connection.execute(
-        "SELECT blocker FROM hub.subscription_need WHERE credential_id = %s FOR UPDATE", (record,)
-    ).fetchone()
+    before = connection.execute(BEFORE, (cause, record)).fetchone()
     values = {"id": record, "owner": owner, "cause": cause, "blocker": blocker, "fetched": fetched_at}
-    if connection.execute(UPSERT, {**values, "device": device, "version": version}).fetchone() is None:
-        return []  # an older report, one about another version, or a record that is not the owner's subscription
+    values |= {"device": device, "version": version, "readable": readable, "sig": sig}
+    if connection.execute(UPSERT, values).fetchone() is None:
+        # an older report, one about another version, an end without a proof that the login works (`_WORKS`), or one
+        # about a record that is not the owner's subscription
+        return []
     # an unfinished login is removed (`agent_hub.subscriptions.unfinished`), so nobody has to act on it
     if blocker is None or cause == INCOMPLETE or (before is not None and before[0] == blocker):
         return []
@@ -221,9 +260,7 @@ def refused(
     record = record_of(connection, owner, subscription) if family is None else subscription
     if record is None:
         return []
-    before = connection.execute(
-        "SELECT blocker FROM hub.subscription_need WHERE credential_id = %s FOR UPDATE", (record,)
-    ).fetchone()
+    before = connection.execute(BEFORE, (UNREADABLE, record)).fetchone()
     values = {"id": record, "owner": owner, "kind": kind_of(family), "fetched": fetched_at, "device": device}
     if connection.execute(REFUSED, {**values, "replace": family is None}).fetchone() is None:
         return []

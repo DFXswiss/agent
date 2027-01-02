@@ -47,6 +47,7 @@
   "revoke": "Logged out. Also revoke the token at the provider:",
   "actions": "Actions for {name}",
   "details": "Details",
+  "ends": "The login ends: {at}",
   "figure.all": "Subscriptions",
   "figure.waiting": "Waiting for a login",
   "first.order": "The full list is ordered by status.",

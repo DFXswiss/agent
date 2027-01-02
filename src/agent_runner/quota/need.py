@@ -30,6 +30,14 @@ state carries `subscriptions.api >= API`) and keeps them for the monitoring (`Wa
     `address_unknown`. A record that was written again since is never one. A login that completed and has ended since is
     never one, whatever its age and whoever names its account: its record keeps its name, use and history, and its
     owner's next login brings it back.
+  - `login_ending` (ADR-092 section 2, `with_end`; `manual`): the record keeps when its login itself ends
+    (`login_ends_at`), and that is near. It counts only while the record needs nothing else and the usage endpoint
+    took the token of this version, so it stands behind every other cause, and goes only to a hub
+    that says how long before the end it wants to hear of it (`lead`). The hub keeps another cause until it knows that
+    the login worked since, so this need is repeated every `REPEAT_S` (`told`). The login still works, so the record
+    stays in service, the monitoring does not count it, and no login of the platform starts for it: the time is the word
+    of a provider that was never verified against a live answer, and a wrong one would log the record in again and
+    again.
 
   A `403` of the usage endpoint is no cause: it refuses the reading, not the login (a setup token never may read its
   quota and works, 05-runner.md section 10.6). The record is reported `unavailable` without a need for it and stays in
@@ -43,7 +51,8 @@ state carries `subscriptions.api >= API`) and keeps them for the monitoring (`Wa
   - `login_failed`: the platform's own login failed otherwise (no sandbox, an unknown page, no mail in time, the
     automation switched off);
   - `manual`: only its owner can log the record in (the first program's primary record towards a hub that takes no
-    login of the platform for it, `subscription.accepts_renewal`; `address_unknown` and `login_incomplete`).
+    login of the platform for it, `subscription.accepts_renewal`; `address_unknown`, `login_incomplete` and
+    `login_ending`).
 
 A record without token and without `relogin` was logged out by its owner, or its login never completed. A logged-out
 one needs nothing, the owner decides: it still holds what its login left (`LEFT`, or the kind of a pasted token), which
@@ -55,12 +64,14 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from agent_runner.credentials import cache, subscriptions
 from agent_runner.login.automation import mailbox_fields
+from agent_runner.login.full_login import LOGIN_END
 from agent_runner.quota import renewal
+from agent_runner.sessions.records import time_text
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 API = 4
@@ -70,7 +81,16 @@ EXPIRING_S = 6 * 3600.0
 by itself, and asks the person for one without."""
 ADDRESS_UNKNOWN = "address_unknown"
 LOGIN_INCOMPLETE = "login_incomplete"
-CAUSES = ("token_expiring", "token_expired", "token_refused", "renewal_failed", ADDRESS_UNKNOWN, LOGIN_INCOMPLETE)
+LOGIN_ENDING = "login_ending"
+CAUSES = (
+    "token_expiring",
+    "token_expired",
+    "token_refused",
+    "renewal_failed",
+    ADDRESS_UNKNOWN,
+    LOGIN_INCOMPLETE,
+    LOGIN_ENDING,
+)
 LEFT = frozenset(
     {
         "token",
@@ -81,12 +101,17 @@ LEFT = frozenset(
         "subscription_type",
         "rate_limit_tier",
         "account_id",
+        LOGIN_END,
     }
 )
 """The body fields only a completed login writes; a logout leaves some of them or says why there is none (`relogin`)."""
 FULL_LOGIN = "oauth_login"
 REPEAT_S = 900.0
-"""How often `login_incomplete` is reported again while it lasts (`told`), as often as a record is read."""
+"""How often a need of `REPEATED` is reported again while it lasts (`told`), as often as a record is read."""
+REPEATED = (LOGIN_INCOMPLETE, LOGIN_ENDING)
+"""The needs the hub may leave out although it accepted the item, which tells this device nothing: `login_incomplete`
+too soon after the last write of the record, `login_ending` while it keeps another cause and knows of no reading that
+worked since."""
 BLOCKERS = ("mailbox_missing", "human_check", "login_failed", "manual")
 
 
@@ -102,6 +127,14 @@ def takes_address(desired: Mapping[str, Any] | None) -> bool:
     state)."""
     found = None if desired is None else desired.get("subscriptions")
     return api(desired) and isinstance(found, Mapping) and found.get("addresses") is True
+
+
+def lead(desired: Mapping[str, Any] | None) -> int | None:
+    """How many seconds before the end of a login the hub wants to hear of it (`subscriptions.login_ends_lead_s` of its
+    device state); None for a hub that does not take `login_ending`."""
+    found = None if desired is None else desired.get("subscriptions")
+    told = found.get("login_ends_lead_s") if api(desired) and isinstance(found, Mapping) else None
+    return told if isinstance(told, int) and not isinstance(told, bool) else None
 
 
 @dataclass(frozen=True)
@@ -121,12 +154,14 @@ class Facts:
     """The record is still its first version and holds no login and nothing a login left (`LEFT`). A later version
     proves nothing: its writer may have taken a completed login away (`relay.secrets.import_pool` of a withdrawn
     secret)."""
+    ends: float | None = None
+    """When the login itself ends (`login_ends_at`, seconds), None when the record does not say."""
 
 
 def _time(value: object) -> float | None:
     try:
-        return datetime.fromisoformat(str(value)).timestamp()
-    except ValueError:
+        return datetime.fromisoformat(str(value)).astimezone(UTC).timestamp()
+    except (ValueError, OverflowError, OSError):  # no time, or one whose UTC lies outside the years 1 to 9999
         return None
 
 
@@ -146,6 +181,7 @@ def facts(body: Mapping[str, Any], record: Mapping[str, Any] | None = None) -> F
         relogin=body.get("relogin") == renewal.RELOGIN,
         mailbox=isinstance(box, dict) and mailbox_fields(box) is not None,
         empty=empty,
+        ends=ends_of(body),
     )
 
 
@@ -169,13 +205,13 @@ Told = tuple[int, Need | None, float]
 
 
 def told(before: Told | None, version: int, wanted: Need | None, now: float) -> bool:
-    """`wanted` of this version was reported already (`before`): a need once per version, none once, and
-    `login_incomplete` again after `REPEAT_S`."""
+    """`wanted` of this version was reported already (`before`): a need once per version, none once, and one of
+    `REPEATED` again after `REPEAT_S`."""
     if before is None or before[1] != wanted:
         return False
     if wanted is None:
         return True
-    return before[0] == version and (wanted.cause != LOGIN_INCOMPLETE or now - before[2] < REPEAT_S)
+    return before[0] == version and (wanted.cause not in REPEATED or now - before[2] < REPEAT_S)
 
 
 REREADS = "subscription_rereads"
@@ -336,6 +372,30 @@ def with_address(
         return Need(LOGIN_INCOMPLETE, "manual", login[1])
     nameless = _names(unnamed(context).get(owner, {}), login)
     return wanted if wanted is not None or not nameless else Need(ADDRESS_UNKNOWN, "manual")
+
+
+def with_end(
+    desired: Mapping[str, Any] | None, wanted: Need | None, now: float, *, found: Facts, read: bool
+) -> Need | None:
+    """`wanted`, or `login_ending` for a record with a token that needs nothing else and whose login ends within the
+    `lead` of the hub (module docstring), also once that time has passed. `read`: the usage endpoint took the token of
+    this version. Without that nothing shows that the login works, and the hub may know another cause, whose place this
+    one would take."""
+    before = lead(desired)
+    if wanted is not None or before is None or not (read and found.token) or found.ends is None:
+        return wanted
+    return Need(LOGIN_ENDING, "manual") if now >= found.ends - before else None
+
+
+def ends_of(body: Mapping[str, Any]) -> float | None:
+    """When the login of an opened body itself ends (seconds), None when the record does not say."""
+    return _time(body[LOGIN_END]) if LOGIN_END in body else None
+
+
+def told_end(desired: Mapping[str, Any] | None, ends: float | None) -> dict[str, Any]:
+    """`login_ends_at` of a reading (`quota`), null for a record that names no end; nothing for a hub that does not
+    take it (`lead`). The hub cannot open the record, and its lists show the time."""
+    return {} if lead(desired) is None else {LOGIN_END: None if ends is None else time_text(ends)}
 
 
 @dataclass

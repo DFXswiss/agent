@@ -1518,6 +1518,11 @@
               "const": true,
               "description": "contract change PR-4147: the hub takes quota.read_copy, the record a device measured, and decides by it whether an item is about the record it holds; sent by every hub of that change, whatever its switches (api stays 6 while multi_agent is off); absent from an older hub, and a runner then does not send it"
             },
+            "login_ends_lead_s": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "contract change PR-5754: the hub takes the need login_ending (quota.need) and wants to hear of it this many seconds before the end a login names (login_ends_at of the record); sent by every hub of that change, whatever its switches (api stays 6 while multi_agent is off); absent from an older hub, and a runner then does not report it"
+            },
             "admin_private": {
               "type": "boolean",
               "const": true,

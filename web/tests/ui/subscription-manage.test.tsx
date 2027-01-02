@@ -152,6 +152,18 @@ describe('Manage subscriptions: the landing page', () => {
     expect(within(figure('waiting')).getByText('0')).toHaveAttribute('data-tone', 'neutral');
   });
 
+  it('names the end of a login as a detail, only where the record of the login names it', async () => {
+    await page('/subscriptions/manage', async (hub) => {
+      await hub.add(id(0), body({ name: 'Ending', login_ends_at: '2026-12-26T06:00:00.000Z' }));
+      await hub.add(id(1), body({ name: 'Open', note: 'n' }));
+    });
+    const card = async (index: number) => within(await screen.findByTestId(`subcard.${id(index)}`));
+    await counted(2);
+    for (const index of [0, 1]) fireEvent.click((await card(index)).getByTestId('subcard.details.toggle'));
+    expect((await card(0)).getByTestId('subcard.login-ends')).toHaveTextContent(/^The login ends: .+ \d\d:\d\d$/);
+    expect((await card(1)).queryByTestId('subcard.login-ends')).toBeNull();
+  });
+
   it('keeps the way to a valid subscription behind ten that no one can name', async () => {
     await page('/subscriptions/manage', async (hub) => {
       await hub.add(id(0), body({ name: 'Valid' }));

@@ -1,6 +1,6 @@
 // One subscription of either provider with its actions (KOR-69, ADR-090, PR-3381), one row of "Manage subscriptions"
 // (calm pages, ADR-796): one line with its name and address, its state in one word with a tone and its use in one word;
-// the long explanation of the state, the note and the own mailbox are a detail that is closed until asked for and opens
+// the long explanation of the state, when the login ends, the note and the own mailbox are a detail that is closed until asked for and opens
 // below that line. The actions are one group (`ActionGroup`): one primary action – "Log in now" for a subscription that
 // needs a login –, the harmless ones in the quiet menu (log in again, label and note, use, mailbox) and the destructive
 // ones in its separated last group (log out, remove; remove asks for confirmation as before). The own subscription of
@@ -335,7 +335,7 @@ export function SubscriptionCard({
             {t(`subscription-login.use.kind.${use}`)}
           </span>
         )}
-        {(explained || item.note !== null || item.mailbox !== null) && (
+        {(explained || item.note !== null || item.mailbox !== null || item.loginEndsAt !== undefined) && (
           // the row stays one line high: the detail opens on a line of its own below the row
           <Disclosure summary={t('subscription-login.details')} inline testId="subcard.details">
             <div className="flex min-w-0 flex-col gap-1 text-sm">
@@ -346,6 +346,11 @@ export function SubscriptionCard({
                 <p className="text-red-800" data-testid="subcard.unverifiable" data-code={item.code}>
                   {reason(String(item.code))} ({item.code}): {error(String(item.code)).body}{' '}
                   {error(String(item.code)).action}
+                </p>
+              )}
+              {item.loginEndsAt !== undefined && (
+                <p data-testid="subcard.login-ends">
+                  {t('subscription-login.ends', { at: names.clock(item.loginEndsAt) })}
                 </p>
               )}
               {item.note !== null && (

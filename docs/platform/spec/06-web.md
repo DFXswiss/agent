@@ -1361,7 +1361,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   The rows are ONE windowed list (`subscriptions.all`, §12.4), one row per subscription, own ones and those of other owners alike, that loads while the reader scrolls, without a control "show more" and without numbered pages.
   A row shows the name, "usable" or "not usable" (or "view only", "not verifiable", what it needs, "no data", "measurement failed" with the cause below it) with the time to its reset or until it is usable again, the share left as a bar with "net 23.5% free" and its (i), and its row menu; a click on the name opens its windows and facts (level 3 below).
   Behind the name stands its provider ("· Claude", "· ChatGPT"), the one the hub names for its figures, by which the list filters.
-  Its facts are status, note, use, listed and changed.
+  Its facts are status, note, use, listed and changed, and for an own record that names it when its login ends (`login_ends_at`, ADR-092 §2, also after a refused renewal; the cards of "Manage subscriptions" show it in their details).
   The row menu holds the one login or check the subscription asks for ("Log in now", "Check now") and, for one of another owner, "Copy ID" (C9); a row without either has no menu.
   A row of another owner's subscription says through which organization it is usable ("Shared with the organization <name>") or that it is of the operator's pool.
   The search looks through the names and stays in the state of the page, never in the address, because the names are e-mail addresses (`localSearch`, C4).

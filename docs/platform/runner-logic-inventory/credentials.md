@@ -407,9 +407,10 @@
 
 ### CR-22  Which full login is accepted
 - where: `src/agent_runner/login/full_login.py` `read_login` (204)
-- names: `agent_runner.login.full_login:read_login`, `agent_runner.login.full_login:REQUIRED_SCOPES`
+- names: `agent_runner.login.full_login:read_login`, `agent_runner.login.full_login:REQUIRED_SCOPES`, `agent_runner.login.full_login:login_end`, `agent_runner.login.full_login:SHORTEST_LOGIN`
 - kind: policy-check
-- decides: `scope_missing` without `user:profile` and `user:inference`; `token_invalid` when the program reports no address or another address than the automation signed in with.
+- decides: `scope_missing` without `user:profile` and `user:inference`; `token_invalid` when the program reports no address or another address than the automation signed in with;
+  which told end of a login is kept as `login_ends_at`: a time ahead, and for a record without one at least 7 days ahead (`login_end`, also for the renewals of both programs).
 - inputs: the program's credential store in the login's temporary directory.
 - hub knows today: nothing.
 - two devices differ: only with different releases.

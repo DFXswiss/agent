@@ -48,7 +48,7 @@ from tests.platform.hub.walking import refused, walk
 FIRST = SUBSCRIPTION
 FIELDS = {
     "id", "kind", "provider", "owner_id", "primary", "version", "epoch", "created_at", "updated_at", "use", "reading",
-    "failure", "state", "fable_state", "duplicate", "need", "limits",
+    "failure", "state", "fable_state", "duplicate", "need", "limits", "login_ends_at",
 }  # fmt: skip
 """The fields of every row, whatever its provider."""
 NOBODY = {"pool": False, "orgs": []}
@@ -223,6 +223,17 @@ def test_a_persons_subscription_shows_its_reading_need_and_limits(desk: Any, kin
     assert (row["id"], row["kind"], set(row)) == (record_id, kind, FIELDS)
     assert (row["reading"]["windows"], row["state"]["usable"], row["need"]) == (windows, True, None)
     assert row["fable_state"] == (None if kind == KIND else row["state"])
+    # the end of the login comes near: the login still works, and the block by the provider below goes before it
+    assert row["login_ends_at"] is None
+    studio.execute("UPDATE hub.credential SET login_ends_at = %s WHERE id = %s", now + timedelta(days=3), record_id)
+    studio.execute(
+        "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id)"
+        " VALUES (%s, %s, 'login_ending', 'manual', %s, %s, %s)",
+        record_id, writer.id, now, now, studio.scene.device.id,
+    )  # fmt: skip
+    [row] = _mine(writer)["subscriptions"]
+    assert (row["need"]["cause"], row["state"]["usable"]) == ("login_ending", True)
+    assert row["login_ends_at"] == format_time(now + timedelta(days=3))
     _limit(studio, limits.own_key(writer.id, "openai") if kind == KIND else record_id, limits.BLOCKED, minutes=3)
     [row] = _mine(writer)["subscriptions"]
     since = format_time(now - timedelta(minutes=3))

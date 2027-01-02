@@ -157,6 +157,8 @@ class Scene:
     """The hub gives the claims of the renewals and takes the records a device could not open."""
     addresses: bool = False
     """The hub takes the need `address_unknown`, so a login waits for the address round (`need.waits`)."""
+    lead: int | None = None
+    """How early the hub wants to hear of the end of a login (`need.lead`)."""
     first: SubscriptionPoller = field(init=False)
     further: FurtherPoller = field(init=False)
     renewing: program_renewal.ProgramRenewer = field(init=False)
@@ -211,6 +213,8 @@ class Scene:
             section["renewal_claims"] = True
         if self.addresses:
             section["addresses"] = True
+        if self.lead is not None:
+            section["login_ends_lead_s"] = self.lead
         desired = {"quota_poll_owners": [self.owner] if self.named else [], "subscriptions": section}
         if self.kind == PRIMARY:
             await self.first.tick(desired, at)
@@ -413,6 +417,131 @@ def test_a_403_withdraws_no_need_the_provider_proved_before(store_dsn: str, kind
         assert reports[-1]["need"]["cause"] == "renewal_failed"
         [(record, since, _wanted)] = need.unmeasurable(scene.env.context)
         assert (record, since) == (scene.id, NOW)
+
+    run(store_dsn, kind, owner, body)
+
+
+@EVERY_LOGIN
+def test_the_end_of_a_login_never_takes_the_place_of_another_cause(store_dsn: str, kind: str, owner: str) -> None:
+    """`login_ending` says that the login works, so it needs a reading that worked: neither a `403` nor a start of the
+    daemon before its first reading gives it, and the cause the hub keeps of the refused login stays."""
+    ends = time_text(NOW + DAY)
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        scene.lead = 5 * 86_400
+        provider.refused, provider.forbidden = set(), {"access-0"}
+        await scene.tick(NOW)
+        assert await scene.items()
+        assert await scene.causes() == []
+        provider.refused, provider.forbidden = {"access-0"}, set()
+        provider.broken = httpx.Response(401, json={"error": "refresh_token_reused"})
+        await scene.tick(NOW + POLL_S)
+        assert set(await scene.causes()) == {"renewal_failed"}
+        sent = await scene.items()
+        scene.start()
+        provider.down = True
+        for after in (1, 2):
+            await scene.tick(NOW + POLL_S + after)
+        assert await scene.items() == sent
+        provider.refused, provider.down, provider.broken = set(), False, None
+        await scene.tick(NOW + 3 * POLL_S)
+        assert (await scene.causes())[len([cause for _windows, cause in sent if cause]) :] == ["login_ending"]
+        # every reading names the end; of the second program the needs are items of their own, without a family
+        readings = [item for item in await quota_items(scene.env) if scene.record_kind == KIND or "family" in item]
+        assert {item["login_ends_at"] for item in readings} == {ends}
+        await scene.env.sync.pusher.drain()  # the items pass the contract at the hub
+
+    run(store_dsn, kind, owner, body, login={**login_of(kind, "0"), "login_ends_at": ends})
+
+
+@EVERY_LOGIN
+def test_the_end_of_a_login_is_told_after_the_reading_that_worked(store_dsn: str, kind: str, owner: str) -> None:
+    """The hub drops `login_ending` while it keeps the refused reading before (`unreadable`), and a device tells a need
+    once. So the reading that ends the refusal never leaves after the need, nor with a later time, also where the need
+    is an item of its own."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        scene.lead = 5 * 86_400
+        provider.refused, provider.forbidden = set(), {"access-0"}
+        await scene.tick(NOW)
+        before = len(await quota_items(scene.env))
+        provider.forbidden.clear()
+        await scene.tick(NOW + 3600)
+        sent = (await quota_items(scene.env))[before:]
+        [worked] = [place for place, item in enumerate(sent) if "windows" in item]
+        [told] = [place for place, item in enumerate(sent) if item.get("need", {}).get("cause") == "login_ending"]
+        assert worked <= told
+        assert sent[worked]["fetched_at"] <= sent[told]["fetched_at"]
+
+    run(store_dsn, kind, owner, body, login={**login_of(kind, "0"), "login_ends_at": time_text(NOW + DAY)})
+
+
+@EVERY_LOGIN
+def test_a_renewal_that_fails_after_a_403_tells_no_end_before_a_reading_worked(
+    store_dsn: str, kind: str, owner: str
+) -> None:
+    """A `403`, then a `401` whose renewal fails for a passing reason: no reading worked yet, so the end of the login is
+    told only after the one that does."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        scene.lead = 5 * 86_400
+        provider.refused, provider.forbidden = set(), {"access-0"}
+        await scene.tick(NOW)
+        provider.refused, provider.forbidden = {"access-0"}, set()
+        provider.broken = httpx.Response(503)
+        for after in (0, 1, 2):
+            await scene.tick(NOW + POLL_S + after)
+        assert provider.asked == 1
+        assert await scene.causes() == []
+        [(record, since, _wanted)] = need.unmeasurable(scene.env.context)
+        assert (record, since) == (scene.id, NOW)
+        before = len(await quota_items(scene.env))
+        provider.refused, provider.broken = set(), None
+        await scene.tick(NOW + 3 * POLL_S)
+        sent = (await quota_items(scene.env))[before:]
+        [worked] = [place for place, item in enumerate(sent) if "windows" in item]
+        [told] = [place for place, item in enumerate(sent) if item.get("need", {}).get("cause") == "login_ending"]
+        assert worked <= told
+        assert need.unmeasurable(scene.env.context) == []
+
+    run(store_dsn, kind, owner, body, login={**login_of(kind, "0"), "login_ends_at": time_text(NOW + DAY)})
+
+
+@EVERY_LOGIN
+def test_the_end_of_a_login_is_told_again_while_it_lasts(store_dsn: str, kind: str, owner: str) -> None:
+    """The hub accepts the item and still leaves the need out while it keeps the refusal another device reported, and
+    the device never learns of it: told once, the warning would stay away after the recovery."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        scene.lead = 5 * 86_400
+        provider.refused = set()
+        await scene.tick(NOW)
+        assert await scene.causes() == ["login_ending"]
+        await scene.tick(NOW + need.REPEAT_S - 1)
+        assert await scene.causes() == ["login_ending"]
+        await scene.tick(NOW + need.REPEAT_S)
+        assert await scene.causes() == 2 * ["login_ending"]
+
+    run(store_dsn, kind, owner, body, login={**login_of(kind, "0"), "login_ends_at": time_text(NOW + DAY)})
+
+
+@EVERY_LOGIN
+def test_the_end_a_renewal_tells_counts_from_its_own_request(store_dsn: str, kind: str, owner: str) -> None:
+    """What comes before the request in its round - here a slow reading - is no part of the lifetime."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        wall = [NOW]
+        scene.env.sync.wall = lambda: wall[0]
+
+        def slow() -> None:
+            wall[0] += 40
+
+        provider.reading = slow
+        tokens = {"access_token": "access-1", "refresh_token": "refresh-1", "expires_in": 30 * DAY}
+        provider.renewals.append(httpx.Response(200, json={**tokens, "refresh_token_expires_in": 60 * DAY}))
+        await scene.tick(NOW)
+        stored = scene.hub.opened(scene.id)
+        assert (stored["token"], stored["login_ends_at"]) == ("access-1", time_text(NOW + 40 + 60 * DAY))
 
     run(store_dsn, kind, owner, body)
 

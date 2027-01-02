@@ -27,7 +27,8 @@ readings are kept with the record (`subscription_quota`), those of its primary o
   (`{cause, blocker, since}`, `need_of`): the measuring device's (`agent_hub.subscriptions.need`), else a login by its
   owner while the provider refuses it (a `blocked` limit of `agent_hub.models.limits`: a further record's by its ID, the
   primary record's by `limits.own_key`) or for a reading the provider refused and that came without a need (the hub's
-  own cause `unreadable`); null when it needs nothing.
+  own cause `unreadable`); null when it needs nothing. `login_ends_at` is the end of the login the device read in the
+  record (`records.keep_end`), null when it names none or no device said so yet.
   `reading_of(...)`: that reading of one record (also of another owner's record, for the usage overview of ADR-103);
   `readings_of(...)` those of many further records in one read (the subscriptions of other owners of the list and the
   summary, ADR-703); `readings_for(...)` those of any records, primary ones too (the usage overview).
@@ -271,15 +272,18 @@ def need_of(
       wins, also while the platform's own login runs (blocker null) or after it stopped at a check for humans
       (`human_check`). The hub cannot see whether the sealed record still holds a token, so this need also stands for a
       record whose token its owner removed after such a reading (the browser's former rule asked only when the opened
-      record held one): it asks for a login until a device reads the subscription again."""
-    if stored is not None and stored["cause"] != UNREADABLE:
+      record held one): it asks for a login until a device reads the subscription again;
+    - last a stored `login_ending` (ADR-092 section 2), which says that the login works: every other cause proves
+      more."""
+    ending = stored is not None and stored["cause"] == need.LOGIN_ENDING
+    if stored is not None and not ending and stored["cause"] != UNREADABLE:
         return stored
     if blocked is not None:
         return {"cause": PROVIDER_REFUSED, "blocker": MANUAL, "since": format_time(blocked)}
-    if stored is not None:
+    if stored is not None and not ending:
         return stored
     if reading is None or not reading["unreadable"]:
-        return None
+        return stored
     return {"cause": UNREADABLE, "blocker": MANUAL, "since": reading.since}
 
 
@@ -376,6 +380,7 @@ def rows_for(
         state, fable = unread(state, reading), unread(fable, reading)
         row = {**subscription_meta(identity), "reading": reading, "state": state, "fable_state": fable}
         row["failure"] = failure
+        row["login_ends_at"] = None if identity.login_ends_at is None else format_time(identity.login_ends_at)
         wanted = need_of(needs.get(identity.id), reading, blocked)
         found.append({**row, "duplicate": identity.primary and identity.kind in duplicate, "need": wanted})
     return found

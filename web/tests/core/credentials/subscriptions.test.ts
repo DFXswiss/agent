@@ -53,6 +53,7 @@ describe('bodies', () => {
       ...body(),
       kind: 'oauth_login',
       expires_at: TS,
+      login_ends_at: TS,
       refresh_token: 'refresh-token-of-a-test',
       scopes: ['user:inference', 'user:profile'],
       subscription_type: 'max',
@@ -63,6 +64,7 @@ describe('bodies', () => {
     for (const bad of [
       { ...full, refresh_token: 'a b' },
       { ...full, refresh_token: 1 },
+      { ...full, login_ends_at: 'soon' },
       { ...full, scopes: 'user:profile' },
       { ...full, scopes: Array.from({ length: 33 }, () => 'user:profile') },
       { ...full, scopes: ['User'] },

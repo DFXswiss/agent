@@ -108,6 +108,9 @@
                 "type": "null"
               }
             ]
+          },
+          "login_ends_at": {
+            "$ref": "objects.json#/$defs/subscription_login_end"
           }
         },
         "required": [

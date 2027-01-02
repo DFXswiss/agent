@@ -2203,7 +2203,9 @@ The backup exports none of them: a restored hub projects its audit again.
 
 - Table: `credential`
   - Columns: `id` PK, `owner_id` (a user, or an organization for a company GitHub account, a subscription it owns, ADR-1892, its subscriptions of the second agent program, ADR-1882 as amended, or its KAS login, ADR-418 as amended), `owner_kind` CHECK in (`user`,`org`), `kind`, `version` int, `epoch` int, `header_text`, `ct`, `sig`, `created_at`, `updated_at`, `is_primary` bool (KOR-47),
-    `address` NULL (exactly 496 characters), `address_epoch` NULL, `address_legacy` bool, `ended_version` integer NULL CHECK ≥ 1, `login_at` timestamptz NULL, `login_kept_version` integer NULL CHECK ≥ 1
+    `address` NULL (exactly 496 characters), `address_epoch` NULL, `address_legacy` bool, `ended_version` integer NULL CHECK ≥ 1, `login_at` timestamptz NULL, `login_kept_version` integer NULL CHECK ≥ 1, `login_ends_at` timestamptz NULL
+  - End of the login: `login_ends_at` is when the login of a subscription record itself ends, as a device read it in the sealed record (hub migration `20270102090303_subscription_need_login_ending`, ADR-092 section 2).
+    A reading that names the stored version brings it (`quota.login_ends_at`), a write that keeps the login keeps it, and a new login or a logout sets it NULL until the next reading.
   - Time of the login: while `login_kept_version` equals `version`, `login_at` is the time the login of the record was written, else `updated_at` is (hub migration `20270101102500_credential_login_at`, ADR-4686 section 3).
     A write that keeps the login (a new name, a new key, a transfer) carries the time along; a login needs no write of the two, because it raises `version`, as a write of a hub from before the migration does.
   - Logout: `ended_version` is the version of a subscription record that holds no login any more, because its owner logged out (hub migration `20261229090909_credential_ended_version`, ADR-1882 as amended on 2026-12-29).
@@ -4016,7 +4018,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: also the newest reading of each ChatGPT subscription, the primary one included (`quota.family`, 05-runner.md §10.6; each by its record ID since the amendment of 2026-12-27 of ADR-1882)
     and of an organization's (ADR-1882 as amended on 2026-12-21: the device elected to measure the organization reports it with the organization as `owner_id`, [KONZEPT E-95](../KONZEPT.md#e-95))
 - Table: `subscription_need`
-  - Columns: `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `cause` CHECK in (`token_expiring`,`token_expired`,`token_refused`,`renewal_failed`,`address_unknown`,`login_incomplete`,`unreadable`),
+  - Columns: `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `cause` CHECK in (`token_expiring`,`token_expired`,`token_refused`,`renewal_failed`,`address_unknown`,`login_incomplete`,`login_ending`,`unreadable`),
     `blocker` NULL CHECK in (`mailbox_missing`,`human_check`,`login_failed`,`manual`), `since`, `fetched_at` (`since <= fetched_at`), `device_id`,
     `record_version` (the version the report names; always set with `login_incomplete`, and without a meaning beside any other cause: the previous hub code changes the cause of a row and leaves it);
     partial index `subscription_need_incomplete` on the rows with the cause `login_incomplete`

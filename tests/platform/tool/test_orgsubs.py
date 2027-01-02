@@ -1413,6 +1413,7 @@ def test_the_organizations_list_reads_a_login_by_the_same_rule(account: Account,
         "grown inside": {"use": {"pool": False, "orgs": [], "added_later": "a-later-value"}},
         "foreign": foreign,
         "forbidden": {"token": 5},
+        "ending": {"login_ends_at": "2026-12-26T06:00:00.000Z"},
         "no mailbox": {"mailbox": {**own_mailboxes()["basic"], "imap_port": 0}},
     }
     boxed: dict[str, Json] = {f"mailbox {name}": {"mailbox": box} for name, box in own_mailboxes().items()}
@@ -1434,6 +1435,8 @@ def test_the_organizations_list_reads_a_login_by_the_same_rule(account: Account,
     assert refused == {"foreign", "forbidden", "no mailbox"}
     assert {found[case]["status"] for case in cases if case not in refused} == {found["exact"]["status"]}
     assert {case for case in cases if found[case].get("own_mailbox")} == set(boxed)
+    ends = {case: found[case]["login_ends_at"] for case in cases if "login_ends_at" in found[case]}
+    assert ends == {"ending": "2026-12-26T06:00:00.000Z"}
     assert "a-later-value" not in json.dumps(found)
 
 

@@ -40,7 +40,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.models import access, limits
 from agent_hub.scheduler import settings
 from agent_hub.subscriptions import store
@@ -55,6 +55,7 @@ from tests.platform.hub.models.test_program_limits_timing import (
     BEFORE,
     BOUND,
     SEEDED,
+    TRIES,
     _block,
     _blocks,
     _estate,
@@ -280,17 +281,21 @@ def test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_withi
 ) -> None:
     """`POST /v1/device/outbox` with a `quota` item that names the family (an open call, ADR-1191 section 5, V2), every
     single request at the volume of `_estate`: the reading of a user's own login and - since #1979 - of an
-    organization that holds the family's subscription record, each with windows and with `unavailable`. Run on the
-    base branch with `AGENT_HUB_E87_BEFORE=1` for the user's figures before and after (`BEFORE`; the base has no
-    record of an organization of the family, so its forms run only after). Both polling devices are central executors
-    that take the measurement (`as_central`), each push announced again outside the measure. After each series the
-    stored reading is the one its pushes reported (`_kept`): a report the hub ignores is less work than one it keeps."""
+    organization that holds the family's subscription record, each with windows and with `unavailable`, a reading
+    that names the end of the login and the need that says it is near (`_warned`). Run on the base branch with
+    `AGENT_HUB_E87_BEFORE=1` for the user's figures before and after (`BEFORE`; the base has no record of an
+    organization of the family, so its forms run only after).
+    Both polling devices are central executors that take the measurement (`as_central`), each push announced again
+    outside the measure. After each series the stored reading is the one its pushes reported (`_kept`): a report the
+    hub ignores is less work than one it keeps."""
     meter = keys.bill.meter
     counter = iter(range(1, 10_000))
     as_central(keys, monkeypatch, meter.low, *(() if BEFORE else (keys.device,)))
 
-    def push(owner_id: str, device: Any, *, unavailable: bool = False, record: str | None = None) -> None:
-        body = _body(keys, -60 + next(counter) / 1000, 40)
+    def push(
+        owner_id: str, device: Any, *, unavailable: bool = False, record: str | None = None, **said: object
+    ) -> None:
+        body = {**_body(keys, -60 + next(counter) / 1000, 40), **said}
         if record is not None:
             body["subscription_id"] = record
         body["owner_id"] = owner_id
@@ -329,10 +334,69 @@ def test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_withi
     if not BEFORE:
         org = keys.org
         series("quota with family, an organization", org_device, org, keys.device)
-        [(further,)] = keys.rows(
-            "SELECT id::text FROM hub.credential WHERE owner_id = %s AND kind = 'openai_subscription'"
+        [(further, sig)] = keys.rows(
+            "SELECT id::text, sig FROM hub.credential WHERE owner_id = %s AND kind = 'openai_subscription'"
             " AND NOT is_primary",
             org,
         )
         series("quota with family and record", org_device, org, keys.device, record=further)
+        # with the end of the login the device read (ADR-092 section 2), which is kept with the record and its history
+        copy = {"id": further, "sig": b64u_encode(bytes(sig))}
+        days = iter(range(30, 10_000))
+        start = _now(keys)  # one time for all: every push moves the hub's clock
+
+        def ending(day: int) -> None:
+            ends = format_time(start + timedelta(days=day))
+            push(org, keys.device, record=further, read_copy=copy, login_ends_at=ends)
+
+        def kept() -> int:
+            [(count,)] = keys.rows(
+                "SELECT count(*) FROM hub.row_history WHERE table_name = 'credential' AND row_key->>'id' = %s"
+                " AND jsonb_exists(old_values, 'login_ends_at')",
+                further,
+            )
+            return int(count)
+
+        name = "POST /v1/device/outbox (quota with the end of a login, "
+        figures[f"{name}another one each time)"] = _slowest_prepared(org_device, lambda: ending(next(days)))
+        written = kept()
+        assert written == TRIES
+        same = next(days)
+        ending(same)
+        figures[f"{name}the one kept already)"] = _slowest_prepared(org_device, lambda: ending(same))
+        assert kept() == written + 1
+        for case, seconds, cause in (("left out", 1, "renewal_failed"), ("taken", 600, "login_ending")):
+            figures[f"POST /v1/device/outbox (need login_ending, {case})"] = _warned(
+                keys, org_device, copy, seconds, cause
+            )
     _report(figures)
+
+
+def _warned(
+    keys: Keys, prepare: Callable[[], None], copy: dict[str, Any], seconds: float, expected: str
+) -> list[float]:
+    """The pushes of the need of a login that ends soon, each over the refusal another device reported `seconds` ago
+    (`agent_hub.subscriptions.need._WORKS`): left out while no reading worked after it, and taken once one did. The
+    cause the hub keeps after them is the `expected` one. The login is older than every refusal (the scene stores it
+    ahead of the hub's clock), so it proves nothing."""
+    record = copy["id"]
+    keys.execute("UPDATE hub.credential SET updated_at = %s WHERE id = %s", _now(keys) - timedelta(days=1), record)
+
+    def refused() -> None:
+        prepare()
+        at = _now(keys) - timedelta(seconds=seconds)
+        keys.execute(
+            "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id)"
+            " VALUES (%s, %s, 'renewal_failed', 'manual', %s, %s, %s) ON CONFLICT (credential_id)"
+            " DO UPDATE SET cause = EXCLUDED.cause, since = EXCLUDED.since, fetched_at = EXCLUDED.fetched_at",
+            record, keys.org, at, at, keys.device.id,
+        )  # fmt: skip
+
+    def push() -> None:
+        body = {"owner_id": keys.org, "subscription_id": record, "unavailable": True, "read_copy": copy}
+        body |= {"fetched_at": format_time(_now(keys)), "need": {"cause": "login_ending", "blocker": "manual"}}
+        assert keys.bill.meter.status("quota", body, keys.device) == ("ok", None)
+
+    found = _slowest_prepared(refused, push)
+    assert keys.rows("SELECT cause FROM hub.subscription_need WHERE credential_id = %s", record) == [(expected,)]
+    return found

@@ -24,11 +24,12 @@ measure only). The token is created on the device and never printed here.
   whose account nobody names while the hub still lists it (`login_needed` without a `need` of its own, its `title` the
   record ID; the login stores the address, ADR-1892 section 6e); a refused token without a need (an older hub) is
   `login_needed` since the refusal; `unverifiable` with its code), `use`, `login` (the kind: `oauth_login`,
-  `setup_token`, `login_token`), `expires_at` of the access token, `plan` (`type`: `unknown` when the login
-  names none; `tier`), for the primary record its own sealed name as `record_name` when it has one (`name` stays
-  `own sessions`), the last reading (`week_percent`, `week_resets_at`, `window_percent`, `window_resets_at`,
-  `measured_at`, `device_id`; one whose measurement failed: `measured_at` null and `failure` `{cause, at, text}` - the
-  hub lists a subscription only with a reading or its failure, ADR-1892 section 6d) and, for a
+  `setup_token`, `login_token`), `expires_at` of the access token, `login_ends_at` (when the login itself ends,
+  only when the program or the provider told it, also after a refused renewal: `login_end`), `plan` (`type`:
+  `unknown` when the login names none; `tier`), for the primary record its own sealed name as `record_name` when it has
+  one (`name` stays `own sessions`), the last reading (`week_percent`, `week_resets_at`, `window_percent`,
+  `window_resets_at`, `measured_at`, `device_id`; one whose measurement failed: `measured_at` null and `failure`
+  `{cause, at, text}` - the hub lists a subscription only with a reading or its failure, ADR-1892 section 6d) and, for a
   subscription that is not logged in or needs a login or a check, `next` with the command that logs it in.
   `summary`: the line of every category of the page "My subscriptions" as the hub computes it (number of
   subscriptions, per provider when there are several, "usable now: x of y", "net x% free", the next release;
@@ -482,6 +483,7 @@ CONTRACT: dict[str, Callable[[object], bool]] = {
     "email": lambda value: value is None or _address(value),
     "kind": lambda value: isinstance(value, str) and value in KINDS,
     "expires_at": _contract_time,
+    "login_ends_at": _contract_time,
     "refresh_token": lambda value: _text(value, TOKEN_RE),
     "scopes": _scopes,
     "subscription_type": lambda value: _text(value, LABEL_RE),
@@ -932,6 +934,13 @@ def _status(meta: dict[str, Any], body: dict[str, Any], unreadable: bool) -> str
     return "login_needed" if unreadable else "logged_in"
 
 
+def login_end(body: dict[str, Any]) -> dict[str, str]:
+    """`login_ends_at` of an opened body of either provider, also of a login the provider refused to renew, so that the
+    time of the refusal can be compared with it; nothing of one its owner logged out or without the field."""
+    end, holds = body.get("login_ends_at"), "token" in body or body.get("relogin") == RELOGIN
+    return {"login_ends_at": end} if holds and isinstance(end, str) else {}
+
+
 def _entry(
     account: Account,
     meta: dict[str, Any],
@@ -985,6 +994,7 @@ def _entry(
         use=shown_own(account, use, marked=primary and serves_own(meta["kind"], account.user_id, body)),
         login=body.get("kind"),
         expires_at=body.get("expires_at"),
+        **login_end(body),
         plan=_plan(meta["kind"], body),
         mailbox=body["mailbox"]["email"] if "mailbox" in body else None,
     )

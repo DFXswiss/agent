@@ -656,7 +656,8 @@ def _shown(
     account: Account, row: dict[str, Any], reader: Reader, accounts: list[tuple[str, str, Login]]
 ) -> dict[str, Any]:
     """One subscription of `subscriptions org`, of either provider with the same fields: what the hub names of it, its
-    name, note and address from the opened record (the address else as stored), never a secret, and its one name
+    name, note, address and the end of its login (`subscriptions.login_end`) from the opened record (the address else
+    as stored), never a secret, and its one name
     `title`, as the page's list of the organization names it (`titleById` of the web). One that does not verify or open
     names why (`unverifiable`) and no status; one without an address needs a login (`subaddresses.needs_login`). A login
     of the account of an earlier row of its provider in `accounts` names that row (`same_account_as`: both share one
@@ -680,6 +681,7 @@ def _shown(
         return {**entry, **subaddresses.own_title(entry)}
     entry.update(name=body.get("name"), note=body.get("note"), email=_address(kind, body))
     entry.update(own_mailbox="mailbox" in body, status="logged_in" if "token" in body else "not_logged_in")
+    entry.update(subscriptions.login_end(body))
     ours = _account_of(body, kind)
     entry.update(subaddresses.fallback_field(ours[2]))
     held = ((found, other) for known, found, other in accounts if known == kind and _same_account(ours, other))

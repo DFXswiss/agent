@@ -840,6 +840,26 @@ def test_a_reported_need_is_counted_at_once(desk: Any, monkeypatch: pytest.Monke
         assert woken[-1] == COLLECT_JOB
 
 
+def test_a_login_that_ends_soon_is_shown_to_the_admins_and_never_counted_by_the_health_check(
+    desk: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`login_ending` (ADR-092 section 2): the organization's list and the tile name it, the login still works, so the
+    health check of the subscriptions stays `ok`."""
+    studio = _studio(desk)
+    admitted, record_id, _without = _admitted_scene(studio)
+    states = health_subscriptions.StateStore()
+    monkeypatch.setattr(health_subscriptions, "STATES", states)
+    config = SimpleNamespace(
+        health_subscription_org=studio.org, platform_root_key=root_public(), features=studio.hub.config.features
+    )
+    context = SimpleNamespace(config=config, pool=studio.hub.pool, clock=studio.hub.clock)
+    _quota(studio, studio.scene.device, record_id, {"cause": "login_ending", "blocker": "manual"}, 1)
+    assert _waiting(studio, admitted) == ([record_id], 1, 0)
+    assert health_jobs.refresh_subscription_state(context) is True
+    body = states.served(studio.org, studio.hub.clock()).state.body()
+    assert (body["status"], body["waiting"], body["causes"]) == ("ok", 0, [])
+
+
 def test_an_admitted_admin_takes_an_organizations_subscription_from_waiting_to_measured(desk: Any) -> None:
     """ADR-1892 end to end, for an admin the organization admitted without its consent and without own access to its
     workgroups: the subscription that waits for a check for humans is listed to the admin (`owner_requests`, the

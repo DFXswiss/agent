@@ -687,7 +687,7 @@
       "additionalProperties": false
     },
     "body_quota": {
-      "description": "The windows the device fetched for the owner, or `unavailable: true` when the usage endpoint refused the owner's subscription token (401/403; 05-runner.md section 10.6): the hub then drops the owner's older windows. Optional `limited` (KOR-50, ADR-081 section 6): the latest observed limit of the owner's subscription; sent only to a hub whose device state carries model_fallback.api >= 1. Optional `subscription_id` (KOR-69, ADR-090 section 4): the reading belongs to that non-primary subscription record of the owner (without it: the owner's primary record); sent only to a hub whose device state carries subscriptions.api >= 1. Optional `family` (the owner's own subscription login of the second agent program, owner decision of 2026-12-14): the reading belongs to a record of the owner of that provider family; with it the item names no limited or need, and account_ref only towards a hub whose device state carries subscriptions.api >= 11; sent only to a hub whose device state carries subscriptions.api >= 8. `family` together with `subscription_id` (ADR-1882, amendment of 2026-12-27): the reading belongs to exactly that record of the owner; sent only to a hub whose device state carries subscriptions.api >= 10. `family` alone, from a runner before that: the record of /v1/device/credentials/{owner}/openai_subscription. Third form, `failure`: the measurement gave no reading, and why (ADR-1892 section 6d); it names the record as the other forms do and carries no windows, unavailable, account_ref, limited or need; sent only to a hub whose device state carries subscriptions.outcomes. `unopened` alone with `subscription_id` (contract change PR-3714) is no reading: the version of that record of the owner, primary or further, of either agent program, which the elected device repeatedly could not open; the hub then prefers a device that opens it; sent only to a hub whose device state carries subscriptions.renewal_claims. Optional `read_copy` (contract change PR-4147) in the three forms of a measurement: the very record the device measured; the hub decides by it, and by no clock, whether the item is about the record it holds or about the one before it (ADR-1892 section 6d); its id equals subscription_id when the item names one; sent only to a hub whose device state carries subscriptions.read_copies.",
+      "description": "The windows the device fetched for the owner, or `unavailable: true` when the usage endpoint refused the owner's subscription token (401/403; 05-runner.md section 10.6): the hub then drops the owner's older windows. Optional `limited` (KOR-50, ADR-081 section 6): the latest observed limit of the owner's subscription; sent only to a hub whose device state carries model_fallback.api >= 1. Optional `subscription_id` (KOR-69, ADR-090 section 4): the reading belongs to that non-primary subscription record of the owner (without it: the owner's primary record); sent only to a hub whose device state carries subscriptions.api >= 1. Optional `family` (the owner's own subscription login of the second agent program, owner decision of 2026-12-14): the reading belongs to a record of the owner of that provider family; with it the item names no limited or need, and account_ref only towards a hub whose device state carries subscriptions.api >= 11; sent only to a hub whose device state carries subscriptions.api >= 8. `family` together with `subscription_id` (ADR-1882, amendment of 2026-12-27): the reading belongs to exactly that record of the owner; sent only to a hub whose device state carries subscriptions.api >= 10. `family` alone, from a runner before that: the record of /v1/device/credentials/{owner}/openai_subscription. Third form, `failure`: the measurement gave no reading, and why (ADR-1892 section 6d); it names the record as the other forms do and carries no windows, unavailable, account_ref, limited or need; sent only to a hub whose device state carries subscriptions.outcomes. `unopened` alone with `subscription_id` (contract change PR-3714) is no reading: the version of that record of the owner, primary or further, of either agent program, which the elected device repeatedly could not open; the hub then prefers a device that opens it; sent only to a hub whose device state carries subscriptions.renewal_claims. Optional `read_copy` (contract change PR-4147) in the three forms of a measurement: the very record the device measured; the hub decides by it, and by no clock, whether the item is about the record it holds or about the one before it (ADR-1892 section 6d); its id equals subscription_id when the item names one; sent only to a hub whose device state carries subscriptions.read_copies. Optional `login_ends_at` (contract change PR-5754) in the two forms of a reading: when the login itself ends.",
       "anyOf": [
         {
           "type": "object",
@@ -725,6 +725,9 @@
             },
             "read_copy": {
               "$ref": "#/$defs/quota_copy"
+            },
+            "login_ends_at": {
+              "$ref": "#/$defs/quota_login_end"
             }
           },
           "required": [
@@ -761,6 +764,9 @@
             },
             "read_copy": {
               "$ref": "#/$defs/quota_copy"
+            },
+            "login_ends_at": {
+              "$ref": "#/$defs/quota_login_end"
             }
           },
           "required": [
@@ -844,6 +850,17 @@
       ],
       "description": "the provider family of the second agent program whose own subscription login the reading belongs to (owner decision of 2026-12-14); only towards a hub with subscriptions.api >= 8"
     },
+    "quota_login_end": {
+      "description": "contract change PR-5754 (ADR-092 section 2): when the login of the measured record itself ends (login_ends_at of the sealed record, which the hub cannot open), null when the record names no end; absent: the item says nothing about it; kept only while read_copy is the stored version; sent only to a hub whose device state carries subscriptions.login_ends_lead_s",
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "quota_copy": {
       "type": "object",
       "description": "The stored version of a subscription record a device measured, of either agent program, a person's or an organization's: the ID of its header and the signature of the record. Every stored version has a signature of its own, also the first one of a record that was removed and stored again under the same ID.",
@@ -875,7 +892,7 @@
       "description": "memory pressure inside a VM (PSI, percent of wall time); null on a kernel without PSI"
     },
     "quota_need": {
-      "description": "SUB-NEED (05-runner.md section 10.6a): what the subscription needs before it can be measured again, only towards a hub with subscriptions.api >= 4; absent: nothing (the hub clears a stored need). cause: why it is or soon will be not measurable; blocker: what stops the platform, null while the platform logs it in again by itself; address_unknown (ADR-1892 section 6e): neither the record nor the provider names the account's address of a record from before, so its owner logs it in again; login_incomplete (section 6e): the login of the record never completed, so the hub removes the record when version, the version of the record the device opened, is still the stored one (required with this cause, absent with every other) - both only towards a hub with subscriptions.addresses",
+      "description": "SUB-NEED (05-runner.md section 10.6a): what the subscription needs before it can be measured again, only towards a hub with subscriptions.api >= 4; absent: nothing (the hub clears a stored need). cause: why it is or soon will be not measurable; blocker: what stops the platform, null while the platform logs it in again by itself; address_unknown (ADR-1892 section 6e): neither the record nor the provider names the account's address of a record from before, so its owner logs it in again; login_incomplete (section 6e): the login of the record never completed, so the hub removes the record when version, the version of the record the device opened, is still the stored one (required with this cause, absent with every other) - both only towards a hub with subscriptions.addresses; login_ending (ADR-092 section 2): the login still works and needs nothing else, and the end its record names is nearer than subscriptions.login_ends_lead_s of the hub, only towards a hub that names it",
       "anyOf": [
         {
           "type": "object",
@@ -887,7 +904,8 @@
                 "token_expired",
                 "token_refused",
                 "renewal_failed",
-                "address_unknown"
+                "address_unknown",
+                "login_ending"
               ]
             },
             "blocker": {

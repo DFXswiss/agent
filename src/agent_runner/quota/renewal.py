@@ -9,12 +9,19 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
 1. **Fresh record.** The record is fetched anew (`subscriptions.fetch`); a record without both tokens (not logged
    in, logged out by its owner, refused before) or whose fresh version is not due (a newer login) is not renewed.
 2. **Token endpoint.** `POST CLAUDE_TOKEN_URL` with JSON `{grant_type: "refresh_token", refresh_token, client_id:
-   CLAUDE_OAUTH_CLIENT_ID, scope}` (the record's scopes), `TIMEOUT_S`, no redirects - the request the pinned Claude
-   Code renews with. Neither the request nor the answer is logged; a failure logs its status or error type only.
+   CLAUDE_OAUTH_CLIENT_ID, scope}` (the record's scopes), `TIMEOUT`, no redirects - the request the pinned Claude
+   Code renews with. Neither the request nor the answer is logged; a failure logs its status or error type only, and
+   one of `REFUSALS` the words of `refusal_words` with it.
+   The answer may take longer than the connection (`TIMEOUT`): the provider may have replaced the refresh token by
+   then, and an answer that comes too late loses the only copy of the new one.
    What the sealing needs - the key, the device's identity - is read before it (`cache.sealer`).
 3. **Store first.** A `200` with an access token and `expires_in` gives the next body (new `token`, the new
-   `refresh_token` or the old one when the answer has none, `expires_at`, `scopes` when the answer names them;
-   `relogin` dropped). It is sealed as the next record version (`subscriptions.seal`) and kept in
+   `refresh_token` or the old one when the answer has none, `expires_at`, `scopes` when the answer names them,
+   `login_ends_at` when it tells the end of the login, `refresh_token_expires_in` in seconds; `relogin` dropped).
+   The name of that last field is taken from public descriptions and was not verified against a live answer: an answer
+   without it, or with a value out of form, changes nothing, and the end the record holds stays
+   (`login.full_login.login_end`).
+   It is sealed as the next record version (`subscriptions.seal`) and kept in
    `runner.subscription_renewal` together with the sealed record it replaces - before anything else happens, also the
    end of the connection: from the answer to the row nothing runs that may fail but the storing itself. A stop of the
    daemon cancels the task, but neither the request nor the storing of its answer (`to_end`), and no request begins
@@ -49,6 +56,10 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
    that took its place is left as it is, also with the same refresh token: it keeps an access token that may still
    work, is read at the next tick and marked only for an answer of its own, which costs one more request at most. Any
    other answer, a malformed one or a network error is tried again after `RETRY_S`.
+   The log line names the status, why the provider refused as one word of a closed set (`refusal_cause`, never the
+   text of the answer) and whether an earlier request for the same login got no answer (`Renewer.unanswered`): `yes`
+   means that the refused token may have been replaced by an answer that was lost. `no` proves nothing: the note is kept
+   in memory, so a restart, another device or a new version of the record forgets it.
 5a. **Refused or waiting** (`Renewer.waits`, `Outcome`), for both programs: after a `401` of the usage endpoint the
    login is renewed once. Only the provider's own refusal of that renewal (`REFUSALS`: `400`, `401`) or a `401` for the
    renewed login settles that the login is refused. It is read on in every round, and the next refusal renews it again
@@ -107,10 +118,10 @@ from psycopg.types.json import Jsonb
 from agent_runner.credentials import cache, subscriptions
 from agent_runner.credentials.cache import PUT_ATTEMPTS, CredentialUnavailable, RecordRefused
 from agent_runner.credentials.subscriptions import Login, Subscription
-from agent_runner.login.full_login import MAX_SCOPES
+from agent_runner.login.full_login import LOGIN_END, MAX_SCOPES, login_end
 from agent_runner.model import gateways
 from agent_runner.orgs.db import session as store_session
-from agent_runner.quota import ahead, claims, refusals
+from agent_runner.quota import ahead, claims, reading, refusals
 from agent_runner.quota.reader import ClientFactory, default_client
 from agent_runner.sessions.records import time_text
 from agent_runner.sync.http import HubRefusal, HubTransportError
@@ -118,6 +129,20 @@ from agent_runner.sync.http import HubRefusal, HubTransportError
 KIND = "oauth_login"
 REFUSALS = (400, 401)
 """The answers of a token endpoint that refuse the renewal itself (RFC 6749 section 5.2); any other failure passes."""
+REFUSED_FOR = tuple(
+    (cause, re.compile(rf"\b(?:{signs})\b"))
+    for cause, signs in (
+        ("expired", "expired"),
+        ("revoked", "revoked|invalidated"),
+        ("replaced", "reused|already used|already been used|rotated|replaced"),
+        ("not_found", "not found|does not exist"),
+    )
+)
+"""The words a refused renewal is logged with, each with the whole words an answer says for it (`refusal_cause`)."""
+DENIES = re.compile(r"\b(?:not|non|no|never|neither|nor|without)\b|n['\u2019]t\b")
+"""A word that may turn one of `REFUSED_FOR` into its opposite ("not expired")."""
+UNKNOWN = "unknown"
+"""The word for an answer that names none of `REFUSED_FOR`, or several of them at once."""
 
 
 class Outcome(Enum):
@@ -142,6 +167,10 @@ EARLY_RETRY_S = (30.0, 60.0, 120.0, 240.0)
 """Seconds until the next try after each passing failure of an early reading (together less than the poll interval);
 after the last one the record waits for its round."""
 TIMEOUT_S = 30.0
+TIMEOUT = httpx.Timeout(TIMEOUT_S, read=2 * TIMEOUT_S)
+"""Of the request for a renewal, both programs: the answer gets twice the time of every other step (module docstring,
+step 2), and not more, since the renewals of a round wait for each other. The claim of a renewal lasts longer
+(`claims`)."""
 MAX_EXPIRES_IN = 366 * 86400
 DEFAULT_EXPIRES_IN = 3600
 """The lifetime assumed for an answer whose `expires_in` is out of form (renewed again after half of it)."""
@@ -149,7 +178,7 @@ SCOPE_RE = re.compile(r"^[a-z_:]{1,64}$")
 TOKEN_RE = re.compile(r"^[!-~]{1,4096}$")
 LOGIN_FIELDS = ("token", "refresh_token")
 """What a record must hold to be the renewed login (`_rebase`)."""
-TOKEN_FIELDS = (*LOGIN_FIELDS, "expires_at", "scopes")
+TOKEN_FIELDS = (*LOGIN_FIELDS, "expires_at", "scopes", LOGIN_END)
 RELOGIN = "renewal_refused"
 REPLACED = "request_invalid"
 """The hub's refusal of a primary record's write whose ID is not the stored one (`agent_hub.credentials.records`)."""
@@ -188,6 +217,40 @@ def expires(body: Mapping[str, object]) -> float | None:
         return datetime.fromisoformat(str(body["expires_at"])).timestamp()
     except ValueError:
         return None
+
+
+def refusal_cause(answer: Mapping[str, Any]) -> str:
+    """Why the provider refused a renewal, as one word of `REFUSED_FOR` or `UNKNOWN`, never as its own text. `error` is
+    a code (RFC 6749 section 5.2) or an object that holds one; the first text that names exactly one cause counts. A
+    text that denies anything beside what it names (`DENIES`) names none: the log never says the opposite of it."""
+    error = answer.get("error")
+    named = [error.get(name) for name in ("code", "type", "message")] if isinstance(error, Mapping) else [error]
+    for text in (*named, answer.get("code"), answer.get("error_description")):
+        words = text.lower().replace("_", " ") if isinstance(text, str) else ""
+        found = [(cause, signs) for cause, signs in REFUSED_FOR if signs.search(words)]
+        if len(found) == 1 and not DENIES.search(found[0][1].sub("", words)):
+            return found[0][0]
+    return UNKNOWN
+
+
+def refusal_words(status: int, answer: Mapping[str, Any], *, unanswered: bool) -> str:
+    """What the log says of an answer without a new login (module docstring, step 5), for both programs."""
+    if status not in REFUSALS:
+        return f"status={status}"
+    return f"status={status} cause={refusal_cause(answer)} unanswered={'yes' if unanswered else 'no'}"
+
+
+def was_sent(exc: httpx.HTTPError) -> bool:
+    """The request may have reached the provider, which may have answered it with a new refresh token."""
+    return not isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout))
+
+
+def sent_before(notes: dict[str, Login], key: str, login: Login) -> bool:
+    """An earlier request for this `login` got no answer (`Renewer.unanswered`); a note of a login that is not the
+    record's any more is dropped."""
+    if notes.get(key, login) != login:
+        del notes[key]
+    return key in notes
 
 
 def _line(context: Any, text: str) -> None:
@@ -538,6 +601,8 @@ class Renewer:
     not read or written, which holds back every login of the record."""
     denied: dict[str, tuple[Login, float]] = field(default_factory=dict)
     """Record ID -> (the login, its `retry_at`) that an answer of `REFUSALS` set."""
+    unanswered: dict[str, Login] = field(default_factory=dict)
+    """Record ID -> the login a renewal was sent for that got no answer (module docstring, step 5)."""
 
     def _held(self, item: Subscription, now: float) -> bool:
         """A failed try holds the next one back, one at the token endpoint only for the login it was made for."""
@@ -632,21 +697,21 @@ class Renewer:
         if grant is None:
             self._hold(current.id, now, current.login)  # a passing failure: nothing is known of the login
             return False
-        config = self.context.config
         request = {
             "grant_type": "refresh_token",
             "refresh_token": body["refresh_token"],
-            "client_id": config.claude_oauth_client_id,
+            "client_id": self.context.config.claude_oauth_client_id,
             "scope": " ".join(body.get("scopes") or []),
         }
         answer: dict[str, Any] = {}
         fields: dict[str, Any] = {}
 
         async def asked() -> tuple[int, Pending | None]:
+            at = reading.current(self.context, now)  # what the answer counts from, not the start of the round
             async with self.client() as client:
-                response = await client.post(config.claude_token_url, json=request, timeout=TIMEOUT_S)
+                response = await client.post(self.context.config.claude_token_url, json=request, timeout=TIMEOUT)
                 answer.update(_json(response))
-                found = _fields(answer, now) if response.status_code == 200 else None
+                found = _fields(answer, at, ends=LOGIN_END in body) if response.status_code == 200 else None
                 if found is None:
                     return response.status_code, None
                 fields.update(found)
@@ -655,34 +720,44 @@ class Renewer:
                 return response.status_code, renewed
 
         try:
+            before = sent_before(self.unanswered, current.id, current.login)
             status, item = await to_end(self.context, asked())
             if item is not None:
+                self.unanswered.pop(current.id, None)
                 _line(self.context, f"renewal_stored id={current.id} base={current.version}")
                 if forced:
                     await noted(self.context, current.id, current.version + 1, now)
                 if not current.primary:
                     await self._hand_over(current, fields["token"], fields["expires_at"])
                 return await self._flush(item, now)
-            if status in (400, 401) and answer.get("error") == "invalid_grant":
+            words = refusal_words(status, answer, unanswered=before)
+            if status in REFUSALS and answer.get("error") == "invalid_grant":
+                _line(self.context, f"renew_refused id={current.id} {words}")
                 marked = await self._refused(current, body["refresh_token"], now)
                 # a mark that was not written leaves the refusal to the next device
                 await self._give_back(current, grant)
                 return marked
-            _line(self.context, f"renew_failed id={current.id} status={status}")
+            _line(self.context, f"renew_failed id={current.id} {words}")
             self._hold(current.id, now, current.login)
             await self._give_back(current, grant)
             if status in REFUSALS:
                 self.denied[current.id] = (current.login, self.retry_at[current.id])
             return False
         except httpx.HTTPError as exc:
-            _line(self.context, f"renew_failed id={current.id} error={type(exc).__name__}")
-            self._hold(current.id, now, current.login)
+            self._no_answer(current, exc, now)
             await self._give_back(current, grant)
             return False
         finally:
             request.clear()
             answer.clear()
             fields.clear()
+
+    def _no_answer(self, current: Subscription, exc: httpx.HTTPError, now: float) -> None:
+        """Log and hold a renewal that ended without an answer, and note one the provider may have received."""
+        _line(self.context, f"renew_failed id={current.id} error={type(exc).__name__}")
+        if was_sent(exc):
+            self.unanswered[current.id] = current.login
+        self._hold(current.id, now, current.login)
 
     async def _give_back(self, current: Subscription, grant: claims.Grant) -> None:
         owner, version = current.owner, current.version
@@ -700,7 +775,6 @@ class Renewer:
 
     async def _refused(self, current: Subscription, refused: str, now: float) -> bool:
         """Mark the record "log in again" while it still holds the refused refresh token (module docstring, step 5)."""
-        _line(self.context, f"renew_refused id={current.id}")
         for _attempt in range(PUT_ATTEMPTS):
             body: dict[str, Any] = {}
             try:
@@ -754,12 +828,12 @@ def _renewed(current: Subscription, body: Mapping[str, Any], fields: Mapping[str
     return Pending(current.id, current.owner, current.version, current.record, sealed, primary=current.primary)
 
 
-def _fields(answer: Mapping[str, Any], now: float) -> dict[str, Any] | None:
+def _fields(answer: Mapping[str, Any], now: float, *, ends: bool = False) -> dict[str, Any] | None:
     """The token fields of a `200` answer, None without a usable access or refresh token. The provider has rotated the
     refresh token by then, so secondary fields never discard the answer: an `expires_in` out of form counts as
     `DEFAULT_EXPIRES_IN`, scopes out of form are left out. More than a login may name (`login.full_login.MAX_SCOPES`,
     the contract's limit) are out of form as a whole, as at the login: a cut list could miss a scope the login needs.
-    Without scopes the record keeps its own."""
+    Without scopes the record keeps its own, and so it does without an end of the login (`ends`: it has one)."""
     token, refresh, expires_in = answer.get("access_token"), answer.get("refresh_token"), answer.get("expires_in")
     if not isinstance(token, str) or not TOKEN_RE.fullmatch(token):
         return None
@@ -776,4 +850,11 @@ def _fields(answer: Mapping[str, Any], now: float) -> dict[str, Any] | None:
     scopes = sorted({item for item in items if SCOPE_RE.fullmatch(item)})
     if scopes and len(items) <= MAX_SCOPES:
         found["scopes"] = scopes
-    return found
+    return found | told_end(answer, now, known=ends)
+
+
+def told_end(answer: Mapping[str, Any], now: float, *, known: bool) -> dict[str, str]:
+    """`login_ends_at` of a `200` answer of either provider, nothing when it does not tell it (module docstring,
+    step 3); `known`: the record holds an end already."""
+    end = login_end(answer.get("refresh_token_expires_in"), now, lasts=True, known=known)
+    return {} if end is None else {LOGIN_END: end}
