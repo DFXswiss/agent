@@ -52,7 +52,7 @@ def send(org_ids: Iterable[UUID | str]) -> list[UUID]:
 
 def send_persons(org: UUID, persons: Iterable[UUID]) -> None:
     """One frame `pulls` to each of these persons, naming the organization, and to nobody else of it: for what only they
-    read there. As `send` after the commit."""
+    read there. The caller names members of the organization alone. As `send` after the commit."""
     for person in sorted(set(persons)):
         publish(Audience("user", person), FRAME, {"org_id": str(org)})
 

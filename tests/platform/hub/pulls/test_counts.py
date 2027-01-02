@@ -45,6 +45,10 @@ class Quiet(Seed):
         self.insert("core_pull_ignore", {**row, **values})
         return str(row["id"])
 
+    def member(self, person: UUID) -> None:
+        row = {"org_id": self.org, "principal_id": person, "kind": "user", "role": "member", "joined_seq": 1}
+        self.insert("org_member", row)
+
 
 @pytest.fixture(autouse=True)
 def fresh_memory(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -257,6 +261,7 @@ def test_what_one_person_ignores_makes_no_page_of_another_one_read_again(
     """Red before: a change of one person's own counts went to the whole organization, so one who ignored pull requests
     all the time had the pages of everybody else read again and again."""
     told_to = _tell_all(monkeypatch)
+    seed.member(PERSON)
     repo = seed.repo("invented/one")
     pulls = [seed.pull(repo, number) for number in (1, 2)]
     hub = context(seed.pool, clock)
@@ -272,6 +277,36 @@ def test_what_one_person_ignores_makes_no_page_of_another_one_read_again(
     seed.pull(repo, 3)  # a count of everybody changed as well: one frame for all of them
     counts.run_job(hub)
     assert told_to == [("org", ORG, ORG)]
+
+
+@pytest.mark.usefixtures("woken")
+def test_the_frame_of_a_persons_own_counts_goes_to_members_alone(
+    seed: Quiet, clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two persons ignore the one open pull request; one of them left the organization and is a member of another one
+    alone. Another pull request takes its place, so no count of everybody changes. Red before: both got the frame."""
+    told_to = _tell_all(monkeypatch)
+    left, stays = PERSON, NOBODY
+    other = Quiet(seed.pool, OTHER, seed.now)
+    for one, person in ((seed, left), (seed, stays), (other, left)):
+        one.member(person)
+    repos = [(seed, seed.repo("invented/one")), (other, other.repo("invented/two"))]
+    for one, repo in repos:
+        pull = one.pull(repo, 1)
+        for person in (left, stays):
+            one.ignore(pull, user_id=person)
+    hub = context(seed.pool, clock)
+    counts.run_job(hub)
+    told_to.clear()
+    leave = "UPDATE hub.org_member SET removed_seq = 2 WHERE org_id = %(org)s AND principal_id = %(person)s"
+    seed.run(leave, {"org": ORG, "person": left})
+    seed.run("UPDATE hub.core_pull SET state = 'closed', closed_at = %(now)s", {"now": seed.now})
+    for one, repo in repos:
+        one.pull(repo, 2)
+    assert counts.run_job(hub) == 8  # in each organization both persons' rows of the repository and of all of them
+    assert opened(seed.pool) == (1, 1, 0)
+    assert opened(seed.pool, left) == opened(seed.pool, stays) == (1, 1, 0)  # kept, and right after a return
+    assert told_to == [("user", str(stays), ORG), ("user", str(left), OTHER)]
 
 
 @pytest.mark.usefixtures("framed")

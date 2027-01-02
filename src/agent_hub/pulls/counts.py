@@ -14,8 +14,8 @@ ones. A read takes the person's row, else the one of everybody (`CHOSEN`), by th
 
 A pass counts each organization in one transaction of `REPEATABLE READ`, one repository per statement, and writes only
 the rows that changed; then the browsers that read them read again (the frame `pulls`): those of the organization, or
-of the persons alone whose own counts are all that changed (`_tell`). Two hubs count an organization one after the
-other (`held`): the snapshot of a pass is taken while it holds the organization, so it is younger than every count
+of the persons alone whose own counts are all that changed, while they are members (`_tell`). Two hubs count an
+organization one after the other (`held`): the snapshot of a pass is taken while it holds the organization, so it is younger than every count
 stored before, and older figures never replace newer ones. Where another hub holds it, the pass waits for nothing and
 one of the organizations it left alone follows `RETRY_SECONDS` later (`_due`).
 
@@ -43,6 +43,7 @@ from agent_hub.db import advisory
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job, wake, wakes
 from agent_hub.pulls import frames, overview, owner, review_source
+from agent_hub.release.totals import MEMBER
 
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.pulls")
@@ -278,14 +279,25 @@ def _due(orgs: Sequence[UUID], left: Collection[UUID], now: datetime, *, event: 
     return list(orgs)
 
 
-def _tell(org: UUID, changed: Collection[UUID | None]) -> None:
+MEMBERS: LiteralString = (
+    "SELECT m.principal_id FROM hub.org_member m WHERE m.org_id = %(org)s AND m.principal_id = ANY(%(persons)s::uuid[])"
+    + MEMBER
+)
+"""Which of `persons` are members of the organization now."""
+
+
+def _tell(context: Any, org: UUID, changed: Collection[UUID | None]) -> None:
     """After the commit: the frame `pulls` to the organization where a count of everybody changed, else only to the
     persons whose own counts did. Nobody else reads those (`CHOSEN`), so what one person ignores makes no page of
-    another one read again."""
+    another one read again. A person who left the organization keeps the ignored pull requests and the counts of them,
+    which hold again after a return, but reads neither until then: the frame goes to its members of this moment."""
     if None in changed:
         frames.send([org])
-    else:
-        frames.send_persons(org, (person for person in changed if person is not None))
+        return
+    persons = [person for person in changed if person is not None]
+    with transaction(context.pool) as connection:
+        members = connection.execute(MEMBERS, {"org": org, "persons": persons}).fetchall()
+    frames.send_persons(org, (row[0] for row in members))
 
 
 def _count(context: Any, org: UUID, *, records: bool) -> list[UUID | None]:
@@ -323,7 +335,7 @@ def run_job(context: Any) -> int:
             if org in WATCH.timed:
                 LOG.warning(LOST, org)
             changed += len(found)
-            _tell(org, found)
+            _tell(context, org, found)
         WATCH.timed.discard(org)
     WATCH.timed &= left
     WATCH.left = frozenset(left)
