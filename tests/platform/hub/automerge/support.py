@@ -52,6 +52,8 @@ UNMOVED: dict[str, Any] = {
 }
 """The state of a head that contains its base as it is (`basestate.state`): nothing is taken in before its merge. The
 keys of the facts leave it out (`hubfacts.UNKEYED`)."""
+TELLS = {hubfacts.TELL_CHECK: hubfacts.TELL_VERSION}
+"""The mark of a build that named what did not read; the keys of the facts leave it out as well."""
 
 
 def sha_of(head_key: str) -> str:
@@ -379,8 +381,8 @@ def kept_facts(checkpoints: Checkpoints, tag: str, found: dict[str, Any] | None)
         NUMBER,
         desk.org,
         head,
-        # every build names the state of the rows (ADR-3478) and of the base (ADR-1660 section 4)
-        Jsonb({"heavy_rows_v2": "success", basestate.KEY: UNMOVED, **facts}),
+        # every build names the state of the rows (ADR-3478), of the base (ADR-1660 section 4) and what did not read
+        Jsonb({"heavy_rows_v2": "success", basestate.KEY: UNMOVED, **TELLS, **facts}),
         now,
         repo,
         NUMBER,

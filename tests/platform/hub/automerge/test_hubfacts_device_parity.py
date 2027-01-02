@@ -322,6 +322,7 @@ def same(found: World) -> None:
     own |= {hubfacts.LIGHT_UNREAD, hubfacts.MIGRATIONS_UNREAD, hubfacts.CHANGES_BY, hubfacts.CHANGES_UNREAD}
     own |= {
         hubfacts.MIGRATIONS_SHOWN,  # what a page shows, for no decision
+        hubfacts.TELL_CHECK,
         checks.ROWS,
         checks.RUNNING,
         checks.WORKFLOW_RED,

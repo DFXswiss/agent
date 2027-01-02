@@ -281,6 +281,7 @@ EXPECTED = {
     "after_pulls": [],
     "summary_both": True,
     "text_check": hubfacts.TEXT_VERSION,
+    "tell_check": hubfacts.TELL_VERSION,
 }
 
 

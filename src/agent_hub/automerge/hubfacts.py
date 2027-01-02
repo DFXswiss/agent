@@ -3157,6 +3157,15 @@ TEXT_CHECK = "text_check"
 """The kept fact of the version (`TEXT_VERSION`) the facts `wording` and `summary_both` were judged with: the pull
 request watch takes them only from the current one (`agent_hub.contexts.watch_text`). No part of the facts key or a
 decision (`UNKEYED`, `facts_of`)."""
+TELL_VERSION = "unread-named"
+"""The version of what a build says for the tell alone: beside `checks`, `guard` and `migrations` it names whether they
+are `failure` only because something did not read (`rules.checks.UNREAD`, `rules.checks.GUARD_UNREAD`,
+`MIGRATIONS_UNREAD`). A build of an earlier release said `failure` alone."""
+TELL_CHECK = "tell_check"
+"""The kept fact of the version (`TELL_VERSION`), written by every build. Facts without the current one are decided on as
+ever, but none of the three reasons is told from them (`conditions.Facts.tell_judged`, `store._told`): the next build of
+the head, due within `REBUILD_S` or `REBUILD_UNMERGEABLE_S` anyway, says which it is. So a deployment makes no build due
+and tells no failed read as a red check. No part of the facts key or a decision (`UNKEYED`, `facts_of`)."""
 EVIDENCE_VERSION = "heavy-checks-at-base-tip"
 """The version of the evidence a build judges itself where it judges the aggregate of the light checks the platform
 runs or the database change notice (module docstring, "Light checks the platform runs", "The last read"): this one
@@ -3600,6 +3609,7 @@ async def build(
         # the earlier pull requests its line `Merge order` names; whether one is open is read at the decision
         holds.AFTER_PULLS: holds.after_pulls(pull.get("body"), repo, number),
         TEXT_CHECK: TEXT_VERSION,  # what judges `wording` and `summary_both` below
+        TELL_CHECK: TELL_VERSION,  # the build names what did not read (`store._told`)
         # the version of the evidence where the build judges the aggregate or the notice (`fresh`, `_UNNAMED`)
         **({EVIDENCE_CHECK: EVIDENCE_VERSION} if platform_light.platform_runs(repo) or noticing else {}),
         **_without_change(pull),
@@ -3735,11 +3745,11 @@ def head_key(repo_id: UUID | str, number: int, head_sha: str) -> str:
     return base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
 
 
-UNKEYED = ("head_at", TEXT_CHECK, EVIDENCE_CHECK, BASE_TIP, mergerules.NOTICE_OWED, basestate.KEY)
+UNKEYED = ("head_at", TEXT_CHECK, TELL_CHECK, EVIDENCE_CHECK, BASE_TIP, mergerules.NOTICE_OWED, basestate.KEY)
 """The facts the facts key leaves out: a time of the read differs on every read (`prnotice.UNKEYED`), the versions
-of the text check and of the judged evidence and the tip of the base say nothing of the pull request, whether the
-repository owes the mark is the rule's, added as it reads (`mergerules.NOTICE_OWED`), and what the base changed is the
-merge executor's alone (`basestate`): a base that moves orders no head again."""
+of the text check, of the tell and of the judged evidence and the tip of the base say nothing of the pull request,
+whether the repository owes the mark is the rule's, added as it reads (`mergerules.NOTICE_OWED`), and what the base
+changed is the merge executor's alone (`basestate`): a base that moves orders no head again."""
 
 
 def facts_key(head: str, facts: Mapping[str, Any]) -> str:
@@ -5887,6 +5897,7 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
             "guard_refused": found.facts.get(checks.REFUSED) is True,  # the tell's alone, so no part of the key
             "guard_unread": found.facts.get(checks.GUARD_UNREAD) is True,  # the tell's alone, so no part of the key
             "migrations_unread": found.facts.get(MIGRATIONS_UNREAD) is True,  # the tell's alone, so no part of the key
+            "tell_judged": found.facts.get(TELL_CHECK) == TELL_VERSION,  # the tell's alone, so no part of the key
         }
     )
     # a head of result rows alone is owed no review (`result_rows`); the key above keeps what was read

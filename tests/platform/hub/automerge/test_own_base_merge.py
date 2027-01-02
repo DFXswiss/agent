@@ -820,8 +820,44 @@ def test_an_unread_head_is_told_once_and_takes_no_notice_from_a_failure(
     assert state_of(checkpoints)[6] == f"{hub_key(NEW_HEAD)} {key}"
 
 
+@pytest.mark.parametrize(
+    ("turn", "before", "told_as"),
+    [
+        ("unread", "checks", checks.UNREAD),
+        ("red", "checks", "checks"),
+        ("unread verdict of the guard", "guard", checks.UNREAD),
+        ("red guard", "guard", "guard"),
+        ("unread migrations", "migrations", checks.UNREAD),
+        ("migrations", "migrations", "migrations"),
+    ],
+)
+def test_the_first_report_after_a_deployment_tells_no_failure_the_earlier_build_could_not_judge(
+    checkpoints: Checkpoints, turn: str, before: str, told_as: str
+) -> None:
+    """The facts an earlier release kept say `failure` and not whether something only did not read. Red on the old state
+    (#5589): they were told as red at the first report, which used up the notice. The next build says which it is."""
+    announce(checkpoints, CHECKS_UNREAD)
+    moved(checkpoints, handed(checkpoints))
+    kept = {"head_key": NEW_HEAD, "facts_key": OTHER_FACTS, **TURNS[turn]}
+    words = (checks.UNREAD, checks.GUARD_UNREAD, hubfacts.MIGRATIONS_UNREAD)
+    earlier = {name: value for name, value in kept.items() if name not in words}
+    finished(checkpoints, facts(**earlier, **{hubfacts.TELL_CHECK: None}))
+    for _ in range(2):
+        answer = reported(checkpoints)
+        assert (answer["state"], answer["reason"], answer["tell"]) == ("waiting", before, None)
+    finished(checkpoints, facts(**kept))
+    assert [reported(checkpoints)["tell"] for _ in range(2)] == [told(told_as), None]
+
+
+def test_every_other_reason_is_told_from_the_facts_of_an_earlier_build(checkpoints: Checkpoints) -> None:
+    moved(checkpoints, handed(checkpoints))
+    found = facts(head_key=NEW_HEAD, facts_key=OTHER_FACTS, changes_requested=True)
+    finished(checkpoints, {**found, hubfacts.TELL_CHECK: None})
+    assert [reported(checkpoints)["tell"] for _ in range(2)] == [told("changes_requested"), None]
+
+
 PATH = ".github/workflows/check.yml"
-ENDED = {"path": PATH, "status": "completed", "conclusion": "success", "order": ("2026-12-15T10:00:00Z", 1, 1)}
+ENDED ={"path": PATH, "status": "completed", "conclusion": "success", "order": ("2026-12-15T10:00:00Z", 1, 1)}
 
 
 @pytest.mark.parametrize(

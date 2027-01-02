@@ -90,8 +90,9 @@ The hub decides and its merge executor merges (ADR-820, ADR-1660); the watching 
   as the reason `UNREAD` instead, which says that nobody knows whether a check is red: once per head for both, never
   after `checks` or `guard` was told for it, and under a key of its own, so a failure found later is still told. The
   same reason is told where a gate rule, the gate's verdict, the migrations or an ignored row did not read and nothing
-  else holds the head (`guard_unread`, `migrations_unread`), never after the reason it stands for. A
-  verdict of the gate that names a reason of its own stays `guard` also then (the fact `guard_refused`). The link
+  else holds the head (`guard_unread`, `migrations_unread`), never after the reason it stands for. Facts a build of an
+  earlier release kept do not say which of the two a `failure` is: `checks`, `guard` and `migrations` are told only
+  from the next build on (`tell_judged`). A verdict of the gate that names a reason of its own stays `guard` also then (the fact `guard_refused`). The link
   goes on showing `checks`, `guard` or `migrations`. An outcome names the head of its attempt, a waiting reason the
   head of the report's facts. The device hands the notice to the link's live session; the hub never sees its text. A
   closed task is told nothing. A reason of `FILE_HOLDS` is told only to a device that announced `hold.files`; until then
@@ -1333,14 +1334,15 @@ def _told(reason: str | None, facts: Facts | None, given: Conditions | None = No
     knows what ended there, so it is told (as `UNREAD`, `_blind`). A gate, its verdict, migrations or an ignored row
     that did not read is told the same way, but for the first two not while a check still runs: the gate holds the head
     for that anyway. A state that is only waited for is never told: `checks`, `guard` and `migrations` only when they
-    are `failure`."""
+    are `failure`, and only from facts whose build named what did not read (`tell_judged`): those of an earlier release
+    are told, and marked told, once the next build judged them."""
     if reason not in TOLD or not finished_reviews(facts, given):
         return False
     found = cast(Facts, facts)
     if found.red_checks is False and (found.light_missing is True or _only_running(reason, found)):
         return False
     states = {"checks": found.checks, "guard": found.guard, "migrations": found.migrations}
-    return reason not in states or states[reason] == "failure"
+    return reason not in states or (states[reason] == "failure" and found.tell_judged is True)
 
 
 def _to_tell(missing: str, beside: str | None, facts: Facts, given: Conditions, now: datetime) -> str | None:
