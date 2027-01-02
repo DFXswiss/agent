@@ -7384,9 +7384,10 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     Only a judgement, which may grant, takes the placement lock, alone and never the global audit lock, before the task, session and ticket rows, and takes those rows `SKIP LOCKED` (`agent_hub.capacity.starts`, "Lock order"); a new ticket, a due `poll` and every `refuse` are judged.
     A `close` answers without that lock and without either row.
     The `poll` of a live grant, of a ticket before its retry time and of a ticket whose task's release was asked answers without that lock, and takes the task, the session and the ticket `SKIP LOCKED` in the same order (`starts._unjudged`, ADR-1191).
-    While another transaction holds one of them it answers the wait, the move or the end it read, and the live placement it read only while it holds the task and the session itself.
+    The `poll` of a closed ticket of the kind `work` takes none of these rows while its session and task are not over and its live placement, when it has one, stands: it answers what it read, also a running placement, whoever holds the rows (`store.unjudged`).
+    While another transaction holds one of them any other `poll` answers the wait, the move or the end it read, and the live placement it read only while it holds the task and the session itself.
     It never answers a grant it could not renew, nor a placement whose lease or transfer window ran out.
-    It never answers a live placement either while another transaction holds the task or the session (perhaps the stop of the session).
+    Except for that closed ticket, it never answers a live placement either while another transaction holds the task or the session (perhaps the stop of the session).
     In these cases that `poll` answers `waiting` (kind `run`: `unplaced`) with `poll_after_ms`.
     The hub right after that transaction, or the next `poll`, then renews the grant (`grant_yield` again as `grant_yield`), renews or settles the placement, or ends the ticket of a session that is over.
     That answer needs a request that names the ticket's own operation and size, else the refusal of the judged path (kind `run`: `409 id_conflict`, else `400 request_invalid`).
