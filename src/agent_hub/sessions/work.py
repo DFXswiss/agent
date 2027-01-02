@@ -121,6 +121,7 @@ EXECUTING: Mapping[str, str] = MappingProxyType(
                 "github.checkout",
                 "github.get_pull_request",
                 "github.create_branch",
+                "github.delete_branch",
                 "github.commit",
                 "github.push",
                 "github.create_pull_request",

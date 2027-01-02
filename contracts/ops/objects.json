@@ -2582,6 +2582,9 @@
           "$ref": "#/$defs/result_github_release_rules"
         },
         {
+          "$ref": "#/$defs/result_github_delete_branch"
+        },
+        {
           "$ref": "#/$defs/result_github_list_identities"
         },
         {
@@ -9423,6 +9426,59 @@
         "number",
         "head_sha",
         "released_at"
+      ],
+      "additionalProperties": false
+    },
+    "params_github_delete_branch": {
+      "type": "object",
+      "description": "github.delete_branch: delete one branch of the repository while its head is exactly expected_sha; the branch stays when its head is another commit, and GitHub's own refusal (a protected branch, the default branch, a missing right) is passed on with GitHub's status and message",
+      "properties": {
+        "repo": {
+          "$ref": "#/$defs/repo"
+        },
+        "branch": {
+          "$ref": "#/$defs/branch"
+        },
+        "expected_sha": {
+          "$ref": "#/$defs/sha",
+          "description": "the commit the branch must point at when it is deleted; a branch at another commit is refused with non_fast_forward and the message names the head found"
+        },
+        "github_identity": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the GitHub identity to act with (ADR-078 section 3); must be usable by the human the session works for"
+        }
+      },
+      "required": [
+        "repo",
+        "branch",
+        "expected_sha"
+      ],
+      "additionalProperties": false
+    },
+    "result_github_delete_branch": {
+      "type": "object",
+      "description": "the deleted branch and the commit it pointed at, with which github.create_branch makes it again (from: that sha); pull_requests are the pull requests that were open from the branch, which GitHub closes with it",
+      "properties": {
+        "branch": {
+          "$ref": "#/$defs/branch"
+        },
+        "sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "pull_requests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/number"
+          },
+          "maxItems": 100,
+          "uniqueItems": true,
+          "description": "the numbers of the pull requests of the repository that were open with this branch as their head directly before the deletion, at most the first 100"
+        }
+      },
+      "required": [
+        "branch",
+        "sha",
+        "pull_requests"
       ],
       "additionalProperties": false
     },

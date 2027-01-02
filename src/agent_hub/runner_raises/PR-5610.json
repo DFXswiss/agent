@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner does not know the operation type github.delete_branch and rejects it as unknown, so a session cannot delete a branch through it"}

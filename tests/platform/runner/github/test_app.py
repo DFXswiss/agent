@@ -260,6 +260,8 @@ SCOPES = {
     "github.rebase": {**META, "contents": "write"},
     # the pull request first (`GET /pulls/{n}`), then git objects
     "github.merge_base": {**META, "contents": "write", "pull_requests": "read"},
+    # the branch's tip, the open pull requests of the branch (`GET /pulls`), then the ref
+    "github.delete_branch": {**META, "contents": "write", "pull_requests": "read"},
     "github.merge": {**META, "contents": "read", "pull_requests": "read"},  # ADR-1905: the device writes no merge
     "github.create_pull_request": {**META, "pull_requests": "write"},
     "github.update_pull_request": {**META, "pull_requests": "write"},

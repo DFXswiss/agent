@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/ops/github.delete_branch.params.json",
+  "title": "operation github.delete_branch params",
+  "description": "Parameters of the operation type github.delete_branch (03-api.md section 9); additionalProperties false.",
+  "$ref": "objects.json#/$defs/params_github_delete_branch"
+}

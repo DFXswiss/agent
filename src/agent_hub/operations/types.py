@@ -102,6 +102,8 @@ OPERATION_TYPES = frozenset(
         "ci.rerun",
         # ADR-4767: only from the main session of a hosted orchestrator (`agent_hub.personacts.rulesops`)
         "github.release_rules",
+        # a session deletes a branch at the head it names (`agent_runner.github.branches.delete_branch`)
+        "github.delete_branch",
     }
 )
 FEATURE_TYPES: Mapping[str, str] = MappingProxyType(

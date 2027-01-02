@@ -1,0 +1,7 @@
+{
+  "summary": "The result of github.delete_branch: the deleted branch, the commit it stood at and the pull requests that were open from it.",
+  "parts": [
+    "contracts/ops/objects.json#/$defs/result",
+    "contracts/ops/objects.json#/$defs/result_github_delete_branch"
+  ]
+}

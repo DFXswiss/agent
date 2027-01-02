@@ -80,6 +80,7 @@ def test_every_request_of_a_type_that_writes_is_in_the_write_lane() -> None:
         "github.create_branch",
         "github.create_issue",
         "github.create_pull_request",
+        "github.delete_branch",
         "github.merge",
         "github.merge_base",
         "github.push",

@@ -6118,6 +6118,11 @@ Pipeline for every `request_operation`:
 - Type: `github.create_branch`
   - Steps: `GET /repos/{r}/git/ref/heads/{from}` (or commit sha) → `POST /repos/{r}/git/refs`; through the fork (HOT-33, below): `POST /repos/{r}/forks` when there is none yet → `POST /repos/{fork}/merge-upstream {branch: from}` (a `from` that names a branch) → `POST /repos/{fork}/git/refs`;
     with a company account's GitHub App the token asks for `workflows: write` only when the new ref brings a change below `.github/workflows/` against the default branch or holds a file there that differs from the default branch's (`push.app_widens_new_ref`, ADR-681 §2)
+- Type: `github.delete_branch`
+  - Steps: head of `branch` at GitHub (Git protocol, `GET /repos/{r}/git/ref/heads/{branch}` as the fallback): missing ⇒ `not_found`, another commit than `expected_sha` ⇒ `non_fast_forward` with `head_changed:` and the head found → `GET /repos/{r}/pulls?state=open&head={owner}:{branch}` for the pull requests the result names → the deletion over the Git protocol with `expected_sha` as the old value, which GitHub carries out only while the branch stands there;
+    when that deletes nothing the head is read again, judged the same way, and a branch still at `expected_sha` is deleted with `DELETE /repos/{r}/git/refs/heads/{branch}`
+  - What GitHub refuses there (a protected branch, the default branch, a missing right) ends `upstream_error`, non-retryable, with GitHub's call, status and message unchanged; an unreachable GitHub, a `429` and a `5xx` end `upstream_error`, retryable.
+    The runner adds no rule of its own about open pull requests: GitHub closes them.
 - Type: `github.commit`
   - Steps: uses the snapshot taken in step 3 (no second export) → parent = head of `branch` at GitHub at check time, or the checkout commit if the branch does not exist → compare with the parent tree (`GET /repos/{r}/git/trees/{parent}?recursive=1`;
     blob and tree IDs computed locally in git object format, SHA-1 or - for a SHA-256 repository, the format of the parent's 64-digit ID - SHA-256) → each file's mode from the snapshot (HOT-62: the workspace's `100644`/`100755` for new files, and for existing ones while the directory holds git's modes, `checkout.modes_kept`;

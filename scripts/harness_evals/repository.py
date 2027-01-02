@@ -742,6 +742,7 @@ HANDLERS: dict[str, Callable[[Repository, Params], dict[str, Any]]] = {
 WRITES = frozenset(
     {
         "github.create_branch",
+        "github.delete_branch",
         "github.commit",
         "github.push",
         "github.create_pull_request",

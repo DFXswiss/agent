@@ -46,6 +46,7 @@ VALID: dict[str, dict[str, Any]] = {
     "github.rerun": {"repo": REPO, "run_id": 9001, "failed_only": False},
     "github.get_pull_request": {"repo": REPO, "number": 7},
     "github.create_branch": {"repo": REPO, "branch": "feature/x", "from": "main"},
+    "github.delete_branch": {"repo": REPO, "branch": "feature/x", "expected_sha": SHA},
     "github.commit": {"repo": REPO, "branch": "feature/x", "message": "Fix it.", "paths": ["src/app.py"]},
     "github.push": {"repo": REPO, "branch": "feature/x", "commit_sha": SHA},
     "github.rebase": {"repo": REPO, "branch": "feature/x", "onto": "develop", "upstream": REPO, "expected_sha": SHA},
@@ -512,6 +513,8 @@ def test_listing_repositories_needs_no_allow_list() -> None:
         ("github.create_branch", "branch", "refs/heads/release/2.0"),
         ("github.commit", "branch", "main"),
         ("github.push", "branch", "release/1"),
+        ("github.delete_branch", "branch", "release/1"),
+        ("github.delete_branch", "branch", "refs/heads/main"),
         ("github.create_pull_request", "head", "main"),
     ],
 )
@@ -519,7 +522,7 @@ def test_protected_branches_are_refused(op_type: str, field: str, value: str) ->
     assert refused(op_type, with_(op_type, **{field: value})).code == "branch_protected"
 
 
-@pytest.mark.parametrize("op_type", ["github.create_branch", "github.commit", "github.push"])
+@pytest.mark.parametrize("op_type", ["github.create_branch", "github.commit", "github.push", "github.delete_branch"])
 def test_without_settings_no_branch_is_protected(op_type: str) -> None:
     """ADR-079 section 3, A17: the platform sets no default; GitHub's own branch protection applies."""
     checked = checks.check(request(op_type, with_(op_type, branch="main"), settings=DEFAULTS))
@@ -540,6 +543,31 @@ def test_the_release_branches_are_refused_to_every_write_once_protected(op_type:
     GitHub's own protection stops them (`test_without_settings_no_branch_is_protected`)."""
     settings = replace(SETTINGS, protected_branches=("staging", "main"))
     assert refused(op_type, with_(op_type, branch=branch), settings=settings).code == "branch_protected"
+
+
+def test_deleting_a_branch_is_checked_like_a_push() -> None:
+    """`github.delete_branch` passes and fails the formal checks where `github.push` of the same branch does: the
+    repository allow-list, the workgroup's protected branches and the connection; its own rule is the full
+    `expected_sha`, and it is no commit the task must have created."""
+    valid = VALID["github.delete_branch"]
+    checked = checks.check(request("github.delete_branch", valid))
+    assert (checked["branch"], checked["expected_sha"]) == ("feature/x", SHA)
+    named = checks.check(request("github.delete_branch", with_("github.delete_branch", branch="refs/heads/feature/x")))
+    assert named["branch"] == "feature/x"
+    for params in (
+        with_("github.delete_branch", expected_sha=SHA[:7]),
+        with_("github.delete_branch", expected_sha="main"),
+        {key: value for key, value in valid.items() if key != "expected_sha"},
+    ):
+        failed = refused("github.delete_branch", params)
+        assert (failed.code, failed.pointers) == ("params_invalid", ["/params/expected_sha"])
+    for op_type in ("github.push", "github.delete_branch"):
+        assert refused(op_type, with_(op_type, repo="other/repo")).code == "repo_not_allowed"
+        assert refused(op_type, with_(op_type, branch="main")).code == "branch_protected"
+        assert refused(op_type, VALID[op_type], connected=False).code == "github_not_connected"
+    other = "f" * 40  # a commit no operation of the task made: a push of it is refused, the deletion at it is not
+    assert refused("github.push", with_("github.push", commit_sha=other)).code == "not_found"
+    assert checks.check(request("github.delete_branch", with_("github.delete_branch", expected_sha=other)))
 
 
 def test_a_protected_base_or_a_nested_release_branch_is_fine() -> None:

@@ -13,6 +13,8 @@ report names every command `ok` or `ng` with a reason; anything but `ok` for eac
 **The move of a branch** (`move`): one command and an empty pack, for a commit GitHub holds already. Whether the move
 may be made is the caller's to know: Git itself takes one that is no fast-forward.
 
+**The deletion of a branch** (`remove`): one command from the commit the branch must be at to `zero`, and no pack.
+
 **Content for a commit** (`held`): GitHub signs a commit, or takes a signature, only at `POST /repos/{r}/git/commits`
 (`commit`), so that request stays; its tree must exist at GitHub before. The new blobs and trees therefore come with one
 push of a temporary ref, whose commit holds the tree, and the ref is deleted when the request is done, also when it
@@ -245,10 +247,27 @@ async def move(
     branch yet). True when GitHub did it, False when it did not - the branch is elsewhere, a rule refuses it, no offer
     came -, None when the push went out and its answer did not come: the branch is at either of the two then. `log` gets
     GitHub's reason, which the way over REST may word otherwise."""
+    fmt, ref = gitobj.object_format(new), HEADS + branch
+    return await _one(github, repo, Update(ref, zero(fmt) if old is None else old, new), old, log)
+
+
+async def remove(github: GitHubClient, repo: str, branch: str, old: str, *, log: Callable[[str], None]) -> bool | None:
+    """Delete `branch` of `repo` while it is at the commit `old`: one command and no pack. GitHub compares `old` with
+    the branch under its lock, so a branch that moved meanwhile stays. True when GitHub deleted it, False when it did
+    not - the branch is elsewhere or gone, a rule refuses it, no offer came -, None when the push went out and its
+    answer did not come: the branch is at `old` or gone then. `log` gets GitHub's reason, as `move`."""
+    fmt = gitobj.object_format(old)
+    return await _one(github, repo, Update(HEADS + branch, old, zero(fmt)), old, log)
+
+
+async def _one(
+    github: GitHubClient, repo: str, update: Update, old: str | None, log: Callable[[str], None]
+) -> bool | None:
+    """Send the one command `update` of a ref the offer names at `old` (None: it names no such ref), as `move` and
+    `remove` say."""
     from agent_runner.github.client import GitHubError, note_kept  # noqa: PLC0415 - the client imports `objects`
 
-    fmt, ref = gitobj.object_format(new), HEADS + branch
-    update = Update(ref, zero(fmt) if old is None else old, new)
+    fmt, ref = gitobj.object_format(update.old), update.ref
     sent = False
     try:
         with note_kept():

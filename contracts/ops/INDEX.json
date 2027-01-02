@@ -487,6 +487,12 @@
       "params": "ops/github.release_rules.params.json",
       "result": "ops/github.release_rules.result.json",
       "dedupe": false
+    },
+    {
+      "type": "github.delete_branch",
+      "params": "ops/github.delete_branch.params.json",
+      "result": "ops/github.delete_branch.result.json",
+      "dedupe": false
     }
   ]
 }

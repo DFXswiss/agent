@@ -235,6 +235,10 @@ REVIEW_EVENTS = {"APPROVE": "APPROVED", "REQUEST_CHANGES": "CHANGES_REQUESTED", 
 MERGE_METHODS = frozenset({"merge", "squash", "rebase"})
 RULE_REFUSED = "Repository rule violations found\n\nMerge method {method} is not allowed by the rules of this branch.\n"
 """The `405` of a merge whose method a rule of the base branch does not allow (`Repo.branch_rules`)."""
+DELETION_REFUSED = "Repository rule violations found\n\nCannot delete this branch\n\n"
+"""The `422` of `DELETE …/git/refs/{ref}` for a branch with a rule of type `deletion` (`Repo.branch_rules`)."""
+DELETION_DECLINED = "push declined due to repository rule violations"
+"""Why a push that deletes such a branch is refused (``ng``)."""
 SETTING_REFUSED = "Merge method {method} is not allowed on this repository"
 """The `405` of a merge whose method the repository's settings switch off (`Repo.merge_settings`)."""
 SETTING_OF = {"merge": "allow_merge_commit", "squash": "allow_squash_merge", "rebase": "allow_rebase_merge"}
@@ -337,6 +341,7 @@ ROUTES = (
     Route("GET", "/repos/{owner}/{repo}/git/ref/{ref}", "api", "get_ref"),
     Route("POST", "/repos/{owner}/{repo}/git/refs", "api", "create_ref"),
     Route("PATCH", "/repos/{owner}/{repo}/git/refs/{ref}", "api", "update_ref"),
+    Route("DELETE", "/repos/{owner}/{repo}/git/refs/{ref}", "api", "delete_ref"),
     Route("POST", "/repos/{owner}/{repo}/git/blobs", "api", "create_blob"),
     Route("GET", "/repos/{owner}/{repo}/git/blobs/{sha}", "api", "get_blob"),
     Route("POST", "/repos/{owner}/{repo}/git/trees", "api", "create_tree"),
@@ -390,6 +395,7 @@ Result = tuple[int, Any, list[tuple[str, str]]]
 WRITE_PERMISSIONS = {
     "create_ref": "contents",
     "update_ref": "contents",
+    "delete_ref": "contents",
     "create_blob": "contents",
     "create_tree": "contents",
     "create_commit": "contents",
@@ -1740,7 +1746,9 @@ class _Handler(DoubleHandler):
         if repo.refs.get(command.ref) != (None if command.creates else command.old):
             return "failed to update ref"
         if command.deletes:
-            del repo.refs[command.ref]
+            if self._deletion_ruled(repo, command.ref):
+                return DELETION_DECLINED
+            self._drop_ref(repo, command.ref)
             return None
         if repo.objects.kind(command.new) != "commit":
             return "missing necessary objects"
@@ -1838,6 +1846,35 @@ class _Handler(DoubleHandler):
         repo.refs[name] = sha
         repo.pushed = int(self.double.clock())
         return 200, render.ref(self.double.urls, repo, name, sha), []
+
+    def _r_delete_ref(self, call: Call) -> Result:
+        """``DELETE …/git/refs/{ref}``: ``204`` without a body; ``422`` for a ref that does not exist and for a branch
+        a rule of type ``deletion`` protects (`DELETION_REFUSED`)."""
+        repo = call.the_repo
+        name = f"refs/{call.params['ref']}"
+        if name not in repo.refs:
+            raise unprocessable("Reference does not exist")
+        if self._deletion_ruled(repo, name):
+            raise unprocessable(DELETION_REFUSED)
+        self._drop_ref(repo, name)
+        return 204, b"", []
+
+    @staticmethod
+    def _deletion_ruled(repo: Repo, name: str) -> bool:
+        """A rule of type ``deletion`` is active for the branch `name` names (`Repo.branch_rules`)."""
+        rules = repo.branch_rules.get(name.removeprefix("refs/heads/"), []) if name.startswith("refs/heads/") else []
+        return any(rule.get("type") == "deletion" for rule in rules)
+
+    def _drop_ref(self, repo: Repo, name: str) -> None:
+        """Delete the ref `name`; GitHub closes the open pull requests of the repository whose head is a deleted
+        branch of the repository itself."""
+        del repo.refs[name]
+        if not name.startswith("refs/heads/"):
+            return
+        now = self.double.world.stamp()
+        for pull in repo.pulls.values():
+            if pull.state == "open" and pull.source is None and pull.head == name.removeprefix("refs/heads/"):
+                pull.state, pull.closed, pull.updated = "closed", now, now
 
     def _workflow_gate(self, call: Call, old: str | None, new: str) -> None:
         """An installation token without ``workflows: write`` may not move a ref to a commit that changes a file below

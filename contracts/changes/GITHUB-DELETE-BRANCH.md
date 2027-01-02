@@ -1,0 +1,27 @@
+# GITHUB-DELETE-BRANCH – a session deletes a branch
+
+Contract change of pull request #5610 (ADR-027 section 3): the operation type `github.delete_branch` deletes a branch of a repository while its head is the commit the session names.
+No feature switch, no new route of the hub and no migration.
+
+## Added
+
+- Contract: `ops/github.delete_branch.params.json`, `ops/github.delete_branch.result.json`, `ops/objects.json`, `ops/INDEX.json`, `ops/classes.json`, `events/objects.json`
+  - Added: the operation type `github.delete_branch` of the class `write`, with the rights of `github.push` and `github.create_branch`, without dedupe fields.
+  - Params: `{repo, branch, expected_sha, github_identity?}`; `expected_sha` is required, the full commit the branch must stand at.
+  - Result: `{branch, sha, pull_requests}`; `sha` is the commit the branch stood at, with which `github.create_branch` restores it, and `pull_requests` the numbers of the pull requests that were open from the branch (the first 100), which GitHub closes.
+  - Errors, all of the existing codes: `not_found` for a missing branch; `non_fast_forward` with a message that begins `head_changed:` and names the head found, for another head; `upstream_error`, non-retryable, with GitHub's status and message for what GitHub refuses; `upstream_error`, retryable, for an unreachable GitHub, a `429` or a `5xx`.
+
+## Changed
+
+- Contract: `ops/objects.json#/$defs/result`
+  - The results an operation may end with gain the one of `github.delete_branch`.
+  - A guest of an older golden does not know the type and requests none, so it meets no such result.
+
+## Data
+
+- None: the class `write` gives the type to every role that holds the class, and no table changes.
+
+## Fixtures
+
+- `ops/github.delete_branch.params/`: `valid/basic.json`, `valid/with-identity.json`, `invalid/missing-expected-sha.json`, `invalid/short-expected-sha.json`.
+- `ops/github.delete_branch.result/`: `valid/basic.json`, `valid/open-pull-request.json`, `invalid/missing-sha.json`.

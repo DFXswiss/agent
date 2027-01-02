@@ -752,12 +752,13 @@ PREFERRING = frozenset(
         "github.push",
         "github.rebase",
         "github.create_branch",
+        "github.delete_branch",
         "github.create_pull_request",
         "github.merge_base",
     }
 )
-"""The types that write a task's branch or open its pull request: they act with the identity that signs the task's
-commits (`_preferred`). Reads and comments keep the order of ADR-078."""
+"""The types that write a task's branch, delete it or open its pull request: they act with the identity that signs the
+task's commits (`_preferred`). Reads and comments keep the order of ADR-078."""
 
 
 async def _preferred(request: PrecheckRequest, book: OrgBook, own: Resolved | None) -> Resolved | None:

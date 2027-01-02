@@ -1,0 +1,5 @@
+{
+  "repo": "example-org/example-repo",
+  "branch": "feature/merged-change",
+  "expected_sha": "2222222222222222222222222222222222222222"
+}

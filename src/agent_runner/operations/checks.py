@@ -39,8 +39,8 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
    names: `repo` of every type with it, so not `github.list_repositories` and `github.request_connection`, and the
    `upstream` of `github.rebase`, whose default - the fork's parent - its pre-check checks; without a list every
    repository passes, KOR-30);
-4. protected branches (`branch_protected`): the branch of `create_branch`, `commit`, `push`, the head of a pull
-   request and the `ref` of `workflow_dispatch`;
+4. protected branches (`branch_protected`): the branch of `create_branch`, `delete_branch`, `commit`, `push`, the
+   head of a pull request and the `ref` of `workflow_dispatch`;
 5. a GitHub identity may be available for the task (`github_not_connected`, every `github.*` type but
    `github.list_identities`; `credentials.acting`: the task owner's records, ADR-636; which identity, and whether the
    task may use it, the pre-check decides, KOR-47);
@@ -1070,6 +1070,11 @@ TYPES: Mapping[str, TypeRules] = {
     "github.release_rules": TypeRules(
         {"repo": REPO, "number": _number, "head_sha": SHA}, ("repo", "number", "head_sha")
     ),
+    # a branch is deleted only while its head is the commit the session names (`github.branches.delete_branch`)
+    "github.delete_branch": TypeRules(
+        {"repo": REPO, "branch": BRANCH, "expected_sha": SHA, "github_identity": UUID},
+        ("repo", "branch", "expected_sha"),
+    ),
 }
 """Parameter rules per type (`contracts/ops/<type>.params.json`; a test compares the key sets with the contracts)."""
 
@@ -1078,6 +1083,7 @@ CONNECTION_FREE = frozenset({"github.list_identities", "github.release_rules"})
 
 BRANCH_FIELDS: Mapping[str, tuple[str, ...]] = {
     "github.create_branch": ("branch",),
+    "github.delete_branch": ("branch",),
     "github.commit": ("branch",),
     "github.push": ("branch",),
     "github.rebase": ("branch", "onto"),
@@ -1087,6 +1093,7 @@ BRANCH_FIELDS: Mapping[str, tuple[str, ...]] = {
 }
 PROTECTED_FIELD: Mapping[str, str] = {
     "github.create_branch": "branch",
+    "github.delete_branch": "branch",
     "github.commit": "branch",
     "github.push": "branch",
     "github.rebase": "branch",
