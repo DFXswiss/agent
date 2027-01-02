@@ -3187,6 +3187,7 @@ The one named `own sessions` was written by `claude login`, `claude connect` or 
 `unchecked` (whether it needs a login could not be read, `code`: run the command again).
 `summary` is null then, and `summary_code` says why.
 `login_needed`, `check_needed` and `renewing` come with `since` and the hub's `need` (`cause`, `blocker`).
+The blocker `human_check` says that the platform stopped its own logins at a check for humans and a person logs the subscription in; after `login_failed` the platform tries three times at most.
 An own subscription the provider refuses is `login_needed` since the block (cause `provider_refused`), unless the
 measuring device stored a need of its own.
 An own subscription whose quota the provider refuses to show is `login_needed` as well (cause `unreadable`, `since`

@@ -4953,6 +4953,7 @@ wipe never changes the identity (legacy rule).
     A document without windows, a `429` and a failed reading end nothing.
     The mark of a renewal that still waits for its write names a later version, so it stays; it goes when that renewal is given up.
     `failed_version`, `failed_blocker` and `retry_at` keep the platform's last failed own login (`human_check`, `login_failed`, `mailbox_missing`) and its next try through a restart (§11.7 of [05-runner.md](05-runner.md)).
+    A `retry_at` in the year 3000 says that no further try follows; a `human_check` holds without regard to the time, so also in a row of an earlier release.
     They end with an own login that worked, and with windows or such a `403` of a newer version, not with those of the same version.
     The row goes once it holds none of the three.
     So the comment in `20261227214605_login_refusal` that a row goes with the next reading with windows is too short; an applied migration file is never edited.

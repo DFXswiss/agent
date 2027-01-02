@@ -1120,7 +1120,7 @@ covers that.
   - Verdict: moves
   - Kind: schedule, retry-policy, choose
   - Where: `src/agent_runner/quota/own_logins.py` `OwnLogins` (`can_sign_in`, `start`, `ended`, `login_refused`, `blocker`, both programs); `src/agent_runner/quota/further.py` `FurtherPoller.attend`, `FurtherPoller.harvest`; `src/agent_runner/quota/subscription.py` `SubscriptionPoller.attend`; `src/agent_runner/quota/program_renewal.py` `ProgramRenewer._report`
-  - Decides: logs a subscription in again without a person when it has a need and a mailbox, one login per record, again after 1 h or 6 h by blocker; a login whose token the usage endpoint refuses counts as failed.
+  - Decides: logs a subscription in again without a person when it has a need and a mailbox, one login of the device at a time; never again after a check for humans, three times at most after another failure, and none at all while three records of the device wait behind a check; a login whose token the usage endpoint refuses counts as failed.
   - Package: WP-24
 - ID: MQ-51
   - Risk: high

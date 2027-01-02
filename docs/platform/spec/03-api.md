@@ -4461,7 +4461,7 @@ Detail, target and unread count (rule E-58: computed once, by the hub, `agent_hu
 notification row keeps its content-free `ref` for older clients and carries `detail`, the hub's split of `ref` per
 kind (`notification_detail` of `contracts/api/objects.json`: `task.attention` `{category,reason,occasion}`,
 `model.switched` `{from,to,until}`, `agent.account_change` `{action,agent,target}`, `operator.request` `{reason,org}`,
-`support.release` `{change}`, `support.people` `{change,user}`, `subscription.attention` `{blocker,subscription,cause}`,
+`support.release` `{change}`, `support.people` `{change,user}`, `subscription.attention` `{blocker,subscription,cause}` or, about several of an organization, `{several}` with that organization's ID,
 `task.reply` `{completed,entry?}`, `skills.failed` `{setting,error}` (ADR-433), `monitor.alert` `{event}` (ADR-940), `host.waiting` `{operation}` (ADR-904
 stage S4b: a session waits for the owner's laptop bridge; opens the task, pushed with the variant `laptop`), `message.direct` `{from,message}` (ADR-1050),
 `milestone.at_risk`, `milestone.overdue`, `milestone.reached` `{milestone,seq}` (ADR-1049, target kind `milestone` `{kind,org,milestone}`), a single ID as `{entry}`, `{prompt}`, `{subject}`, `{admin}`, `{wg}`, `{person}`,
@@ -4527,6 +4527,10 @@ workgroup-wide causes `device_missing`, `device_unreachable`, `no_capacity` once
 `task.reply` (ADR-351) on a task assigned to another person than its owner: a new task-level whiteboard entry without `notify` (`ref` = the entry, in the storing transaction) and the close of the task (`ref` = `completed`) reach owner and assignee except the author or closer (the user of an agent), each while it reads the workgroup; `invite.accepted` to the inviting admin;
 `subscription.attention` (SUB-NEED, account level, `org_id` null) to the owner of a subscription whose measuring device reports a new `blocker` in `quota.need` – only a person can go on (a check for humans, a login in the subscription's own way, a mailbox) – `ref` = `<blocker>:<subscription record ID>:<cause>`, not again while the same one is unread;
 the web client opens the subscription's login with one click.
+For an organization's subscription every active admin of it is told.
+When a second subscription of the organization needs a login while an admin has such a notification unread, one `subscription.attention` with `ref` = `several:<organization ID>:logins` takes the place of the unread ones for that admin, and no further one follows while it is unread.
+It names no subscription, as the hub holds their names sealed only; the web client opens the list of the organizations' subscriptions that wait for a person, with the reason and since when.
+The causes `address_unknown` and `provider_refused` always stay a notification per subscription.
 `message.direct` (ADR-1050) to the recipient person of a new direct message, in the storing transaction, `ref` = `<sender>:<message>`; `rotation.required` is no longer created (KOR-34, ADR-058: owed rotations run silently in the admins' browsers); existing rows stay valid and render neutrally.
 
 Notifications of work management **(new, ADR-906 §9, work package WM-16a; feature `work_management`, §4.6)**.

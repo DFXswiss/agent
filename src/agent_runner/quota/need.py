@@ -38,10 +38,11 @@ state carries `subscriptions.api >= API`) and keeps them for the monitoring (`Wa
 - **blocker** (what stops the platform; `None`: the platform renews the login itself, `login.unattended`):
   - `mailbox_missing`: the record holds no mailbox (and the owner has no single one), so the platform cannot sign in
     by itself;
-  - `human_check`: the platform's own login stopped at a check for humans; only the owner can pass it (ADR-100
-    section 4) - the owner's next login starts a fresh check;
+  - `human_check`: the platform's own login stopped at a check for humans, or this device makes none any more because
+    several of its records wait behind one (`own_logins`); only a person can pass it (ADR-100 section 4), and the
+    platform does not try again until one logged the record in;
   - `login_failed`: the platform's own login failed otherwise (no sandbox, an unknown page, no mail in time, the
-    automation switched off);
+    automation switched off); it is tried three times in a row at most (`own_logins`);
   - `manual`: only its owner can log the record in (the first program's primary record towards a hub that takes no
     login of the platform for it, `subscription.accepts_renewal`; `address_unknown` and `login_incomplete`).
 
@@ -266,7 +267,7 @@ def cause(found: Facts, now: float, *, refused: bool) -> str | None:
 def judge(found: Facts, now: float, *, refused: bool, mailbox: bool, failed: str | None) -> Need | None:
     """The need of a record of either program (module docstring):
     `mailbox` - the record or its owner holds a mailbox the platform signs in with; `failed` - the blocker of the
-    platform's last own login of this record version."""
+    platform's last own login of the record."""
     reason = cause(found, now, refused=refused)
     if reason is None:
         return None

@@ -456,6 +456,23 @@
       "read_at": null
     },
     {
+      "notification_id": "01930046-0000-7000-8000-000000000224",
+      "kind": "subscription.attention",
+      "org_id": null,
+      "wg_id": null,
+      "task_id": null,
+      "ref": "several:01930001-0000-7000-8000-000000000001:logins",
+      "detail": {
+        "several": "01930001-0000-7000-8000-000000000001"
+      },
+      "target": {
+        "kind": "subscriptions",
+        "org": "01930001-0000-7000-8000-000000000001"
+      },
+      "created_at": "2026-11-21T12:00:01.500Z",
+      "read_at": null
+    },
+    {
       "notification_id": "01930046-0000-7000-8000-000000000125",
       "kind": "rotation.required",
       "org_id": "01930001-0000-7000-8000-000000000001",

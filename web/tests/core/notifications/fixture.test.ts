@@ -47,6 +47,8 @@ const EXPECTED: readonly (readonly [string, string, string])[] = [
   ['support.access', 'notifications.text.support.access', `/o/${O}/w/${W}/settings`],
   ['support.people', 'notifications.text.support.people.joined', `/o/${O}/workgroups`],
   ['subscription.attention', 'notifications.text.subscription.check', `/subscriptions/all?login=${S}`],
+  // several of an organization: the list of those that wait for a person
+  ['subscription.attention', 'notifications.text.subscription.several', '/subscriptions/orgs'],
   ['rotation.required', 'notifications.text.rotation.required', `/o/${O}/members`],
   // the settings section of the hub's target organization (ADR-433 section 6)
   ['skills.failed', 'notifications.text.skills.failed', `/o/${O}/skills`],

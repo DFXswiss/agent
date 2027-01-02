@@ -1,8 +1,8 @@
 """U-RUN-quota (SUB-NEED, 2026-12-01: a subscription is never "not readable"): the measuring device names what a
 subscription needs before it can be measured again - the cause and what stops the platform -, sends it with every
 reading to a hub that announces `subscriptions.api >= 4`, logs a subscription with a mailbox in again by itself before
-its token ends or once it is refused (in the background, one login per record), hands a check for humans to the owner,
-tries again later, and keeps since when each record cannot be measured for the monitoring."""
+its token ends or once it is refused (in the background, one login per record), hands a check for humans to the owner
+and never tries that record again by itself, and keeps since when each record cannot be measured for the monitoring."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from agent_runner.login import unattended
 from agent_runner.quota import need, refusals
 from agent_runner.quota.further import FurtherPoller
 from agent_runner.quota.need import Facts, Need, Watch
-from agent_runner.quota.own_logins import RETRY_S, OwnLogins
+from agent_runner.quota.own_logins import CHECKS, RETRY_S, OwnLogins
 from agent_runner.quota.renewal import EARLY_RETRY_S
 from agent_runner.quota.subscription import POLL_S, SubscriptionPoller
 from agent_runner.sessions.records import time_text
@@ -196,15 +196,15 @@ def test_a_refused_token_with_a_mailbox_is_logged_in_again_and_a_check_for_human
 ) -> None:
     async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
         record = hub.add(login_token(NOW - 60, mailbox=MAILBOX), owner=ALICE)
-        logins = Logins(unattended.HUMAN_CHECK, unattended.HUMAN_CHECK, unattended.RENEWED)
+        logins = Logins(unattended.HUMAN_CHECK)
         polls = poller(env, double, logins)
         polls.clock = lambda: 0.0  # a login takes no time
         double.queue(USAGE_PATH, 401, {"error": {"type": "authentication_error"}})
         await polls.tick(DESIRED, NOW)
         # the token has ended: the platform logs it in itself (nobody asked yet), the login starts at once
         assert needs(await quota_items(env)) == [("unavailable", {"cause": "token_expired", "blocker": None})]
-        assert logins.asked == [record]
         await settled(polls)
+        assert logins.asked == [record]
         # the login stopped at a check for humans: measured again at once, the owner is asked
         double.queue(USAGE_PATH, 401, {})
         await polls.tick(DESIRED, NOW + 30)
@@ -214,18 +214,11 @@ def test_a_refused_token_with_a_mailbox_is_logged_in_again_and_a_check_for_human
         )
         assert f"own_login_failed id={record} blocker=human_check" in env.log()
         assert [(entry[0], entry[1]) for entry in need.unmeasurable(env.context)] == [(record, NOW)]
-        # not tried again before its time, counted from the end of the failed login; then once more - still the check,
-        # the owner stays asked
-        retry = NOW + RETRY_S[unattended.HUMAN_CHECK]
+        # the platform never tries it again by itself; the owner stays asked
+        later = NOW + 30 * 86_400
         double.queue(USAGE_PATH, 401, {})
-        await polls.tick(DESIRED, retry - 1)
-        assert (logins.asked, polls.logins) == ([record], {})
-        await polls.tick(DESIRED, retry)
-        await settled(polls)
-        assert logins.asked == [record, record]
-        double.queue(USAGE_PATH, 401, {})
-        later = retry + 30
         await polls.tick(DESIRED, later)
+        assert (logins.asked, polls.logins) == ([record], {})
         assert needs(await quota_items(env))[-1] == (
             "unavailable",
             {"cause": "token_expired", "blocker": "human_check"},
@@ -237,6 +230,41 @@ def test_a_refused_token_with_a_mailbox_is_logged_in_again_and_a_check_for_human
         assert needs(await quota_items(env))[-1] == ("windows", None)
         assert need.unmeasurable(env.context) == []
         assert polls.blocker(hub_item(hub, record)) is None
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("worked", [False, True], ids=["none_worked", "one_worked"])
+def test_a_device_whose_logins_all_end_at_a_check_for_humans_stops_trying(store_dsn: str, worked: bool) -> None:
+    """After `CHECKS` records that wait behind a check, every further one is given up without a try and its owner asked
+    at once, until persons logged enough of them in. An own login that worked lifts the bound."""
+
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
+        records = [hub.add(login_token(NOW - 60, mailbox=MAILBOX), owner=ALICE) for _one in range(CHECKS + 2)]
+        first = unattended.RENEWED if worked else unattended.HUMAN_CHECK
+        logins = Logins(first, *(len(records) - 1) * [unattended.HUMAN_CHECK])
+        polls = poller(env, double, logins)
+        await polls.tick(DESIRED, NOW)
+        await settled(polls)
+        assert len(logins.asked) == (len(records) if worked else CHECKS)
+        assert env.log().count("own_login_not_tried id=") == (0 if worked else 2)
+        if worked:
+            return
+        await polls.tick(DESIRED, NOW + 30)
+        said = {item["subscription_id"]: item["need"]["blocker"] for item in await quota_items(env)}
+        assert said == dict.fromkeys(records, unattended.HUMAN_CHECK)
+        # persons log in two of them and remove a third: two are left
+        for record in records[:2]:
+            hub.add(login_token(NOW + 7 * 86_400, mailbox=MAILBOX), owner=ALICE, version=2, record_id=record)
+        del hub.served[records[2]]
+        polls.listed.clear()
+        await polls.tick(DESIRED, NOW + 60)
+        assert sorted(polls.failed) == sorted(records[3:])
+        another = hub.add(login_token(NOW - 60, mailbox=MAILBOX), owner=ALICE)
+        polls.listed.clear()
+        await polls.tick(DESIRED, NOW + 90)
+        await settled(polls)
+        assert logins.asked[CHECKS:] == [another]
 
     run(store_dsn, body)
 
@@ -542,9 +570,9 @@ def test_a_broken_or_cancelled_login_counts_as_failed_and_stops_with_the_daemon(
         assert polls.failed[record][1] == unattended.LOGIN_FAILED
         # the next try is cancelled: the owner leaves the list, then the daemon stops
         logins.gate.clear()
-        await polls.tick(DESIRED, NOW + 30 + RETRY_S[unattended.LOGIN_FAILED])
+        await polls.tick(DESIRED, NOW + 30 + RETRY_S[0])
         [(_version, task)] = polls.logins.values()
-        await polls.tick({**DESIRED, "quota_poll_owners": []}, NOW + 40 + RETRY_S[unattended.LOGIN_FAILED])
+        await polls.tick({**DESIRED, "quota_poll_owners": []}, NOW + 40 + RETRY_S[0])
         await asyncio.wait([task])
         assert task.cancelled()
         assert polls.logins == {}
@@ -740,10 +768,10 @@ def test_an_own_login_of_the_primary_record_that_works_is_read_at_once_and_a_ref
         assert f"own_login_refused id={record}" in env.log()
         await polls.tick(TAKES, NOW + 60)
         assert (logins.asked, polls.logins, usage_reads(double)) == ([record], {}, 2)
-        await polls.tick(TAKES, NOW + 30 + RETRY_S[unattended.LOGIN_FAILED])  # its time came; the token works by now
+        await polls.tick(TAKES, NOW + 30 + RETRY_S[0])  # its time came; the token works by now
         await settled(polls)
         assert logins.asked == [record, record]
-        await polls.tick(TAKES, NOW + 60 + RETRY_S[unattended.LOGIN_FAILED])
+        await polls.tick(TAKES, NOW + 60 + RETRY_S[0])
         assert (polls.failed, polls.relogged) == ({}, {})
         assert need.unmeasurable(env.context) == []
 
@@ -903,12 +931,12 @@ def test_a_refusal_after_an_own_login_never_starts_one_login_after_the_other(sto
             assert await refused(start + turn * POLL_S) == failed
             assert logins.asked == [record]
         assert f"own_login_refused id={record}" in env.log()
-        assert await refused(start + RETRY_S[unattended.LOGIN_FAILED]) == failed
+        assert await refused(start + RETRY_S[0]) == failed
         assert logins.asked == [record, record]
         assert usage_reads(double) == 6
         assert [entry[:2] for entry in need.unmeasurable(env.context)] == [(record, NOW)]
         # its failure is told at once; a reading ends the need
-        await polls.tick(DESIRED, start + RETRY_S[unattended.LOGIN_FAILED] + 30)
+        await polls.tick(DESIRED, start + RETRY_S[0] + 30)
         assert needs(await quota_items(env))[-1] == ("windows", None)
         assert need.unmeasurable(env.context) == []
         assert polls.relogged == {}
@@ -946,7 +974,7 @@ def test_only_the_login_the_platform_stored_fails_with_a_refusal(
             polls.listed.clear()
         double.queue(USAGE_PATH, 401, {})
         await polls.tick(TAKES, NOW + 30)
-        failed = {record: (version, unattended.LOGIN_FAILED, NOW + 30 + RETRY_S[unattended.LOGIN_FAILED])}
+        failed = {record: (version, unattended.LOGIN_FAILED, NOW + 30 + RETRY_S[0])}
         assert (polls.failed, polls.relogged) == (failed if own else {}, {})
         assert (f"own_login_refused id={record}" in env.log()) is own
         await polls.tick(TAKES, NOW + 60)
@@ -1497,7 +1525,7 @@ def test_a_renewed_own_login_clears_the_blocker_and_measures_at_once(store_dsn: 
     async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
         record = hub.add(login_token(NOW - 1, mailbox=MAILBOX), owner=ALICE)
         polls = poller(env, double, Logins(unattended.RENEWED))
-        polls.failed[record] = (0, unattended.HUMAN_CHECK, NOW)  # of an older version
+        polls.failed[record] = (0, unattended.MAILBOX_MISSING, NOW + 60)  # of an older version
         double.queue(USAGE_PATH, 401, {})
         await polls.tick(DESIRED, NOW)
         await settled(polls)

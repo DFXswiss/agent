@@ -24,6 +24,13 @@ device that renews them, in an item of its own beside their readings:
   mailbox): when the blocker is new for the row, the owner gets the account-level notification `subscription.attention`
   (`ref` = `<blocker>:<record ID>:<cause>`), unless the same notification is still unread. The row stays until the
   subscription can be measured again; it never expires.
+- the admins of an organization are not told one by one of subscriptions that need a person at the same time: with the
+  second one, an admin's unread notifications of the organization's subscriptions are marked read and one takes their
+  place (`several:<organization ID>:logins`), and while it is unread no further one is written (`_tell_admin`). It opens
+  the list of the organizations' subscriptions that wait for a person, which names each with its reason and since when;
+  the hub cannot name them itself, because it reads no name of a subscription. No lock is needed: one device at a time
+  measures an organization and pushes its reports one after the other. `address_unknown` and `provider_refused` stay
+  apart (`APART`): their writers look for their own notifications.
 - `login_incomplete` (ADR-1892 section 6e) names the version of the record the device opened. Its whole item changes
   nothing (`counts`) unless what the hub itself knows proves that it is about the stored record; the report's time, the
   device's own, never proves it (its clock may have run ahead then and be right now). So it changes nothing
@@ -55,6 +62,7 @@ from agent_hub.auth.gate import TIME_WINDOW_SECONDS
 from agent_hub.crypto.encoding import format_time
 from agent_hub.notifications import rules
 from agent_hub.notifications.rules import Notification
+from agent_hub.notifications.view import LOGINS, SEVERAL
 from agent_hub.subscriptions import order
 from agent_hub.subscriptions.outcomes import ADDRESS_UNKNOWN, INCOMPLETE, REMOVED, UNSHOWN
 from agent_hub.subscriptions.reported import KEPT_BY_OWNER, kind_of
@@ -201,7 +209,7 @@ def store(
     # an unfinished login is removed (`agent_hub.subscriptions.unfinished`), so nobody has to act on it
     if blocker is None or cause == INCOMPLETE or (before is not None and before[0] == blocker):
         return []
-    return _tell(connection, owner, f"{blocker}:{record}:{cause}", now)
+    return _tell(connection, owner, record, f"{blocker}:{record}:{cause}", now)
 
 
 def refused(
@@ -229,7 +237,7 @@ def refused(
         return []
     if before is not None and before[0] == MANUAL:
         return []
-    return _tell(connection, owner, f"{MANUAL}:{record}:{UNREADABLE}", now)
+    return _tell(connection, owner, record, f"{MANUAL}:{record}:{UNREADABLE}", now)
 
 
 UNLISTED = (
@@ -259,14 +267,48 @@ def read(connection: Connection, *, owner: UUID, record: UUID, fetched_at: datet
     connection.execute(CLEAR_READ, (record, owner, fetched_at))
 
 
-def _tell(connection: Connection, owner: UUID, ref: str, now: datetime) -> list[Notification]:
+def _tell(connection: Connection, owner: UUID, record: UUID, ref: str, now: datetime) -> list[Notification]:
     """The notifications of a new blocker to everybody who can act on it."""
-    return [row for person in recipients(connection, owner) for row in notify(connection, person, ref, now)]
+    admins = _admins(connection, owner)
+    if not admins:
+        return notify(connection, owner, ref, now)
+    return [row for person in admins for row in _tell_admin(connection, person, owner, record, ref, now)]
+
+
+APART = (ADDRESS_UNKNOWN, "provider_refused")
+"""The causes whose notifications stay one per subscription (module docstring)."""
+_OPEN = (
+    "SELECT n.id, c.id FROM hub.notification n JOIN hub.credential c ON c.id::text = split_part(n.ref, ':', 2)"
+    " JOIN hub.subscription_need w ON w.credential_id = c.id AND w.blocker IS NOT NULL"
+    " WHERE n.recipient_id = %s AND n.kind = %s AND n.read_at IS NULL AND c.owner_id = %s"
+    " AND split_part(n.ref, ':', 3) <> ALL(%s::text[])"
+)
+"""The unread notifications of a person about the subscriptions of an organization that wait for a person."""
+_REPLACED = f"UPDATE hub.notification SET read_at = %s WHERE id = ANY(%s::uuid[]) RETURNING {rules.COLUMNS}"
+
+
+def _tell_admin(
+    connection: Connection, person: UUID, org: UUID, record: UUID, ref: str, now: datetime
+) -> list[Notification]:
+    """The notification of one admin about a subscription of the organization, or the one about several (module
+    docstring), after the ones it took the place of, which are read now."""
+    several = f"{SEVERAL}:{org}:{LOGINS}"
+    if _unread(connection, person, several):
+        return []
+    found = connection.execute(_OPEN, (person, KIND, org, list(APART))).fetchall()
+    if all(about == record for _notice, about in found):
+        return notify(connection, person, ref, now)
+    replaced = connection.execute(_REPLACED, (now, [notice for notice, _about in found])).fetchall()
+    return [*(rules.row(values) for values in replaced), *notify(connection, person, several, now)]
 
 
 def recipients(connection: Connection, owner: UUID) -> list[UUID]:
     """The owner; for an organization's subscription (ADR-1892) every active admin of it, alike."""
-    return [UUID(str(row[0])) for row in connection.execute(_ORG_ADMINS, (owner,))] or [owner]
+    return _admins(connection, owner) or [owner]
+
+
+def _admins(connection: Connection, owner: UUID) -> list[UUID]:
+    return [UUID(str(row[0])) for row in connection.execute(_ORG_ADMINS, (owner,))]
 
 
 _ORG_ADMINS = (
@@ -278,13 +320,17 @@ _ORG_ADMINS = (
 
 def notify(connection: Connection, owner: UUID, ref: str, now: datetime) -> list[Notification]:
     """`subscription.attention` to the owner, unless the same one is still unread."""
-    unread = connection.execute(
-        "SELECT 1 FROM hub.notification WHERE recipient_id = %s AND kind = %s AND ref = %s AND read_at IS NULL",
-        (owner, KIND, ref),
-    ).fetchone()
-    if unread is not None:
+    if _unread(connection, owner, ref):
         return []
     return rules.write_account(connection, owner, KIND, now, ref=ref)
+
+
+def _unread(connection: Connection, person: UUID, ref: str) -> bool:
+    found = connection.execute(
+        "SELECT 1 FROM hub.notification WHERE recipient_id = %s AND kind = %s AND ref = %s AND read_at IS NULL",
+        (person, KIND, ref),
+    ).fetchone()
+    return found is not None
 
 
 def body(cause: str, blocker: str | None, since: datetime) -> dict[str, Any]:

@@ -178,7 +178,11 @@ describe('a subscription whose reading the provider refused', () => {
   });
 
   it.each([
-    ['human_check', 'Check needed – its owner has to pass the check', 'the provider asks for a check for humans'],
+    [
+      'human_check',
+      'Check needed – its owner has to pass the check',
+      'the provider asks for a check for humans, so the platform no longer logs it in by itself',
+    ],
     ['mailbox_missing', 'Login needed – its owner has to log it in', 'no mailbox stored for an automatic login'],
     // the platform at work: nobody has to act
     [null, 'Login being renewed', 'the platform logs it in again by itself'],

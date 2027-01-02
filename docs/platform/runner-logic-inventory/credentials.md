@@ -419,7 +419,7 @@
 - names: `agent_runner.login.unattended:login`, `agent_runner.login.unattended:mailbox_of`, `agent_runner.login.unattended:_run`, `agent_runner.login.unattended:_refuse`
 - kind: choose, fallback, local-state
 - decides: mailbox and address of the re-login, that it needs `LOGIN_AUTOMATION` on this device, that a check for humans is given up at once, and the outcome class (`renewed`, `human_check`, `login_failed`, `mailbox_missing`).
-- inputs: the record body, the owner's mailbox record, `config.login_automation`; when it runs is decided by `quota.further.FurtherPoller` and `quota.program_renewal.ProgramRenewer` (another group).
+- inputs: the record body, the owner's mailbox record, `config.login_automation`; when it runs, and that it is given up after a check for humans or three failures, is decided by `quota.own_logins.OwnLogins` (MQ-50).
 - hub knows today: the outcome (a new record version; the blocker through the quota report).
 - two devices differ: the device elected to measure an owner may have the automation off; the subscription then never renews by itself.
 - verdict: moves

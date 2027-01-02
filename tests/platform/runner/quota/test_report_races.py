@@ -361,7 +361,10 @@ def test_a_need_whose_report_could_not_be_stored_is_reported_again(
 async def cancelled(scene: Scene, provider: Provider, elapsed: list[float]) -> float:
     """An own login that is cancelled 500 s after its start, the time of which is returned; no round took it yet."""
 
+    runs = asyncio.Event()
+
     async def endless(_context: Any, _item: Any) -> str:
+        runs.set()
         await asyncio.Event().wait()
         return unattended.RENEWED
 
@@ -373,7 +376,7 @@ async def cancelled(scene: Scene, provider: Provider, elapsed: list[float]) -> f
         if not poller.logins:
             started = at
             await scene.tick(at)
-    await asyncio.sleep(0)
+    await asyncio.wait_for(runs.wait(), 10)
     [(_version, task)] = poller.logins.values()
     elapsed[0] += 500
     task.cancel()
@@ -399,7 +402,7 @@ def test_the_next_own_login_counts_from_the_end_of_a_cancelled_one(
             await keeps(*args)
 
         end = await cancelled(scene, provider, elapsed)
-        retry_at = end + RETRY_S[unattended.LOGIN_FAILED]
+        retry_at = end + RETRY_S[0]
         await settled(poller)
         elapsed[0] += 400
         with pytest.MonkeyPatch.context() as patch:
@@ -435,6 +438,6 @@ def test_a_round_in_the_moment_an_own_login_is_cancelled_leaves_it_to_the_next_o
         assert (list(poller.logins), poller.failed) == ([scene.id], {})
         await settled(poller)
         await scene.tick(end + 100)
-        assert poller.failed[scene.id] == (1, unattended.LOGIN_FAILED, end + RETRY_S[unattended.LOGIN_FAILED])
+        assert poller.failed[scene.id] == (1, unattended.LOGIN_FAILED, end + RETRY_S[0])
 
     run(store_dsn, kind, owner, body, login={**login_of(kind, "0"), "mailbox": MAILBOX})

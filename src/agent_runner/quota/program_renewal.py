@@ -391,6 +391,7 @@ class ProgramRenewer(OwnLogins):
     logins: dict[str, tuple[int, asyncio.Task[Ended]]] = field(default_factory=dict)
     broken: dict[str, Ended] = field(default_factory=dict)
     failed: dict[str, tuple[int, str, float]] = field(default_factory=dict)
+    failures: dict[str, int] = field(default_factory=dict)
     relogged: dict[str, int] = field(default_factory=dict)
     restored: dict[str, bool] = field(default_factory=dict)
     login: Any = unattended.login
@@ -500,6 +501,7 @@ class ProgramRenewer(OwnLogins):
             self.logins,
             self.broken,
             self.failed,
+            self.failures,
             self.relogged,
             self.restored,
         )
@@ -702,16 +704,18 @@ class ProgramRenewer(OwnLogins):
             watch.waits(item.id, now)
             return renewal.Outcome.WAITS
         refused = refusal == 401 or (refusal == 403 and known.refused == item.version)
-        await refusals.settled(self.context, item.id, item.version, now, refused=refused)
+        if refusal is None:
+            self.relogged.pop(item.id, None)  # the endpoint took the token: the own login it may come from has worked
+        facts = self.facts.get(item.id)
+        found = facts[1] if facts is not None and facts[0] == item.version else None
+        await self.reading_settled(item.id, item.version, found, now, refused=refused)
         if refusal == 403 and not refused:
             self.unread[item.id] = need.UNREADABLE
             watch.mark(item.id, need.UNREADABLE, now, measured=False)
         else:
             self.unread.pop(item.id, None)
         self.readings[item.id] = (item.version, refused)
-        if refusal is None:
-            self.relogged.pop(item.id, None)  # the endpoint took the token: the own login it may come from has worked
-        else:
+        if refusal is not None:
             await self.login_refused(item, now, known.renewed)
         await self._guarded(Step(item.owner, "need"), now, self._report(item.owner, [item.id], now))
         return renewal.Outcome.SETTLED

@@ -168,6 +168,7 @@ class Scene:
     def start(self) -> None:
         """A start of the daemon: only the store stays."""
         context, client = self.env.context, self.provider.client
+        context.own_logins = None
         need.watch_for(context, "further").since.clear()
         need.watch_for(context, "primary").since.clear()
         need.watch_for(context, "program").since.clear()

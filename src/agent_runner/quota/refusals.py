@@ -17,8 +17,9 @@ the renewed or the refused one gets its own renewal.
   first read again days after its renewal, because another device measured it meanwhile, is not called refused for a day
   without a try.
 - `failed`: the version the platform's last own login failed for, its blocker and when it may be tried again
-  (`quota.further`). It is no mark of a reading: it stays with windows of the same version, whose token may only be
-  about to end.
+  (`quota.own_logins`). It is no mark of a reading: it stays with windows of the same version, whose token may only be
+  about to end, and with those of a later version that needs a login as well (`settled`, `over`), for example one whose
+  name alone was changed.
 
 A settled reading of a version ends the marks up to that version (`settled`): windows, a `403` of a version that no
 `401` refused, and a record of the second program without a token or an account
@@ -121,6 +122,19 @@ async def own_login_failed(context: Any, record_id: str, version: int, blocker: 
         )
 
 
+async def checks(context: Any) -> int:
+    """The records on this device whose own login ended at a check for humans and that no person logged in since. The
+    rows of records that are gone stay in the table and do not count."""
+    async with store_session(context.pool) as conn:
+        cur = await conn.execute(
+            "SELECT count(*) FROM runner.login_refusal r WHERE r.failed_blocker = 'human_check'"
+            " AND (EXISTS (SELECT 1 FROM runner.subscription_cache s WHERE s.id = r.id)"
+            " OR EXISTS (SELECT 1 FROM runner.credential_cache c WHERE c.record->'header'->>'id' = r.id::text))"
+        )
+        row = await cur.fetchone()
+    return 0 if row is None else int(row[0])
+
+
 async def own_login_worked(context: Any, record_id: str) -> None:
     """The platform logged the record in: its last failure is over."""
     async with store_session(context.pool) as conn, conn.transaction():
@@ -148,10 +162,11 @@ async def _tidy(conn: AsyncConnection[Any], record_id: str) -> None:
     )
 
 
-async def settled(context: Any, record_id: str, version: int, now: float, *, refused: bool) -> None:
+async def settled(context: Any, record_id: str, version: int, now: float, *, refused: bool, over: bool = True) -> None:
     """A reading of `version` settled; `refused`: it stands refused. The marks up to that version end, one of a later
-    version stays, and so does a failed own login of this version (module docstring). The time of a refusal stays while
-    the same version is only read again within the pause (`_pause`)."""
+    version stays, and so does a failed own login of this version (module docstring); `over` False: also one of an
+    earlier version. The time of a refusal stays while the same version is only read again within the pause
+    (`_pause`)."""
     async with store_session(context.pool) as conn, conn.transaction():
         if not refused:
             await conn.execute(
@@ -159,13 +174,16 @@ async def settled(context: Any, record_id: str, version: int, now: float, *, ref
                 " renewed_at = CASE WHEN renewed_version > %(version)s THEN renewed_at END,"
                 " renewed_version = CASE WHEN renewed_version > %(version)s THEN renewed_version END,"
                 " refused_at = CASE WHEN refused_version > %(version)s THEN refused_at END,"
-                " refused_version = CASE WHEN refused_version > %(version)s THEN refused_version END,"
-                " failed_blocker = CASE WHEN failed_version >= %(version)s THEN failed_blocker END,"
-                " retry_at = CASE WHEN failed_version >= %(version)s THEN retry_at END,"
-                " failed_version = CASE WHEN failed_version >= %(version)s THEN failed_version END"
+                " refused_version = CASE WHEN refused_version > %(version)s THEN refused_version END"
                 " WHERE id = %(id)s",
                 {"id": record_id, "version": version},
             )
+            if over:
+                await conn.execute(
+                    "UPDATE runner.login_refusal SET failed_version = NULL, failed_blocker = NULL, retry_at = NULL"
+                    " WHERE id = %s AND failed_version < %s",
+                    (record_id, version),
+                )
             await _tidy(conn, record_id)
             return
         at = datetime.fromtimestamp(now, UTC)

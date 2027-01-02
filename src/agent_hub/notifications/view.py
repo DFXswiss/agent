@@ -23,6 +23,7 @@ show the hub's values and split nothing themselves.
 | `support.access` | the support person | `{person}` |
 | `support.people` | `joined:<user>`, `left:<user>` | `{change, user}` |
 | `subscription.attention` | `<blocker>:<subscription>:<cause>` | `{blocker, subscription, cause}` |
+| `subscription.attention` of several | `several:<org>:logins` | `{several}` (the organization they belong to) |
 | `skills.failed` | `skills:<setting or empty>:<skill error>` | `{setting, error}` (`setting` null for none, ADR-433) |
 | `monitor.alert` | the event: `degraded`, `stale`, `wake_cap`, `cost_cap`, `recovered` | `{event}` (ADR-940) |
 | `host.waiting` | the host operation that waits for the owner's laptop | `{operation}` (ADR-904 stage S4b) |
@@ -40,7 +41,8 @@ such a kind names its task and opens it (`task`), or its entry names the target 
 
 `detail` is null when the row's `ref` does not have the form of its kind (a row written by an older hub); that of
 `branch.red` and `branch.green` is then not answered either (`reference`). `target` is
-`{kind, ...}` with the IDs the route needs: `subscriptions` (`subscription` when known: its login), `settings` (every
+`{kind, ...}` with the IDs the route needs: `subscriptions` (`subscription` when known: its login; `org` for several of
+an organization: the list of the organizations' subscriptions that wait for a person), `settings` (every
 other account-level row), `board` (`level`, `org`, `wg`, `task` as the level has them), `task` (`org`, `task`), `org`,
 `members`, `devices`, `workgroups` (`org`), `workgroup_settings` (`org`, `wg`), `messages` (`org`, `with`: the
 conversation with the sender of a direct message, ADR-1050 C5), `milestone` (`org`, `milestone`: its detail page,
@@ -95,6 +97,9 @@ RELEASES = {"grant:read": "read", "grant:write": "write", "revoke": "revoke"}
 PEOPLE_CHANGES = frozenset({"joined", "left"})
 COMPLETED = "completed"
 WG_OCCASION = "wg"
+SEVERAL, LOGINS = "several", "logins"
+"""The first and the last part of a `subscription.attention` reference about several subscriptions of an organization
+(`agent_hub.subscriptions.need`)."""
 SKILLS_PREFIX = "skills"
 """The first part of a `skills.failed` reference (`agent_hub.notifications.skills.reference`)."""
 
@@ -186,6 +191,8 @@ def _subscription(ref: str | None) -> Detail | None:
     if parts is None:
         return None
     blocker, subscription, cause = parts
+    if blocker == SEVERAL:
+        return {"several": subscription} if is_uuid7(subscription) and cause == LOGINS else None
     if not WORD_RE.fullmatch(blocker) or not is_uuid7(subscription) or not WORD_RE.fullmatch(cause):
         return None
     return {"blocker": blocker, "subscription": subscription, "cause": cause}
@@ -310,12 +317,12 @@ def target(kind: str, org_id: UUID | None, wg_id: UUID | None, task_id: UUID | N
     """Where opening the row leads (module docstring)."""
     if kind == "subscription.attention":
         found = _subscription(ref)
+        if found is None:
+            return {"kind": "subscriptions"}
+        if "several" in found:
+            return {"kind": "subscriptions", "org": found["several"]}
         # one click opens the subscription's login (and with it a new check for humans) on `/subscriptions/all`
-        return (
-            {"kind": "subscriptions"}
-            if found is None
-            else {"kind": "subscriptions", "subscription": found["subscription"]}
-        )
+        return {"kind": "subscriptions", "subscription": found["subscription"]}
     if org_id is None:
         return {"kind": "settings"}
     direct = _direct(ref) if kind == "message.direct" else None

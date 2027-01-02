@@ -834,9 +834,11 @@ async def login_ticks(scene: Scene, start: float, seconds: int = 1) -> None:
 
 @OWN_LOGIN
 @pytest.mark.parametrize("status", [401, 403])
-def test_a_restart_keeps_the_blocker_and_the_next_try_of_a_failed_own_login(
+def test_an_own_login_at_a_check_for_humans_is_never_tried_again_until_a_person_logged_the_record_in(
     store_dsn: str, kind: str, owner: str, status: int
 ) -> None:
+    """Also after a restart. The login a person made is read; once the endpoint refuses it, the platform tries anew."""
+
     async def body(scene: Scene, provider: Provider) -> None:
         provider.broken = DENIED
         started = own_login(scene, [unattended.HUMAN_CHECK])
@@ -851,16 +853,47 @@ def test_a_restart_keeps_the_blocker_and_the_next_try_of_a_failed_own_login(
         assert (len(provider.reads) > read, again) == (True, [])
         needed = {"cause": "renewal_failed", "blocker": unattended.HUMAN_CHECK}
         assert await named_need(scene) == needed
-        await login_ticks(scene, NOW + 5 * 3600, 60)
-        assert again == []  # still within its time
-        await login_ticks(scene, NOW + 6 * 3600 + 300)
+        for after in (6 * 3600 + 300, DAY, 7 * DAY):
+            await login_ticks(scene, NOW + after, 60)
+        assert (again, await scene.env.rows(FAILED)) == ([], [(1, unattended.HUMAN_CHECK)])
+        scene.store_login({**login_of(kind, "new"), "mailbox": MAILBOX}, 2)
+        await scene.notice()
+        await login_ticks(scene, NOW + 8 * DAY)
+        assert (provider.reads[-1], again, await scene.env.rows(FAILED)) == ("access-new", [], [])
+        provider.refused = {"access-new"}
+        await login_ticks(scene, NOW + 9 * DAY, 60)
         assert again == [scene.id]
-        if status == 403:
-            provider.forbidden = set()
-        await login_ticks(scene, NOW + 6 * 3600 + 330, int(POLL_S) + 30)
-        assert again == [scene.id]  # none beside it until the login it stored is read
-        # it worked, and the failure is over; a refusal of the token right after it is a failed login of its own
-        assert await scene.env.rows(FAILED) == ([(1, unattended.LOGIN_FAILED)] if status == 401 else [])
+
+    run(store_dsn, kind, owner, body, login={**login_of(kind, "0"), "mailbox": MAILBOX})
+
+
+@OWN_LOGIN
+@RESTART
+def test_an_own_login_that_fails_otherwise_is_tried_three_times_with_growing_pauses(
+    store_dsn: str, kind: str, owner: str, restart: bool
+) -> None:
+    """The store keeps no count, so a restart leaves one try more and never begins anew."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        provider.broken = DENIED
+        started = own_login(scene, [unattended.LOGIN_FAILED])
+        await login_ticks(scene, NOW, 120)
+        assert started == [scene.id]
+        if restart:
+            scene.start()
+        later = own_login(scene, 3 * [unattended.LOGIN_FAILED])
+        at = NOW + RETRY_AFTER[0]
+        await login_ticks(scene, at - 120, 60)
+        assert later == []
+        await login_ticks(scene, at + 120, 60)
+        assert later == [scene.id]
+        at += RETRY_AFTER[1]
+        await login_ticks(scene, at - 120, 60)
+        assert later == [scene.id]
+        for after in (at + 300, NOW + DAY, NOW + 3 * DAY):
+            await login_ticks(scene, after, 60)
+        assert len(later) == (1 if restart else 2)
+        assert await named_need(scene) == {"cause": "renewal_failed", "blocker": unattended.LOGIN_FAILED}
 
     run(store_dsn, kind, owner, body, login={**login_of(kind, "0"), "mailbox": MAILBOX})
 
@@ -903,10 +936,11 @@ def test_an_own_login_refused_again_after_its_renewal_has_failed_and_another_log
 
 
 @OWN_LOGIN
-def test_a_failed_own_login_outlives_windows_of_its_version_and_ends_with_those_of_a_newer_one(
+def test_a_failed_own_login_outlives_windows_of_its_token_and_ends_with_those_of_a_newer_one(
     store_dsn: str, kind: str, owner: str
 ) -> None:
-    """The token still works and ends soon: windows of it say nothing about the login that failed."""
+    """The token still works and ends soon: windows of it say nothing about the login that failed, also once the owner
+    changed the record without a new login."""
     login = {**login_of(kind, "0"), "expires_at": time_text(NOW + 3 * 3600), "mailbox": MAILBOX}
     del login["refresh_token"]
 
@@ -922,7 +956,12 @@ def test_a_failed_own_login_outlives_windows_of_its_version_and_ends_with_those_
         needed = {"cause": "token_expiring", "blocker": unattended.HUMAN_CHECK}
         assert (again, len(provider.reads) > read, await named_need(scene)) == ([], True, needed)
         assert await scene.env.rows(FAILED) == [(1, unattended.HUMAN_CHECK)]
-        scene.store_login(login_of(kind, "new"), 2)
+        scene.store_login({**login, "email": EDITED}, 2)
+        await scene.notice()
+        await login_ticks(scene, NOW + 430, 60)
+        assert (again, await named_need(scene)) == ([], needed)
+        assert await scene.env.rows(FAILED) == [(1, unattended.HUMAN_CHECK)]
+        scene.store_login(login_of(kind, "new"), 3)
         await scene.notice()
         await scene.tick(NOW + 500)
         assert (provider.reads[-1], await last_need(scene)) == ("access-new", None)
@@ -932,11 +971,9 @@ def test_a_failed_own_login_outlives_windows_of_its_version_and_ends_with_those_
 
 
 @OWN_LOGIN
-@pytest.mark.parametrize(
-    ("blocker", "hours"), [(unattended.HUMAN_CHECK, 6), (unattended.LOGIN_FAILED, 1)], ids=["outcome", "error"]
-)
+@pytest.mark.parametrize("blocker", [unattended.HUMAN_CHECK, unattended.LOGIN_FAILED], ids=["outcome", "error"])
 def test_a_failed_own_login_is_kept_when_it_ends_and_not_with_the_next_round(
-    store_dsn: str, kind: str, owner: str, blocker: str, hours: int
+    store_dsn: str, kind: str, owner: str, blocker: str
 ) -> None:
     """The daemon restarts after the login ended and before another round: it starts no second one within its time."""
 
@@ -961,8 +998,8 @@ def test_a_failed_own_login_is_kept_when_it_ends_and_not_with_the_next_round(
         await login_ticks(scene, NOW + 120, 600)
         assert again == []
         assert await named_need(scene) == {"cause": "renewal_failed", "blocker": blocker}
-        await login_ticks(scene, NOW + hours * 3600 + 600)
-        assert again == [scene.id]
+        await login_ticks(scene, NOW + RETRY_AFTER[0] + 600)
+        assert again == ([scene.id] if blocker == unattended.LOGIN_FAILED else [])
 
     run(store_dsn, kind, owner, body, login={**login_of(kind, "0"), "mailbox": MAILBOX})
 
@@ -984,7 +1021,7 @@ def test_the_next_own_login_counts_from_the_end_of_the_failed_one_whatever_was_w
 
         async def login(_context: Any, _item: Any) -> str:
             elapsed[0] += 500
-            return unattended.HUMAN_CHECK
+            return unattended.LOGIN_FAILED
 
         async def slow(item: Any) -> None:
             elapsed[0] += 40
@@ -1012,7 +1049,7 @@ def test_the_next_own_login_counts_from_the_end_of_the_failed_one_whatever_was_w
             await settled(poller)
             assert elapsed[0] in (540, 580)
             end = started + elapsed[0]
-            retry_at = end + RETRY_AFTER[unattended.HUMAN_CHECK]
+            retry_at = end + RETRY_AFTER[0]
             assert await kept() == ([] if lost else [retry_at])
             assert ("own_login_not_kept" in scene.env.log()) == (lost > 0)
             if lost == 2:

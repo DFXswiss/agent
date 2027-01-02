@@ -6,6 +6,7 @@ reading without one clears it (no job of the hub removes it)."""
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -175,13 +176,67 @@ def elect_for_the_organization(meter: Meter) -> str:
 
 
 @pytest.mark.parametrize("kind", ["claude_subscription", "openai_subscription"])
+def test_an_admin_is_told_once_of_several_subscriptions_that_wait_at_the_same_time(meter: Meter, kind: str) -> None:
+    """One notification of an organization stands for every subscription that waits while it is unread; once it was read
+    the next one is told alone again, and a subscription that needs nothing any more is not counted with it. Those the
+    provider refused stay one each."""
+    now, owner, admin = meter.hub.clock(), elect_for_the_organization(meter), meter.scene.admin
+    records = [new_id() for _ in range(6)]
+    for record in records:
+        meter.execute(
+            "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+            " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, 'org', %s, false)",
+            record, owner, kind, b"ct", bytes(64), now, now,
+        )  # fmt: skip
+    seen(meter.hub)
+    assert meter.poll_owners(meter.low) == [owner]
+
+    def report(record: str, ago: int, blocker: str | None, cause: str = "token_expired") -> None:
+        body = {"owner_id": owner, "unavailable": True, "fetched_at": meter.time(-ago), "subscription_id": record}
+        assert meter.status("quota", {**body, "need": {"cause": cause, "blocker": blocker}}, meter.low) == ("ok", None)
+
+    def unread() -> list[str]:
+        return sorted(notice["ref"] for notice in _notices(admin) if notice["read_at"] is None)
+
+    def read_all() -> None:
+        ids = [notice["notification_id"] for notice in _notices(admin) if notice["read_at"] is None]
+        assert admin.browser.post("/v1/notifications/read", json={"ids": ids}).status_code == 200
+
+    several = f"several:{owner}:logins"
+    report(records[0], 60, "human_check")
+    assert unread() == [f"human_check:{records[0]}:token_expired"]
+    # another blocker of the same one is no second subscription
+    report(records[0], 55, "login_failed")
+    assert unread() == sorted(f"{blocker}:{records[0]}:token_expired" for blocker in ("human_check", "login_failed"))
+    for ago, record in zip((50, 45, 40), records[1:4], strict=True):
+        report(record, ago, "human_check")
+        assert unread() == [several]
+    [grouped] = [notice for notice in _notices(admin) if notice["ref"] == several]
+    assert (grouped["detail"], grouped["target"]) == ({"several": owner}, {"kind": "subscriptions", "org": owner})
+    read_all()
+    # the next one alone; the platform renewed it meanwhile, so the one after it is alone as well
+    report(records[4], 30, "human_check")
+    assert unread() == [f"human_check:{records[4]}:token_expired"]
+    report(records[4], 25, None)
+    report(records[5], 20, "human_check")
+    assert unread() == sorted(f"human_check:{record}:token_expired" for record in records[4:])
+    # a notification of the provider's refusal is neither counted nor replaced
+    read_all()
+    refused = f"manual:{records[0]}:provider_refused"
+    with meter.hub.pool.connection() as connection:
+        need.notify(connection, UUID(admin.id), refused, now)
+    report(records[4], 10, "human_check")
+    assert unread() == sorted([refused, f"human_check:{records[4]}:token_expired"])
+
+
+@pytest.mark.parametrize("kind", ["claude_subscription", "openai_subscription"])
 @pytest.mark.parametrize("holder", ["person", "organization"])
 def test_the_need_of_every_record_is_kept_by_its_id(meter: Meter, holder: str, kind: str) -> None:
     """ADR-1882, section "Built: the need of every login": the device that renews the records of an owner reports what
     each of them needs by its ID, the same way for both programs and for a person and an organization; a report without
     a need clears exactly that one - for the first program it is a refused reading, so the hub's own need `unreadable`
-    takes its place (ADR-1892 section 6f). Who can log in is told once per record: the person, or the organization's
-    admin."""
+    takes its place (ADR-1892 section 6f). Who can log in is told: the person once per record, the organization's admin
+    of the first one, and once of several with the second one, whose notification takes the place of the first."""
     now = meter.hub.clock()
     if holder == "organization":
         owner, told_to, owner_kind = elect_for_the_organization(meter), meter.scene.admin, "org"
@@ -212,7 +267,11 @@ def test_the_need_of_every_record_is_kept_by_its_id(meter: Meter, holder: str, k
         assert meter.rows(kept) == [(record, cause, "manual") for record in sorted(records)]
         # told with the first one that waits for them, not again while it does
         told = told or [f"manual:{record}:{cause}" for record in records]
+        if holder == "organization":
+            told = [told[0], f"several:{owner}:logins"]
         assert sorted(notice["ref"] for notice in _notices(told_to)) == sorted(told)
+        unread = [notice["ref"] for notice in _notices(told_to) if notice["read_at"] is None]
+        assert sorted(unread) == sorted(told[1:] if holder == "organization" else told)
     assert report(records[-1], meter.time(-3), None) == ("ok", None)
     left = [(record, CAUSES[-1], "manual") for record in records[:-1]]
     if kind == "claude_subscription":

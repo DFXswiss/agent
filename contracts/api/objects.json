@@ -2997,7 +2997,7 @@
           "type": "string",
           "pattern": "^[a-z_]{1,32}:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?:[A-Za-z0-9_:-]{0,128}$",
           "maxLength": 200,
-          "description": "agent.account_change: <action>:<acting agent ID or empty>:<target> (11-agent-access.md section 8); subscription.attention: <blocker>:<subscription record ID>:<cause> (SUB-NEED)"
+          "description": "agent.account_change: <action>:<acting agent ID or empty>:<target> (11-agent-access.md section 8); subscription.attention: <blocker>:<subscription record ID>:<cause> (SUB-NEED), several:<organization ID>:logins for several of an organization"
         },
         {
           "type": "string",
@@ -3465,6 +3465,19 @@
             "blocker",
             "subscription",
             "cause"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "subscription.attention about several subscriptions of an organization that need a person: the organization",
+          "properties": {
+            "several": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "required": [
+            "several"
           ],
           "additionalProperties": false
         },
