@@ -97,8 +97,9 @@ class World:
         by_hand: bool = False,
     ) -> None:
         """The light checks of `head` as `.github/workflows/platform-pr-check.yml` reports a push to develop: the job
-        `platform tests` runs the static checks, then the consistency tests, then judges the lists, whose statuses are
-        posted only when the static checks passed. `check` and `light checks of develop` repeat its result and the one
+        `platform tests` runs the static checks, then the guards, then judges the lists, whose statuses are posted only
+        when the static checks passed. `tests` is the guards, and before 2027-01-02 the consistency tests, which have
+        two jobs of their own since (ADR-1998). `check` and `light checks of develop` repeat its result and the one
         of the web part. A run started `by_hand` posts two statuses more."""
         result = "success" if static == tests == runs == "success" else "failure"
         both = result if web == "success" else "failure"
