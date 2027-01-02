@@ -18,7 +18,7 @@ bound session is read with the model of its binding as its required model (`mode
 whatever the entry's own fields say:
 the runner executes the binding and decides nothing about it. `agent_program` (ADR-1027, optional) is the program the
 session's task is pinned to; every start and resume names it to the guest (`program_fields`), an unknown name fails
-the list. `compact_tokens` (ADR-5798, optional) is at how many tokens of context the session compacts: the hub's
+the list. `compact_tokens` (ADR-5798, optional) is what the session's program is given to compact early: the hub's
 decision, handed to the guest of every start and resume. `program` (rule E-76, optional) is the hub's decision for a
 session of a further program - its model, the family's allow-list and the tool lists (`Program`); the runner carries it
 over and chooses nothing.
@@ -105,7 +105,7 @@ class Desired:
     """The guest contract change the hub names that the guest of the session's VM must hold (the hub's `guest_change`,
     `agent_hub.agents.session_decisions`), None when it names none: the start goes to no other VM (`sessions.start`)."""
     compact_tokens: int | None = None
-    """At how many tokens of context the session compacts its conversation (the hub's `compact_tokens`, ADR-5798), None
+    """What the session's agent program is given to compact its conversation early (`compact_tokens`, ADR-5798), None
     for its program's own default (`sessions.start.model_body`)."""
 
 

@@ -325,7 +325,7 @@ Size limits from `04-crypto.md` E8.
     It is the program of the task's combination (`hub.task_combination`, ADR-1027), else the first program, the column's default, which a task without a combination runs.
     The trigger `task_combination_program` writes it after the insert of a combination and after an update of its program, for every writer, so no read derives it; the migration entered it for every task stored before.
     Exported with the task.
-  - Column `early_compaction` boolean NOT NULL default true (hub migration `20270102111204_early_compaction`, [ADR-5798](../adr/5798-sessions-compact-their-context-earlier.md)): whether the sessions of the task compact their conversation earlier than when the window of their model is full.
+  - Column `early_compaction` boolean NOT NULL default true (hub migration `20270102111204_early_compaction`, [ADR-5798](../adr/5798-sessions-compact-their-context-earlier.md)): whether the sessions of the task compact their conversation earlier than their agent program does by itself.
     Written with the task and never changed.
     The main session of an orchestrator does not follow it (`agent_hub.sessions.compaction`); the subagents do.
     The same migration adds `hub.session.early_compaction` boolean NULL: what the `subagent.request` of a child named itself, NULL to follow the task.

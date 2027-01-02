@@ -61,6 +61,7 @@ import { useNavigate } from 'react-router-dom';
 import { loadGithub } from '../../core/github/connection';
 import { mentionsGithub } from '../../core/github/mention';
 import { COORDINATOR, todoMeta } from '../../core/tasks/handling';
+import { withoutSetting } from '../../core/tasks/compaction';
 import { selectable } from '../../core/tasks/models';
 import {
   type AgentTriple,
@@ -569,6 +570,7 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
           onChange={setEarly}
           disabled={sending}
           orchestrator={orchestrator || (!todo && modes.includes(COORDINATOR))}
+          ineffective={!todo && withoutSetting(agent?.agent_program)}
           testId="composer.compaction"
         />
         <div className="flex items-center gap-4">

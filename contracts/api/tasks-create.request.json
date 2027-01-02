@@ -111,7 +111,7 @@
     },
     "early_compaction": {
       "type": "boolean",
-      "description": "whether the sessions of the task compact their conversation earlier than the window of their model (ADR-5798): the main session, every resume and replacement of it, and every subagent whose request names no choice of its own; optional, default true; false: they compact only when that window is full. A main session that is an orchestrator never compacts early: true named with orchestrator, with the handling orchestrator (also the organization's default) or with the mode coordinator is 403 forbidden (detail.reason orchestrator), false is stored for the subagents; a repetition names the same value (409 id_conflict otherwise)"
+      "description": "whether the sessions of the task compact their conversation earlier than their agent program does by itself (ADR-5798): the main session, every resume and replacement of it, and every subagent whose request names no choice of its own; optional, default true; false: nothing is set for them. The third agent program has no setting for it, so there the choice has no effect (compaction.reason program of the task row). A main session that is an orchestrator never compacts early: true named with orchestrator, with the handling orchestrator (also the organization's default) or with the mode coordinator is 403 forbidden (detail.reason orchestrator), false is stored for the subagents; a repetition names the same value (409 id_conflict otherwise)"
     },
     "agent_program": {
       "$ref": "objects.json#/$defs/agent_program",

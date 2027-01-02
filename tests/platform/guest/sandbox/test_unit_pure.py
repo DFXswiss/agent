@@ -158,14 +158,14 @@ def test_the_default_models_come_only_from_the_start() -> None:
 
 @pytest.mark.parametrize(
     ("agent", "variable"),
-    [("claude", "CLAUDE_CODE_AUTO_COMPACT_WINDOW"), ("codex", None), ("agy", "AGY_CLI_AUTO_COMPACT_OVERRIDE")],
+    [("claude", "CLAUDE_CODE_AUTO_COMPACT_WINDOW"), ("codex", None), ("agy", None)],
 )
 def test_the_tokens_of_an_earlier_compaction_come_only_from_the_start(agent: str, variable: str | None) -> None:
-    """ADR-5798: each program reads them from its own variable, the second one from its configuration
-    (`test_codex_runtime.py`); without them nothing is set, which is the program's behaviour of before."""
-    known = set(unit.COMPACT_VARIABLES.values())
+    """ADR-5798: the first program reads them from its variable, the second one from its
+    configuration (`test_codex_runtime.py`), and the third one has no setting; without
+    them nothing is set, which is the program's behaviour of before."""
     plain = dict(unit.environment(spec(agent=agent)))
-    assert not known & set(plain)
+    assert unit.COMPACT_VARIABLE not in plain
     named = {} if variable is None else {variable: "150000"}
     assert dict(unit.environment(spec(agent=agent, compact_tokens=150_000))) == {**plain, **named}
 

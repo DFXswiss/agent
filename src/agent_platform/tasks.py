@@ -1005,7 +1005,7 @@ def combination_of(row: dict[str, Any]) -> dict[str, Any]:
 
 def compaction_of(row: dict[str, Any]) -> dict[str, Any]:
     """`compaction` of `task show` (ADR-5798): the choice stored with the task (`chosen`) and whether its main session
-    compacts earlier than its model's window (`early`, at how many `tokens`, or the `reason` why not), as the hub
+    compacts earlier than its program does (`early`, at how many `tokens`, or the `reason` why not), as the hub
     answers it; nothing for an older hub."""
     found = row.get("compaction")
     return {"compaction": found} if isinstance(found, dict) else {}

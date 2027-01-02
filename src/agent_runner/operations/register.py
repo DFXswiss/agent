@@ -306,7 +306,7 @@ class Decision:
     """`subagent.request` (ADR-1027): the agent program of a child this device starts and the hub's decision for it
     (`child_program`); None for the first program."""
     child_compact_tokens: int | None = None
-    """`subagent.request` (ADR-5798): at how many tokens of context the child compacts; None for its program's own
+    """`subagent.request` (ADR-5798): what the child's program is given to compact early; None for its program's own
     default."""
     milestone: dict[str, Any] | None = None
     """`milestone.*` (ADR-1049 section 8): the hub's answer, the result the executor returns (or its error)."""
@@ -1031,7 +1031,7 @@ def _child_program(data: Mapping[str, object], child: object, elsewhere: object)
 
 
 def _child_tokens(data: Mapping[str, object], child: object, elsewhere: object) -> int | None:
-    """At how many tokens the child compacts its conversation (ADR-5798), only with a child this device starts;
+    """What the child's program is given to compact early (ADR-5798), only with a child this device starts;
     ValueError elsewhere."""
     tokens = compact_tokens(data.get(CHILD_COMPACT_TOKENS))
     if tokens is not None and (child is None or elsewhere is not None):

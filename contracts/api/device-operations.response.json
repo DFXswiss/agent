@@ -69,7 +69,7 @@
           "type": "integer",
           "minimum": 100000,
           "maximum": 10000000,
-          "description": "subagent.request (ADR-5798), only with child_session_id, without child_elsewhere and only for a registration that named child_compaction: at how many tokens of context the child compacts, as the child's entry of the device state names it (compact_tokens) - the child starts before the next device state lists it; absent: when the window of its model is full"
+          "description": "subagent.request (ADR-5798), only with child_session_id, without child_elsewhere and only for a registration that named child_compaction: the number the child's agent program is given to compact early, as the child's entry of the device state names it (compact_tokens) - the child starts before the next device state lists it; absent: its program compacts where it does by itself"
         },
         "child_program": {
           "type": "object",

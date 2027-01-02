@@ -1,4 +1,4 @@
-"""U-HUB-sessions (ADR-5798): whether a session compacts its conversation earlier than its model's window. The one rule
+"""U-HUB-sessions (ADR-5798): whether a session compacts earlier than its agent program does by itself. The one rule
 (`agent_hub.sessions.compaction`), the choice of `POST /v1/tasks`, what the task row shows, and the number the device
 state names for a first start, a resume and a replacement, for a task with each choice and each kind of orchestrator.
 The orders of subagents are in `../operations/test_child_compaction.py`."""
@@ -8,13 +8,14 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Any
 
+import psycopg
 import pytest
 
 from agent_hub.agents import programs
 from agent_hub.modes import store as modes_store
 from agent_hub.profiles.model import ORCHESTRATOR
 from agent_hub.sessions import compaction, recovery
-from agent_hub.sessions.compaction import EARLY_COMPACTION_TOKENS, Decision, Facts
+from agent_hub.sessions.compaction import EARLY_COMPACTION_TOKENS, EARLY_COMPACTION_WINDOW, Decision, Facts
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import World, new_id
 from tests.platform.hub.sessions.test_device_state import org_desk, state
@@ -72,14 +73,37 @@ def _named(fleet: Fleet, desk: Desk, session: str) -> int | None:
     ],
 )
 def test_the_one_rule(facts: Facts, expected: str | None) -> None:
-    tokens = EARLY_COMPACTION_TOKENS if expected is None else None
-    assert compaction.decide(facts) == Decision(tokens, expected)
+    given = Decision(EARLY_COMPACTION_TOKENS, None, EARLY_COMPACTION_WINDOW)
+    assert compaction.decide(facts) == (given if expected is None else Decision(None, expected))
+
+
+def test_the_trigger_point_is_the_window_less_the_reserve_and_the_program_takes_the_window() -> None:
+    assert EARLY_COMPACTION_TOKENS == EARLY_COMPACTION_WINDOW - compaction.COMPACTION_RESERVE
+    # the first program would raise a smaller value to 100,000 by itself (ADR-5798), and the trigger would be another
+    assert EARLY_COMPACTION_WINDOW >= 100_000
+
+
+def test_each_further_program_is_given_what_its_setting_means() -> None:
+    assert set(compaction.SETTINGS) == set(programs.PROGRAM_TOOLS)
+    given = {name: compaction.decide(_facts(), None, name) for name in ("claude-code", *compaction.SETTINGS)}
+    assert given == {
+        "claude-code": Decision(EARLY_COMPACTION_TOKENS, None, EARLY_COMPACTION_WINDOW),
+        programs.CODEX_APP_SERVER: Decision(EARLY_COMPACTION_TOKENS, None, EARLY_COMPACTION_TOKENS),
+        programs.ANTIGRAVITY_CLI: Decision(None, "program"),
+    }
+
+
+def test_a_program_without_a_setting_is_the_reason_before_the_choice_and_after_an_orchestrator() -> None:
+    third = programs.ANTIGRAVITY_CLI
+    assert compaction.decide(_facts(chosen=False), 1, third).reason == "program"
+    assert compaction.decide(_facts(coordinator=True), None, third).reason == "mode"
+    assert compaction.decide(_facts(main=False, ordered=True), None, third).reason == "program"
 
 
 def test_a_window_that_is_not_larger_than_the_threshold_gets_nothing() -> None:
-    assert compaction.decide(_facts(), EARLY_COMPACTION_TOKENS) == Decision(None, "window")
-    assert compaction.decide(_facts(), EARLY_COMPACTION_TOKENS - 1) == Decision(None, "window")
-    assert compaction.decide(_facts(), EARLY_COMPACTION_TOKENS + 1).tokens == EARLY_COMPACTION_TOKENS
+    assert compaction.decide(_facts(), EARLY_COMPACTION_WINDOW) == Decision(None, "window")
+    assert compaction.decide(_facts(), EARLY_COMPACTION_WINDOW - 1) == Decision(None, "window")
+    assert compaction.decide(_facts(), EARLY_COMPACTION_WINDOW + 1).setting == EARLY_COMPACTION_WINDOW
     # the reason of an orchestrator and of the choice comes first
     assert compaction.decide(_facts(coordinator=True), 1).reason == "mode"
     assert compaction.decide(_facts(chosen=False), 1).reason == "choice"
@@ -111,7 +135,7 @@ def test_a_new_task_compacts_early_and_says_so(world: World, fleet: Fleet) -> No
     assert "early_compaction" not in audit_rows(desk, "task.create")[-1][3]
     answer = state(fleet, desk.scene.device)
     assert answer["child_compaction"] is True
-    assert _named(fleet, desk, response.json()["session"]["session_id"]) == EARLY_COMPACTION_TOKENS
+    assert _named(fleet, desk, response.json()["session"]["session_id"]) == EARLY_COMPACTION_WINDOW
 
 
 def test_the_choice_is_switched_off_at_the_opening_and_a_repeat_names_the_same(world: World, fleet: Fleet) -> None:
@@ -184,12 +208,12 @@ def test_a_task_that_becomes_an_orchestrator_has_it_off_from_the_next_state_on(w
     """The device reads the state at each start and resume it makes, so this is what the next one sends."""
     desk = org_desk(world)
     task, session = desk.started()
-    assert _named(fleet, desk, session) == EARLY_COMPACTION_TOKENS
+    assert _named(fleet, desk, session) == EARLY_COMPACTION_WINDOW
     switched = desk.scene.writer.browser.put(f"/v1/tasks/{task}/modes/coordinator", json={})
     assert switched.status_code == 200, switched.text
     assert (_named(fleet, desk, session), desk.task(task)["compaction"]) == (None, _late("mode"))
     assert desk.scene.writer.browser.delete(f"/v1/tasks/{task}/modes/coordinator").status_code == 200
-    assert (_named(fleet, desk, session), desk.task(task)["compaction"]) == (EARLY_COMPACTION_TOKENS, EARLY)
+    assert (_named(fleet, desk, session), desk.task(task)["compaction"]) == (EARLY_COMPACTION_WINDOW, EARLY)
     desk.execute("UPDATE hub.task SET handling = 'orchestrator' WHERE id = %s", task)
     assert (_named(fleet, desk, session), desk.task(task)["compaction"]) == (None, _late("handling"))
 
@@ -205,13 +229,47 @@ def test_the_hosted_orchestrator_never_compacts_early(world: World, fleet: Fleet
     [(decided,)] = desk.rows(
         f"SELECT {compaction.FACTS} FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s", session
     )
-    assert compaction.of_row(decided, None) == Decision(None, "hosted")
+    assert compaction.of_row(decided, None, None) == Decision(None, "hosted")
+
+
+# --- the further agent programs ---
+
+
+@pytest.mark.parametrize(
+    ("program", "family", "given", "shown"),
+    [
+        ("codex-app-server", "openai", EARLY_COMPACTION_TOKENS, EARLY),
+        ("antigravity-cli", "google", None, _late("program")),
+    ],
+)
+def test_a_task_of_a_further_program_gets_that_programs_number(
+    world: World,
+    fleet: Fleet,
+    owner: psycopg.Connection[Any],
+    *,
+    program: str,
+    family: str,
+    given: int | None,
+    shown: dict[str, Any],
+) -> None:
+    desk = org_desk(world)
+    task, session = desk.started()
+    # the hub changes no task's combination (`task_combination_fixed`), so the database's owner clears it first
+    owner.execute("DELETE FROM hub.task_combination WHERE task_id = %s", (task,))
+    desk.execute(
+        "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
+        " VALUES (%s, %s, %s, 'api_key', clock_timestamp())",
+        task,
+        program,
+        family,
+    )
+    assert (_named(fleet, desk, session), desk.task(task)["compaction"]) == (given, shown)
 
 
 # --- resume and replacement ---
 
 
-@pytest.mark.parametrize(("opening", "expected"), [({}, EARLY_COMPACTION_TOKENS), ({"early_compaction": False}, None)])
+@pytest.mark.parametrize(("opening", "expected"), [({}, EARLY_COMPACTION_WINDOW), ({"early_compaction": False}, None)])
 def test_a_resume_and_a_replacement_follow_the_choice(
     world: World, fleet: Fleet, opening: dict[str, Any], expected: int | None
 ) -> None:

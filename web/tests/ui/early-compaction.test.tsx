@@ -1,6 +1,7 @@
 // The earlier compaction of a task's conversation in the web client (ADR-5798, 06-web.md section 8.6) in jsdom against the
 // core task world: the choice in the form "New task" and in "Capture task" (ticked; only switched off it goes with the
-// request, also in a kept one), the line for a task that opens with an orchestrator, and what the tab "Details" shows of
+// request, also in a kept one), the lines for a task that opens with an orchestrator and for an agent whose program has
+// no setting for it, and what the tab "Details" shows of
 // the hub's answer - earlier, every reason against it, the subagents of an orchestrator, and nothing for an older hub.
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
@@ -86,7 +87,7 @@ describe('the choice of a new task', () => {
     const t = await composer();
     expect(check()).toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'Compact the conversation earlier' })).toBe(check());
-    expect(explained('composer.compaction.info')).toContain('Off: only when the window of its model is full.');
+    expect(explained('composer.compaction.info')).toContain('Off: only when the agent program does it by itself.');
     expect(screen.queryByTestId('composer.compaction.orchestrator')).toBeNull();
     send();
     await screen.findByTestId('task.page');
@@ -171,16 +172,21 @@ describe('the tab "Details"', () => {
     await screen.findByTestId('task.model');
   }
   const late = (reason: string | null, chosen = true) => ({ chosen, early: false, tokens: null, reason });
-  const FULL = 'Only when the window of the model is full';
+  const LATE = 'Only when the agent program does it by itself';
 
   it.each([
-    [{ chosen: true, early: true, tokens: 200_000, reason: null }, /^Earlier, at 200.000 tokens$/, null],
-    [late('choice', false), `${FULL}: switched off when the task was opened`, null],
-    [late('window'), `${FULL}: that window is not larger than the earlier limit`, null],
-    [late('handling'), `${FULL}: always so for an orchestrator`, 'Its subagents: earlier'],
-    [late('mode'), `${FULL}: always so for an orchestrator`, 'Its subagents: earlier'],
-    [late('hosted', false), `${FULL}: always so for an orchestrator`, /^Its subagents: only when the window is full/],
-    [late('a-later-reason'), FULL, null],
+    [{ chosen: true, early: true, tokens: 217_000, reason: null }, /^Earlier, at about 217.000 tokens$/, null],
+    [late('choice', false), `${LATE}: switched off when the task was opened`, null],
+    [late('window'), `${LATE}: the window of its model is not larger than the earlier limit`, null],
+    [late('handling'), `${LATE}: always so for an orchestrator`, 'Its subagents: earlier'],
+    [late('mode'), `${LATE}: always so for an orchestrator`, 'Its subagents: earlier'],
+    [
+      late('hosted', false),
+      `${LATE}: always so for an orchestrator`,
+      /^Its subagents: only when the agent program does it by itself/,
+    ],
+    [late('program'), 'No effect: this agent program has no setting for it', null],
+    [late('a-later-reason'), LATE, null],
   ])('shows %o', async (compaction, effect, subagents) => {
     await details(compaction);
     expect(screen.getByTestId('task.compaction.effect')).toHaveTextContent(effect);

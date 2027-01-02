@@ -159,7 +159,7 @@ DEFAULT_MODELS = guest_features.Change("CLI-355-default-models")
 (decisions/CLI-355.md decision 9); an older guest refuses them, and its golden's program still picks the models the hub
 names by itself."""
 EARLY_COMPACTION = guest_features.Change("EARLY-COMPACTION")
-"""The guest change that takes at how many tokens a session compacts (`model.compact_tokens`, ADR-5798); an older guest
+"""The guest change that takes the number for an earlier compaction (`model.compact_tokens`, ADR-5798); an older guest
 refuses the field."""
 DEFAULT_MODEL_ACCESS = frozenset({"subscription", "api_key"})
 """The access kinds whose sessions run the first program's own default models; the platform access sets every model
@@ -242,9 +242,9 @@ async def model_body(env: Any, desired: Desired, choice: selection.Choice, vm_id
     when it knows both models by the hub's rule; a default model it does not know fails the start visibly (the two
     variables count only together, decision 9).
 
-    `compact_tokens` is the hub's decision at how many tokens the session compacts (`Desired.compact_tokens`, ADR-5798),
+    `compact_tokens` is the hub's number for an earlier compaction of the session (`Desired.compact_tokens`, ADR-5798),
     passed unchanged for every program and access. A guest without the change `EARLY-COMPACTION` gets none and is logged
-    `early_compaction_unsupported`: its session starts as before and compacts when the window of its model is full."""
+    `early_compaction_unsupported`: its session starts as before and compacts where its program does by itself."""
     body: dict[str, Any] = {"access": choice.access, "model_id": choice.model_id, "env": dict(choice.env)}
     if desired.compact_tokens is not None:
         if await guest_features.current_guest(env.db, vm_id, EARLY_COMPACTION):

@@ -14,7 +14,7 @@ from agent_hub.device.access import device_view
 from agent_hub.device.state import StateRequest
 from agent_hub.handling.settings import DEFAULTS
 from agent_hub.sessions import prompts, question_rule, review2, run_files, run_lifetime, test_rule, work_cap
-from agent_hub.sessions.compaction import EARLY_COMPACTION_TOKENS
+from agent_hub.sessions.compaction import EARLY_COMPACTION_WINDOW
 from agent_hub.sessions.device_state import provide
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World, new_id
@@ -71,7 +71,7 @@ def test_a_new_session_with_its_first_prompt(world: World, fleet: Fleet) -> None
             # the hub's order to rest at the unit's lifetime between turns instead of failing (task 01a29fc0)
             "rest_at_limit": True,
             # the earlier compaction, on for a new task (ADR-5798)
-            "compact_tokens": EARLY_COMPACTION_TOKENS,
+            "compact_tokens": EARLY_COMPACTION_WINDOW,
             # the access order the hub made when it placed the session (ADR-818 section 5): the owner has no access -
             # of the access kind the task is pinned to (its workgroup's default, ADR-1027), and no other is tried
             "access": {

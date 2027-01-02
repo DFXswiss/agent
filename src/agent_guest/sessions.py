@@ -608,7 +608,7 @@ class _Start:
     tools: Mapping[str, Any] | None = None
     """The hub's tool lists of a further program's session (``tools`` of the request, rule E-76), None for the first."""
     compact_tokens: int | None = None
-    """The tokens of context at which the program compacts early (``model.compact_tokens``, ADR-5798), None without."""
+    """The hub's number for an earlier compaction (``model.compact_tokens``, ADR-5798), None without."""
     since: float | None = None
     """When the run began (``monotonic``, systemd's clock too) that this start continues after a restart of the control
     process: its unit gets only the rest of the runtime limit. None for a run of its own."""

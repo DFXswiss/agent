@@ -725,11 +725,11 @@ def _answer(
     workgroup's `session_vm_cpus`, ADR-1085) only with `with_cpus`: for a device whose runner announced `vm.cpus`;
     `child_program` (the agent program of a child of another program than the first one that this device starts,
     `_child_program`, ADR-1027), with whose model `child_model` then agrees, only with
-    `with_program`: for a device whose runner announced `child.program`; `child_compact_tokens` (at how many tokens the
-    child compacts early, `_child_compaction`, ADR-5798) only for a registration that named `child_compaction`, as an
-    older runner never does and would refuse the field; the error code in the form the device reads
-    (`compat.device_code`: `runner_outdated` only with `knows_outdated`, for a device whose runner announced
-    `code.runner_outdated`, else the code that device read for the refusal of `request` before)."""
+    `with_program`: for a device whose runner announced `child.program`; `child_compact_tokens` (the number the
+    child's program is given to compact early, `_child_compaction`, ADR-5798) only for a registration that
+    named `child_compaction`, as an older runner never does and would refuse the field; the error code in the form the
+    device reads (`compat.device_code`: `runner_outdated` only with `knows_outdated`, for a device whose runner
+    announced `code.runner_outdated`, else the code that device read for the refusal of `request` before)."""
     body: dict[str, Any] = {"state": state}
     if state in ("denied", "rejected"):
         op_type = None if request is None else request.type
@@ -808,8 +808,8 @@ def _child_compaction(connection: Connection, child: UUID) -> dict[str, int]:
         model = programs.session_model(family, *models, kind=kind)
     known = settings.access()
     window = compaction.window_of(None if known is None else known.catalog, model)
-    found = compaction.of_row(_one(connection, CHILD_COMPACTION_SQL, (child,))[0], window)
-    return {} if found.tokens is None else {compaction.ANSWER: found.tokens}
+    found = compaction.of_row(_one(connection, CHILD_COMPACTION_SQL, (child,))[0], window, program)
+    return {} if found.setting is None else {compaction.ANSWER: found.setting}
 
 
 def _child_vm_cpus(connection: Connection, child: UUID) -> int:

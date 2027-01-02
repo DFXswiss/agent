@@ -8,17 +8,17 @@ from typing import Any
 
 import pytest
 
-from agent_hub.sessions.compaction import EARLY_COMPACTION_TOKENS
+from agent_hub.sessions.compaction import EARLY_COMPACTION_WINDOW
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.sessions.test_device_state import state
 
 SUBAGENT = "subagent.request"
 ROWS = [
-    # the choice of the task, the order, and at how many tokens the child compacts
-    (True, "task", EARLY_COMPACTION_TOKENS, None),
+    # the choice of the task, the order, and the number its program is given
+    (True, "task", EARLY_COMPACTION_WINDOW, None),
     (False, "task", None, None),
     (True, "off", None, False),
-    (False, "on", EARLY_COMPACTION_TOKENS, True),
+    (False, "on", EARLY_COMPACTION_WINDOW, True),
 ]
 
 
@@ -47,7 +47,7 @@ def test_a_subagent_follows_its_task_unless_its_order_names_its_own(
     listed = {item["session_id"]: item.get("compact_tokens") for item in state(ops.fleet, ops.device)["sessions"]}
     assert listed[child] == tokens
     # the main session of the orchestrator stays late, whatever its task chose
-    assert listed[parent] == (EARLY_COMPACTION_TOKENS if chosen and handling == "session" else None)
+    assert listed[parent] == (EARLY_COMPACTION_WINDOW if chosen and handling == "session" else None)
 
 
 def test_an_older_runner_gets_no_field_it_would_refuse(ops: Ops) -> None:

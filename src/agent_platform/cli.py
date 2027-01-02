@@ -1172,7 +1172,7 @@ def _creation_arguments(sub: Parser) -> None:
     sub.add_argument(
         "--no-early-compaction",
         action="store_true",
-        help="the task's sessions compact their conversation only when the window of their model is full, not earlier;"
+        help="the task's sessions compact their conversation only when their agent program does by itself, not earlier;"
         " chosen here only, kept for the whole task, and followed by its subagents (the main session of an"
         " orchestrator never compacts earlier)",
     )

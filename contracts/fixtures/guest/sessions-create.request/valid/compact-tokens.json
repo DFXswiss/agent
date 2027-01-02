@@ -12,7 +12,7 @@
     "env": {
       "ANTHROPIC_MODEL": "deepseek/deepseek-v4.1-flash-1017"
     },
-    "compact_tokens": 200000
+    "compact_tokens": 250000
   },
   "limits": {
     "memory_max": 4294967296,

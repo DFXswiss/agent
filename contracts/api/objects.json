@@ -409,18 +409,19 @@
                   "type": "null"
                 }
               ],
-              "description": "at how many tokens of context it does; null while it does not"
+              "description": "at how many tokens of context it does, for the first agent program about; null while it does not"
             },
             "reason": {
               "enum": [
                 "hosted",
                 "handling",
                 "mode",
+                "program",
                 "choice",
                 "window",
                 null
               ],
-              "description": "why it does not: the task is the hosted orchestrator (hosted), has the handling orchestrator (handling) or the working mode coordinator (mode) - an orchestrator never compacts early -, the choice is off (choice), or the window of its model is not larger than the threshold (window); null while it does"
+              "description": "why it does not: the task is the hosted orchestrator (hosted), has the handling orchestrator (handling) or the working mode coordinator (mode) - an orchestrator never compacts early -, its agent program has no setting for it, so the choice has no effect (program), the choice is off (choice), or the window of its model is not larger than the threshold (window); null while it does"
             }
           },
           "required": [

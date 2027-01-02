@@ -875,7 +875,7 @@
                 "type": "integer",
                 "minimum": 100000,
                 "maximum": 10000000,
-                "description": "at how many tokens of context the session compacts its conversation (ADR-5798), by the hub's one rule for every start and resume; absent: its program compacts when the window of its model is full"
+                "description": "the number the session's agent program is given to compact its conversation early (ADR-5798), by the hub's one rule for every start and resume: for the first program the context window it reckons with, for the second the tokens at which it compacts; absent for the third, which has no setting, and for every session that does not compact early"
               },
               "logs_read": {
                 "type": "boolean",

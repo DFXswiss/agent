@@ -184,8 +184,8 @@ def config_text(
     2026-12-13). ``catalog``: the read-only path of the session's model catalog (``catalog_text``), None for a session
     without a model of the hub (the program then offers no file edit); ``model_id``: the session's model, also the
     model of a review (``review_model``) - no side model of the program's own catalog reaches the gateway.
-    ``compact_tokens``: the tokens of context at which the program compacts early (``model_auto_compact_token_limit``,
-    ADR-5798), None for the program's own default.
+    ``compact_tokens``: the tokens of context at which the program compacts (``model_auto_compact_token_limit``,
+    ADR-5798), None for no compaction by a count of tokens: the catalog entry names no context window.
     """
 
     features = "".join(f"{name} = false\n" for name in DISABLED_FEATURES)

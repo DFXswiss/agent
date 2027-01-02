@@ -30,7 +30,7 @@
       "model_id_pref": null,
       "vm_cpus": 1,
       "vm_class": "M6",
-      "compact_tokens": 200000
+      "compact_tokens": 250000
     },
     {
       "session_id": "01930029-0000-7000-8000-000000000029",

@@ -1272,7 +1272,7 @@ class Pipeline:
 
     def _child_compaction(self, op: Operation, params: Mapping[str, Any]) -> dict[str, str]:
         """`child_compaction` of the registration of a `subagent.request` (ADR-5798), only towards a hub that says it
-        takes it: what the request named, `task` for none - the answer then names at how many tokens the child compacts;
+        takes it: what the request named, `task` for none - the answer then names the number for its earlier compaction;
         empty otherwise."""
         desired = self.env.desired
         if op.type != "subagent.request" or desired is None or desired.get(register.CHILD_COMPACTION) is not True:
@@ -1311,7 +1311,7 @@ class Pipeline:
                 # ADR-1027: the child's agent program, until a device state lists it with its `agent_program`
                 orders.remember_program(self.env.context, decision.child_session_id, decision.child_program)
             if decision.child_session_id is not None and decision.child_compact_tokens is not None:
-                # ADR-5798: at how many tokens the child compacts, until a device state lists it with its own
+                # ADR-5798: the number for an earlier compaction of the child, until a device state lists it
                 orders.remember_compact_tokens(
                     self.env.context, decision.child_session_id, decision.child_compact_tokens
                 )

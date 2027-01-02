@@ -343,7 +343,7 @@ class Memory:
     """The agent program the registration answer named for a child, with the hub's decision for it (`child_program`,
     ADR-1027; a `sessions.desired.Program`)."""
     compact_tokens: dict[str, int] = field(default_factory=dict)
-    """At how many tokens the registration answer said a child compacts (`child_compact_tokens`, ADR-5798)."""
+    """A child's number for an earlier compaction from its registration answer (`child_compact_tokens`, ADR-5798)."""
 
 
 def memory(context: Any) -> Memory:
@@ -407,8 +407,8 @@ def remembered_program(context: Any, session_id: str) -> tuple[str, Any] | None:
 
 
 def remember_compact_tokens(context: Any, session_id: str, tokens: int) -> None:
-    """Keep at how many tokens the registration answer said a child compacts (`child_compact_tokens`, ADR-5798), as
-    `remember_cpus` keeps its size."""
+    """Keep the number for an earlier compaction of a child from its registration answer (`child_compact_tokens`,
+    ADR-5798), as `remember_cpus` keeps its size."""
     if context is None:
         return
     found = memory(context).compact_tokens

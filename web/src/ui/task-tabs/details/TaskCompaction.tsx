@@ -1,6 +1,6 @@
 // When the task's main session compacts its conversation, on the tab "Details" (ADR-5798, 06-web.md section 8.6): the
-// hub's answer on the row (`task_row.compaction`) in words - earlier, at the tokens the hub names, or only when the window
-// of its model is full, with the reason -, and where the main session is an orchestrator also the stored choice, which
+// hub's answer on the row (`task_row.compaction`) in words - earlier, at the tokens the hub names, or only when its
+// agent program does it by itself, with the reason -, and where the main session is an orchestrator also the stored choice, which
 // its subagents follow. Nothing for a row of an older hub. The choice is made when the task is opened; the (i) says that
 // and when a later change of the task's handling or working modes takes effect.
 import { type Compaction, orchestratorReason, taskCompaction } from '../../../core/tasks/compaction';
@@ -16,6 +16,7 @@ function effect({ tokens, reason }: Compaction) {
   if (tokens !== null) return 'handling.compaction.task.early' as const;
   if (orchestratorReason(reason)) return 'handling.compaction.task.orchestrator' as const;
   if (reason === 'choice') return 'handling.compaction.task.choice' as const;
+  if (reason === 'program') return 'handling.compaction.task.program' as const;
   if (reason === 'window') return 'handling.compaction.task.window' as const;
   return 'handling.compaction.task.full' as const;
 }

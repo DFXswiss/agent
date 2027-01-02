@@ -189,7 +189,8 @@
   whatever device (`agent_hub.operations.resting.jobs_below`, ADR-093 addendum PR-5503): the end of the child would end
   that session and its job, so its device keeps it; `parent_rests` is then left out. An older runner reads past it.
 - `compact_tokens` on a session that compacts its conversation early (ADR-5798, `agent_hub.sessions.compaction`, the one
-  rule): at how many tokens of context. Left out otherwise - its program compacts when the window of its model is full.
+  rule): the number its agent program is given for it (`compaction.SETTINGS`). Left out otherwise - its program compacts
+  where it does by itself.
   The runner hands it to every start and resume; an older runner reads past it. `child_compaction` (always true): this
   hub takes `child_compaction` in the registration of a `subagent.request`.
 - per session, only when an area registers it (ADR-820, work package WP-00): the fields of
@@ -538,9 +539,9 @@ def _compaction(item: dict[str, Any], row: tuple[Any, ...]) -> None:
     known = settings.access()
     model = item["binding"]["model_id"] if "binding" in item else item["model_id_pref"]
     window = compaction.window_of(None if known is None else known.catalog, model)
-    found = compaction.of_row(row[30], window)
-    if found.tokens is not None:
-        item[compaction.STATE_FIELD] = found.tokens
+    found = compaction.of_row(row[30], window, row[23])
+    if found.setting is not None:
+        item[compaction.STATE_FIELD] = found.setting
 
 
 def _vm(row: tuple[Any, ...], *, pinned: bool) -> dict[str, Any]:
