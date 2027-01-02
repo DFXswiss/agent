@@ -583,8 +583,8 @@ def test_a_stale_figure_is_never_shown(keys: Keys, monkeypatch: pytest.MonkeyPat
 
 
 def test_two_holds_of_one_organization_never_deadlock_with_the_audit_chain(keys: Keys) -> None:
-    """ADR-1148 section 6 point 5 (the lock order of every writer: task rows, then the lock of the audit chain): a
-    transaction that audited first and then begins a hold, and another that begins a hold in the same organization
+    """ADR-1148 section 6 point 5, in the lock order of every writer today (`taskstate.lock_tasks_sent`: the lock of the
+    audit chain, then the task rows): a transaction that audited first and then begins a hold, and another that begins a hold in the same organization
     meanwhile, both finish - the decision writes no row shared across tasks, so the second only waits for the audit
     chain until the first commits, and neither waits beyond a short `lock_timeout`."""
     first_task, first = started(keys)
@@ -609,9 +609,10 @@ def test_two_holds_of_one_organization_never_deadlock_with_the_audit_chain(keys:
         try:
             with keys.hub.pool.connection() as connection, connection.transaction():
                 if not audit_first:
+                    assert audited.wait(5)
                     waiter.append(connection.info.backend_pid)
                 connection.execute("SET LOCAL lock_timeout = '5s'")
-                locked = lock_task(connection, task)
+                locked = lock_task(connection, task)  # the lock of the audit chain, then the task row
                 assert locked is not None
                 found = subject(keys, session, task)
                 if audit_first:
@@ -630,8 +631,6 @@ def test_two_holds_of_one_organization_never_deadlock_with_the_audit_chain(keys:
                     )
                     audited.set()
                     waits()  # the other transaction begins its hold meanwhile and waits for the audit chain
-                else:
-                    assert audited.wait(5)
                 verdict = rule.judge(connection, found, on=True, figure=Figures(4.0, found.now))
                 store.record(connection, locked, found, verdict)
         except BaseException as error:
