@@ -12,10 +12,13 @@ This contract names what holds it beside that answer.
 
 | `kind` | When | Fields |
 |---|---|---|
-| `off` | a link of the pull request is set `off` | `link` (`own`, `other` in the same workgroup, `other_workgroup`), `by` (the person), `at`, `via` (`person`, `session`, or null for a setting of before this change), `task_id` (the task of that link, null only for `other_workgroup`), `reason` |
+| `off` | a link of the pull request is set `off` | `link`, `by`, `at`, `via`, `task_id`, `reason` |
 | `task_closed` | the task of the link is closed | `at`, `reason` |
 | `rules_release` | the head waits for the release of its rules documents (ADR-4767) | `head_sha`, for the command that releases exactly it |
 
+- `link` says whose link it is: `own`, `other` in the same workgroup, or `other_workgroup`.
+- `by` is the person who set it, and `via` how: `person`, `session`, or null for a setting of before this change.
+- `task_id` is the task of that link, null only for `other_workgroup`.
 - `reason` is the last reason the hub stored while it still decided the link, null without one or where it is the stop of an older head.
 - Where several links are set `off`, the link's own setting is named, then one of the same workgroup, then the newest.
 - The job `contexts.link_states` works it out and stores it in `hub.pr_link_state.shown`; a request only reads the stored row (KONZEPT E-101).

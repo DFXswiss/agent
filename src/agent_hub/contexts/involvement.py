@@ -419,9 +419,9 @@ def _link(
     """The link of a new row of `register` under the audit lock: a role in `LINKING` links the tag of the request (the
     first of `tags`, its aliases after it) nothing links yet to the session's task, a `created` one takes over the link
     of a session that did not create it - its own, sealed as adopted until now, gets the body of this row (`raised`:
-    the row itself was that adoption) -, and with `links` (the pull request's links `same.marked` or `same.group`
-    locked) a new link is marked with their oldest one and each changed mark audited. Whether it may have changed a
-    link: a role in `LINKING`, or a changed mark."""
+    the row itself was that adoption; `_creation`) -, and with `links` (the pull request's links `same.marked` or
+    `same.group` locked) a new link is marked with their oldest one and each changed mark audited. Whether it may have
+    changed a link: a role in `LINKING`, or a changed mark."""
     key = tags[0]
     inserted = False
     if role in LINKING:
@@ -431,11 +431,16 @@ def _link(
             connection, session, device, epoch=key[0], tag=key[1], sealed=sealed, now=now, effects=effects
         )
         if not inserted and role == "created":
-            taken = store.take_adopted(connection, session, device, tags=tags, sealed=sealed, now=now, effects=effects)
-            if not taken and (raised or store.adopted(connection, session, tags)):
-                store.reseal(
-                    connection, session, device, epoch=key[0], tag=key[1], sealed=sealed, now=now, effects=effects
-                )
+            _creation(
+                connection,
+                session,
+                device,
+                tags if links is None else links.every(tags),
+                sealed=sealed,
+                now=now,
+                effects=effects,
+                raised=raised,
+            )
     if links is not None:
         _joined = same.join(connection, session.wg_id, key, links) if inserted else []
         # one `pr.same` row per link whose mark the request changed in the end (`same.net`)
@@ -443,6 +448,29 @@ def _link(
         _mark(connection, session, device, changes, now=now)
         return role in LINKING or bool(changes)
     return role in LINKING
+
+
+def _creation(
+    connection: Connection,
+    session: store.SessionRow,
+    device: UUID,
+    tags: Sequence[tuple[int, str]],
+    *,
+    sealed: str,
+    now: datetime,
+    effects: Effects | None,
+    raised: bool,
+) -> None:
+    """What a new `created` row does to the link of the first of `tags`, all tags of the pull request the request names
+    or holds (`same.Recorded.every`): see `_link`. Nothing where the row came after the session adopted a newer pull
+    request of the same number, in a repository made anew under the name (`store.created`)."""
+    connection.execute(store.NO_JIT)  # the estimates of the reads below grow with the tags
+    if not store.created(connection, session, tags):
+        return
+    taken = store.take_adopted(connection, session, device, tags=tags, sealed=sealed, now=now, effects=effects)
+    if not taken and (raised or store.adopted(connection, session, tags)):
+        epoch, tag = tags[0]
+        store.reseal(connection, session, device, epoch=epoch, tag=tag, sealed=sealed, now=now, effects=effects)
 
 
 def _raise(

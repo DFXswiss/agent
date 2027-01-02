@@ -43,11 +43,12 @@ repository would be `unknown` and in no list of open ones.
 
 A state only a device reports, `clean` or `conflict`, never makes a link open: the hub does not know its pull request.
 
-A link is tied to its pull request by its newest involvement row with a task link (`merging.requests.NEWEST_ROW`), else
+A link is tied to its pull request (`pulls.held.TIE`) by the one its setting row keeps, as its `off` is
+(`merging.requests.off_at`), else by its newest involvement row with a task link (`merging.requests.NEWEST_ROW`), else
 by the pull request its conflict watch kept, where the hub's own record ties that to the link's task (as
-`watch.reader_ended`), else by its name in the clear (`hub.pr_link_pull`). A name of another pull request than the one
-the link is tied to says nothing of it. Why a state is unknown (`_reason_of`): `not_core` (the repository is no longer
-listed, or the installation does not reach it), `read_failed`, `not_read_yet`, `not_tied`.
+`watch.reader_ended`). Without a tie its name in the clear says which one it is (`hub.pr_link_pull`). A name of another
+pull request than the one the link is tied to says nothing of it. Why a state is unknown (`_reason_of`): `not_core` (the
+repository is no longer listed, or the installation does not reach it), `read_failed`, `not_read_yet`, `not_tied`.
 
 **Which pull request a group is** (`_pulls`) is decided over all its links before anything is read of any of them: the
 one its links are tied to, and only where none is tied the one their names say. What the hub holds of another pull
@@ -478,11 +479,15 @@ Group = list[tuple[Row, str | None]]
 """The rows worked out for all links of one pull request, each with the version of the stored row it replaces."""
 
 
+_TIE_OF_NR = TIE.format().replace("{newest}", "SELECT nr.repo_id, nr.number WHERE nr.repo_id IS NOT NULL")
+"""The tie of the link `g` (`pulls.held.TIE`) beside its newest involvement row `nr`, which is read once."""
+
+
 @functools.cache
 def _facts_sql() -> str:
-    """The facts of the links of the given keys, each by lookups of keys; `d` is the name of a link without a tie, or of
-    the pull request it is tied to. Built at the first call: the parts of the watch reach this area through their own
-    imports."""
+    """The facts of the links of the given keys, each by lookups of keys; `x` is the pull request a link is tied to, `d`
+    the name of a link without a tie, or of the pull request it is tied to. Built at the first call: the parts of the
+    watch reach this area through their own imports."""
     return (
         "SELECT l.epoch, l.tag, coalesce(l.same_epoch, l.epoch), coalesce(l.same_tag, l.tag), l.created_at, l.outcome,"
         f" coalesce(l.outcome_seen_at, l.outcome_at), l.sealed IS NOT NULL, {same.worked('l')},"
@@ -505,15 +510,13 @@ def _facts_sql() -> str:
         " r.coordinated IS TRUE AND EXISTS (SELECT 1 FROM hub.core_pull_facts h WHERE h.repo_id = r.id"
         " AND h.number = coalesce(x.number, p.number) AND h.facts ->> 'fork' = 'true'), o.state, o.at"
         f" FROM {_LINKS} l"
-        " LEFT JOIN LATERAL (SELECT w.state, w.checked_at, w.repo_id, w.number FROM hub.pr_link_watch w"
+        " LEFT JOIN LATERAL (SELECT w.state, w.checked_at FROM hub.pr_link_watch w"
         " WHERE w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag LIMIT 1) k ON true"
         " LEFT JOIN LATERAL (SELECT q.org_id, q.repo, q.number, q.state, q.read_at, q.read_error, q.github_at"
         " FROM hub.pr_link_pull q WHERE q.wg_id = l.wg_id AND q.epoch = l.epoch AND q.tag = l.tag LIMIT 1) p ON true"
         f" LEFT JOIN LATERAL ({merge_requests.NEWEST_ROW}) nr ON true"
-        # a name the conflict watch kept counts only where the hub's own record ties it to the link's task
-        " LEFT JOIN LATERAL (SELECT nr.repo_id, nr.number WHERE nr.repo_id IS NOT NULL UNION ALL"
-        " SELECT k.repo_id, k.number WHERE nr.repo_id IS NULL AND EXISTS (SELECT 1 FROM hub.core_pull_task e"
-        " WHERE e.repo_id = k.repo_id AND e.number = k.number AND e.task_id = l.task_id)) x ON true"
+        " LEFT JOIN LATERAL (SELECT tie.repo_id, tie.number FROM (SELECT l.wg_id, l.epoch, l.tag, l.task_id) g"
+        f" CROSS JOIN LATERAL ({_TIE_OF_NR}) tie(repo_id, number)) x ON true"
         " LEFT JOIN LATERAL (SELECT y.* FROM hub.core_repo y WHERE CASE WHEN x.repo_id IS NOT NULL "
         "THEN y.id = x.repo_id ELSE y.org_id = p.org_id AND y.full_name = p.repo END"
         " ORDER BY y.unlisted_at IS NULL DESC LIMIT 1) r ON true"
@@ -858,13 +861,15 @@ _PEERS = (
     " ON n.repo = p.repo AND n.number = p.number AND n.org_id = p.org_id"
     " UNION SELECT i.wg_id, i.epoch, i.tag FROM core c JOIN hub.core_pull_task t"
     " ON t.repo_id = c.id AND t.number = c.number JOIN hub.pr_involvement i ON i.id = t.id"
-    " UNION SELECT w.wg_id, w.epoch, w.tag FROM core c JOIN hub.core_pull_task t"
-    " ON t.repo_id = c.id AND t.number = c.number JOIN hub.pr_link l ON l.task_id = t.task_id"
-    " JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
-    " AND w.repo_id = c.id AND w.number = c.number"
+    " UNION SELECT w.wg_id, w.epoch, w.tag FROM core c JOIN hub.pr_link_watch w"
+    " ON w.repo_id = c.id AND w.number = c.number"
+    " JOIN hub.pr_link l ON l.wg_id = w.wg_id AND l.epoch = w.epoch AND l.tag = w.tag"
+    " WHERE EXISTS (SELECT 1 FROM hub.core_pull_task t WHERE t.repo_id = w.repo_id AND t.number = w.number"
+    " AND t.task_id = l.task_id)"
 )
 """Every link, of every workgroup, that may be the pull request of one of the given links: named as it, with an
-involvement row of it, or of one of its tasks and watched as it - how `automerge.store.PULL_OFF` finds the links an
+involvement row of it, or watched as it and of one of its tasks (found by the watch, one range of `pr_link_watch_pull`,
+not among the links of the task, which may be many) - how `automerge.store.PULL_OFF` finds the links an
 `off` holds. The links marked same as one of these come with it, as a pass works out whole pull requests. A link too
 many is only worked out once more, so where names and ties say different pull requests, each of them counts."""
 _UNFILLED = (

@@ -634,11 +634,11 @@ PULL_OFF = (
     + f" OR EXISTS (SELECT 1 FROM {OUTSIDE_PULLS} WHERE {merge_requests.LINKS_OFF}))"
 )
 """Whether any link of the pull request the `hub.pr_link` row aliased `{link}` names is set `off` (`_link`):
-the link's pull request (that of its newest involvement row with a task link among its `NEWEST_ROWS` newest, else the
-one its watch row names and its task worked on, `merging.requests.TIE`), probed for a link not `merged` set `off` of any
-session, task and workgroup the hub keeps for the same core pull request, under every key epoch
-(`merging.requests.off_at`, the pull request's side of `merging.requests.PULL_OFF`), or, for that pull request once the
-organization took its repository off the list, for the one the links marked same with a link without a
+the link's pull request (the one its setting row keeps, else that of its newest involvement row with a task link among
+its `NEWEST_ROWS` newest, else the one its watch row names and its task worked on, `merging.requests.TIE`), probed for a
+link not `merged` set `off` of any session, task and workgroup the hub keeps for the same core pull request, under every
+key epoch (`merging.requests.off_at`, the pull request's side of `merging.requests.PULL_OFF`), or, for that pull
+request once the organization took its repository off the list, for the one the links marked same with a link without a
 tie are tied to then (`merging.requests.GROUP_TIE`), or for the one the
 link or the links marked same with it name (`merging.requests.NAMED_PULL`), a link named as it or tied to it or an
 unnamed one marked same with such a link (`merging.requests.LINKS_OFF`), which is how the links of a repository outside
