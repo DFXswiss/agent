@@ -54,9 +54,9 @@ Answer handling:
   `session_transition` the session's full current state follows as a new item, or a refused final one without its nulls
   (`sync.resync`), so a refusal never leaves the hub's state wrong for good. The same follows a `replayed` one that
   names a null: the answer that got lost may have been a refusal. A refused item with a field only a newer hub
-  takes follows once more without it, a combined `runtime` item as one item per measurement (`resync.as_before`), behind
-  the items already written. The exception is a live state without a null whose
-  refusal is lost and that is sent again: the hub keeps its state until the session's next change of state.
+  takes follows once more without it, one field per refusal and the newest first, a combined `runtime` item as one item
+  per measurement (`resync.as_before`), behind the items already written. The exception is a live state without a
+  null whose refusal is lost and that is sent again: the hub keeps its state until the session's next change of state.
 - A push that holds a combined `runtime` item says so (`needs`, `resync.NEEDS`). A hub gone back to one that takes no
   such item does not know the field either and refuses the whole push (`400 request_invalid`) without a receipt: no
   item was refused alone, so no lost answer leaves open whether it was charged. The runner then asks for the hub's

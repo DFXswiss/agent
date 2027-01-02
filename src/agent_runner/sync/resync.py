@@ -41,9 +41,12 @@ An item of `NEWER` is followed up in one case (`as_before`): it names what only 
 it adds up (`parts`) and their prompt cache measurement (`cache`), `run_usage` the record that served them
 (`subscription_id`), `runtime` the measurements it combines (`ticks`) -, and a hub that was rolled back to one from
 before that field refuses the whole body. The refusal counted nothing, so the same item goes once more, as a new one and
-without the fields of its kind; a `runtime` item goes as one item per measurement (`per_tick`), because such a hub could
-not charge the sums exactly. An item whose refusal was lost is answered `replayed` and not repeated: the hub that took
-it answers the same, and a repeat would count twice.
+without the newest of these fields it names. When that form is refused as well, the hub is older still, and it goes once
+more without the next one: a `usage` item first without `cache` and with `parts`, because a hub judges the time of every
+request by `parts` and would charge the sums by one time without them, and without `parts` only at a hub that refuses
+that form itself. Each step takes one field away, so the answers end. A `runtime` item goes as one item per measurement
+(`per_tick`), because such a hub could not charge the sums exactly. An item whose refusal was lost is answered
+`replayed` and not repeated: the hub that took it answers the same, and a repeat would count twice.
 
 For a `runtime` item that gap is closed before it opens: a push with a combined one names what it needs (`NEEDS`), so a
 hub from before `ticks` refuses the push as a whole and keeps no receipt of the item (`agent_runner.sync.push`). What
@@ -75,12 +78,12 @@ SCHEMA_REFUSAL = "request_invalid"
 
 RUNTIME = "runtime"
 NEWER: Mapping[str, tuple[str, ...]] = {
-    "usage": ("parts", "cache"),
+    "usage": ("cache", "parts"),
     "run_usage": ("subscription_id",),
     RUNTIME: ("ticks",),
 }
-"""Item kind -> the fields a hub from before them refuses. The answer does not say which field it refused, so an item
-goes once more without every one of them."""
+"""Item kind -> the fields a hub from before them refuses, the newest first. The answer does not say which field it
+refused, but a hub that takes one of them takes every older one, so each refusal takes the newest away (`as_before`)."""
 NEEDS = "ticks"
 """What a push with a combined `runtime` item names in `needs` (`contracts/api/device-outbox.request.json`)."""
 
@@ -99,7 +102,7 @@ def as_before(item_kind: str, sent: Mapping[str, Any], result: Mapping[str, Any]
         return []
     if item_kind == RUNTIME:
         return per_tick(sent)
-    return [{name: value for name, value in sent.items() if name not in newer}]
+    return [{name: value for name, value in sent.items() if name != newer[0]}]
 
 
 def per_tick(sent: Mapping[str, Any]) -> list[dict[str, Any]]:
