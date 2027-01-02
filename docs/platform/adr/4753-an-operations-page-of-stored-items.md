@@ -24,8 +24,9 @@ Status: Accepted (2026-12-31), on the order of the platform's owner: the platfor
    A device has the state of the platform overview (`fleet_state`), the volume the thresholds of its alert rules, the backup and the waiting subscriptions the states of their health routes.
 3. **The colour is stored with its end, and old data is never green.**
    The writers turn expired rows grey, the route serves an expired row grey, and a page that stays open turns it grey at its `stale_at`.
-   Clocks that are set back or more than a second apart are not provided for: every writer has the time of PostgreSQL, taken once it holds the lock.
-   A state that comes back after its row had ended begins anew (`changed_at`): nobody knows what was in between.
+   A measurement dated more than a second in the future counts as ended: the clock was set back after it, and nobody knows how old it is.
+   Clocks that run more than a second apart are not provided for: every writer has the time of PostgreSQL, taken once it holds the lock.
+   A row that ended is grey since that end, whenever a pass finds it, and a state that comes back after it begins anew (`changed_at`): nobody knows what was in between.
    E-101 forbids a request to work out a state.
    Comparing the stored end with the clock is none: the route of the platform overview does the same with the age of its stored answer (`outdated`).
 4. **The numbers per colour and the order are stored.**

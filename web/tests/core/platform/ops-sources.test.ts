@@ -1,8 +1,9 @@
 // U-WEB-ops-sources (06-web.md section 7.7, ADR-4755): the reader of the operations sources refuses every answer out
-// of form, a result is never green once its `stale_at` has passed or without one, and when the next one ends.
+// of form, a result is never green once its `stale_at` has passed or without one, its end is counted by the hub's clock
+// from when the answer was asked for, and when the next one ends.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   COLOURS,
   nextEnd,
@@ -36,10 +37,14 @@ const source = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 const read = (answer: unknown) => readOpsSources({ request: vi.fn(async () => answer) as never });
+const readSources = (...sources: readonly unknown[]) => read({ as_of: AT, sources });
+
+afterEach(() => void vi.useRealTimers());
 
 describe('readOpsSources', () => {
   it('reads the sources in the order of the hub', async () => {
     const request = vi.fn(async () => ({
+      as_of: AT,
       sources: [
         source({ items: [item({ measured_at: null, stale_at: null, state: 'not_reported', colour: 'grey' })] }),
         source({ id: 's2', name: 'live-a', retired_at: AT, items: [] }),
@@ -69,10 +74,29 @@ describe('readOpsSources', () => {
     expect(request).toHaveBeenCalledWith('GET', '/v1/platform/ops-sources');
   });
 
+  it.each([
+    ['behind', -2 * 3_600_000],
+    ['ahead of', 2 * 3_600_000],
+  ])('ends a result on time in a browser whose clock is %s that of the hub', async (_, wrong) => {
+    const begun = Date.parse(AT) + wrong;
+    vi.useFakeTimers({ toFake: ['Date'], now: begun });
+    // the answer takes 20 seconds: the hub's clock is one within them, so the time counts from before the request
+    const request = async () => {
+      vi.setSystemTime(begun + 20_000);
+      return { as_of: AT, sources: [source()] };
+    };
+    const [found] = await readOpsSources({ request: request as never });
+    const [hub] = found!.items;
+    expect(hub!.staleAt).toBe(begun + 3 * 60_000);
+    expect(hub!.measuredAt).toBe(Date.parse(AT)); // shown, so it stays the hub's
+    expect(shownResult(hub!, begun + 3 * 60_000 - 1).colour).toBe('green');
+    expect(shownResult(hub!, begun + 3 * 60_000)).toEqual({ state: 'outdated', colour: 'grey' });
+  });
+
   it('reads the single tests of a run, the failed ones apart', async () => {
     const single = (name: string) => ({ name, group: 'pages', duration_ms: 5 });
     const value = { failed_tests: [single('a')], passed_tests: [single('b'), single('c')] };
-    const [found] = await read({ sources: [source({ items: [item({ value })] })] });
+    const [found] = await readSources(source({ items: [item({ value })] }));
     expect(found!.items[0]!.failedTests).toEqual([{ name: 'a', group: 'pages', durationMs: 5 }]);
     expect(found!.items[0]!.passedTests.map(({ name }) => name)).toEqual(['b', 'c']);
   });
@@ -85,27 +109,32 @@ describe('readOpsSources', () => {
     ['a test without its duration', [{ name: 'a', group: 'g' }]],
   ])('refuses single tests that are %s', async (_, tests) => {
     for (const value of [{ failed_tests: tests }, { passed_tests: tests }])
-      await expect(read({ sources: [source({ items: [item({ value })] })] })).rejects.toMatchObject({
-        code: 'unavailable',
-      });
+      await expect(readSources(source({ items: [item({ value })] }))).rejects.toMatchObject({ code: 'unavailable' });
   });
 
   it.each([
     ['no object', null],
-    ['no list', { sources: {} }],
-    ['a source that is none', { sources: ['x'] }],
-    ['a source without an ID', { sources: [source({ id: 1 })] }],
-    ['a source without a name', { sources: [source({ name: null })] }],
-    ['a source without its results', { sources: [source({ items: null })] }],
-    ['a source without the time it was retired', { sources: [source({ retired_at: undefined })] }],
-    ['a result that is none', { sources: [source({ items: [1] })] }],
-    ['an unknown kind', { sources: [source({ items: [item({ kind: 'x' })] })] }],
-    ['an unknown state', { sources: [source({ items: [item({ state: 'x' })] })] }],
-    ['an unknown colour', { sources: [source({ items: [item({ colour: 'blue' })] })] }],
-    ['no value', { sources: [source({ items: [item({ value: null })] })] }],
-    ['a time out of form', { sources: [source({ items: [item({ stale_at: 'soon' })] })] }],
+    ['no list', { as_of: AT, sources: {} }],
+    ["no time of the hub's clock", { sources: [source()] }],
+    ["a time of the hub's clock out of form", { as_of: 'now', sources: [source()] }],
   ])('refuses %s', async (_, answer) => {
     await expect(read(answer)).rejects.toMatchObject({ code: 'unavailable' });
+  });
+
+  it.each([
+    ['a source that is none', 'x'],
+    ['a source without an ID', source({ id: 1 })],
+    ['a source without a name', source({ name: null })],
+    ['a source without its results', source({ items: null })],
+    ['a source without the time it was retired', source({ retired_at: undefined })],
+    ['a result that is none', source({ items: [1] })],
+    ['an unknown kind', source({ items: [item({ kind: 'x' })] })],
+    ['an unknown state', source({ items: [item({ state: 'x' })] })],
+    ['an unknown colour', source({ items: [item({ colour: 'blue' })] })],
+    ['no value', source({ items: [item({ value: null })] })],
+    ['a time out of form', source({ items: [item({ stale_at: 'soon' })] })],
+  ])('refuses %s', async (_, one) => {
+    await expect(readSources(one)).rejects.toMatchObject({ code: 'unavailable' });
   });
 
   it('knows the kinds, states and colours of the contract', () => {
