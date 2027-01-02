@@ -1563,6 +1563,19 @@ def test_an_order_with_the_link_of_its_head_alone_is_never_claimed_and_is_replac
     assert scene.github.last() == ("success", "2 of 2 passed")
 
 
+def test_an_order_from_before_the_merge_base_is_replaced_also_while_the_hub_does_not_lead(scene: Scene) -> None:
+    scene.review()
+    scene.turn()
+    held = {order["id"] for order in scene.orders()}
+    scene.desk.execute("UPDATE hub.ci_check SET base_url = NULL")
+    scene.asks()
+    assert not jobs.leads(scene.context)
+    scene.turn()
+    fresh = scene.orders()
+    assert [order["base"] for order in fresh] == [{"sha": MERGE_BASE, "url": BASE_LINK}] * 2
+    assert not {order["id"] for order in fresh} & held
+
+
 def test_a_check_claimed_with_the_link_of_its_head_alone_goes_on(scene: Scene) -> None:
     """Its claim was at the hub before the update, and no pass took it into the check yet."""
     scene.review()
