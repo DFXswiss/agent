@@ -2597,13 +2597,6 @@
     "src/agent_hub/relay/ticket.py": [
       "tests/platform/hub/relay/test_ticket.py"
     ],
-    "src/agent_hub/repo_names.py": [
-      "tests/platform/hub/automerge/test_declared_app.py",
-      "tests/platform/hub/pulls/covered/test_renamed_repository.py",
-      "tests/platform/hub/pulls/routes/test_renamed_repository.py",
-      "tests/platform/hub/release/test_release_text.py",
-      "tests/platform/hub/test_repo_names.py"
-    ],
     "src/agent_platform/": [
       "tests/platform/tool/"
     ],
