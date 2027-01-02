@@ -337,6 +337,7 @@ The rule (`agent_hub.automerge.pendingwait`, `hubfacts._waits`): a pull request 
 4. A check is still to end whose result a later build would read: a check run or a commit status of the head, other than the verdict on the heavy runs and the hub's own statuses.
 5. What the flow waits for did not just happen: since the last build neither did the light checks of the head all end, nor did a check, a run or a check suite fail.
    The light checks are known by the names the hub already has (`light.RUNS`, `light.PLATFORM`), without a request.
+   In a repository neither list names, every check that ends may be one of them, so each end is built at once there.
 6. Nothing waits for the facts now (`hubfacts._AT_ONCE`): no live merge request, no Ready the hub ordered for this head and has not written yet, no act of a person since the last build, and it is not the release pull request.
    Each of these also ends a wait that runs.
 7. No build of it was asked for once more, and its last build neither failed nor left a fact unread.
@@ -363,10 +364,15 @@ What it costs:
 - While the checks of a head run, this rule delays what the page of the pull request shows of the merge conditions by up to 95 seconds plus the queue and the build, for the facts alone.
   Delayed are the outcomes in the tree of the merge conditions, single checks and the state of the light checks as the facts name them, and a waiting reason taken from the facts.
   Immediate as before are the rows of the checks, the CI state and its counts, the class and the decision hold, the mark that the facts are being refreshed, a failed check, the end of all checks, and by points 2, 5 and 6 an ordered Ready, an act of a person and the end of the light checks.
-- That delay is an exception to the rule that every event reaches the user in under one second ([KONZEPT E-105](../KONZEPT.md#e-105)).
-  This document does not grant it: it needs the owner's decision, and #5917 is held until that decision is recorded.
-- A decision that needs only some of the checks follows the check that ended by up to 95 seconds plus the queue and the build, where point 5 does not know that check.
-  That is a merge not requested yet that waits for one check alone, and the light checks of a repository neither list names, or of a run whose workflow the hub does not know yet: other long checks that are no light checks hide their end for that time.
+- That delay is an exception to the rule that every event reaches the user in under one second ([KONZEPT E-105](../KONZEPT.md#e-105)), which the owner accepted on 2027-01-02 for this derived state only.
+  Its extent: while the checks of a head run, the merge conditions derived from the facts of a merge may be up to `WAIT_S` (95 seconds) older than the newest step of a check.
+  The deliberate wait is at most `WAIT_S`; the queue and the build take the time they took before and are no part of the exception.
+  Its limits: the rows of the checks, `ci` and `ci_counts` stay immediate, and what can change a decision is built at once (points 1 to 7).
+  Not accepted are a longer interval, a wait after the checks have ended and a delay of the rows of the checks themselves; each of them needs a new decision.
+  Tests hold these limits: one pins the 95 seconds, one shows that the end of the checks ends a running wait, one that further steps do not extend it, and one that only the build of the facts knows the wait.
+- Which running checks the facts leave out (an ignored workflow, a check that is itself a verdict) only a build knows.
+  A decision that becomes possible while nothing but such checks still runs is therefore not recognized as one and follows by up to `WAIT_S`, unless a merge is requested or a Ready is ordered.
+  The end of a light check counts as such once the hub knows the workflow of its run.
 - A change that moves `changed_at` alone and is followed by a step of a check before a job takes the pull request shows as that step.
   An act of a person, an ordered Ready and a move of the base are seen all the same.
 - A change whose time is not later than the reader's newest time of the pull request ends no wait that runs: the next step or the end of the wait takes it up.

@@ -26,7 +26,8 @@ holds (`hubfacts._waits`):
 - something is still to come that a later build would read: a check run or a status of the head has not ended, other
   than the verdict on the heavy runs and the hub's own statuses (`Scene.running`);
 - what the flow waits for did not just happen: the light checks of the head did not all end since the last build
-  (`Scene.light`), and no check, run or suite failed since (`Scene.failed`);
+  (`Scene.light`; where the hub cannot name them, no check ended), and no check, run or suite failed since
+  (`Scene.failed`);
 - nothing waits for these facts now (`hubfacts._AT_ONCE`): no live merge request, no ordered and unwritten Ready, no act
   of a person since the last build, and it is not the release pull request;
 - it was not asked for once more (`agent_hub.pulls.told`), and its last build neither failed nor left a fact unread;
@@ -48,11 +49,16 @@ Those may see facts older by up to `WAIT_S` plus the queue and the build.
 
 **What the hub shows meanwhile.** The conditions of the merge on the page, the state of single checks and of the light
 checks as the facts name them, and a waiting reason taken from the facts follow a check's step by up to `WAIT_S` plus
-the queue and the build. The check rows, the CI state and the counts of the reader's row follow every step as before.
+the queue and the build. The check rows, the CI state and the counts of the reader's row follow every step as before:
+what writes and announces them does not know this module, which only `hubfacts` imports.
 
-**Limits.** The end of the light checks is known only where `light.RUNS` or `light.PLATFORM` names them, and for a run
-only once the hub knows its workflow; elsewhere a Ready or a review that waits for some checks while others still run
-follows by up to `WAIT_S` plus the queue and the build. A change whose time is not later than the reader's newest time
+**The accepted exception** (ADR-2939, 2027-01-02) to the rule that every event reaches the user in under one second
+(KONZEPT E-105) is exactly this: while checks of the head run, the merge conditions derived from the facts may be up to
+`WAIT_S` older than the newest step of a check. A longer wait, a wait after the checks ended and a later check row are
+no part of it. The queue and the build take the time they took before.
+
+**Limits.** A run is a light one only once the hub knows its workflow. Which running checks the facts leave out, only a
+build knows: a decision that becomes possible while nothing but such checks runs follows by up to `WAIT_S`. A change whose time is not later than the reader's newest time
 ends no running wait; the next step or the end of the wait takes it up. A change that moves `changed_at` alone and is
 followed by a step of a check before the job takes the pull request shows as that step; an act of a person, a Ready and
 a move of the base are seen all the same.
@@ -83,6 +89,7 @@ WAIT_S = mirrored.PROVEN_S + int(ledger.PASS_SECONDS)
 """The least time between two builds of a pull request of which only checks change while they run: after it the
 ledger has looked `mirrored.PROVEN_S` beyond every change up to one of its passes (`ledger.PASS_SECONDS`) after the
 last build, so the mirror can prove the later build whole (`mirrored._reached`) where no further step came in between.
+It is also the bound of the accepted exception (module docstring): a larger value needs a new decision of the owner.
 Below the bound of a decision (`hubfacts.MAX_AGE_S`), of a rebuild (`hubfacts.REBUILD_S`) and of a late change
 (`hubfacts.LATE_S`)."""
 KEPT_MAX = 4096
@@ -130,6 +137,9 @@ _LIGHT = " OR ".join(
 """Whether the check `k` is a light check of the repository `r`: a run of one of its light workflows (`light.RUNS`), or
 one of the statuses of the light checks the platform runs itself and the one over them (`light.PLATFORM`)."""
 _ROLLED = f"k.kind IN ({_words(derive.ROLLUP_KINDS)})"
+_UNNAMED = f"lower(r.full_name) NOT IN ({_words([*platform_light.RUNS, *platform_light.PLATFORM])})"
+"""Whether the hub knows no name of the light checks of the repository `r`: any check that ends there may be the one the
+flow waits for, so each of them counts as the end of the light checks (`Scene.light`)."""
 _RUN = "k.kind || ' ' || k.github_id || ' ' || k.conclusion"
 """One ended run of a check: a run that began anew has another ID."""
 SCENE = (
@@ -143,7 +153,8 @@ SCENE = (
     f" coalesce(bool_or({_ROLLED} AND k.conclusion IS NULL"
     f" AND k.name NOT IN ({_words([checks.HEAVY_ROWS, *derive.HUB_STATUSES])})), false) AS running,"
     f" CASE WHEN NOT coalesce(bool_or(({_LIGHT}) AND k.conclusion IS NULL), false)"
-    f" THEN md5(string_agg({_RUN}, ',' ORDER BY k.id) FILTER (WHERE {_LIGHT})) END AS light,"
+    f" THEN md5(string_agg({_RUN}, ',' ORDER BY k.id) FILTER (WHERE {_LIGHT} OR ({_UNNAMED} AND {_ROLLED}"
+    f" AND k.name NOT IN ({_words(derive.HUB_STATUSES)})))) END AS light,"
     f" md5(string_agg({_RUN}, ',' ORDER BY k.id) FILTER (WHERE k.conclusion IN ({_words(derive.FAILURE)}))) AS failed"
     " FROM hub.core_check k WHERE k.repo_id = p.repo_id AND k.head_sha = p.head_sha) c"
     " WHERE p.repo_id = %(repo)s AND p.number = %(number)s"
@@ -173,7 +184,8 @@ class Scene:
     """A check of the head has not ended, other than the verdict on the heavy runs (`checks.HEAVY_ROWS`) and the hub's
     own statuses."""
     light: str | None = None
-    """The ended runs of the light checks of the head, hashed; None while one of them runs or none is known."""
+    """The ended runs of the light checks of the head, hashed; None while one of them runs or none is known. In a
+    repository whose light checks the hub cannot name, every ended check of the head (`_UNNAMED`)."""
     failed: str | None = None
     """The failed checks, runs and suites of the head, hashed; None without any."""
 

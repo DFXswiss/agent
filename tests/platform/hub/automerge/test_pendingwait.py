@@ -9,6 +9,7 @@ deliveries in the mirror and the reader's rows."""
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import re
 from collections.abc import Callable
@@ -84,8 +85,26 @@ def fresh_memory() -> None:
 
 
 def test_the_wait_is_what_makes_a_later_build_provable() -> None:
-    assert pendingwait.WAIT_S == mirrored.PROVEN_S + ledger.PASS_SECONDS
+    """The value itself is pinned: 95 seconds are the bound of the accepted exception (ADR-2939), and a longer wait needs
+    a new decision of the owner, not only another constant somewhere else."""
+    assert pendingwait.WAIT_S == mirrored.PROVEN_S + ledger.PASS_SECONDS == 95
     assert min(hubfacts.LATE_S, hubfacts.REBUILD_S, hubfacts.MAX_AGE_S) > pendingwait.WAIT_S
+
+
+def test_only_the_build_of_the_facts_knows_the_wait() -> None:
+    """What writes and announces the check rows, `ci` and `ci_counts` (the reader, the projector, `told`) imports no
+    part of it, so none of them can be held back by it."""
+    source, found = Path(migrate.__file__).parents[1], set()
+    for path in source.rglob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        if "pendingwait" not in text:
+            continue
+        for node in ast.walk(ast.parse(text)):
+            if isinstance(node, ast.Import | ast.ImportFrom):
+                module = node.module or "" if isinstance(node, ast.ImportFrom) else ""
+                if any("pendingwait" in f"{module}.{name.name}" for name in node.names):
+                    found.add(path.relative_to(source).as_posix())
+    assert found == {"automerge/hubfacts.py"}
 
 
 def test_the_row_leaves_out_exactly_the_columns_the_trigger_does() -> None:
@@ -196,6 +215,17 @@ def test_a_step_of_a_check_is_no_build_and_counts_as_none() -> None:
     assert buildhours.BUILDS.drain() == {}
     assert pendingwait.WAITS.waiting(job.at) == {KEY: job.pull.source_read_at}
     assert pendingwait.WAITS.waiting(AT + timedelta(seconds=pendingwait.WAIT_S)) == {}
+
+
+@pytest.mark.usefixtures("built")
+def test_further_steps_do_not_extend_the_wait() -> None:
+    state, end = hubfacts._Pass(), AT + timedelta(seconds=pendingwait.WAIT_S)
+    for seconds in (1, 30, 60, pendingwait.WAIT_S - 1):
+        job = taken(seconds)
+        assert hubfacts._waits(CONTEXT, state, job)
+        assert pendingwait.WAITS.until(KEY, job.pull.source_read_at) == end
+    assert pendingwait.WAITS.waiting(end) == {}
+    assert not hubfacts._waits(CONTEXT, state, taken(pendingwait.WAIT_S))
 
 
 NEVER: dict[str, Callable[[], tuple[Any, bool]]] = {
@@ -438,6 +468,21 @@ def test_the_scene_says_what_the_checks_of_the_head_do(stored: Desk, monkeypatch
     assert scene_of(lane).failed is not None
 
 
+def test_every_end_of_a_check_is_news_where_the_light_checks_have_no_known_name(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lane = running(stored, monkeypatch)
+    check(lane, "test", "queued")
+    lane.scene.execute("UPDATE hub.core_repo SET full_name = 'owner/other' WHERE id = %s", str(lane.stored.repo))
+    before = scene_of(lane)
+    check(lane, "test", "in_progress")
+    assert scene_of(lane).light == before.light  # a step that ends nothing may wait
+    check(lane, "test", "completed", "success")
+    after = scene_of(lane)
+    assert after.light not in (None, before.light)
+    assert (after.steps_only, after.failed) == (True, None)  # others still run
+
+
 def test_the_mirror_s_rows_apart_from_the_checks_follow_no_check(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     lane = Lane(Scene(stored, monkeypatch, STATES["running"]), monkeypatch)
     before = lane.scene.held()
@@ -587,6 +632,18 @@ def test_a_merge_request_ends_the_wait_without_a_change(stored: Desk, monkeypatc
     assert due_now(lane) == []
     lane.scene.execute(REQUESTED, str(lane.stored.repo))
     assert due_now(lane) == [NUMBER]
+
+
+@pytest.mark.parametrize("state", ["success", "failure"])
+def test_no_wait_outlasts_the_checks(stored: Desk, monkeypatch: pytest.MonkeyPatch, state: str) -> None:
+    """The end of the checks ends a wait that runs by the CI state alone, whatever the times of the row say."""
+    lane = running(stored, monkeypatch)
+    step(lane)
+    assert passed(lane) == (0, 0)
+    assert due_now(lane) == []
+    lane.scene.reader(ci=state, ci_counts=f'{{"{state}": 2}}')
+    assert due_now(lane) == [NUMBER]
+    assert passed(lane)[0] == 1
 
 
 def test_a_build_asked_for_once_more_does_not_wait(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
