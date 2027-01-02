@@ -285,6 +285,7 @@ def test_the_other_keys_out_of_form_are_refused() -> None:
     assert column_sizes.unsized(["a"], "f") == ("a",)
     assert column_sizes.rows([3, "one per step length"], "f") == 3
     assert column_sizes.growth(["record", "kept"], "f") == "record"
+    value: Any
     for value in ([], "a", [""], [3]):
         with pytest.raises(FormError, match="f unsized: a list of column names"):
             column_sizes.unsized(value, "f unsized")
