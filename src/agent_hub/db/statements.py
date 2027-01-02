@@ -52,15 +52,25 @@ class KeptStatements(PrepareManager):
         super().validate(key, prep, name, results)
 
     def clear(self) -> bool:
-        """psycopg calls it at every rollback and after a command that changes objects."""
+        """psycopg calls it at every rollback and after a command that changes objects. Once the record may not fit, the
+        server drops its statements also when the record names none: it may hold some of the next names (`42P05`)."""
         if not self.stale:
             return False
         self.stale = False
-        return super().clear()
+        super().clear()
+        self._to_flush.clear()
+        self._to_flush.append(None)
+        return True
 
 
 def keep_statements(connection: psycopg.Connection[Any]) -> None:
-    """Give a new connection, which has prepared nothing yet, a `KeptStatements`."""
+    """Give a new connection, which has prepared nothing yet, a `KeptStatements`. One that has it already, because it is
+    set up once more, keeps it and drops its statements with its next command: a new record would count their names from
+    the start again, while the server still has them."""
+    if isinstance(connection._prepared, KeptStatements):
+        connection._prepared.stale = True
+        connection._prepared.clear()
+        return
     kept = KeptStatements()
     kept.prepare_threshold = connection.prepare_threshold
     if connection.prepared_max is not None:
