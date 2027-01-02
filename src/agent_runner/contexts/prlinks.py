@@ -8,7 +8,8 @@ task and the origin `device:<session_id>` (04-crypto.md section 4.11a). Reposito
 in clear. A pull request the operation found open already (`result.existing`, adopted instead of created) is sealed
 with `adopted` true: the task still learns its link, but no reader takes the session for its creator (CI-02); it is
 registered `store.ADOPTED_WAIT_S` after the operation at the earliest, so the link of a creating session of the same
-task, maybe registered late from another device, reaches the hub first (spec 16 section 18.6). Within that time a
+task, maybe registered late from another device, reaches the hub first (spec 16 section 18.6); the task has its link
+long before, by the involvement row the hub gets at once (`contexts.involvement`). Within that time a
 find that another session of this device may have opened becomes the creation it is once that session is excluded
 (`operations.creations.settle`, when the other operation ends and first in every round), and its link is sealed as
 created; decided later than that, it is registered again. An
@@ -208,4 +209,6 @@ async def round(env: ContextEnv) -> int:
         env.line(f"pr_link_own_adoptions_settled count={settled}")
     for pull in work:
         await register(env, pull)
+    if work:
+        env.wake.set()  # more may be due than one round takes; what failed waits for its own time, so this ends
     return len(work)

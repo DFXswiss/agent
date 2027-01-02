@@ -43,6 +43,7 @@ ANNOUNCED = (
     "vnc",
     "terminal",
     "terminal.files",
+    "browser.operate",
     "task.model",
     "telegram",
     "code.runner_outdated",  # the hub's compatibility window (agent_hub.compat)
@@ -96,7 +97,7 @@ list names them; `subscriptions.addresses`: ADR-1892 section 6e; `model.program_
 ADR-1106; `vm.cpus`: ADR-1085; `capacity.move`: ADR-1284; `review.once`: ADR-1145; `subagent.retry`: the owner's
 order of 2026-12-15, SUBAGENT-RETRY; `program.sessions`: ADR-544; `start.confirmed`, `subagent.beside`: ADR-2928;
 `log.capacity`: VM-SLOTS; `work.placed`: ML-18; `child.refusal`: ADR-4487; `idle.live`: ADR-4588;
-`rerun.heavy`: RERUN-HEAVY; `hold.files`: ADR-4767; `notice.checks_unread`: ADR-695;
+`rerun.heavy`: RERUN-HEAVY; `hold.files`: ADR-4767; `notice.checks_unread`: ADR-695; `browser.operate`: ADR-5285;
 `run.relay`: ADR-4674; `DEVICE_WORK`: ADR-1316)."""
 
 

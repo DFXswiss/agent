@@ -468,7 +468,58 @@ def test_a_start_of_the_light_checks_after_the_read_ends_the_hold_until_the_next
     ops.hub.clock.advance(1)
     read(ops, facts)  # the next read still finds no check
     outside_merge.unchecked(context(ops, ON), ops.desk.rows("SELECT id FROM hub.pull_record_pull")[0][0])
-    assert shown(ops) == before
+    assert shown(ops) == (None if outcome == "claimed" else before)  # one that is being sent now still starts
+
+
+def test_a_start_sent_before_the_read_holds_back_no_hold_after_another_change(
+    ops: Ops, job: Follower, frames_sent: list[str]
+) -> None:
+    """Review 2 of #5393: any change of the row after the read made an old start one since that read. So the record that
+    finished such a head held nothing, and a standing hold went until the next read."""
+    _task, session = kept(ops, review2=False)
+    sent = ops.hub.clock()
+    ops.desk.execute(
+        "UPDATE hub.pull_record_pull SET light_head = head_sha, light_at = %s, light_outcome = 'done', updated_at = %s",
+        sent,
+        sent,
+    )
+    ops.hub.clock.advance(1)
+    read(ops, {**UNCHECKED, **STARTS})
+    job()
+    finishes(ops, session)
+    job()
+    assert shown(ops) == ("no_checks", "hub")
+    frames_sent.clear()
+    ops.hub.clock.advance(1)
+    ops.desk.execute("UPDATE hub.pull_record_pull SET updated_at = %s", ops.hub.clock())
+    outside_hold.wake()
+    job()
+    assert (shown(ops), frames_sent) == (("no_checks", "hub"), [])
+
+
+UNREAD = {**UNCHECKED, "no_ci": "unread:failed"}
+"""Such a read that does not say either whether GitHub can show a check of the head (`outside_ci`)."""
+
+
+@pytest.mark.parametrize(("facts", "reason"), [(UNCHECKED, "no_checks"), (UNREAD, "ci_unread")])
+def test_a_hold_judged_as_a_forks_is_judged_again_once_the_read_tells_the_own_branch(
+    ops: Ops, job: Follower, frames_sent: list[str], facts: dict[str, Any], reason: str
+) -> None:
+    """Review 2 of #5393: a hold from before the hub told such a branch from a fork's stayed with a person for good."""
+    kept(ops)
+    read(ops, {**facts, "head_ref": None})
+    job()
+    assert shown(ops) == (reason, "person")
+    [(row,)] = ops.desk.rows("SELECT id FROM hub.pull_record_pull")
+    outside_merge.unchecked(context(ops, ON), row)
+    assert shown(ops) == (reason, "person")  # as a fork's
+    read(ops, {**facts, "head_ref": None, "own_branch": True})
+    frames_sent.clear()
+    outside_merge.unchecked(context(ops, ON), row)
+    assert (shown(ops), frames_sent) == ((reason, "hub"), [str(ops.desk.org)])
+    outside_merge.unchecked(context(ops, ON), row)
+    assert frames_sent == [str(ops.desk.org)]
+    assert holds_audited(ops) == [(reason, "person")]  # the reason is the same one
 
 
 def test_a_merge_blocker_ends_the_hold_also_after_a_read_that_failed(
@@ -548,6 +599,83 @@ def test_the_first_check_a_delivery_names_ends_the_hold_at_once(
     assert delivered(ops, event, item).checked == ()  # the next check of the head changes nothing here
     for _pass in range(2):
         job()
+    assert job.lost() == []
+
+
+@pytest.mark.usefixtures("reached")
+@pytest.mark.parametrize(
+    ("first", "facts", "hold"),
+    [
+        (UNCHECKED, None, ("no_checks", "hub")),
+        (UNCHECKED, {**UNCHECKED, "checks": "unknown"}, ("no_checks", "hub")),
+        (UNREAD, None, ("ci_unread", "hub")),
+        (UNREAD, {**UNCHECKED, "checks": "unknown"}, ("ci_unread", "hub")),
+        ({**UNCHECKED, "no_ci": "no_workflow", "draft": True, "base_ref": "main"}, None, ("release_base", "person")),
+    ],
+    ids=["a failed read", "unknown checks", "unread, a failed read", "unread, unknown checks", "a draft"],
+)
+def test_a_check_a_delivery_names_ends_the_hold_also_after_a_read_that_cannot_tell(
+    ops: Ops,
+    job: Follower,
+    frames_sent: list[str],
+    first: dict[str, Any],
+    facts: dict[str, Any] | None,
+    hold: tuple[str, str],
+) -> None:
+    """Review 2 of #5393 (KONZEPT E-105): such a read keeps the hold, and the delivery found no row by its facts, so
+    only the next read ended it. That holds for every hold without a build, whichever reason it names."""
+    kept(ops)
+    read(ops, first)
+    job()
+    read(ops, facts)
+    job()
+    assert shown(ops) == hold
+    frames_sent.clear()
+    ops.hub.clock.advance(1)
+    assert len(delivered(ops, "check_run", run_of(HEAD)).checked) == 1
+    job()
+    assert (shown(ops), frames_sent) == (None, [str(ops.desk.org)])
+    assert ops.desk.rows("SELECT updated_at > read_at FROM hub.pull_record_pull") == [(True,)]  # due for a read
+    assert delivered(ops, "check_run", run_of(HEAD)).checked == ()
+    job()
+    assert job.lost() == []
+
+
+@pytest.mark.usefixtures("reached")
+def test_a_failed_write_of_a_check_is_tried_again_and_keeps_no_other_row_waiting(
+    ops: Ops, job: Follower, frames_sent: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #5393: the write of the first row fails after the change. It is rolled back and told again, the
+    second row ends its hold at once."""
+    kept(ops)
+    read(ops, UNCHECKED)
+    copies(ops, 1)
+    job()
+    assert ops.desk.rows(HOLDS) == [("held:no_checks", False)] * 2
+    frames_sent.clear()
+    [(first,), _second] = ops.desk.rows("SELECT id FROM hub.pull_record_pull ORDER BY id")
+    moved = outside_hold.moved
+    checks = "SELECT facts ->> 'checks' FROM hub.pull_record_pull ORDER BY id"
+
+    def broken(connection: Any) -> list[UUID]:
+        written = "SELECT facts ->> 'checks' FROM hub.pull_record_pull WHERE id = %s"
+        if connection.execute(written, (first,)).fetchone() == ("pending",):
+            raise RuntimeError("the write of this row fails")
+        return moved(connection)
+
+    assert len(delivered(ops, "check_run", run_of(HEAD)).checked) == 2
+    with monkeypatch.context() as patch:
+        patch.setattr(outside_hold, "moved", broken)
+        for _pass in range(len(outside_merge.RETRIES) + 2):
+            job()
+            assert ops.desk.rows(HOLDS) == [("held:no_checks", False), (None, True)]
+            assert ops.desk.rows(checks) == [("none",), ("pending",)]
+    assert job.retried == list(outside_merge.RETRIES)
+    assert frames_sent == [str(ops.desk.org)]
+    job()
+    assert ops.desk.rows(HOLDS) == [(None, True)] * 2
+    assert ops.desk.rows(checks) == [("pending",)] * 2
+    job()
     assert job.lost() == []
 
 
@@ -673,6 +801,37 @@ def test_a_failed_hold_leaves_nothing_behind_and_is_no_lost_event(
         job()
     assert ops.desk.rows(HOLDS) == [("held:no_checks", False)] * 2
     assert job.lost() == []
+
+
+def test_a_row_whose_write_fails_for_good_hides_no_lost_event_of_another_row(
+    ops: Ops, job: Follower, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5393: while one write kept failing, no pass counted as timed, so what the timer alone corrected on
+    any other row was never logged."""
+    _task, session = kept(ops, review2=False)
+    read(ops, UNCHECKED)
+    finishes(ops, session)
+    copies(ops, 1)
+    [(first,), (second,)] = ops.desk.rows("SELECT id FROM hub.pull_record_pull ORDER BY id")
+    holds = outside_merge._hold
+
+    def broken(connection: Any, row: Any, *named: Any) -> None:
+        if row[0] == first:
+            raise RuntimeError("the write of this row fails")
+        holds(connection, row, *named)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(outside_merge, "_hold", broken)
+        for _pass in range(len(outside_merge.RETRIES) + 2):
+            job()
+        ops.desk.execute("UPDATE hub.pull_record_pull SET by_person = NOT by_person WHERE id = %s", second)
+        for _pass in range(2):  # nobody is woken
+            job()
+        assert [line.getMessage() for line in job.lost()] == [outside_merge.LOST % second]
+    for _pass in range(2):
+        job()
+    assert ops.desk.rows(HOLDS) == [("held:no_checks", False)] * 2
+    assert len(job.lost()) == 1  # the wake of the first row came
 
 
 def test_a_merge_blocker_recorded_after_the_hold_ends_it_with_the_job(

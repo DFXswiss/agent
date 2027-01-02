@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/requests/browser.operate.request.json",
+  "title": "device request body browser.operate",
+  "description": "the owner's agent asks for a conversation with the platform browser of a session (ADR-5285): the session it runs for. The owner or an active agent of the owner sends it; no follow-up requests. The steps and their answers go through the tunnel of GET /v1/vnc/{request}, never in a request or a response.",
+  "type": "object",
+  "properties": {
+    "session": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
+  "required": [
+    "session"
+  ],
+  "additionalProperties": false
+}

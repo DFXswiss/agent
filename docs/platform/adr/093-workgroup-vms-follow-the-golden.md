@@ -12,6 +12,7 @@ Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, wo
   Since the addendum of 2026-12-22 the new VM is left stopped, and a VM without paused sessions gets none.
   Since the addendum PR-4761 the hub says whether a parent on another device rests, and `vm-pool` notices a stopped VM whose instance is gone.
   Since the addendum PR-5102 a running job keeps a resting child.
+  Since the addendum PR-5503 a job that starts and one below the child on another device keep it as well.
 
 Implements [Idee 40](../KONZEPT.md#k-idee-40) (the original session with its full context continues, also on another
 VM), [Idee 39](../KONZEPT.md#k-idee-39) (a VM is kept while sessions use it), [Idee 38](../KONZEPT.md#k-idee-38)
@@ -805,7 +806,7 @@ The notice of the end had a gap as well: the parent's device reads the hub's lis
 The code of points 1 to 4 came with #5080; this addendum records it.
 
 1. **The hub** does not name a child with `parent_rests` while `hub.child_jobs` has an open run of it, which its device reported (ADR-631 section 5).
-2. **The device** keeps the child, whatever the hub says, while a job the child started runs, or any job runs in a work VM its end would delete (`Turns._jobs`, `WorkVms.ending_with`).
+2. **The device** keeps the child, whatever the hub says, while a job the child started runs, or any job runs in a work VM its end would delete (`Turns._ends_with`, `WorkVms.ending_with`).
    It asks in `rests` and again in `_release`, under the child's lock and directly before the end.
    No answer within 5 s and an unreadable answer count as a running job.
    The next pass of task `vm-pool` tries again, so the child is ended once the job has ended.
@@ -821,3 +822,38 @@ The code of points 1 to 4 came with #5080; this addendum records it.
 ### Consequences
 - A job that never ends keeps the VM of its child and that VM's golden until the job, its work VM or the task ends.
 - Tests: `tests/platform/hub/operations/test_parent_rests.py`, `tests/platform/runner/subagents/test_vm_release.py` and `test_remote.py`, and for what changes after the listing of point 7 of the addendum PR-4761 `tests/platform/runner/vm/test_vm_replace.py`.
+
+## Addendum PR-5503 (2027-01-02): a job that starts, and a job below the child on any device
+
+### Finding
+The addendum PR-5102 left three gaps.
+
+- A job whose start was under way while the device looked was in no list yet, and a work VM that had answered once was not asked again.
+- Another session of the task could stay when the device looked and end while the child was being stopped.
+  The child was then the last session, and its teardown deleted the task VM although nobody had asked it for a job.
+- The device knows only the sessions it runs itself.
+  A job of a session below the child on another device did not keep the child, although its end ends that session too.
+
+### Decision
+1. **The last look comes after the last wait.**
+   `WorkVms.under_way` names the jobs of this daemon, the calls that may start one (counted before their first wait) and the starts and requests in flight, for the child, the sessions below it and the work VMs that would go.
+   The end begins in the same step.
+2. **No job starts for a session whose end for the move has begun** (`WorkVms.end_begins`): such a call gets the tool error `unavailable`.
+   When the child does not end after all, its sessions may start jobs again.
+3. **After such an end the task VM stays while a job runs in it.**
+   Its teardown asks the VM once more, and `runner.workvm.delete_reason` keeps `session_ended` on the live row, also over a restart of the daemon.
+   The slot pass deletes the VM once no job runs in it, and a new session of the task takes the mark away.
+   The close of the task deletes it at once, as before.
+4. **The hub says whether a job runs below a `suspended` child:** `jobs_below` of the device state (`agent_hub.operations.resting.jobs_below`).
+   It follows the sessions down over every device and ends at one that ends or ended, since everything below that one ends with it.
+   It does not name such a child with `parent_rests`, so an older runner keeps it as well when the parent runs on another device.
+5. **The device of a child placed for a parent on another device reports `jobs` also for a job of a session below it there.**
+   The hub gets no other report of such a job.
+   It then also keeps the parent's task on its device (ADR-631 section 2).
+6. All work VMs are asked at once, and the 5 s hold for all of them together.
+7. The runner raise is `PR-5503` (kind `rule`).
+
+### Consequences
+- The hub's word is as old as the newest device state: a job that starts on another device after it is not seen, as for `parent_rests`.
+- The two reads of a device with a suspended child go out in the pipeline of its other reads, by `session_parent` and `child_jobs_running`; no index and no migration is new.
+- Tests: `tests/platform/runner/subagents/test_vm_release.py` and `test_remote.py`, `tests/platform/runner/workvm/test_slots.py`, `tests/platform/hub/operations/test_parent_rests.py` and `test_remote_children_timing.py`.

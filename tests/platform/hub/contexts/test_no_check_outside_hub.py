@@ -220,7 +220,7 @@ def test_a_merge_blocker_of_either_review_holds_it(ops: Ops, run: int) -> None:
 def test_the_review_that_finishes_a_draft_lifts_it_with_that_event(ops: Ops) -> None:
     _task, session = kept(ops, review2=False)
     drafts(ops)
-    assert later(ops) == outside_merge.Finished([], False, False)
+    assert later(ops) == outside_merge.Finished([], False, frozenset())
     assert marked(ops) == NOT_MARKED
     recorded = ops.register(verdict(ops, session, repo=REPO, number=NUMBER, run=2, findings=[])).json()
     assert told(recorded) == ACCEPTED
@@ -398,7 +398,8 @@ def test_a_failure_of_one_draft_is_logged_and_named(ops: Ops, monkeypatch: pytes
     monkeypatch.setattr(outside_ready, "mark", broken)
     drafts(ops)
     assert marked(ops) == NOT_MARKED
-    assert later(ops).failed is True
+    [(row,)] = ops.desk.rows("SELECT id FROM hub.pull_record_pull")
+    assert later(ops).failed == {row}
 
 
 def test_the_verdict_is_kept_for_minutes_and_an_unread_one_never(ops: Ops) -> None:

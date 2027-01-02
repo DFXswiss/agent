@@ -670,6 +670,88 @@ def test_a_find_decided_while_its_registration_fails_is_due_at_once(
     run(rig, body)
 
 
+@pytest.mark.parametrize("kind", ["involve", "link"])
+def test_a_find_decided_after_its_registration_was_refused_goes_out_as_the_creation(rig: Rig, kind: str) -> None:
+    """The hub refused the adoption and that is stored before the find is decided: the refusal was the adoption's, so
+    the creation is registered, and a creation the hub refuses itself is not asked again."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        mine = await succeeded_pull(env, existing=True)
+        post = await undecided(env, mine)
+        step = involvement.round if kind == "involve" else prlinks.round
+        ck.store.refuse[kind] = (403, "forbidden")
+        assert await step(ck.contexts) == 1
+        assert await step(ck.contexts) == 0
+        del ck.store.refuse[kind]
+        async with env.pool.connection() as conn:
+            await creations.end(conn, post, "refused")
+        assert await step(ck.contexts) == 1
+        if kind == "involve":
+            assert ck.store.involved[mine]["role"] == "created"
+        else:
+            assert not sealed_as(ck, "owner/repo", None)
+        other = await succeeded_pull(env, 2, number=8)
+        ck.store.refuse[kind] = (403, "forbidden")
+        assert await step(ck.contexts) == 1
+        del ck.store.refuse[kind]
+        assert await step(ck.contexts) == 0
+        assert any(f"refused code=forbidden operation_id={other}" in line for line in ck.lines)
+
+    run(rig, body)
+
+
+def test_a_creator_s_link_refused_for_an_adoption_is_sent_again_after_its_row(rig: Rig) -> None:
+    """The link of a pull request this session created met the link of another task's adoption: `id_conflict`. The hub
+    gives the session that link with its `created` row, so the link is registered then, without a poll and once."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        op_id = await succeeded_pull(env)
+        ck.store.refuse["link"] = (409, "id_conflict")
+        assert await prlinks.round(ck.contexts) == 1
+        del ck.store.refuse["link"]
+        assert await prlinks.round(ck.contexts) == 0  # refused for good until the hub took the row
+        ck.contexts.wake.clear()
+        assert await involvement.round(ck.contexts) == 1
+        assert ck.contexts.wake.is_set()
+        assert await prlinks.round(ck.contexts) == 1
+        async with env.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT state, tag IS NOT NULL FROM runner.context_pr_link WHERE operation_id = %s", (op_id,)
+            )
+            assert await cur.fetchone() == ("done", True)
+        assert await prlinks.round(ck.contexts) == 0
+
+    run(rig, body)
+
+
+def test_a_backlog_larger_than_one_round_needs_no_poll(rig: Rig) -> None:
+    """More registrations are due than a round of each loop takes (16 links, 50 rows), and both loops sleep for an hour
+    between their polls: the newest creation is at the hub with its row and its link all the same."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        for number in range(1, 61):
+            await succeeded_pull(env, number, number=number)
+        newest = await succeeded_pull(env, 61, repo="Owner/Newest")
+        stopping = asyncio.Event()
+        running = asyncio.create_task(tasks.loop(ck.contexts, stopping, poll=3600.0, outcome_poll=3600.0))
+
+        async def told() -> None:
+            while newest not in ck.store.involved or len(ck.store.links) < 61:
+                await asyncio.sleep(0.01)
+
+        try:
+            await asyncio.wait_for(told(), 60)
+            assert not sealed_as(ck, "owner/newest", None)
+        finally:
+            stopping.set()
+            await asyncio.wait_for(running, 10)
+
+    run(rig, body)
+
+
 def test_a_find_decided_before_its_round_names_its_role_goes_out_once_as_the_creation(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -1,5 +1,6 @@
-"""MIG-01 for migration 20270101060100_release_tables_lock_order: the migrations that wait for the next release run
-beside a hub of the release before, and neither waits for the other."""
+"""MIG-01 for the migrations 20270101060040_core_pull_order_lock_order, 20270101060050_rules_release_lock_order and
+20270101060100_release_tables_lock_order: the migrations that wait for the next release run beside a hub of the release
+before, and neither waits for the other."""
 
 from __future__ import annotations
 
@@ -15,11 +16,17 @@ from agent_hub.db.migrate import run_migrate
 from tests.platform.hub.conftest import HubDatabase
 
 MIGRATIONS = Path(migrate.__file__).with_name("migrations")
-STEP = "20270101060100_release_tables_lock_order"
+STEP = "20270101060040_core_pull_order_lock_order"
 NEWEST = "20270101205000_ci_placement_task_ended"
 """The newest migration of the release before."""
 PENDING = frozenset(
     {
+        "core_pull_order_lock_order",
+        "core_pull_order_retired_session",
+        "org_model_list",
+        "model_list_indexes",
+        "rules_release_lock_order",
+        "rules_release_org_admin",
         "release_tables_lock_order",
         "browser_operate",
         "installation_reach_read_only",
@@ -30,10 +37,13 @@ PENDING = frozenset(
         "merge_request_written_at",
         "pull_overview_unsettled",
         "merge_release_identity",
+        "core_base_move_repo",
     }
 )
 """The names of the migrations that release does not have, whose tables the step locks. One that is not there yet is
 left out, and none is named by its number, which an open pull request can still change."""
+EARLIER = frozenset({"core_base_move", "core_pull_lock_order", "core_pull_own_change"})
+"""The pending migrations that run before the step, so they may lock no table a running hub uses."""
 MODES = (
     "AccessShareLock",
     "RowShareLock",
@@ -47,15 +57,16 @@ MODES = (
 """The modes of a table lock, the weakest first."""
 
 
-def _pending(stem: str) -> bool:
-    return stem.split("_", 1)[1] in PENDING
+def _pending(stem: str, names: frozenset[str] = PENDING) -> bool:
+    return stem.split("_", 1)[1] in names
 
 
 def _released(hub_db: HubDatabase, tmp_path: Path) -> None:
     """The schema of the release before."""
     previous = tmp_path / "previous"
     previous.mkdir()
-    released = [path for path in MIGRATIONS.glob("*.sql") if path.stem <= NEWEST and not _pending(path.stem)]
+    waiting = PENDING | EARLIER
+    released = [path for path in MIGRATIONS.glob("*.sql") if path.stem <= NEWEST and not _pending(path.stem, waiting)]
     for path in released:
         shutil.copy(path, previous / path.name)
     assert run_migrate(hub_db.migrate_env(), directory=previous) == (f"applied {len(released)}", 0)
@@ -63,7 +74,14 @@ def _released(hub_db: HubDatabase, tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "tables",
-    [("core_pull", "core_pull_merge_release"), ("core_pull_merge_release", "core_pull")],
+    [
+        ("core_pull", "core_pull_merge_release"),
+        ("core_pull_merge_release", "core_pull"),
+        ("core_pull", "rules_release"),
+        ("rules_release", "core_pull"),
+        ("core_pull", "core_pull_order"),
+        ("core_pull_order", "core_pull"),
+    ],
     ids=" then ".join,
 )
 def test_the_pending_migrations_end_in_no_deadlock_with_a_running_hub(
@@ -95,7 +113,8 @@ def test_the_pending_migrations_end_in_no_deadlock_with_a_running_hub(
 
 def test_the_pending_migrations_take_no_lock_the_step_did_not_take(hub_db: HubDatabase, tmp_path: Path) -> None:
     """A lock that comes later, or is stronger than the one held, is awaited while others are held. Reading waits for
-    no writer, and a table the migrations create is known to nobody else."""
+    no writer, and a table the migrations create is known to nobody else. Those before the step lock nothing at all
+    (red while `core_base_move` came with its foreign key, which locks `core_repo`)."""
     _released(hub_db, tmp_path)
     taken = (
         "SELECT c.relname, l.mode FROM pg_catalog.pg_locks l JOIN pg_catalog.pg_class c ON c.oid = l.relation"
@@ -106,6 +125,12 @@ def test_the_pending_migrations_take_no_lock_the_step_did_not_take(hub_db: HubDa
     with hub_db.connect(hub_db.owner_role) as owner:
         tables = "SELECT oid FROM pg_catalog.pg_class WHERE relkind = 'r' AND relnamespace = 'hub'::regnamespace"
         known = [row[0] for row in owner.execute(tables).fetchall()]
+        earlier = [migration for migration in migrate.load_migrations() if _pending(migration.stem, EARLIER)]
+        assert len(earlier) == len(EARLIER)
+        assert earlier[-1].stem < STEP
+        for migration in earlier:
+            owner.execute(migrate.compose(migration, hub_db.name, hub_db.writer_role))
+            assert (migration.stem, owner.execute(taken, (known,)).fetchall()) == (migration.stem, [])
         held: dict[str, int] = {}
         for migration in pending:
             owner.execute(migrate.compose(migration, hub_db.name, hub_db.writer_role))

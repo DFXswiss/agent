@@ -558,13 +558,19 @@ async def _decided(conn: Any, touch: Touch) -> bool:
 
 async def _registered(env: ContextEnv, touch: Touch, role: str) -> str:
     """The hub has the row: done, unless the adoption it was sent as was decided to be the creation meanwhile
-    (`_decided`)."""
+    (`_decided`). A creation's link the hub refused while an adoption of another task held it is due again: the hub gave
+    the session that link with this row, and the outcomes name it by the epoch and tag of its own registration."""
+    linked = False
     async with env.sessions.transaction() as conn:
         again = await _decided(conn, touch)
         await store.involvement_state(conn, touch.operation_id, "pending" if again else "done", waited=again)
+        if role == "created":
+            linked = await store.link_again(conn, touch.operation_id)
     env.line(f"pr_involvement_registered role={role} operation_id={touch.operation_id}")
     if again:
         env.involved.set()
+    if linked:
+        env.wake.set()
     return "done"
 
 
@@ -615,4 +621,5 @@ async def round(env: ContextEnv) -> int:
             await _retry(env, touch, f"core_repos {core}")
         else:
             await register(env, touch, core)
+    env.involved.set()  # more may be due than one round takes; what failed waits for its own time, so this ends
     return len(work)
