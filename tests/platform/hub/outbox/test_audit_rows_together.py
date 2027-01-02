@@ -136,6 +136,7 @@ def test_a_person_removed_while_a_delivery_waits_for_the_audit_lock_is_not_named
     ping waits for that lock: the row behind the removal names nobody, and neither do those of the later items."""
     _task, session = outbox.session()
     pings = [_ping(outbox, session) for _ in range(2)]
+    outbox.desk.execute("UPDATE hub.session SET triggered_by = owner_id WHERE id = %s", session)
     org, person = outbox.desk.rows("SELECT org_id, triggered_by FROM hub.session WHERE id = %s", session)[0]
     items = [
         outbox.audit(seq, PING, {"ping_id": ping, "kind": STEP, "via": "hook"}, session_id=session)
