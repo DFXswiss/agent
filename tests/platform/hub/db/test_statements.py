@@ -55,9 +55,14 @@ def test_an_error_of_the_transaction_keeps_them(connection: psycopg.Connection[A
 
 def test_a_failed_first_use_in_a_pipeline_leaves_the_record_true(connection: psycopg.Connection[Any]) -> None:
     """What the server prepared and what the record names stay the same when a statement before it fails."""
-    with pytest.raises(psycopg.errors.DivisionByZero), connection.transaction(), connection.pipeline():
-        connection.execute("SELECT 1 / 0")
-        connection.execute(READ, (1,), prepare=True)
+
+    def failing() -> None:
+        with connection.transaction(), connection.pipeline():
+            connection.execute("SELECT 1 / 0")
+            connection.execute(READ, (1,), prepare=True)
+
+    with pytest.raises(psycopg.errors.DivisionByZero):
+        failing()
     assert prepared(connection) == set()
     assert read(connection) == 2
     assert prepared(connection) == {"SELECT $1::int + 1"}

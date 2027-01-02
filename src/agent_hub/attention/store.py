@@ -549,9 +549,10 @@ _PLANS_BACK: LiteralString = (
 
 def _send_inputs(connection: Connection, query: str, params: Any) -> psycopg.Cursor[Any]:
     """Send `_INPUTS_ALL`, or `_CLOSED_INPUTS` in its place, with one plan for all values, and the transaction's own
-    setting after it. By itself PostgreSQL never keeps the plan of `_INPUTS_ALL`: it expects ten tasks where a call names one, so a plan for the one looks cheaper each time.
-    Planning its some 700 expressions took about 11 ms, running it 1 to 2 ms, under the audit lock. Every part of it
-    names its rows by ID, so the one plan reads the same rows by the same indexes."""
+    setting after it. By itself PostgreSQL never keeps the plan of `_INPUTS_ALL`: it expects ten tasks where a call
+    names one, so a plan for the one looks cheaper each time. Planning its some 700 expressions took about 11 ms,
+    running it 1 to 2 ms, under the audit lock. Every part of it names its rows by ID, so the one plan reads the same
+    rows by the same indexes."""
     connection.execute(_ONE_PLAN)
     sent = connection.execute(query, params)
     connection.execute(_PLANS_BACK)
