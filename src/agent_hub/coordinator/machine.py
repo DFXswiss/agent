@@ -2661,9 +2661,8 @@ def _interrupted(facts: Facts, state: State, now: datetime, make_id: MakeId) -> 
     if state.step != STEP_OF[order.kind] or order.at != state.since or order.reoffered >= REOFFERS:
         return state  # not the step's own job any more, or offered often enough: the step's waits decide
     merges = facts.lost and order.kind == CONFLICT and facts.mergeable == CLEAN
-    if merges or _answered(facts, order) or _rows_over(facts, state) or _rerun_over(facts, order):
-        return state
-    if order.kind == RERUN and not _still_red(facts, order):
+    unproven = order.kind == RERUN and not _still_red(facts, order)  # its retry has shown, or nobody knows
+    if merges or unproven or _answered(facts, order) or _rows_over(facts, state):
         return state
     checked = order.kind not in (REVIEW_1, REVIEW_2)
     if facts.checking and not facts.gone and checked and now - _began(state) <= CHECKS_WAIT:
