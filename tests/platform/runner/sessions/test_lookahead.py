@@ -95,7 +95,8 @@ def query(kit: RKit, sid: str, tool: str = "list_operations", arguments: Json | 
 
 def output_part(kit: RKit, sid: str) -> None:
     """A full first part of output records: the loop handles them and then waits for the outbox lock to commit them,
-    so it reaches no record behind them while another writer holds the lock."""
+    so it reaches no record behind them while another writer holds the lock. `sid` has to run on the kit's VM: the
+    output of any other session writes nothing, and a part without an outbox item never asks for the lock."""
     for _ in range(PART_RECORDS):
         kit.skit.guest.emit(sid, "session.output", OUTPUT)
 
@@ -129,7 +130,9 @@ def test_a_work_vm_call_of_a_session_not_on_this_vm_is_answered_while_the_loop_w
     async def body(kit: RKit) -> None:
         sid = await kit.session(1)
         await kit.instruct(sid, ALICE)
-        output_part(kit, sid)
+        # the output of a session that does run on this VM holds the loop at the lock: the records of `sid` are foreign
+        # here and write nothing, so the loop would pass them without the lock and acknowledge the page at any moment
+        output_part(kit, await kit.session(2))
         async with await psycopg.AsyncConnection.connect(rig.dsn, autocommit=True) as conn:
             await conn.execute("UPDATE runner.session SET vm_id = NULL WHERE id = %s", (sid,))
         pending = uuid7()

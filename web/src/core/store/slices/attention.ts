@@ -648,6 +648,8 @@ export function groupPage(
     nextBefore: string | null;
     first: boolean;
     refresh?: boolean;
+    /** The number of the read the group now stands at (default: the one it has). */
+    read?: number;
   },
 ): void {
   store.update('attention', (state) => {
@@ -669,7 +671,9 @@ export function groupPage(
     const kept = page.first ? [...ids, ...older] : [...group.ids, ...ids];
     const merged = sorted(page.category, rows, kept);
     const nextBefore = older.length > 0 ? group.nextBefore : page.nextBefore;
-    const updated: AttentionGroup = { ...group, ids: merged, nextBefore, stale: false, status: 'ready', code: null };
+    const { read = group.read } = page;
+    const over = { read, stale: false, status: 'ready', code: null } as const;
+    const updated: AttentionGroup = { ...group, ids: merged, nextBefore, ...over };
     return { ...applied, groups: { ...applied.groups, [key]: updated } };
   });
 }

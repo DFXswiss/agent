@@ -1202,7 +1202,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: platform-operations
   - Screen: screens/platform-operations (the state of every item the hub knows for platform admins, role operator or inviter: the number of items per colour and the ten worst on `/platform/operations`, every item by kind on `/platform/operations/all`; ADR-4753)
-  - Command: `platform operations`
+  - Command: `platform operations [--order] [--search]`
   - State: done
 - Action: platform-device-retire
   - Screen: screens/platform-fleet (retire an offline device that will not return, for platform operators, at the end of `/platform/fleet/:device`, confirmed with a reason; ADR-1006, feature `device_retirement`)
@@ -1294,14 +1294,14 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: n/a
 - Action: release-reviews
   - Screen: screens/github-pull (the release review and the security review of a release pull request, one button each; pull-request-records.md, "How a release is recorded")
-  - Command: (defect to be opened, group B, ADR-4749 B6: the tool has no command of its own yet; the hub takes the start from an agent with full access as from its person, `api POST /v1/tasks` with `release_review`, and refuses only the agent of a session; the state is `api GET /v1/orgs/{org}/release-reviews`)
+  - Command: (defect to be opened, group B, ADR-4749 B6: the tool has no command of its own yet; the hub takes the start from an agent with full access as from its person, `api POST /v1/tasks` with `release_review`, and refuses only the agent of a session; the state is `api GET /v1/orgs/{org}/release-reviews`, of every organization `api GET /v1/me/release-reviews`)
   - State: n/a
 - Action: person-acts
   - Screen: screens/github-pull (merge, ready, approve, close, reopen, re-run and start of a workflow through the person's own GitHub account, each with the conditions it passes over; ADR-3726, ADR-3819)
   - Command: `pr merge --own-account --method`, `pr ready --own-account` (the person confirms the act with their passkey and their browser signs it; without the option for a repository the hub does not keep, as `merge target` and `merge request`), `workflow-run rerun --own-account`; approving, closing, reopening and starts: `api POST /v1/orgs/{org}/person-acts`, confirmed alike
   - State: done
 - Action: pr-rules-release
-  - Screen: none yet (an admin of the repository on GitHub releases exactly one pull request that changes rules documents, ADR-4767; the page of the pull request shows the condition `rules_release`, and the admin's own merge there is the release by that act)
+  - Screen: none yet (an admin of the organization the repository belongs to, or of the repository on GitHub, releases exactly one pull request that changes rules documents, ADR-4767; the page of the pull request shows the condition `rules_release`, and the admin's own merge there is the release by that act)
   - Command: `pr release-rules --repo --pr --head`; the hosted orchestrator also with its operation of the same meaning (github.release_rules)
   - State: done
 - Action: error-pages
@@ -1567,6 +1567,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
 - Action: merge-owners
   - Screen: none yet (whose finished pull requests the hub merges at once, ADR-695, addendum of 2026-12-28: the order that brought the setting named no web page; the routes `GET` and `PUT /v1/orgs/{org}/merge-owners` and the tool carry it, and a page follows as its own order)
   - Command: `repo merge-owner list --org`, `repo merge-owner set --org --person --merges`
+  - State: done
+- Action: repair-owner
+  - Screen: none yet (who owns the tasks the hub creates to repair a red branch of a repository, ADR-4983: the route and the tool carry the setting; the card of the branches shows the repair itself)
+  - Command: `repo repair-owner set --org --repo --wg --none`
   - State: done
 - Action: measuring-runs
   - Screen: screens/repos (`/o/:org/repos/measuring` and its list page `/runs/all`: the runs of develop per repository with state, counts and pull request, since when and why one stands still; start, stop and the task and free share of the VMs for org admins; the nights without a run with their reason, list page `/nights/all`; the rows that need a person, list page `/given/all`; ADR-2852)
@@ -1967,6 +1971,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: home-overview
 - Route: `GET /v1/me/open-steps`
   - Actions: open-steps
+- Route: `GET /v1/me/release-reviews`
+  - Actions: release-reviews
 - Route: `GET /v1/me/tasks/counts`
   - Actions: tasks-dashboard
 - Route: `GET /v1/orgs/{org}/people/agents`
@@ -2143,6 +2149,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: release-branches
 - Route: `PUT /v1/orgs/{org}/release-branches`
   - Actions: release-branches
+- Route: `PUT /v1/orgs/{org}/repair-owner`
+  - Actions: repair-owner
 - Route: `POST /v1/orgs/{org}/pulls/ignores`
   - Actions: pull-ignores
 - Route: `POST /v1/orgs/{org}/pulls/ignores/{id}/remove`
@@ -2651,8 +2659,11 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
 - Step: next:mention_not_reader
   - Way without a person: `wg grant` (an admin of the organization, person or agent, gives the access), then `task mention --event` again
   - Kind: built
+- Step: next:constraints_unpublished
+  - Way without a person: `wg settings publish --wg` (the connected agent of the person whose save it was), else `wg settings --wg --pr-draft-default` with the present value (any agent whose account may write to the workgroup saves the settings again as its own; ADR-1316 D-7)
+  - Kind: built
 - Step: next:not_settings_author
-  - Way without a person: `wg settings --wg --pr-draft-default` with the present value (any agent whose account may write to the workgroup saves the settings again as its own), or `wg settings publish --wg` (the connected agent of the person whose save it was; ADR-1316 D-7)
+  - Way without a person: `wg settings --wg --pr-draft-default` with the present value (any agent whose account may write to the workgroup saves the settings again as its own), or `wg settings publish --wg` (the connected agent of the person whose save it was; refused for a save that names no merge constraints, where only the fresh save helps; ADR-1316 D-7)
   - Kind: built
 - Step: next:settings_stale
   - Way without a person: `wg settings publish --wg`, then `wg settings --wg --pr-draft-default` with the present value (any agent whose account may write to the workgroup; ADR-1316 D-7)

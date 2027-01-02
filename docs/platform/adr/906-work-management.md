@@ -61,8 +61,8 @@ them.
   [ADR-046](046-hub-columns-against-the-visibility-list.md)): a hub column holds an ID, a code of a closed list, a
   number or a time.
   Every name and every text people write is sealed in an event the hub cannot open.
-- **The hub does not delete** ([E-66](../KONZEPT.md#e-66)): whatever this design lets people remove is archived,
-  ended or voided and stays stored.
+- **The hub does not delete of its own accord** ([E-66](../KONZEPT.md#e-66)).
+  That whatever this design lets people remove is archived, ended or voided and stays stored is a choice of this design: E-66 does not forbid a deletion by a person.
 - **The hub computes, and the frontend shows what the database holds** ([E-58](../KONZEPT.md#e-58); `CONTRIBUTING.md`,
   "The frontend shows what the database holds"): a figure is computed once, by the hub, and a page shows the hub's
   answer.
@@ -2380,8 +2380,7 @@ the contract changes `contracts/changes/WM-12.md`).
   the steps after a reset are in inventory entry V-PR1834); `agent-hub rebuild-projections` leaves these tables alone, since computing them
   inside its transaction, which locks every table it rebuilds, took 145 s per 2,000,000 audit rows (tests compare the
   job's tables with one computed anew, byte for byte).
-  KONZEPT part D names the reset's deletion of these derived rows as an open deviation from E-66 that waits for the
-  owner (proposed: E-66 (d)); no request and no job deletes there.
+  The reset's deletion of these derived rows is no deviation from E-66: a person triggers it with this command (KONZEPT part D, E-66); no request and no job deletes there.
 - **A job, not the writing transaction** - a deviation from point 3 of section 2 of 02-data-model.md, which writes a
   projection in its source row's transaction: the audit row is appended last, under the global audit lock (place 4 of
   `LOCK_ORDER`) that every audited write of the hub waits for, so a projection written there would lengthen every
@@ -4143,7 +4142,7 @@ one records the exception and its reason in its amendment of this ADR.
 5. **Every change of a stored value is kept and audited.**
    An overwritten value stays readable in the history, the
    change is an audit row of the task or object it changes, and whatever people can remove is archived, ended or
-   voided ([E-66](../KONZEPT.md#e-66)).
+   voided (a choice of this design, not a demand of [E-66](../KONZEPT.md#e-66)).
 6. **A previous release's writes stay valid.**
    During a rollout and after a rollback the code of the previous hub
    release writes into the new schema.

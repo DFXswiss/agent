@@ -195,6 +195,8 @@ class Notification:
     unread: int = 0
     """The recipient's unread count (`agent_hub.push.store.unread`), read by `publish_rows` after the commit; only the
     stream frame and the push payload carry it."""
+    counted_at: int | None = None
+    """When `unread` was counted (`agent_hub.push.store.counted`); None for a count the writing transaction read."""
 
     def to_json(self) -> dict[str, Any]:
         """The `notification_row` of the API, with the hub's `detail` and `target` (`agent_hub.notifications.view`)."""
@@ -212,8 +214,10 @@ class Notification:
         }
 
     def frame(self) -> dict[str, Any]:
-        """The data of the stream frame `notification`: the row and the recipient's unread count."""
-        return {**self.to_json(), "unread": self.unread}
+        """The data of the stream frame `notification`: the row, the recipient's unread count and when it was counted,
+        unless the writing transaction counted."""
+        counted = {} if self.counted_at is None else {"counted_at": self.counted_at}
+        return {**self.to_json(), "unread": self.unread, **counted}
 
 
 def row(values: tuple[Any, ...]) -> Notification:
@@ -832,7 +836,8 @@ def _reply(connection: Connection, task_id: UUID, actor: UUID | None, at: dateti
 def ping_asker(connection: Connection, task_id: UUID, ref: str, at: datetime) -> bool:
     """The durable ping of the session that captured the task with `person.request` (ADR-351), while it is active:
     one `session_ping` row (kind `whiteboard.entry`, level `task`, `ref` = the entry or, on the close, the task), once
-    per session and reference; whether one was written."""
+    per session and reference; whether one was written. The close is the end of the step the session waits for, so its
+    row has `step_ended_at` and counts as a wake on the device's page (`pings.KIND_SQL`)."""
     asking = requests.asking_session(connection, task_id)
     if asking is None:
         return False
@@ -843,8 +848,9 @@ def ping_asker(connection: Connection, task_id: UUID, ref: str, at: datetime) ->
     if known is not None:
         return False
     connection.execute(
-        "INSERT INTO hub.session_ping (id, session_id, kind, level, ref, created_at) VALUES (%s, %s, %s, %s, %s, %s)",
-        (new_id(at), session, WHITEBOARD, TASK_LEVEL, ref, at),
+        "INSERT INTO hub.session_ping (id, session_id, kind, level, ref, created_at, step_ended_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+        (new_id(at), session, WHITEBOARD, TASK_LEVEL, ref, at, at if ref == str(task_id) else None),
     )
     return True
 
@@ -887,7 +893,7 @@ def closed_rule(connection: Connection, task_id: UUID) -> list[Notification]:
 def publish_rows(rows: Iterable[Notification], pool: Any) -> bool:
     """The stream frame `notification` of every row to its recipient's browsers, after the commit of the rows.
 
-    The recipient's unread count is read here, after the commit, once per recipient (`agent_hub.push.store.unread`),
+    The recipient's unread count is read here, after the commit, once per recipient (`agent_hub.push.store.counted`),
     so the newest frame never carries a count from before a marking or another row that committed in the meantime; the
     frame (`Notification.frame`, the number the bell shows as it is) and the push payload carry that same number. An
     account notification (no org, KOR-24) reaches only the streams opened with `account=1` (`agent_hub.stream.sse`). The
@@ -907,10 +913,39 @@ def publish_rows(rows: Iterable[Notification], pool: Any) -> bool:
     except Exception:  # after the commit: a failing announcement never turns the request into an error
         LOG.error("notification frames not sent: the unread count could not be read", exc_info=True)
         return False
+    _publish(counted)
+    return True
+
+
+def publish_rows_on(rows: Iterable[Notification], connection: Connection) -> bool:
+    """`publish_rows` for a caller that holds a connection and committed the rows before its transaction on it began
+    (`agent_hub.push.store.counted`): the counts are read on that one, in a savepoint, so a count that cannot be read
+    leaves the caller's transaction whole."""
+    listed = list(rows)
+    try:
+        with connection.transaction():
+            counted = _counted(connection, listed)
+    except Exception:
+        LOG.error("notification frames not sent: the unread count could not be read", exc_info=True)
+        return False
+    _publish(counted)
+    return True
+
+
+def _counted(connection: Connection, rows: list[Notification]) -> list[Notification]:
+    """The rows with the unread count of their recipient and when it was counted, read once per recipient."""
+    counts = {recipient: store.counted(connection, recipient) for recipient in {n.recipient_id for n in rows}}
+    counted = []
+    for notification in rows:
+        unread, at = counts[notification.recipient_id]
+        counted.append(replace(notification, unread=unread, counted_at=at))
+    return counted
+
+
+def _publish(counted: list[Notification]) -> None:
     for notification in counted:
         publish(Audience("user", notification.recipient_id), FRAME, notification.frame())
     sender.deliver([notification for notification in counted if notification.read_at is None])
-    return True
 
 
 def tell_rows(connection: Connection, rows: Iterable[Notification]) -> None:
@@ -920,14 +955,11 @@ def tell_rows(connection: Connection, rows: Iterable[Notification]) -> None:
     transaction, without what commits beside it, so each hub process that delivers the frame counts again after the
     commit (`agent_hub.stream.service.StreamService._recounted`); a count that cannot be read here fails the
     transaction, which its caller does again."""
-    for notification in _counted(connection, list(rows)):
-        tell(connection, Published(Audience("user", notification.recipient_id), FRAME, notification.frame()))
-
-
-def _counted(connection: Connection, rows: list[Notification]) -> list[Notification]:
-    """The rows with the unread count of their recipients, each read once."""
-    counts = {recipient: store.unread(connection, recipient) for recipient in {n.recipient_id for n in rows}}
-    return [replace(notification, unread=counts[notification.recipient_id]) for notification in rows]
+    listed = list(rows)
+    counts = {recipient: store.unread(connection, recipient) for recipient in {n.recipient_id for n in listed}}
+    for notification in listed:
+        data = replace(notification, unread=counts[notification.recipient_id]).frame()
+        tell(connection, Published(Audience("user", notification.recipient_id), FRAME, data))
 
 
 async def publish_rows_async(context: Any, rows: Iterable[Notification]) -> None:

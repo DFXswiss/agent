@@ -11,6 +11,7 @@ from typing import Any
 
 import psycopg
 import pytest
+from psycopg_pool import PoolTimeout
 
 from agent_hub.events.notify import CHANNEL as EVENT_CHANNEL
 from agent_hub.http.context import HubContext
@@ -152,7 +153,9 @@ def test_a_notice_of_a_transaction_says_the_unread_count_after_its_commit(
             with two.transaction():
                 writes(two)
         for stream in streams:
-            assert [stream.frame().data["unread"] for _each in range(2)][-1] == 2  # type: ignore[union-attr]
+            told = [stream.frame().data for _each in range(2)]  # type: ignore[union-attr]
+            assert told[-1]["unread"] == 2
+            assert told[0]["counted_at"] < told[1]["counted_at"]
         with hub.pool.connection() as one, hub.pool.connection() as two, one.transaction():
             writes(one)
             with two.transaction():
@@ -161,6 +164,48 @@ def test_a_notice_of_a_transaction_says_the_unread_count_after_its_commit(
         for stream in streams:
             assert stream.frame().data["unread"] == 1  # type: ignore[union-attr]
             assert stream.quiet() == []
+
+
+@pytest.mark.parametrize("fails", ["the count", "no free connection"])
+def test_a_notice_whose_recount_fails_keeps_the_count_of_its_transaction(
+    scene: Scene, hub: HubHarness, live: LiveHub, monkeypatch: pytest.MonkeyPatch, fails: str
+) -> None:
+    """The frame goes out all the same, without a time, so a count the browser gets later replaces it. The listener
+    waits for a connection no longer than `RECOUNT_SECONDS`. Without a stream of the person nothing is counted."""
+    person, org = uuid.UUID(scene.reader.id), uuid.UUID(scene.org)
+    asked: list[object] = []
+    lend = hub.pool.connection
+
+    def counting(_connection: object, user: object) -> tuple[int, int]:
+        asked.append(user)
+        raise psycopg.OperationalError("the database went away")
+
+    def lending(timeout: float | None = None) -> Any:
+        if timeout == service_module.RECOUNT_SECONDS:
+            asked.append(person)
+            raise PoolTimeout("every connection is lent")
+        return lend(timeout)
+
+    def tells() -> None:
+        ids = {"sender": uuid.UUID(scene.writer.id), "message_id": uuid.UUID(new_id())}
+        with lend() as connection, connection.transaction():
+            tell_rows(connection, direct_message_rule(connection, person, org, **ids, at=hub.clock()))
+
+    if fails == "the count":
+        monkeypatch.setattr(service_module, "counted", counting)
+    else:
+        monkeypatch.setattr(hub.pool, "connection", lending)
+    other = live.stream(browser_key(scene.writer), org=scene.org)
+    assert other.frame().event == "hello"  # type: ignore[union-attr]
+    tells()
+    assert (other.quiet(), asked) == ([], [])
+    stream = live.stream(browser_key(scene.reader), org=scene.org)
+    assert stream.frame().event == "hello"  # type: ignore[union-attr]
+    tells()
+    frame = stream.frame()
+    assert (frame.event, frame.data["unread"]) == ("notification", 2)  # type: ignore[union-attr]
+    assert "counted_at" not in frame.data  # type: ignore[union-attr]
+    assert asked == [person]
 
 
 def test_a_gap_ends_the_streams_and_screens_of_ended_keys(

@@ -68,6 +68,33 @@ def kept_marks(scene: Moves, placement: str) -> list[bool]:
     return [bool(row[0]) for row in scene.desk.rows(kept, placement)]
 
 
+def test_only_a_report_that_changes_the_placement_hints_its_source(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The target reports every running VM `alive` every 30 s: the lease is renewed and the source hears nothing. The
+    boot and the end of the VM are hinted to the source, and so is `alive` of a placement that ended."""
+    hinted: list[tuple[UUID, str]] = []
+    monkeypatch.setattr(routes, "hint", lambda device, kind: hinted.append((device, kind)))
+    source = (UUID(scene.short.id), "reconcile")
+    session, placement = _placed(scene)
+    assert report(scene, scene.room, placement, "accepted").json() == {"state": "accepted"}
+    hinted.clear()
+    assert report(scene, scene.room, placement, "started").json() == {"state": "running"}
+    assert hinted == [source]
+    hinted.clear()
+    lease = "SELECT expires_at FROM hub.work_placement WHERE session_id = %s"
+    before = scene.desk.rows(lease, session)[0][0]
+    later(scene, 30)
+    assert report(scene, scene.room, placement, "alive").json() == {"state": "running"}
+    assert scene.desk.rows(lease, session)[0][0] > before
+    assert hinted == []
+    assert report(scene, scene.room, placement, "ended").json() == {"state": "ended"}
+    assert hinted == [source]
+    hinted.clear()
+    assert report(scene, scene.room, placement, "alive").json() == {"state": "ended"}
+    assert hinted == [source]
+
+
 def test_a_running_placement_its_source_forgot_ends_with_the_second_list(
     scene: Moves, monkeypatch: pytest.MonkeyPatch
 ) -> None:

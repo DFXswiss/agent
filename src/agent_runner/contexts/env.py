@@ -54,7 +54,8 @@ class ContextEnv:
     sleep: Callable[[float], Awaitable[None]] = _sleep
     clock: Callable[[], float] = time.monotonic
     wake: asyncio.Event = field(default_factory=asyncio.Event)
-    """Set when a checkpoint became due (the export loop runs at once instead of at its next poll)."""
+    """Set when a checkpoint became due or a find was decided to be a creation (`operations.creations.told`): the export
+    loop, which also registers the links, runs at once instead of at its next poll."""
     upload_wake: asyncio.Event = field(default_factory=asyncio.Event)
     """Set when an object was sealed (the upload loop runs at once)."""
     involved: asyncio.Event = field(default_factory=asyncio.Event)

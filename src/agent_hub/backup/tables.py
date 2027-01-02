@@ -513,6 +513,11 @@ RULES: tuple[TableRule, ...] = (
     TableRule("measuring_row", ORG_ROWS),
     TableRule("measuring_setting", ORG_ROWS),
     TableRule("measuring_night", ORG_ROWS),
+    # the repairs of the red branches, their orders to tasks and who owns new ones (ADR-4983): after the causes, the
+    # measuring runs and the tasks they name (foreign keys)
+    TableRule("core_branch_repair", ORG_ROWS),
+    TableRule("core_branch_repair_order", ORG_ROWS),
+    TableRule("core_branch_repair_owner", ORG_ROWS),
     # the notes of tasks about a pull request (ADR-2925); it names rows of `core_repo` and `pull_record_pull` above
     TableRule("pull_note", ORG_ROWS),
     # the review comments the org's workgroups' operations post or posted, one live claim per pull request, head, kind
@@ -1277,6 +1282,11 @@ EXCLUDED: Mapping[str, str] = {
         " (migration 20270101012500_step_wake_ends), a position of the hub's job: no org's data; without a row the job"
         " looks back an hour, so a restored hub does"
     ),
+    "device_ping_turn": (
+        "which pings left out of a device's full page the device state shows it now (migration"
+        " 20270101180000_device_ping_turn), a position of the hub per device: no org's data; without a row a round"
+        " through all waiting pings begins, so a restored hub loses none"
+    ),
     "access_pending": (
         "runtime state: the open model access decisions the hub makes right after the answers of the changes that left"
         " them (migration 20261218193348_access_pending); the decisions themselves are in session_access and the"
@@ -1418,6 +1428,14 @@ EXCLUDED: Mapping[str, str] = {
     ),
     "list_total_due": (
         "the scopes whose totals wait for that job (same migration): a restore's triggers mark every restored scope"
+    ),
+    "release_total": (
+        "the totals of the reviews and of the grants of each release per person (KONZEPT E-101, migration"
+        " 20270101203000_release_total), derived from the memberships, the core pull requests and the merge grants: a"
+        " restored hub holds none and its job release.totals counts them"
+    ),
+    "release_total_due": (
+        "the persons and organizations whose totals wait for that job (same migration): a restore's triggers mark them"
     ),
     "session_open_delta": (
         "the open sessions' changes not folded yet (migration 20261222182519_session_active_order), derived from"

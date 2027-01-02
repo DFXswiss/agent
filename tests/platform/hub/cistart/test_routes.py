@@ -234,6 +234,61 @@ def test_a_head_that_is_no_proven_release_keeps_the_rule_of_the_review_1(
     assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.ci_start") == [(0,)]
 
 
+def _kept(checkpoints: Checkpoints, number: int, facts: str, *, head: str = HEAD, failure: str | None = None) -> None:
+    """The kept facts of pull request `number`, built at `head`; `failure` for a later build of it that failed."""
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at, failure) SELECT p.repo_id, p.number, p.org_id, %s, p.base, %s::jsonb, true, now(), now(), %s"
+        " FROM hub.core_pull p WHERE p.repo_id = %s AND p.number = %s ON CONFLICT (repo_id, number) DO UPDATE"
+        " SET head_sha = EXCLUDED.head_sha, facts = EXCLUDED.facts, failure = EXCLUDED.failure",
+        head,
+        facts,
+        failure,
+        repo_id(checkpoints),
+        number,
+    )
+
+
+def test_a_head_of_result_rows_alone_starts_without_a_review_1(checkpoints: Checkpoints) -> None:
+    """A pull request whose whole change is result rows of test runs is owed no review (CONTRIBUTING.md, "A merge never
+    waives Review 2 or any fix"): the kept facts of exactly its head say so (`result_rows.KEPT`), and its checks start.
+    Facts of another head, a failed build and any other value keep the rule of the Review 1.
+
+    Red on the old state: `review1_missing`, so its light checks never ran and it never merged."""
+    writer = checkpoints.scene.writer
+    pull(checkpoints, 72)
+    for facts, built in (
+        ('{"rows_only": true}', {"head": "e" * 40}),
+        ('{"rows_only": true}', {"failure": "unavailable"}),
+        ('{"rows_only": "true"}', {}),
+        ('{"rows_only": false}', {}),
+        ("{}", {}),
+    ):
+        _kept(checkpoints, 72, facts, **built)
+        assert ask(checkpoints, writer, 72) == _refusal("review1_missing"), (facts, built)
+    _kept(checkpoints, 72, '{"rows_only": true}')
+    status, body = ask(checkpoints, writer, 72)
+    assert status == 200, body
+    assert (body["head_sha"], body["state"]) == (HEAD, "open")
+    stored = checkpoints.outbox.desk.rows("SELECT past_review FROM hub.ci_start")
+    assert stored == [(False,)]  # no start past the review rule: the rule asks for none
+
+
+def test_a_review_1_with_a_defect_refuses_the_start_of_result_rows_alone(checkpoints: Checkpoints) -> None:
+    """Such a head is owed no Review 1, but one given at exactly that head all the same that recorded a defect still
+    refuses a member's start, as for any head; a defect of another head refuses nothing.
+
+    Red on the old state: the fact alone let the start through past the recorded defect."""
+    writer = checkpoints.scene.writer
+    pull(checkpoints, 73)
+    _kept(checkpoints, 73, '{"rows_only": true}')
+    set_pull(checkpoints, 73, review1_result="defects", review1_head_sha=HEAD, review1_count=1)
+    assert ask(checkpoints, writer, 73) == _refusal("review1_missing")
+    set_pull(checkpoints, 73, review1_head_sha="d" * 40)
+    status, body = ask(checkpoints, writer, 73)
+    assert status == 200, body
+
+
 def test_a_reader_a_session_and_an_unknown_pull_request_are_refused(checkpoints: Checkpoints) -> None:
     scene_ = checkpoints.scene
     reviewed(checkpoints, 43)

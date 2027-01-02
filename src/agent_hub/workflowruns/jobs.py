@@ -22,7 +22,9 @@ oldest first, each at most once.
    `sender.WAITING` (GitHub's answer no longer decides on the repository, nothing was sent), that transaction gives the
    claim back instead (`RELEASE`): the request is `queued` again and waits as in step 2, without an audit row.
 
-Every end is audited with the user and the agent that asked.
+Every end is audited with the user and the agent that asked; of the hub's own re-run of a red branch (ADR-4983), which
+has neither, with the hub. One of these that ends `refused` or `unsettled` wakes the job of the repairs after the
+commit.
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+from agent_hub import redrepair
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.jobs import Job
@@ -121,6 +124,13 @@ def _end(connection: Any, row: Any, outcome: Outcome, now: datetime, *, before: 
     return state
 
 
+def _followed(user: UUID | None, state: str) -> None:
+    """After the commit of an end: the hub's own re-run of a red branch, which no `user` asked for, went nowhere, so the
+    job that waits for it orders the repair now (`agent_hub.redrepair`, E-105)."""
+    if user is None and state in (REFUSED, UNSETTLED):
+        redrepair.announce()
+
+
 def _led(connection: Any, row: Any, number: int | None, now: datetime) -> bool:
     """Whether another orchestrator of the user leads the pull request than the one that asked, as `gate.check` judges
     the request; a request of no orchestrator is held by nobody."""
@@ -192,8 +202,8 @@ def _gone(
 def _claim(
     connection: Any, ident: UUID, now: datetime, switches: store.Switches, sender: Any, *, beyond: bool
 ) -> tuple[str, Any, Any]:
-    """Step 2 for one request: the name it is counted by, and the held row and its order when it was claimed; `beyond`:
-    it is one outside the list."""
+    """Step 2 for one request: the name it is counted by, the held row when it was claimed or ended, and its order when
+    it was claimed; `beyond`: it is one outside the list."""
     row = connection.execute(HELD[beyond], (ident,)).fetchone()
     if row is None:
         return "locked", None, None
@@ -201,7 +211,7 @@ def _claim(
         return WAITING, None, None
     order = _judged(connection, row, now, switches)
     if isinstance(order, str):
-        return _end(connection, row, Outcome(REFUSED, order), now, before="queued"), None, None
+        return _end(connection, row, Outcome(REFUSED, order), now, before="queued"), row, None
     if isinstance(order, outside.Rerun):
         connection.execute(CLAIM_OUTSIDE, (now, order.attempt, ident))
         return "claimed", (*row[:10], order.attempt, *row[11:]), order
@@ -222,7 +232,9 @@ def _one(
     try:
         with transaction(pool) as connection:
             name, row, order = _claim(connection, ident, now, switches, sender, beyond=beyond)
-        if row is None:
+        if order is None:
+            if row is not None:
+                _followed(row[12], name)
             return name
         try:
             outcome = sender.send(order, still)
@@ -233,7 +245,9 @@ def _one(
             if outcome.state == WAITING:
                 connection.execute(RELEASE[beyond], (ident,))
                 return WAITING
-            return _end(connection, row, outcome, clock(), before="claimed")
+            ended = _end(connection, row, outcome, clock(), before="claimed")
+        _followed(row[12], ended)
+        return ended
     except Exception:  # one request's failure never stops the others; a claim is never sent again
         LOG.exception("workflowruns.send request=%s failed", ident)
         return "error"
@@ -256,6 +270,8 @@ def _settle(pool: Any, now: datetime) -> int:
                 request=ident,
                 now=now,
             )
+    for _ident, _org, _action, user, _agent in rows:
+        _followed(user, UNSETTLED)
     return len(rows)
 
 

@@ -15,6 +15,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.agents.combinations import PROGRAM_FAMILIES
+from agent_hub.alerts.rules import RULES
 from agent_hub.audit.chain import AUDIT_LOCK, brief_audit_lock
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -24,8 +25,9 @@ from agent_hub.models.occasions import SUBSCRIPTION
 from agent_hub.notifications import signals as worker
 from agent_hub.scheduler import jobs as scheduler_jobs
 from agent_hub.scheduler import settings
-from agent_hub.sessions import child_retry, first_start, jobs
+from agent_hub.sessions import child_retry, first_start, jobs, start_figures
 from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.start_figures import ORDER, State
 from agent_hub.stream import publish
 from agent_hub.subscription_kinds import BY_KIND, SUBSCRIPTION_KINDS
 from tests.platform.hub.conftest import HubDatabase, real_decisions
@@ -351,6 +353,39 @@ def test_the_net_waits_longer_after_each_pass_that_did_not_get_the_lock(
     assert first_start.REFUSALS.wait_ms() == 80
     for child in children:
         _started_once(keys, published, child)
+
+
+def test_a_wait_for_the_lock_that_takes_a_start_over_the_alarm_is_counted(  # noqa: PLR0917 - the fixtures
+    keys: Keys,
+    parent: tuple[str, Any],
+    migrated_db: HubDatabase,
+    published: publish.MemoryPublisher,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#5348: the pass measures a start just below the threshold of the alarm and then waits for the audit lock until
+    the start is over it. The start is named with the wait it had when it was decided, so the alarm fires."""
+    [rule] = [found for found in RULES if found.id == "agent-hub-start-undecided"]
+    monkeypatch.setattr(start_figures, "STATE", State())
+    monkeypatch.setattr(first_start, "WAITS_MS", (10_000,))
+    child = _lost(keys, parent, monkeypatch, queued=True)
+    keys.hub.clock.advance(rule.threshold - 0.5)
+
+    def order() -> float:
+        return start_figures.STATE.worst(keys.hub.clock())[ORDER]
+
+    net = threading.Thread(target=first_start.run, args=(keys.hub,))
+    with caplog.at_level(logging.WARNING, logger=first_start.LOG.name):
+        with migrated_db.admin() as holder, holder.transaction():
+            holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+            net.start()
+            until_waiting(keys.hub.pool, 1, what="the net")
+            assert order() == rule.threshold - 0.5
+            keys.hub.clock.advance(1)
+        net.join(30)
+    assert order() == rule.threshold + 0.5
+    assert _lines(caplog) == [f"first_start.recovered session={child} age_seconds=10.5 path=queue"]
+    _started_once(keys, published, child)
 
 
 def test_the_net_starts_a_child_while_writers_queue_for_the_audit_lock(

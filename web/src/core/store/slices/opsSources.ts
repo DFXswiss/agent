@@ -1,5 +1,5 @@
 // Slice `opsSources`: the live signal of the operations sources (ADR-4755). The frame `platform_ops_sources` names
-// nothing: it tells the open clients of the people with a platform role that the hub stored a result. The slice counts
+// nothing: it tells the open clients of the platform admins that the hub stored a result. The slice counts
 // the frames and keeps nothing else; the page reads the list again from the hub when the count moves (push is a hint,
 // pull is the truth; `ui/hooks/useLiveReload.ts` covers a reconnect).
 import type { Slice, Store } from '../store';
