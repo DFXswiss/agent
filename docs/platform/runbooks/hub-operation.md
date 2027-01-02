@@ -852,8 +852,8 @@ The fields, statuses, owners and what is and is not timed are defined in `agent_
 The lines of [08-monitoring.md §3.1](../spec/08-monitoring.md#31-durations-of-hub-requests-and-statements) are written on the hub's standard error, so the container's log and the log egress carry them.
 None of them holds a request's content, a path ID, a token, a client address or a query's values.
 
-- `hub.slow`: one line per request over `AGENT_HUB_SLOW_REQUEST_MS` (default 1000 ms), with its statements' time (`db_ms`), its wait for a pool connection (`pool_wait_ms`), its wait for a worker thread (`thread_wait_ms`) and its outbound calls (`outbound_ms`).
-  Example: `hub.slow method=GET route=/v1/health kind=plain status=200 ms=2731.4 db_ms=1.2 statements=2 pool_wait_ms=2702.9 thread_wait_ms=15.0 outbound_ms=0.0 outbound=0 in_flight=41`.
+- `hub.slow`: one line per request over `AGENT_HUB_SLOW_REQUEST_MS` (default 1000 ms), with its statements' time (`db_ms`), its wait for a pool connection (`pool_wait_ms`), its wait for a worker thread (`thread_wait_ms`), its wait for a turn among the device calls that take the audit lock (`turn_wait_ms`) and its outbound calls (`outbound_ms`).
+  Example: `hub.slow method=GET route=/v1/health kind=plain status=200 ms=2731.4 db_ms=1.2 statements=2 pool_wait_ms=2702.9 thread_wait_ms=15.0 turn_wait_ms=0.0 outbound_ms=0.0 outbound=0 in_flight=41`.
 - `hub.stall` and `hub.stall_end`: the event loop did not answer for longer than the same bound; `stack` names the code the loop's thread was in.
   While the loop is blocked no request ends, so no `hub.request` or `hub.slow` line is written in that time: `hub.stall` is then the only trace.
 - `hub.load`: every 10 s while a borrower waits for the pool, work waits for a worker thread, a request has waited longer than the bound or the loop is late, with the counts of the pool, the threads and the database's sessions (`db_lock_waits` for lock waits).

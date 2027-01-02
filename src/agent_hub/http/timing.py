@@ -46,7 +46,8 @@ own (08-monitoring.md section 3.1).
 **Slow requests.** A request over `SLOW_SECONDS` (`AGENT_HUB_SLOW_REQUEST_MS`, `configure`) writes one more line
 `hub.slow` (WARNING) that says where its time went: its statements (`db_ms`), the wait for a connection of the pool
 (`pool_wait_ms`, `HubPool.getconn` of `agent_hub.db.pool`, the pool's check of the lent connection included), the wait
-of its work for a worker thread (`thread_wait_ms`, `TimedExecutor`, the default executor of the served hub's loop) and
+of its work for a worker thread (`thread_wait_ms`, `TimedExecutor`, the default executor of the served hub's loop), the
+wait for its turn among the device calls that take the audit lock (`turn_wait_ms`, `agent_hub.audit.turns`) and
 its outbound calls (`outbound_ms`, `outbound`, `outbound_call`), and how many requests were in flight. A `long_poll`
 holds on purpose and writes no such line. The requests still in flight are kept (`in_flight`) for the watch of the
 served hub (`agent_hub.http.loadwatch`), which names a request that has not answered yet.
@@ -162,6 +163,8 @@ class Owner:
     """Time spent waiting for a connection of the pool (`pool_waited`)."""
     thread_wait_seconds: float = 0.0
     """Time its work waited in the queue of the worker threads (`TimedExecutor`)."""
+    turn_wait_seconds: float = 0.0
+    """Time it waited for its turn before its work was handed to a thread (`agent_hub.audit.turns`)."""
     outbound_seconds: float = 0.0
     """Time of its outbound calls (`outbound_call`)."""
     outbound_calls: int = 0
@@ -185,13 +188,15 @@ class Owner:
             self.statement_seconds += seconds
 
     def waited(self, what: str, seconds: float) -> None:
-        """Count a wait of this owner: `pool` for a connection, `thread` for a worker thread, `outbound` for one
-        outbound call."""
+        """Count a wait of this owner: `pool` for a connection, `thread` for a worker thread, `turn` for its turn
+        among the calls that take the audit lock, `outbound` for one outbound call."""
         with self._lock:
             if what == "pool":
                 self.pool_wait_seconds += seconds
             elif what == "thread":
                 self.thread_wait_seconds += seconds
+            elif what == "turn":
+                self.turn_wait_seconds += seconds
             elif what == "outbound":
                 self.outbound_seconds += seconds
                 self.outbound_calls += 1
@@ -199,7 +204,7 @@ class Owner:
                 raise ValueError(f"a wait is one of {WAITS}")
 
 
-WAITS = ("pool", "thread", "outbound")
+WAITS = ("pool", "thread", "turn", "outbound")
 """The waits an owner counts (`Owner.waited`)."""
 
 
@@ -542,7 +547,7 @@ def _slow(owner: Owner, status: int, seconds: float) -> None:
         count = len(_IN_FLIGHT)
     LOG.warning(
         "hub.slow method=%s route=%s kind=%s status=%d ms=%.1f db_ms=%.1f statements=%d pool_wait_ms=%.1f"
-        " thread_wait_ms=%.1f outbound_ms=%.1f outbound=%d in_flight=%d",
+        " thread_wait_ms=%.1f turn_wait_ms=%.1f outbound_ms=%.1f outbound=%d in_flight=%d",
         owner.method,
         owner.route,
         owner.kind,
@@ -552,6 +557,7 @@ def _slow(owner: Owner, status: int, seconds: float) -> None:
         owner.statements,
         owner.pool_wait_seconds * 1000,
         owner.thread_wait_seconds * 1000,
+        owner.turn_wait_seconds * 1000,
         owner.outbound_seconds * 1000,
         owner.outbound_calls,
         count,
@@ -575,6 +581,18 @@ def pool_waited(seconds: float) -> None:
         TIMINGS.failed()
         return
     waited(owner, "pool", seconds)
+
+
+def turn_waited(seconds: float) -> None:
+    """The work of this context waited `seconds` for its turn among the device calls that take the audit lock
+    (`agent_hub.audit.turns.Turns.run`): no thread, no connection and no statement ran meanwhile, so no other part of
+    the line `hub.slow` holds this time."""
+    try:
+        owner = CURRENT.get()
+    except Exception:
+        TIMINGS.failed()
+        return
+    waited(owner, "turn", seconds)
 
 
 @contextlib.contextmanager
