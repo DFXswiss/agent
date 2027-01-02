@@ -122,7 +122,7 @@ def test_a_log_stored_before_is_read_by_the_members(checkpoints: Checkpoints) ->
         assert rows, action
         assert {str(row[1]) for row in rows} <= readers, action
     # a log is never a checkpoint: not listed, not offered to a device for a restore, not the device state's context
-    assert scene.reader.browser.get(f"/v1/tasks/{task}/contexts").json() == {"contexts": []}
+    assert scene.reader.browser.get(f"/v1/tasks/{task}/contexts").json() == {"contexts": [], "archives": []}
     client = checkpoints.client()
     assert client.get(f"/v1/device/contexts/{sealed.object_id}").status_code == 404
     assert client.get(f"/v1/device/contexts/{sealed.object_id}/chunks/0").status_code == 404
@@ -142,7 +142,7 @@ def test_a_workspace_copy_stored_before_is_read_by_nobody(checkpoints: Checkpoin
         assert client.get(f"/v1/device/contexts/{copy.object_id}/chunks/0").status_code == 404
     browser = scene.writer.browser
     assert error(browser.get(f"/v1/tasks/{task}/logs/{copy.object_id}")) == NOT_FOUND
-    assert browser.get(f"/v1/tasks/{task}/contexts").json() == {"contexts": []}
+    assert browser.get(f"/v1/tasks/{task}/contexts").json() == {"contexts": [], "archives": []}
     assert kinds(checkpoints) == {copy.object_id: "workspace"}
 
 

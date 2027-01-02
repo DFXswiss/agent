@@ -6175,6 +6175,7 @@
    "/properties/workvms_total/maximum": "page"
   },
   "contracts/api/task-contexts.response.json": {
+   "/properties/archives/maxItems": "answer",
    "/properties/contexts/items/properties/chunks/maximum": "integer",
    "/properties/contexts/maxItems": "answer"
   },

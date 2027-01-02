@@ -2,8 +2,10 @@
 
 **Upload** (`PUT /v1/device/contexts/{object}/chunks/{index}` `{session_id, ct}`, `device:session`): the session must
 exist (`404 not_found`), run or have run on the calling device and lie in a workgroup the device is assigned to
-(`403 forbidden`, rule E7 of events), and be a main session (`400 request_invalid` at `/session_id`; subagents are
-not checkpointed). The first chunk creates the object (`uploading`) for that session and device; another session or
+(`403 forbidden`, rule E7 of events). A main session's object is a checkpoint of its task; a subagent's is the final
+archive of its conversation (ADR-5806 step 4, `agent_hub.contexts.archives`), taken once when it ends, with the same
+pieces, limits and quotas.
+The first chunk creates the object (`uploading`) for that session and device; another session or
 device under the same object ID is `409 id_conflict`. A chunk is stored once: the identical bytes again answer
 `replayed: true`, other bytes at a stored index (or any chunk after the commit) `409 id_conflict`. A sealed chunk is
 at least 29 bytes (`400 request_invalid` at `/ct`) and at most `CHUNK_CT_BYTES` (`413 size_exceeded`). Quotas
@@ -46,12 +48,16 @@ A deleted checkpoint, log or upload moves to `hub.context_object_removed` (rule 
 complete checkpoint of the same session supersedes it - the last checkpoint of each session, logs and uploads keep
 them, the checkpoints this commit supersedes do not (decision B of 2026-12-14, migration
 `20261214164822_narrow_archives`, decided at the commit).
+The commit of a subagent's archive keeps per conversation instead: it deletes the complete archives of that session
+beyond the newest `AGENT_HUB_CONTEXT_KEEP`, never a checkpoint of the task or the archive of another subagent, and
+marks the session's archive `complete` (`archives.prune`, `archives.completed`); its audit row is the same.
 
 **Newest first** means: ordered by the creation time of the checkpoint's session at the hub, then by the object ID
 (UUIDv7, chosen by the session's own device), both descending - never by a device clock or by the time of the commit.
 A checkpoint of an earlier session that a device uploads late (it was offline while the task went on elsewhere) never
 supersedes or displaces those of its successor. The same order lists a task's checkpoints, picks the `context` of the
-device state and decides what the pruning keeps.
+device state and decides what the pruning keeps. It reads main sessions only: the archive of a subagent is no
+checkpoint of its task.
 
 **Download** (`GET /v1/device/contexts/{object}` and `…/chunks/{index}`, `device:wg`): a complete checkpoint of a
 workgroup the device is assigned to - a restore may run on any device of the workgroup; anything else (a log too) is
@@ -151,7 +157,7 @@ import psycopg
 
 from agent_hub.audit import pieces, recorder
 from agent_hub.audit.chain import AuditRow, DetailValue, append_audit, append_audits
-from agent_hub.contexts import same, watch
+from agent_hub.contexts import archives, same, watch
 from agent_hub.crypto import context
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
@@ -172,9 +178,10 @@ COMMIT_LOCK = 742180234
 """First key of the two-key advisory lock that serialises the commits (and their pruning) of one task."""
 _NEWEST_FIRST = (
     " FROM hub.context_object o JOIN hub.session s ON s.id = o.session_id WHERE o.task_id = %s"
-    " AND o.state = 'complete' AND o.kind = 'context' ORDER BY s.created_at DESC, s.id DESC, o.id DESC"
+    " AND o.state = 'complete' AND o.kind = 'context' AND s.depth = 0"
+    " ORDER BY s.created_at DESC, s.id DESC, o.id DESC"
 )
-"""The complete checkpoints of a task, newest first (module docstring)."""
+"""The complete checkpoints of a task's main sessions, newest first (module docstring)."""
 UNPINNED = (
     "NOT EXISTS (SELECT 1 FROM hub.session p WHERE p.task_id = o.task_id AND p.restore_object = o.id"
     " AND NOT EXISTS (SELECT 1 FROM hub.context_object q WHERE q.session_id = p.id AND q.kind = 'context'"
@@ -349,7 +356,7 @@ def put_chunk(
         raise _invalid("/ct")
     if len(ct) > context.CHUNK_CT_BYTES:
         raise HubError("size_exceeded", status=413)
-    session = own_session(connection, view, device, session_id)
+    session = own_session(connection, view, device, session_id, main=False)  # a subagent's final archive as well
     # The no-op update locks an existing row and returns it in the same statement (it cannot vanish in between).
     row = cast(
         tuple[Any, ...],
@@ -510,11 +517,18 @@ def commit(
     )
     # One commit of the task at a time: each prunes with every other completed checkpoint in view.
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s, hashtext(%s))", (COMMIT_LOCK, str(row[2])))
-    pruned = connection.execute(
-        "DELETE FROM hub.context_object o WHERE o.id IN (SELECT o.id" + _NEWEST_FIRST + " OFFSET %s)"
-        " AND o.id <> %s AND " + UNPINNED + " RETURNING o.id",
-        (row[2], keep, object_id),
-    ).fetchall()
+    child = archives.is_child(connection, row[3])
+    if child:
+        # the final archive of a subagent is kept per conversation: only older ones of the same session go
+        pruned = len(archives.prune(connection, task_id=row[2], session_id=row[3], object_id=object_id, keep=keep))
+    else:
+        pruned = len(
+            connection.execute(
+                "DELETE FROM hub.context_object o WHERE o.id IN (SELECT o.id" + _NEWEST_FIRST + " OFFSET %s)"
+                " AND o.id <> %s AND " + UNPINNED + " RETURNING o.id",
+                (row[2], keep, object_id),
+            ).fetchall()
+        )
     saved = AuditRow(
         at=now,
         actor_kind="device",
@@ -528,9 +542,11 @@ def commit(
         device_id=device,
         target_kind=row[14],
         target_id=str(object_id),
-        detail={"chunks": int(row[6]), "size": int(row[7]), "pruned": len(pruned)},
+        detail={"chunks": int(row[6]), "size": int(row[7]), "pruned": pruned},
     )
     append_audits(connection, [*pieces.due_at_commit(connection, pieces.CHECKPOINT, object_id, now), saved])
+    if child:
+        archives.completed(connection, session_id=row[3], object_id=object_id, now=now)  # after the audit lock
     return {"completed_at": format_time(now), "replayed": False}
 
 
@@ -590,7 +606,8 @@ def task_log_chunk(connection: Connection, task_id: UUID, object_id: UUID, index
 
 
 def task_contexts(connection: Connection, task_id: UUID, limit: int) -> dict[str, Any]:
-    """The complete checkpoints of a task, newest first (`GET /v1/tasks/{task}/contexts`)."""
+    """The complete checkpoints of a task's main sessions, newest first, and the state of the final archive of each of
+    its subagents that ended (`archives.listed`; `GET /v1/tasks/{task}/contexts`)."""
     rows = connection.execute(
         "SELECT o.id, o.session_id, o.author_id, o.epoch, o.chunks, o.size, o.digest, o.created_at, o.completed_at"
         + _NEWEST_FIRST
@@ -611,7 +628,8 @@ def task_contexts(connection: Connection, task_id: UUID, limit: int) -> dict[str
                 "completed_at": format_time(row[8]),
             }
             for row in rows
-        ]
+        ],
+        "archives": archives.listed(connection, task_id, limit),
     }
 
 

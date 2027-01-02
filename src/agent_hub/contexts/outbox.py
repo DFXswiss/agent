@@ -49,6 +49,10 @@ covers, and a greater one (`terminal_attaches`, `agent_hub.terminal.routes`) kee
 proves neither: it is of an older runner, and its task is not closed on it. A subagent's session is refused. The rules
 that close a task read it (`agent_hub.tasks.pending.unsaved_sql`), and a close that waited for the report is looked at
 right after the commit (`_WAITED`, `completion.report_holds`).
+
+What became of the final archive of a subagent that ended (ADR-5806 step 4): for `session.archive {state, reason?,
+unsaved?, object_id?}` it stores the report on the session row (`agent_hub.contexts.archives.reported`, which holds
+the rules of which report counts). A main session is refused, and so is `taken` or `refused` without its object.
 """
 
 from __future__ import annotations
@@ -62,6 +66,7 @@ from typing import cast
 from uuid import UUID
 
 from agent_hub.attention import store as attention
+from agent_hub.contexts import archives
 from agent_hub.errors import HubError
 from agent_hub.jobs import wake
 from agent_hub.outbox.base import Handler, ItemContext, moment
@@ -95,6 +100,7 @@ checkpoint without workspace (the hub stores no copies of code, ADR-072 addendum
 MOVED_REASON = "golden_switch"
 """`context_reason` of a complete restore after the session's VM was switched to a newer golden (ADR-093 section 4)."""
 SESSION_REST = "session.rest"
+SESSION_ARCHIVE = "session.archive"
 REST_STATES = ("idle", "suspended", "stopped", "failed")
 _REST = (
     "UPDATE hub.session s SET rest_seq = t.seq, rest_workspace = %(workspace)s, rest_terminal = %(terminal)s,"
@@ -204,13 +210,37 @@ def session_rest(item: ItemContext, body: AuditBody) -> None:
             item.after.append(_book_reports)
 
 
+def session_archive(item: ItemContext, body: AuditBody) -> None:
+    """Keep what a device reports about the final archive of a subagent that ended (ADR-5806 step 4,
+    `archives.reported`): only for a subagent's session, and `taken` and `refused` name their object
+    (`400 request_invalid` otherwise, the item is `rejected`)."""
+    if body.action != SESSION_ARCHIVE:
+        return
+    if body.session_id is None:
+        raise HubError("request_invalid")
+    state = body.detail["state"]
+    named = body.detail.get("object_id")
+    if not archives.is_child(item.connection, body.session_id) or (state != archives.NONE and named is None):
+        raise HubError("request_invalid")
+    archives.reported(
+        item.connection,
+        session_id=body.session_id,
+        state=state,
+        reason=body.detail.get("reason"),
+        unsaved=body.detail.get("unsaved"),
+        object_id=None if named is None else UUID(named),
+        now=item.push.now,
+    )
+
+
 def audit(item: ItemContext, body: AuditBody) -> None:
-    """The audit actions of this area: the restore outcomes, the "no PR" mark, the facts of a conversation and what a
-    device proved about a session at rest."""
+    """The audit actions of this area: the restore outcomes, the "no PR" mark, the facts of a conversation, what a
+    device proved about a session at rest and what became of a subagent's final archive."""
     restore_outcome(item, body)
     pr_missing(item, body)
     context_fact(item, body)
     session_rest(item, body)
+    session_archive(item, body)
 
 
 HANDLERS: Mapping[str, Handler] = {"audit": audit}

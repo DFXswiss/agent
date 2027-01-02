@@ -135,7 +135,8 @@ def test_only_the_device_of_the_session_in_an_assigned_workgroup_uploads(checkpo
     assert error(checkpoints.put(new_id(), 0, unplaced, sealed.chunks[0])) == forbidden
     _task, outside = checkpoints.scene.start_session(wg=checkpoints.scene.draft.default_wg)
     assert error(checkpoints.put(new_id(), 0, outside, sealed.chunks[0])) == forbidden
-    # an ended session still uploads (its final checkpoint), a subagent session never
+    # an ended session still uploads (its final checkpoint), and so does a subagent's session (its final archive,
+    # ADR-5806 step 4; `test_archives.py`)
     desk.execute("UPDATE hub.session SET state = 'stopped', ended_at = %s WHERE id = %s", desk.hub.clock(), session)
     checkpoints.upload(sealed, session)
     child = new_id()
@@ -151,10 +152,8 @@ def test_only_the_device_of_the_session_in_an_assigned_workgroup_uploads(checkpo
         session,
         desk.hub.clock(),
     )
-    assert error(checkpoints.put(new_id(), 0, child, sealed.chunks[0])) == (
-        400,
-        {"error": "request_invalid", "detail": {"pointers": ["/session_id"]}},
-    )
+    assert error(checkpoints.put(new_id(), 0, child, sealed.chunks[0])) == (200, {"replayed": False})
+    assert error(checkpoints.put(new_id(), 0, child, sealed.chunks[0], checkpoints.scene.other_device)) == forbidden
     # only the author commits, and only while it is assigned to the workgroup
     assert error(checkpoints.commit(sealed, checkpoints.scene.other_device)) == forbidden
     default = checkpoints.scene.draft.default_wg
@@ -542,7 +541,8 @@ def test_the_list_for_a_browser_and_for_the_users_agent(checkpoints: Checkpoints
                 "created_at": created,
                 "completed_at": created,
             }
-        ]
+        ],
+        "archives": [],
     }
     path = f"/v1/tasks/{task}/contexts"
     agent = agent_client(hub, UUID(scene.reader.id))

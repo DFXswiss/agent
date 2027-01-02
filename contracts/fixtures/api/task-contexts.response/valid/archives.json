@@ -1,0 +1,55 @@
+{
+  "contexts": [],
+  "archives": [
+    {
+      "session_id": "01930033-0000-7000-8000-000000000011",
+      "retry_of": null,
+      "session_state": "stopped",
+      "state": "complete",
+      "reason": null,
+      "unsaved": 2,
+      "object_id": "01930033-0000-7000-8000-000000000021",
+      "at": "2026-12-30T10:00:00.000Z"
+    },
+    {
+      "session_id": "01930033-0000-7000-8000-000000000012",
+      "retry_of": "01930033-0000-7000-8000-000000000011",
+      "session_state": "stopped",
+      "state": "taken",
+      "reason": null,
+      "unsaved": 0,
+      "object_id": "01930033-0000-7000-8000-000000000022",
+      "at": "2026-12-30T10:00:00.000Z"
+    },
+    {
+      "session_id": "01930033-0000-7000-8000-000000000013",
+      "retry_of": null,
+      "session_state": "failed",
+      "state": "none",
+      "reason": "export_refused:error=state_conflict:cause=unknown",
+      "unsaved": null,
+      "object_id": null,
+      "at": "2026-12-30T10:00:00.000Z"
+    },
+    {
+      "session_id": "01930033-0000-7000-8000-000000000014",
+      "retry_of": null,
+      "session_state": "stopped",
+      "state": "refused",
+      "reason": "upload_refused:code=quota_exceeded",
+      "unsaved": null,
+      "object_id": "01930033-0000-7000-8000-000000000023",
+      "at": "2026-12-30T10:00:00.000Z"
+    },
+    {
+      "session_id": "01930033-0000-7000-8000-000000000015",
+      "retry_of": null,
+      "session_state": "stopped",
+      "state": null,
+      "reason": null,
+      "unsaved": null,
+      "object_id": null,
+      "at": null
+    }
+  ]
+}

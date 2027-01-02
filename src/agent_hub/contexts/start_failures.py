@@ -197,7 +197,7 @@ _NEWEST_MANY = (
     "SELECT w.task_id::text, n.id, n.session_id, n.created_at, n.size FROM unnest(%s::uuid[]) AS w(task_id)"
     " CROSS JOIN LATERAL (SELECT o.id, o.session_id, o.created_at, o.size FROM hub.context_object o"
     " JOIN hub.session s ON s.id = o.session_id WHERE o.task_id = w.task_id AND o.state = 'complete'"
-    " AND o.kind = 'context' ORDER BY s.created_at DESC, s.id DESC, o.id DESC LIMIT 1) n"
+    " AND o.kind = 'context' AND s.depth = 0 ORDER BY s.created_at DESC, s.id DESC, o.id DESC LIMIT 1) n"
 )
 """`store.newest` of every named task at once, in its order (`store._NEWEST_FIRST`), each task by its index."""
 _SESSIONS_MANY = (

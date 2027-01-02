@@ -71,7 +71,8 @@ CATEGORIES: dict[str, str] = {
     "release",
     "contexts": "Context checkpoints (ADR-072): IDs, epoch, chunk counts, sizes, digest and chunk hashes, the signed "
     "manifest, times; pull-request links: opaque tag, epoch, task and session or the user who linked it, the sealed "
-    "body of fixed length (ADR-084); restore outcomes",
+    "body of fixed length (ADR-084); restore outcomes; what became of the final archive of a subagent's session "
+    "(ADR-5806 step 4): state, reason code, a count of files, object and time",
     "attachments": "Attachments of prompts (ADR-109): object, workgroup, organization and uploading user IDs, chunk "
     "count, sizes, chunk hashes and the digest, upload and commit times",
     "profiles": "Rights profiles (ADR-094): names of own profiles, the operation types they allow, their read reach, "
@@ -474,7 +475,8 @@ session: tasks | id:uuid task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid devic
   turn_failed_at:time turn_finished_at:time answered_at:time context_fact_received_at:time retry_wait_until:time
   retry_wait_at:time requested_by_role:flag@profiles retry_of:uuid active_at:time parent_device_id:uuid
   join_vm_id:code meaning:json checked_turn_seq:number rest_seq:number rest_workspace:code rest_terminal:flag
-  rest_at:time worked_turn_seq:number terminal_attaches:number rest_attaches:number
+  rest_at:time worked_turn_seq:number terminal_attaches:number rest_attaches:number archive_state:code@contexts
+  archive_reason:code@contexts archive_unsaved:number@contexts archive_object_id:uuid@contexts archive_at:time@contexts
 session_ping: notifications | id:uuid session_id:uuid kind:code level:code ref:code created_at:time
   delivered_at:time attempts:number next_at:time gave_up_at:time gave_up_reason:code step_ended_at:time
 step_wake_cursor: notifications | id:number looked_at:time
