@@ -10,12 +10,13 @@ import importlib.util
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.error
 import urllib.request
-from decimal import Decimal
 from email.message import Message
+from fractions import Fraction
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -41,12 +42,15 @@ m = load()
 
 T0, T90, T300 = "2027-01-01T10:00:00Z", "2027-01-01T10:01:30Z", "2027-01-01T10:05:00Z"
 FILES: dict[str, Any] = {
-    "check.yml": {"on": "push", "jobs": {"test": {"steps": [{"run": "make test"}]}}},
+    "check.yml": {
+        "on": {"push": {"branches": ["develop"]}, "pull_request": {"branches": ["develop"]}},
+        "jobs": {"test": {"steps": [{"run": "make test"}]}},
+    },
     "ship.yml": {
-        "on": "push",
+        "on": {"push": {"branches": ["develop", "main"]}},
         "jobs": {"test": {"steps": [{"run": "make test"}]}, "roll": {"name": "Deploy app", "steps": [{"run": "x"}]}},
     },
-    "gate.yml": {"on": "pull_request", "jobs": {"gate": {}}},
+    "gate.yml": {"on": {"pull_request": {"branches": ["main"]}}, "jobs": {"gate": {}}},
     "hand.yaml": {"on": "workflow_dispatch", "jobs": {"a": {}}},
 }
 RECORD: dict[str, Any] = {
@@ -102,10 +106,15 @@ def repo(tmp_path: Path) -> Path:
     (tmp_path / ".agent" / "ci.json").write_text('{"checks": [{"name": "lint"}]}')
     (tmp_path / "docs").mkdir()
     m.write(tmp_path, RECORD)
-    for args in (["init", "-q", "-b", "develop"], ["add", "."], ["commit", "-q", "-m", "Base."]):
-        who = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
-        subprocess.run(["git", "-C", str(tmp_path), *who, *args], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "init", "-q", "-b", "develop"], check=True)
+    commit(tmp_path, "Base.")
     return tmp_path
+
+
+def commit(repo: Path, message: str) -> None:
+    for args in (["add", "."], ["commit", "-q", "-m", message]):
+        who = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+        subprocess.run(["git", "-C", str(repo), *who, *args], check=True)
 
 
 def test_the_table_shows_times_brackets_dashes_and_the_total() -> None:
@@ -118,13 +127,27 @@ def test_an_incomplete_total_says_so_and_a_bracketed_time_is_left_out() -> None:
     assert m.total(RECORD, "main") == 0
 
 
-def test_the_mean_is_rounded_up_to_one_decimal() -> None:
+def test_a_time_is_shown_rounded_up_to_one_decimal() -> None:
     """A mean of 3:01 is over the limit, so its cell must not read 3.0."""
-    assert m.minutes({"runs": [[1, "push", T0, "2027-01-01T10:03:00Z"]]}) == Decimal("3.0")
+    assert m.cell_text({"runs": [[1, "push", T0, "2027-01-01T10:03:00Z"]]}) == "3.0 min"
     over = {"runs": [[1, "push", T0, "2027-01-01T10:03:01Z"]]}
-    assert m.minutes(over) == Decimal("3.1")
-    assert m.over_limit(record(PR=over)) == [("check", "PR", Decimal("3.1"))]
+    assert m.cell_text(over) == "3.1 min"
+    assert m.over_limit(record(PR=over)) == [("check", "PR", Fraction(181, 60))]
     assert m.minutes({"runs": []}) is None
+
+
+def test_a_total_adds_the_exact_times_before_it_is_rounded() -> None:
+    """Four runs of together 599 seconds are within 10 minutes, though each of them is shown rounded up."""
+
+    def rows(*seconds: int) -> dict[str, Any]:
+        ends = [f"2027-01-01T10:{one // 60:02d}:{one % 60:02d}Z" for one in seconds]
+        cells = [{"PR": {"runs": [[1, "push", T0, end]]}} for end in ends]
+        return {"rows": [{"name": str(n), "files": [f"{n}.yml"], "cells": cell} for n, cell in enumerate(cells)]}
+
+    assert m.total_text(rows(151, 149, 149, 150), "PR") == "10.0 min"
+    assert m.judge(rows(151, 149, 149, 150), rows(149, 149, 149, 150), {"0.yml"}) == ([], [])
+    over = m.judge(rows(153, 149, 149, 150), rows(149, 149, 149, 150), {"0.yml"})
+    assert over == (["Total, PR: 10.1 min, at most 10 min"], [])
 
 
 def test_a_correct_repository_passes_and_its_open_defect_is_only_named(
@@ -163,32 +186,128 @@ def test_every_workflow_file_and_platform_check_is_named_exactly_once() -> None:
 def test_brackets_need_a_job_that_deploys() -> None:
     row = RECORD["rows"][1]
     assert m.deploy_errors(row, FILES) == []
-    assert m.deploy_errors({**row, "deploy_jobs": ["test"]}, FILES) == ["ship: the job test carries out no deployment"]
-    assert m.deploy_errors({**row, "deploy_jobs": ["gone"]}, FILES) == ["ship: no job gone in its workflow files"]
+    assert m.deploy_errors({**row, "deploy_jobs": ["test"]}, FILES) == [
+        "ship: the job test carries out no deployment, or has checks in it"
+    ]
+    for gone in ("gone", "roll/gone"):
+        assert m.deploy_errors({**row, "deploy_jobs": [gone]}, FILES) == [f"ship: no job {gone} in its workflow files"]
     assert m.record_errors(record(PR={"deploy": {"mean": "9.0"}})) == [
         "check, PR: brackets, but the row names no deployment job"
     ]
 
 
-def test_only_what_a_job_names_or_runs_makes_it_a_deployment() -> None:
-    def job_with(**step: str) -> dict[str, Any]:
-        return {"steps": [step]}
+@pytest.mark.parametrize(
+    ("name", "step", "expected"),
+    [
+        ("image", {"uses": "docker/build-push-action@v6", "with": {"push": True}}, True),
+        ("image", {"uses": "docker/build-push-action@v6", "with": {"outputs": "type=image,push=true"}}, True),
+        # an image that is only built is the check that it builds
+        ("image", {"uses": "docker/build-push-action@v6"}, False),
+        ("image", {"uses": "docker/build-push-action@v6", "with": {"push": False}}, False),
+        ("site", {"run": "set -e\nnpx wrangler pages deploy dist"}, True),
+        ("site", {"uses": "actions/deploy-pages@v4"}, True),
+        ("results", {"uses": "EnricoMi/publish-unit-test-result-action@v2"}, False),
+        ("image", {"run": "docker push image"}, True),
+        ("image", {"run": "docker buildx build \\\n  --tag image \\\n  --push ."}, True),
+        ("image", {"run": "# docker push image\npublish(verdict)"}, False),
+        ("site", {"run": "npx wrangler deploy --dry-run"}, False),
+        # by its ID alone, but never by the name of a step
+        ("deploy", {"run": "./ship.sh"}, True),
+        ("deploy-test", {"run": "./ship.sh"}, True),
+        ("lint", {"name": "Check the deploy environments", "run": "npm run check:deploy-environments"}, False),
+        # a job with checks in it is no deployment, whatever else it does
+        ("deploy", {"run": "npm run test:e2e\nnpx wrangler deploy"}, False),
+        ("test-and-deploy", {"run": "./all.sh && docker push image"}, False),
+        ("deploy-check", {"run": "./all.sh"}, False),
+    ],
+)
+def test_a_job_is_a_deployment_by_what_it_does(name: str, step: dict[str, Any], expected: bool) -> None:
+    assert m.deploys(name, {"steps": [step]}, {}) is expected
 
-    assert m.deploys("roll-out", job_with(uses="docker/build-push-action@v6"))
-    assert m.deploys("a", {"uses": "./.github/workflows/deploy.yml"})
-    assert m.deploys("a", job_with(run="set -e\nnpx wrangler pages deploy dist"))
-    assert m.deploys("a", job_with(run="docker push image"))
-    assert not m.deploys("a", job_with(run="# docker push image\npublish(verdict)"))
+
+def test_no_job_of_a_release_check_is_a_deployment() -> None:
     gate = yaml.safe_load((ROOT / ".github/workflows/platform-release-gate.yml").read_text(encoding="utf-8"))["jobs"]
-    assert not any(m.deploys(name, body) for name, body in gate.items())
+    assert not any(m.exempt(name, gate, {}) for name in gate)
     row = {**RECORD["rows"][1], "release": True}
     assert m.deploy_errors(row, FILES) == ["ship: a release check is no deployment"]
+
+
+def test_a_build_is_exempt_only_when_a_deployment_waits_for_it() -> None:
+    jobs = {
+        "verify": {"name": "Lint and test"},
+        "build-app": {"steps": [{"run": "npm run build"}]},
+        "build-lint": {"name": "Lint and build"},
+        "bundle": {"needs": "build-app"},
+        "deploy": {"needs": ["verify", "bundle", "build-lint"], "steps": [{"run": "npx wrangler pages deploy dist"}]},
+        "build-docs": {"steps": [{"run": "make docs"}]},
+    }
+    assert {name for name in jobs if m.exempt(name, jobs, {})} == {"build-app", "deploy"}
+
+
+CALLED: dict[str, Any] = {
+    "release.yml": {
+        "on": "workflow_call",
+        "jobs": {"test": {}, "push": {"name": "Push", "steps": [{"run": "docker push image"}]}},
+    },
+    "caller.yml": {"on": "push", "jobs": {"ship": {"name": "Ship", "uses": "./.github/workflows/release.yml"}}},
+    "foreign.yml": {"on": "push", "jobs": {"ship": {"uses": "o/r/.github/workflows/deploy.yml@v1"}}},
+}
+
+
+def test_the_tests_of_a_called_workflow_are_no_deployment() -> None:
+    def errors(file: str, path: str, files: dict[str, Any] = CALLED) -> list[str]:
+        found: list[str] = m.deploy_errors({"name": "x", "files": [file], "deploy_jobs": [path]}, files)
+        return found
+
+    assert errors("caller.yml", "ship/push") == []
+    for path in ("ship", "ship/test"):
+        assert "has checks in it" in errors("caller.yml", path)[0]
+    assert "name those that do as `ship/<job>`" in errors("caller.yml", "ship")[0]
+    only = {**CALLED, "release.yml": {"jobs": {"push": CALLED["release.yml"]["jobs"]["push"]}}}
+    assert errors("caller.yml", "ship", only) == []
+    # the jobs of another repository's workflow cannot be read, so each is named and known by its name
+    assert "has checks in it" in errors("foreign.yml", "ship")[0]
+    assert errors("foreign.yml", "ship/deploy") == []
+    assert "has checks in it" in errors("foreign.yml", "ship/test")[0]
+
+
+def test_the_measurement_keeps_the_tests_of_a_called_workflow_apart() -> None:
+    row = {"name": "x", "files": ["caller.yml"], "deploy_jobs": ["ship/push"], "cells": {"main": {}}}
+    patterns = m.job_patterns(row, CALLED)
+    jobs = [job("Ship / test", T0, T90), job("Ship / Push (arm)", T90, T300)]
+    assert m.spans(run(0, "push", "main"), jobs, patterns) == ([0, "push", T0, T90], [0, "push", T90, T300])
+    assert m.leaves_checks(m.jobs_in(CALLED, ["caller.yml"]), CALLED, ["ship/push"])
+    assert not m.leaves_checks(m.jobs_in(CALLED, ["caller.yml"]), CALLED, ["ship/push", "ship/test"])
 
 
 def test_a_malformed_record_fails_by_name_and_computes_nothing(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     (repo / m.RECORD).write_text(json.dumps(record(PR={"mean": "about 5"})))
     assert m.main(["--root", str(repo), "check"]) == 1
     assert "the reading about 5 is no time in minutes" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "{",
+        "[]",
+        "{}",
+        json.dumps({**RECORD, "release": None}),
+        json.dumps(record(PR=None)),
+        json.dumps(record(PR={"deploy": None}, develop={"runs": [[1, "push", T0]]})),
+        json.dumps(record(PR={"runs": [[1, "push", T0, "soon"]]})),
+    ],
+)
+def test_a_record_of_a_wrong_shape_is_a_named_error(text: str, repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (repo / m.RECORD).write_text(text)
+    assert m.main(["--root", str(repo), "check"]) == 1
+    assert "shape" in capsys.readouterr().out
+
+
+def test_a_broken_workflow_file_is_a_named_error(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (repo / m.WORKFLOWS / "check.yml").write_text("on: [push\n")
+    assert m.main(["--root", str(repo), "check"]) == 1
+    assert "or a workflow file has a wrong shape (ParserError" in capsys.readouterr().out
 
 
 def test_a_wrong_record_is_named() -> None:
@@ -213,14 +332,131 @@ def test_a_wrong_record_is_named() -> None:
 def test_a_limit_is_red_only_for_the_change_that_breaks_it() -> None:
     slow, base = record(PR={"mean": "4.0"}), record(PR={"mean": "3.5"})
     text = ["check, PR: 4.0 min, at most 3 min"]
-    touched = {".github/workflows/check.yml"}
+    touched = {"check.yml"}
     assert m.judge(slow, base, touched) == (text, [])
-    assert m.judge(slow, None, touched) == (text, [])
     # the workflow is not touched, or the change makes it no slower
-    assert m.judge(slow, base, {"src/x.py"}) == ([], text)
+    assert m.judge(slow, base, {"ship.yml"}) == ([], text)
     assert m.judge(slow, slow, touched) == ([], text)
     # exactly the limit passes
     assert m.judge(record(PR={"mean": "3.0"}), None, touched) == ([], [])
+
+
+def test_a_time_the_base_did_not_measure_is_an_open_defect() -> None:
+    slow, touched = record(PR={"mean": "4.0"}), {"check.yml"}
+    text = ["check, PR: 4.0 min, at most 3 min"]
+    # the pull request that adopts the table, and the first measurement of a cell
+    assert m.judge(slow, None, touched) == ([], text)
+    assert m.judge(slow, record(PR={"runs": []}), touched) == ([], text)
+    # a row with a new name keeps its time
+    renamed = copy.deepcopy(slow)
+    renamed["rows"][0]["name"] = "new name"
+    assert m.judge(renamed, slow, touched) == ([], ["new name, PR: 4.0 min, at most 3 min"])
+    assert m.judge(renamed, record(PR={"mean": "3.5"}), touched)[0] == ["new name, PR: 4.0 min, at most 3 min"]
+    # a new workflow, or one that starts in a new column, brings all of its time
+    assert m.judge(slow, record(develop={"mean": "1.0"}), touched) == (text, [])
+    assert m.judge(slow, {**RECORD, "rows": RECORD["rows"][1:]}, touched) == (text, [])
+
+
+def test_only_the_platform_check_a_change_touches_is_judged(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    def write(lint: str, types: str, command: str) -> None:
+        found = copy.deepcopy(RECORD)
+        for name, mean in (("lint", lint), ("types", types)):
+            found["rows"].append({"name": name, "files": [f"agent/{name}"], "cells": {"PR": {"mean": mean}}})
+        found["others"].remove("agent/lint")
+        m.write(repo, found)
+        checks = [{"name": "lint", "command": command}, {"name": "types"}]
+        (repo / ".agent" / "ci.json").write_text(json.dumps({"checks": checks}))
+
+    write("2.0", "2.0", "old")
+    commit(repo, "Two platform checks.")
+    subprocess.run(["git", "-C", str(repo), "branch", "base"], check=True)
+    write("3.5", "3.6", "new")
+    assert m.main(["--root", str(repo), "check", "--base", "base"]) == 1
+    out = capsys.readouterr().out
+    assert "::error title=CI workflow table::lint, PR: 3.5 min, at most 3 min" in out
+    assert "::warning title=CI workflow table, open defect::types, PR: 3.6 min, at most 3 min" in out
+
+
+def test_an_error_the_base_already_has_is_an_open_defect(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (repo / m.WORKFLOWS / "late.yml").write_text("on: workflow_dispatch\n")
+    (repo / m.TABLE).write_text("by hand\n")
+    commit(repo, "A wrong table.")
+    subprocess.run(["git", "-C", str(repo), "branch", "base"], check=True)
+    (repo / "readme").write_text("x")
+    commit(repo, "Another change.")
+    args = ["--root", str(repo), "check", "--base", "base"]
+    assert m.main(args) == 0
+    out = capsys.readouterr().out
+    assert "open defect::nothing names late.yml" in out
+    assert f"open defect::{m.STALE}" in out
+    assert m.main(args[:3]) == 1  # a push has no base: the error is red on the branch itself
+    # a new error is the change's own, and who writes the table writes it right
+    (repo / m.WORKFLOWS / "new.yml").write_text("on: workflow_dispatch\n")
+    (repo / m.TABLE).write_text("by hand again\n")
+    capsys.readouterr()
+    assert m.main(args) == 1
+    out = capsys.readouterr().out
+    assert "::error title=CI workflow table::nothing names new.yml" in out
+    assert f"::error title=CI workflow table::{m.STALE}" in out
+    assert "open defect::nothing names late.yml" in out
+
+
+def test_a_workflow_that_starts_by_itself_cannot_stay_below_the_table(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (repo / m.WORKFLOWS / "hand.yaml").write_text("on: {push: {branches: [main]}}\njobs: {a: {}}\n")
+    assert m.main(["--root", str(repo), "check", "--base", "develop"]) == 1
+    assert "hand.yaml starts by itself (main) and belongs to a row" in capsys.readouterr().out
+
+
+def test_where_a_workflow_starts_is_held_against_the_table() -> None:
+    def errors(on: Any, jobs: Any = None, **more: Any) -> list[str]:
+        files = {**FILES, "hand.yaml": {"on": on, "jobs": jobs or {"a": {}}}, **more}
+        found: list[str] = m.start_errors(RECORD, files)
+        return found
+
+    def starting(where: str) -> list[str]:
+        return [f"hand.yaml starts by itself ({where}) and belongs to a row"]
+
+    assert m.start_errors(RECORD, FILES) == []
+    assert errors("push") == starting("develop, main, staging")
+    assert errors({"push": {"branches": ["**", "!develop", "!staging"]}}) == starting("main")
+    assert errors({"push": {"branches-ignore": ["develop", "main"]}}) == starting("staging")
+    assert errors({"push": {"tags": ["v*"]}}) == []
+    assert errors(["pull_request"]) == starting("PR")
+    assert errors({"pull_request": {"branches": "staging"}}) == starting("staging")
+    assert errors({"pull_request": {"types": ["closed"]}}) == []
+    assert errors({"schedule": [{"cron": "1 * * * *"}]}) == starting("schedule")
+    assert errors({"workflow_call": None}) == []
+    # a job that is skipped or calls only such jobs starts nothing; what a condition leaves open is not judged
+    assert errors("push", {"a": {"if": False}}) == []
+    call = {"a": {"uses": "./.github/workflows/nothing.yml"}}
+    assert errors("push", call, **{"nothing.yml": {"jobs": {"n": {"if": False}}}}) == []
+    assert errors("push", {"a": {"if": "github.repository == 'o/other'"}, "b": {"needs": "a"}}) == []
+    assert errors("push", {"a": {"if": "x && (y || always() || z)"}}) == []
+    assert errors("push", {"a": {"if": "${{ github.ref == 'refs/heads/main' && always() }}"}}) == starting("main")
+    # the row of a workflow that starts on a further branch lacks a cell
+    more = {**FILES, "check.yml": {**FILES["check.yml"], "on": {"push": {"branches": ["develop", "staging"]}}}}
+    assert m.start_errors(RECORD, more) == ["check: no cell for staging, where check.yml starts by itself"]
+
+
+def test_a_workflow_switched_off_on_github_says_since_when_that_is_known() -> None:
+    files = {**FILES, "hand.yaml": {"on": "push", "jobs": {"a": {}}}}
+    assert m.start_errors({**RECORD, "disabled": {"hand.yaml": "2027-01-01"}}, files) == []
+    assert m.start_errors({**RECORD, "disabled": {"hand.yaml": ""}}, files) == [
+        "hand.yaml is disabled, without the day that was read"
+    ]
+    assert m.start_errors({**RECORD, "disabled": {"check.yml": "2027-01-01"}}, files)[0] == (
+        "check.yml is disabled and belongs to `others`"
+    )
+
+
+def test_a_repository_without_a_release_path_is_held_to_the_branches_of_its_cells() -> None:
+    row = {"name": "check", "files": ["check.yml"], "cells": {"PR": {}, "main": {}}}
+    only = {"release": {}, "rows": [row], "others": []}
+    files = {"check.yml": {"on": ["push", "pull_request"], "jobs": {"test": {}}}}
+    assert m.start_errors(only, files) == []
+    assert m.long_lived({**only, "rows": []}) == ["develop", "staging", "main"]
 
 
 def test_the_total_has_its_own_limit_and_brackets_count_in_neither() -> None:
@@ -229,8 +465,10 @@ def test_the_total_has_its_own_limit_and_brackets_count_in_neither() -> None:
     assert m.over_limit(full) == []  # 3 + 1 + 3 + 3, beside 5.8 minutes of a deployment
     full["rows"][0]["cells"]["develop"] = {"mean": "3.0"}
     full["rows"][1]["cells"]["develop"]["mean"] = "1.1"
-    assert m.over_limit(full) == [("Total", "develop", Decimal("10.1"))]
-    assert m.judge(full, None, {".github/workflows/0.yml"})[0] == ["Total, develop: 10.1 min, at most 10 min"]
+    assert m.over_limit(full) == [("Total", "develop", Fraction("10.1"))]
+    less = copy.deepcopy(full)
+    less["rows"][3]["cells"]["develop"]["mean"] = "2.8"
+    assert m.judge(full, less, {"0.yml"})[0] == ["Total, develop: 10.1 min, at most 10 min"]
 
 
 def test_a_total_is_red_only_for_a_change_that_made_its_own_workflow_slower() -> None:
@@ -239,7 +477,7 @@ def test_a_total_is_red_only_for_a_change_that_made_its_own_workflow_slower() ->
         cells = [{"name": n, "files": [f"{n}.yml"], "cells": {"PR": {"mean": mean}}} for n, mean in means.items()]
         return {"rows": cells, "others": []}
 
-    base, touched = rows("2.0", "2.0"), {".github/workflows/0.yml"}
+    base, touched = rows("2.0", "2.0"), {"0.yml"}
     text = ["Total, PR: 10.5 min, at most 10 min"]
     assert m.judge(rows("1.5", "3.0"), base, touched) == ([], text)
     assert m.judge(rows("2.5", "2.0"), base, touched) == (text, [])
@@ -250,7 +488,9 @@ def test_a_total_is_red_only_for_a_change_that_made_its_own_workflow_slower() ->
 def test_the_check_reads_the_base_from_git(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     m.write(repo, record(PR={"mean": "4.0"}, develop={"mean": "2.9"}))
     assert m.main(["--root", str(repo), "check", "--base", "develop"]) == 0
-    (repo / ".github" / "workflows" / "check.yml").write_text("on: push\njobs: {test: {}}\n")
+    (repo / ".github" / "workflows" / "check.yml").write_text(
+        "on: {push: {branches: [develop]}}\njobs: {test: {}}\n"
+    )
     assert m.main(["--root", str(repo), "check", "--base", "develop"]) == 1
     assert "::error title=CI workflow table::check, PR: 4.0 min, at most 3 min" in capsys.readouterr().out
     # without the history the change is not judged, but a wrong table still fails
@@ -296,10 +536,20 @@ def test_the_action_runs_the_script_of_its_own_commit_and_no_code_of_the_checkou
 
 def test_a_job_of_a_called_workflow_or_a_matrix_is_known_by_its_name() -> None:
     jobs = [job("Deploy app / push", T0, T90), job("Deploy app (arm)", T90, T300), job("Deploy apples", T0, T90)]
-    assert m.spans(run(1, "push", "main"), jobs, ["Deploy app"]) == (
+    assert m.spans(run(1, "push", "main"), jobs, [m.listed(["Deploy app"])]) == (
         [1, "push", "2027-01-01T10:00:01Z", T90],
         [1, "push", T0, T300],
     )
+
+
+def test_an_expression_in_the_name_of_a_deployment_job_stands_for_any_text() -> None:
+    pattern = m.listed(["Deploy ${{ matrix.app }} (${{ matrix.os }})"])
+    assert re.fullmatch(pattern, "Deploy web (linux/arm64)")
+    assert not re.fullmatch(pattern, "Test web (linux/arm64)")
+    # such a name alone would name every job, so its time counts as a check
+    assert m.listed(["${{ matrix.name }}"]) is None
+    row = {"files": ["x.yml"], "deploy_jobs": ["deploy", "gone"]}
+    assert m.job_patterns(row, {"x.yml": {"jobs": {"deploy": {"name": "${{ matrix.name }}"}}}}) == []
 
 
 def test_a_check_after_a_deployment_leaves_out_what_only_the_deployment_took() -> None:
@@ -322,6 +572,9 @@ def test_an_unmeasured_part_stays_visible_and_a_part_no_run_did_is_left_out() ->
     assert cell([], []) == {"runs": [], "deploy": {"runs": []}}
     assert m.cell_text(cell([], [])) == "not measured (not measured)"
     assert cell([], [], others=False) == {"deploy": {"runs": []}}
+    # a workflow that deploys from one branch shows no deployment in a column that had none
+    checks = m.measured(GitHub({}, []), "o/r", RECORD["rows"][1], "PR", {}, since=T0, deploy=["roll"])
+    assert checks == {"runs": []}
     one = [run(0, "push", "main")]
     assert cell(one, [job("test", T0, T90)]) == {"runs": [[0, "push", T0, T90]]}
     assert cell(one, [job("roll", T0, T90)]) == {"deploy": {"runs": [[0, "push", T0, T90]]}}
