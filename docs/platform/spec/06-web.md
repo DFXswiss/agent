@@ -5229,6 +5229,8 @@ all still shown, in these places:
   The installed hardware of the listed devices stands in the i symbol beside the heading of the devices (`platform-fleet.devices.info`), below where the values come from.
   It is the hub's `hardware_total`: the logical CPU cores, the RAM and the free of the total disk, each with "reported by n of m devices" while not every listed device reported it.
   A sum no device reported is left out, and an older hub without `hardware_total` adds nothing.
+  Below them stand the hub's sums of what used the CPU of the devices, "CPU in use: VMs 4.50 · Platform 2.00 · Rest of the host 2.50 cores" (`cpu_vms_cores`, `cpu_platform_cores`, `cpu_rest_cores`), with the same "reported by n of m devices" from `cpu_split_devices`.
+  While no device counts they read "Not measured", and an older hub without them adds no such line.
   These sums stand there only: the i symbol of the full list names the source of the rows alone, and no row or tile holds them (one place per figure, rule E-61).
   "Show all {n}" leads to the full list, {n} the hub's number of devices (`summary.devices`), never the length of the list the hub may cut.
   While the state alone narrows the rows (an order alone changes no count), the link names the hub's count of that state, "Show all {n} matches" / "Alle {n} Treffer anzeigen" ({n} from `summary.states`), whether the hub cut the list or not.
@@ -5263,10 +5265,15 @@ all still shown, in these places:
   Where the sample has no CPU, the CPU is what the hub's load measurement leaves (`free_shares.cpu`): "83% of the whole device free" with "capacity measured 08:00" (the time of that measurement) in the small line below, greyed with "(last report)" while `load.fresh` is false or the device is offline.
   On a wide screen these values stand in five columns: the ones with a second line (free capacity, CPU, memory, disk, reachability) in the first row, the time of the sample and the hardware in the second, so the page keeps within the calm-page height (C2).
   The small line of the disk also names its free space from the same sample (`disk_free_bytes`, "90 GiB free (90%)").
-  "Reachability" is a value of the sample, not a second state: "Reachable", or "Unreachable" in red while current, each with the time of the sample; "Not known" without a sample; an old report is greyed with "(last report)" and no longer red.
+  "Reachability" is a value of the sample, not a second state: "Reachable", or "Unreachable" in red while current, each with the time of the sample; "Not known" without a sample; an old report is greyed with "(last report)", without the time a second time, and no longer red.
   The reason `not_reachable` of the state stays.
   It also shows the hardware: the hardware model, the logical CPU cores (`capacity.cpus`), the installed memory (`capacity.memory_total_mib`) and the size of the VM volume (`disk_limit_bytes` of the newest sample); a value the device did not report is a dash.
-  A value of a sample past its `stale_at`, or of a device that is offline, is greyed with the words "(last report)"; a missing free capacity reads "Not known".
+  Below the cells one line over the whole width says what used the CPU in cores as the hub splits it (`cpu_split`): "CPU in use by" with "VMs 3.20 · Platform 0.40 · Rest of the host 0.60 cores", what each part means behind its i symbol (`platform-fleet.device.cpu-split.info`, C15).
+  Without the split the line reads "Not measured" (an older runner or its first round, an older hub), never 0.
+  Of a stale sample the hub gives no split, and the line reads "No current figures (last sample 08:00)".
+  It is a line and no eleventh cell, which would add a row to the page (C2).
+  A value of a sample past its `stale_at`, or of a device that is offline, is greyed with the words "(last report 08:00)", the time of that sample; a missing free capacity reads "Not known".
+  The size of the VM volume among the hardware is a size and no state of the moment, so it is not greyed.
   The charts follow in a disclosure "Free capacity and resources over time", closed by default: `GET /v1/platform/fleet/{device}/series?range=` as one chart of what is free of the device and of its CPU, memory and disk in percent per step (`free_pct`, `free_cpu_pct`, `free_memory_pct`, `free_disk_pct`, every line in the same direction), with the same range switch as the landing page.
   Its values (a disclosure closed while the device is calm, open by itself while it needs attention) show kind, the age of its values, version, uptime, the last contact as a relative time with the exact time on demand, network and the organizations.
   It names the first ten organizations, and "Show all {n}" with the hub's number (`orgs_total`) leads to `/platform/fleet/:device/orgs` (list `platform.fleet.orgs`), which reads `GET /v1/platform/fleet?part=orgs&device=` page by page, the first or the last created first.
@@ -5285,7 +5292,7 @@ all still shown, in these places:
   The values are those of the host (`08-monitoring.md` §1.2), and the i symbol beside them says so (`platform-fleet.device.values.info`, C15): values of the physical host, measured by its runner, while the VMs below have their own.
   Beside the network they show the macOS memory pressure and the host's swap as "Not measured", since no runner reports them; never a value of a VM in their place.
   The free disk of the VM volume (`capacity.disk_free_mib`) stands only while the sample names no disk, so the volume shows once (§12.3b), as on the device card.
-  The host values of the sample (network, uptime) while the sample is past its `stale_at` or the device is offline, and the free disk of the last heartbeat while the device is offline, are greyed with the words "(last report)", never shown as current (`08-monitoring.md` §1.2); a value the sample does not carry stays a dash without them.
+  The host values of the sample (network, uptime) while the sample is past its `stale_at` or the device is offline, and the free disk of the last heartbeat while the device is offline, are greyed with the words "(last report)", those of the sample with its time, never shown as current (`08-monitoring.md` §1.2); a value the sample does not carry stays a dash without them.
   Below them the region "Room for VMs" keeps measurement and reservation apart: the memory really free for VMs (`memory_measured_free_mib`, "measured"), the memory promised to VMs of what may be promised and the VMs waiting with their memory ("reserved").
   A runner before CAPACITY-STATE reports the room for new VMs already less its queue (`memory_free_mib`) instead of the measured free memory; it stands under its own name ("Room for new VMs (less its queue)"), never as measured.
   Each figure shows only where the runner reports it, the region not at all without any; for an offline device it says that the figures are its last report.

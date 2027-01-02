@@ -309,9 +309,12 @@ VM_ROW = (
 SAMPLE_ROW = (
     "INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, session_id, cpu_ratio, mem_used_bytes,"
     " mem_limit_bytes, disk_used_bytes, disk_limit_bytes, net_rx_bytes, net_tx_bytes, uptime_seconds, reachable, state,"
-    " cpus, mem_alarms) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, true, %s, %s, %s)"
+    " cpus, mem_alarms, cpu_vm_ratio, cpu_platform_ratio)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, true, %s, %s, %s, %s, %s)"
     " ON CONFLICT DO NOTHING"
 )
+DEVICE_CPU_PARTS = (2.4, 0.5)
+"""The cores of the VMs and of the platform in every device sample of the fleet (HOST-CPU-SPLIT), less than its CPU."""
 WORK_START_ROW = (
     "INSERT INTO hub.work_start (session_id, caller, ticket, cpus, memory_mib, disk_mib, kind, created_at, expires_at,"
     " retry_at, reason, operation_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
@@ -3458,7 +3461,7 @@ class Seeder:
         """One metric sample of each entity at `at` (rows without content, as the outbox stores them)."""
         rows = [
             (kind, entity, at, device, session, cpu, used, (128 if kind == "device" else 8) * GIB, 20 * GIB, 100 * GIB,
-             1_000_000, 500_000, 3600, state, cpus, alarms)
+             1_000_000, 500_000, 3600, state, cpus, alarms, *(DEVICE_CPU_PARTS if kind == "device" else (None, None)))
             for kind, entity, device, session, cpu, used, state, cpus, alarms in samples
         ]  # fmt: skip
         with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:

@@ -4331,7 +4331,7 @@ describe('platform overview: device monitoring judges the physical host only (08
     const device = await screen.findByTestId('platform-fleet.device');
     openDeviceValues();
     expect(within(device).getByTestId('platform-fleet.device.age')).toHaveAttribute('data-stale', 'true');
-    // every host value of the hour-old sample: greyed, "last report"
+    // every host value of the hour-old sample: greyed, "last report" with the time of that sample
     for (const id of [
       'platform-fleet.device.cpu',
       'platform-fleet.device.memory',
@@ -4339,7 +4339,7 @@ describe('platform overview: device monitoring judges the physical host only (08
       'platform-fleet.device.uptime',
       'platform-fleet.device.network',
     ]) {
-      expect(within(device).getByTestId(id)).toHaveTextContent(/\(last report\)$/);
+      expect(within(device).getByTestId(id)).toHaveTextContent(/\(last report .*\d\d:\d\d\)$/);
       expect(within(within(device).getByTestId(id)).getByTestId('platform-fleet.host-value')).toHaveAttribute(
         'data-stale',
         'true',
@@ -4411,8 +4411,8 @@ describe('platform overview: device monitoring judges the physical host only (08
     expect(memory).toHaveTextContent(/^Memory– of –$/);
     expect(within(memory).getByTestId('platform-fleet.host-value')).toHaveAttribute('data-stale', 'false');
     // the values the old sample does carry are greyed
-    expect(within(device).getByTestId('platform-fleet.device.cpu')).toHaveTextContent(/\(last report\)$/);
-    expect(within(device).getByTestId('platform-fleet.device.uptime')).toHaveTextContent(/\(last report\)$/);
+    expect(within(device).getByTestId('platform-fleet.device.cpu')).toHaveTextContent(/\(last report .+\)$/);
+    expect(within(device).getByTestId('platform-fleet.device.uptime')).toHaveTextContent(/\(last report .+\)$/);
   });
 
   it('greys a memory of an old sample that names its total without the bytes in use', async () => {
@@ -4433,8 +4433,52 @@ describe('platform overview: device monitoring judges the physical host only (08
     const device = await screen.findByTestId('platform-fleet.device');
     openDeviceValues();
     const memory = within(device).getByTestId('platform-fleet.device.memory');
-    expect(memory).toHaveTextContent(/^Memory– of 8\.0 GiB\(last report\)$/);
+    expect(memory).toHaveTextContent(/^Memory– of 8\.0 GiB\(last report .+\)$/);
     expect(within(memory).getByTestId('platform-fleet.host-value')).toHaveAttribute('data-stale', 'true');
+  });
+
+  it('says what used the CPU of a device in cores: measured, not measured and without current figures', async () => {
+    const now = new Date().toISOString();
+    const old = new Date(Date.now() - 3_600_000).toISOString();
+    const split = { vms: 3.2, platform: 0.4, rest: 0.6 };
+    const line = async (extra: Record<string, unknown>, locale: 'de' | 'en' = 'en') => {
+      cleanup();
+      const w = await adminWorld();
+      w.client.on(GET, () => ({
+        devices: [deviceJson({ latest: sample(now), ...extra })],
+        vms: [],
+        orgs: [],
+        summary: { ...EMPTY_SUMMARY, devices: 1, online: 1 },
+      }));
+      mount(w, at, `/platform/fleet/${DEVICE}`, {}, locale);
+      return screen.findByTestId('platform-fleet.device.cpu-split');
+    };
+    let shown = await line({ cpu_split: split });
+    expect(shown).toHaveTextContent(/^CPU in use byVMs 3\.20 · Platform 0\.40 · Rest of the host 0\.60 cores$/);
+    expect(shown).toHaveAttribute('data-measured', 'true');
+    expect(within(shown).getByTestId('platform-fleet.host-value')).toHaveAttribute('data-stale', 'false');
+    const texts = infoTexts('platform-fleet.device.cpu-split.info', shown);
+    expect(texts[0]).toMatch(/^Cores used on average between the last two measurements/);
+    expect(texts[1]).toMatch(/^“Not measured” means/);
+    // an offline device with a sample the hub still counts as fresh: greyed as its last report
+    shown = await line({ cpu_split: split, online: false });
+    expect(shown).toHaveTextContent(/0\.60 cores\(last report .+\)$/);
+    // an older runner or its first round (null) and an older hub (absent): not measured, never 0
+    for (const extra of [{ cpu_split: null }, {}]) {
+      shown = await line(extra);
+      expect(shown).toHaveTextContent(/^CPU in use byNot measured$/);
+      expect(shown).toHaveAttribute('data-measured', 'false');
+    }
+    // no sample at all: there is no time to name
+    expect(await line({ cpu_split: null, latest: null, stale: true })).toHaveTextContent(/^CPU in use byNot measured$/);
+    // a stale sample: no current figures, with the time of that sample
+    shown = await line({ cpu_split: null, latest: sample(old), stale: true });
+    expect(shown).toHaveTextContent(/^CPU in use byNo current figures \(last sample .*\d\d:\d\d\)$/);
+    // in German
+    expect(await line({ cpu_split: split }, 'de')).toHaveTextContent(
+      /^CPU genutzt vonVMs 3,20 · Plattform 0,40 · Rest des Hosts 0,60 Kerne$/,
+    );
+    expect(await line({ cpu_split: null }, 'de')).toHaveTextContent(/^CPU genutzt vonNicht gemessen$/);
   });
 
   it('shows the values alone where an older hub names no free shares, never a share of its own', async () => {
@@ -4669,6 +4713,27 @@ describe('platform overview: the installed hardware in the information of the de
     expect(text).not.toHaveTextContent('Installed hardware');
     expect(within(text).queryByTestId('platform-fleet.total')).toBeNull();
     expect(screen.queryByTestId('platform-fleet.total')).toBeNull();
+  });
+
+  it("names the hub's sums of what used the CPU with the devices counted, and \"not measured\" while none counts", async () => {
+    const cores = { cpu_vms_cores: 4.5, cpu_platform_cores: 2, cpu_rest_cores: 2.5 };
+    const none = { cpu_vms_cores: null, cpu_platform_cores: null, cpu_rest_cores: null };
+    const line = async (split: Record<string, unknown>) => {
+      cleanup();
+      const w = await adminWorld();
+      w.client.on(GET, () => fleetBody(w, { hardware_total: { ...TOTAL, ...split } }));
+      mount(w, at, '/platform/fleet');
+      await waitFor(() => expect(devices()).toHaveLength(2));
+      return totals(screen.getByTestId('platform-fleet.devices.section')).lines['cpu-split'];
+    };
+    const sums = 'CPU in use: VMs 4.50 · Platform 2.00 · Rest of the host 2.50 cores';
+    expect(await line({ ...cores, cpu_split_devices: 3 })).toBe(sums);
+    expect(await line({ ...cores, cpu_split_devices: 2 })).toBe(`${sums} (reported by 2 of 3 devices)`);
+    expect(await line({ ...none, cpu_split_devices: 0 })).toBe(
+      'CPU in use: Not measured (reported by 0 of 3 devices)',
+    );
+    // an older hub sends no such sums: no line
+    expect(await line({})).toBeUndefined();
   });
 
   it("speaks German, leaves out a sum no device reported and shows nothing without the hub's sums", async () => {

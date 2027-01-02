@@ -428,8 +428,36 @@ describe('parseFleet', () => {
       disk_total_bytes: 8000,
       disk_free_bytes: 6000,
       disk_devices: 1,
+      // HOST-CPU-SPLIT: the sums of the parts of its CPU in use
+      cpu_split: { vms: 4.5, platform: 2, rest: 2.5 },
+      cpu_split_devices: 1,
     });
     expect(device.disk_free_bytes).toBe(6000);
+    expect(device.cpu_split).toEqual({ vms: 4.5, platform: 2, rest: 2.5 });
+  });
+
+  it('takes the hub’s split of a device’s CPU as it came, and "not measured" for none or a malformed one', () => {
+    const split = (value: unknown) =>
+      parseFleet({ ...body(), devices: [deviceJson({ cpu_split: value })] }).devices[0]!.cpu_split;
+    const measured = { vms: 3.2, platform: 0.4, rest: 0 };
+    expect(split(measured)).toEqual(measured);
+    for (const bad of [null, undefined, 4, { ...measured, vms: null }, { ...measured, rest: -1 }, { vms: 1 }]) {
+      expect(split(bad), JSON.stringify(bad)).toBeNull();
+    }
+  });
+
+  it('takes the hub’s sums of the CPU split as they came, and none from an older hub', () => {
+    const total = { devices: 3, cpus: 48, cpus_devices: 2, memory_total_mib: 1, memory_devices: 3 };
+    const sums = (extra: Record<string, unknown>) =>
+      parseFleet({ ...body(), hardware_total: { ...total, ...extra } }).hardware_total;
+    const cores = { cpu_vms_cores: 4.5, cpu_platform_cores: 2, cpu_rest_cores: 2.5 };
+    expect(sums({ ...cores, cpu_split_devices: 2 })).toMatchObject({
+      cpu_split: { vms: 4.5, platform: 2, rest: 2.5 },
+      cpu_split_devices: 2,
+    });
+    const none = { cpu_vms_cores: null, cpu_platform_cores: null, cpu_rest_cores: null, cpu_split_devices: 0 };
+    expect(sums(none)).toMatchObject({ cpu_split: null, cpu_split_devices: 0 });
+    expect(sums({})).toMatchObject({ cpu_split: null, cpu_split_devices: null });
   });
 
   it('takes the hub’s free disk of a device as it came, and "not known" for none or a malformed one', () => {
@@ -441,6 +469,7 @@ describe('parseFleet', () => {
   });
 
   it('takes the hub’s disk sums as they came, and none from an older hub or a malformed part', () => {
+    const noSplit = { cpu_split: null, cpu_split_devices: null };
     const total = {
       devices: 9,
       cpus: 212,
@@ -453,11 +482,13 @@ describe('parseFleet', () => {
     expect(parseFleet({ ...body(), hardware_total: { ...total, ...disk } }).hardware_total).toEqual({
       ...total,
       ...disk,
+      ...noSplit,
     });
     const none = { disk_total_bytes: null, disk_free_bytes: null, disk_devices: 0 };
     expect(parseFleet({ ...body(), hardware_total: { ...total, ...none } }).hardware_total).toEqual({
       ...total,
       ...none,
+      ...noSplit,
     });
     const unknown = { disk_total_bytes: null, disk_free_bytes: null, disk_devices: null };
     for (const bad of [
@@ -469,14 +500,21 @@ describe('parseFleet', () => {
       expect(
         parseFleet({ ...body(), hardware_total: { ...total, ...bad } }).hardware_total,
         JSON.stringify(bad),
-      ).toEqual({ ...total, ...unknown });
+      ).toEqual({ ...total, ...unknown, ...noSplit });
     }
   });
 
   it('takes the hub’s hardware total as it came, and none from an older hub or a malformed one', () => {
     const total = { devices: 9, cpus: 212, cpus_devices: 9, memory_total_mib: 1376 * 1024, memory_devices: 9 };
-    // an older hub sends neither the warm pool total nor the disk sums: not known, never zero
-    const unknown = { pool_ready: null, disk_total_bytes: null, disk_free_bytes: null, disk_devices: null };
+    // an older hub sends neither the warm pool total nor the sums of the disk and the CPU split: not known, never zero
+    const unknown = {
+      pool_ready: null,
+      disk_total_bytes: null,
+      disk_free_bytes: null,
+      disk_devices: null,
+      cpu_split: null,
+      cpu_split_devices: null,
+    };
     expect(parseFleet({ ...body(), hardware_total: total }).hardware_total).toEqual({ ...total, ...unknown });
     const warm = { ...total, pool_ready: 4 };
     expect(parseFleet({ ...body(), hardware_total: warm }).hardware_total).toEqual({

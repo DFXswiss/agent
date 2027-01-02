@@ -21,9 +21,9 @@ import type { ReactNode } from 'react';
 import { logTime } from '../../../core/calm/time';
 import { localTimeZone } from '../../../core/i18n';
 import { freshness } from '../../../core/monitoring/overview';
-import { formatPercent, formatPercentFixed } from '../../../core/monitoring/units';
+import { formatCores, formatPercent, formatPercentFixed } from '../../../core/monitoring/units';
 import type { DeviceStartFailures } from '../../../core/org/start-failures';
-import type { FleetDevice } from '../../../core/platform/fleet';
+import type { CpuSplit, FleetDevice } from '../../../core/platform/fleet';
 import type { DeviceState, DeviceStatus, LoadUse, StateReason } from '../../../core/platform/fleet-status';
 import { Info } from '../../calm/Info';
 import { Meter } from '../../calm/Meter';
@@ -223,7 +223,8 @@ export function StartsInfo({ starts }: { readonly starts: DeviceStartFailures | 
  *  words "last report" while the device is offline or, for a value of its sample (`sampled`), while the sample is past
  *  the hub's `stale_at` (§6), or while a value of another measurement says it is no longer current (`stale`: the CPU of
  *  the load measurement while `load.fresh` is false) – never an older value shown as current. Nothing is added to a
- *  value the device never reported (`shown` false: a dash stays a dash). */
+ *  value the device never reported (`shown` false: a dash stays a dash). An old value of the sample names the time of that
+ *  sample with the words, unless the value shows it itself (`dated`). */
 export function HostValue(props: {
   readonly device: FleetDevice;
   readonly shown: boolean;
@@ -232,12 +233,16 @@ export function HostValue(props: {
   readonly stale?: boolean;
   /** The colour of the value while it is current (a red notice); greyed like every value once it is old. */
   readonly current?: string;
+  /** The value shows the time of its sample itself: the words name it no second time. */
+  readonly dated?: boolean;
   readonly children: ReactNode;
 }) {
-  const { device, shown, sampled = true, stale = false, current = '', children } = props;
+  const { device, shown, sampled = true, stale = false, current = '', dated = false, children } = props;
   const { t } = useI18n();
+  const timeOf = useMeasuredTime();
   const now = useSecond();
   const old = shown && (!device.online || stale || (sampled && freshness(device, now).stale));
+  const at = sampled && !dated ? (device.latest?.ts ?? null) : null;
   return (
     <span
       // greyed like the stale values of the monitoring pages: the text colour and a grey bar fill, no opacity, so the
@@ -248,7 +253,13 @@ export function HostValue(props: {
       data-stale={String(old)}
     >
       {children}
-      {old && <span className="text-xs">{t('platform-fleet.host.last-report')}</span>}
+      {old && (
+        <span className="text-xs">
+          {at === null
+            ? t('platform-fleet.host.last-report')
+            : t('platform-fleet.host.last-report.at', { at: timeOf(at) })}
+        </span>
+      )}
     </span>
   );
 }
@@ -278,6 +289,18 @@ export function LastReport({ old, children }: { readonly old: boolean; readonly 
 export function useMeasuredTime(): (at: string) => string {
   const { locale } = useI18n();
   return (at) => logTime(Date.parse(at), { locale, timeZone: localTimeZone(), now: Date.now() });
+}
+
+/** The words of a CPU split in cores ("VMs 3.20 · Platform 0.40 · Rest of the host 0.60 cores"), of a device or of the
+ *  hub's sums. */
+export function useCpuSplitText(): (split: CpuSplit) => string {
+  const { t, locale } = useI18n();
+  return (split) =>
+    t('platform-fleet.cpu-split.value', {
+      vms: formatCores(split.vms, locale),
+      platform: formatCores(split.platform, locale),
+      rest: formatCores(split.rest, locale),
+    });
 }
 
 /** The words of what binds and when it was measured ("Bound by memory · measured 08:00"). */

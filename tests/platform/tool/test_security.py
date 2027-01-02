@@ -225,6 +225,8 @@ def test_platform_fleet(tool: Tool, hub: HubFake, account: User) -> None:
         "orgs": [],
         "summary": summary,
         "vms_truncated": True,
+        # an older hub: no split of the CPU, and no sums to say in words
+        "host_cpu": [{"device_id": device["device_id"], "cpu": "not measured"}],
     }
     cut = {**answer, "devices_truncated": True, "orgs_truncated": True}
     hub.hooks[("GET", "/v1/platform/fleet")] = lambda body, request: (200, cut)
@@ -235,6 +237,60 @@ def test_platform_fleet(tool: Tool, hub: HubFake, account: User) -> None:
     # an answer without the hub's summary is refused
     hub.hooks[("GET", "/v1/platform/fleet")] = lambda body, request: (200, lists)
     assert tool.run("platform", "fleet")[1]["reason"] == "response_invalid"
+
+
+SAMPLED_AT = "2027-01-02T08:00:00.000Z"
+SPLIT = {"vms": 3.2, "platform": 0.4, "rest": 0.6049}
+
+
+@pytest.mark.parametrize(
+    ("fields", "cpu"),
+    [
+        (
+            {"stale": False, "latest": {"ts": SAMPLED_AT}, "cpu_split": SPLIT},
+            "VMs 3.20, platform 0.40, rest 0.60 cores",
+        ),
+        (
+            {"stale": False, "latest": {"ts": SAMPLED_AT}, "cpu_split": {"vms": 0, "platform": 0, "rest": 0}},
+            "VMs 0.00, platform 0.00, rest 0.00 cores",
+        ),
+        ({"stale": False, "latest": {"ts": SAMPLED_AT}, "cpu_split": None}, "not measured"),
+        ({"stale": False, "latest": {"ts": SAMPLED_AT}, "cpu_split": {**SPLIT, "rest": None}}, "not measured"),
+        ({"stale": True, "latest": {"ts": SAMPLED_AT}, "cpu_split": None}, f"stale, last sample {SAMPLED_AT}"),
+        ({"stale": True, "latest": None, "cpu_split": None}, "not measured"),
+    ],
+    ids=["measured", "idle", "older-runner", "part-missing", "stale", "no-sample"],
+)
+def test_platform_fleet_says_what_used_the_cpu(
+    tool: Tool, hub: HubFake, account: User, fields: dict[str, Any], cpu: str
+) -> None:
+    """`host_cpu` names the cores of the VMs, the platform and the rest per device, never a figure of a stale sample and
+    never 0 for what was not measured; the device itself is printed as the hub sent it."""
+    device = {"device_id": uuid7(), **fields}
+    answer = {"devices": [device], "vms": [], "orgs": [], "summary": {"devices": 1}}
+    hub.hooks[("GET", "/v1/platform/fleet")] = lambda body, request: (200, answer)
+    shown = tool.run("platform", "fleet")[1]
+    assert shown["host_cpu"] == [{"device_id": device["device_id"], "cpu": cpu}]
+    assert shown["devices"] == [device]
+
+
+def test_platform_fleet_says_the_sums_of_the_hub(tool: Tool, hub: HubFake, account: User) -> None:
+    """`host_cpu_total` is the hub's sum with the number of devices counted; "not measured" while none counts, and left
+    out for a hub that sends no such sums."""
+    sums = {"cpu_vms_cores": 4.5, "cpu_platform_cores": 2.0, "cpu_rest_cores": 2.5, "cpu_split_devices": 2}
+    none = {**dict.fromkeys(sums), "cpu_split_devices": 0}
+    told: list[Any] = []
+    for total in ({"devices": 3, **sums}, {"devices": 3, **none}, {"devices": 3}):
+        answer = {"devices": [], "vms": [], "orgs": [], "summary": {"devices": 3}, "hardware_total": total}
+        hub.hooks[("GET", "/v1/platform/fleet")] = lambda body, request, answer=answer: (200, answer)
+        shown = tool.run("platform", "fleet")[1]
+        assert shown["hardware_total"] == total
+        told.append(shown.get("host_cpu_total"))
+    assert told == [
+        "VMs 4.50, platform 2.00, rest 2.50 cores (2 of 3 devices)",
+        "not measured (0 of 3 devices)",
+        None,
+    ]
 
 
 FLEET_DEVICE = "01930014-0000-7000-8000-000000000301"
