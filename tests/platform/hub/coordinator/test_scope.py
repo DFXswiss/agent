@@ -32,6 +32,7 @@ from tests.platform.hub.coordinator.test_carry import (
     _reviewed,
     app,
     changed_file,
+    changed_though_a_commit_fails,
     comments_decide,
     github,
     key,
@@ -152,6 +153,14 @@ def test_a_scoped_review_1_comment_counts_as_review_1_of_the_head() -> None:
     body = generate.comment(data, record=record)
     assert a38_reviews.read_comment(body) == a38_reviews.Review(1, generate.HEAD, "no_defect", 0)
     assert a38_review._declaration_reasons(body, head=generate.HEAD, rules_bound=True, markdown_only=False) == []
+
+
+def test_a_scope_whose_commit_fails_is_no_changed_task(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Red on the old state: the pass counted the task before the commit, so it reported two changed tasks."""
+    assert changed_though_a_commit_fails(monkeypatch, scope, [due(), due()], ON) == 1
+    assert f"review scope task={UUID(int=1)} failed" in caplog.text
 
 
 # ------------------------------------------------------------------------------------------------- on the hub
