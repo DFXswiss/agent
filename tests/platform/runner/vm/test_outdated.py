@@ -1,0 +1,307 @@
+"""U-RUN-vm outdated VMs and goldens keep no disk in silence (`vm.outdated`, ADR-093 addendum PR-5895): a switch that only
+the disk refuses completes, every hold of a stopped outdated VM ends or is reported after the hub's bound, a refusal at a
+session start is logged once per change, and a retired golden older than the bound is reported. Lima is the fake of
+`guests.py`, the store a real PostgreSQL database."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import Any
+
+import pytest
+
+from agent_runner.errors import RunnerError
+from agent_runner.vm import outdated, records
+from agent_runner.vm.lifecycle import VmManager
+from agent_runner.vm.records import VmRow
+from tests.platform.runner import decided
+
+from .guests import NOW, ORG, PREFIX, WG_A, WG_B, Harness
+from .test_golden_switch import Checkpoints, outdated_stopped
+
+DAY = timedelta(days=1)
+
+
+def named(harness: Harness, name: str) -> list[dict[str, Any]]:
+    return [fields for line, fields in harness.logs if line == name]
+
+
+def full_while_it_exists(harness: Harness, manager: VmManager, row: VmRow) -> None:
+    """The device's disk holds no second VM: a new one fits only once the instance of `row` is gone."""
+    manager.env.disk_free_mib = lambda: 0 if row.lima_name in harness.fake.instances else None
+
+
+def wire(manager: VmManager, hook: Checkpoints) -> None:
+    manager.retire = hook.retire()
+    manager.golden_switch.hub_reads_status = True
+
+
+# -- the disk ---------------------------------------------------------------------------------------------------------
+
+
+def test_a_switch_only_the_disk_refuses_completes_and_its_golden_goes(harness: Harness) -> None:
+    old = outdated_stopped(harness)
+    harness.sql("UPDATE runner.golden SET state = 'retired' WHERE version = 'g1'")
+    sessions = [harness.session(old.id, WG_A, "suspended") for _ in range(2)]
+
+    async def body(manager: VmManager) -> tuple[list[str], list[str], VmRow]:
+        wire(manager, Checkpoints(harness))
+        full_while_it_exists(harness, manager, old)
+        moved = await manager.golden_switch.run_pass()
+        assert await records.live(manager.env.db) == []
+        await manager.golden_cleanup.run_pass(now=True)
+        removed = await manager.golden_cleanup.run_pass(now=True)
+        # the sessions' next prompt names the VM they left (`prompts.resume`) and gets another one, where they are
+        # restored from their checkpoints (`contexts.restore`, test_golden_switch_checkpoints.py)
+        return moved, removed, await manager.ensure_vm(ORG, WG_A, prefer=[old.id])
+
+    moved, removed, resumed = harness.run(body)
+    assert (moved, removed) == ([old.id], ["g1"])
+    assert {old.lima_name, f"{PREFIX}golden-g1"}.isdisjoint(harness.fake.instances)
+    assert named(harness, "vm.golden_retired") == [
+        {"vm_id": old.id, "golden_version": "g1", "reason": "disk", "sessions": 2}
+    ]
+    assert named(harness, "vm.golden_switch_failed") == []
+    assert (resumed.golden_version, resumed.state) == ("g2", "running")
+    rows = harness.sql("SELECT id::text AS id, vm_id, state FROM runner.session")
+    assert {row["id"]: (row["vm_id"], row["state"]) for row in rows} == dict.fromkeys(sessions, (old.id, "suspended"))
+    assert harness.sql("SELECT * FROM runner.golden_switch_hold") == []
+
+
+def test_a_start_only_the_disk_refuses_makes_its_vm_in_the_room_of_the_old_one(harness: Harness) -> None:
+    old = outdated_stopped(harness)
+    harness.session(old.id, WG_A, "suspended")
+    order: list[str] = []
+    harness.fake.hook = lambda argv: order.append(argv[0]) if argv[0] in ("clone", "delete") else None
+
+    async def body(manager: VmManager) -> VmRow:
+        wire(manager, Checkpoints(harness))
+        full_while_it_exists(harness, manager, old)
+        return await manager.ensure_vm(ORG, WG_A, prefer=[])
+
+    new = harness.run(body)
+    assert (new.golden_version, new.state, order) == ("g2", "running", ["delete", "clone"])
+    assert [row["id"] for row in harness.live()] == [new.id]
+    # recorded and reported like every switch: the restore says so, and a choice that named the old VM moves along
+    assert harness.sql("SELECT old_vm_id, new_vm_id FROM runner.golden_switch") == [
+        {"old_vm_id": old.id, "new_vm_id": new.id}
+    ]
+    gone = [event for event in harness.events if event["vm_id"] == old.id and event["state"] == "deleted"]
+    assert [event.get("replaced_by") for event in gone] == [None, new.id]
+    assert named(harness, "vm.golden_deleted_first") == [{"vm_id": old.id, "golden_version": "g1", "reason": "disk"}]
+    assert named(harness, "vm.golden_replaced") == [{"vm_id": old.id, "golden_version": "g2"}]
+    assert named(harness, "vm.golden_replace_failed") == []
+
+
+def test_a_held_vm_is_not_deleted_for_the_disk(harness: Harness) -> None:
+    old = outdated_stopped(harness)
+    hook = Checkpoints(harness)
+    hook.reasons[harness.session(old.id, WG_A, "suspended")] = "workspace_incomplete"
+
+    async def body(manager: VmManager) -> list[str]:
+        wire(manager, hook)
+        full_while_it_exists(harness, manager, old)
+        moved = await manager.golden_switch.run_pass()
+        with pytest.raises(RunnerError):
+            await manager.ensure_vm(ORG, WG_A)  # passed over as `golden`, and no room for another one
+        return moved
+
+    assert harness.run(body) == []
+    assert [row["id"] for row in harness.live()] == [old.id]
+
+
+# -- the log of a refused replacement -----------------------------------------------------------------------------------
+
+
+def test_a_repeated_refusal_is_logged_once_per_change_and_never_as_replaced(harness: Harness) -> None:
+    old = outdated_stopped(harness)
+    causes = ["turn", "turn", "memory", "memory", "turn"]
+
+    async def body(manager: VmManager) -> None:
+        golden = await records.ready_golden(manager.env.db)
+        left = iter(causes)
+
+        async def refused(*_args: Any, **_kwargs: Any) -> VmRow:
+            raise RunnerError("capacity_exhausted", next(left))
+
+        manager.replacement = refused  # type: ignore[method-assign]
+        for _ in causes:
+            with pytest.raises(RunnerError):
+                await manager._from_stopped(old, golden, cpus=4)
+
+    harness.run(body)
+    assert [fields["reason"] for fields in named(harness, "vm.golden_replace_failed")] == ["turn", "memory", "turn"]
+    assert named(harness, "vm.golden_replaced") == []
+
+
+# -- the bound ----------------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "workspace_incomplete",
+        "checkpoint_due",
+        "checkpoint_missing",
+        "checkpoint_impossible",
+        "session_active",
+        "subagent",
+    ],
+)
+def test_what_still_holds_a_vm_after_the_bound_is_reported_once_and_kept(harness: Harness, reason: str) -> None:
+    old = outdated_stopped(harness)
+    hook = Checkpoints(harness)
+    session = harness.session(old.id, WG_A, "working" if reason in {"session_active", "subagent"} else "suspended")
+    if reason == "subagent":
+        harness.sql("UPDATE runner.session SET depth = 1 WHERE id = %s", (session,))
+    elif reason != "session_active":
+        hook.reasons[session] = reason
+
+    async def body(manager: VmManager) -> tuple[int, dict[str, int], dict[str, int]]:
+        wire(manager, hook)
+        await manager.golden_switch.run_pass()
+        harness.now = NOW + DAY - timedelta(minutes=1)
+        await manager.golden_switch.run_pass()
+        early, before = len(named(harness, "alert vm_outdated_held")), await outdated.counts(manager.env.db, harness.now)
+        for hours in (24, 25, 50):
+            harness.now = NOW + timedelta(hours=hours)
+            await manager.golden_switch.run_pass()
+        return early, before, await outdated.counts(manager.env.db, harness.now)
+
+    early, before, after = harness.run(body)
+    assert (early, before, after) == (0, {"vm": 0, "golden": 0}, {"vm": 1, "golden": 0})
+    assert named(harness, "alert vm_outdated_held") == [
+        {
+            "vm_id": old.id,
+            "wg_id": WG_A,
+            "golden_version": "g1",
+            "holds": reason,
+            "sessions": 1,
+            "since": "2026-11-21T12:00:00.000Z",
+        }
+    ]
+    assert [(row["id"], row["state"]) for row in harness.live()] == [(old.id, "stopped")]
+    # only an incomplete workspace is counted again, once
+    assert len(named(harness, "vm.golden_recount")) == (1 if reason == "workspace_incomplete" else 0)
+
+
+def test_work_pushed_after_the_last_checkpoint_is_found_at_the_bound_and_the_vm_moves(harness: Harness) -> None:
+    old = outdated_stopped(harness)
+    session = harness.session(old.id, WG_A, "suspended")
+    hook = Checkpoints(harness)
+    hook.reasons[session] = "workspace_incomplete"
+    hook.after_flush[session] = None
+
+    async def body(manager: VmManager) -> tuple[list[str], list[str]]:
+        wire(manager, hook)
+        first = await manager.golden_switch.run_pass()
+        harness.now += DAY
+        return first, await manager.golden_switch.run_pass()
+
+    assert harness.run(body) == ([], [old.id])
+    assert named(harness, "vm.golden_recount") == [{"vm_id": old.id, "attempt": 1}]
+    assert named(harness, "alert vm_outdated_held") == []
+    assert [row["golden_version"] for row in harness.live()] == ["g2"]
+
+
+def test_the_vm_of_an_orchestrator_is_not_started_to_count_again(harness: Harness) -> None:
+    old = outdated_stopped(harness)
+    session = harness.session(old.id, WG_A, "suspended")
+    harness.sql("INSERT INTO runner.orchestrator_session (session_id, marked_at) VALUES (%s, %s)", (session, NOW))
+    hook = Checkpoints(harness)
+    hook.reasons[session] = "workspace_incomplete"
+
+    async def body(manager: VmManager) -> None:
+        wire(manager, hook)
+        await manager.golden_switch.run_pass()
+        harness.now += DAY
+        await manager.golden_switch.run_pass()
+
+    harness.run(body)
+    assert named(harness, "vm.golden_recount") == []
+    assert [fields["holds"] for fields in named(harness, "alert vm_outdated_held")] == ["workspace_incomplete"]
+
+
+def test_a_vm_that_waits_for_memory_goes_without_a_successor_at_the_bound(harness: Harness) -> None:
+    old = outdated_stopped(harness)
+    harness.session(old.id, WG_A, "suspended")
+    harness.physical_mib = 32768 + 8400  # one slot
+
+    async def body(manager: VmManager) -> tuple[list[str], list[str]]:
+        wire(manager, Checkpoints(harness))
+        await manager.ensure_vm(ORG, WG_B)  # takes it; no other workgroup's VM is stopped for a switch
+        first = await manager.golden_switch.run_pass()
+        harness.now += DAY
+        return first, await manager.golden_switch.run_pass()
+
+    assert harness.run(body) == ([], [old.id])
+    assert [fields["reason"] for fields in named(harness, "vm.golden_switch_failed")] == ["capacity"]
+    assert named(harness, "vm.golden_retired") == [
+        {"vm_id": old.id, "golden_version": "g1", "reason": "memory", "sessions": 1}
+    ]
+    assert [row["wg_id"] for row in harness.live()] == [WG_B]
+
+
+def test_the_time_survives_a_restart_and_starts_again_once_the_vm_ran_for_its_sessions(harness: Harness) -> None:
+    old = outdated_stopped(harness)
+    session = harness.session(old.id, WG_A, "working")
+
+    def one_pass() -> list[dict[str, Any]]:
+        async def body(manager: VmManager) -> None:
+            wire(manager, Checkpoints(harness))
+            await manager.golden_switch.run_pass()
+
+        harness.run(body, reconcile=False)
+        return harness.sql("SELECT kind, name, since FROM runner.outdated_since")
+
+    assert one_pass() == [{"kind": "vm", "name": old.id, "since": NOW}]
+    harness.now += timedelta(hours=3)
+    assert one_pass() == [{"kind": "vm", "name": old.id, "since": NOW}]
+    harness.sql("UPDATE runner.vm SET state = 'running' WHERE id = %s", (old.id,))
+    assert one_pass() == []
+    harness.sql("UPDATE runner.vm SET state = 'stopped' WHERE id = %s", (old.id,))
+    assert one_pass() == [{"kind": "vm", "name": old.id, "since": harness.now}]
+    harness.sql("UPDATE runner.session SET state = 'stopped' WHERE id = %s", (session,))
+    one_pass()  # retired: nothing holds it
+    assert one_pass() == []
+
+
+def test_without_the_hubs_bound_nothing_is_overdue(harness: Harness) -> None:
+    decided.install(None, base={key: value for key, value in decided.PLATFORM.items() if key != outdated.BOUND_FIELD})
+    old = outdated_stopped(harness)
+    harness.session(old.id, WG_A, "working")
+
+    async def body(manager: VmManager) -> dict[str, int]:
+        wire(manager, Checkpoints(harness))
+        await manager.golden_switch.run_pass()
+        harness.now += 30 * DAY
+        await manager.golden_switch.run_pass()
+        return await outdated.counts(manager.env.db, harness.now)
+
+    assert harness.run(body) == {"vm": 0, "golden": 0}
+    assert named(harness, "alert vm_outdated_held") == []
+
+
+def test_a_retired_golden_kept_longer_than_the_bound_is_reported_with_the_vms_that_keep_it(harness: Harness) -> None:
+    old = outdated_stopped(harness)
+    harness.sql("UPDATE runner.golden SET state = 'retired' WHERE version = 'g1'")
+
+    async def body(manager: VmManager) -> tuple[dict[str, int], dict[str, int]]:
+        db = manager.env.db
+        await manager.golden_cleanup.run_pass(now=True)
+        harness.now += DAY
+        await manager.golden_cleanup.run_pass(now=True)
+        await manager.golden_cleanup.run_pass(now=True)
+        held = await outdated.counts(db, harness.now)
+        row = await records.get(db, old.id)
+        assert row is not None
+        await manager.env.delete(row)
+        await manager.golden_cleanup.run_pass(now=True)
+        await manager.golden_cleanup.run_pass(now=True)
+        return held, await outdated.counts(db, harness.now)
+
+    assert harness.run(body) == ({"vm": 0, "golden": 1}, {"vm": 0, "golden": 0})
+    assert named(harness, "alert golden_retired_held") == [
+        {"version": "g1", "vms": old.id, "since": "2026-11-21T12:00:00.000Z"}
+    ]
+    assert harness.sql("SELECT * FROM runner.outdated_since") == []

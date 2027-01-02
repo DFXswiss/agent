@@ -72,10 +72,21 @@ claim (`vm.claims`), so no session start chooses the VM meanwhile (one a start w
    VM stopped again unless a session lives on it (`replacement` with `running` False: none of the paused sessions runs
    before its next prompt); only then the old VM is deleted (`vm_state` `deleted` with `replaced_by`). So a switch
    never leaves more running VMs, or more disk and memory promised to running VMs, than it found (a production release
-   of 2026-12 replaced every empty outdated VM by a running one until `capacity_exhausted`). A failure deletes nothing:
+   of 2026-12 replaced every empty outdated VM by a running one until `capacity_exhausted`). A refusal for the disk
+   (`capacity_exhausted` `disk`) retires the old VM without a successor as well (`vm.golden_retired` with `reason` and
+   `sessions`): it holds the very room, and its golden's, so waiting never ended that refusal (addendum PR-5895); its
+   paused sessions continue from their checkpoints on the workgroup's next VM. Every other failure deletes nothing:
    `capacity` or `switch_failed`, the next attempt after `retry_delay` (5 min doubling, at most 1 h; a request by hand
    tries again at once); a recorded successor is reused, a stopped one as it is, and a running one on which a resume
    is held (`room.held_resumes`) stays running.
+
+**The bound** (addendum PR-5895, `vm.outdated`): a VM that is stopped and outdated for longer than the hub's
+`decisions.vm_held_warn_s` (one day) is resolved or reported, never kept in silence. Resolved: one that waits only for
+memory or its turn is retired without a successor like one refused for the disk, and one held by incomplete workspaces
+is started once, when there is room, to count them again (`_recounts`, `vm.golden_recount`). Reported: whatever still
+holds it then, once per VM (`runner.alert vm_outdated_held {vm_id, wg_id, golden_version, holds, sessions, since}`) and
+by the metric `agent_runner_device_outdated_held{kind="vm"}` as long as it lasts. Work that git does not hold is never
+deleted for the bound.
 
 The paused sessions keep their `vm_id`; their next prompt resumes them on another VM of the workgroup (normally the new
 one, which the resume restarts: `VmManager.ensure_vm` step 3) from their checkpoint (`prompts.resume`,
@@ -105,7 +116,7 @@ from typing import TYPE_CHECKING, Any
 from agent_runner.crypto.encoding import parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.errors import RunnerError
-from agent_runner.vm import guest_stand, records
+from agent_runner.vm import guest_stand, outdated, records
 from agent_runner.vm.extensions import Retire
 from agent_runner.vm.lima import LimaError
 from agent_runner.vm.pool import format_time
@@ -122,7 +133,7 @@ REFRESHABLE = frozenset({"checkpoint_due", "checkpoint_missing"})
 FORCEABLE = frozenset({"checkpoint_impossible"})
 """Holds a switch requested by hand ignores: the session continues without the state of the old VM (HOT-24)."""
 STAYING = frozenset({"workspace_incomplete"}) | FORCEABLE
-"""Holds of a paused session that no start or stop of the VM can end."""
+"""Holds of a paused session that no start or stop of the VM can end (but for the one recount of `_recounts`)."""
 SWITCH_STATES = ("running", "stopped")
 RESTING_PARENT = frozenset({"suspended", "stopping", "stopped", "failed"})
 """Parent states with which a `suspended` child rests (addendum PR-540): its parent cannot instruct it before it
@@ -139,6 +150,8 @@ restarts)."""
 MAX_UNREAD = 3
 """Passes in a row in which the last check before the stop may fail to read the agent units of a VM with live
 sessions and keep it running (`GoldenSwitch._still_free`); the next one stops it on the store's judgement."""
+RECOUNT = "recount"
+"""The reason of a refresh that counted incomplete workspaces again (`GoldenSwitch._recounts`)."""
 RETRY_BASE_S = 300.0
 RETRY_CAP_S = 3600.0
 _VM_ID_RE = re.compile(r"^vm-[0-9a-f]{8}$")
@@ -284,6 +297,14 @@ class GoldenSwitch:
         ]
         order = {vm_id: index for index, vm_id in enumerate(self.requested)}
         rows.sort(key=lambda row: (order.get(row.id, len(order)), row.id))
+        # since when each VM is stopped and outdated: kept across restarts and the switch's own starts (`vm.outdated`)
+        resting = [
+            row.id
+            for row in rows
+            if golden is not None and row.golden_version != golden.version and row.state == "stopped"
+        ]
+        await outdated.keep(env.db, outdated.VM, resting)
+        await outdated.seen(env.db, outdated.VM, resting, env.now())
         switched: list[str] = []
         for row in rows:
             if env.stopping():
@@ -293,11 +314,40 @@ class GoldenSwitch:
                 continue
             if await self._visit(row, golden):
                 switched.append(row.id)
+            else:
+                await self._alert(row)
         live = {row.id for row in rows}
         for vm_id in [vm_id for vm_id in self._reported if vm_id not in live]:
             await self._forget(vm_id)
         await records.prune_attempts(env.db, sorted(live))
         return switched
+
+    async def _overdue(self, row: VmRow) -> datetime | None:
+        """Since when the VM is stopped and outdated when that is longer than the hub's bound (`vm.outdated`)."""
+        return await outdated.overdue(self.env.db, outdated.VM, row.id, self.env.now())
+
+    async def _alert(self, row: VmRow) -> None:
+        """Report a VM the switch could not resolve within the bound as a defect, once (`runner.alert
+        vm_outdated_held`): its golden, what holds it, how many sessions that are and since when it is kept."""
+        env = self.env
+        since = await self._overdue(row)
+        current = None if since is None else await records.get(env.db, row.id)
+        if since is None or current is None or current.state != "stopped":
+            return
+        causes = await records.hold_causes(env.db, row.id)
+        if not causes or not await outdated.alert_due(env.db, outdated.VM, row.id, env.now()):
+            return  # not judged yet (somebody works on the VM: the next pass), or reported before
+        env.log(
+            "alert vm_outdated_held",
+            {
+                "vm_id": row.id,
+                "wg_id": str(row.wg_id),
+                "golden_version": row.golden_version,
+                "holds": ",".join(sorted({reason for reason, _session in causes})),
+                "sessions": len({session for _reason, session in causes if session}),
+                "since": _time(since),
+            },
+        )
 
     async def replace(self, row: VmRow) -> bool:
         """Replace the VM because an operator asked for it (`VmManager.replace_pass`, HOT-38): the steps of a switch
@@ -377,7 +427,8 @@ class GoldenSwitch:
             await self._report(row, golden, "waiting", verdict, *held)
             return False
         if row.state == "stopped" and verdict.blocking(forced, releasing=True):
-            # only due or missing checkpoints: start the VM to take them (with a backoff between attempts)
+            # only due or missing checkpoints, or workspaces counted again once: start the VM to take them (with a
+            # backoff between attempts)
             started = await self._refresh(row, golden, verdict)
             if started is None:
                 return False
@@ -464,7 +515,7 @@ class GoldenSwitch:
         """The extra holds when the VM must wait now (none: `()`), None when the switch may go on; `holds` are the
         ones that keep it (`Verdict.blocking`)."""
         reasons = {hold.reason for hold in holds}
-        if reasons & SESSION_HOLDS or reasons & STAYING:
+        if reasons & SESSION_HOLDS or (reasons & STAYING and not await self._recounts(row, holds)):
             return ()  # no start or stop can end these: the VM stays as it is
         failure = await records.attempt(self.env.db, row.id, "failure")
         if failure is not None and self.env.now() < failure.next_at:
@@ -479,11 +530,27 @@ class GoldenSwitch:
             return ()
         return None
 
+    async def _recounts(self, row: VmRow, holds: tuple[Hold, ...]) -> bool:
+        """Whether the stopped VM is started once to count its incomplete workspaces again (PR-5895): it has been kept
+        longer than the bound, nothing else a start cannot end holds it, and no start did so since it last ran for its
+        sessions. A commit or push the platform made after the last checkpoint puts into git what that checkpoint
+        missed, and a count that broke off may succeed. Never for a session that is or was the main orchestrator: no
+        checkpoint of it is ever taken."""
+        if row.state != "stopped" or {hold.reason for hold in holds} & FORCEABLE or await self._overdue(row) is None:
+            return False
+        before = await records.attempt(self.env.db, row.id, "refresh")
+        if before is not None and before.reason == RECOUNT:
+            return False
+        sessions = [hold.session_id for hold in holds if hold.reason == "workspace_incomplete" and hold.session_id]
+        return not await records.orchestrators(self.env.db, sessions)
+
     async def _refresh(self, row: VmRow, golden: GoldenRef, verdict: Verdict) -> VmRow | None:
         """Start the stopped VM so its checkpoints can be taken; None when there is no room (reported)."""
         env = self.env
         before = await records.attempt(env.db, row.id, "refresh")
         count = 1 if before is None else before.count + 1
+        recount = any(hold.reason == "workspace_incomplete" for hold in verdict.holds)
+        again = before is not None and before.reason == RECOUNT  # the mark stays: one recount until the VM runs
         try:
             started = await self.manager.restart_for_switch(row)
         except RunnerError as exc:
@@ -492,8 +559,9 @@ class GoldenSwitch:
             await self._report(row, golden, "waiting", verdict, Hold("capacity"))
             return None  # no room: no attempt counted
         next_at = env.now() + timedelta(seconds=retry_delay(count))
-        await records.put_attempt(env.db, row.id, "refresh", records.Attempt(count, "refresh", next_at))
-        env.log("vm.golden_refresh", {"vm_id": row.id, "attempt": count})
+        reason = RECOUNT if recount or again else "refresh"
+        await records.put_attempt(env.db, row.id, "refresh", records.Attempt(count, reason, next_at))
+        env.log("vm.golden_recount" if recount else "vm.golden_refresh", {"vm_id": row.id, "attempt": count})
         return started
 
     async def _replace(self, row: VmRow, golden: GoldenRef, verdict: Verdict) -> bool:
@@ -514,8 +582,23 @@ class GoldenSwitch:
         except RunnerError as exc:
             if exc.code != "capacity_exhausted":
                 raise
-            await self._failed(row, golden, "capacity", exc.code, verdict)
-            return False
+            if exc.name != "disk" and await self._overdue(row) is None:
+                await self._failed(row, golden, "capacity", exc.code, verdict)
+                return False
+            # the VM itself holds the disk its successor needs, or it waited for room longer than the bound: it goes
+            # without one, and its sessions continue from their checkpoints on the workgroup's next VM (PR-5895)
+            await manager.retire_for_switch(row)
+            await self._forget(row.id)
+            env.log(
+                "vm.golden_retired",
+                {
+                    "vm_id": row.id,
+                    "golden_version": row.golden_version,
+                    "reason": exc.name or "none",
+                    "sessions": len(verdict.sessions),
+                },
+            )
+            return True
         await self._forget(row.id)
         env.log(
             "vm.golden_switched",

@@ -550,6 +550,9 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
 - Metric: `agent_runner_device_vms_broken`
   - Type: gauge (workgroup VMs set aside after a failed restart, kept for the analysis; HOT-34, `05-runner.md` §3.3)
   - Labels: –
+- Metric: `agent_runner_device_outdated_held`
+  - Type: gauge (stopped workgroup VMs of an older golden, `vm`, and retired goldens, `golden`, kept longer than the hub's `decisions.vm_held_warn_s`; `05-runner.md` §3.6)
+  - Labels: `kind` (`vm`, `golden`; a line for each, 0 without one)
 - Metric: `agent_runner_process_threads` (threads of the runner daemon process as the system counts them: `/proc/self/task` on Linux, `proc_pidinfo` on macOS, else the interpreter's threads; a steady daemon holds a few hundred, macOS refuses more than 16 384 per process; `agent_runner.threads`, alert `agent-runner-threads-high`)
   - Type: gauge
   - Labels: –
@@ -987,7 +990,8 @@ Where each rule counts under §1.2:
   - its accounts: `agent-runner-github-identity-foreign`, `agent-runner-github-quota-low`, `agent-runner-subscription-unmeasurable`.
 - VM and session alerts (the device in their labels is only the place):
   - inside a VM or session: `agent-runner-vm-probe-failed`, `agent-runner-vm-memory`, `agent-runner-vm-disk-low`, `agent-runner-guest-memory-high`, `agent-runner-guest-memory-growing`, `agent-runner-session-oom`, `agent-runner-agent-start-timeout`;
-  - the VM lifecycle alerts counted at the device of §1.2: `agent-runner-vm-start-failed`, `agent-runner-workvm-steps-failing`, `agent-runner-workvm-unresponsive`, `agent-runner-vm-broken`, `agent-hub-device-start-failing`.
+  - the VM lifecycle alerts counted at the device of §1.2: `agent-runner-vm-start-failed`, `agent-runner-workvm-steps-failing`, `agent-runner-workvm-unresponsive`, `agent-runner-vm-broken`, `agent-hub-device-start-failing`;
+  - the disk of outdated VMs and goldens, counted at the device as well: `agent-runner-outdated-held`.
 - Hub alerts (no device): every other `agent-hub-*` rule.
 
 The rules:
@@ -1023,6 +1027,9 @@ The rules:
 - Rule: `agent-runner-vm-broken` (critical)
   - Expression (sketch): `agent_runner_device_vms_broken > 0` (log line `runner.alert vm_broken` names the VM)
   - For: 0m
+- Rule: `agent-runner-outdated-held` (warning, `05-runner.md` §3.6)
+  - Expression (sketch): `max by (server, kind) (agent_runner_device_outdated_held) > 0` (log lines `runner.alert vm_outdated_held`, with what holds the VM, and `runner.alert golden_retired_held`, with the VMs that keep the golden)
+  - For: 0m (the runner counts the bound itself)
 - Rule: `agent-runner-admission-wait` (warning, Release 44: a request waits more than two minutes for the admission)
   - Expression (sketch): `max by (server, kind)(agent_runner_admission_wait_seconds) > 120`
   - For: 0m

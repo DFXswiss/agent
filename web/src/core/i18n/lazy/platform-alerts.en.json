@@ -70,6 +70,7 @@
   "rule.agent-hub-github-redelivery-refused": "Agent hub GitHub redelivery refused",
   "rule.agent-hub-github-redelivery-failing": "Agent hub GitHub redelivery failing in the hub",
   "rule.agent-runner-vm-broken": "Agent runner VM set aside after a failed restart",
+  "rule.agent-runner-outdated-held": "Agent runner keeps an outdated VM or golden too long",
   "rule.agent-runner-store-pool-timeouts": "Agent runner store connection requests timed out",
   "rule.agent-runner-vm-start-failed": "Agent runner VM start failed",
   "rule.agent-runner-workvm-steps-failing": "Agent runner work VM steps keep failing",

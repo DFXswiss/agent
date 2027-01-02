@@ -57,6 +57,8 @@ class DeviceEntry:
     """Scopes whose queue waits (for a key of the needed epoch or a verified log head)."""
     vms_broken: int = 0
     """Workgroup VMs set aside after a failed restart, kept for the analysis (HOT-34, `runner.vm_broken`)."""
+    outdated_held: Mapping[str, int] = field(default_factory=dict)
+    """Stopped outdated VMs (`vm`) and retired goldens (`golden`) kept longer than the hub's bound (`vm.outdated`)."""
     threads: int | None = None
     """Threads of the daemon process (`threads.count`); None when not measured."""
     memory_bytes: int | None = None

@@ -691,6 +691,7 @@ RULES = (
         _counted(REDELIVERIES, HOUR, ("hook", "outcome"), ("outcome", FAILED)),
     ),
     _runner("vm-broken", "Agent runner VM set aside after a failed restart", "critical", "gt", 0, 0, _set_aside),
+    _runner("outdated-held", "Agent runner keeps an outdated VM or golden too long", "warning", "gt", 0, 0),
     _runner("store-pool-timeouts", "Agent runner store connection requests timed out", "warning", "gt", 0, 0),
     _runner("vm-start-failed", "Agent runner VM start failed", "warning", "gt", 0, 0),
     _runner("workvm-steps-failing", "Agent runner work VM steps keep failing", "critical", "gt", 100, 0),

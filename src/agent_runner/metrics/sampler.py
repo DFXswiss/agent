@@ -49,6 +49,7 @@ from agent_runner.store.pool import reader
 from agent_runner.store.pool import stats as pool_stats
 from agent_runner.sync import outbox as sync_outbox
 from agent_runner.sync.runtime import hub_lanes, runtime
+from agent_runner.vm import outdated
 from agent_runner.vm import records as vm_records
 from agent_runner.vm.lima import Instance, LimaError
 from agent_runner.vm.records import VmRow
@@ -248,6 +249,7 @@ class Sampler:
             held=int(held[0]),
             held_scopes=int(held[1]),
             vms_broken=len(broken),
+            outdated_held=await outdated.counts(reads, at),
             threads=threads.count(),
             memory_bytes=procmem.memory_bytes(),
         )

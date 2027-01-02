@@ -1,7 +1,7 @@
 """U-RUN-vm golden switch (`vm.golden_switch`, ADR-093, KOR-70): an outdated workgroup VM moves to the newest golden
 once every session on it is a paused main session with a complete checkpoint; anything else holds it, visibly, and
 nothing is deleted before the new VM exists (it is left stopped, and a VM without paused sessions gets none: ADR-093
-addendum of 2026-12-22)."""
+addendum of 2026-12-22) - unless only the disk is short or the bound has passed (`test_outdated.py`, PR-5895)."""
 
 from __future__ import annotations
 

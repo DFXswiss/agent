@@ -177,6 +177,7 @@ SPEC_RULES = {
     "agent-runner-sync-fatal": "0m",
     "agent-runner-hub-disconnected": "10m",
     "agent-runner-vm-broken": "0m",  # HOT-34
+    "agent-runner-outdated-held": "0m",  # PR-5895: the runner counts the hub's bound of one day itself
     "agent-runner-store-pool-timeouts": "0m",  # HOT-42
     "agent-runner-vm-start-failed": "0m",  # HOT-42
     "agent-runner-workvm-steps-failing": "0m",  # 2026-12-02: every step of the work VM passes failed for 27 minutes
@@ -491,6 +492,8 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     assert evaluator("agent-runner-vm-memory") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-vm-disk-low") == "max by (server, vm, wg) (agent_runner_vm_disk_low)"
     assert evaluator("agent-runner-vm-disk-low") == {"type": "gt", "params": [0]}
+    assert expr("agent-runner-outdated-held") == "max by (server, kind) (agent_runner_device_outdated_held)"
+    assert evaluator("agent-runner-outdated-held") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-threads-high") == "max by (server) (agent_runner_process_threads)"
     assert evaluator("agent-runner-threads-high") == {"type": "gt", "params": [threads.ALERT_THREADS]}
     assert expr("agent-runner-memory-high") == "max by (server) (agent_runner_process_memory_bytes)"
@@ -639,6 +642,7 @@ def test_promtool_cases_check_the_end_of_every_for_window() -> None:
         "agent-runner-session-oom",
         "agent-runner-sync-fatal",
         "agent-runner-vm-broken",
+        "agent-runner-outdated-held",
         "agent-runner-store-pool-timeouts",
         "agent-runner-vm-start-failed",
         "agent-runner-workvm-steps-failing",

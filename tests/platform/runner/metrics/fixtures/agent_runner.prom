@@ -34,6 +34,10 @@ agent_runner_device_capacity_low 0
 # HELP agent_runner_device_vms_broken Workgroup VMs set aside after a failed restart (kept for the analysis, replaced for their sessions).
 # TYPE agent_runner_device_vms_broken gauge
 agent_runner_device_vms_broken 0
+# HELP agent_runner_device_outdated_held Stopped workgroup VMs of an older golden and retired goldens kept longer than the hub's bound, by kind.
+# TYPE agent_runner_device_outdated_held gauge
+agent_runner_device_outdated_held{kind="vm"} 0
+agent_runner_device_outdated_held{kind="golden"} 0
 # HELP agent_runner_device_verify_failures_total Inbound data the runner refused after verification (events, logs, wraps, requests).
 # TYPE agent_runner_device_verify_failures_total counter
 agent_runner_device_verify_failures_total 2

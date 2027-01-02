@@ -435,6 +435,27 @@ async def forget_holds(db: Any, vm_id: str) -> None:
     await _execute(db, "DELETE FROM runner.golden_switch_hold WHERE vm_id = %s", (vm_id,))
 
 
+async def hold_causes(db: Any, vm_id: str) -> list[tuple[str, str]]:
+    """The causes `(reason, session_key)` that hold the VM now, as its last status recorded them."""
+    rows = await _rows(
+        db,
+        "SELECT reason, session_key FROM runner.golden_switch_hold WHERE vm_id = %s ORDER BY reason, session_key",
+        (vm_id,),
+    )
+    return [(str(row["reason"]), str(row["session_key"])) for row in rows]
+
+
+async def orchestrators(db: Any, session_ids: Sequence[str]) -> set[str]:
+    """Those of the sessions that are or were the main orchestrator (`runner.orchestrator_session`): no checkpoint of
+    them is ever taken, so a start of their VM ends no hold."""
+    rows = await _rows(
+        db,
+        "SELECT session_id::text AS id FROM runner.orchestrator_session WHERE session_id = ANY(%s::uuid[])",
+        (list(session_ids),),
+    )
+    return {str(row["id"]) for row in rows}
+
+
 @dataclass(frozen=True)
 class Attempt:
     """Attempts of one kind (`refresh`, `failure`) of the switch of a VM, with the reason and the next time."""

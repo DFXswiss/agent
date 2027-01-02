@@ -101,6 +101,7 @@ from agent_runner.metrics.counters import DEVICE_COUNTERS, SESSION_COUNTERS
 from agent_runner.metrics.memory import STATES as MEMORY_STATES
 from agent_runner.metrics.snapshot import SESSION_STATES, VM_STATES, Snapshot
 from agent_runner.quota.need import Need
+from agent_runner.vm.outdated import KINDS
 
 FILE_NAME = "agent_runner.prom"
 TEMP_PREFIX = ".agent_runner.prom."
@@ -218,6 +219,13 @@ def _device(snapshot: Snapshot, spend: Mapping[str, float] | None) -> list[Metri
         "Workgroup VMs set aside after a failed restart (kept for the analysis, replaced for their sessions).",
         device.vms_broken,
     )
+    outdated_held = _gauge(
+        "agent_runner_device_outdated_held",
+        "Stopped workgroup VMs of an older golden and retired goldens kept longer than the hub's bound, by kind.",
+    )
+    for kind in KINDS:
+        outdated_held.add((("kind", kind),), device.outdated_held.get(kind, 0))
+    out.append(outdated_held)
     if device.threads is not None:
         single(
             "agent_runner_process_threads",

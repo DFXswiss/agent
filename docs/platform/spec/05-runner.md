@@ -985,6 +985,7 @@ point 9), or a subagent whose refused turn is still continued: then it waits wit
   Nothing is deleted while a release runs (the store's build lock is taken or a row
   is `building`; the lock is only probed).
   `image retire` deletes one at once (HOT-38).
+  One that is still there after the bound of §3.6 is reported with the VMs that keep it.
 
 ### 3.2 Warm pool and assignment
 
@@ -1513,7 +1514,7 @@ stops being fresh after 30 seconds; such a device takes no new session until it 
   observed or immediately when removed from the org.
 - Golden upgrade (ADR-093, §3.6): a workgroup VM keeps its golden version for its lifetime and is replaced by a VM
   of the newest ready golden once it may move – by itself (§3.6) or at the next start of the stopped VM (§3.3 step 4).
-  The new VM is assigned before the old one is deleted.
+  The new VM is assigned before the old one is deleted, unless only the disk refuses it (§3.6).
   The switch of §3.6 leaves it stopped until a paused session resumes there, and a VM without paused sessions gets no
   new VM at all.
   A later main session of the task, and a
@@ -1677,7 +1678,28 @@ a claim on the VM (`vm/claims.py`; a session start waits for it at most 30 s, §
    `runner.golden_switch` records it, and it is stopped again unless a session lives on it; then the old VM is deleted
    (`vm_state` `deleted` with `replaced_by`).
    So a switch never leaves more running VMs, or more disk and memory promised to running VMs, than it found.
-   A failure deletes nothing (`capacity`, `switch_failed`; next attempt after the backoff).
+   A refusal for the disk alone (`capacity_exhausted` `disk`) retires the old VM without a successor as well (`vm.golden_retired` with `reason` and `sessions`, ADR-093 addendum PR-5895).
+   That VM holds the room its successor needs, and its golden's, so waiting never ended the refusal; its paused sessions continue from their checkpoints on the workgroup's next VM.
+   Every other failure deletes nothing (`capacity`, `switch_failed`; next attempt after the backoff).
+
+A session start that replaces a stopped outdated VM (§3.3 step 4) and is refused for the disk alone deletes that VM first and makes the new one in the room that gives back.
+It logs `vm.golden_deleted_first`, records the switch, and reports the successor to the hub in a second `deleted` state of the old VM.
+Only a VM whose sessions may all move is replaced, and its restart needs the same room, so no session loses a place it could have had.
+Still refused, the start fails as before, and the next one needs no replacement any more.
+`vm.golden_replaced` is logged once the VM is replaced.
+A refusal is `vm.golden_replace_failed` alone, once per VM until its reason changes.
+
+**Bound** (ADR-093 addendum PR-5895): a VM that is stopped and outdated for longer than the hub's `decisions.vm_held_warn_s` (one day, the figure of `agent-runner doctor` and the storage notice) is resolved or reported, never kept in silence.
+The time counts from the first pass that found it so and is kept in `runner.outdated_since`; it starts again only once the VM ran for its sessions.
+The `since` of a cause cannot serve, because it starts again whenever the cause changes.
+
+- Resolved: a VM that waits only for memory or its turn is retired without a successor.
+- Resolved where it can be: a VM held by `workspace_incomplete` is started once, when there is room, to count the workspaces again (`vm.golden_recount`), since a commit or push made after the last checkpoint puts into git what that checkpoint missed.
+  It is not started for a session that is or was the main orchestrator, of which no checkpoint is ever taken.
+- Reported: whatever still holds the VM then, once per VM, as `runner.alert vm_outdated_held {vm_id, wg_id, golden_version, holds, sessions, since}`, and by the metric `agent_runner_device_outdated_held{kind="vm"}` with its alert `agent-runner-outdated-held` as long as it lasts.
+- Work that git does not hold is never deleted for the bound.
+- A retired golden that is still there after the same time is reported as `runner.alert golden_retired_held {version, vms, since}` and under `kind="golden"`.
+- Without the hub's figure (an older hub) nothing counts as overdue.
 
 The paused sessions keep their `vm_id`; their next prompt resumes them (§6.3) on a VM of the workgroup – normally the
 new one – restored from the checkpoint; the restore note says "on the new version of the workgroup VM (it was updated
