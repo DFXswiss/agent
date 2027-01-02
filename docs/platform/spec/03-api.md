@@ -1288,7 +1288,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     An `off` holds for the pull request (ADR-695 §1, amendment of 2026-12-22): while any link of the same core pull request that is not `merged` is `off` - of any session, task or workgroup; a link's `closed` may be stale after a reopening -, every link of it is no candidate, and the `setting` of its `auto_merge` is that effective `off`.
     A person's `on` or `inherit` also takes back the `off` of every other link of the same pull request in the workgroup, each audited as that link's own `pr.auto_merge_setting`; an `off` of a link of another workgroup stays, and a session sends only `off`.
     Outside the core repositories the links of the pull request are those named as it (`POST …/pr-links/pulls` or the device), those tied to it from when the organization listed the repository, and the unnamed ones marked same with one of them (`POST …/pr-links/same`) while their names and ties name one pull request.
-    An `off` of an unnamed link whose task worked on the pull request holds its merge as well, but only a setting of that link takes it back.
+    An `off` of an unnamed link whose task worked on the pull request holds its merge as well until the link's watch row ties it to another one, but only a setting of that link takes it back.
     There the merge the hub holds for the last such `off` (`held:opt_out` in the pull request's records) ends in the same transaction, `held:asked` for a head the hub asked for before, and every setting writes again who can merge the held pull requests; the frame `pulls` follows the commit.
     A person's `on` or `inherit` also ends the wait of the pull request for a person (`hub.pull_person_wait`, ADR-1517 section 8), also when the setting stays as it is; the end is audited as `pr.auto_merge_setting`.
     A link the hub stopped (three refusals) or that holds a refusal of its current head starts afresh (`waiting`, no attempt, no refusals).
@@ -2030,8 +2030,8 @@ subagents_active,updated_at,wait_until?,pulls_unfinished?,hub_next,stands_since,
 Both are derived with the record and stored in it, never while a request is answered.
 `since` is the beginning of the reason the record names, also between two reasons inside `needs_decision` or `blocked`; another object of the same reason keeps it.
 `blocked/pulls_unheard` (ADR-1517 section 10) has `hub_next` `unknown` and the beginning of the device's silence as its `since`.
-A resting task whose live main session holds a prompt no turn took yet is `pending/device`, `agent_state` `waits`, never `done/idle` (ADR-4783 section 2); the task's `state` stays `idle`, and `since` is when the prompt came or the turn it came in ended.
 A wait for a continuation (`model_retry`) always stands in `blocked`, `agent_state` `paused`, and only for a resting task (ADR-4686); a task of which something works shows that work.
+A resting task whose live main session holds a prompt no turn took yet is `pending/device`, `agent_state` `waits`, never `done/idle` (ADR-4783 section 2); the task's `state` stays `idle`, and `since` is when the prompt came or the turn it came in ended.
 `pulls_unfinished` (only ever `true`, else absent) stands on a `blocked` record of a failed task beside the reason of its failure: the hub used up its wakes for an open pull request of the task (ADR-1517 section 10).
 The last six
 are what every client shows of the record, derived by the hub on every read from the stored record and the task's
@@ -5573,11 +5573,13 @@ The catalogue, the ways of choosing and the drivers are specified in [18-working
 - Method and path: `PUT /v1/tasks/{task}/modes/{mode}`
   - Auth, right: browser, `wg:write` (`task:write`)
   - Answer: body `{}` → `{mode: task_mode}`; way `web` (browser) or `tool` (a person's agent); an agent paired in a session `403 mode_needs_instruction` unless it passes on a mode of its own task with `passes_on` to a task it created (way `inherited`); unknown mode `404`; needs off `409 mode_needs` with `detail.modes`; a repetition answers the record unchanged; audit `task.mode_on`;
-    the `task` frame and `reconcile {}` to the task's devices
+    the `task` frame and `reconcile {}` to the task's devices;
+    while another transaction holds the mode for longer than 0.25 seconds `503 unavailable` with `Retry-After: 1`, and nothing changed (ADR-1417)
 - Method and path: `DELETE /v1/tasks/{task}/modes/{mode}`
   - Auth, right: browser, `wg:write`
   - Answer: `{}`; also when off already; reason `person` (`session` for a session's agent); audit `task.mode_off`;
-    a session's agent never switches `coordinator` off while the task has an open pull request (`403 mode_stays_on`, ADR-1417)
+    a session's agent never switches `coordinator` off while the task has an open pull request (`403 mode_stays_on`, ADR-1417);
+    a held mode is answered `503 unavailable` as for the `PUT`
 - Method and path: `GET /v1/tasks/{task}/monitor` **(ADR-940)**
   - Auth, right: browser, `task:read`
   - Answer: `{monitor}` (`common.json#/$defs/monitor`): state (`off` while the mode is off or the task is closed: closing the task ends the monitor) and reason, interval, bounds, check version, last run, success and hit, the open hits by digest, wakes of the last hour, cost of the UTC day; a task with the mode on and no row yet shows the defaults and writes nothing;
@@ -7281,6 +7283,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
   - Right: device:wg
   - Request → Response: `{on, operation_id}` → `{mode: task_mode | null}`: the outcome of an `accepted`/`executing` `task.mode` of this task that the calling device registered (else `404`); on needs the operation's `triggered_by` with `wg:write` (`403`), who becomes `chosen_by` (way `sentence`); `409 mode_needs`;
     off for `coordinator` while the task has an open pull request is `403 mode_stays_on` (ADR-1417);
+    while another transaction holds the mode for longer than 0.25 seconds `503 unavailable` with `Retry-After: 1`, and nothing changed;
     audit `task.mode_on`/`task.mode_off` with the device as actor (18-working-modes.md §3)
 - Endpoint: `PUT /v1/device/tasks/{task}/monitor/runs/{run}` **(ADR-940)**
   - Right: device:wg
@@ -7318,6 +7321,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
   - Right: device:wg
   - Request → Response: `{driver: {step, counters, next_at, at}}` → `{on}`: the driver state as metadata while the mode is on (an older report changes nothing; a new step name is audited `task.mode_driver`); the device state section `task_modes {api, tasks}` carries the modes and the last reported state of the tasks of the device's live sessions
     A mode without a device driver (`drivers: []` in the catalogue, such as `auto_merge`, `monitor` and `coordinator`; ADR-1417) takes no report: `404 not_found`, nothing changes; its `driver` in `task_modes` is always null, since the hub keeps such a state for itself.
+    A held mode is answered `503 unavailable` as for the outcome of `task.mode`.
 - Endpoint: `POST /v1/device/pr-links`
   - Right: device:session
   - Request → Response: `{session_id,epoch,tag,sealed?}` → `{replayed}`: the opaque tag of a pull request a session of the task created - the main session or a subagent (a subagent's link was refused with `400` at `/session_id` before DRAFT-PR) - (ADR-072 §8) and its sealed body (`04-crypto.md` §4.11a, KOR-48;
@@ -7895,7 +7899,8 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     A task in the working mode `coordinator` that handed this pull request back counts as a task without the mode here (ADR-1417, addendum "The hand-back").
     The text names the next step the order keeps (`hub.core_pull_order.next_step`, ADR-1517 section 10), where it keeps one.
     An order that keeps one is listed only while the guard would give it now as well: the step is still the open one, no person has it and nothing runs for it; the listing writes nothing, and the guard retires an order that no longer holds (`retired_at`).
-    A retired order has no `session_id` any more (`retired_session` keeps it), so no release of the hub lists it, also not one that serves devices during a deployment.
+    An order retired by a hub of #5420 or later has no `session_id` any more (`retired_session` keeps it), so no release of the hub lists it, also not one that serves devices during a deployment.
+    One a hub of #4958 up to #5420 retired keeps its `session_id`: a hub of #4958 or later does not list it, an older one still does (ADR-1517 section 10, "A hub from before the retirement").
     Each is one prompt with the hub's text, `id` the order's ID, `covers` that ID and then the mark of each refused row the text names or counts (`hub.core_pull_order.refused`), `prompt_id` derived from the order and the session.
     `kind` `supervision`: a wake of the hub's supervision of unfinished pull request work (ADR-1490 §3), listed for the task's newest main session on the device while it has ended its turn (`idle`, `suspended`).
     A wake for the open to-dos of a task whose pull requests all ended (ADR-4681 section 3) is one of this kind too; its text names the to-dos still open, and it is not listed once none is.
