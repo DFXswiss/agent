@@ -4,8 +4,8 @@
 On, the addendum "The hub leads every pull request" of ADR-1417 holds for the workgroup's tasks and pull requests: the
 hub switches the working mode `coordinator` on for the tasks whose open pull requests nobody leads (`enrol`), and the
 coordinator (`store`), the flow of a pull request (`agent_hub.prflow`) and auto-fix (`agent_hub.autofix.store`) decide
-as a hub that leads. Off - the default, without a row - every decision is the one of before the addendum; a mode the hub
-switched on already stays on until a person switches it off.
+as a hub that leads. Off - the default, without a row - every decision is the one of before the addendum, and the modes
+the hub itself switched on in the workgroup go off again (`withdraw`); a mode a person chose stays on.
 
 - `read`/`answer`, `GET /v1/workgroups/{wg}/hub-leads` (`wg:read`): `{enabled, set_by, set_at}`, without a row false,
   null and null; the right and the row from one `REPEATABLE READ` snapshot.
@@ -15,8 +15,8 @@ switched on already stays on until a person switches it off.
   (`unchanged`), and off without a row is the same value. Switching off keeps the row (rule E-66), and its history
   keeps every earlier value (`hub.keep_row`).
 - `on`: the SQL condition that the setting of a workgroup is on, which every reader puts into a statement it runs
-  anyway, so the setting costs none of its own (`store.STEP_ROW`, `enrol._WANTED`, `store._LEADING`,
-  `agent_hub.prflow.store._PULL`).
+  anyway, so the setting costs none of its own (`store.STEP_ROW`, `enrol._WANTED`, `withdraw._ENROLLED`,
+  `store._LEADING`, `agent_hub.prflow.store._PULL`).
 """
 
 from __future__ import annotations

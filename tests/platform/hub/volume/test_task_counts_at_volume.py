@@ -66,7 +66,7 @@ from agent_hub.attention.read import READABLE
 from agent_hub.contexts import linkstates
 from agent_hub.db.pool import open_pool, transaction
 from agent_hub.events.chosen import CHOSEN_MAX
-from agent_hub.http import limits, timing
+from agent_hub.http import limits, maximum, timing
 from agent_hub.tasks import kept
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.conftest import HubDatabase
@@ -181,9 +181,10 @@ def _people(database: HubDatabase, desk: Desk) -> None:
         )
 
 
-STEP_MS = 100.0
-"""The bound of one step of the job (one transaction, so also the longest time it holds its row locks) that the report
-names the steps over; it fails nothing (ADR-3753)."""
+STEP_MS = maximum.DEFAULT_MS
+"""The maximum of one step of the job (one transaction, so also the longest time it holds its row locks): a step has no
+figure of its own, so it is the default maximum of a piece of work (`agent_hub.http.maximum`). The report names the
+steps over it; it fails nothing (ADR-3753)."""
 FOLDED = 1000
 """The tasks written at once for the timed fold steps (`_fold`)."""
 

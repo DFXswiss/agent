@@ -192,6 +192,26 @@ def test_the_hub_judges_the_branches_the_mirror_process_found_changed(
     assert (red_told.TOLD.take(), woken) == (repos, [red_told.JOB] * 2)
 
 
+def test_the_hub_learns_of_a_list_the_mirror_process_stored(
+    context: SimpleNamespace, writer: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch, woken: list[str]
+) -> None:
+    """ADR-5456: a row of the list may name a task the hub is to start; another change of a branch does not."""
+    writer.execute(f"LISTEN {duty.CHANNEL}")
+    mirror, hub = Link(context, MIRROR), Link(context, HUB)
+    said: list[str] = []
+    monkeypatch.setattr("agent_hub.signals.emit", lambda name, **_ids: said.append(name))
+    mirror.attach()
+    red_told.announce([UUID(int=1)])
+    red_told.announce([UUID(int=1)], lists=True)
+    mirror.detach()
+    branch, lists = heard(writer, 2)
+    assert said == []
+    hub.take(branch)
+    assert (said, woken) == ([], [red_told.JOB])
+    hub.take(lists)
+    assert (said, woken) == ([red_told.LISTS], [red_told.JOB] * 2)
+
+
 def test_the_hub_decides_again_what_the_mirror_process_found_changed(
     context: SimpleNamespace, writer: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:

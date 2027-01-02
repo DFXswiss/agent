@@ -8,10 +8,13 @@ exactly one target: a task, or a pull request of the same repository. One operat
 
 - `new`: a task the hub captures and assigns, its ID and its title and text as a `task.meta` the device sealed and
   signed. The hub captures it like the task of a `person.request` (`agent_hub.tasks.requests.create`): in the workgroup
-  of the asking session's task, for that task's owner, without an assignee; nobody is asked or told, and the asking task
-  never waits for it;
-- `task_id`: an existing task;
+  of the asking session's task, for that task's owner, without an assignee; nobody is asked, and the asking task never
+  waits for it. The hub starts it at once (`CAPTURED_SIGNAL`, `agent_hub.tasks.repair_starts`, ADR-5456);
+- `task_id`: an existing task, which the hub starts when it has no session an hour later and the entry is ignored;
 - `number`: an existing pull request of the entry's repository.
+
+The session that asks bounds what the hub starts for it: its profile and the owner of its task
+(`agent_hub.tasks.repair_due.allowed`).
 
 A target is open while its task is not `closed` or its pull request is `open`; the hub reads that from `hub.task` and
 `hub.core_pull` and keeps no second state, and asks GitHub nothing. While the entry's target is open, every request
@@ -57,6 +60,7 @@ from agent_hub.errors import HubError
 from agent_hub.features import Switches
 from agent_hub.measuring import told
 from agent_hub.orgs import rights
+from agent_hub.profiles import store as profiles
 from agent_hub.records.todos import listed_repo
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow
@@ -72,6 +76,8 @@ PAGE = 200
 REPO_RE = r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
 ENTRY_RE = r"^[!-~]([ -~]{0,198}[!-~])?$"
 LISTS = ("test-results", "response-times")
+CAPTURED_SIGNAL = "task.repair_captured"
+"""A registration captured the task that repairs an entry, and that is committed."""
 
 _COLUMNS = (
     "r.list, r.entry, r.task_id, r.number, r.operation_id, r.assigned_at, t.wg_id,"
@@ -219,7 +225,8 @@ def assign(
 ) -> dict[str, Any]:
     """The answer of an accepted `task.capture` (module docstring; `refusal` passed `entry`): the entry's open
     target with `existing`, else the target it assigns, captured before when the request names none; `chosen`: what a
-    captured task runs (`requests.combination`)."""
+    captured task runs (`requests.combination`). A captured task takes the profile of the asking session, without the
+    one the hub computes for an orchestrator session, as a subagent does (`agent_hub.tasks.repair_due`)."""
     if entry.held is not None:
         return {"target": _shown(connection, entry.held, request, task, owner), "existing": True}
     target = None if request.task_id is None else UUID(request.task_id)
@@ -237,7 +244,9 @@ def assign(
             switches=switches,
             depth=depth,
             chosen=chosen,
+            profile=profiles.effective(connection, session, computed=False),
         )
+        effects.signal(CAPTURED_SIGNAL)
     connection.execute(
         ASSIGN,
         (task.org_id, entry.repo, request.list, request.entry, target, request.number, task.id, operation, now),

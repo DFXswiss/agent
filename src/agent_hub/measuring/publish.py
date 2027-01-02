@@ -270,6 +270,18 @@ def _as_set(change: store.Change) -> bool:
     return before == after or not (before or any(after))
 
 
+def _reported(after: lists.Row | None, milliseconds: float | None) -> bool:
+    """Whether the row holds the duration the VM reported."""
+    if after is None or after.duration is None or milliseconds is None:
+        return False
+    return abs(after.duration - milliseconds) < ROUNDED_MS
+
+
+def marked(change: store.Change, milliseconds: float | None) -> store.Change:
+    """The sound line for the writer, which judges it once more by the maximum it gets on develop (`rows.carry`)."""
+    return replace(change, measured=_reported(lists.row_of(change.list, change.becomes), milliseconds))
+
+
 def sound(
     change: store.Change,
     verdict: str | None,
@@ -296,7 +308,7 @@ def sound(
     elif milliseconds is None:
         same = rules.good(after) == (verdict == "pass")
     else:
-        same = after.duration is not None and abs(after.duration - milliseconds) < ROUNDED_MS
+        same = _reported(after, milliseconds)
     back = begun is not None and returned(change, verdict, milliseconds, begun, develop)
     return (same or back) and _ignore(before, after, develop)
 
@@ -404,7 +416,7 @@ def changes(
                 until.setdefault(name, {})[entry] = develop.ignored_until
         if row not in taken and sound(change, verdict, milliseconds, develop, begun):
             taken.add(row)
-            judged = _judged(change, verdict, milliseconds, begun, develop)
+            judged = marked(_judged(change, verdict, milliseconds, begun, develop), milliseconds)
             found.setdefault(paths[change.list], []).append(judged)
             if run_id != run.id:
                 earlier.add(row)
