@@ -12,7 +12,8 @@ stand in `EXCEPTIONS` with their reason; every entry names a command that exists
 end the account run last (`LAST`); the ones that take the account's only organization run for an agent alone
 (`ALONE`). An example that renames what later examples name is undone right after it
 (`RESTORE`). The commands of `LIVE_SESSION` get a live session of the account for `<session_id>`, the ones of `OWN_FORM`
-a value of their own form for the placeholder it names. The hub's limit of an agent is lifted, so no example is only
+a value of their own form for the placeholder it names, the ones of `OWN_STDIN` a text of their own form on stdin and
+the ones of `OWN_FILE` the file they name. The hub's limit of an agent is lifted, so no example is only
 refused with `429 rate_limited`. The examples run in `PARTS` tests, each on a hub and account of its own, a group of
 commands whole in one part (`parts`).
 """
@@ -110,6 +111,10 @@ OWN_FORM = {
     "monitor list": {"<next_before>": CURSOR},
     "community mutes": {"<next_before>": CURSOR},
 }
+# Commands whose redirected file has a form of its own, unlike a prompt: its text, put in for `STDIN_TEXT`.
+OWN_STDIN = {"browser run": '[{"do": "navigate", "url": "https://example.com"}]'}
+# Commands whose example reads a file of this computer by its name: the test writes it and puts its path in.
+OWN_FILE = {"browser upload": "report.pdf"}
 REFUSED = {"invalid_argument", "internal"}
 # `rate_limited`: the example did not run (the test lifts the agent's limit, so it never is a refusal on the merits)
 HUB_REFUSED = {"request_invalid", "invalid_argument", "internal", "rate_limited"}
@@ -211,6 +216,8 @@ def test_the_examples_name_commands_and_the_exceptions_exist() -> None:
     assert all(name in found and "<session_id>" in found[name] for name in LIVE_SESSION)
     assert set(OWN_FORM) <= set(found) - set(EXCEPTIONS)
     assert all(placeholder in found[name] for name, values in OWN_FORM.items() for placeholder in values)
+    assert all(" < " in found[name] for name in OWN_STDIN)
+    assert all(f" {file}" in found[name] for name, file in OWN_FILE.items())
     # every command that runs is in exactly one part, a group of commands in one part, `LAST` at the end of its part
     made = parts()
     assert len(made) == PARTS
@@ -365,6 +372,11 @@ def test_every_example_runs_against_the_real_hub(real: RealHub, monkeypatch: pyt
             if name in LIVE_SESSION:
                 put = {**put, "<session_id>": values["live session"]}
             argv, stdin = split(example, {**put, **OWN_FORM.get(name, {})})
+            stdin = OWN_STDIN.get(name, stdin)
+            if name in OWN_FILE:
+                file = real.root / OWN_FILE[name]
+                file.write_bytes(b"An example file.")
+                argv = [str(file) if word == file.name else word for word in argv]
             if name in SHORT_WAIT:
                 argv = [*argv, "--wait", "1"]
             if name == "recover":  # the code of an agent alone: its account moves to this computer
