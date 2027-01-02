@@ -99,7 +99,7 @@ There is no feature switch.
     - While a job `rerun` is left to the successor, or waits for a check run or that proof before it is offered again, neither `fix_checks` nor the wait for the checks takes its place (`machine._rerun_left`).
       While nobody knows the result of the checks no review takes it either, also when Review 1 of the head is still missing (`machine._rerun_held`).
       Only what brings a new head anyway goes first: a conflict, a review with defects, and migrations that no longer fit the base.
-      So the one fix of a red check and of the findings of Review 1 comes at once, also while nobody can read the red attempts.
+      So the one fix of a red check and of the findings of Review 1 goes before the lost job, whether the red attempts are known or not.
       Checks that are held or have no run end that wait, and the 15 minutes for them begin (`LIGHT_WAIT`).
       The wait counts as the head's wait for its checks, from the delivery of the job or from where that wait began before it (`State.checks_since`), so the six hours are one deadline and no second ones follow it.
       When such checks or a review moved the head on to another step meanwhile, a red head waits there for the same proof within the same deadline, and the retry that never ran is offered from there once it is given (`machine._rerun_again`).

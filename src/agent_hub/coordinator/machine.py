@@ -2379,8 +2379,7 @@ def _rerun_hidden(facts: Facts, state: State, now: datetime) -> State:
         until = min(until, cast(datetime, state.checks_since) + CHECKS_WAIT)
         if _stuck(facts):
             until = min(until, cast(datetime, stuck) + LIGHT_WAIT)
-    defects = any(review is not None and review.result == DEFECTS for review in (facts.review1, facts.review2))
-    if defects or now > until:
+    if _defective(facts) or now > until:
         # the review the job left running keeps its tries (`_retried`)
         return replace(_step(_withdrawn(state), CHECKS, since), tries=state.tries)
     return _waiting(_unconfirmed(facts, state, now), (RERUN_PENDING, None, ()), until)
@@ -2714,8 +2713,8 @@ def _interrupted(facts: Facts, state: State, now: datetime, make_id: MakeId) -> 
     if state.step != STEP_OF[order.kind] or order.at != state.since or order.reoffered >= REOFFERS:
         return state  # not the step's own job any more, or offered often enough: the step's waits decide
     merges = facts.lost and order.kind == CONFLICT and facts.mergeable == CLEAN
-    # its retry has shown, or nobody knows
-    unproven = order.kind == RERUN and (facts.before_loss or not _still_red(facts, order))
+    # its retry has shown, or nobody knows, or the fix of a review's findings brings a new head anyway
+    unproven = order.kind == RERUN and (facts.before_loss or not _still_red(facts, order) or _defective(facts))
     over = _rows_over(facts, state) or _checks_passed(facts, order)
     if merges or unproven or over or _answered(facts, order):
         return state
@@ -2725,6 +2724,11 @@ def _interrupted(facts: Facts, state: State, now: datetime, make_id: MakeId) -> 
     if facts.records and outdated(order):
         return _anew(state, now)
     return _offered(facts, state, replace(order, reoffered=order.reoffered + 1), now, make_id)
+
+
+def _defective(facts: Facts) -> bool:
+    """A review of the head found defects: their fix is a new head, so no retry of this one is offered again."""
+    return any(review is not None and review.result == DEFECTS for review in (facts.review1, facts.review2))
 
 
 def _checks_passed(facts: Facts, order: Order) -> bool:
@@ -2887,12 +2891,12 @@ def _rerun_again(facts: Facts, state: State, now: datetime) -> Order | None:
     """The job `rerun` lost with its session (`Facts.gone`, `Facts.lost`) that a red head offers again in place of
     `fix_checks` (`_red`): held checks (`_stuck`) or a review moved the head on to another step, where `_interrupted` no
     longer offers it, and a run of it is proven red at the attempt it names since the loss (`Facts.before_loss`), so
-    that retry never ran. As there, it waits for a check run that goes on while another session is there, and comes at
-    most `REOFFERS` times."""
+    that retry never ran. As there, it waits for a check run that goes on while another session is there, comes at most
+    `REOFFERS` times, and not where a review found defects (`_defective`)."""
     order = state.order
     if order is None or order.kind != RERUN or order.delivered_at is None or order.reoffered >= REOFFERS:
         return None
-    if not (facts.gone or facts.lost) or facts.before_loss or not _still_red(facts, order):
+    if not (facts.gone or facts.lost) or facts.before_loss or not _still_red(facts, order) or _defective(facts):
         return None
     waits = facts.checking and not facts.gone and now - order.delivered_at <= CHECKS_WAIT
     return None if waits else replace(order, reoffered=order.reoffered + 1)

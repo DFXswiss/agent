@@ -892,6 +892,7 @@ def test_the_findings_of_review_1_go_before_a_lost_rerun_whatever_the_checks_say
     for found, kind in (
         (unread, "fix_checks"),
         (replace(lost, before_loss=True), "fix_checks"),
+        (lost, "fix_checks"),  # also where the retry is proven still to come
         (replace(lost, **PENDING), "fix_review"),
     ):
         order = order_of(step(replace(found, review1=defects), held, 25 * MINUTE))
