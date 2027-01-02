@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner whose key the hub refused for good goes on asking for a connection and pushing its outbox every 30 seconds after its teardown"}

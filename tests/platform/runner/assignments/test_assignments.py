@@ -23,6 +23,7 @@ from agent_runner.orgs.book import OrgBook, book_for
 from agent_runner.reconcile.engine import Engine, Run
 from agent_runner.reconcile.reconcile import STEPS as BASE_STEPS
 from agent_runner.sessions.service import SessionService
+from agent_runner.sync.runtime import runtime
 from agent_runner.vm import lima
 from agent_runner.vm import records as vm_records
 from agent_runner.vm.lifecycle import VmManager
@@ -351,10 +352,16 @@ def test_key_revoked_ends_everything_on_the_device(rig: Rig, tmp_path: Path) -> 
             assert await c.vm_states() == [("vm-00000001", "deleted"), ("vm-00000002", "deleted")]
             assert await c.kit.transitions(sid) == [("stopping", "unassigned"), ("stopped", None)]
             assert "runner.assignments revoked reason=key_revoked sessions=1 vms=2 keys=2" in c.env.log()
+            # the push and the WebSocket end with it (`sync.tasks`, ADR-5845)
+            sync = runtime(c.env.context)
+            assert sync is not None
+            assert sync.revoked.is_set()
+            sync.revoked.clear()
             # a restarted daemon repeats the teardown once (nothing left to do)
             c.env.context.stopping.clear()
             await watch(c, until=lambda: asyncio.sleep(0, True))
             assert "revoked reason=key_revoked sessions=0 vms=0 keys=0" in c.env.log()
+            assert sync.revoked.is_set()
 
     asyncio.run(body())
 
@@ -380,6 +387,9 @@ def test_a_successful_run_resets_the_confirmation(rig: Rig, tmp_path: Path) -> N
             c.env.context.stopping.set()
             await asyncio.wait_for(task, 5)
             assert await teardown.revoked(c.env.context) is None
+            sync = runtime(c.env.context)
+            assert sync is not None
+            assert not sync.revoked.is_set()
             assert await c.vm_states() == [("vm-00000001", "running")]
             assert c.env.log().count("key_revoked_seen confirm_after_s=60") == 2
 

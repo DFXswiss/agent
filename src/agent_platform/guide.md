@@ -1091,7 +1091,7 @@ agent-platform device profile --device <device_id> --target control --vm arp-48c
 agent-platform device profile --device <device_id> --target control --vm <vm_id> --seconds 30  # py-spy (operators)
 agent-platform device pause --device <device_id> --reason "hardware maintenance"  # no new sessions there; running ones go on (operators)
 agent-platform device resume --device <device_id>             # the device takes new sessions again (operators)
-agent-platform device retire --device <device_id> --reason "Mac mini broken for good"  # an offline device that will not return, for good (operators)
+agent-platform device retire --device <device_id> --reason "Mac mini broken for good"  # for good, online or offline (operators, an org's admins)
 agent-platform window install                    # this Mac: "DFX Cloud Task" on the desktop, the web's tmux button
 agent-platform window new                        # a new task on the platform; its Claude Code opens in this terminal
 agent-platform window new --model <model_id>     # the same on a chosen model (the desktop program asks nothing)
@@ -1114,13 +1114,16 @@ agent-platform browser handover --session <session_id>        # a check for huma
 agent-platform browser close --session <session_id>           # at the end
 ```
 
-**Retiring a device** (ADR-1006, platform operators, only while the hub has `device_retirement` switched on; else
-`hub_refused` `device_retirement_off` and nothing is sent): `device retire` is for an offline device that will never
-come back, and it cannot be undone.
-The hub refuses the device from then on, ends its sessions, marks its VMs deleted,
+**Retiring a device** (ADR-1006, ADR-5845; only while the hub has `device_retirement` switched on; else
+`hub_refused` `device_retirement_off` and nothing is sent): `device retire` takes a device out for good, online or offline, and it cannot be undone.
+A platform operator retires every device, an admin of an organization the devices that organization owns; anybody else is refused (`403 forbidden`).
+Nothing has to be done on the device, and no work has to end first.
+The hub refuses the device from then on, ends its connection and its sessions, marks its VMs deleted,
 revokes its keys at the hub and takes it out of every list; the device can only return as a new device with a new
 enrollment.
-An online device is refused (`device_online`): use `device pause` for maintenance.
+`sessions` and `vms` say how many of them it ended.
+Each task moves to another device; without a free one its sessions end with `device_failed`, which `task show` names.
+For maintenance use `device pause`.
 What the hub cannot sign
 stays owed and is named in `owed` and `next`: for a platform device the platform root's `agent-hub platform decertify`,
 for a device of an organization `agent-platform member remove --org <org_id> --user <device_id>`, run by an admin of

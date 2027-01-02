@@ -5301,11 +5301,10 @@ all still shown, in these places:
   code; "Another state" for one it does not know), the memory light and the age of its values – and its values
   (size, CPU, memory, uptime, organization, workgroup, sessions, network) open below the line on request.
 - **Retire a device** ([ADR-1006](../adr/1006-retiring-a-device-that-will-not-return.md); only while `features` of
-  `GET /v1/config` has `device_retirement` on, and only for a user whose verified platform log grants the role
-  `operator`): the one place of the action is the page of one device `/platform/fleet/:device`, at its end and apart
+  `GET /v1/config` has `device_retirement` on, and there only for a user whose verified platform log grants the role
+  `operator`; the hub also takes it from an admin of the organization that owns the device, [ADR-5845](../adr/5845-a-device-is-retired-online-or-offline.md)): the one place of the action is the page of one device `/platform/fleet/:device`, at its end and apart
   from every harmless control (§12.3c C13); not on the landing page or the full list.
-  For an online device it is
-  disabled with the sentence that only an offline device can be retired.
+  It is the same for an online and an offline device.
   Its confirmation dialog says in words that the
   device leaves every list, that its sessions end, that it can never connect again under this identity, that nothing is
   deleted, and what stays owed for its kind; it asks for the reason (one line of 1-200 characters, the hub's rule) and a
@@ -5316,8 +5315,7 @@ all still shown, in these places:
   goes to `/platform/fleet` with a notice that names the hub's `owed`: for a platform device that the platform root
   must still decertify it (the command in a copyable code block next to that sentence, C11), for an org device that an
   admin of its organization must still remove it.
-  A refusal is a catalog sentence (`403`, `404`, `409` `device_online`,
-  `400`), its code a detail on request.
+  A refusal is a catalog sentence (`403`, `404`, `400`), its code a detail on request.
   A retired device is in none of the three pages (the hub lists it no more).
 - No ID is on any of these pages: an organization the admin cannot name is "a private organization of another
   person" or "an organization without a readable name", a workgroup "Workgroup without a readable name", the session

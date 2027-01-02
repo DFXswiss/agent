@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/platform-device-retire.response.json",
   "title": "POST /v1/platform/devices/{device}/retire response",
-  "description": "Body of a successful response to POST /v1/platform/devices/{device}/retire (ADR-1006): the device, whether this request retired it (false: it was retired already, nothing was written, the first operator, time and reason stay), its retirement, its kind and owning organization (null for a platform device) and what only the key holders can still do, computed at every answer: platform_decertify (a platform device the verified platform log still certifies: the platform root appends device_decertify) and org_removal (the organization of an org device that is still an active member there: an admin of it removes the device from the membership log).",
+  "description": "Body of a successful response to POST /v1/platform/devices/{device}/retire (ADR-1006, ADR-5845): the device, whether this request retired it (false: it was retired already, nothing was written, the first user, time and reason stay), its retirement, how many sessions and VMs it ended, its kind and owning organization (null for a platform device) and what only the key holders can still do, computed at every answer: platform_decertify (a platform device the verified platform log still certifies: the platform root appends device_decertify) and org_removal (the organization of an org device that is still an active member there: an admin of it removes the device from the membership log).",
   "type": "object",
   "properties": {
     "device_id": {
@@ -46,6 +46,14 @@
         "org_removal"
       ],
       "additionalProperties": false
+    },
+    "sessions": {
+      "$ref": "../common.json#/$defs/count",
+      "description": "the sessions of the device that had not ended when it was retired, resting ones included: the hub ends each of them stopped with device_failed right after the answer and moves its task to another device where one is free; 0 when changed is false; absent from an older hub"
+    },
+    "vms": {
+      "$ref": "../common.json#/$defs/count",
+      "description": "the VMs of the device the retirement marked deleted; 0 when changed is false; absent from an older hub"
     }
   },
   "required": [

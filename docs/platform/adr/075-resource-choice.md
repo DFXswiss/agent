@@ -467,8 +467,9 @@ counts as "no limit" (the behaviour before this ADR).
 >   To evacuate a device the operator stops its runner service; after
 >   `AGENT_HUB_DEVICE_FAILOVER_SECONDS` the move of ADR-087 continues its tasks elsewhere (runbook
 >   `device-certification.md` §5).
->   *Amended 2026-12-12 by [ADR-1006](1006-retiring-a-device-that-will-not-return.md): next to the pause the platform
->   operator has a second device control, the retirement of an offline device that will not return (`POST
+>   *Amended 2026-12-12 by [ADR-1006](1006-retiring-a-device-that-will-not-return.md), as amended by
+>   [ADR-5845](5845-a-device-is-retired-online-or-offline.md): next to the pause the platform
+>   operator has a second device control, the retirement of a device for good, online or offline (`POST
 >   /v1/platform/devices/{device}/retire`, `agent-platform device retire`): it sets the state `removed` for good, ends the
 >   device's sessions through the move of ADR-087 at once, also when no other device can take them, and takes the device
 >   out of every list.

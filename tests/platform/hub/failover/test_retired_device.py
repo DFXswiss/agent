@@ -129,6 +129,35 @@ def test_a_task_that_can_move_moves(two: Desk, world: World, fleet: Fleet) -> No
     assert (found[1][3], found[1][4]) == (other.id, lost)
 
 
+def test_the_work_of_an_online_device_ends_with_its_reason(two: Desk, world: World, fleet: Fleet) -> None:
+    """ADR-5845: the device is retired in the middle of its work. The answer counts the session and its VM, the sweep
+    ends the session although the device was online a moment ago, and the task names why."""
+    device = two.scene.device
+    two.offline(two.scene.other_device)
+    task, lost = working(two)
+    unbound()
+    vms = two.rows("SELECT count(*) FROM hub.vm WHERE device_id = %s AND state <> 'deleted'", device.id)[0][0]
+    answer = retire(operator(world, fleet, two), device)
+    assert (answer["sessions"], answer["vms"]) == (1, vms)
+    assert sweep(two) == 0
+    assert mains(two, task) == [(lost, "stopped", "device_failed", device.id, None)]
+    shown = two.scene.writer.browser.get(f"/v1/tasks/{task}").json()["sessions"]
+    assert [(item["session_id"], item["state"], item["state_reason"]) for item in shown] == [
+        (lost, "stopped", "device_failed")
+    ]
+
+
+def test_the_work_of_an_online_device_moves(two: Desk, world: World, fleet: Fleet) -> None:
+    device, other = two.scene.device, two.scene.other_device
+    task, lost = working(two)
+    unbound()
+    assert retire(operator(world, fleet, two), device)["sessions"] == 1
+    assert sweep(two) == 1
+    found = mains(two, task)
+    assert found[0] == (lost, "stopped", "device_failed", device.id, None)
+    assert (found[1][3], found[1][4]) == (other.id, lost)
+
+
 def test_a_device_that_is_only_offline_still_waits(two: Desk, world: World, fleet: Fleet) -> None:
     """The rule of ADR-087 stays for a device that may return: without another device the task waits."""
     two.offline(two.scene.other_device)

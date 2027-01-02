@@ -2773,8 +2773,8 @@ A device whose runner stays below the minimum version (KONZEPT E-89) is the poin
   A restarted device that reports an interrupted main session `failed`
   (`device_shutdown`, `guest_unreachable`) gets the successor on any device, itself included.
 - **Retired device (ADR-1006).**
-  A device a platform operator retired (`device.retired_at`, §4.11) is failed at once,
-  whatever its `offline_since` and the failover seconds say (`offline_since` of `session.interrupted` is its
+  A retired device (`device.retired_at`, §4.11) is failed at once,
+  whatever its presence, its `offline_since` and the failover seconds say (`offline_since` of `session.interrupted` is its
   `offline_since`, else the retirement time).
   Its tasks move as above; a task whose main session finds no other
   device does **not** wait: its sessions there end `stopped` (`device_failed`) with their operations `failed`
@@ -5153,17 +5153,22 @@ row a reader does not see.
     would keep the former one; setting the former default and withdrawing a kind default stay allowed.
     `403 forbidden` without the platform role `operator`, `404 not_found` for an unknown or removed device,
     `400 request_invalid` for anything else.
-- Endpoint: `POST /v1/platform/devices/{device}/retire` **(ADR-1006, feature `device_retirement`)**
-  - Right: platform:operator
-  - Request → Response: `{reason,confirm}` → `{device_id,changed,retired:{at,by,reason},kind,owner_org,owed:{platform_decertify,org_removal:[org_id]}}`: retires a device that will not return, a platform device or a device of any organization (also one the operator is no member of).
+- Endpoint: `POST /v1/platform/devices/{device}/retire` **(ADR-1006, ADR-5845, feature `device_retirement`)**
+  - Right: platform:operator / org:admin
+  - Request → Response: `{reason,confirm}` → `{device_id,changed,retired:{at,by,reason},kind,owner_org,owed:{platform_decertify,org_removal:[org_id]},sessions,vms}`: retires a device for good, online or offline.
+    A platform operator retires every device: a platform device and a device of any organization (also one the operator is no member of).
+    An admin of an organization retires the devices that organization owns.
     `reason` as for the pause; `confirm` is the path's device ID again.
-    The hub, in one transaction: `state = removed` with `retired_at`/`retired_by`/`retire_reason` (the row stays, E-66; final, no route clears it), every live VM row of the device `deleted`, every open device request `failed`, its DFX key revoked, audit `device.retire {kind,state_before,vms,requests,dfx_keys}` (actor: the operator;
-    `org_id` the owning org of an org device) and, for every failed request, `device_request.failed {kind,error_code:"device_not_assigned"}` (actor: the hub, as for a device that is no longer eligible; every request transition is audited).
-    After the commit the hint `decertified` to the device and the signal `device.retired`, which runs the device-failure sweep at once (§4.6.5: a retired device is failed at once and its sessions end also without another device) and the scheduler for the waiting sessions of its workgroups.
-    From the commit on the device is refused (`401 key_revoked`) and in no device list.
+    The device takes no step and is not asked.
+    `sessions` counts its sessions that had not ended (resting ones included), `vms` its VM rows this retirement marked deleted; both are 0 with `changed: false`, and an older hub sends neither.
+    The hub, in one transaction: `state = removed` with `retired_at`/`retired_by`/`retire_reason` (the row stays, E-66; final, no route clears it), the presence row of a connection that has not ended `disconnected_at`, every live VM row of the device `deleted`, every open device request `failed`, its DFX key revoked;
+    audit `device.retire {kind,state_before,sessions,vms,requests,dfx_keys}` (actor: the user; `org_id` the owning org of an org device), `device.disconnect` for an ended connection and, for every failed request, `device_request.failed {kind,error_code:"device_not_assigned"}` (actor: the hub, as for a device that is no longer eligible; every request transition is audited).
+    After the commit the hint `decertified` to the device, which closes its socket (1008), and the signal `device.retired`, which runs the device-failure sweep at once (§4.6.5: a retired device is failed at once and its sessions end also without another device) and the scheduler for the waiting sessions of its workgroups.
+    The sessions end after the answer: `GET /v1/tasks/{task}` shows each of them `stopped` with `device_failed`.
+    From the commit on the device is refused (`401 key_revoked`, also every new connection) and in no device list.
     `owed` names what only a key holder can do: `platform_decertify` (a platform device the verified platform log still certifies: the root's `agent-hub platform decertify`, then `agent-hub platform key`) and `org_removal` (an org device still an active member of its org: an admin of that org removes it with the rotation, "Unpair" or `agent-platform member remove`).
     Idempotent: a retired device answers `changed: false` with the stored values and no audit row.
-    `400 request_invalid` (pointers `/reason`, `/confirm`; also a `confirm` that is not the path's ID), `403 forbidden` without the role `operator`, `404 not_found` for an unknown device (and while the feature is off), `409 conflict` `{reason: "device_online"}` for an online device.
+    `400 request_invalid` (pointers `/reason`, `/confirm`; also a `confirm` that is not the path's ID), `403 forbidden` without the right (for an admin of an organization a platform device, another organization's device and an unknown one alike), `404 not_found` for an operator who names an unknown device (and for everybody while the feature is off).
     CLI: `agent-platform device retire --device <id> --reason <text>`
 
 Usage billing and prepaid credit (KOR-31) are specified in `12-billing.md`: the endpoints `GET /v1/orgs/{org}/billing`

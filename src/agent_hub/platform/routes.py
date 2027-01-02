@@ -24,9 +24,10 @@
   re-runs the scheduler for its workgroups' waiting sessions (`agent_hub.scheduler.signals`);
 - `PUT /v1/platform/devices/{device}/vm-class` (browser, `platform:operator`): the class of a device, M6 or M5
   (`agent_hub.platform.vm_class`); after a change the same signal `device.pause`, so waiting sessions follow the class;
-- `POST /v1/platform/devices/{device}/retire` (browser, `platform:operator`, feature `device_retirement`): retire a
-  device that will not return (`agent_hub.platform.retire`, ADR-1006); after a retirement that changed the device the
-  hint `decertified` to it and the signal `device.retired` (the device-failure sweep at once, then the scheduler);
+- `POST /v1/platform/devices/{device}/retire` (browser, `platform:operator` or, for a device of the organization,
+  `org:admin`, feature `device_retirement`): retire a device for good, online or offline (`agent_hub.platform.retire`,
+  ADR-1006, ADR-5845); after a retirement that changed the device the hint `decertified` to it, which closes its socket,
+  and the signal `device.retired` (the device-failure sweep at once, then the scheduler);
 - `POST /v1/invites/lookup` (anon): lookup of platform and org invitations (`agent_hub.invites.lookup`).
 
 The request bodies are closed (`extra="forbid"`, strict types): an unknown field or a wrong type is
@@ -166,7 +167,7 @@ class OperatorRootRequest(Closed):
 
 
 class RetireRequest(Closed):
-    """The operator's `reason` (the rule of the pause reason) and `confirm`, the path's device ID again
+    """The `reason` of who retires it (the rule of the pause reason) and `confirm`, the path's device ID again
     (`agent_hub.platform.retire`)."""
 
     reason: StrictStr = Field(min_length=1, max_length=pause.REASON_MAX, pattern=REASON_PATTERN)
@@ -596,7 +597,10 @@ async def put_device_operator_root(
 
 
 @router.post(
-    "/v1/platform/devices/{device}/retire", auth="browser", right="platform:operator", feature=DEVICE_RETIREMENT
+    "/v1/platform/devices/{device}/retire",
+    auth="browser",
+    right=("platform:operator", "org:admin"),
+    feature=DEVICE_RETIREMENT,
 )
 async def post_device_retire(
     device: str, body: RetireRequest, context: Context, principal: CurrentPrincipal, request: Request

@@ -51,9 +51,9 @@ Prerequisite on the device: the runner is installed ([runner-installation.md](ru
 - Case: Org device removed by an org
   - Action: org admin unassigns or removes the device (Devices); browsers then send the rotation batch automatically ([06 §11](../spec/06-web.md#11-background-jobs-corejobs) job 4)
   - Effect: the device loses its workgroups; it deletes the VMs and the scope keys of that org
-- Case: Device (platform or org) that is offline and will never return
-  - Action: a platform operator: `agent-platform device retire --device <id> --reason "<why>"`, or "Retire device" on the device's page of the platform overview ([ADR-1006](../adr/1006-retiring-a-device-that-will-not-return.md); feature `device_retirement`)
-  - Effect: the hub refuses the device at once, ends its sessions, marks its VMs deleted and lists it nowhere; still owed: for a platform device the root's `decertify` (above) and `agent-hub platform key`, for an org device the removal by an admin of its organization (Devices, "Remove from the organization")
+- Case: Device (platform or org) taken out for good, online or offline, without a step on the device
+  - Action: a platform operator, or for an org device also an admin of the organization that owns it ([ADR-5845](../adr/5845-a-device-is-retired-online-or-offline.md)): `agent-platform device retire --device <id> --reason "<why>"`, or "Retire device" on the device's page of the platform overview ([ADR-1006](../adr/1006-retiring-a-device-that-will-not-return.md); feature `device_retirement`)
+  - Effect: the hub refuses the device at once, ends its connection and its sessions (each task moves to another device or ends with `device_failed`), marks its VMs deleted and lists it nowhere; still owed: for a platform device the root's `decertify` (above) and `agent-hub platform key`, for an org device the removal by an admin of its organization (Devices, "Remove from the organization")
 - Case: Device taken out of service
   - Action: after decertification/removal, on the device: `agent-runner uninstall`
   - Effect: removes the service, every VM the runner created, the store and (without `--keep-identity`) the identity

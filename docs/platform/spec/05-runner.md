@@ -824,6 +824,9 @@ Steps (each idempotent):
   30 s, ±20 % jitter, reset after 30 s stable.
   When the read of the sessions fails, the heartbeat carries `sessions` null and never an empty list (`runner.sync heartbeat_section_failed`, ADR-371).
   Order on reconnect: reconcile → push outbox → pull.
+  On a revoked device both the WebSocket and the push of the outbox end for good once the teardown of §3.5 is done (`runner.sync revoked task=ws|sync`, [ADR-5845](../adr/5845-a-device-is-retired-online-or-offline.md)):
+  the hub refuses every connection and every push of its key from then on, so the runner asks it no more.
+  The device comes back only by a new enrollment.
   A hint whose handler only wakes a task of the daemon (`sync.hints.at_once`: `session.start`, `reconcile`, `log`, `wraps`, `decertified`, `events`, `session.orchestrator`, `github_events`, `notice_now`, `fix_order_now`, `request`, `work.call`) is handled as it arrives, also while the reconnect steps run.
   The others (`prompt`, `session.control`, `credentials`, `ping`, `browser`, `hello`) wait in arrival order, at most 256; beyond, they become one `reconcile` (`hints_overflow buffer=256`).
   Before (2026-12-26, intern#800) all of them waited in that one line behind handlers that ask the hub and the guests, so the line overflowed on every device and dropped the hints of new sessions.

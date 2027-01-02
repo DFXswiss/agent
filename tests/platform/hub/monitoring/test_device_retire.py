@@ -1,10 +1,11 @@
-"""U-HUB-device-retire: a platform operator retires a device that will not return
-(`POST /v1/platform/devices/{device}/retire`, ADR-1006 C1-C8, 03-api.md section 4.11).
+"""U-HUB-device-retire: a device is retired for good, online or offline
+(`POST /v1/platform/devices/{device}/retire`, ADR-1006 C1-C8, ADR-5845, 03-api.md section 4.11).
 
-Only the platform role `operator` may, for every device of the platform overview, and only while the device is
-offline; the body is closed and `confirm` names the path's device again. One transaction marks the device `removed`
-with who, when and why, deletes its VM rows, fails its open device requests, revokes its DFX key and writes
-`device.retire`; a repeat answers the stored values and writes nothing. The device is refused from then on, is in no
+The platform role `operator` may for every device of the platform overview, an admin of an organization for the devices
+that organization owns; the body is closed and `confirm` names the path's device again. One transaction marks the
+device `removed` with who, when and why, ends its connection, deletes its VM rows, fails its open device requests,
+revokes its DFX key and writes `device.retire`, and the answer counts its sessions and VMs; a repeat answers the
+stored values and writes nothing. The device is refused from then on, is in no
 device list (the org device list keeps its row with the mark), stays retired (the trigger and the projections of the
 platform log) and the answer names what only a key holder can still do. Off, the route does not exist."""
 
@@ -26,11 +27,12 @@ from agent_hub.db.pool import transaction
 from agent_hub.platform import projections
 from agent_hub.platform import retire as retire_module
 from agent_hub.platform import routes as platform_routes
+from agent_hub.stream import presence
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin, read
-from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.orgs.support import Actor, OrgDraft, new_id
 from tests.platform.hub.tasks.support import audit_rows
 
 REASON = "Mac mini in office 2 is broken for good"
@@ -49,15 +51,34 @@ def retire(user: Actor, device: str, reason: str = REASON) -> dict[str, Any]:
     return dict(response.json())
 
 
-def own_device(watch: Watch) -> str:
-    """The org device of `mine`, bound to its org as an org enrollment stores it, and offline."""
+def own_device(watch: Watch, *, online: bool = False) -> str:
+    """The org device of `mine`, bound to its org as an org enrollment stores it, and offline unless `online`."""
     watch.desk.execute("UPDATE hub.device SET owner_org = %s WHERE id = %s", watch.mine.id, watch.own.id)
-    watch.desk.offline(watch.own)
+    if not online:
+        watch.desk.offline(watch.own)
     return watch.own.id
 
 
+def org_device(watch: Watch, org: OrgDraft) -> str:
+    """A further device the organization owns."""
+    device = watch.world.device()
+    watch.world.join(org, device)
+    watch.desk.execute("UPDATE hub.device SET owner_org = %s WHERE id = %s", org.id, device.id)
+    return device.id
+
+
+def connections(watch: Watch, device: str) -> list[tuple[Any, ...]]:
+    """Of the device's presence row the time its connection ended, and the time the device went offline."""
+    return watch.desk.rows(
+        "SELECT p.disconnected_at, d.offline_since FROM hub.device_presence p JOIN hub.device d ON d.id = p.device_id"
+        " WHERE p.device_id = %s",
+        device,
+    )
+
+
 def leave(watch: Watch, device: str) -> None:
-    """An admin of `mine` removed the device from the org (its membership row, as the projection of `remove`)."""
+    """An admin of `mine` removed the device (or a user) from the org (the membership row, as the projection of
+    `remove`)."""
     watch.desk.execute(
         "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE org_id = %s AND principal_id = %s",
         watch.mine.id,
@@ -116,17 +137,45 @@ def decertified_hints(published: MemoryPublisher, device: str) -> int:
 # ------------------------------------------------------------------------------------------------ who may retire
 
 
-def test_only_platform_operators_retire_a_device(watch: Watch) -> None:
+def test_nobody_without_the_right_retires_a_device(watch: Watch) -> None:
     device = own_device(watch)
     body = {"reason": REASON, "confirm": device}
     assert watch.hub.anon.post(f"/v1/platform/devices/{device}/retire", json=body).status_code == 401
-    for user in (watch.admin, admin(watch, "inviter")):  # the org's own admin, a platform admin who only invites
+    former = watch.world.user()
+    watch.world.join(watch.mine, former, role="admin")
+    leave(watch, former.id)
+    # a member of the org, a platform admin who only invites, an admin of another org, one who is an admin no more
+    for user in (watch.member, admin(watch, "inviter"), watch.other.founder, former):
         response = post(user, device, body)
         assert (response.status_code, response.json()["error"]) == (403, "forbidden")
-        # the role is checked before the confirmation
+        # the right is checked before the confirmation
         wrong = post(user, device, {"reason": REASON, "confirm": new_id()})
         assert (wrong.status_code, wrong.json()["error"]) == (403, "forbidden")
     assert watch.desk.rows(RETIRED, device) == [("active", None, None, None)]
+    assert audit_rows(watch.desk, "device.retire") == []
+
+
+def test_an_org_admin_retires_the_devices_of_the_org(watch: Watch) -> None:
+    """The founder and a further admin, each a device the organization owns."""
+    second = watch.world.user()
+    watch.world.join(watch.mine, second, role="admin")
+    for user, device in ((watch.admin, own_device(watch, online=True)), (second, org_device(watch, watch.mine))):
+        answer = retire(user, device)
+        assert (answer["changed"], answer["retired"]["by"], answer["owner_org"]) == (True, user.id, watch.mine.id)
+        assert watch.desk.rows(RETIRED, device) == [("removed", watch.now(), UUID(user.id), REASON)]
+        assert watch.desk.rows(
+            "SELECT actor_id, org_id FROM hub.audit WHERE action = 'device.retire' AND device_id = %s", device
+        ) == [(UUID(user.id), UUID(watch.mine.id))]
+
+
+def test_an_org_admin_retires_no_other_device(watch: Watch) -> None:
+    """A platform device the organization uses, another organization's device and an unknown one are refused alike."""
+    foreign = org_device(watch, watch.other)
+    for device in (watch.shared.id, foreign, new_id()):
+        response = post(watch.admin, device)
+        assert (response.status_code, response.json()) == (403, {"error": "forbidden"})
+    for device in (watch.shared.id, foreign):
+        assert watch.desk.rows(RETIRED, device) == [("active", None, None, None)]
     assert audit_rows(watch.desk, "device.retire") == []
 
 
@@ -155,8 +204,8 @@ def test_a_body_out_of_form_is_refused(watch: Watch, body: dict[str, Any], point
         key: device if value == "DEVICE" else device.upper() if value == "UPPER" else value
         for key, value in body.items()
     }
-    # the body is checked first: also a user without the role gets 400
-    for user in (admin(watch), watch.admin):
+    # the body is checked first: also a user without the right gets 400
+    for user in (admin(watch), watch.member):
         response = post(user, device, sent, checked=False)
         assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
         assert response.json()["detail"]["pointers"] == [pointer]
@@ -188,20 +237,69 @@ def test_an_unknown_or_removed_device_is_not_found(watch: Watch) -> None:
     assert audit_rows(watch.desk, "device.retire") == []
 
 
-def test_an_online_device_is_not_retired(watch: Watch) -> None:
-    operator = admin(watch)
-    device = watch.own.id  # online (Watch.build)
-    response = post(operator, device, checked=False)
-    online = {"error": "conflict", "detail": {"reason": "device_online"}}
-    assert (response.status_code, response.json()) == (409, online)
-    assert watch.desk.rows(RETIRED, device) == [("active", None, None, None)]
-    # a connection whose heartbeat is older than the online window is offline: the overview's rule
-    window = watch.hub.app.state.hub.config.device_online_seconds
-    watch.hub.clock.advance(window + 1)
-    assert retire(operator, device)["changed"] is True
-
-
 # ------------------------------------------------------------------------------------------------ the effects
+
+
+def test_an_online_device_is_retired_with_its_connection(watch: Watch, published: MemoryPublisher) -> None:
+    """ADR-5845: the presence row ends in the same transaction, the answer and the audit count what was there, and the
+    next heartbeat, connect and signed request are refused for good."""
+    operator = admin(watch)
+    device = own_device(watch, online=True)
+    connected_at = watch.now()
+    wg = watch.mine.default_wg
+    watch.session(watch.own, wg)
+    watch.session(watch.own, wg, state="suspended")  # a resting session has not ended
+    for state in ("stopped", "failed"):
+        watch.session(watch.own, wg, state=state)
+    watch.session(watch.shared, wg)  # another device's
+    watch.vm(watch.own, wg)
+    client = watch.fleet.client(watch.own)
+    assert client.get("/v1/device/state").status_code == 200
+    published.clear()
+    answer = retire(operator, device)
+    assert (answer["changed"], answer["sessions"], answer["vms"]) == (True, 2, 1)
+    assert connections(watch, device) == [(watch.now(), watch.now())]
+    assert decertified_hints(published, device) == 1  # it closes the socket
+    rows = watch.desk.rows(
+        "SELECT action, actor_kind, detail FROM hub.audit WHERE device_id = %s"
+        " AND action IN ('device.retire', 'device.disconnect') ORDER BY seq",
+        device,
+    )
+    counts = {"sessions": 2, "vms": 1, "requests": 0, "dfx_keys": 0}
+    assert rows == [
+        ("device.retire", "user", {"kind": "org", "state_before": "active", **counts}),
+        ("device.disconnect", "device", {"channel": "ws"}),
+    ]
+    with transaction(watch.hub.pool) as connection:
+        beat = presence.heartbeat(
+            connection, UUID(device), instance="test", connected_at=connected_at, now=watch.now(), capacity={}
+        )
+        assert (beat.current, beat.revoked) == (False, True)
+        assert presence.connect(connection, UUID(device), "test", watch.now(), 30) is None
+    assert connections(watch, device) == [(watch.now(), watch.now())]
+    for refused in (client.get("/v1/device/state"), client.get("/v1/device/state")):
+        assert (refused.status_code, refused.json()) == (401, {"error": "key_revoked"})
+    # a repeat ends nothing and counts nothing
+    again = retire(operator, device)
+    assert again == {**answer, "changed": False, "sessions": 0, "vms": 0}
+
+
+def test_a_connection_that_went_stale_ends_as_well(watch: Watch) -> None:
+    """A row whose heartbeat is older than the online window, before the job ended it: no stale row stays."""
+    device = own_device(watch, online=True)
+    watch.hub.clock.advance(watch.hub.app.state.hub.config.device_online_seconds + 1)
+    assert retire(admin(watch), device)["changed"] is True
+    assert connections(watch, device) == [(watch.now(), watch.now())]
+
+
+def test_an_offline_device_ends_no_connection(watch: Watch) -> None:
+    device = own_device(watch)
+    ended = watch.now()
+    watch.hub.clock.advance(60)
+    answer = retire(admin(watch), device)
+    assert (answer["sessions"], answer["vms"]) == (0, 0)
+    assert connections(watch, device) == [(ended, None)]
+    assert audit_rows(watch.desk, "device.disconnect") == []
 
 
 def test_an_org_device_is_retired_with_its_vms_requests_and_key(watch: Watch, published: MemoryPublisher) -> None:
@@ -226,6 +324,8 @@ def test_an_org_device_is_retired_with_its_vms_requests_and_key(watch: Watch, pu
         "kind": "org",
         "owner_org": watch.mine.id,
         "owed": {"platform_decertify": False, "org_removal": [watch.mine.id]},
+        "sessions": 0,
+        "vms": 2,
     }
     assert at == format_time(watch.now())
     assert watch.desk.rows(RETIRED, device) == [("removed", watch.now(), UUID(operator.id), REASON)]
@@ -284,7 +384,7 @@ def test_an_org_device_is_retired_with_its_vms_requests_and_key(watch: Watch, pu
             "device",
             device,
             "ok",
-            {"kind": "org", "state_before": "active", "vms": 2, "requests": 2, "dfx_keys": 1},
+            {"kind": "org", "state_before": "active", "sessions": 0, "vms": 2, "requests": 2, "dfx_keys": 1},
         )
     ]
     audit_rows(watch.desk, "device.retire")  # the detail fits its contract
@@ -375,8 +475,9 @@ def test_a_platform_device_owes_its_decertification_and_stays_retired(watch: Wat
         None,
         {"platform_decertify": True, "org_removal": []},
     )
+    counts = {"sessions": 0, "vms": 0, "requests": 0, "dfx_keys": 0}
     assert watch.desk.rows("SELECT org_id, detail FROM hub.audit WHERE action = 'device.retire'") == [
-        (None, {"kind": "platform", "state_before": "active", "vms": 0, "requests": 0, "dfx_keys": 0})
+        (None, {"kind": "platform", "state_before": "active", **counts})
     ]
     # the root decertifies it: the projection leaves the retired row as it is, the log no longer certifies it
     watch.fleet.platform.post({"type": "device_decertify", "device": device})
@@ -560,9 +661,10 @@ def test_a_retired_device_is_refused(watch: Watch) -> None:
 # ------------------------------------------------------------------------------------------------ lists
 
 
-def test_a_retired_device_is_in_no_list(watch: Watch) -> None:
+@pytest.mark.parametrize("online", [False, True], ids=["offline", "online"])
+def test_a_retired_device_is_in_no_list(watch: Watch, online: bool) -> None:
     operator = admin(watch)
-    device = own_device(watch)
+    device = own_device(watch, online=online)
     wg = watch.mine.default_wg
     org_list = f"/v1/orgs/{watch.mine.id}/devices"
 

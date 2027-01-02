@@ -634,8 +634,10 @@ BASELINE = frozenset(
 """The routes whose outcome depends on nobody's signature: the generic comparison is their guard."""
 
 REFUSALS: Mapping[str, tuple[str, ...]] = {
-    "only an operator of the platform passes": (
+    "only an operator of the platform or an admin of the organization that owns the device passes": (
         "POST /v1/platform/devices/{device}/retire",
+    ),
+    "only an operator of the platform passes": (
         "POST /v1/platform/github-hooks",
         "POST /v1/platform/github-hooks/{id}/retire",
         "POST /v1/platform/github-owners/{owner}/confirm",

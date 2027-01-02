@@ -22,6 +22,7 @@ failures=<n> seconds=<s> cause=<class>` (the hub or the network is the fault; no
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import random
 import time
@@ -70,6 +71,9 @@ class SyncRuntime:
     ws: WsClient
     storage_key: bytes
     wall: Callable[[], float]
+    revoked: asyncio.Event = field(default_factory=asyncio.Event)
+    """Set once this device acts no more (`assignments.tasks`, after the teardown of a revocation): the tasks `sync`
+    and `ws` end, because the hub refuses every push and every connection of its key for good (`sync.tasks`)."""
 
     async def enqueue(self, conn: AsyncConnection[Any], item_kind: str, body: Mapping[str, object]) -> int:
         """Append an outbox item in the caller's transaction (`outbox.enqueue`; 0 when it joined a scope queue)."""

@@ -947,7 +947,7 @@ Platform decertification: the hub marks the org `rotation_pending`; the next adm
 assigned to the organization, ADR-075) + R; until then the hub refuses the decertified
 device anyway.
 Vectors for R (every entry type, edge cases) are part of `contracts/vectors/`.
-Retirement (ADR-1006): a platform operator's retirement of a device is a mark at the hub, no log entry - the hub
+Retirement (ADR-1006, ADR-5845): the retirement of a device is a mark at the hub, no log entry - the hub
 refuses the device (`key_revoked`) and serves it no key, wrap, event or credential, but it signs nothing and makes no
 client rotate or unassign anything.
 The log entries stay owed by their key holders: for a retired **org device** an
