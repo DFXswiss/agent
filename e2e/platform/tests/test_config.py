@@ -45,8 +45,7 @@ def build(world: World, **changes: object) -> RunConfig:
         ({"AGENT_RUNNER_VM_PREFIX": "Bad-"}, "must be lower case"),
         ({"AGENT_RUNNER_VM_PREFIX": "nodash"}, "end with '-'"),
         ({"AGENT_RUNNER_SRC": "/nonexistent"}, "is not an agent checkout"),
-        ({"E2E_POOL_SIZE": "-1"}, "E2E_POOL_SIZE must be a non-negative integer"),
-        ({"E2E_POOL_SIZE": "2"}, "E2E_POOL_SIZE must be 0 (pool held empty) or 1 (the runner's fixed pool)"),
+        ({"E2E_RUNNERS": "-1"}, "E2E_RUNNERS must be a non-negative integer"),
         ({"E2E_RUNNERS": "5"}, "E2E_RUNNERS must be 1..4"),
         ({"E2E_VM_MEMORY_BUDGET_MIB": "lots"}, "E2E_VM_MEMORY_BUDGET_MIB must be a number"),
         ({"E2E_WEB_MINIFY": "yes"}, "E2E_WEB_MINIFY must be 0 or 1"),
@@ -75,7 +74,6 @@ def test_valid_configuration(world: World) -> None:
         AGENT_RUNNER_SRC="/nonexistent/agent",
         E2E_ARTIFACTS_DIR=str(world.root / "art"),
         E2E_RUNNERS="2",
-        E2E_POOL_SIZE="1",
         E2E_VM_MEMORY_MIB="4096",
         E2E_REMOTE_PATH_PREFIX="/usr/local/bin",
     )
@@ -85,7 +83,7 @@ def test_valid_configuration(world: World) -> None:
     assert config.artifacts == world.root / "art"
     assert config.suite == CORE / "e2e" / "platform"
     assert config.public_origin == f"http://localhost:{config.port_base + 7}"
-    assert (config.runners, config.pool_size, config.vm_memory_mib) == (2, 1, 4096)
+    assert (config.runners, config.vm_memory_mib) == (2, 4096)
     assert config.memory_budget_mib == 65536
     assert config.path_prefix == "/usr/local/bin"
     assert config.remote_agent_src == "/nonexistent/agent"

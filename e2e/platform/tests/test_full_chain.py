@@ -1,4 +1,4 @@
-"""The orchestrator parts of the full-chain scenarios (SCN-01): enrollment, pool status and operator routes, the
+"""The orchestrator parts of the full-chain scenarios (SCN-01): enrollment and operator routes, the
 operator and platform key files, the golden adoption and the guest tunnels of the model double (ADR-034)."""
 
 from __future__ import annotations
@@ -18,7 +18,6 @@ from orchestrator.config import RunConfig
 from orchestrator.context import Context
 from orchestrator.device import Device
 from orchestrator.node import LocalNode
-from orchestrator.routes import pool
 from orchestrator.run import Run
 from orchestrator.services import Hub, Runner, ServiceError
 from support import CORE, World
@@ -86,110 +85,6 @@ def test_enroll_restarts_the_runner_around_the_enrollment(ctx: Context) -> None:
     assert (status, answer["rc"]) == (200, 1)
     assert [op for op, _ in node.calls if op in ("stop", "run", "spawn")] == ["run", "spawn"]
     assert "--platform" not in runs(node, "enroll")[0]
-
-
-def test_pool_status(ctx: Context) -> None:  # noqa: F811
-    node = ctx.runner_node
-    assert isinstance(node, StubNode)
-    node.runs["pool status"] = {
-        "rc": 0,
-        "stdout": "runner.pool.vm vm_id=v\nrunner.pool size=1 ready=0 golden=g refill=pending\n",
-        "stderr": "",
-    }
-    assert call(ctx, "GET", "/pool") == (200, {"runner-1": {"size": 1, "ready": 0, "golden": "g", "refill": "pending"}})
-    node.runs["pool status"] = {"rc": 1, "stdout": "", "stderr": "runner.error code=store_unavailable"}
-    status, answer = call(ctx, "GET", "/pool")
-    assert (status, answer["error"]) == (500, "failed")
-    assert "runner-1: pool status exited with 1" in answer["detail"]
-    node.runs["pool status"] = {"rc": 0, "stdout": "runner.capacity pool_ready=1\n", "stderr": ""}
-    assert call(ctx, "GET", "/pool")[1] == {"error": "failed", "detail": "ValueError: no runner.pool line"}
-
-
-def test_pool_drain_deletes_the_reported_pool_vms_and_sets_the_size(
-    ctx: Context,  # noqa: F811
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    node = ctx.runner_node
-    assert isinstance(node, StubNode)
-    runner = ctx.runners["runner-1"]
-    runner.env["AGENT_RUNNER_VM_PREFIX"] = "wp-t-e2e-r1-"
-    runner.env["AGENT_RUNNER_HOME"] = "/h/r1"
-    # The runner's pool is fixed at 1 (ADR-009 addendum): 0 holds it empty, 1 is its own pool, nothing else.
-    for body in ({"size": -1}, {"size": 2}, {"size": 9}, {"size": True}, ["x"]):
-        assert call(ctx, "POST", "/pool/drain", body)[0] == 400
-    listing = "runner.pool.vm vm_id=vm-1 lima_name=wp-t-e2e-r1-arp-1 golden_version=g created_at=t instance=Running\n"
-    listing += "runner.pool.vm vm_id=vm-2 lima_name=foreign-arp-2 golden_version=g created_at=t instance=Running\n"
-    before = {"rc": 0, "stdout": listing + "runner.pool size=1 ready=1 golden=g refill=full\n", "stderr": ""}
-    node.runs["pool status"] = before
-    # The restarted daemon's reconciliation removes the deleted rows; the foreign VM is not a pool VM of the run.
-    after = {"rc": 0, "stdout": "runner.pool size=0 ready=0 golden=g refill=disabled\n", "stderr": ""}
-    monkeypatch.setattr(pool, "pause", lambda _seconds: node.runs.update({"pool status": after}))
-    assert call(ctx, "POST", "/pool/drain") == (200, {"runner-1": {"deleted": ["wp-t-e2e-r1-arp-1"], "size": 0}})
-    node.runs["pool status"] = before
-    deletes = [args["argv"] for op, args in node.calls if op == "run" and args["argv"][0] == "limactl"]
-    assert deletes == [["limactl", "delete", "-f", "wp-t-e2e-r1-arp-1"]]
-    # the size is the device override pool.session at the hub (ADR-820), never a variable of the runner
-    assert runner.decisions == {"pool.session": 0}
-    assert not any(name in runner.env for name in ("AGENT_RUNNER_TEST_POOL_EMPTY", "AGENT_RUNNER_POOL_SIZE"))
-    assert [op for op, _ in node.calls if op in ("stop", "spawn")] == ["stop", "spawn"]
-    # A stopped runner stays stopped; the size is set for its next start.
-    runner.stop()
-    node.calls.clear()
-    assert call(ctx, "POST", "/pool/drain", {"size": 1})[1] == {
-        "runner-1": {"deleted": ["wp-t-e2e-r1-arp-1"], "size": 1}
-    }
-    assert [op for op, _ in node.calls if op in ("stop", "spawn")] == []
-    assert runner.decisions == {"pool.session": 1}
-    # the stopped runner forgets the values it kept, so its next start takes the hub's
-    assert [args["argv"] for op, args in node.calls if op == "run" and args["argv"][0] == "rm"] == [
-        ["rm", "-f", "/h/r1/decisions.json"]
-    ]
-    node.runs["pool status"] = {"rc": 1, "stdout": "", "stderr": "x"}
-    assert call(ctx, "POST", "/pool/drain", {"size": 1})[1]["detail"] == "runner-1: pool status exited with 1"
-
-
-def test_pool_drain_waits_until_the_restarted_runner_no_longer_lists_the_deleted_vms(
-    ctx: Context,  # noqa: F811
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The restarted daemon marks the rows of the deleted instances only in its start-up reconciliation (after the
-    `enrolled=` line): the route answers once `pool status` no longer lists them and holds at most `size` VMs, so a
-    spec never reads a stale ready VM (E2E-07 in the whole suite); it fails when the pool does not settle."""
-    node = ctx.runner_node
-    assert isinstance(node, StubNode)
-    ctx.runners["runner-1"].env["AGENT_RUNNER_VM_PREFIX"] = "wp-t-e2e-r1-"
-    stale = "runner.pool.vm vm_id=vm-1 lima_name=wp-t-e2e-r1-arp-1 golden_version=g created_at=t instance=Running\n"
-    node.runs["pool status"] = {
-        "rc": 0,
-        "stdout": stale + "runner.pool size=1 ready=1 golden=g refill=full\n",
-        "stderr": "",
-    }
-    pauses: list[float] = []
-
-    def settle(seconds: float) -> None:
-        pauses.append(seconds)
-        if len(pauses) == 2:  # the reconciliation has run
-            node.runs["pool status"] = {
-                "rc": 0,
-                "stdout": "runner.pool size=0 ready=0 golden=g refill=full\n",
-                "stderr": "",
-            }
-
-    monkeypatch.setattr(pool, "pause", settle)
-    assert call(ctx, "POST", "/pool/drain") == (200, {"runner-1": {"deleted": ["wp-t-e2e-r1-arp-1"], "size": 0}})
-    assert pauses == [pool.SETTLE_POLL_S, pool.SETTLE_POLL_S]
-    # A pool that keeps the deleted VM (or more VMs than the size) fails the route after the settle time.
-    node.runs["pool status"] = {
-        "rc": 0,
-        "stdout": stale + "runner.pool size=1 ready=1 golden=g refill=full\n",
-        "stderr": "",
-    }
-    clock = iter([0.0, 1.0, pool.SETTLE_TIMEOUT_S + 1.0])
-    monkeypatch.setattr(pool, "monotonic", lambda: next(clock))
-    monkeypatch.setattr(pool, "pause", lambda _seconds: None)
-    status, answer = call(ctx, "POST", "/pool/drain")
-    assert (status, answer["error"]) == (500, "failed")
-    assert answer["detail"] == "runner-1: pool did not settle at size 0 (still listed: wp-t-e2e-r1-arp-1)"
 
 
 def test_operator_gets_the_key_file_and_in_t2_its_relay(ctx: Context, tmp_path: Path) -> None:  # noqa: F811

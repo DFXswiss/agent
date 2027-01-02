@@ -264,16 +264,18 @@ def test_prechecks(world: World, tmp_path: Path) -> None:
     assert problem is not None
     assert problem.check == "traceability"
     world.set(lima_missing="1")
-    assert prechecks.budget(node, config(world)) is None
-    no_lima = prechecks.budget(node, config(world, pool_size=1))
+    assert prechecks.budget(node, config(world), needs_vm=False) is None
+    no_lima = prechecks.budget(node, config(world), needs_vm=True)
     assert no_lima is not None
     assert "Lima is not installed" in no_lima.detail
 
 
 def test_budget_uses_the_default(world: World) -> None:
     node = local(world)
-    assert prechecks.budget(node, config(world, pool_size=1), default=lambda n: 100000) is None
-    assert prechecks.budget(node, config(world, pool_size=1), default=lambda n: 10) is not None
+    assert prechecks.budget(node, config(world), needs_vm=True, default=lambda n: 100000) is None
+    assert prechecks.budget(node, config(world), needs_vm=True, default=lambda n: 10) is not None
+    # no selected spec needs a VM: none is planned
+    assert prechecks.budget(node, config(world), needs_vm=False, default=lambda n: 10) is None
 
 
 # ---------------------------------------------------------------- artefacts

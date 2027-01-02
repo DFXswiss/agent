@@ -66,7 +66,6 @@ class RunConfig:
     live: bool = False
     project: str = "desktop"
     runners: int = 1
-    pool_size: int = 0
     vm_memory_mib: int = 8192
     memory_budget_mib: int | None = None
     path_prefix: str = "/opt/homebrew/bin"
@@ -162,21 +161,18 @@ def build_config(  # noqa: PLR0912 - one validation per option
     if not (agent_src / "src" / "agent_runner").is_dir() and topology == "t1":
         raise ConfigError(f"AGENT_RUNNER_SRC={agent_src} is not an agent checkout")
     numbers = {}
-    for name, default in (("E2E_RUNNERS", 1), ("E2E_POOL_SIZE", 0), ("E2E_VM_MEMORY_MIB", 8192)):
+    for name, default in (("E2E_RUNNERS", 1), ("E2E_VM_MEMORY_MIB", 8192)):
         text = environ.get(name, str(default))
         if not text.isdigit():
             raise ConfigError(f"{name} must be a non-negative integer")
         numbers[name] = int(text)
     if not 1 <= numbers["E2E_RUNNERS"] <= 4:
         raise ConfigError("E2E_RUNNERS must be 1..4")
-    if numbers["E2E_POOL_SIZE"] > 1:
-        # The runner's warm pool is fixed at 1 (ADR-009 addendum); 0 holds it empty (the hub's pool.session, ADR-820).
-        raise ConfigError("E2E_POOL_SIZE must be 0 (pool held empty) or 1 (the runner's fixed pool)")
     sizes = default_sizes(core_src)
     memory = numbers["E2E_VM_MEMORY_MIB"]
     if memory % MIB_PER_CPU or memory // MIB_PER_CPU not in sizes:
         # the run sets the hub's platform default `vm_size.cpus` from it (ADR-820): the hub takes only a size every
-        # class offers (`400 vm_size_invalid` otherwise), so another number would leave the runner's pool waiting
+        # class offers (`400 vm_size_invalid` otherwise), so another number would leave the runner waiting
         offered = ", ".join(str(cpus * MIB_PER_CPU) for cpus in sizes)
         raise ConfigError(f"E2E_VM_MEMORY_MIB must be the memory of a size every class offers ({offered})")
     budget_text = environ.get("E2E_VM_MEMORY_BUDGET_MIB")
@@ -202,7 +198,6 @@ def build_config(  # noqa: PLR0912 - one validation per option
         live=live,
         project=project,
         runners=numbers["E2E_RUNNERS"],
-        pool_size=numbers["E2E_POOL_SIZE"],
         vm_memory_mib=numbers["E2E_VM_MEMORY_MIB"],
         memory_budget_mib=int(budget_text) if budget_text is not None else None,
         path_prefix=environ.get("E2E_REMOTE_PATH_PREFIX", "/opt/homebrew/bin"),

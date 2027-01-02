@@ -147,14 +147,15 @@ def test_unhealthy_hub_times_out(world: World, monkeypatch: pytest.MonkeyPatch) 
 
 
 def test_left_over_vms_fail_the_iteration(world: World) -> None:
-    world.lima.write_text(json.dumps({"name": "wp-test-e2e-r1-pool-1", "status": "Running", "memory": 0}) + "\n")
+    world.lima.write_text(json.dumps({"name": "wp-test-e2e-r1-wg-1", "status": "Running", "memory": 0}) + "\n")
     world.set(lima_sticky="1")
     assert Run(config_of(world), world.environ, tools_of(world)).execute() == run.EXIT_FAILED
-    assert any("VMs left after cleanup: wp-test-e2e-r1-pool-1" in f for f in summary(world)["failures"])
-    assert "delete wp-test-e2e-r1-pool-1" in world.logged()
+    assert any("VMs left after cleanup: wp-test-e2e-r1-wg-1" in f for f in summary(world)["failures"])
+    assert "delete wp-test-e2e-r1-wg-1" in world.logged()
 
 
-def test_node_prechecks_stop_the_iteration(world: World) -> None:
+def test_node_prechecks_stop_the_iteration(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(run, "needs_vm", lambda suite, only: True)
     (world.agent / "contracts").unlink()
     (world.agent / "contracts").mkdir()
     (world.agent / "contracts" / "common.json").write_text("{}\n")
@@ -162,7 +163,7 @@ def test_node_prechecks_stop_the_iteration(world: World) -> None:
         busy.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         busy.bind(("127.0.0.1", config_of(world).port("control")))
         busy.listen()
-        environ = dict(world.environ, E2E_POOL_SIZE="1", E2E_VM_MEMORY_BUDGET_MIB="1")
+        environ = dict(world.environ, E2E_VM_MEMORY_BUDGET_MIB="1")
         config = build_config(topology="t1", environ=environ, core_src=CORE, artifacts=str(world.artifacts))
         assert Run(config, environ, tools_of(world)).execute() == run.EXIT_FAILED
     failures = " | ".join(summary(world)["failures"])

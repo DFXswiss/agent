@@ -1,16 +1,15 @@
 """Further runner instances on the runner device and their read-only CLI (07-testing.md section 5.1: "one or two
 runner instances with separate `AGENT_RUNNER_HOME`").
 
-- `POST /runners/{name}/spawn` (`{"device", "memory_reserve_mib", "pool_size", "session_idle_seconds",
-  "vm_idle_seconds"}`, each optional):
+- `POST /runners/{name}/spawn` (`{"device", "memory_reserve_mib", "session_idle_seconds", "vm_idle_seconds"}`, each
+  optional):
   a further runner `runner-<n>` (n above the run's `E2E_RUNNERS`) with its own home `<runner scratch>/runner-<n>`
   and VM prefix `<run prefix>r<n>-` (the run's VM cleanup covers it), otherwise the environment of `runner-1`. It
   adopts the run's golden image when the run has one and starts waiting for enrollment (`POST
   /runners/{name}/enroll`). A different `AGENT_RUNNER_MEMORY_RESERVE_MIB` gives it a different capacity (E2E-38:
-  the second device of the scheduling scenario); `pool_size` 0 holds its warm pool empty, 1 is the runner's fixed
-  pool of one VM (ADR-009 addendum; default: that of `runner-1`). `pool_size`, `session_idle_seconds` and
-  `vm_idle_seconds` are device overrides at the hub (`pool.session`, `idle.session_s`, `idle.vm_s`; ADR-820), written
-  at the instance's enrollment (`orchestrator.decisions`), never variables of its environment. An instance that will
+  the second device of the scheduling scenario). `session_idle_seconds` and `vm_idle_seconds` are device overrides at
+  the hub (`idle.session_s`, `idle.vm_s`; ADR-820; default: those of `runner-1`), written at the
+  instance's enrollment (`orchestrator.decisions`), never variables of its environment. An instance that will
   enroll as an org device (`"device": "org"`) gets no platform OpenRouter key file (the runner refuses it on org
   devices, 05-runner.md section 1.3). `session_idle_seconds` / `vm_idle_seconds` (60 s minimum) let an idle session
   be suspended and then its VM stop quickly (E2E-38: the scheduler's stopped-VM path). No fixed number of sessions
@@ -36,7 +35,6 @@ from orchestrator.services import Runner
 TEMPLATE = "runner-1"
 MAX_INDEX = 9
 MAX_RESERVE_MIB = 4_194_304
-MAX_POOL = 1
 GOLDEN_NOTE = "golden image "
 CLI_COMMANDS = (("doctor",), ("status",), ("status", "--json"))
 CLI_TIMEOUT_S = 120.0
@@ -44,7 +42,7 @@ DEVICE_KINDS = ("platform", "org")
 IDLE_FIELDS = {"session_idle_seconds": "idle.session_s", "vm_idle_seconds": "idle.vm_s"}
 """The spawn options that are device overrides at the hub (ADR-820), by their decision."""
 IDLE_RANGE = (60, 604_800)
-OPTIONS = frozenset({"device", "memory_reserve_mib", "pool_size", *IDLE_FIELDS})
+OPTIONS = frozenset({"device", "memory_reserve_mib", *IDLE_FIELDS})
 KEY_FILE = "AGENT_RUNNER_OPENROUTER_KEY_FILE"
 _NAME_RE = re.compile(r"^runner-([1-9])$")
 
@@ -91,15 +89,12 @@ def post_spawn(ctx: Context, params: dict[str, str], body: Any) -> tuple[int, An
     if kind not in DEVICE_KINDS:
         raise RouteError(400, "invalid", "device must be platform or org")
     reserve = _number(options, "memory_reserve_mib", MAX_RESERVE_MIB)
-    pool = _number(options, "pool_size", MAX_POOL)
     home = f"{ctx.runner_scratch}/{name}"
     prefix = ctx.config.runner_prefix(index)
     env = {**template.env, "AGENT_RUNNER_HOME": home, "AGENT_RUNNER_VM_PREFIX": prefix}
     wanted = dict(template.decisions)
     if reserve is not None:
         env["AGENT_RUNNER_MEMORY_RESERVE_MIB"] = str(reserve)
-    if pool is not None:
-        wanted["pool.session"] = pool
     if kind == "org":
         env.pop(KEY_FILE, None)
     for key, field in IDLE_FIELDS.items():

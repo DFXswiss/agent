@@ -4,8 +4,8 @@ HTTP 500 (E2E-34; 05-runner.md section 5.5) or switch them back.
 On every running VM of the run the systemd drop-in `agent-guest-api.service.d/e2e-fault.conf` sets
 `AGENT_GUEST_FAULT_HOOKS=500` (GST-03; effective only in a TEST_MODE golden) or is removed, then `agent-guest-api`
 restarts and the route waits until port 7700 listens again. The API process keeps the sessions' model credentials in
-memory only, so the switch belongs before a session starts (the pool VMs) or after its last model request. A VM whose
-SSH is not up yet (a pool VM still booting) is waited for (`guestvm.shell_when_up`); one that disappeared from the
+memory only, so the switch belongs before a session starts or after the last model request of the sessions of the VM.
+A VM whose SSH is not up yet (still booting) is waited for (`guestvm.shell_when_up`); one that disappeared from the
 list meanwhile (deleted by the runner) is skipped. Answers `{"status": 500 | null, "vms": [names switched]}`."""
 
 from __future__ import annotations

@@ -10,7 +10,7 @@ from orchestrator.config import RunConfig
 from orchestrator.run import egress_patterns
 
 PS = "  1     0 /sbin/launchd\n 10     1 hub\n 11    10 python\n 12    11 chrome --x\n 20     1\nbad line\n"
-PS += " 30     1 /opt/lima/limactl hostagent wp-t-e2e-r1-pool\n"
+PS += " 30     1 /opt/lima/limactl hostagent wp-t-e2e-r1-wg\n"
 LSOF = (
     "p11\ncpython3.12\nf3\nn127.0.0.1:5000->127.0.0.1:20486\nf4\nn*:20490\n"
     "p12\ncchrome\nn192.0.2.7:51000->198.51.100.9:443\nn[::1]:6000->[::1]:7000\nn192.0.2.21:1->192.0.2.22:x\n"
@@ -140,7 +140,7 @@ def test_work_vm_connections_are_logged_and_allowed(tmp_path: Path) -> None:
     ps = (
         " 40 1 /opt/homebrew/bin/limactl hostagent --pidfile /h/.lima/wp-t-e2e-r1-wvm-0a1b2c3d/ha.pid"
         " wp-t-e2e-r1-wvm-0a1b2c3d\n"
-        " 41 1 /opt/homebrew/bin/limactl hostagent wp-t-e2e-r1-pool-1\n"
+        " 41 1 /opt/homebrew/bin/limactl hostagent wp-t-e2e-r1-wg-1\n"
     )
     lsof = (
         "p40\nclimactl\nn192.0.2.7:51000->1.1.1.1:53\nn[::1]:6000->[::1]:7000\n"

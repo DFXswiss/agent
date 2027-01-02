@@ -12,10 +12,9 @@
 - Runners: `python -m agent_runner run` with an own `AGENT_RUNNER_HOME`, `AGENT_RUNNER_VM_PREFIX`, test mode, the
   public hub URL and a platform OpenRouter key file (a run secret; the model double gets it too and answers its key
   document `GET /v1/key` only for that key); ready when
-  the daemon reports `enrolled=` (`no`: it waits for enrollment). One-shot runner commands (`enroll`, `image adopt`,
-  `pool …`) run with the same environment. What the runner used to read from its environment (pool size, idle times,
-  VM size) is the hub's decision now (ADR-820): the run sets it at the hub (`orchestrator.decisions`), never in the
-  runner's environment.
+  the daemon reports `enrolled=` (`no`: it waits for enrollment). One-shot runner commands (`enroll`, `image adopt`)
+  run with the same environment. What the runner used to read from its environment (idle times, VM size) is the hub's
+  decision now (ADR-820): the run sets it at the hub (`orchestrator.decisions`), never in the runner's environment.
 - Operator key: the test platform root key is public (seed SHA-256 of `TEST_ROOT_SEED_TEXT`, WEB-01 decision 12); the
   operator CLI gets it as a key file (`write_operator_key`).
 """
@@ -341,7 +340,7 @@ class Runner:
         return self.node.run([self.python, "-m", "agent_runner", *args], env=self.env, timeout=timeout)
 
     def adopt(self, golden: str) -> None:
-        """Register the shared golden cache as the runner's ready golden (`image adopt`), so the pool clones it."""
+        """Register the shared golden cache as the runner's ready golden (`image adopt`), the source of its VMs."""
         done = self.command("image", "adopt", golden, timeout=300)
         if done["rc"] != 0:
             raise ServiceError(f"{self.name}: image adopt failed: {(done['stdout'] + done['stderr']).strip()[-300:]}")

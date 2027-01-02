@@ -13,7 +13,7 @@ Physical RAM is read on the runner device (`sysctl -n hw.memsize`). Answers
 
 `restart_runner` is the restart of these routes (also `/monitoring/stack/up`): stop and start at once. The 30 s wait
 for quiet Lima instances before it (decisions SCN-07, item 15) is gone (KOR-11, AUD-02 NB-15): a runner stopped in the
-middle of a pool VM's start now deletes that VM (runner fix of AUD-01 A-06), so no VM keeps booting outside its
+middle of a VM's start now deletes that VM (runner fix of AUD-01 A-06), so no VM keeps booting outside its
 control; the egress check of the run shows whether that holds.
 """
 
