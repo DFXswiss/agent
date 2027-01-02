@@ -3666,12 +3666,14 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `request_picture` (UNLOGGED, ADR-100 amendment of 2026-12-12)
   - Columns: `request_id` uuid PK, `frame` int (1-100), `after_seq` int (the newest response `seq` when the picture came), `envelope` text (sealed to the requester), `received_at`
   - Notes: the newest picture of a check for humans of an active `claude.login` or `program.login` only: replaced by a newer frame, deleted with the next response after its `verify`, with the end of the request's chain and by `requests.expire` after its expiry; the hub stores no pictures (never in a backup or the write-ahead log)
-- Table: `sign_in_place` (UNLOGGED, migration `20270102090112_sign_in_places`)
-  - Columns: (`device_id`,`id`) PK, `kind` CHECK in (`request`,`renewal`), `since`, `admitted_at` NULL, `place` int NULL (from 1 on; set exactly while `admitted_at` is NULL), `seen_at`
+- Table: `sign_in_place` (UNLOGGED, migrations `20270102090112_sign_in_places` and `20270102193000_sign_in_rounds`)
+  - Columns: (`device_id`,`id`) PK, `kind` CHECK in (`request`,`renewal`), `since`, `admitted_at` NULL, `place` int NULL (from 1 on; set exactly while `admitted_at` is NULL), `seen_at`, `refused` NULL CHECK in (`memory_low`)
   - Notes: the automatic sign-ins of a device that run or wait for a place (05-runner.md §11.3, `agent_hub.requests.places`): the device's last report is the whole list, or of a list longer than 5,000 the whole of its own range, and a sign-in it does not name there is deleted.
     A row whose `admitted_at` is its `seen_at` was admitted by the last report that named it, so the device has not confirmed yet that it runs.
     `id` is the device request of a login a person asked for, else the device's name of a renewal; no foreign key.
-    `since` is the time of the request, or when the hub first heard of the renewal.
+    `since` is the time of the request, or when the hub first heard of the renewal, in milliseconds as the device hears it.
+    `refused` is why the device did not start a sign-in the hub had admitted; it is kept until the next admission.
+    The indexes `sign_in_place_order` (the order of the queue) and `sign_in_place_running` (rows without a place) let a report of a long list read its own range only.
     `requests.expire` deletes the rows of a device that reported nothing for 15 minutes.
 - Table: `vault_item` **(new, ADR-904 S1a)**
   - Columns: `id` PK, `scope` CHECK in (`cred`,`wg`,`org`), `scope_id`, `org_id` NULL (exactly for `cred`), `kind` CHECK in (`login`,`api_key`,`mailbox`,`ssh_key`,`totp`,`certificate`,`secure_note`,`telegram_account` - the last since hub migration `20261211193612_vault_telegram`, ADR-904 S2b), `version` int, `epoch` int, `header_text`, `ct`, `sig`, `expires_at` NULL, `policy_wgs` jsonb array,

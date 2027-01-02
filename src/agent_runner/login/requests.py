@@ -98,7 +98,7 @@ from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused,
 from agent_runner.errors import RunnerError
 from agent_runner.github import account_check
 from agent_runner.httpshare import AsyncClient
-from agent_runner.login import automation, container, memory, program_login, slots
+from agent_runner.login import automation, container, program_login, slots
 from agent_runner.login.automation import (
     CODE_RE,
     EMAIL_RE,
@@ -462,8 +462,6 @@ async def _sandbox(flow: LoginJob, url: str, workdir: Path, opts: LoginOptions) 
     if config.login_sandbox == "container":  # the central executor's Linux host: one container per login
         if config.login_container_image is None:
             raise SandboxError("no_sandbox")
-        if memory.low():  # the device's own last bound; how many run the hub decides (`slots`)
-            raise SandboxError("memory_low")
         return await container.start(
             config.login_container_image,
             flow.id,

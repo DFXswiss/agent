@@ -39,6 +39,10 @@
                 "type": "null"
               }
             ]
+          },
+          "since": {
+            "$ref": "../common.json#/$defs/time",
+            "description": "since when it stands in the queue, by which the device orders a list of several reports; left out by an older hub"
           }
         },
         "required": [
@@ -49,6 +53,30 @@
         ],
         "additionalProperties": false
       }
+    },
+    "after": {
+      "description": "where the range of the next report begins, null after the last one; left out by an older hub",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "again": {
+      "type": "boolean",
+      "description": "the hub has to decide an earlier report anew: the device leaves out the rest and reports its whole list again at once; left out by an older hub"
     }
   },
   "required": [

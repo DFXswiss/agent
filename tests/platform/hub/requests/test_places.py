@@ -161,10 +161,12 @@ def test_one_just_admitted_counts_with_its_whole_memory_until_the_measurement_sh
 
 def test_no_wait_counts_against_the_deadline_of_a_login(desk: Desk, login: str) -> None:
     root = _asked(desk, login)
+    since = format_time(desk.hub.clock())
     follow = _asked(desk, login, follows=root)
     for _ in range(4):  # an hour in the queue
         answer = _report(desk, _request(root), mib=NONE)[root]
-        assert answer == {"id": root, "admitted": False, "place": 1, "expires_at": format_time(_later(desk))}
+        waits = {"admitted": False, "place": 1, "expires_at": format_time(_later(desk))}
+        assert answer == {"id": root, **waits, "since": since}
         assert _expires(desk, root) == _expires(desk, follow) == _later(desk)
         desk.hub.clock.advance(14 * 60)
         assert jobs.expire(desk.hub.app.state.hub) == 0
@@ -173,7 +175,8 @@ def test_no_wait_counts_against_the_deadline_of_a_login(desk: Desk, login: str) 
     # its 15 minutes begin with its place, also when they moved less than a step before
     answer = _report(desk, _request(root))[root]
     begun = _later(desk)
-    assert answer == {"id": root, "admitted": True, "place": None, "expires_at": format_time(begun)}
+    runs = {"admitted": True, "place": None, "expires_at": format_time(begun)}
+    assert answer == {"id": root, **runs, "since": since}
     assert _expires(desk, root) == begun > before
     desk.hub.clock.advance(61)
     # the answer was lost and the device asks again: it did not start, so its 15 minutes begin now
@@ -258,42 +261,124 @@ def test_a_login_that_replaces_an_older_one_and_a_report_of_both_lock_in_one_ord
     assert [desk.state(name) for name in (older, younger, newest)] == ["failed", "pending", "pending"]
 
 
-def test_a_list_in_several_reports_is_counted_as_one(desk: Desk, login: str) -> None:
-    """A part is the whole list of its own range; what it does not cover keeps its place and its memory."""
-    renewals = sorted(uuid7() for _ in range(4))
-    low, high = renewals[:2], renewals[2:]
-    after = {"kind": "renewal", "id": low[-1]}
+class Listing:
+    """A device with a long list: it reports as the runner does (`agent_runner.login.slots`), `size` sign-ins each."""
 
-    def first(*more: Json, mib: int = NONE) -> dict[str, int | None]:
-        return _places(_report(desk, *more, *map(_renewal, low), mib=mib, more=True))
+    def __init__(self, desk: Desk, size: int) -> None:
+        self.desk, self.size = desk, size
+        self.since: dict[str, str] = {}
 
-    def second(*names: Json, mib: int = NONE) -> dict[str, int | None]:
-        return _places(_report(desk, *names, mib=mib, after=after))
+    def part(self, *named: Json, mib: int | None, **part: Any) -> Json:
+        body = {"memory_available_mib": mib, "sign_ins": list(named), **part}
+        answer = self.desk.client(self.desk.scene.device).post(PATH, json=body)
+        assert answer.status_code == 200, answer.text
+        found: Json = answer.json()
+        self.since |= {item["id"]: item["since"] for item in found["places"]}
+        return found
 
-    assert first() == {low[0]: 1, low[1]: 2}
+    def round(self, *held: Json, mib: int | None = NONE) -> tuple[dict[str, int | None], bool]:
+        """The places of one round, and whether the hub wants another one at once."""
+        listed = sorted(held, key=lambda item: (item["kind"] != "request", self.since.get(item["id"], "~"), item["id"]))
+        running = sum(1 for item in held if item["running"])
+        places: dict[str, int | None] = {}
+        after = None
+        for start in range(0, max(len(listed), 1), self.size):
+            more = start + self.size < len(listed)
+            answer = self.part(*listed[start : start + self.size], mib=mib, after=after, more=more, running=running)
+            places |= _places({item["id"]: item for item in answer["places"]})
+            if answer["again"]:
+                return places, True
+            after = answer["after"]
+        assert after is None
+        return places, False
+
+
+def test_a_list_in_several_reports_has_one_queue(desk: Desk, login: str) -> None:
+    """Each report is the whole list of its own range, and its places go on where the one before ended."""
+    listing = Listing(desk, 2)
+    names = sorted(uuid7() for _ in range(6))
+    assert listing.round(*map(_renewal, names)) == ({name: index + 1 for index, name in enumerate(names)}, False)
     desk.hub.clock.advance(1)
-    assert second(*map(_renewal, high)) == {high[0]: 3, high[1]: 4}
-    assert _names(desk) == set(renewals)
-    # the place a person's login takes before all others is seen in every part
-    asked = _asked(desk, login)
-    assert first(_request(asked)) == {asked: 1, low[0]: 2, low[1]: 3}
-    assert second(*map(_renewal, high)) == {high[0]: 4, high[1]: 5}
-    # memory for one: a later part does not take it from the first of the queue
-    assert second(*map(_renewal, high), mib=1024) == {high[0]: 3, high[1]: 4}
-    assert first(_request(asked), mib=1024) == {asked: None, low[0]: 1, low[1]: 2}
-    # not confirmed yet, its memory counts in the other part also after a minute
-    desk.hub.clock.advance(61)
-    assert second(*map(_renewal, high), mib=3072) == {high[0]: 3, high[1]: 4}
-    assert first(_request(asked, running=True)) == {asked: None, low[0]: 1, low[1]: 2}
-    # one that ended goes with the report of its own range only, and an empty last part ends the list
-    assert second(_renewal(high[1])) == {high[1]: 3}
-    assert _names(desk) == {asked, *low, high[1]}
-    assert second() == {}
-    assert _names(desk) == {asked, *low}
-    assert _report(desk, mib=NONE, more=True) == {}  # a part without a sign-in and with more to come covers nothing
-    assert _names(desk) == {asked, *low}
-    assert _report(desk) == {}
+    # the login a person asks for comes before all others, and a renewal that comes later last, whatever its ID
+    asked, late = _asked(desk, login), "00000000-0000-7000-8000-000000000001"
+    held = [_renewal(late), *map(_renewal, names), _request(asked)]
+    expected = {name: index + 1 for index, name in enumerate([asked, *names, late])}
+    assert listing.round(*held) == (expected, False)
+    assert listing.round(*held) == (expected, False)
+    # two of the middle part, whose range has a sign-in on either side, end: the others move up in the same round
+    left = [asked, names[0], names[3], names[4], names[5], late]
+    held = [item for item in held if item["id"] in left]
+    assert listing.round(*held) == ({name: index + 1 for index, name in enumerate(left)}, False)
+    assert _names(desk) == set(left)
+    # memory for one: the first of the queue has it, and no later part admits another one
+    places, again = listing.round(*held, mib=1024)
+    assert (places, again) == ({asked: None, **{name: index + 1 for index, name in enumerate(left[1:])}}, False)
+    # a part without a sign-in and with more to come covers nothing, and an empty last one ends the list
+    assert listing.part(mib=NONE, more=True) == {"places": [], "after": None, "again": False}
+    assert _names(desk) == set(left)
+    assert listing.round() == ({}, False)
     assert _names(desk) == set()
+
+
+@pytest.mark.parametrize("mib", [None, 3072])
+def test_a_place_that_becomes_free_in_a_later_report_is_given_at_once(desk: Desk, mib: int | None) -> None:
+    listing = Listing(desk, 2)
+    names = sorted(uuid7() for _ in range(5))
+    waiting = [_renewal(name) for name in names[:4]]
+    places = {name: index + 1 for index, name in enumerate(names[:4])}
+    assert listing.round(*map(_renewal, names)) == ({**places, names[4]: 5}, False)
+    # it counts with its whole memory, whichever part names it
+    running = _renewal(names[4], running=True)
+    assert listing.round(*waiting, running, mib=mib) == ({**places, names[4]: None}, False)
+    # its end is seen by the last part only, which has the hub ask for a new round
+    assert listing.round(*waiting, mib=mib)[1] is True
+    assert listing.round(*waiting, mib=mib) == ({names[0]: None, names[1]: 1, names[2]: 2, names[3]: 3}, False)
+
+
+@pytest.mark.parametrize("mib", [None, 3072])
+def test_lost_rows_of_a_long_list_let_no_more_sign_ins_run(desk: Desk, mib: int | None) -> None:
+    """After a crash of the database the first report does not know the rows of the later ones."""
+    listing = Listing(desk, 2)
+    names = sorted(uuid7() for _ in range(5))
+    held = [*map(_renewal, names[:4]), _renewal(names[4], running=True)]
+    before = listing.round(*held)
+    desk.hub.clock.advance(1)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("DELETE FROM hub.sign_in_place")
+    assert listing.round(*held, mib=mib) == before
+    # and between two reports the device begins anew
+    first = listing.part(*held[:2], mib=mib, more=True, running=1)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("DELETE FROM hub.sign_in_place")
+    lost = listing.part(*held[2:4], mib=mib, after=first["after"], more=True, running=1)
+    assert lost == {"places": [], "after": None, "again": True}
+    assert _names(desk) == set()
+
+
+def test_a_sign_in_that_belongs_into_an_earlier_report_begins_a_new_round(desk: Desk, login: str) -> None:
+    listing = Listing(desk, 1)
+    first = _asked(desk, login)
+    desk.hub.clock.advance(1)
+    second = _asked(desk, login)
+    listing.since = {second: "2000"}  # the device does not know yet that the other one is older
+    assert listing.round(_request(first), _request(second))[1] is True
+    assert listing.round(_request(first), _request(second)) == ({first: 1, second: 2}, False)
+
+
+def test_a_sign_in_the_device_refused_waits_again_and_the_hub_keeps_why(desk: Desk, login: str) -> None:
+    def kept() -> Any:
+        return desk.world.rows("SELECT refused FROM hub.sign_in_place WHERE id = %s", root)[0][0]
+
+    root = _asked(desk, login)
+    assert _places(_report(desk, _request(root))) == {root: None}
+    desk.hub.clock.advance(61)
+    answer = _report(desk, {**_request(root), "refused": "memory_low"}, mib=100)[root]
+    assert (answer["place"], answer["expires_at"], kept()) == (1, format_time(_later(desk)), "memory_low")
+    assert _waits(desk, root)["place"] == 1
+    assert _places(_report(desk, _request(root), mib=100)) == {root: 1}
+    assert kept() == "memory_low"  # until it is admitted
+    assert _places(_report(desk, _request(root))) == {root: None}
+    assert kept() is None
 
 
 def test_a_report_does_not_wait_while_the_audit_lock_is_held(desk: Desk) -> None:
@@ -426,7 +511,9 @@ def test_a_device_that_cannot_measure_its_memory_runs_one_at_a_time(desk: Desk) 
         {"sign_ins": [{"id": "x", "kind": "renewal", "running": False}]},
         {"sign_ins": [{"id": "01930000-0000-7000-8000-000000000001", "kind": "other", "running": False}]},
         {"sign_ins": [{"id": "01930000-0000-7000-8000-000000000001", "kind": "renewal", "running": 1}]},
+        {"sign_ins": [{**_renewal("01930000-0000-7000-8000-000000000001"), "refused": "other"}]},
         {"more": 1},
+        {"running": -1},
         {"after": {"kind": "renewal"}},
         {"after": {"kind": "other", "id": "01930000-0000-7000-8000-000000000001"}},
         {"other": 1},

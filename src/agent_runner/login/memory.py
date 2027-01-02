@@ -8,9 +8,9 @@ The runner measures and reports it (`login.slots`); how many sign-ins may run wi
   limit less what the slice uses, without the file cache the kernel gives back first.
 - **macOS**: the installed memory less what the newest `vm_stat` probe names as used (`vm.capacity.fresh_used_mib`).
 
-`low` is the one bound the device keeps itself: it starts no browser container with less than `LAST_MIB` free, whatever
-it was told. It orders and prefers nothing, and it lies below everything the hub admits, so it only speaks when memory
-ran out between the hub's answer and the start.
+`low` is the one bound the device keeps itself: it starts no sign-in with less than `LAST_MIB` free, whatever it was
+told. It orders and prefers nothing, and it lies below everything the hub admits, so it only speaks when memory ran out
+between the hub's answer and the start. The hub hears of it and decides anew (`slots.Places.refuse`).
 """
 
 from __future__ import annotations
@@ -73,6 +73,6 @@ def available_mib(platform: str = sys.platform) -> int | None:
 
 
 def low() -> bool:
-    """Too little memory for one more browser container (module docstring); an unknown reading refuses nothing."""
+    """Too little memory for one more sign-in (module docstring); an unknown reading refuses nothing."""
     free = available_mib()
     return free is not None and free < LAST_MIB
