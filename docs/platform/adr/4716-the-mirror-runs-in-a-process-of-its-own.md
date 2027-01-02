@@ -230,7 +230,7 @@ This is read from the code and from the sum of the waits; who held the lock in a
    Each step is a transaction whose waits for a lock are bounded (`agent_hub.jobs.turns`, PostgreSQL's `lock_timeout`): to 80 ms in the first two tries, then to 160, 320, 640, 1,280 and at most 2,560 as it is refused again.
    A refused step is rolled back whole.
    Above 320 ms only the audit lock is waited for, and as the first lock of the transaction, so a step that waits long holds no row a request could wait for.
-   `openpulls.step` never waits longer than these 320 ms for a pull request whose task works: nobody waits for that decision, so it is tried again between such waits until the lock is free or the task rests.
+   `openpulls.step` never waits longer than these 320 ms for a pull request whose task works: nobody waits for that decision, so it is tried again between such waits until the lock is free or the task rests, and comes last in each pass.
 3. **End early, come back soon.**
    A pass ends after three refused steps, or once a second went into steps that were refused or that got their lock with a longer wait than the first 80 ms.
    A row of `models.access_pending` decides each of its sessions in a transaction of its own, so it stops between two of them by the same rule and goes on with the rest in the next pass.

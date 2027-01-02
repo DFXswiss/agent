@@ -289,17 +289,19 @@ The pass of every minute was the way by which a change reached the guard and the
   Every build of changed facts notes its pull request, whatever the working mode of its task.
   A lock or a failed read at the end of the ten minutes does not start them again, and a pull request the hub builds no facts of is not waited for.
 - **Bounds**: a pass takes at most 50 pull requests and 50 tasks, and the next one follows at once with the rest.
+  Ten more places are open for new ones when a lock left many over, and the decisions of tasks at work come last, so neither keeps a new event waiting.
   A part of a pass that fails is logged and costs the other decisions nothing.
   A pass of `openpulls.sweep` takes at most 500 together, those a lock left over first.
 - **The safety net**: `openpulls.sweep` and `attention.recheck` still run every minute and log a warning with the pull request or the task for what they had to correct, since an event or a deadline should have brought it.
   The first round of a new process is none: notes and deadlines live in memory, and that round decides every open pull request and sets the deadlines again.
   It begins within seconds of the start and takes one page a pass, at most 500 with those a lock left over, a pass every minute.
-  With up to 500 open pull requests the first pass decides them all, and each further 500 take one pass more: of 1,200 the last ones are decided about two minutes after the first (correction of 2027-01-02).
+  Where no lock holds a decision back, the first pass decides up to 500 open pull requests and each further 500 take one pass more: of 1,200 the last ones are decided about two minutes after the first (correction of 2027-01-02).
+  A lock makes it more passes: one it cuts short comes again within seconds, and what it left over takes places of new ones.
   A pull request whose facts are still to come waits for them in every pass without a deadline of its own, so a restart or a second hub wakes no session too early.
 - **Without an event** stay the status of a pull request outside the core repositories and a wait whose end a runner never reported: the minute pass corrects them, and the warning names the first ones.
   What the hub works out from several rows, such as the place in the merge queue, reaches the guard with the pass of `coordinator.next_steps` every five seconds.
 - A decision waits for a lock only for a moment; one left over comes first in a pass that follows soon ([ADR-4716](4716-the-mirror-runs-in-a-process-of-its-own.md) section 7).
-  The task is only tried; while another writer holds it, the decision alone is repeated a second later.
+  The task is only tried; while another writer holds it, the decision alone is repeated a second later, also when an event comes meanwhile while the task works, and after a read that failed.
 - Not chosen: a shorter interval of the pass, since it stays a timer and reads every open pull request each time, and a decision inside the write that changed something, since that write would then wait for it.
 
 ### 13. When the hub stops leading a pull request (2026-12-31)

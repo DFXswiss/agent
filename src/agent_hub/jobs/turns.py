@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import threading
 from collections import OrderedDict
-from collections.abc import Hashable, Iterable, Iterator
+from collections.abc import Collection, Hashable, Iterable, Iterator
 from contextlib import contextmanager
 from time import monotonic
 from typing import Any
@@ -101,7 +101,8 @@ class Turns[K: Hashable]:
         finally:  # also when a step failed for another reason
             self._cuts = 0 if not found.cut else 1 if found.finished else self._cuts + 1
             if found.cut:
-                wake(self.job, after=min(AGAIN_S * 2 ** (self._cuts - 1), AGAIN_MAX_S))
+                # the exponent is bounded as well: a thousand such passes in a row would leave the range of a float
+                wake(self.job, after=min(AGAIN_S * 2 ** min(self._cuts - 1, 10), AGAIN_MAX_S))
 
     def _refused(self, key: K) -> None:
         with self._lock:
@@ -144,9 +145,11 @@ class Round[K: Hashable]:
         """Whether the pass begins no further step (`REFUSALS`, `PASS_WAIT_MS`)."""
         return self.refusals >= REFUSALS or self.waited_ms >= PASS_WAIT_MS
 
-    def turns(self, keys: Iterable[K], *, whole: bool = True) -> Iterator[K]:
+    def turns(self, keys: Iterable[K], *, whole: bool = True, last: Collection[K] = ()) -> Iterator[K]:
         """`keys` with the left-over ones first, until the pass is `over`. With `whole` they are everything that is due
-        now, so the place of any other step is forgotten: it is no longer due."""
+        now, so the place of any other step is forgotten: it is no longer due. Those of `last` come behind all others,
+        also when they are left over: nobody waits for them, so they never use up a pass before one somebody waits
+        for."""
         due = list(dict.fromkeys(keys))
         left = self._turns.left()
         known = set(due)
@@ -155,6 +158,7 @@ class Round[K: Hashable]:
                 if key not in known:
                     self._turns._done(key)
         ordered = [*(key for key in left if key in known), *(key for key in due if key not in left)]
+        ordered.sort(key=lambda key: key in last)  # stable: the order within both parts stays
         for index, key in enumerate(ordered):
             if self.over:
                 self.cut = True
