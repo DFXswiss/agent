@@ -21,6 +21,7 @@ import pytest
 
 from agent_hub.attention import jobs as attention_jobs
 from agent_hub.attention import store as attention_store
+from agent_hub.attention.derive import BEFORE_4759
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.http import maximum
@@ -534,7 +535,7 @@ def test_the_reads_of_a_recorded_silence_stay_below_the_maximum(
     silent, ended = told[: ORDERS // 2], told[ORDERS // 2 :]
     (task, session, since), (heard_task, heard, _) = silent[0], ended[0]
     present = "SELECT " + wakes.silent("%(task)s", "%(session)s")
-    old = sorted(attention_jobs.BEFORE_4759)
+    old = sorted(BEFORE_4759)
     asked = {
         "categories": [entry[0] for entry in old],
         "reasons": [entry[1] for entry in old],
