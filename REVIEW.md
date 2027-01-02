@@ -644,6 +644,24 @@ Not a defect: the update service of the platform's own runner software ([KONZEPT
 Its entry in `SERVICES` of `tests/platform/test_runner_only_hosts_vms.py` belongs to it and is no defect.
 Not a defect either: fixes of what runs on macOS today until its work package of [runner-host-inventory.md](docs/platform/runner-host-inventory.md) removes it, and the work packages ML-01 to ML-22 themselves.
 
+## A runner device manages VMs, never sessions (E-113)
+
+This is a rule of the owner ([KONZEPT E-113](docs/platform/KONZEPT.md#e-113), [ADR-5880](docs/platform/adr/5880-a-runner-device-manages-lima-vms-and-nothing-inside-them.md)): the software on the operating system of a runner device creates, starts, stops and deletes Lima VMs on the hub's order and reports them, and nothing that runs inside a VM is its subject.
+Each of these is a blocking defect, whoever ordered the change:
+
+- A change lets code that runs on the operating system of a device choose the VM of a session, also as a fallback, a preference it may override or a default for a missing field.
+- A change lets that code judge whether a VM has room for a session: an estimate, a reserve, a threshold or a held amount for sessions in flight.
+- A change lets that code admit, refuse, defer, queue, move, pass over or repeat a session, or keep a session waiting on the device, with or without a report to the hub.
+- A change sends an order that starts or continues a session without the VM it runs in, or lets the device complete such an order instead of refusing it.
+- A change gives the device a refusal for want of room, load or capacity other than the order to create or start a VM for which memory or disk is short at that moment and the existing licence limit of two macOS VMs per Mac (ADR-819 section 8), or lets such a refusal name, weigh or rank a session.
+- A change lets the hub's check before it orders a VM count differently from the device's refusal for want of room, so that the hub places what the device then refuses.
+- A change extends the behaviour that the row on E-113 in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen) lists as built today, or records an exception to E-113 or weakens its text; only the owner changes the rule.
+
+Not a defect: the device measures a VM from outside and reports the raw figures, and it refuses the start of a VM for which memory or disk is short, with those figures.
+Not a defect either: the device refuses an incomplete or malformed order, for example one without the VM of its session, and an order that fails the checks which protect it against a dishonest hub (ADR-820 sections 3 and 4).
+Not a defect either: fixes of what the row on E-113 in KONZEPT part D lists as built today (the choice, the judgement, the hold of a session and the refusals of a placed start) until the steps of ADR-5880 remove it, and those steps themselves.
+A missing feature switch is never a defect of such a step.
+
 ## A device decides nothing (E-76)
 
 This is a general rule of the owner ([KONZEPT E-76](docs/platform/KONZEPT.md#e-76),

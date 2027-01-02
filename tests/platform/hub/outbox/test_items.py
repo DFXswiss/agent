@@ -268,18 +268,20 @@ def test_operation_transitions(outbox: Outbox, published: MemoryPublisher) -> No
         "SELECT action, actor_kind, target_id, detail FROM hub.audit WHERE action LIKE 'operation.%%' ORDER BY seq"
     )
     assert [(row[0], row[1], row[2]) for row in audited] == [
-        ("operation.executing", "main_agent", operation),
-        ("operation.failed", "main_agent", operation),
+        ("operation.failed", "main_agent", operation),  # one row, the one of its end (ADR-063 section 4)
     ]
     for action, *_rest, detail in audited:
         contracts_registry().validate(f"audit/{action}.json", detail)
-    assert audited[1][3] == {
+    decided = outbox.desk.rows("SELECT decided_at FROM hub.operation WHERE id = %s", operation)[0][0]
+    assert audited[0][3] == {
         "type": "github.create_branch",
         "error_code": "upstream_error",
         "duplicate_of": None,
         "local_check": None,
         "github_identity": None,
         "triggered_by": None,
+        "accepted_at": None if decided is None else format_time(decided),
+        "started_at": format_time(executing),
     }
     sent = _published(published, "operation")
     assert [(kind, target, data["state"]) for kind, target, data in sent] == [
