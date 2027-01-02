@@ -1,5 +1,5 @@
 """U-HUB-outbox-timing (rule E-87, ADR-4525) for ADR-048, a start passes the backlog: `POST /v1/device/outbox` with
-`ahead`, all steps of a start up to `working`, the most such a push holds, and the same steps with the queue beside it.
+`ahead`, all steps of a start before its first turn, and the same steps with the queue beside it.
 
 The audit chain is seeded with `AUDIT_ROWS` rows and quieted. Each form runs `CALLS` pushes of these steps, each of a
 session set back to `requested`, measured at the hub from the request handed to the application to its last byte. Every
@@ -12,7 +12,7 @@ import gc
 
 import pytest
 
-from agent_hub.outbox.ahead import STATES
+from agent_hub.outbox.ahead import STATES as KNOWN
 from tests.platform.hub.autofix.test_autofix_timing import Timer
 from tests.platform.hub.outbox.support import Outbox
 from tests.platform.hub.outbox.test_ahead import Start
@@ -21,6 +21,8 @@ from tests.platform.hub.outbox.test_session_wait_timing import BOUND_SECONDS, _f
 __all__ = ["seeded"]
 
 CALLS = 50
+STATES = KNOWN[:-1]
+"""Without the failure, which ends the session."""
 
 
 @pytest.mark.timing

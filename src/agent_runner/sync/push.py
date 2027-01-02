@@ -138,7 +138,7 @@ stood behind every older item. While the newest device state names `starts_ahead
 a start, `vm_assigning` and `vm_ready`, at once in a request of their own with `ahead`. They stay in the outbox with
 their numbers, go with it as well and are answered `replayed` then: the order of the outbox, the acknowledged position
 and every other item are untouched, and a request whose answer is lost costs nothing. The steps after them, up to
-`working` or the `failed` of the start, go the same way while the device state names `start_steps_ahead`
+`prompt_delivering` or the `failed` of the start, go the same way while the device state names `start_steps_ahead`
 (`sync.starts`, `steps_ahead`).
 """
 
@@ -945,8 +945,8 @@ class Pusher:
             self._ahead_failed(session_id, error)
 
     async def steps_ahead(self, session_id: str) -> bool:
-        """Send the steps of a start the hub has not acknowledged, up to its first turn or its failure, before the
-        items in front of them (`agent_runner.sync.starts`), like `start_ahead`. Nothing is sent when the hub has them
+        """Send the steps of a start the hub has not acknowledged (`outbox.passing`) before the items in front of them
+        (`agent_runner.sync.starts`), like `start_ahead`. Nothing is sent when the hub has them
         all, or when they are the very next items of the outbox: then the next push brings them. False when they have to
         go again: without a usable answer, and while the position is not known."""
         if self.fatal is not None:

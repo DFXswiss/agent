@@ -204,25 +204,40 @@ People, a parent session and the watchdog do wait for these steps, and a start t
 
 Decision:
 
-1. The steps after `vm_ready` go ahead as well: `sandbox_ready`, `agent_starting`, `prompt_delivering` and `working`, or the `failed` that ends a start at any step.
+1. The steps after `vm_ready` go ahead as well: `sandbox_ready`, `agent_starting` and `prompt_delivering`, or the `failed` that ends a start at any step.
    They name no event and no operation, and the hub takes the older events of a session also after its end.
-2. Nothing on the device waits for their answer.
-   The runner sends them while any other item waits in front of one of them, again after 10 s without an answer, and keeps them in the outbox.
-   `working` and `failed` stay in the outbox alone while an item before them reports a prompt of the task as withdrawn or refused, or an instruction of the session as refused.
-   The hub gives a first turn the oldest prompt it knows of and hands the prompts of a failed start on, so an early step would count a withdrawn prompt as delivered and leave the one that ran waiting.
-   `failed` stays there as well while the refusal of the session's model access waits before it, since the hub chooses the device of the next attempt by that refusal.
-   `working` also stays there once another transition of the session follows it: that turn is over, and the hub would read a session that rests as working (KONZEPT E-106), for example after a restart of the daemon.
-   The runner reads the session's own state last, right before the request, so an end committed while it read the outbox counts as well.
-   The steps before them still go ahead.
-   After a restart the runner takes up the starts whose steps wait in the outbox, and those the device state still names in a state of their start, of which only the last step may wait.
-   When a turn ends after its `working` went ahead, the hub learns of the end with the queue, as of every end of a turn.
-3. The hub looks a step that comes ahead up before it applies it, not only when the state machine refuses it: a late repeat of `working` would otherwise set a session back whose turn has ended.
+2. The first `working` stays in the outbox, like the end of its turn.
+   Until the outbox catches up the hub reads a session that started as `prompt_delivering`: its VM, its sandbox and its agent are there, and nothing claims a turn the hub cannot prove.
+3. Nothing on the device waits for the answer.
+   The runner sends the steps while any other item waits in front of one of them, again after 10 s without an answer, and keeps them in the outbox.
+   `failed` stays in the outbox alone while an item before it reports a prompt of the task as withdrawn or refused, or an instruction of the session as refused, since the hub hands the prompts of a failed start on.
+   It stays there as well while the refusal of the session's model access waits before it, since the hub chooses the device of the next attempt by that refusal.
+   The steps before it still go ahead.
+   After a restart the runner takes up the starts whose steps wait in the outbox, and those the device state still names in a state of their start, of which only the failure may wait.
 4. A `failed` comes ahead only for a session the hub reads in the start chain.
 5. The hub names `start_steps_ahead` in the device state, since a hub of the amendment above refuses these steps.
 6. The limits of the watchdog stay ([ADR-371](371-stuck-tasks-the-platform-repairs-itself.md)): it ends or places again a start that makes no progress, by the state the heartbeat names.
 
+What goes ahead is decided in one place, `agent_runner.sync.outbox.passing`, from the order of the waiting items alone:
+
+| What waits of the session, in this order | Goes ahead |
+|---|---|
+| steps of the start | the steps |
+| steps, the first turn, and anything after it (its end, a later turn, a failure) | the steps |
+| steps, `stopping` or any other transition that is no next step | the steps |
+| steps, the failure of the start | the steps and the failure |
+| steps, a withdrawn or refused prompt, a refused instruction or a refused model access, the failure | the steps |
+| steps, the failure, such a report after it | the steps and the failure |
+| a turn, its end or a later turn, the hub has the steps | nothing |
+| the failure alone, the hub has the steps | the failure, which the hub takes only for a session it reads in its start |
+
+It does not matter when an event is committed: while the steps wait, after they were read, during the request, after its answer, after a lost answer, after the queue caught up, or across a restart.
+The steps stay true whatever follows them, and a repeated request reads the outbox anew.
+`tests/platform/runner/sync/test_steps_ahead.py` holds the same table and runs the orders at each of these moments.
+
 Rejected:
 
+- The first `working` ahead: when its turn ends, the hub learns of the end only with the queue and would show a session that rests as work for as long as the device runs behind (KONZEPT E-106).
 - The end of a turn ahead, so that a parent is woken at once: the parent's device closes the turn by the child's end mark and last outputs, which are events of the queue, so an early `idle` would wake nobody and name a turn as over whose result is missing.
   That delay ends only with the backlog.
 - The withdrawal or the refusal ahead together with the steps: the hub would have to recognise a repeated audit item as well, for a case that is rare.

@@ -8432,10 +8432,9 @@ The hub takes them in one transaction by the rules of `session_transition`, move
 A step the hub has already - the same session, state, device time and device - changes nothing: once the session has gone on it is `replayed`, whether it comes with the outbox or ahead again; while the session still stands in that state it is `ok`.
 `replayed` says nothing of the session's present state, which the runner reads from `GET /v1/device/state`.
 A step the state machine refuses names the hub's state as in the outbox; its audit row comes with the item of the outbox.
-To a hub that sends `start_steps_ahead` the push may also hold the steps after `vm_ready`: `sandbox_ready`, `agent_starting`, `prompt_delivering` and last `working` or the `failed` that ends the start.
-A runner leaves `working` and `failed` to the outbox while an item that reports a prompt as withdrawn or refused waits there before them, since the hub reads from that order which prompt was delivered (§4.6.3).
-It also leaves `failed` there behind an `access_refused` of the session, and `working` once another transition of the session follows it, because that turn is over.
-A repeated push that comes after the outbox brought the same `working` and the end of that turn is `replayed` and sets nothing back.
+To a hub that sends `start_steps_ahead` the push may also hold the steps after `vm_ready`: `sandbox_ready`, `agent_starting`, `prompt_delivering` and last the `failed` that ends the start.
+The first `working` comes with the outbox alone, like the end of that turn: ahead of it, a turn that is over would read as work until the outbox brings its end (KONZEPT E-106).
+A runner leaves `failed` to the outbox while an item that reports a prompt as withdrawn or refused, or an `access_refused` of the session, waits there before it, since the hub decides on the next attempt by them (§4.6.3).
 A `failed` ahead of a session the hub does not read in the start chain is `rejected` and comes with the outbox.
 An `event` item of kind `workvm.run` or `workvm.state` from an older runner is acknowledged (`ok`) and gets its receipt, but the hub stores no event and writes no audit row for it (rule 3a of `agent_hub.outbox.process`, [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)).
 The hub stores a batch in consecutive parts, in request order, each complete in one transaction: its events, its other items, their receipts and the stream position (`agent_hub.outbox.process`, rule 2, ADR-1191).

@@ -44,8 +44,8 @@
   as "none any more" (`agent_hub.sessions.transitions`); a device leaves the two fields out for a hub without it.
 - `starts_ahead` (always true): this hub takes the steps of a start ahead of the device's outbox
   (`agent_hub.outbox.ahead`, ADR-048); a device sends none ahead to a hub without it.
-- `start_steps_ahead` (always true): this hub takes the steps after `vm_ready` the same way, up to `working` or the
-  `failed` of the start; a device sends only `vm_assigning` and `vm_ready` ahead to a hub without it.
+- `start_steps_ahead` (always true): this hub takes the steps after `vm_ready` the same way, up to `prompt_delivering`
+  or the `failed` of the start; a device sends only `vm_assigning` and `vm_ready` ahead to a hub without it.
 
 - `review2_models` (ADR-1882): the hub's decision of the Review 2 model of every base of the approval policy that names
   a preferred one (`agent_hub.sessions.review2`), which the device's gates take instead of deciding it.

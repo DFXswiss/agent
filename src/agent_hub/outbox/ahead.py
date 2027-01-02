@@ -5,14 +5,15 @@ stood in the device's outbox behind every older item, so on a device whose outbo
 waited half an hour. The runner therefore sends the steps of the start, `vm_assigning` and `vm_ready`, once more in a
 push of their own (`ahead`), which names nothing else, and they stay in the outbox as well.
 
-The steps after them come the same way: `sandbox_ready`, `agent_starting`, `prompt_delivering` and `working`, or the
-`failed` that ends the start. Nothing on the device waits for these, but the hub, a parent session and people do: behind
-a backlog a session that had long worked stood `vm_ready` for hours, and one whose start had failed kept its parent
-waiting. They name no event and no operation, and the hub takes a session's older events also after its end
-(`agent_hub.events.store.session_device`). The end of a turn or of a session that worked is no step of a start: its
-readers need the outputs before it, so it stays in the queue. Which prompt a first turn began with the hub reads from
-the order of the reports (`agent_hub.sessions.prompts`, "Withdrawal"), so the runner leaves `working` and `failed` in
-the queue while a withdrawal or a refusal of a prompt waits there before them (`agent_runner.sync.outbox.start_steps`).
+The steps after them come the same way: `sandbox_ready`, `agent_starting` and `prompt_delivering`, or the `failed` that
+ends the start. Nothing on the device waits for these, but the hub, a parent session and people do: behind a backlog a
+session whose agent had long started stood `vm_ready` for hours, and one whose start had failed kept its parent waiting.
+They name no event and no operation, and the hub takes a session's older events also after its end
+(`agent_hub.events.store.session_device`). The first turn is no step of a start. Its end stays in the queue, because its
+readers need the outputs before it, so a `working` ahead would show a turn that is over as work for as long as the queue
+runs behind (KONZEPT E-106). Whose prompts a failed start hands on the hub reads from the order of the reports
+(`agent_hub.sessions.prompts`, "Withdrawal"), so the runner leaves `failed` in the queue while a withdrawal or a refusal
+of a prompt waits there before it (`agent_runner.sync.outbox.start_steps`).
 
 - **Nothing of the queue changes.** The push neither reads nor moves the stream position, writes no receipt and never
   asks for an item that is missing before it: the order check of `agent_hub.outbox.process` (rule 1) holds for the
@@ -23,8 +24,7 @@ the queue while a withdrawal or a refusal of a prompt waits there before them (`
 - **Nothing counts twice.** When a step comes again - with the queue, or because the answer of this push was lost - the
   hub finds it among the session's transitions by its state and its device time and changes nothing
   (`agent_hub.sessions.transitions.taken`). It is then answered `replayed`, which says only that the hub has it: the
-  session may have ended since, and the runner reads its state (`agent_runner.sync.confirm`). That holds also for a
-  repeated push that arrives after the queue brought the same `working` and the end of that turn.
+  session may have ended since, and the runner reads its state (`agent_runner.sync.confirm`).
 - **Only a start fails ahead.** A `failed` of a session the hub does not read in a state of the start chain is refused
   here and comes with the queue.
 - **A withdrawn session stays withdrawn.** The state machine refuses the step of a session the hub ended, or placed on
@@ -48,26 +48,24 @@ from agent_hub.outbox import handlers_session
 from agent_hub.outbox.base import Connection, ItemContext, PushContext
 from agent_hub.outbox.bodies import RawItem
 from agent_hub.outbox.process import Outcome, Result, keep, run_item
-from agent_hub.sessions.derive import FAILED, STARTUP, WORKING
+from agent_hub.sessions.derive import FAILED, STARTUP
 
 KIND = "session_transition"
-STATES = (*(state for state in STARTUP if state != "requested"), WORKING)
-"""The steps a device reports of a start, in their order."""
-ORDERS = (STATES, (*STATES[:-1], FAILED))
-"""How a start goes: to its first turn, or to its failure before it."""
+STATES = (*(state for state in STARTUP if state != "requested"), FAILED)
+"""The steps a device reports of a start before its first turn, in their order, and its failure."""
 POSITION = "SELECT last_origin_seq FROM hub.device_stream WHERE device_id = %s"
 """The stream position the answer names (`acked_through`), unchanged by this push."""
 
 
 def check(items: Sequence[RawItem]) -> None:
-    """`400 request_invalid` unless the items are steps of one session's start, each once, in an order of `ORDERS`."""
+    """`400 request_invalid` unless the items are steps of `STATES` of one session, each once and in their order."""
     sessions = {str(item.body.get("session_id")) for item in items}
     steps = [item.body.get("state") for item in items]
     numbers = [item.origin_seq for item in items]
     if (
         any(item.item_kind != KIND or "resync" in item.body for item in items)
         or len(sessions) != 1
-        or all(steps != [state for state in order if state in steps] for order in ORDERS)
+        or steps != [state for state in STATES if state in steps]
         or numbers != sorted(set(numbers))
     ):
         raise HubError("request_invalid")

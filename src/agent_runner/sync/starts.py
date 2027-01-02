@@ -1,22 +1,22 @@
 """The steps of a start after its `vm_ready` go to the hub ahead of the outbox (ADR-048, a start passes the backlog).
 
 `agent_runner.sync.confirm` has `vm_assigning` and `vm_ready` sent ahead, because the start waits for their answer. The
-steps after them - `sandbox_ready`, `agent_starting`, `prompt_delivering` and `working`, or the `failed` that ends the
-start - stood in the outbox behind every older item: the hub read a session that worked as `vm_ready` for as long as
-the outbox ran behind, and the parent of a child whose start had failed waited as long.
+steps after them - `sandbox_ready`, `agent_starting` and `prompt_delivering`, or the `failed` that ends the start -
+stood in the outbox behind every older item: the hub read a session whose agent had started as `vm_ready` for as long as
+the outbox ran behind, and the parent of a child whose start had failed waited as long. The first turn goes with the
+outbox, like its end. What goes ahead `outbox.passing` alone decides, from the order of the waiting items.
 
 `Starts` follows the sessions this daemon starts (`follow`) until their first turn began or their start ended. It is
 woken by every commit (`notify`, with the push loop), reads the states of the followed sessions in one statement and has
 the steps of each that moved on sent (`Pusher.steps_ahead`), one request per session at a time. The steps keep their
 numbers and stay in the outbox; what the hub answers decides nothing here, since the copy in the outbox is answered as
-well. Without an answer the steps go again after `AGAIN_S`, until the hub has them one way or the other. The first turn
-or the failure goes with the outbox alone while an older item there takes a prompt of the task out of the hub's queue
-(`outbox.start_steps`): the hub reads from the order of the two which prompt the turn began with. So does a failure
-behind the refusal of the session's model access, and a first turn that is over already (`outbox.leading_steps`).
+well. Without an answer the steps go again after `AGAIN_S`, until the hub has them one way or the other; they are read
+anew for that, so nothing of a later turn takes their place.
 
 A daemon that starts takes up the starts whose steps an earlier one left in the outbox (`outbox.begun`), once the hub
-says that it takes them (`AHEAD`). When the hub has every step but the last, the outbox does not tell a first turn from
-a later one; the hub does: it still names such a session in a state of its start (`unfinished`).
+says that it takes them (`AHEAD`). When the hub has every step but the failure, the outbox does not tell the failure of
+a start from that of a session that worked; the hub does: it still names such a session in a state of its start
+(`unfinished`).
 """
 
 from __future__ import annotations
@@ -70,6 +70,8 @@ class Starts:
         self._unfinished: Collection[str] = ()
         self._told: dict[str, str] = {}
         """session -> the newest state whose steps were sent, `requested` before the first."""
+        self._joined: set[str] = set()
+        """The sessions `follow` named since the newest read of the states began, which may not know them yet."""
         self._sending: dict[str, asyncio.Future[None]] = {}
         self._wake = asyncio.Event()
 
@@ -82,6 +84,7 @@ class Starts:
 
     def follow(self, session_id: str) -> None:
         self._told.setdefault(session_id, "requested")
+        self._joined.add(session_id)
 
     def notify(self) -> None:
         if self._told:
@@ -115,11 +118,14 @@ class Starts:
         if not self._told:
             return
         asked = list(self._told)
+        self._joined.clear()
         states = await self._states(asked)
         for session_id in asked:  # never one that `follow` added during the read: its state was not asked for
             state = states.get(session_id)
             if session_id not in self._told or session_id in self._sending:
                 continue
+            if state is None and session_id in self._joined:
+                continue  # the hub named it first, and its start was written during the read
             if state in CONFIRMING or state == self._told[session_id]:
                 continue
             if state is None or (not self.enabled and state not in STARTING):

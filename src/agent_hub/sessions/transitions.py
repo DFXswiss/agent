@@ -299,11 +299,10 @@ def taken(connection: Connection, session: SessionRow, state: str, at: datetime,
     """Whether the hub stored this very step of the start of a locked session before: the steps of a start come ahead
     of the device's outbox and once more with it (`agent_hub.outbox.ahead`), and the session may have gone on since.
     The same step is one of the same device with the same state and the same device time; the session's transitions are
-    read by their primary key, and only for a step the state machine refuses or one that comes ahead. A `failed` needs
-    no such look: nothing follows it, so its second copy names the state the session is in."""
+    read by their primary key, and only for a step the state machine refuses. A `failed` needs no such look: nothing
+    follows it, so its second copy names the state the session is in."""
     return (
-        state in (*STARTUP, WORKING)
-        and connection.execute(TAKEN, (session.id, state, at, str(reported_by))).fetchone() is not None
+        state in STARTUP and connection.execute(TAKEN, (session.id, state, at, str(reported_by))).fetchone() is not None
     )
 
 
@@ -568,26 +567,10 @@ def _details(
     return {key: value for key, value in found.items() if value is not None or key in resets}
 
 
-def _came_before(
-    connection: Connection,
-    session: SessionRow,
-    state: str,
-    at: datetime,
-    reported_by: UUID | str | None,
-    *,
-    refused: bool,
-) -> bool:
-    """Whether a step the state machine refused, or one that comes ahead, is stored already (`taken`); a new one that
-    was refused raises, and so does the failure of a session that is past its start.
-
-    Ahead also a step the state machine allows is looked up: the `working` of a start whose push is repeated late may
-    meet a session whose queue has brought it and the end of its turn since, and would set it back to work. Only the
-    failure of a start comes ahead: the end of a session that worked follows its older items."""
-    if reported_by is not None and taken(connection, session, state, at, reported_by):
-        return True
-    if refused or (state == FAILED and session.state not in STARTUP):
-        raise TransitionRefused(session.state, state)
-    return False
+def _refused(session: SessionRow, state: str, result: str, *, ahead: bool) -> bool:
+    """Whether the state machine refused the step, or it is the failure, ahead of the outbox, of a session that is past
+    its start: the end of a session that worked follows its older items."""
+    return result == REFUSED or (ahead and state == FAILED and result == ALLOWED and session.state not in STARTUP)
 
 
 def apply(
@@ -647,10 +630,10 @@ def apply(
         raise HubError("forbidden")
     details = _details(agent_version, model_access, model_id, resets)
     result = (resync_step if resync else step)(session.state, state)
-    if (result == REFUSED or (ahead and result == ALLOWED)) and _came_before(
-        connection, session, state, at, reported_by, refused=result == REFUSED
-    ):
-        return Applied(changed=False, state=session.state, taken=True)
+    if _refused(session, state, result, ahead=ahead):
+        if reported_by is not None and taken(connection, session, state, at, reported_by):
+            return Applied(changed=False, state=session.state, taken=True)
+        raise TransitionRefused(session.state, state)
     actor = Actor("device", UUID(str(reported_by))) if reported_by is not None else Actor("hub")
     if result == SAME:
         return _rewait(connection, task, session, checked, wait=wait, at=at, received_at=received_at, actor=actor)
