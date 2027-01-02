@@ -9,7 +9,7 @@ from typing import Any
 
 import psycopg
 
-from agent_hub.models import pending
+from agent_hub.models import listnames, pending
 from agent_hub.scheduler import settings
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub.models.support import Keys
@@ -29,15 +29,18 @@ def drained(keys: Keys) -> list[str]:
     return found
 
 
-def left(keys: Keys, write: Write) -> list[str]:
+def left(keys: Keys, write: Write, *, lists: bool = False) -> list[str]:
     """`write` the open rows in a transaction of their own, as a route does, and decide them (`drained`); the sessions
-    judged. A write that left a row records the signal of the worker once, else nothing."""
+    judged. A write that left a row records the signal of the worker once, else none of it. `lists` says that the
+    write is one of a further subscription's record (`pending.credential` with a record): it records the signal of
+    the stored model lists once after it, whether it left a row or not (ADR-5092); every other write records none."""
     effects = Effects()
     with keys.hub.pool.connection() as connection, connection.transaction():
         before = open_count(keys)
         write(connection, effects)
         written = connection.execute("SELECT count(*) FROM hub.access_pending WHERE decided_at IS NULL").fetchone()
-    assert effects.signals == ([(pending.SIGNAL, {})] if written != (before,) else [])
+    expected = [(pending.SIGNAL, {})] if written != (before,) else []
+    assert effects.signals == expected + ([(listnames.SIGNAL, {})] if lists else [])
     return drained(keys)
 
 
