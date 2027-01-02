@@ -116,10 +116,14 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   Full access have the locally connected agent and the hosted orchestrator of the same person; an ordinary task session or subagent keeps its limits, and a revoked or replaced agent has no access.
   The audit names the agent and its person, and the person can revoke the agent at any time; informing the person never delays or blocks an act.
   The person hears of security-relevant acts of their agent (ADR-4749 section 2), but the hub does not tell them of every one yet.
-  Which ones it tells today only the code says: the calls of `account_change` in `src/agent_hub/agents/notify.py`.
+  Which ones it tells today only the code says: the calls of the functions in `src/agent_hub/agents/notify.py` that write the notice `agent.account_change` for an act of an agent, such as `account_change`.
+  One of them is `agent_act`, for an act the agent proved with its own key (ADR-4880 section 5): only `act_on` in `src/agent_hub/agents/proof.py` calls it, and no route uses that yet.
   Today a revocation ends the agent's access at once, deletes its sealed identity, closes its open streams and screens and tells the device of a revoked session orchestrator to end it (`src/agent_hub/agents/revocation.py`).
-  That it also ends the agent's pending requests and every approval of it whose merge or rollout has not happened yet is not built yet (ADR-4749 section 7).
-  A step that is still to be opened is opened to the agent only together with both, the notice and that end (ADR-4749 sections 2 and 7).
+  In the same transaction it ends the sealed device requests the agent signed (`failed`, with `key_revoked` in their audit rows).
+  Every way an agent is revoked also voids its open challenges and the acts it proved that nobody acted on yet (`src/agent_hub/agents/proofend.py`, [ADR-4880](docs/platform/adr/4880-a-full-access-agent-proves-an-act-with-its-own-key.md) section 4).
+  Where an agent is revoked another way, such as the end of its session, no device is served its requests any more, and the job `requests.expire` closes them.
+  Of ADR-4749 section 7 the end of what the agent left open elsewhere is not built yet: a merge request or a workflow start it queued, a merge order it set, its release of a rules pull request and a deploy signature it stored stay valid, because nothing there asks whether the agent was revoked.
+  A step that is still to be opened is opened to the agent only together with both: the notice, and a revocation that ends what the agent left open in that step (ADR-4749 sections 2 and 7).
   Open today without a notice are the grants into a release base and the merge freeze: of the agents, `src/agent_hub/merging/grants.py` and `freeze.py` refuse only one that acts as a session, and they write the audit row and no notice (ADR-4749 section 4, B7).
   A person and their agent are one approver, never two, wherever a second one is asked for.
   Being able to is not being told to: the agent acts on its person's order, and the working rules on when an agent acts, for example who merges into `main`, stay as they are.
