@@ -311,9 +311,7 @@ def register(
     )
     if stored is None and not raised:
         row = (epoch, tag, role)
-        if _replay(connection, session, device, operation_id, row, aliases=aliases, now=now) and effects is not None:
-            # no new row, but fewer rows and other figures of the links under the other keys: the pass begins
-            effects.signal(INVOLVED_SIGNAL, wg_id=session.wg_id, epoch=epoch, tag=tag, alone=0)
+        _replay(connection, session, device, operation_id, row, aliases=aliases, now=now, effects=effects)
         return True
     # the rows of the pull request's links are locked before the audit lock (the lock order of the link writers,
     # `watch._reread`); under the audit lock only the link this request inserted is marked (`same.join`, the row the
@@ -471,11 +469,12 @@ def _replay(
     *,
     aliases: Sequence[tuple[int, str]],
     now: datetime,
-) -> bool:
+    effects: Effects | None,
+) -> None:
     """A replay of the stored row of `operation_id` (`register`): the same session, role and pull request (the epoch and
     tag of `row`, or one of `aliases`: the row keeps the tag it was stored with after a rotation of the key), else
-    `id_conflict`; it writes nothing but the marks of `aliases` that changed (`same.record`). Whether one
-    changed."""
+    `id_conflict`; it writes nothing but the marks of `aliases` that changed (`same.record`), and only
+    then it begins the pass of the links: they have fewer rows and other figures."""
     epoch, tag, role = row
     tags = [(epoch, tag), *aliases]
     found = cast(tuple[Any, ...], _find(connection, operation_id))
@@ -484,9 +483,10 @@ def _replay(
     changes = same.record(connection, session.wg_id, tags) if aliases else []
     if changes:
         _mark(connection, session, device, changes, now=now)
+        if effects is not None:
+            effects.signal(INVOLVED_SIGNAL, wg_id=session.wg_id, epoch=epoch, tag=tag, alone=0)
     else:
         recorder.unchanged()
-    return bool(changes)
 
 
 def _pull_rows(

@@ -624,15 +624,15 @@ def test_a_replayed_row_that_marks_two_ended_links_same_reaches_the_one_with_the
     rotated.rotate(ops, 2)
     second = ops.session()[1]
     assert rotated.link(ops, second, 2)[0] == 200
-    read, row = involved.done(ops, second, "github.get_pull_request"), {"tag": rotated.tag(2), "epoch": 2}
-    assert involved.involve(ops, second, read, "read", **row) == (200, {"replayed": False})
+    read, tag = involved.done(ops, second, "github.get_pull_request"), rotated.tag(2)
+    assert involved.involve(ops, second, read, "read", tag=tag, epoch=2) == (200, {"replayed": False})
     assert report(checkpoints, owed.merged(first, review2="missing", tag=rotated.tag(1)))[0] == 200
     assert report(checkpoints, owed.merged(second, tag=rotated.tag(2), epoch=2))[0] == 200
     looked = looking(checkpoints, monkeypatch)
-    again = {**row, "aliases": rotated.aliases(1)}
-    assert involved.involve(ops, second, read, "read", **again) == (200, {"replayed": True})
+    older = rotated.aliases(1)
+    assert involved.involve(ops, second, read, "read", tag=tag, epoch=2, aliases=older) == (200, {"replayed": True})
     assert (1, rotated.tag(1)) in looked(0)
-    assert involved.involve(ops, second, read, "read", **again) == (200, {"replayed": True})
+    assert involved.involve(ops, second, read, "read", tag=tag, epoch=2, aliases=older) == (200, {"replayed": True})
     assert looked(0) == []
 
 
