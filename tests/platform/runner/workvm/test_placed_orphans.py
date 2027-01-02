@@ -21,6 +21,7 @@ from agent_runner.sync.http import HubRefusal
 from agent_runner.workvm import records, service
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import InUse, WorkVms
+from agent_runner.workvm.placed_source import PlacedSource
 
 from .kit import SESSION, TASK, World, session
 from .test_placed_source import ID, OTHER, HubSide, answer, live_session, recorded, rows, wire, world

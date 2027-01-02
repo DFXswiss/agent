@@ -290,7 +290,7 @@ def test_the_list_leaves_out_what_a_poll_has_to_judge(scene: Moves) -> None:
     assert set(standing(scene, starts, resumes, ended, silent)) == {ended, silent}
     scene.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", over)
     assert set(standing(scene, starts, resumes, ended, silent)) == {silent}
-    later(scene, store.LEASE.total_seconds() + 1)
+    later(scene, store.ATTEMPT_LEASE.total_seconds() + 1)
     assert standing(scene, silent) == {}
     assert placements(scene, session) == [(scene.room.id, "running", None)]  # the list judges no lease
     assert poll(scene, session)["placement_state"] == "lost"
