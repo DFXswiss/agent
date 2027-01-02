@@ -1823,8 +1823,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The vault item has no such text field to type; `fields` names those it has. Nothing ran."
     ),
     ("invalid_argument", "item_length"): (
-        "The browser types a value of 1 to 4096 characters, and this field of the vault item is empty or longer. "
-        "Nothing ran."
+        "This field of the vault item is empty or too long for the browser. It types at most 4096 characters, an emoji "
+        "and every other character beyond U+FFFF counting as two, and sealed together with the item's `url` they are "
+        "at most 24,576 bytes: a control character takes up to six, a line break, a quote or a backslash two. Nothing "
+        "ran."
     ),
     ("invalid_argument", "generate"): (
         "`--generate` makes the password of a `login` item: a length of 12 to 256 characters that holds one of each "

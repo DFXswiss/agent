@@ -77,15 +77,25 @@ const alongside: Check = (value) => {
   return value;
 };
 
-/** The optional `agent` member of `genesis`/`accept`: `{id, pub, gen, cert}`, optionally `alongside: true`. */
+/** The optional fields an entry adds its agent with: `alongside` (ADR-432) and `access` (ADR-4880), the kind of access
+ *  its certificate names; `access` never without `alongside`. */
+function agentExtra(given: Body): Record<string, Check> {
+  const extra: Record<string, Check> = {};
+  if (Object.hasOwn(given, 'alongside') || Object.hasOwn(given, 'access')) extra.alongside = alongside;
+  if (Object.hasOwn(given, 'access')) extra.access = AGENT_ACCESS;
+  return extra;
+}
+
+/** The optional `agent` member of `genesis`/`accept`: `{id, pub, gen, cert}` and the fields of `agentExtra`. */
 function agentMember(value: unknown): unknown {
-  const extra = isPlainObject(value) && Object.hasOwn(value, 'alongside');
-  const fields = F.requireKeys(value, extra ? [...AGENT_KEYS, 'alongside'] : AGENT_KEYS);
+  const extra = isPlainObject(value) ? agentExtra(value) : {};
+  const fields = F.requireKeys(value, [...AGENT_KEYS, ...Object.keys(extra)]);
   F.uuid(fields.id);
   pub(fields.pub);
   gen(fields.gen);
   bodySig(fields.cert);
-  return extra ? alongside(fields.alongside) : fields.cert;
+  for (const [name, check] of Object.entries(extra)) check(fields[name]);
+  return fields;
 }
 
 function oneOf(...allowed: string[]): Check {
@@ -128,6 +138,7 @@ function wgs(access: Check): Check {
 }
 
 const WG_ACCESS = oneOf('read', 'write');
+const AGENT_ACCESS = oneOf('full', 'session');
 
 // Membership log: common fields, then the fields of each type (contracts/common.json log_body_*).
 const LOG_COMMON: Record<string, Check> = {
@@ -171,6 +182,8 @@ const LOG_TYPE_FIELDS: Record<string, Record<string, Check>> = {
   support_revoke: { wg: F.uuid },
   // the user's explicit confirmation of its membership (ADR-082 section 9.1 as amended)
   trust: { subject: F.uuid },
+  // the kind of access the user gives an agent that is already in the log (ADR-4880)
+  agent_access: { subject: F.uuid, access: AGENT_ACCESS },
 };
 const INVITE_COMMON: Record<string, Check> = { invite_id: inviteId, pk_inv: key, kind: oneOf('user', 'device') };
 const INVITE_USER: Record<string, Check> = {
@@ -231,7 +244,7 @@ function typeFields(body: Body): Record<string, Check> {
   if ((type === 'device_assign' || type === 'device_assign_org') && Object.hasOwn(body, 'platform_seq'))
     own.platform_seq = seq;
   if ((type === 'genesis' || type === 'accept') && Object.hasOwn(body, 'agent')) own.agent = agentMember;
-  if (type === 'agent_add' && Object.hasOwn(body, 'alongside')) own.alongside = alongside; // ADR-432
+  if (type === 'agent_add') Object.assign(own, agentExtra(body));
   return own;
 }
 
@@ -339,6 +352,8 @@ export interface AgentMember {
   cert: string;
   /** ADR-432: added next to the user's other agents. */
   alongside?: true;
+  /** ADR-4880: the kind of access `cert` names (only with `alongside`). */
+  access?: 'full' | 'session';
 }
 
 export type LogFields =
@@ -396,6 +411,8 @@ export type LogFields =
       cert: string;
       /** ADR-432: added next to the user's other agents. */
       alongside?: true;
+      /** ADR-4880: the kind of access `cert` names (only with `alongside`). */
+      access?: 'full' | 'session';
     }
   | {
       type: 'admit';
@@ -410,7 +427,8 @@ export type LogFields =
     }
   | { type: 'support_grant'; wg: string; access: 'read' | 'write' }
   | { type: 'support_revoke'; wg: string }
-  | { type: 'trust'; subject: string };
+  | { type: 'trust'; subject: string }
+  | { type: 'agent_access'; subject: string; access: 'full' | 'session' };
 
 /** Where the next entry goes: the org and the head it extends (`null` before genesis). */
 export interface Position {
