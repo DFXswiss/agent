@@ -8256,7 +8256,7 @@ def test_both_checks_of_the_web_part_decide_with_one_merge_base(
             (f"{path}-dropped", f"{path}{end}", end.strip(" "), {"changed": file})
             for path, end, file in zip(
                 WEB_STATIC_PATHS[1:],
-                (" ", " ", "\n", " ", "\n", " ", " ", "\n", " ", " ", ")"),
+                (" ", " ", "\n", " ", "\n", " ", " ", "\n", " ", ")"),
                 WEB_STATIC_FILES[1:],
                 strict=True,
             )
