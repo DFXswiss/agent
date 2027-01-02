@@ -1025,6 +1025,38 @@ def test_a_workflow_whose_second_run_was_lost_without_a_suite_is_named_as_retrie
     assert details.get("retried") == ([".github/workflows/a.yml"] if runs == 2 else None)
 
 
+@pytest.mark.parametrize(
+    ("runs", "suite", "first", "retried"),
+    [
+        # GitHub could not start the second run: nothing ran, so the further start takes the workflow in
+        ([_ended("a.yml", "cancelled", 1), _ended("a.yml", "startup_failure", 3, hour=11),
+          _ended("b.yml", "cancelled", 2)], 1, True, None),
+        ([_ended("a.yml", "cancelled", 1), _ended("a.yml", "startup_failure", 3, hour=11)], 1, True, None),
+        # the second attempt of one run is a second run, also where no suite ties its lost check to it
+        ([{**_ended("a.yml", "cancelled", 1), "run_attempt": 2}], 1, None, None),
+        ([{**_ended("a.yml", "cancelled", 1), "run_attempt": 2, "check_suite_id": None},
+          _ended("b.yml", "cancelled", 2)], None, True, [".github/workflows/a.yml"]),
+        # only its third attempt had no job
+        ([{**_ended("a.yml", "startup_failure", 1), "run_attempt": 3}], 1, None, None),
+    ],
+    ids=["beside another first loss", "alone", "an attempt", "an attempt without a suite", "a third attempt"],
+)  # fmt: skip
+def test_a_second_run_is_an_attempt_or_a_run_that_had_a_job(
+    rules: Rules, runs: list[dict[str, Any]], suite: int | None, first: bool | None, retried: list[str] | None
+) -> None:
+    """Red before: a run without a job counted as the second run, and the second attempt of a run did not."""
+    read = world()
+    read.answers[f"/repos/{REPO}/actions/runs"] = {"workflow_runs": runs}
+    read.answers[f"/repos/{REPO}/commits/{HEAD}/check-runs"] = {
+        "check_runs": [run_("unit", "cancelled", suite=suite, ident=21), run_("extra", "cancelled", suite=2, ident=22)]
+    }
+    message = "The runner has received a shutdown signal."
+    for ident in (21, 22):
+        read.answers[f"/repos/{REPO}/check-runs/{ident}/annotations"] = [{"title": "", "message": message}]
+    details = build(read).facts["check_details"]
+    assert (details.get("first_loss"), details.get("retried")) == (first, retried)
+
+
 def test_the_details_of_the_checks_are_no_part_of_what_auto_merge_decides(rules: Rules) -> None:
     facts = build(world()).facts
     kept = hubfacts.Kept(UUID(int=1), NUMBER, HEAD, facts, True)

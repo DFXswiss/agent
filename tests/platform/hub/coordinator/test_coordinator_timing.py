@@ -276,7 +276,7 @@ def _rows(ops: Ops) -> None:
 
 
 @pytest.mark.timing
-def test_the_listing_of_jobs_for_the_rows_stays_below_100_ms(
+def test_the_listing_of_jobs_for_the_rows_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The listing reads the kept facts of every job for the rows of the heavy runs once more (`store._ROWS_NOW`,
@@ -896,7 +896,7 @@ def _led_beside(ops: Ops, migrated_db: HubDatabase, task: str, repo: str) -> tup
 
 
 @pytest.mark.timing
-def test_the_way_back_stays_below_100_ms(
+def test_the_way_back_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-1417, addendum "The way back": the page of the withdrawal and the switch-off of one task

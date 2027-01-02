@@ -1112,6 +1112,8 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   A read that began before that check and ends after it may show the hold again until that next read.
   A start of the light checks by the hub after its last read ends the hold too, until the next read, and no head is held while a start is being sent (`outside_merge._STARTED`).
   One sent before that read began says nothing any more, whatever else changes the row.
+  Where a read and the sending of a start overlap, the read says nothing of its checks, whichever of the two is written first: `light_at` of the start becomes the later time of both (`outside_light.OUTCOME`, `outside_read.WRITE`, #5598).
+  A read that began after the start was sent but is written before its outcome says nothing of them either, because the outcome takes the time of whatever read the row keeps by then.
   The request: the job `records.outside_merge` asks the merge executor once per head (`requests.enqueue_automatic`, origin `records_outside`) when the installation reaches the repository, the organization does not list it, its base is no release base (`main`, `master`, `staging`), the newest read names the build's base and the verdict is `merge`.
   Otherwise the row keeps why (`held:<reason>`) until its next build.
   An auto-merge `off` of any link of the pull request holds the merge as in the core repositories (#4723): of every task, session, workgroup and key epoch, except a link booked `merged` (`requests.OUTSIDE_OFF`).
@@ -1146,8 +1148,13 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   A setting that ends holds writes only these, and the job does the rest.
   The job `records.outside_follow` writes what is left and what a name, a mark or a merged link changed right after it (`agent_hub.records.outside_follow.settle`); every setting and every change of the admins wakes it as well, also when it moved no hold itself.
   No statement waits for a row another transaction holds: the job looks again after 0.1 to 0.8 seconds until nothing is left (#4999, `outside_follow.LEFT`, `outside_merge.RETRIES`).
-  Its timed pass every ten seconds is only the safety net: what it alone corrects was announced by nobody and is logged as a defect of the event path (`outside_merge.LOST`), except in the first pass of a process, which takes over what changed while the hub was stopped.
-  A wake within two seconds after that pass (`outside_merge.WAKE_SECONDS`) may belong to such a correction or to another change, so the line then says that it is in doubt (`outside_merge.IN_DOUBT`); a later one belongs to another change.
+  A row whose write failed asks for the next pass after the same waits, at most four times, whatever other rows or its own locks did before; then it asks for none until it was written and waits for the timed pass (#5711).
+  That bounds what the row asks for, not how often it is tried: every pass tries every row, so a failing one is tried again with each pass that a locked row or a wake begins.
+  Its timed pass every ten seconds is only the safety net: a row that it alone finds behind, whether it writes it, finds it locked or fails to write it, was announced by nobody and is logged as a defect of the event path (`outside_merge.LOST`), except in the first pass of a process, which takes over what changed while the hub was stopped.
+  A pass that only looks again for a locked or failed row counts as a timed one for every other row (#5711).
+  A wake within two seconds after that pass (`outside_merge.WAKE_SECONDS`) may belong to such a row or to another change, so the line then says that it is in doubt (`outside_merge.IN_DOUBT`); a later one belongs to another change.
+  Without a wake the row is judged only once these two seconds are over, by the next pass then.
+  The pass that finds the row logs it at once as well (`outside_merge.SEEN`), so a restart of the hub before the judgement loses no find: that line then stands without a second one.
   A pass that lists a repository or takes it off the list wakes the job too, because that decides which `off` counts (`agent_hub.pulls.sync`).
   The hold `held:not_admin` ends the same way once the person is an admin or a merge owner, without a build and also while the pull request is not ready (`outside_follow.ADMIT`).
   A hold from before these two parts were kept apart is judged again once from the facts of its row, without a read of GitHub (`outside_merge.judge_again`, migration `20270101062000_pull_record_pull_judged_again`); one of a pull request closed at the upgrade once it is reopened.
