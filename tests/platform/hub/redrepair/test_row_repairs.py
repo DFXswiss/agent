@@ -42,8 +42,8 @@ RUN = "storage"
 
 
 @pytest.fixture(autouse=True)
-def woken(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """The wakes of the job."""
+def woken(red: Red, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The wakes of the job once the scene stands: the entries of its membership log wake the job as well."""
     repair_starts.LEFT.clear()
     monkeypatch.setattr(repair_starts.SEEN, "tasks", None)
     monkeypatch.setattr(red_told, "TOLD", red_told.Told())
