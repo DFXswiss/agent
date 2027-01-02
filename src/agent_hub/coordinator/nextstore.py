@@ -80,9 +80,10 @@ GONE = frozenset({"53300", "57P01", "57P02", "57P03"})
 ATTEMPTS = 3
 """How often a transaction runs that another writer overtook or held up, before its page waits for the next pass."""
 PAUSE_SECONDS = 0.1
-"""Before the next try where another hub holds the lock, outside a transaction. A page of a pass holds the lock for at
-most about 50 ms (`WORK coordinator.next_steps_page`), but a settlement or another writer may hold it longer, so one
-pause may end while the lock is still held; then the next try follows, up to `ATTEMPTS` tries."""
+"""Before the next try where another hub holds the lock, outside a transaction. A page of a pass holds the lock for less
+than `shown.WAIT_MS` (measured whole in the row `WORK coordinator.next_steps_page`), but a settlement or another writer
+may hold it longer, so one pause may end while the lock is still held; then the next try follows, up to `ATTEMPTS`
+tries."""
 OPEN: LiteralString = "SELECT id, org_id, repo_id, number FROM hub.core_pull WHERE state = 'open' ORDER BY id"
 ORGS: LiteralString = (
     "SELECT o.org_id FROM hub.core_pull_overview o UNION SELECT r.org_id FROM hub.covered_repo r ORDER BY org_id"
@@ -288,7 +289,7 @@ def store_now(context: Any, pulls: Mapping[UUID, UUID]) -> None:
 def run_job(context: Any) -> int:
     """One pass of the job (module docstring); the number of pull requests of which something changed. The guard of open
     pull requests is told of each of the core repositories (`agent_hub.openpulls.noted`)."""
-    listed_at = context.clock()  # before the listing: a row stored after it may be of a pull request opened since
+    listed_at = context.clock()  # the time of the listing, noted with its digest (`_note_worked`)
     with transaction(context.pool) as connection:
         rows = connection.execute(OPEN).fetchall()
         orgs = [row[0] for row in connection.execute(ORGS).fetchall()]
@@ -317,10 +318,10 @@ def _note_worked(
     context: Any, rows: Sequence[Sequence[Any]], worked: Mapping[UUID, Collection[UUID]], listed_at: datetime
 ) -> None:
     """Note each core repository of which this pass worked out every open pull request it listed at `listed_at` (`rows`
-    of `OPEN`), with that time, for the settlement after a save on any hub (`shown.worked_out`, `settle_saved`). One
-    statement in a transaction of its own, without the lock of the organizations: a row stored after the listing of a
-    pull request the pass did not list has facts newer than `listed_at`, and the settlement judges it (`shown.PROVEN`,
-    Review 1 of #5337). A failure other than a lost connection, which raises, is logged: those settlements then wait for
+    of `OPEN`), with that time and the digest of the listed ones, for the settlement after a save on any hub
+    (`shown.worked_out`, `settle_saved`). One statement in a transaction of its own, without the lock of the
+    organizations: whether the open pull requests are still exactly the listed ones, each with a row of its present
+    facts, the settlement judges itself (`shown.PROVEN`, Review 1 of #5337). A failure other than a lost connection, which raises, is logged: those settlements then wait for
     the next pass, as before it."""
     listed: defaultdict[UUID, list[UUID]] = defaultdict(list)
     for pull, _org, repo, _number in rows:

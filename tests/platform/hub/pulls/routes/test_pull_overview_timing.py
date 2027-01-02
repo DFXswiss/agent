@@ -27,7 +27,7 @@ import pytest
 from agent_hub import github_access
 from agent_hub.coordinator import nextstep, nextstore
 from agent_hub.http import limits, maximum, timing
-from agent_hub.pulls import every, handoff, overview, shown, store, sync
+from agent_hub.pulls import every, frames, handoff, overview, shown, store, sync
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.measured import measured
@@ -364,19 +364,23 @@ hangs must not hang the test (Review 2 of #5163)."""
 
 
 def timed_holds(held: Callable[..., Any], holds: list[float]) -> Callable[..., Any]:
-    """`shown.held` that adds the seconds each hold of a page of the running pass lasted to `holds`, from the lock taken
-    to its release: only those of the thread `PAGES`, so no settlement after a save counts as a page (Review 2 of
-    #5163); each settlement is measured whole by its caller."""
+    """`shown.held` that adds the seconds each hold of a page of the running pass lasted to `holds`, whole: from the
+    lock asked for, with the commit of its own transaction, to the end of its release, the unlock included (Review 2 of
+    #5337). A page only tries the lock (no `wait_ms`), so the time asked for is the time taken, and no wait is in it.
+    Only those of the thread `PAGES`, so no settlement after a save counts as a page (Review 2 of #5163); each
+    settlement is measured whole by its caller."""
 
     @contextmanager
     def timed(connection: Any, orgs: Any, *, wait_ms: int = 0) -> Iterator[None]:
-        with held(connection, orgs, wait_ms=wait_ms):
-            began = time.perf_counter()
-            try:
+        began, taken = time.perf_counter(), False
+        try:
+            with held(connection, orgs, wait_ms=wait_ms):
+                taken = True  # a try that another writer refused (`shown.Contended`) held nothing
                 yield
-            finally:
-                if threading.current_thread().name == PAGES:
-                    holds.append(time.perf_counter() - began)
+        finally:
+            if taken and threading.current_thread().name == PAGES:
+                assert wait_ms == 0  # a page never waits in the queue: its hold is all of this
+                holds.append(time.perf_counter() - began)
 
     return timed
 
@@ -408,9 +412,9 @@ def test_a_save_during_a_running_pass_is_settled_within_one_second(
     (`nextstore._page`, `nextstore.PAGE` each), back to back, and holds the organization during each (`shown.held`).
     `SAVES` saves of the setting come in the middle of it, each followed by the run of `coordinator.saved_settings` it
     wakes, which waits in the lock's queue for at most `shown.WAIT_MS`. Each page holds the organization for less than
-    `shown.WAIT_MS`, measured from the lock taken to its release, so each settlement takes the lock at the end of a page
-    in its first run; and each save, from its request to the end of that run, ends within one second (CONTRIBUTING
-    E-105) while the pass goes on."""
+    `shown.WAIT_MS`, measured whole from the lock asked for to the end of its release (`timed_holds`), so each
+    settlement takes the lock at the end of a page in its first run; and each save, from its request to the end of that
+    run, ends within one second (CONTRIBUTING E-105) while the pass goes on."""
     now, org = desk.hub.clock(), desk.scene.org
     seeded(desk, owner, migrated_db)
     admin, path = desk.scene.admin.browser, f"/v1/orgs/{org}/pull-overview"
@@ -463,6 +467,65 @@ def test_a_save_during_a_running_pass_is_settled_within_one_second(
     assert max(holds) < shown.WAIT_MS / 1000, pages
     assert max(runs) == 1, wholes  # each settlement took the lock in its first run, no wake after a pause was needed
     assert max(saves) < 1.0, wholes  # CONTRIBUTING E-105: within one second of the save
+
+
+FIRST_SAVES = 5
+"""The first saves the test below measures, each from no setting."""
+UNSET = (
+    "DELETE FROM hub.core_pull_overview WHERE org_id = %(org)s",
+    "DELETE FROM hub.core_pull_counted WHERE org_id = %(org)s",
+    "UPDATE hub.core_pull_shown SET counted = false",
+    "UPDATE hub.core_pull_figure SET value = 0",
+)
+"""No setting, no row of the organization and no row counted: the state before the first save of a setting."""
+
+
+@pytest.mark.timing
+def test_a_first_save_at_the_volume_tells_its_counts_within_one_second(
+    desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """Review 2 of #5163 and of #5337: the first save of the setting at the volume, whole - the admin's request `PUT`,
+    then the run of `coordinator.saved_settings` it wakes, which counts every repository from the passes' note
+    (`shown.PROVEN`) with every flip and figure, up to the frame `pulls` with the counts (`frames.counted`) - within one
+    second of the request (CONTRIBUTING E-105), `FIRST_SAVES` times from no setting; then the page reads every count."""
+    now, org = desk.hub.clock(), desk.scene.org
+    seeded(desk, owner, migrated_db)
+    admin, path = desk.scene.admin.browser, f"/v1/orgs/{org}/pull-overview"
+    assert admin.put(path, json={"repos": SETTING}).status_code == 200
+    pulls = counted(owner, migrated_db, org, now)  # the passes' note of every repository
+    hub, ident = desk.hub.app.state.hub, UUID(str(org))
+    told: list[tuple[float, list[UUID]]] = []
+    wholes: list[float] = []
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(frames, "counted", lambda orgs: told.append((time.perf_counter(), list(orgs))))
+        patch.setattr(nextstore, "wake", lambda name, after=0.0: False)  # no job loop runs in a test
+        for _ in range(FIRST_SAVES):
+            for statement in UNSET:
+                owner.execute(statement, {"org": org})
+            quiet(migrated_db, *FACTS, "hub.core_pull_overview")
+            nextstore.SAVED.take()
+            told.clear()
+            began = time.perf_counter()
+            response = admin.put(path, json={"repos": SETTING})
+            assert response.status_code == 200, response.text
+            nextstore.settle_saved(hub)  # the run the save woke
+            assert [orgs for _at, orgs in told] == [[ident]], told  # one frame with the counts, of the saved setting
+            wholes.append(told[0][0] - began)
+            assert nextstore.SAVED.take() == []  # settled in its first run
+    found = owner.execute(
+        "SELECT (SELECT count(*) FROM hub.core_pull_shown WHERE counted), uncounted FROM hub.core_pull_counted"
+        " WHERE org_id = %s",
+        (org,),
+    ).fetchall()
+    assert found == [(len(pulls), 0)], found
+    counts = admin.get(f"/v1/orgs/{org}/pulls/open-counts")
+    assert counts.status_code == 200, counts.text
+    answer = counts.json()
+    assert (answer["uncounted"], answer["total"] is None) == (0, False), (answer["uncounted"], answer["total"])
+    taken = {"most": round(max(wholes) * 1000, 1), "each": [round(seconds * 1000, 1) for seconds in wholes]}
+    print("a first save at the volume, from its request to the frame with its counts, in ms:", taken)
+    job_summary(f"`routes/test_pull_overview_timing.py` (first save), to the frame with its counts in ms: {taken}")
+    assert max(wholes) < 1.0, taken  # CONTRIBUTING E-105: within one second of the save
 
 
 @pytest.mark.timing

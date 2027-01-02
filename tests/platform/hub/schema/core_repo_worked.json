@@ -2,7 +2,8 @@
   "columns": [
     ["repo_id", "uuid"],
     ["org_id", "uuid"],
-    ["worked_at", "timestamp with time zone"]
+    ["worked_at", "timestamp with time zone"],
+    ["listed", "bytea"]
   ],
   "primary_key": ["repo_id"],
   "plaintext_allowed": [
@@ -12,7 +13,8 @@
   "notes": {
     "columns": [
       "when a pass of coordinator.next_steps last worked out every open pull request of a core repository, only moved",
-      "forward; read by the settlement after a save of the overview setting (migration 20270101172000_core_repo_worked)"
+      "forward; read by the settlement after a save of the overview setting (migration 20270101172000_core_repo_worked);",
+      "listed: the SHA-256 of the open pull requests that pass listed (migration 20270102011000_core_repo_worked_listed)"
     ],
     "plaintext_allowed": [
       "the repository's row ID, as every core table names it (ADR-1137), no text"

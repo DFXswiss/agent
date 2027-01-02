@@ -57,6 +57,7 @@ count they count while the rest does not. That a repository is there for them al
 
 from __future__ import annotations
 
+import hashlib
 from collections import Counter
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -318,9 +319,10 @@ WAIT_LOCK: LiteralString = (
 _BOUND_WAIT: LiteralString = "SELECT pg_catalog.set_config('lock_timeout', %s, true)"
 WAIT_MS = 400
 """The longest wait of `held` with `wait_ms` for a writer that holds an organization: longer than one page of a pass
-holds it (at 45,000 open pull requests at most 50 ms, the row `WORK coordinator.next_steps_page` of the response times,
-which measures the pages of the pass alone since Review 2 of #5163; the 185 to 262 ms of #5163 counted settlements after
-saves as pages too), and below the maximum of a statement
+holds it (at 45,000 open pull requests the row `WORK coordinator.next_steps_page` of the response times, which measures
+the pages of the pass alone since Review 2 of #5163 and each whole since Review 2 of #5337, from the lock asked for to
+its release, and its test holds each below this wait; the 185 to 262 ms of #5163 counted settlements after saves as
+pages too), and below the maximum of a statement
 (`agent_hub.http.maximum`, 500 ms, ADR-1191), which the waiting statement keeps."""
 
 
@@ -700,25 +702,40 @@ OPENED: LiteralString = (
 """One page of the open pull requests of a repository after the number `after`, by the partial index
 `core_pull_open_number`."""
 WORKED: LiteralString = (
-    "INSERT INTO hub.core_repo_worked AS w (repo_id, org_id, worked_at)"
-    " SELECT r.id, r.org_id, %(now)s FROM hub.core_repo r WHERE r.id = ANY(%(repos)s::uuid[]) ORDER BY r.id"
-    " ON CONFLICT (repo_id) DO UPDATE SET worked_at = EXCLUDED.worked_at WHERE w.worked_at < EXCLUDED.worked_at"
+    "INSERT INTO hub.core_repo_worked AS w (repo_id, org_id, worked_at, listed)"
+    " SELECT r.id, r.org_id, %(now)s, n.listed FROM unnest(%(repos)s::uuid[], %(listed)s::bytea[]) n (repo_id, listed)"
+    " JOIN hub.core_repo r ON r.id = n.repo_id ORDER BY r.id"
+    " ON CONFLICT (repo_id) DO UPDATE SET worked_at = EXCLUDED.worked_at, listed = EXCLUDED.listed"
+    " WHERE w.worked_at < EXCLUDED.worked_at"
 )
 """Note that a pass worked out every open pull request it listed of these core repositories, with the time of its
-listing (`now`); a time only moves forward, so two hubs' passes never take one back."""
+listing (`now`) and the digest of what it listed of each (`listed`, `digest`); a time only moves forward, and its digest
+with it, so two hubs' passes never take one back."""
+LISTED: LiteralString = (
+    "SELECT pg_catalog.sha256(pg_catalog.convert_to(coalesce(string_agg(p.id::text, ',' ORDER BY p.id), ''), 'UTF8'))"
+    " FROM hub.core_pull p WHERE p.repo_id = w.repo_id AND p.state = 'open'"
+)
+"""The digest of the open pull requests of the repository `w.repo_id` now, as `digest` makes it of a pass's listing:
+the partial index `core_pull_open_number` finds them."""
 PROVEN: LiteralString = (
     "SELECT w.repo_id, w.worked_at FROM hub.core_repo_worked w WHERE w.repo_id = ANY(%(repos)s::uuid[])"
-    " AND w.worked_at >= %(since)s AND NOT EXISTS (SELECT 1 FROM hub.core_pull p"
+    " AND w.worked_at >= %(since)s AND w.listed = (" + LISTED + ") AND NOT EXISTS (SELECT 1 FROM hub.core_pull p"
     " LEFT JOIN hub.core_pull_shown s ON s.pull_id = p.id WHERE p.repo_id = w.repo_id AND p.state = 'open'"
-    " AND (s.pull_id IS NULL OR s.changed_at IS DISTINCT FROM coalesce(p.changed_at, p.read_at)"
-    " OR (s.stored_at > w.worked_at AND coalesce(p.changed_at, p.read_at) > w.worked_at)))"
+    " AND (s.pull_id IS NULL OR s.changed_at IS DISTINCT FROM coalesce(p.changed_at, p.read_at)))"
 )
-"""The core repositories among `repos` a pass of any hub worked out completely since `since` (`WORKED`), of which every
-open pull request has a row of its present facts, and none the pass did not list has a row stored since its listing
-(Review 2 of #5163). `worked_at` is the time of the listing, so a pull request the pass did not list - one opened or
-reopened since, whose facts the readers wrote later (`hub.core_pull.changed_at`) - has facts newer than it; a row the
-next pass or `nextstore.store_now` stored again of unchanged facts, such as a new age or next step, keeps its
-repository proven (Review 1 of #5337). Each with the time of that pass's listing."""
+"""The core repositories among `repos` a pass of any hub worked out completely since `since` (`WORKED`), whose open
+pull requests are exactly the ones that pass listed (`listed`) and each has a row of its present facts. So a pull
+request the pass did not list - one opened or reopened since, also one whose read began before the listing and was
+stored after it - keeps its repository to the next pass, whatever the clocks of its reader and of the pass say (Review 2
+of #5163, Review 1 of #5337); so does one the pass listed that was closed since. A listed one whose facts changed since
+keeps it too until a row of its present facts is stored, by the next pass or by `nextstore.store_now`, and a row stored
+again of unchanged facts, such as a new age or next step, keeps it proven. Each with the time of that pass's listing."""
+
+
+def digest(pulls: Iterable[UUID]) -> bytes:
+    """The digest of a listing of open pull requests of one repository, as `LISTED` makes it of the present ones: the
+    SHA-256 of their IDs in the order of PostgreSQL's `uuid`, which is the order of their text, joined by commas."""
+    return hashlib.sha256(",".join(sorted(str(pull) for pull in pulls)).encode()).digest()
 
 
 def worked_out(
@@ -726,12 +743,14 @@ def worked_out(
 ) -> int:
     """Note the core repositories of which a pass worked out every open pull request it listed (`listed`: those pull
     requests per repository, read at `listed_at`; `done`: the ones it worked out and stored), with `listed_at` as their
-    time (`WORKED`); how many. One statement of at most one row per repository, outside the lock of the organizations:
-    what was stored after the listing the settlement judges itself (`PROVEN`)."""
+    time and the digest of what it listed (`WORKED`); how many. One statement of at most one row per repository,
+    outside the lock of the organizations: whether the open pull requests are still those the settlement judges itself
+    (`PROVEN`)."""
     worked = frozenset(done)
     repos = sorted(repo for repo, pulls in listed.items() if worked.issuperset(pulls))
     if repos:
-        connection.execute(WORKED, {"repos": repos, "now": listed_at})
+        digests = [digest(listed[repo]) for repo in repos]
+        connection.execute(WORKED, {"repos": repos, "listed": digests, "now": listed_at})
     return len(repos)
 
 
@@ -960,8 +979,8 @@ def settle(connection: Connection, org_id: UUID, now: datetime, *, worked: Colle
     organization says of it, its count by the same rule as below and its `worked_at`, and `counted_at` stays, so the
     settlement reads only what the passes of any hub stored and counts nothing at the event (KONZEPT E-101). Such a
     repository without a kept count in the row (`_kept`) also gets a current count where a pass of any hub worked out
-    all of it within `STALE_SECONDS` and none of its open pull requests changed since, or was stored since without that
-    pass having listed it (`PROVEN`, `worked_out`), with the time of that pass's listing as `worked_at`: so the first
+    all of it within `STALE_SECONDS`, its open pull requests are exactly the ones that pass listed and each has a row
+    of its present facts (`PROVEN`, `worked_out`), with the time of that pass's listing as `worked_at`: so the first
     save of a setting, whose row holds no count yet, shows the counts at once (Review 1 of #5163). Only those ask
     `PROVEN`: a save that keeps every count, such as a new order, reads and flips nothing more (Review 1 of #5337).
 

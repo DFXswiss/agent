@@ -1362,8 +1362,8 @@ def test_a_first_save_counts_no_repository_with_a_row_stored_after_the_pass(
 ) -> None:
     """Review 2 of #5163: a pull request opened after the last pass that worked its repository out completely, whose row
     `nextstore.store_now` stored at once, has the present facts too; but the pass did not work it out, so the first save
-    does not count that repository from the pass's note (`shown.PROVEN`: no row stored since the pass), and the next
-    pass counts it."""
+    does not count that repository from the pass's note (`shown.PROVEN`: its open pull requests are no longer the
+    listed ones), and the next pass counts it."""
     del saved
     app = seed.repo("example-org/app", read_at=seed.now, reconciled_at=seed.now)
     seed.pull(app, 1)
@@ -1386,11 +1386,35 @@ def test_a_first_save_counts_no_repository_with_a_pull_request_the_noting_pass_d
     desk: Desk, seed: Seed, saved: list[tuple[str, float]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review 2 of #5163, Review 1 of #5337: a pull request opened after the pass listed the open ones, and stored by
-    another writer before the pass's note, was not worked out by the pass. The note takes the time of the listing
-    (`nextstore._note_worked`, no lock), and the settlement after the first save refuses the repository, since that row
-    was stored after the listing and its facts are newer than it (`shown.PROVEN`); it counts the repository whose pull
-    requests the pass listed."""
+    another writer before the pass's note, was not worked out by the pass. The note takes the time of the listing and
+    the digest of the listed ones (`nextstore._note_worked`, no lock), and the settlement after the first save refuses
+    the repository, since its open pull requests are no longer the listed ones (`shown.PROVEN`); it counts the
+    repository whose pull requests the pass listed."""
     del saved
+    unlisted(desk, seed, monkeypatch, read_after_the_listing=True)
+
+
+def test_a_first_save_counts_no_repository_with_a_pull_request_read_before_the_listing_and_stored_after_it(
+    desk: Desk, seed: Seed, saved: list[tuple[str, float]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #5337 (to-do 01a2d3a2): the reader takes `read_at`, and so `changed_at`, before it asks GitHub, so a
+    pull request whose read began before the pass's listing and was stored after it has facts older than the listing,
+    and the pass did not list it. The settlement after the first save refuses its repository all the same, since the
+    open pull requests are no longer the listed ones (`shown.PROVEN`), whatever the clocks say; the next pass counts
+    it."""
+    del saved
+    unlisted(desk, seed, monkeypatch, read_after_the_listing=False)
+    count(desk)
+    assert plain(get(desk, counts_path(desk)))["repos"] == [
+        {"repo": "example-org/app", "open": 2},
+        {"repo": "example-org/docs", "open": 1},
+    ]
+
+
+def unlisted(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch, *, read_after_the_listing: bool) -> None:
+    """A pass that lists app#1 and docs#1, while app#2 is opened, read - after the listing or before it - and stored at
+    once (`nextstore.store_now`) before the pass's note; then the first save of a setting of both, whose settlement
+    counts docs alone."""
     app = seed.repo("example-org/app", read_at=seed.now, reconciled_at=seed.now)
     docs = seed.repo("example-org/docs", read_at=seed.now, reconciled_at=seed.now)
     seed.pull(app, 1)
@@ -1405,9 +1429,12 @@ def test_a_first_save_counts_no_repository_with_a_pull_request_the_noting_pass_d
 
     def noting(context: Any, rows: Any, worked: Any, listed_at: datetime) -> None:
         listed.append(listed_at)
-        opened = seed.pull(app, 2, read_at=context.clock())  # read by the reader after the listing
+        read_at = context.clock() if read_after_the_listing else listed_at - timedelta(seconds=5)
+        opened = seed.pull(app, 2, read_at=read_at)
         nextstore.store_now(context, {UUID(opened): org})
         assert desk.fleet.rows(SHOWN_AGAINST_FACTS, opened) == [(True,)]  # its row of the present facts
+        [(changed_at,)] = desk.fleet.rows("SELECT changed_at FROM hub.core_pull WHERE id = %s", opened)
+        assert (changed_at > listed_at) is read_after_the_listing
         note(context, rows, worked, listed_at)
 
     monkeypatch.setattr(nextstore, "_note_worked", noting)
@@ -1422,13 +1449,62 @@ def test_a_first_save_counts_no_repository_with_a_pull_request_the_noting_pass_d
     ]
 
 
+def test_a_first_save_counts_no_repository_of_a_pull_request_closed_since_the_listing(
+    desk: Desk, seed: Seed, saved: list[tuple[str, float]]
+) -> None:
+    """Review 1 of #5337: a pull request the noting pass listed was closed since. The open pull requests are no longer
+    the listed ones, so the settlement after the first save leaves the repository to the next pass (`shown.PROVEN`),
+    which counts what is open."""
+    del saved
+    app = seed.repo("example-org/app", read_at=seed.now, reconciled_at=seed.now)
+    seed.pull(app, 1)
+    closed = seed.pull(app, 2)
+    count(desk)  # the pass works app out completely and notes it
+    assert desk.fleet.rows(NOTED, seed.org) == [(app,)]
+    seed.run(
+        "UPDATE hub.core_pull SET state = 'closed', read_at = %(at)s WHERE id = %(id)s",
+        {"at": seed.now + timedelta(seconds=1), "id": closed},
+    )
+    put(desk, ["example-org/app"], counted=False)
+    assert nextstore.settle_saved(desk.hub.app.state.hub) == 1
+    found = get(desk, counts_path(desk))
+    assert plain(found) == {"repos": [{"repo": "example-org/app", "open": None}], "total": None, "uncounted": 1}
+    count(desk)
+    assert plain(get(desk, counts_path(desk)))["repos"] == [{"repo": "example-org/app", "open": 1}]
+
+
+def test_a_first_save_counts_a_repository_whose_listed_pull_request_was_stored_again_of_new_facts(
+    desk: Desk, seed: Seed, saved: list[tuple[str, float]]
+) -> None:
+    """Review 1 of #5337 (its hint): the facts of a pull request the noting pass listed changed since. Until a row of
+    the new facts is stored the settlement after the first save leaves its repository to the next pass (as
+    `test_a_first_save_counts_what_a_pass_of_any_hub_worked_out` shows); once `nextstore.store_now` stored it, the
+    repository counts from the note (`shown.PROVEN`), since its open pull requests are still the listed ones."""
+    del saved
+    app = seed.repo("example-org/app", read_at=seed.now, reconciled_at=seed.now)
+    pull = seed.pull(app, 1)
+    count(desk)  # the pass works app out completely and notes it
+    hub, org = desk.hub.app.state.hub, UUID(str(desk.scene.org))
+    later = seed.now + timedelta(seconds=1)
+    seed.run(
+        "UPDATE hub.core_pull SET title = 'changed', read_at = %(at)s WHERE id = %(id)s",  # moves its `changed_at`
+        {"at": later, "id": pull},
+    )
+    assert desk.fleet.rows(SHOWN_AGAINST_FACTS, pull) == [(False,)]
+    nextstore.store_now(replace(hub, clock=lambda: later), {UUID(pull): org})
+    assert desk.fleet.rows(SHOWN_AGAINST_FACTS, pull) == [(True,)]  # its row of the new facts
+    put(desk, ["example-org/app"], counted=False)
+    assert nextstore.settle_saved(hub) == 1
+    assert plain(get(desk, counts_path(desk)))["repos"] == [{"repo": "example-org/app", "open": 1}]
+
+
 def test_a_first_save_counts_a_repository_whose_row_was_stored_again_of_unchanged_facts(
     desk: Desk, seed: Seed, saved: list[tuple[str, float]]
 ) -> None:
     """Review 1 of #5337: after the noting pass, a writer stores the row of a pull request the pass listed again, of the
     same facts: here `nextstore.store_now` three days later, with a new age. Its `stored_at` is later than the note, its
-    `changed_at` the same, so the settlement after the first save still counts the repository from the note
-    (`shown.PROVEN`) and does not wait for the next pass."""
+    `changed_at` the same and the open pull requests are the listed ones, so the settlement after the first save still
+    counts the repository from the note (`shown.PROVEN`) and does not wait for the next pass."""
     del saved
     app = seed.repo("example-org/app", read_at=seed.now, reconciled_at=seed.now)
     pull = seed.pull(app, 1)
