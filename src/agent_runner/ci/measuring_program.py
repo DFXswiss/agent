@@ -53,7 +53,7 @@ LINE_MAX = 4096
 
 
 def ended(
-    command: str, root: Path, until: float, out: IO[bytes] | int, given: str = "", entry: str = ""
+    command: str, root: Path, until: float, out: IO[bytes] | int, *, given: str = "", entry: str = ""
 ) -> int | None:
     """The exit code of a command whose standard output goes to `out`; None when `until` ended it, with everything it
     started."""
@@ -82,7 +82,7 @@ def ended(
 def ran(command: str, root: Path, until: float, given: str = "", entry: str = "") -> tuple[int | None, str]:
     """The exit code of a command as `ended` gives it, and its standard output."""
     with tempfile.TemporaryFile() as out:
-        code = ended(command, root, until, out, given, entry)
+        code = ended(command, root, until, out, given=given, entry=entry)
         out.seek(0)
         return code, out.read().decode(errors="replace")
 
