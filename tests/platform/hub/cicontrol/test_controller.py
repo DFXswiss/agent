@@ -665,7 +665,9 @@ def test_a_check_behind_a_refused_one_keeps_its_judgement_for_a_while(scene: Sce
 
 
 @pytest.mark.timing
-def test_the_statements_that_keep_why_checks_wait_stay_within_100_ms(scene: Scene, migrated_db: HubDatabase) -> None:
+def test_the_statements_that_keep_why_checks_wait_stay_within_the_maximum(
+    scene: Scene, migrated_db: HubDatabase
+) -> None:
     """ADR-1191, each call on a real PostgreSQL: a full round of checks not judged, and one without room, beside the
     ended placements the hub keeps."""
     scene.review()
@@ -710,7 +712,7 @@ def test_the_statements_that_keep_why_checks_wait_stay_within_100_ms(scene: Scen
 
 
 @pytest.mark.timing
-def test_the_statements_that_take_a_head_stay_within_100_ms(scene: Scene, migrated_db: HubDatabase) -> None:
+def test_the_statements_that_take_a_head_stay_within_the_maximum(scene: Scene, migrated_db: HubDatabase) -> None:
     """ADR-1191, each call on a real PostgreSQL: `OPEN_PULLS` open pull requests nobody leads, half of them too young
     to count as one, beside the audit rows of `KEPT_ROWS` checks of the organization."""
     fixed = nobody_leads(scene)

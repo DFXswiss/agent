@@ -1543,7 +1543,8 @@ class _Pass:
         self.renewed: list[tuple[UUID, int]] = []
         """The pull requests the looks and the step back found to decide, until their turn."""
         self.undecided: dict[tuple[UUID, int], None] = {}
-        """All of them whose decision did not begin yet, wherever the pass keeps them: what an error would lose."""
+        """All of them that were not decided yet and whose own turn did not come, wherever the pass keeps them: what an
+        error would lose."""
         self.looked = False
         """Whether a look alone, or what events named, went ahead of the next step already, so it runs beside any
         further look (`_next`)."""
@@ -1652,21 +1653,22 @@ class _Pass:
         self.step(partial(self._decide, key, named=named), at)
 
     def found(self, key: tuple[UUID, int], at: _At) -> None:
-        """Decide a pull request a look found, once: not when an event named it and the pass decided it since, also when
-        that happened right before this step."""
+        """The own turn of a pull request a look found: decide it, unless an event named it and the pass decided it
+        since, also when that happened right before this step. When that decision failed, this one repeats it once."""
 
         def work() -> None:
             if key in self.undecided:
-                self._decide(key, named=True)
+                self._decide(key, named=True, own=True)
 
         if key in self.undecided:
             self.step(work, at)
 
-    def _decide(self, key: tuple[UUID, int], *, named: bool) -> None:
+    def _decide(self, key: tuple[UUID, int], *, named: bool, own: bool = False) -> None:
+        """One decision, whose failure is logged and counted. A find whose decision failed stays `undecided` for its
+        `own` turn; when that fails, it waits for the next event or the cycle, so a failure is no loop."""
         changed: list[Decision] = []
         reviewed: UUID | None = None
         repo_id, number = key
-        self.undecided.pop(key, None)
         try:
             with transaction(self.context.pool) as connection:
                 connection.execute(_DERIVED)
@@ -1680,6 +1682,8 @@ class _Pass:
         except Exception:  # one pull request's failure never stops the pass
             LOG.exception("evaluation.decide repo=%s number=%d failed", repo_id, number)
             outcome, changed, reviewed = "failed", [], None
+        if own or outcome != "failed":
+            self.undecided.pop(key, None)
         self.counted[outcome] = self.counted.get(outcome, 0) + 1
         for decision in changed:
             stored(decision, self.context.clock)
@@ -1697,9 +1701,9 @@ class _Pass:
         twice as long at most."""
         if seen.walks:
             self.renewed = self.age(look=True)
-        self.renewed = [key for key in self.renewed if key not in seen.named]
         for key in sorted(seen.named):
             self.decide(key, named=True)
+        self.renewed = [key for key in self.renewed if key in self.undecided]
         if seen.at is _At.TURN:
             self.late(one=True)
         self.tell()

@@ -144,6 +144,8 @@ Amended on 2027-01-02 ([#5644](https://github.com/DFXswiss/agent/pull/5644)): th
     That is one device per repository at a time: the one its run has its VMs on, any one while it has none, and no further one while its VMs are on two.
     The share stays open to a renewal as to every run, so a second device can still take a VM of it by that rule.
     A CI check keeps its turn before it, because a pull request waits for its checks, and the run of the night and one by hand keep their place behind the test runs.
+    Only a VM of that share is placed beside a waiting check, for a renewal as for every run: without it the run of the night would go before an urgent renewal there.
+    The hub asks once more under the placement lock whether a VM is still urgent, and leaves one that is not to the next pass (amendment of 2027-01-01, [#5422](https://github.com/DFXswiss/agent/pull/5422)).
     It lifts nothing else: the free share for people, every bound, the device that stays for the CI, the low load for endpoints and the room of the device hold for it, and nothing that runs is ended for it.
     A guaranteed share keeps a run going whatever waits (amendment of 2026-12-31, [#4740](https://github.com/DFXswiss/agent/pull/4740)): while an organization has fewer placed measuring VMs than half of those its setting allows in all, rounded up, the next one is placed although a check or a test run waits.
     That is 4 of the default 8 VMs, and the setting moves it: no number of its own is set.
@@ -449,7 +451,9 @@ A row can still turn develop red by its age:
 - An urgent renewal is next among the measuring VMs, but the hub keeps no device free for it.
   A waiting test run is tried every 3 seconds and needs no free share, the renewal every 5 seconds and beside it, so on a full fleet a test run can still take room that comes free first.
   What the rule takes from the test runs is at most one device per repository that renews, and there never more than the bounds allow.
+  On that device its VMs follow one another without the 60 seconds, so a test run that needs the whole device can wait there as long as the renewal has VMs to place: at most 20 hours after the start of the run for those that measure and 24 hours for the one that enters, and then until the last of them has ended.
   It costs no further statement per pass: the one that reads the waiting VMs also reads the rows of the renewals under way.
+  Each placement of an urgent VM asks that once more for this VM.
 - The last limit of 20 hours leaves about 5 hours beside the 15.0 hours of the four for the fifth repository, whose list these figures do not hold, and for waiting.
   The VMs of a run of 02:00 that still wait at 22:00 end then; one placed just before starts within 15 minutes and lasts at most 2 hours, so the last results are entered from 00:15 on, and the VMs that enter them have ended by 04:15, before the start of the next night closes at 05:00.
 - In the night to 2026-12-31 two runs had every VM waiting from 02:00 on, and nobody was told before the limits of 12 and 20 hours; such a night is told at 04:15 (point 20).
