@@ -1070,6 +1070,57 @@ def test_a_session_that_ended_without_its_guest_holds_no_vm_at_a_later_end(world
     assert not any("kept_for_job" in line for line in world.logs)
 
 
+@pytest.mark.parametrize(("other", "held"), [("stopping", True), ("idle", False)])
+def test_the_hold_of_a_session_that_ended_without_its_guest_outlasts_the_end_of_the_last_other_one(
+    world: World, other: str, held: bool
+) -> None:
+    """The last other session is ending, so the task VM has no mark yet: the hold stays until that session's teardown
+    asked for the job. One that is not ending takes the hold away, and its own later end deletes the VM at once."""
+    add_session(world, CHILD, TASK, "stopped")
+    add_session(world, SESSION, TASK, other)
+
+    async def body(vms: WorkVms) -> None:
+        ident, job = await task_vm_with_a_job(world, vms)
+        vms.end_begins(TASK, {CHILD})
+        assert await vms.slot_pass() == []
+        assert vms.ending == ({CHILD: TASK} if held else {})
+        assert reasons_of(world) == [("running", None)]
+        set_session(world, SESSION, "stopped")
+        await vms.session_ended(session())
+        if not held:
+            return
+        assert reasons_of(world) == [("running", "session_ended")]
+        assert await vms.slot_pass() == []
+        assert vms.ending == {}  # the mark holds the VM from now on
+        assert reasons_of(world) == [("running", "session_ended")]
+        assert world.helper.jobs[job].state == "running"
+        world.helper.jobs[job].state, world.helper.jobs[job].exit_code = "exited", 0
+        assert await vms.slot_pass() == [ident]
+
+    world.run(body)
+    assert reasons_of(world) == [("deleted", "session_ended")]
+    assert sum("runner.workvm kept_for_job" in line for line in world.logs) == int(held)
+
+
+def test_the_hold_stays_for_a_task_vm_on_another_device_as_well(world: World) -> None:
+    """The teardown of the last session ends that VM too, so the hold goes only with the VM."""
+    add_session(world, CHILD, TASK, "stopped")
+    add_session(world, SESSION, TASK, "stopping")
+
+    async def body(vms: WorkVms) -> None:
+        ident = (await vms.request(session(), {"cpus": 4}))["workvm_id"]
+        elsewhere = {"remote_placement": TASK_B, "remote_target": TASK_C, "remote_ticket": "ticket"}
+        await records.update(vms.deps.db, ident, slot=None, **elsewhere)
+        vms.end_begins(TASK, {CHILD})
+        await vms.slot_pass()
+        assert vms.ending == {CHILD: TASK}
+        await records.update(vms.deps.db, ident, state="deleted")
+        await vms.slot_pass()
+        assert vms.ending == {}
+
+    world.run(body)
+
+
 @pytest.mark.parametrize("case", ["still_ending", "turn_failed"])
 def test_an_end_for_a_move_holds_the_vm_until_the_pass_settled_it(world: World, case: str) -> None:
     """The session is still `stopping`, or the turn of its VM in the pass failed, so the VM has no mark yet."""

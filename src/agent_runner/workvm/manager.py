@@ -6037,20 +6037,28 @@ class WorkVms:
     async def _forget_ended(self, session_ids: Collection[str]) -> None:
         """The sessions of `ending` that had ended before the pass looked at the VMs leave it: a session stopped without
         its guest (`sessions.stop`) has no teardown (`session_ended`) that would take it out, and every later end in its
-        task would ask for jobs. One stays while a VM of its task that no session needs is neither gone nor marked
-        (`_delete_without_job`), for example because its turn in the pass failed: the next pass looks again."""
+        task would ask for jobs. One stays while a VM of its task, here or on another device, is neither gone nor marked
+        (`_delete_without_job`) and no session keeps it (`_keeps`): its turn in the pass failed, or the last other
+        session is still ending, and its teardown asks for jobs only for this hold. The next pass looks again."""
         tasks = {self.ending[one] for one in session_ids if one in self.ending}
         open_tasks = {
             vm.task_id
-            for vm in await records.live(self.deps.db, "starting", "running", "stopping", "stopped")
+            for vm in await records.every(self.deps.db, "starting", "running", "stopping", "stopped")
             if vm.task_id in tasks
-            and vm.scope not in OWNED_SCOPES
-            and not await self._needed(vm)
-            and await records.delete_reason(self.deps.db, vm.id) is None
+            and vm.scope in ("task", "session")
+            and not await self._keeps(vm)
+            and await records.delete_reason(self.deps.db, vm.id) != "session_ended"
         }
         for one in session_ids:
             if self.ending.get(one) not in open_tasks:
                 self.ending.pop(one, None)
+
+    async def _keeps(self, vm: WorkVm) -> bool:
+        """A session keeps the VM: its own one while it has not ended, the task VM only one that is not ending either
+        (`records.staying_sessions`)."""
+        if vm.session_id is not None:
+            return await self._needed(vm)
+        return await records.staying_sessions(self.deps.db, vm.task_id, without=()) > 0
 
     async def _settle_one(
         self, vm: WorkVm, statuses: Mapping[str, str], changed: list[str], evidence: Evidence

@@ -874,7 +874,8 @@ The addendum PR-5503 left four gaps.
 
 ### Decision
 1. **The slot pass forgets a session whose row is final or gone** (`WorkVms._forget_ended`).
-   It does so after its look at the VMs, and only when no unneeded VM of the task is left that is neither gone nor marked.
+   It does so after its look at the VMs, and only when every VM of the task is gone, is marked or has a session that keeps it.
+   A session that is ending does not keep the task VM: until it ended, the hold stays, so its teardown asks for a job as well.
 2. **After a restart the device asks the work VMs for jobs of the daemon before** (`WorkVms.older_job`).
    It asks the session VMs of the placed child and of the sessions below it, and the VM of their task.
    Until a VM answered, the device reports nothing, so what the hub lists stays.

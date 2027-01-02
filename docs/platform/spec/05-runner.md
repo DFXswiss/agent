@@ -1839,6 +1839,7 @@ counts only while its VM is needed, and **the free resources, not a fixed number
     After an end for a move of the workgroup VM (§3.6 step 0) it goes only once no job runs in it.
     Only a session that neither ended nor is ending takes this hold away, checked in the statement that removes it.
     A session that ended without a report of its guest holds nothing after this pass (ADR-093 addendum PR-5608).
+    Its hold stays only while the task VM is neither gone nor marked and every other session of the task ended or is ending.
     Log `runner.workvm slot_released workvm_id= state= cause=instance_missing|start_interrupted|not_running|sessions_ended`
     and `slot_settled`.
 - **Sweep** (task `workvm`, every minute after the slot pass; held while the volume of the slot homes is away): rows
