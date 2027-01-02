@@ -49,8 +49,9 @@ RESOLVE = f"SELECT {_COLUMNS}{_DEVICE}"
 """The one statement of the key lookup of every device request (`resolve_device`); `d.kind` is read in it for
 the device state's section `guest_links` (ML-06), so that section needs no statement of its own."""
 RESOLVE_AND_RECORD = (
-    f"WITH device AS (SELECT {_COLUMNS}{_DEVICE} AND d.sig_pub = %s), recorded AS ({nonces.INSERT_FOR_DEVICE})"
-    " SELECT device.*, EXISTS (SELECT 1 FROM recorded) FROM device"
+    f"WITH device (state, sig_pub, disabled, kind, left_org) AS (SELECT {_COLUMNS}{_DEVICE} AND d.sig_pub = %s),"
+    f" recorded AS ({nonces.INSERT_FOR_DEVICE}) SELECT device.state, device.sig_pub, device.disabled, device.kind,"
+    " device.left_org, EXISTS (SELECT 1 FROM recorded) FROM device"
 )
 """`RESOLVE` and the nonce in one statement, for a request whose signature the gate verified with the key it knows
 (`_again`); the last column is whether the nonce was new. It answers and records nothing unless the device still has
