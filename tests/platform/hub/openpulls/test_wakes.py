@@ -1100,6 +1100,10 @@ def test_the_record_ends_only_with_a_step_no_agent_has() -> None:
     assert not attention_jobs._differs("pulls_unfinished", None)
     assert attention_jobs._differs("idle", "pull_review_missing")
     assert not attention_jobs._differs("idle", None)
+    # the record of a failed task that does not say it: it begins with a step an agent has
+    assert not any(attention_jobs._differs(attention_jobs._UNSAID, lack) for lack in NO_AGENT_STEP)
+    assert attention_jobs._differs(attention_jobs._UNSAID, "pull_review_missing")
+    assert attention_jobs._differs(attention_jobs._UNSAID, None)
 
 
 @pytest.mark.parametrize("stored", ["none", "outdated"])
