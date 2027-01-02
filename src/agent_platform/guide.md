@@ -2474,8 +2474,9 @@ agent-platform host allow --task <task_id> --category shell --minutes 30   # no 
 agent-platform host revoke --task <task_id>     # end its standing permissions (no --task: all of them)
 ```
 
-Your hosted orchestrator runs `host off`, `host release` and `host status` from its session too (ADR-5429); serving
-(`host on`) and the gate (`confirm`, `allow`, `revoke`) belong to your computer.
+Your hosted orchestrator runs `host on`, `host off`, `host release` and `host status` from its session too (ADR-5429):
+there they set and read the switch and the release at the hub. The bridge itself serves on your computer, and its gate
+(`confirm`, `allow`, `revoke`) is a file there.
 
 With the bridge on, a session of one of your own tasks can act on this computer: `host.exec` runs a command in your
 account (`request_operation {type: "host.exec", params: {command, cwd?, timeout_seconds?, stdin?, wait_seconds?}}`)

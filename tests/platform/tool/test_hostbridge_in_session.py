@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from agent_platform import hostbridge, hostchrome, hostgate, relay
+from agent_platform.errors import PlatformError
 from agent_platform.state import Home
 from tests.platform.tool.test_hostbridge import FakeAccount, view
 
@@ -54,12 +55,26 @@ def test_host_release_in_a_session_is_the_release_at_the_hub(guest: Home, off: b
     assert account.calls == [("PUT", path, {"enabled": not off})]
 
 
-@pytest.mark.parametrize(
-    "argv",
-    [["host", "on"], ["host", "on", "--once"], ["host", "confirm", "off"], ["host", "allow"], ["host", "revoke"]],
-    ids=" ".join,
-)
-def test_a_session_serves_no_bridge_and_sets_no_gate_of_the_laptop(argv: list[str]) -> None:
+def test_host_on_in_a_session_is_the_switch_at_the_hub_and_serves_nothing(guest: Home) -> None:
+    """ADR-5429: the hosted orchestrator switches its person's bridge on as the person does from another computer.
+    The one request is the switch: no poll is sent, so the session's guest never serves a bridge, and the options of
+    serving are refused there."""
+    account: Any = FakeAccount(guest, {("PUT", "/v1/me/host"): view(True)})
+    context: Any = SimpleNamespace(environ=RELAY)
+    with relay.session_mode(RELAY):
+        found = hostbridge._on(account, SimpleNamespace(once=False, respect_off=False), context)
+        for serving in (SimpleNamespace(once=True, respect_off=False), SimpleNamespace(once=False, respect_off=True)):
+            with pytest.raises(PlatformError) as refused:
+                hostbridge._on(account, serving, context)
+            assert refused.value.code == "invalid_argument"
+    assert found["enabled"] is True
+    assert account.calls == [("PUT", "/v1/me/host", {"enabled": True})]
+
+
+@pytest.mark.parametrize("argv", [["host", "confirm", "off"], ["host", "allow"], ["host", "revoke"]], ids=" ".join)
+def test_a_session_sets_no_gate_of_the_laptop(argv: list[str]) -> None:
+    """The gate is a file on the person's computer (ADR-4749 section 6): no request of the hub changes it."""
     assert relay.refused_in_session(argv) is True
+    assert relay.refused_in_session(["host", "on"]) is False
     assert relay.refused_in_session(["host", "off"]) is False
     assert relay.refused_in_session(["host", "release", "--wg", WG]) is False

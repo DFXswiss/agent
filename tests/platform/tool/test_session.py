@@ -418,9 +418,7 @@ def test_pair_session_options_and_session_mode(orch: Tool, hub: HubFake, tool: T
         ["subscriptions", "check", "--cli=10,20"],
         ["subscriptions", "mailbox", "--from-kas"],
         ["subscriptions", "mailbox", "--from-k"],
-        # the bridge serves on the person's laptop, and the laptop's gate is its own (ADR-5429 opened `off`, `release`)
-        ["host", "on"],
-        ["host", "on", "--once"],
+        # the laptop's gate is a file of that laptop (ADR-5429 opened `on`, `off` and `release`, which the hub holds)
         ["host", "confirm", "off"],
         ["host", "allow", "--task", "t", "--category", "exec"],
         ["host", "revoke"],
@@ -490,6 +488,7 @@ PARITY = [
     ["vault", "list"],
     ["host", "status"],
     # ADR-5429: the switch and the release of the person's laptop bridge are set at the hub
+    ["host", "on"],
     ["host", "off"],
     ["host", "release", "--wg", "w"],
     ["host", "release", "--wg", "w", "--off"],

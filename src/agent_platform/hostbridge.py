@@ -951,6 +951,13 @@ def _request_ok(request: Mapping[str, Any]) -> bool:
 
 
 def _on(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    """`host on`: switch the bridge on and serve it on this computer. In a session (the person's hosted orchestrator,
+    ADR-5429) only the switch at the hub, as the person sets it from another computer: the session's guest is no
+    computer of the person and serves nothing, so the options of serving are `invalid_argument` there."""
+    if relay_path() is not None:
+        if args.once or args.respect_off:
+            raise PlatformError("invalid_argument", reason="serving")
+        return switch(account, True)
     return serve(account, context.environ, once=args.once, respect_off=args.respect_off)
 
 

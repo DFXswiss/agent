@@ -106,7 +106,6 @@ OUT_OF_SCOPE: dict[tuple[str, ...], str] = {
     ("register",): "registering this computer's agent (ADR-1750 section 2)",
     ("recover",): "taking the account to this computer (ADR-1750 section 2)",
     ("passkey", "add"): "a WebAuthn ceremony of the person's authenticator in the person's browser; no agent adds one",
-    ("host", "on"): "serving the laptop bridge on that laptop (ADR-1750 section 2)",
     ("host", "confirm"): "a confirmation on the person's own laptop (ADR-1750 section 2)",
     ("host", "allow"): "an allowance on the person's own laptop (ADR-1750 section 2)",
     ("host", "revoke"): "an allowance on the person's own laptop (ADR-1750 section 2)",

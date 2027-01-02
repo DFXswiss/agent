@@ -1211,8 +1211,8 @@ commands and options as `agent-platform <group> --help` lists them):
     no worker started by the tab - every document it loads gets `worker-src 'none'`, frames in processes of their own attached before they run and given the same checks, a service worker registration that appears during an operation for an origin the tab loaded unregistered as a backstop, the tab's requests bypassing the site's service workers, no worker of the owner ever closed);
     the categories `applescript` and `browser` join `host allow`.
     The agent of a platform session never polls or answers (`403 personal_agent_only`): only the user's personal agent tool is the bridge.
-    The user's hosted orchestrator with full access switches and releases (`host off`, `host release` in its session; ADR-5429 section 4); the agent of every other platform session does neither.
-    Errors: `invalid_argument` (reasons `wg`, `task`, `category`, `minutes`), `state_damaged` (`host.json`).
+    The user's hosted orchestrator with full access switches and releases (`host on`, `host off`, `host release` in its session, each the hub's write alone; ADR-5429 section 4); the agent of every other platform session does neither.
+    Errors: `invalid_argument` (reasons `wg`, `task`, `category`, `minutes`, and `serving` for `host on --once` or `--respect-off` in a session), `state_damaged` (`host.json`).
     The hub's long poll `POST /v1/me/host/poll` (held up to 20 s) has a higher maximum with that reason ([E-87](../KONZEPT.md#e-87), [ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md))
 - Command: `diagnose [--task <id>]`
   - Effect: why a task does not start: device, assignment, model access, credentials (incl. expiry; the subscription logins of every provider, a finding only while none of them can be used; an expired one can be used only when a device renews it: an `oauth_login` with its refresh token), last transition, with `reason` and `next` from fixed lists;
