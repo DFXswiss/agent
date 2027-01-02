@@ -86,8 +86,8 @@ With `failure` (ADR-1892 section 6d; only from a runner told `subscriptions.outc
 its cause is kept for the record (`agent_hub.subscriptions.outcomes.fail`) and nothing else of the item's owner changes;
 the next reading, or `unavailable: true`, ends it.
 
-A reading or a refusal of either program may carry `login_ends_at` (ADR-092 section 2): when the login the device read in
-the sealed record ends, null when the record names no end. It is kept for the lists while `read_copy` is the stored
+A reading or a refusal of either program may carry `login_ends_at` (ADR-092 section 2): when the login the device read
+in the sealed record ends, null when the record names no end. It is kept for the lists while `read_copy` is the stored
 version (`agent_hub.credentials.records.keep_end`).
 
 A report of a measurement from before the stored record was created changes nothing at all when there was a record
@@ -427,6 +427,14 @@ def _program_reading(item: ItemContext, body: QuotaBody, family: str, subscripti
     history.record_program_reading(item.connection, owner, family, subscription)
 
 
+def _keep_end(item: ItemContext, body: QuotaBody) -> None:
+    """Keep the end of the login the device read, where the item says anything about it (module docstring)."""
+    copy = _read_copy(body)
+    if copy is not None and "login_ends_at" in body.model_fields_set:
+        ends = None if body.login_ends_at is None else moment(body.login_ends_at)
+        records.keep_end(item.connection, *copy, ends)
+
+
 def _tell(owner: UUID) -> None:
     """Announce the stored report (`REPORTED`), after the commit."""
     signals.emit(REPORTED, owner_id=owner)
@@ -465,10 +473,7 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
         item.dropped = True  # the stored reading, limit and need stay as they are, for the next handler too
         return
     item.after.append(partial(_tell, UUID(body.owner_id)))
-    copy = _read_copy(body)
-    if copy is not None and "login_ends_at" in body.model_fields_set:
-        ends = None if body.login_ends_at is None else moment(body.login_ends_at)
-        records.keep_end(item.connection, *copy, ends)
+    _keep_end(item, body)
     if body.family is not None:
         if body.account_ref is not None:
             _name_account(item, body, subscription, fetched, kind=kind_of(body.family))

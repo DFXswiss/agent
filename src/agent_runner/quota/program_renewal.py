@@ -877,8 +877,7 @@ class ProgramRenewer(OwnLogins):
                 return response.status_code, stored
 
         try:
-            if self.unanswered.get(slot.key, login) != login:
-                del self.unanswered[slot.key]  # of a login that is not the record's any more
+            before = renewal.sent_before(self.unanswered, slot.key, login)
             status, item = await renewal.to_end(self.context, asked())
             if item is not None:
                 _line(self.context, f"program_renewal_stored {slot} base={version}")
@@ -886,7 +885,7 @@ class ProgramRenewer(OwnLogins):
                 if forced:
                     await renewal.noted(self.context, item.id, item.writes, now)
                 return await self._flush(item, now)
-            words = renewal.refusal_words(status, answer, unanswered=self.unanswered.get(slot.key) == login)
+            words = renewal.refusal_words(status, answer, unanswered=before)
             if status in renewal.REFUSALS and answer.get("error") == "invalid_grant":
                 _line(self.context, f"program_renew_refused {slot} {words}")
                 marked = await self._refused(slot, login[0], body["refresh_token"], now)

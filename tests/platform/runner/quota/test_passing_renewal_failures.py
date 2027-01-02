@@ -159,7 +159,7 @@ class Scene:
     """The hub takes the need `address_unknown`, so a login waits for the address round (`need.waits`)."""
     lead: int | None = None
     """How early the hub wants to hear of the end of a login (`need.lead`)."""
-    first:SubscriptionPoller = field(init=False)
+    first: SubscriptionPoller = field(init=False)
     further: FurtherPoller = field(init=False)
     renewing: program_renewal.ProgramRenewer = field(init=False)
     program: program_quota.ProgramQuotaPoller = field(init=False)

@@ -245,6 +245,14 @@ def was_sent(exc: httpx.HTTPError) -> bool:
     return not isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout))
 
 
+def sent_before(notes: dict[str, Login], key: str, login: Login) -> bool:
+    """An earlier request for this `login` got no answer (`Renewer.unanswered`); a note of a login that is not the
+    record's any more is dropped."""
+    if notes.get(key, login) != login:
+        del notes[key]
+    return key in notes
+
+
 def _line(context: Any, text: str) -> None:
     context.log.write(f"runner.renewal {text}\n")
     context.log.flush()
@@ -689,11 +697,10 @@ class Renewer:
         if grant is None:
             self._hold(current.id, now, current.login)  # a passing failure: nothing is known of the login
             return False
-        config = self.context.config
         request = {
             "grant_type": "refresh_token",
             "refresh_token": body["refresh_token"],
-            "client_id": config.claude_oauth_client_id,
+            "client_id": self.context.config.claude_oauth_client_id,
             "scope": " ".join(body.get("scopes") or []),
         }
         answer: dict[str, Any] = {}
@@ -702,7 +709,7 @@ class Renewer:
         async def asked() -> tuple[int, Pending | None]:
             at = reading.current(self.context, now)  # what the answer counts from, not the start of the round
             async with self.client() as client:
-                response = await client.post(config.claude_token_url, json=request, timeout=TIMEOUT)
+                response = await client.post(self.context.config.claude_token_url, json=request, timeout=TIMEOUT)
                 answer.update(_json(response))
                 found = _fields(answer, at, ends=LOGIN_END in body) if response.status_code == 200 else None
                 if found is None:
@@ -713,8 +720,7 @@ class Renewer:
                 return response.status_code, renewed
 
         try:
-            if self.unanswered.get(current.id, current.login) != current.login:
-                del self.unanswered[current.id]  # of a login that is not the record's any more
+            before = sent_before(self.unanswered, current.id, current.login)
             status, item = await to_end(self.context, asked())
             if item is not None:
                 self.unanswered.pop(current.id, None)
@@ -724,7 +730,7 @@ class Renewer:
                 if not current.primary:
                     await self._hand_over(current, fields["token"], fields["expires_at"])
                 return await self._flush(item, now)
-            words = refusal_words(status, answer, unanswered=self.unanswered.get(current.id) == current.login)
+            words = refusal_words(status, answer, unanswered=before)
             if status in REFUSALS and answer.get("error") == "invalid_grant":
                 _line(self.context, f"renew_refused id={current.id} {words}")
                 marked = await self._refused(current, body["refresh_token"], now)

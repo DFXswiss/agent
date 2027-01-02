@@ -273,7 +273,8 @@ def need_of(
       (`human_check`). The hub cannot see whether the sealed record still holds a token, so this need also stands for a
       record whose token its owner removed after such a reading (the browser's former rule asked only when the opened
       record held one): it asks for a login until a device reads the subscription again;
-    - last a stored `login_ending` (ADR-092 section 2), which says that the login works: every other cause proves more."""
+    - last a stored `login_ending` (ADR-092 section 2), which says that the login works: every other cause proves
+      more."""
     ending = stored is not None and stored["cause"] == need.LOGIN_ENDING
     if stored is not None and not ending and stored["cause"] != UNREADABLE:
         return stored

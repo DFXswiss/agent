@@ -183,7 +183,8 @@ def test_a_login_that_ends_soon_stays_in_service_and_yields_to_every_other_cause
         return sorted(notice["ref"].rpartition(":")[2] for notice in _notices(writer))
 
     def needed() -> dict[str, Any] | None:
-        return {item["id"]: item["need"] for item in _items(writer, kind)}[record]
+        found: dict[str, Any] | None = {item["id"]: item["need"] for item in _items(writer, kind)}[record]
+        return found
 
     _report(meter, kind, record, at[0], worked=True, wanted=ENDING)
     assert (needed(), out_of_service(), told()) == ({**ENDING, "since": at[0]}, set(), ["login_ending"])
@@ -209,15 +210,14 @@ def test_the_list_names_the_end_of_a_login_only_as_read_in_the_stored_record(
     record = _record(meter, writer, kind, further=True)
     ends, other = meter.time(20 * 86_400), meter.time(30 * 86_400)
     copied = {"read_copy": {"id": record, "sig": b64u_encode(bytes(64))}}  # of another version than the stored one
-    for step, (said, shown) in enumerate(
-        (
-            ({}, None),
-            ({"login_ends_at": ends}, ends),
-            ({}, ends),  # an item that says nothing of it
-            ({"login_ends_at": other, **copied}, ends),
-            ({"login_ends_at": None}, None),
-        )
-    ):
+    steps: list[tuple[dict[str, Any], str | None]] = [
+        ({}, None),
+        ({"login_ends_at": ends}, ends),
+        ({}, ends),  # an item that says nothing of it
+        ({"login_ends_at": other, **copied}, ends),
+        ({"login_ends_at": None}, None),
+    ]
+    for step, (said, shown) in enumerate(steps):
         _report(meter, kind, record, meter.time(-50 + 10 * step), worked=True, **said)
         assert [(item["id"], item["login_ends_at"]) for item in _items(writer, kind)] == [(record, shown)], said
     _report(meter, kind, record, meter.time(-1), worked=False, login_ends_at=other)  # a refused reading opened it too

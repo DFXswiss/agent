@@ -26,10 +26,10 @@ measure only). The token is created on the device and never printed here.
   `login_needed` since the refusal; `unverifiable` with its code), `use`, `login` (the kind: `oauth_login`,
   `setup_token`, `login_token`), `expires_at` of the access token, `login_ends_at` (when the login itself ends,
   only when the program or the provider told it, also after a refused renewal: `login_end`), `plan` (`type`:
-  `unknown` when the login names none; `tier`), for the primary record its own sealed name as `record_name` when it has one (`name` stays
-  `own sessions`), the last reading (`week_percent`, `week_resets_at`, `window_percent`, `window_resets_at`,
-  `measured_at`, `device_id`; one whose measurement failed: `measured_at` null and `failure` `{cause, at, text}` - the
-  hub lists a subscription only with a reading or its failure, ADR-1892 section 6d) and, for a
+  `unknown` when the login names none; `tier`), for the primary record its own sealed name as `record_name` when it has
+  one (`name` stays `own sessions`), the last reading (`week_percent`, `week_resets_at`, `window_percent`,
+  `window_resets_at`, `measured_at`, `device_id`; one whose measurement failed: `measured_at` null and `failure`
+  `{cause, at, text}` - the hub lists a subscription only with a reading or its failure, ADR-1892 section 6d) and, for a
   subscription that is not logged in or needs a login or a check, `next` with the command that logs it in.
   `summary`: the line of every category of the page "My subscriptions" as the hub computes it (number of
   subscriptions, per provider when there are several, "usable now: x of y", "net x% free", the next release;
