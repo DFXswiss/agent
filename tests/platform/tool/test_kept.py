@@ -129,7 +129,7 @@ def test_a_kept_log_that_does_not_verify_is_read_again(shown: Shown, hub: HubFak
     for edit in (forge, cut):
         shown.change(path, edit)
         found = logs(asked(hub, shown.show))
-        assert found[-1].get("after") is None  # the whole log
+        assert found[-1]["after"] == "0"  # the whole log
         assert logs(asked(hub, shown.show)) == []
 
 
@@ -161,12 +161,12 @@ def test_kept_wraps_without_a_current_key_are_read_again(shown: Shown, hub: HubF
 
 
 def test_a_writing_command_takes_nothing_kept(shown: Shown, hub: HubFake) -> None:
-    def edit() -> None:
-        code, edited = shown.tool.run("task", "edit", "--task", shown.task, "--urgency", "high")
-        assert code == 0, edited
+    def write() -> None:
+        code, written = shown.tool.run("task", "prompt", "--task", shown.task, "--text", "Next")
+        assert code == 0, written
 
-    found = asked(hub, edit)
-    assert [query.get("after") for query in logs(found)][:1] == [None]
+    found = asked(hub, write)
+    assert [query["after"] for query in logs(found)][:1] == ["0"]
     assert kept.WRAPS in [path for path, _query in found]
 
 

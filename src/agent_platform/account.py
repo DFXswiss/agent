@@ -369,10 +369,10 @@ class Account:
         """A `GET` of the hub, or its answer to an earlier command (`kept.ANSWERS`, within `kept_reads`)."""
         if self._kept is None or path not in ANSWERS:
             return self.client.call("GET", path, body)
-        found = self._kept.answer(path)
+        found = self._kept.answered(path)
         if found is None:
             found = self.client.call("GET", path, body)
-            self._kept.save(path, found)
+            self._kept.keep_read(path, found)
         return found
 
     @staticmethod
@@ -542,7 +542,7 @@ class Account:
         else the hub is asked only for the entries after them. A kept log that does not verify to the head is dropped
         with the kept platform log it was checked against, and everything is read from the hub."""
         kept = self._kept
-        known = None if kept is None else kept.log(path)
+        known = None if kept is None else kept.kept_log(path)
         if kept is not None and known is not None:
             entries, head, fresh = known
             current = fresh if org is None else kept.heads.get(org) == head
@@ -551,19 +551,19 @@ class Account:
                     return verify(entries, head)
                 more, head = self._pages(path, cast(int, head["seq"]))
                 found = verify([*entries, *more], head)
-                kept.save(path, {"entries": [*entries, *more], "head": head})
+                kept.keep_read(path, {"entries": [*entries, *more], "head": head})
                 return found
             except PlatformError as error:
                 if error.code != "hub_refused" or "hub_error" in error.fields:
                     raise  # the hub refused the read: nothing is wrong with the kept entries
-                kept.drop(path)
+                kept.drop_read(path)
                 if org is not None:
-                    kept.drop(PLATFORM_LOG)
+                    kept.drop_read(PLATFORM_LOG)
                     self._platform = None
         entries, head = self._pages(path)
         found = verify(entries, head)
         if kept is not None:
-            kept.save(path, {"entries": entries, "head": head})
+            kept.keep_read(path, {"entries": entries, "head": head})
         return found
 
     def org_log(self, org: str) -> VerifiedLog:
@@ -631,7 +631,7 @@ class Account:
         """Read the wraps again on next use (after the user's own `CK` changed)."""
         self._wraps = None
         if self._kept is not None:
-            self._kept.drop(WRAPS)
+            self._kept.drop_read(WRAPS)
 
     def wraps(self) -> list[dict[str, Any]]:
         if self._wraps is None:

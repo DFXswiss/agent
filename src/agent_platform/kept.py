@@ -58,18 +58,18 @@ class Kept:
         fresh = isinstance(at, int | float) and 0 <= time.time() - at < KEPT_S
         return {"value": value, "fresh": fresh}
 
-    def save(self, path: str, value: dict[str, Any]) -> None:
+    def keep_read(self, path: str, value: dict[str, Any]) -> None:
         """Keep the value of the route; a write that fails costs only the next read."""
         named = {"v": VERSION, "agent_id": self.agent_id, "hub": self.origin, "path": path}
         with contextlib.suppress(OSError):
             self.home.save_kept(file_name(path), {**named, "at": time.time(), "value": value})
 
-    def drop(self, path: str) -> None:
+    def drop_read(self, path: str) -> None:
         self.used.discard(path)
         with contextlib.suppress(OSError):
             self.home.drop_kept(file_name(path))
 
-    def answer(self, path: str) -> dict[str, Any] | None:
+    def answered(self, path: str) -> dict[str, Any] | None:
         """The kept answer of a route of `ANSWERS` while it is fresh."""
         found = self.load(path)
         if found is None or not found["fresh"]:
@@ -78,7 +78,7 @@ class Kept:
         value: dict[str, Any] = found["value"]
         return value
 
-    def log(self, path: str) -> tuple[list[object], dict[str, Any], bool] | None:
+    def kept_log(self, path: str) -> tuple[list[object], dict[str, Any], bool] | None:
         """The kept log of the route: its entries, its head and whether it is fresh."""
         found = self.load(path)
         if found is None:
