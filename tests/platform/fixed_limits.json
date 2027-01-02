@@ -2187,6 +2187,14 @@
    "EXCLUDED_MAX": "answer",
    "WG_MAX": "answer"
   },
+  "src/agent_hub/telegram/inbox.py": {
+   "MAX_CT_CHARS": "size",
+   "MAX_MESSAGES": "answer",
+   "PAGE_MAX": "page"
+  },
+  "src/agent_hub/telegram/routes.py": {
+   "SEQ_MAX": "integer"
+  },
   "src/agent_hub/telegram/store.py": {
    "COUNTER_MAX": "integer"
   },
@@ -3481,6 +3489,12 @@
    "HOLD_MAX_S": "time",
    "RETRY_MAX_S": "time"
   },
+  "src/agent_runner/telegram/agentinbox.py": {
+   "MAX_AGENTS": "open",
+   "MAX_TEXT": "size",
+   "PENDING_MAX": "rate",
+   "SEEN_MAX": "rate"
+  },
   "src/agent_runner/telegram/client.py": {
    "CALLBACK_TEXT_MAX": "external",
    "DOWNLOAD_MAX_S": "time",
@@ -3494,8 +3508,10 @@
    "UPDATE_LIMIT": "page"
   },
   "src/agent_runner/telegram/forms.py": {
+   "INBOX_MAX_TEXT": "size",
    "MAX_ACCOUNTS": "open",
-   "MAX_BOT_ID": "integer"
+   "MAX_BOT_ID": "integer",
+   "MESSAGE_MAX_TEXT": "size"
   },
   "src/agent_runner/telegram/inbound.py": {
    "ALBUMS_MAX": "rate",
@@ -3515,6 +3531,9 @@
   },
   "src/agent_runner/telegram/mirror.py": {
    "MAX_ATTEMPTS": "retry"
+  },
+  "src/agent_runner/telegram/outbox.py": {
+   "MAX_TEXT": "size"
   },
   "src/agent_runner/telegram/questionform.py": {
    "BUTTONS_MAX": "size",
@@ -4551,6 +4570,8 @@
    "/oneOf/1/properties/mac_bookings/items/properties/minimum_hours/maximum": "setting",
    "/oneOf/1/properties/mac_bookings/maxItems": "answer",
    "/oneOf/1/properties/measuring/maxItems": "answer",
+   "/oneOf/1/properties/model_fallback/properties/child_login/properties/backoff_s/items/maximum": "time",
+   "/oneOf/1/properties/model_fallback/properties/child_login/properties/backoff_s/maxItems": "retry",
    "/oneOf/1/properties/model_fallback/properties/retry/properties/waits/maxItems": "answer",
    "/oneOf/1/properties/monitor/properties/runs/items/properties/timeout_s/maximum": "time",
    "/oneOf/1/properties/monitor/properties/runs/maxItems": "answer",
@@ -4559,8 +4580,6 @@
    "/oneOf/1/properties/monitor/properties/wakes/items/properties/cleared/maximum": "answer",
    "/oneOf/1/properties/monitor/properties/wakes/items/properties/new/maximum": "answer",
    "/oneOf/1/properties/monitor/properties/wakes/maxItems": "answer",
-   "/oneOf/1/properties/model_fallback/properties/child_login/properties/backoff_s/items/maximum": "time",
-   "/oneOf/1/properties/model_fallback/properties/child_login/properties/backoff_s/maxItems": "retry",
    "/oneOf/1/properties/moved_target_rule_version/maximum": "integer",
    "/oneOf/1/properties/orchestrators/maxItems": "answer",
    "/oneOf/1/properties/org_names/items/properties/former_names/maxItems": "answer",
@@ -4639,6 +4658,14 @@
   "contracts/api/device-task-get.response.json": {
    "/properties/operations/maxItems": "answer",
    "/properties/sessions/maxItems": "answer"
+  },
+  "contracts/api/device-telegram-inbox-post.request.json": {
+   "/properties/messages/maxItems": "answer"
+  },
+  "contracts/api/device-telegram-inbox-post.response.json": {
+   "/properties/dropped/maximum": "answer",
+   "/properties/known/maximum": "answer",
+   "/properties/stored/maximum": "answer"
   },
   "contracts/api/device-vault-item-use.response.json": {
    "/properties/retry_after_seconds/anyOf/0/maximum": "time",
@@ -4878,6 +4905,10 @@
   "contracts/api/me-tasks-counts.request.json": {
    "/properties/exclude_org/maxItems": "answer",
    "/properties/wg/maxItems": "answer"
+  },
+  "contracts/api/me-telegram-inbox-get.response.json": {
+   "/$defs/seq/maximum": "integer",
+   "/properties/messages/maxItems": "page"
   },
   "contracts/api/me.response.json": {
    "/properties/cred_holders/properties/devices/maxItems": "answer",
@@ -6817,6 +6848,9 @@
   "contracts/audit/task.todo_reopen.json": {
    "/properties/position/maximum": "integer"
   },
+  "contracts/audit/telegram.inbox.json": {
+   "/properties/messages/maximum": "answer"
+  },
   "contracts/audit/topic.keys_start.json": {
    "/properties/adopted/maximum": "answer",
    "/properties/numbered/maximum": "integer"
@@ -7552,6 +7586,10 @@
   },
   "contracts/requests/program.login.response.json": {
    "/oneOf/2/properties/frame/maximum": "answer"
+  },
+  "contracts/requests/telegram.message.response.json": {
+   "/oneOf/0/properties/chats/maximum": "answer",
+   "/oneOf/0/properties/failed/maximum": "answer"
   },
   "contracts/requests/terminal.attach.request.json": {
    "/oneOf/1/properties/files/maxItems": "answer"

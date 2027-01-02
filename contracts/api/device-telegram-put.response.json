@@ -2,19 +2,11 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-telegram-put.response.json",
   "title": "PUT /v1/device/telegram/{owner} response",
-  "description": "Body of a successful response to PUT /v1/device/telegram/{owner} (ADR-706): the state is stored. forwarded_group (ADR-911) tells the serving device how it groups the user's own text with the messages forwarded with it: gap_s, the most seconds between the Telegram dates of two messages of one group, and wait_s, how long after the date of the newest message the device waits before it hands the group over. inbox_agents (ADR-5556) names the owner's active local agents with full access, oldest first: the device hands each incoming message of a linked account to those of them its own verified log proves (POST /v1/device/telegram/{owner}/inbox); absent from a hub of before, which takes no such message.",
+  "description": "Body of a successful response to PUT /v1/device/telegram/{owner} (ADR-706): the state is stored. forwarded_group (ADR-911) tells the serving device how it groups the user's own text with the messages forwarded with it: gap_s, the most seconds between the Telegram dates of two messages of one group, and wait_s, how long after the date of the newest message the device waits before it hands the group over.",
   "type": "object",
   "properties": {
     "forwarded_group": {
       "$ref": "#/$defs/forwarded_group"
-    },
-    "inbox_agents": {
-      "type": "array",
-      "items": {
-        "$ref": "../common.json#/$defs/uuid"
-      },
-      "maxItems": 64,
-      "uniqueItems": true
     }
   },
   "required": [

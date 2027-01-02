@@ -7594,6 +7594,21 @@ every call raises `rate_limited` with the remaining wait before any request.
 Hermetic tests use a double of the Bot API
 with every answer form.
 
+**Local agents with full access** (ADR-5556, `agent_runner.telegram.agentinbox` and `outbox`): the bridge is the one place that takes a message, and it serves the person's locally connected agents with full access by the rule it serves the hosted orchestrator by.
+
+- Receiving: after the bridge took a message of a linked account, it writes one entry (`kind` `text`, `voice` or `file`; `text` the text, the transcript the device has at the hand-over, or the caption, else null; cut at 32 000 characters and marked `truncated`; `chat_id`, `user_id`, `date`) and seals it once per agent to that agent's X25519 key, signed with the device key.
+  The recipients are the agents the device's own verified log of the owner's private organization proves to be active agents of the owner with the kind of access `full` (`requests.service.full_agent_of`), at most 16, oldest first; no word of the hub names one.
+  An entry is written for every message, so the agent learns that a voice message, a picture or a file came; carrying that content to a local agent is open work.
+- Hand-over: `POST /v1/device/telegram/{owner}/inbox` with at most 50 envelopes; each event is offered once (the newest 2000 event IDs per owner are remembered in the daemon's memory).
+  A hub that gave no answer, or answered `429` or `5xx`, keeps the envelopes waiting (at most 200 per owner, the oldest dropped and counted) and the same envelopes go out with the next status; the journal says `inbox_unreachable`.
+  A decision of the hub (`4xx`) drops the batch and says `inbox_refused` with the code.
+  The hand-over never holds back or fails the bridge (`inbox_failed`).
+- Sending: the device request `telegram.message {text}`.
+  The device serves the owner's own request and that of an agent its verified log proves (`Flow.full_agent`); every other sender ends `failed` `forbidden`, with the record not opened.
+  Right before the first `sendMessage` it asks the hub whether it still serves the request (`Flow.confirm`): no longer served is `forbidden`, no answer is `upstream_unreachable`.
+  It sends the text to every linked chat as the mirror sends an answer and answers `sent` with `chats` and `failed`; Telegram's `unreachable`, `rate_limited` and `server` for every chat are `upstream_unreachable`.
+- No text of a message stands in a journal line, a state file or an error.
+
 **Bridge** (`agent_runner.telegram`, runner migration `0077_telegram`, tables `runner.telegram_poll`,
 `runner.telegram_update`, `runner.telegram_out` and `runner.telegram_notice`, and since ADR-993
 `runner.telegram_question` of runner migration `20261211193735_telegram_question`: the orchestrator's questions the

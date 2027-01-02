@@ -9,8 +9,7 @@
 | `GET /v1/me/telegram/inbox` | `user`: the calling agent with full access reads its sealed messages |
 
 The two inbox routes carry the incoming messages of the linked account to the owner's local agents with full access
-(ADR-5556, `agent_hub.telegram.inbox`): the hub stores and answers envelopes it cannot open. A status the hub takes
-also names those agents (`inbox_agents`).
+(ADR-5556, `agent_hub.telegram.inbox`): the hub stores and answers envelopes it cannot open.
 
 The bridge of the runner that runs the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`,
 also when closed) talks to Telegram and reports here what the page "Telegram" shows: the state of the bot (`unchecked`,
@@ -126,13 +125,11 @@ async def put_status(context: Context, principal: ActiveDevice, owner: str, body
     session, record = UUID(body.session_id), (UUID(body.record_id), body.record_version)
     found = store.Report(body.state, body.refused, body.blocked, record, body.bot_id)
 
-    def work(connection: Any) -> tuple[bool, list[str]]:
+    def work(connection: Any) -> bool:
         serving = None if owner_id is None else hosted.channel(connection, owner_id)
         if owner_id is None or serving != (session, device):
             raise HubError(NOT_SERVING)
-        taken = report(connection, owner_id)
-        # the owner's local agents with full access: the device hands each incoming message to them as well (ADR-5556)
-        return taken, [str(agent) for agent in inbox.local_agents(connection, owner_id)] if taken else []
+        return report(connection, owner_id)
 
     def report(connection: Any, owner_id: UUID) -> bool:
         # an ended newest main session still serves the chat ("not running"), but its device takes no claim
@@ -163,10 +160,9 @@ async def put_status(context: Context, principal: ActiveDevice, owner: str, body
         )
         return not outcome.mismatch
 
-    taken, agents = await in_transaction(context, work)
-    if not taken:
+    if not await in_transaction(context, work):
         raise HubError("request_invalid", detail=BOT_POINTER)
-    return {"forwarded_group": dict(FORWARDED_GROUP), "inbox_agents": agents}
+    return {"forwarded_group": dict(FORWARDED_GROUP)}
 
 
 class InboxMessage(BaseModel):

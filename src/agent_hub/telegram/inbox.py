@@ -11,7 +11,7 @@ only carries it:
   (`hub.telegram_inbox`); it never reads, logs, audits or notifies a text.
 - `store` takes envelopes only from the device and session that serve the owner's channel (the caller checks
   `agent_hub.agents.hosted.channel`) and only for an agent that is, inside this transaction, an active local agent with
-  full access of the owner: a row of `local_agents` that passes `agent_hub.agents.fullaccess.still_full`, the one check
+  full access of the owner: a row of `_LOCAL` that passes `agent_hub.agents.fullaccess.still_full`, the one check
   of ADR-4880, which holds the agent's row until the commit. A message for any other agent is dropped and counted. The
   hosted orchestrator gets its messages from the bridge itself and is no recipient here.
 - `page` answers the envelopes of exactly the agent that signed the request, after `require_active_full` in the same
@@ -65,8 +65,6 @@ MAX_MESSAGES = 50
 """The most envelopes of one hand-over (`contracts/api/device-telegram-inbox-post.request.json`)."""
 MAX_CT_CHARS = 87382
 """The `ct` limit of `contracts/common.json` `telegram_inbox_envelope` (64 KiB)."""
-MAX_AGENTS = 64
-"""The most agents the hub names to a device (`inbox_agents` of `contracts/api/device-telegram-put.response.json`)."""
 PAGE = 50
 """The size of a page of `page` without `limit`."""
 PAGE_MAX = 100
@@ -77,8 +75,8 @@ SERVED, NO_BOT, NO_DEVICE = "served", "no_bot", "no_device"
 """`channel.state` of `page` (`contracts/api/me-telegram-inbox-get.response.json`)."""
 
 _LOCAL = (
-    "SELECT id FROM hub.agent WHERE user_id = %s AND state = 'active' AND confirmed_at IS NOT NULL"
-    " AND session_id IS NULL ORDER BY created_at, id LIMIT %s"
+    "SELECT id FROM hub.agent WHERE id = ANY(%s) AND user_id = %s AND state = 'active' AND confirmed_at IS NOT NULL"
+    " AND session_id IS NULL"
 )
 _INSERT = (
     "INSERT INTO hub.telegram_inbox (agent_id, id, user_id, device_id, envelope, created_at)"
@@ -116,13 +114,6 @@ class Stored:
         return {"stored": self.stored, "known": self.known, "dropped": self.dropped}
 
 
-def local_agents(connection: Connection, owner: UUID) -> list[UUID]:
-    """The owner's active local agents with full access, oldest first (at most `MAX_AGENTS`), read without a lock: what
-    a device may seal a message to (`inbox_agents`). `store` decides again for each, under the lock."""
-    rows = connection.execute(_LOCAL, (owner, MAX_AGENTS)).fetchall()
-    return [row[0] for row in rows if fullaccess.has_full(connection, row[0], owner)]
-
-
 def _checked(sig_pub: bytes, device: UUID, message: Message, index: int) -> tuple[UUID, str]:
     """The event ID and the stored text of one envelope: signed by the device, addressed to the named agent, of the
     kind `KIND`, one final part whose ID is the event's (`400 request_invalid` with the message's pointer)."""
@@ -150,7 +141,7 @@ def store(connection: Connection, owner: UUID, device: UUID, messages: Sequence[
     by_agent: dict[UUID, list[tuple[UUID, str]]] = {}
     for index, message in enumerate(messages):
         by_agent.setdefault(message.agent_id, []).append(_checked(sig_pub, device, message, index))
-    local = set(connection.execute(_LOCAL, (owner, MAX_AGENTS)).fetchall())
+    local = set(connection.execute(_LOCAL, (sorted(by_agent), owner)).fetchall())
     outcome = Stored()
     for agent in sorted(by_agent):
         rows = by_agent[agent]

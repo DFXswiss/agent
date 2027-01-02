@@ -272,8 +272,9 @@ The working rules on who merges into `main` without an order stay as they are (s
   Blocks today: nothing for an operator's agent with full access that the device's own verified log proves; before, the device request `process.profile` of every agent ended `forbidden`.
   Set by: [ADR-465](465-operator-profiles.md) decision 2.
 - **D12, the messages of the linked Telegram account.**
-  Place: `src/agent_runner/telegram/bridge.py:160`.
-  Blocks: they reach the hosted orchestrator and no locally connected agent.
+  Place: `src/agent_runner/telegram/agentinbox.py` and `outbox.py`, `src/agent_hub/telegram/inbox.py`, opened by [ADR-5556](5556-an-agent-with-full-access-receives-and-sends-the-messages-of-the-linked-telegram-account.md).
+  Blocks today: nothing for a locally connected agent with full access that the device's own verified log proves: it receives every message of the linked account, sealed to its own key, and writes to the linked chats, as the hosted orchestrator does.
+  Open work: an entry names that a voice message, a picture or a file came, with its caption; carrying the content itself to the agent is not built yet (ADR-5556, "Open work").
   Set by: [ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md) section 1.
 - **D13, a task or pull request another orchestrator of the person leads.**
   Place: `orchestration/gate.py`, `Recheck.passed`, opened by ADR-5431 section 6.

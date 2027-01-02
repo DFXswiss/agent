@@ -950,6 +950,13 @@ commands and options as `agent-platform <group> --help` lists them):
   - Effect: ADR-706: the user's own Telegram bot of the hosted orchestrator, the settings section "Telegram" of 06-web.md §8.4 (a new `link` answers the code at once, `--wait` only with `--request`, else `invalid_argument` `wait_needs_request`;
     `telegram_bot` record, token from stdin only, never as an argument, never printed or logged - the user's agent runs all five, `connect` too, on a command line or through the connector's `run` with the token as its `stdin`, however the user gave it (owner rule of 2026-12-10), and passes `--confirm-notice` only after the user agreed -, `GET /v1/me/telegram`,
     the device request `telegram.link` - `hub_error` `peer_outdated` with the `devices` whose runner has no Telegram bridge yet; another user's bot `bot_in_use`) – commands of the user's agent, which the hosted orchestrator runs for its user as well (ADR-1528)
+- Command: `telegram inbox [--after N] [--limit N]` and `telegram send [--request <id> [--wait N]]` **(ADR-5556)**
+  - Effect: the messages of the person's linked Telegram account for the person's locally connected agent with full access.
+    `inbox` reads `GET /v1/me/telegram/inbox`, verifies every envelope against the key of the serving device in the agent's verified log, opens it with the agent's own key and lists the entries (`kind` `text`, `voice` or `file`, `text`, `truncated`, `date`, `seq`); an envelope that does not verify is listed as `unverifiable` and never as a message, and the chat is not shown.
+    The content of a voice message, a picture or a file is not carried yet; its entry names the kind and the transcript or caption when there is one.
+    `channel` is `served`, `no_bot` or `no_device`; the last two come with a `next_step` and the exit code 0, because nothing was refused.
+    `send` takes one text of 1 to 16 000 characters from stdin only, never as an argument, and sends the device request `telegram.message`; it answers `sent` with `chats` and `failed`, or the device's failure code; without a bot `not_found` (`no_telegram_bot`), without a serving device `no_device` with the next step.
+    The agent of a session, a subagent and a revoked agent have neither command; no text of a message is part of an error or a log line
 - Command: `api <METHOD> <path> [--body …]`
   - Effect: the generic signed call
 - Command: `org list|create|show|leave|rotate|catch-up`, `org rename --org --name`, `org invite --org [--role admin|member] [--wg …] [--expires-hours] [--message <text>|-] [--name]`, `org invite-revoke --org --invite`, `org join`, `org admit --org --user <id|account code> --name [--role admin|member] [--wg …]`, `org member-name --org --user <id|account code|invite id> --name`,

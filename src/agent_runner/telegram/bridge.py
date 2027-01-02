@@ -775,7 +775,6 @@ async def _send_locked(context: Any, sync: Any, poll: store.Poll) -> str:
         inbound.log_line(context, f"status_stale owner={owner}")
         return REFUSED
     inbound.take_group(context, owner, answer)  # the hub's gap and wait of forwarded messages (ADR-911)
-    agentinbox.take_agents(context, owner, answer)  # the owner's local agents with full access (ADR-5556)
     try:
         await agentinbox.flush(context, owner, poll.session_id)  # what waited for a hub that gave no answer
     except Exception as error:  # noqa: BLE001 - the status was taken; the waiting messages go with the next one

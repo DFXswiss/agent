@@ -1,0 +1,2 @@
+baf1d620,0,0,new,GET /v1/me/telegram/inbox
+baf1d620,0,0,new,POST /v1/device/telegram/{owner}/inbox

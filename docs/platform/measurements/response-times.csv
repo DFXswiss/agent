@@ -779,6 +779,8 @@ PUT /v1/device/tasks/{task}/monitor/wakes/{wake},3.1,2026-12-26T09:29:24.270Z,,5
 
 PUT /v1/device/telegram/{owner},177.1,2026-12-27T04:27:04.148Z,2027-01-24T00:00:00Z,500,
 
+POST /v1/device/telegram/{owner}/inbox,0,0,,500,
+
 GET /v1/device/terminal/{request},2.3,2026-12-26T10:20:08.903Z,,500,
 
 POST /v1/device/vault/items/{id}/use,4.2,2026-12-26T11:10:32.904Z,,500,
@@ -976,6 +978,8 @@ GET /v1/me/subscriptions/usage/hours,9.1,2026-12-27T12:35:20.353Z,,500,
 GET /v1/me/tasks/counts,12.2,2026-12-26T11:00:03.492Z,,500,
 
 GET /v1/me/telegram,2.3,2026-12-26T09:30:20.393Z,,500,
+
+GET /v1/me/telegram/inbox,0,0,,500,
 
 POST /v1/me/telegram/test,20.6,2026-12-26T19:53:41.713Z,,500,
 

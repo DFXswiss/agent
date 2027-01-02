@@ -6888,7 +6888,7 @@ covers that.
 - Module: `src/agent_runner/telegram/__init__.py`
   - Items: none - package marker
 - Module: `src/agent_runner/telegram/agentinbox.py`
-  - Items: none - seals each handed-over message to the agents the hub names and the device's verified log proves to have full access (ADR-5556; crypto, bound), no rule of its own
+  - Items: none - seals each handed-over message to the agents the device's verified log proves to have full access, and the hub decides again before it stores one (ADR-5556; crypto, bound), no rule of its own
 - Module: `src/agent_runner/telegram/bot.py`
   - Items: TG-10
 - Module: `src/agent_runner/telegram/bridge.py`

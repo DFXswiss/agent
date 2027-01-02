@@ -506,6 +506,8 @@ ELSEWHERE: dict[str, str] = {
     "vault decide": "needs an operation that waits for a decision (test_vault, test_mailbox_writing)",
     "telegram link": "needs a stored bot and its linked accounts (test_telegram_bot)",
     "telegram unlink": "needs a stored bot and its linked accounts (test_telegram_bot)",
+    "telegram inbox": "needs envelopes a serving device sealed to the agent's own key (test_telegram_msg)",
+    "telegram send": "needs a stored bot and the device that serves its channel (test_telegram_msg)",
     "telegram-prompt": "the guest's own command in the session of the orchestrator (test_telegram_prompt)",
     "host on": "serves the bridge to this computer until it is switched off (test_hostbridge)",
     "mcp": "a server on standard input and output (test_mcp, test_community)",

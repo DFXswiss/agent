@@ -170,7 +170,7 @@ Named by an older decision (the entries at the end give each its verdict):
 - E13: `src/agent_runner/profiling/requests.py:73`.
 - E14: `src/agent_guest/profiles.py:94` and `src/agent_guest/control_routes/hooks.py:171`.
 - E15: `src/agent_runner/catchup/plan.py:107` and `src/agent_runner/requests/service.py:581`.
-- E16: `src/agent_runner/telegram/bridge.py:160`.
+- E16: `src/agent_runner/telegram/agentinbox.py` (`recipients`) and `src/agent_runner/telegram/outbox.py`.
 - E17: `src/agent_core/app.py:779` and `:1169`.
 
 Limits of a session, verdict `not full access`:
@@ -359,13 +359,14 @@ Each entry has its own verdict: a step `kept for the person today, to be opened`
 - Protects: the person from an agent they disconnected.
 - Without it: a revocation would not end the access.
 
-### E16: Telegram messages reach only the hosted orchestrator
+### E16: Telegram messages reach the hosted orchestrator and the local agent with full access
 
-- Verdict: `kept for the person today, to be opened`, group D (D12).
-- Blocks: a local agent from receiving the messages of the linked Telegram account.
-- Decision: [ADR-706](../adr/706-telegram-channel-of-the-hosted-orchestrator.md) section 1.
-- Protects: the one conversation that Telegram and the web share.
-- Without it: Telegram messages could end in a conversation the web does not show.
+- Verdict: `equal`, group D (D12), opened by [ADR-5556](../adr/5556-an-agent-with-full-access-receives-and-sends-the-messages-of-the-linked-telegram-account.md).
+- Blocks: nothing for a local agent with full access that the device's own verified log proves; an agent of a session, a subagent, another person's agent and a revoked agent receive and send nothing.
+- What stays possible: `telegram inbox` and `telegram send` of the tool; the hosted orchestrator's hand-over and mirror are as they were.
+- Open work: the content of a voice message, a picture or a file is not carried to the local agent yet; its entry names the kind and the caption.
+- Decision: [ADR-706](../adr/706-telegram-channel-of-the-hosted-orchestrator.md) section 1, as amended by ADR-4749 and ADR-5556.
+- Protects: the messages from everybody but the person's own agents: they are sealed to the agent's key, and the hub carries what it cannot open.
 
 ### E17: an agent's own device gives no assignment in the older core
 

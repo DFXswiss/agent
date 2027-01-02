@@ -276,7 +276,8 @@ ELSEWHERE: Mapping[str, str] = {
     "D9": "the reach of a support person's agent, no single writing route",
     "D10": "opened at the runner (ADR-5431): tests/platform/runner/login/test_sandbox_units.py",
     "D11": "opened at the runner (ADR-5431): tests/platform/runner/profiling/test_requests.py",
-    "D12": "the runner alone",
+    "D12": "opened (ADR-5556): tests/platform/hub/telegram/test_agent_inbox.py and"
+    " tests/platform/runner/telegram/test_agent_messages.py",
     "D13": "opened (ADR-5431): the case `led_task`, and tests/platform/hub/orchestration/test_gate.py",
     "D14": "repaired with this guard: the case `automation_actor`",
     "D15": "the tool alone",

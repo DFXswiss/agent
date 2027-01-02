@@ -144,8 +144,6 @@ def test_the_local_agent_with_full_access_receives_what_the_device_sealed(bot: B
     bot.created()
     status = bot.status()
     assert status.status_code == 200, status.text
-    # the hub names the owner's local agents with full access to the device that serves the channel
-    assert status.json()["inbox_agents"] == [str(agent.agent_id)]
     assert read(bot, agent) == {
         "messages": [],
         "next": None,
@@ -245,13 +243,11 @@ def test_nobody_but_the_agent_with_full_access_reads_the_inbox(world: World, fle
 def test_a_message_is_stored_only_for_an_active_local_agent_with_full_access(
     world: World, fleet: Fleet, bot: Bot
 ) -> None:
-    agent = local(bot)
+    local(bot)
     served(bot)
     other = Bot.build(world, fleet)
     revoked = stored_agent(bot.hub, uuid.UUID(bot.user.id), state="revoked")
     strangers = [of_session(bot), of_session(bot, parent=bot.scene.session), local(other), revoked]
-    status = bot.status()
-    assert status.json()["inbox_agents"] == [str(agent.agent_id)]
     response = hand_over(bot, *((found, sealed(bot, found)) for found in strangers))
     assert response.status_code == 200, response.text
     assert response.json() == {"stored": 0, "known": 0, "dropped": len(strangers)}
@@ -380,9 +376,8 @@ def test_the_messages_of_an_agent_go_in_the_transaction_of_its_revocation(bot: B
     assert bot.rows(held, agent.agent_id) == [(0,)]
     assert bot.rows(held, stays.agent_id) == [(1,)]
     assert bot.rows(AUDITED)[-1] == ("user", str(agent.agent_id), {"event": "revoked", "messages": 2})
-    # the device that still seals for the revoked agent stores nothing, and the hub names it no longer
+    # a device that still seals for the revoked agent stores nothing
     assert hand_over(bot, (agent, sealed(bot, agent))).json() == {"stored": 0, "known": 0, "dropped": 1}
-    assert bot.status(refused=1).json()["inbox_agents"] == [str(stays.agent_id)]
 
 
 # --- the agent with full access sends ---------------------------------------------------------------------------------

@@ -5,12 +5,12 @@ An agent to which its person gave full access may do what the person may (KONZEP
 the same message to each such local agent as well. The agent is not on this device: the message travels through the
 hub, which cannot open it.
 
-- **Who.** The hub names the owner's active local agents with full access in the answer of every status it takes
-  (`inbox_agents`, `take_agents`). The device seals a message only to those of them that its own verified log of the
-  owner's private organization proves to be an agent with full access of the owner (`requests.service.full_agent_of`:
-  active, the kind of access `full`, revoked in no verified log), with the X25519 key that log names. A word of the hub
-  alone opens nothing: an agent of a session, an agent whose log proves no kind, another person's agent and a revoked
-  agent get no message.
+- **Who.** The device seals a message to every agent that its own verified log of the owner's private organization
+  proves to be an agent with full access of the owner (`requests.service.full_agent_of`: active, the kind of access
+  `full`, revoked in no verified log), with the X25519 key that log names, at most `MAX_AGENTS` of them, oldest first.
+  No word of the hub names a recipient: an agent of a session, an agent whose log proves no kind, another person's
+  agent and a revoked agent get no message. The hub decides once more when it stores: it keeps a message only for an
+  agent that is an active local agent with full access of the owner at that moment and counts the others as dropped.
 - **What.** One entry per handed-over update (`contracts/requests/telegram.inbox.message.json`): its `kind` (`text`,
   `voice`, `file`), its text - the prompt text of a written message with the messages forwarded with it, the caption of
   a picture or file, null for a voice message, whose transcript the device does not hold -, the chat, the account and
@@ -39,25 +39,21 @@ from typing import Any, cast
 
 from agent_runner.crypto import request as request_format
 from agent_runner.crypto.encoding import b64u_decode, body_json
-from agent_runner.crypto.errors import CryptoError
-from agent_runner.crypto.fields import uuid as check_uuid
 from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session
 from agent_runner.sessions.records import time_text
 from agent_runner.sync.http import HubRefusal, HubTransportError
-from agent_runner.telegram.forms import INBOX_ENTRY_KINDS, INBOX_KIND, INBOX_MAX_TEXT
 from agent_runner.sync.runtime import runtime
+from agent_runner.telegram.forms import INBOX_ENTRY_KINDS, INBOX_KIND, INBOX_MAX_TEXT
 
 KIND = INBOX_KIND
 """The kind in the header of an inbox envelope (`contracts/common.json` `telegram_inbox_envelope`)."""
 TEXT, VOICE, FILE = INBOX_ENTRY_KINDS
 """The kinds of an entry."""
-FIELD = "inbox_agents"
-"""The field of the hub's answer to a status that names the owner's local agents with full access."""
 STATE = "telegram_agent_inbox"
 """The attribute of the daemon's context that holds, per owner, what this module keeps in memory (`_Owner`)."""
-MAX_AGENTS = 64
-"""The most agents the hub names (`contracts/api/device-telegram-put.response.json`)."""
+MAX_AGENTS = 16
+"""The most agents one message is sealed to."""
 MAX_TEXT = INBOX_MAX_TEXT
 """The longest text of an entry (`contracts/requests/telegram.inbox.message.json`); a longer one is cut."""
 BATCH = 50
@@ -72,8 +68,6 @@ TRANSIENT = frozenset({429})
 
 @dataclass
 class _Owner:
-    agents: tuple[str, ...] = ()
-    """The agents the hub named with its last taken status."""
     seen: dict[str, None] = field(default_factory=dict)
     """The event IDs sealed already, oldest first."""
     pending: list[dict[str, object]] = field(default_factory=list)
@@ -94,22 +88,6 @@ def _line(context: Any, text: str) -> None:
     context.log.flush()
 
 
-def take_agents(context: Any, owner: str, answer: object) -> None:
-    """Keep the agents the hub names in the answer of a status it took (`FIELD`): none for an answer without a
-    well-formed list (a hub of before)."""
-    found = answer.get(FIELD) if isinstance(answer, Mapping) else None
-    agents: list[str] = []
-    if isinstance(found, list) and len(found) <= MAX_AGENTS:
-        for item in found:
-            try:
-                check_uuid(item)
-            except CryptoError:
-                agents = []
-                break
-            agents.append(str(item))
-    _owner(context, owner).agents = tuple(dict.fromkeys(agents))
-
-
 def forget(context: Any, owner: str) -> None:
     """Drop what is kept for an owner this device no longer serves."""
     found = getattr(context, STATE, None)
@@ -118,16 +96,13 @@ def forget(context: Any, owner: str) -> None:
 
 
 async def recipients(context: Any, owner: str) -> list[tuple[str, bytes]]:
-    """`(agent, X25519 key)` of the named agents that this device's own verified log proves to be agents with full
-    access of the owner (module docstring, **Who**)."""
+    """`(agent, X25519 key)` of the agents that this device's own verified log proves to be agents with full access of
+    the owner (module docstring, **Who**)."""
     from agent_runner.requests.service import (  # noqa: PLC0415 - the request service imports this area's forms
         full_agent_of,
         own_org,
     )
 
-    named = _owner(context, owner).agents
-    if not named:
-        return []
     book = book_for(context)
     async with session(context.pool) as conn:
         await book.ensure_loaded(conn)
@@ -136,11 +111,9 @@ async def recipients(context: Any, owner: str) -> list[tuple[str, bytes]]:
     if log is None:
         return []
     found: list[tuple[str, bytes]] = []
-    for agent in named:
-        principal = log.state.member(agent)
-        if principal is None or not full_agent_of(book, agent, owner):
-            continue
-        found.append((agent, b64u_decode(principal.kem)))
+    for principal in log.state.agents_of(owner):
+        if len(found) < MAX_AGENTS and full_agent_of(book, principal.id, owner):
+            found.append((principal.id, b64u_decode(principal.kem)))
     return found
 
 

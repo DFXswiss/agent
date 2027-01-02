@@ -755,6 +755,7 @@ def test_the_daemon_task_and_the_service_of_a_device_that_is_not_enrolled(store_
             "vnc.open",
             "terminal.attach",
             "telegram.link",
+            "telegram.message",  # a text through the owner's bot to the linked chats (ADR-5556)
             "github.release_review",  # the GitHub approval of a release (ADR-1821 section 7)
             "github.person_act",  # an act of a person on GitHub (ADR-3726)
         }
