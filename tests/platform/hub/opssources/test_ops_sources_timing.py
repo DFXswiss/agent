@@ -98,12 +98,14 @@ def test_the_list_beside_many_retired_sources(
     assert [source["name"] for source in found["sources"][store.MAX_LIVE :]] == newest
     (route,) = [kept for kept in figures.snapshot().routes if kept.route == PATH]
     print(f"{PATH}: the slowest of {route.count} requests {route.largest * 1000:.1f} ms beside {OLD} retired sources")
-    later = watch.now() + store.STALE_AFTER[store.HUB]
-    left = "SELECT count(*) FROM hub.ops_report WHERE state <> 'outdated'"
+    now = watch.now()
+    later = now + store.STALE_AFTER[store.HUB]
+    come = "UPDATE hub.ops_report SET (measured_at, received_at, stale_at) = (%s, %s, %s) WHERE state <> 'outdated'"
+    left ="SELECT count(*) FROM hub.ops_report WHERE state <> 'outdated'"
     with migrated_db.admin() as connection:
         before = connection.execute(left).fetchall()
         with connection.transaction(force_rollback=True):  # `ANALYZE` carries the expiry out
-            connection.execute("UPDATE hub.ops_report SET stale_at = %s WHERE state <> 'outdated'", (later,))
+            connection.execute(come, (now, now, later))
             for name, query, params in (
                 ("list", store.LISTED, (store.MAX_LISTED + 1,)),
                 ("expiry", store.EXPIRE, {"outdated": store.OUTDATED, "now": later}),
