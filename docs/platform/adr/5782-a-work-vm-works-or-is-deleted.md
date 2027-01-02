@@ -19,13 +19,13 @@ It amends addendum 4 of [ADR-059](059-work-vm-on-request.md) and the keep time o
 
 ## Decision
 
-1. **A stop is a deletion.**
-   Wherever the runner stopped a work VM of its own device (`WorkVms.stop`: idle, a session that ended or was suspended, memory given to a workgroup VM, a restart), it deletes the VM with the reason of the stop.
-   The conditions of the stop stay: a VM with a call or a job in progress is left alone as before.
+1. **A VM that is not needed is deleted.**
+   Wherever the runner stopped a work VM of its own accord (`WorkVms.retire`: idle, a session that ended or was suspended, a slot or memory given to another VM, an organization without credit), it deletes the VM with that reason.
+   The conditions stay: a VM with a call or a job in progress is left alone as before.
 2. **A VM on another device ends with its placement.**
-   The source no longer asks the hub to stop the VM and keep its disk; it ends the placement, and the target deletes the disk.
+   The source no longer asks the hub to stop an idle VM and keep its disk; it ends the placement, and the target deletes the disk.
 3. **What is unsaved goes with the VM.**
-   The look for unsaved work still runs before the deletion, and the log line `runner.workvm stop_deleted` names what it found (`unsaved=<cause>`), but nothing keeps the VM for it.
+   No look for unsaved work runs before this deletion, and nothing keeps the VM for it.
    A session brings back what it needs with `workvm_sync` before it leaves the VM idle for `decisions.idle.workvm_s`.
 4. **A stopped work VM that still exists is deleted by the next idle pass**, without a keep time: the ones that exist when a device takes this version, and the ones a failure still leaves stopped (an instance that ran no more, a start that failed, an end by the boundary guard).
    The state `stopped` stays in the store for these, as a step before the deletion and never as a place to stay.
@@ -38,6 +38,6 @@ It amends addendum 4 of [ADR-059](059-work-vm-on-request.md) and the keep time o
 
 - The next call of a task after an idle time gets a new VM from the ready image with the session's workspace, as after a deletion for age before.
   What the task installed or wrote outside the workspace is not there any more.
-- The resume of a stopped VM stays in the code for the VMs of point 4 and for runners of an older version that still stop one on another device.
+- `WorkVms.stop`, which stops a VM and keeps its disk, stays for the VM of a placement on its target, which the hub orders, and the resume of a stopped VM stays for those and for the VMs of point 4.
 - A device needs no disk for idle VMs; the disk figure of the work VMs follows the running ones.
 - No feature switch: the rule holds wherever this version runs.

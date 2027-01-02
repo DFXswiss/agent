@@ -65,7 +65,7 @@ async def credit_pass(workvms: WorkVms) -> list[str]:
         if (
             vm.scope not in OWNED_SCOPES
             and workvms.deps.exhausted(vm.org_id)
-            and await workvms.stop(vm, reason="credit_exhausted")
+            and await workvms.retire(vm, reason="credit_exhausted")
         ):
             stopped.append(vm.id)
     return stopped

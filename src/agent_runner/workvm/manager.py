@@ -3119,12 +3119,12 @@ class WorkVms:
     async def _free_a_slot(self, slot: int | None = None) -> bool:
         """Every slot account is held while the host still has room (or `slot`, the own slot of a stopped VM, is held):
         the slot of the least recently used idle task or session VM (`idle`: no call, no job and not used for
-        `decisions.idle.workvm_s` or no working session) is given back - the VM is stopped (`idle`), its disk stays (a
+        `decisions.idle.workvm_s` or no working session) is given back - the VM is deleted (`idle`, `retire`; a
         ready pool entry gave its slot before: `_drop_one_pooled`, `_drop_pooled_in`). The accounts only isolate; they
         never hold a request back while an idle VM could give way (owner, 2026-12-03, the queue of up to six minutes
         after a restart). True when a slot was freed."""
         for vm in await self.idle():
-            if slot in (None, vm.slot) and await self.stop(vm, reason="idle", unless_busy=True):
+            if slot in (None, vm.slot) and await self.retire(vm, reason="idle", unless_busy=True):
                 self.deps.log(f"runner.workvm gave_slot slot={vm.slot} workvm_id={vm.id}")
                 return True
         return False
@@ -5175,7 +5175,7 @@ class WorkVms:
         for vm in found:
             if when_idle and await self._busy(vm):
                 continue
-            if await self.stop(vm, reason=reason):
+            if await self.retire(vm, reason=reason):
                 stopped.append(vm.id)
         return stopped
 
@@ -5190,11 +5190,11 @@ class WorkVms:
 
     async def give_way(self, need_mib: int, *, pool: bool = True) -> int:
         """Idle work VMs give way (05-runner.md section 3.8): give back up to `need_mib` of RAM to a workgroup VM that
-        needs it - ready pool entries, then the idle task and session VMs, least recently used first: stopped, reason
-        `idle`, their disks stay and they start again when there is room. Idle means no job and no call in progress
+        needs it - ready pool entries, then the idle task and session VMs, least recently used first: deleted, reason
+        `idle` (`retire`), and the next call gets a new VM. Idle means no job and no call in progress
         and, besides, either no use for `decisions.idle.workvm_s` or no working session that may use it (`_unused`: a
         session between two tool calls keeps its services, containers and background processes, HOT-32). Running work
-        is never ended: `stop(..., unless_busy=True)` checks the calls and jobs again under the VM's lock and backs
+        is never ended: `retire(..., unless_busy=True)` checks the calls and jobs again under the VM's lock and backs
         off. Run and browser VMs belong to their owner. Returns the MiB given back. Without `pool` the pool entries
         stay (a work VM request settles them itself, `_drop_one_pooled`); they also stay while the volume of the slot
         homes is away (`volume_away`, HOT-25: the deletion of an entry counts as done then while its disk stays)."""
@@ -5206,7 +5206,7 @@ class WorkVms:
         for vm in await self.idle():
             if released >= need_mib:
                 break
-            if await self.stop(vm, reason="idle", unless_busy=True):
+            if await self.retire(vm, reason="idle", unless_busy=True):
                 released += vm.memory_mib
         if released:
             self.deps.log(f"runner.workvm gave_way need_mib={need_mib} released_mib={released}")
@@ -5247,12 +5247,28 @@ class WorkVms:
             return False
         return await records.working_sessions(self.deps.db, vm.task_id, session_id=vm.session_id) == 0
 
+    async def retire(self, vm: WorkVm, *, reason: str, unless_busy: bool = False) -> bool:
+        """End a running VM that is not needed now: it is deleted with `reason`, never kept stopped with its disk
+        (ADR-5782), and what it holds goes with it; a VM on another device ends with its placement. False when it does
+        not run or stays: an end for `idle` leaves a VM with a call or a job in progress, with `unless_busy` every
+        end does, and an end for `idle` with `unless_busy`, or of a placed VM, also leaves one that is no longer
+        `_unused` - looked at under the VM's lock (`delete`), as `stop` does. The VM of a placement here is stopped
+        instead (`stop`): its disk goes on the hub's word only."""
+        if vm.placement is not None:
+            return await self.stop(vm, reason=reason, unless_busy=unless_busy)
+        current = await records.get(self.deps.db, vm.id)
+        if current is None or current.state != "running":
+            return False
+        idle = reason == "idle"
+        if idle and (unless_busy or current.scope == PLACED_SCOPE) and not await self._unused(current):
+            return False
+        try:
+            return await self.delete(current, reason=reason, unless_busy=unless_busy or idle)
+        except InUse:
+            return False
+
     async def stop(self, vm: WorkVm, *, reason: str, unless_busy: bool = False) -> bool:
-        """End a running VM that is not needed now (its jobs end and are recorded `lost`); False when it does not run.
-        A VM of this device is deleted, never kept stopped with its disk, whatever the look for unsaved work finds
-        (ADR-5782; log `stop_deleted`): what follows on a stop that keeps the disk holds only for the VM of a placement
-        here, whose disk goes on the hub's word. A VM on another device ends with its placement (`_stop_placed`). A
-        stop for
+        """`limactl stop` a running VM (its jobs end and are recorded `lost`); False when it does not run. A stop for
         `idle` backs off while a call is in progress (a call counts before it reads the VM's state, `call`), with
         `unless_busy` also while a job runs or the VM is no longer `_unused` (a working session used it since the look
         of `give_way`) - checked under the VM's lock, so nothing started in between is ended. A placed VM is looked at
@@ -5283,40 +5299,26 @@ class WorkVms:
                 await records.update(self.deps.db, vm.id, state="running")
                 return False
             open_runs = {job_id: run for job_id, run in self.runs.items() if run.workvm_id == vm.id}
-            ended_as = "deleted" if current.placement is None else "stopped"
-            await self._settle_runs(current, ended=Ended(vm.id, vm.task_id, ended_as, reason))
+            await self._settle_runs(current, ended=Ended(vm.id, vm.task_id, "stopped", reason))
             await self.wait_captures(vm.id)
             asked = ask(vm.lima_name)
             kept_for = "owned" if current.scope in OWNED_SCOPES | {PLACED_SCOPE} else await self._unsaved(current)
-            deleted = current.placement is None
-            if deleted:
-                # a work VM works or is deleted (ADR-5782): none is kept stopped with its disk, whatever it holds. A
-                # deletion Lima fails leaves the row `deleting` for the sweep
-                await self._remove(current, reason=reason)
-            elif not await self._stop_kept(current, kept_for, asked, open_runs):
-                return False
+            try:
+                # under the lock to its end: a cancelled caller leaves no stop behind that meets a later start
+                await settled(self.deps.lima_for(vm.slot).stop, vm.lima_name)
+            except LimaError as error:
+                self.deps.log(f"runner.workvm stop_failed workvm_id={vm.id} {failure(error)}")
+                # ended by the boundary guard meanwhile: that is no failure of the VM
+                cause = kept_for or ("boundary" if asked.over() else None)
+                if not await self._forced(current, cause, open_runs):
+                    return False
+            stopped_at = current.stopped_at or self.deps.now()
+            stopped = await records.update(self.deps.db, vm.id, state="stopped", stopped_at=stopped_at)
+            assert stopped is not None
+            if kept_for is None:
+                self.nothing_unsaved.add(vm.id)
         self._wake()
-        verb = "stop_deleted" if deleted else "stopped"
-        self.deps.log(f"runner.workvm {verb} workvm_id={vm.id} reason={reason} unsaved={kept_for or 'none'}")
-        return True
-
-    async def _stop_kept(self, vm: WorkVm, kept_for: str | None, asked: Asked, open_runs: Mapping[str, Run]) -> bool:
-        """`limactl stop` the VM of a placement here, whose disk the hub keeps (`stop`, under the VM's lock): True once
-        it is `stopped`, False when Lima failed and it was deleted or runs on (`_forced`)."""
-        try:
-            # under the lock to its end: a cancelled caller leaves no stop behind that meets a later start
-            await settled(self.deps.lima_for(vm.slot).stop, vm.lima_name)
-        except LimaError as error:
-            self.deps.log(f"runner.workvm stop_failed workvm_id={vm.id} {failure(error)}")
-            # ended by the boundary guard meanwhile: that is no failure of the VM
-            cause = kept_for or ("boundary" if asked.over() else None)
-            if not await self._forced(vm, cause, open_runs):
-                return False
-        stopped_at = vm.stopped_at or self.deps.now()
-        stopped = await records.update(self.deps.db, vm.id, state="stopped", stopped_at=stopped_at)
-        assert stopped is not None
-        if kept_for is None:
-            self.nothing_unsaved.add(vm.id)
+        self.deps.log(f"runner.workvm stopped workvm_id={vm.id} reason={reason} unsaved={kept_for or 'none'}")
         return True
 
     async def _forced(self, vm: WorkVm, kept_for: str | None, open_runs: Mapping[str, Run]) -> bool:
@@ -5353,15 +5355,29 @@ class WorkVms:
         return True
 
     async def _stop_placed(self, vm: WorkVm, *, reason: str, unless_busy: bool) -> bool:
-        """The stop of a VM on another device (`stop`): it ends with the reason of the stop and its placement with it,
-        so its target keeps no disk (ADR-5782); False when it does not run or is in use."""
-        current = await records.get(self.deps.db, vm.id)
-        if current is None or current.state != "running":
-            return False
-        try:
-            return await self.delete(vm, reason=reason, unless_busy=unless_busy)
-        except InUse:
-            return False
+        """The stop of a VM on another device (`stop`): it stops and its target keeps the disk (`keep_placed`), or it
+        ends when no disk is kept; False when it does not run, is in use or the hub gave no word yet (its row stays
+        `stopping`, and the pass tells the hub again). A VM of `OWNED_SCOPES` ends with the reason of the stop."""
+        if vm.scope in OWNED_SCOPES or self.deps.placed is None:
+            current = await records.get(self.deps.db, vm.id)
+            if current is None or current.state != "running":
+                return False
+            try:
+                return await self.delete(vm, reason=reason, unless_busy=unless_busy)
+            except InUse:
+                return False
+        async with self._lock(vm.id):
+            current = await records.get(self.deps.db, vm.id)
+            if current is None or current.state != "running" or (unless_busy and await self._in_use(current, reason)):
+                return False
+            await records.update(self.deps.db, vm.id, state="stopping")
+            if unless_busy and self.calls[vm.id]:
+                # a call began while the state changed: it saw `running`, so the VM stays
+                await records.update(self.deps.db, vm.id, state="running")
+                return False
+            await self._settle_runs(current, ended=Ended(vm.id, vm.task_id, "stopped", reason))
+            await self.wait_captures(vm.id)
+            return await self.keep_placed(current, reason=reason)
 
     async def keep_placed(self, vm: WorkVm, *, reason: str) -> bool:
         """Under the VM's lock: the hub stops the VM on its device and keeps the disk there (`placed_source`), and the
@@ -5861,10 +5877,10 @@ class WorkVms:
                 swept.append(vm.id)
 
     async def idle_pass(self) -> list[str]:
-        """Stop the VMs idle for `decisions.idle.workvm_s` - no call and no running job in that time and no call in
-        progress, measured in the runner, not by CPU - (`stopped`, reason `idle`: slot and RAM are free, the disk stays,
-        the next call or request starts it again), and delete the VMs stopped for `decisions.idle.workvm_keep_stopped_s`
-        (`idle`); run and browser VMs belong to their run or browser session. Returns the IDs of both. Nothing while
+        """Delete the VMs idle for `decisions.idle.workvm_s` - no call and no running job in that time and no call in
+        progress, measured in the runner, not by CPU - (`retire`, reason `idle`: the next call or request gets a new
+        VM; the VM of a placement here is stopped and its disk stays for the hub), and delete every VM that is stopped
+        (`idle`, ADR-5782: without a keep time); run and browser VMs belong to their run or browser session. Returns the IDs of both. Nothing while
         the volume of the slot homes is away (`volume_away`); a VM whose job list cannot be read is stopped only after
         a fresh look at it, and not when a look found it away since the list was asked for (`volume_gone`). A stopped VM
         is kept while the network boundary does not hold: no session can fetch its files then (`guard_pass`). One a call
@@ -5903,7 +5919,7 @@ class WorkVms:
             if again is None:
                 return
             running = again
-        if not running and await self.stop(vm, reason="idle"):
+        if not running and await self.retire(vm, reason="idle"):
             changed.append(vm.id)
 
     async def give_back_pass(self) -> list[str]:
