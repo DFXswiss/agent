@@ -2073,7 +2073,6 @@ class ScopedClient:
         if recovery is not None:
             if not recovery.fits(method, rest, json):
                 raise DfxAppError("body_refused")
-            self._check_pending(recovery)
         elif method != "GET":
             self._check_write(method, rest, json)
         answer = self._sent(
@@ -2125,18 +2124,17 @@ class ScopedClient:
     ) -> Answer:
         """One request with the token of the client's key. GitHub carries out nothing of a request it answers with
         `401`: the token is dropped and the same request sent once more with a new one, as the merge writer does
-        (`agent_hub.merging.github_writer`); a second `401` is `unauthorized`. The write of a `recovery` is sent once
-        more only when the hub's record still names it as pending after the new token is there: the refused request and
-        the mint take time, in which another pass may have kept a newer commit. A request with a `check` is not sent
-        again here: one check allows one send, so its caller judges and orders it anew."""
+        (`agent_hub.merging.github_writer`); a second `401` is `unauthorized`. Each send of a `recovery`, the first
+        and the repeated one, goes out only when the hub's record names it as pending once its token is there. A request
+        with a `check` is not sent again here: one check allows one send, so its caller judges and orders it anew."""
         provider = self._provider
-        for again, last in enumerate((check is not None, True)):
+        for last in (check is not None, True):
             try:
                 token = provider._token(self._key)
             except DfxAppError as error:  # whatever happened to the mint, nothing of this request was carried out
                 error.unsent = True
                 raise
-            if again and recovery is not None:  # the second send of the loop: the one after a `401`
+            if recovery is not None:
                 self._check_pending(recovery)
             if check is not None:
                 check()

@@ -467,6 +467,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "one row per model the catalog ever named: its name (20261229060700_model_name)",
         ),
+        "org_model_list": (
+            "latest",
+            "one row per organization and person who ever was its member: the newest model list the person may choose"
+            " from there (ADR-5092, 20270101113202_org_model_list)",
+        ),
         "task_figure": (
             "latest",
             "one row per task: the figures a task list is ordered by (ADR-477, 20261229023000_task_figures)",
@@ -798,6 +803,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_repo": ("entity", "one per core repository of docs/a38.md and organization, an unlisted one kept (E-66)"),
         "installation_reach": ("entity", "one per organization with an installation of the hub (ADR-1316 D-2)"),
         "core_branch": ("entity", "one per listed branch of a core repository, an unlisted one kept (E-66)"),
+        "core_base_move": ("entity", "one per branch of a core repository that ever moved, its newest move (ADR-3826)"),
         "core_branch_place": ("entity", "one per branch name of a core repository pushed or deleted, kept (HOT-33)"),
         "core_branch_head": ("record", "one per head of a listed branch the hub saw, kept (E-66, ADR-4679)"),
         "core_branch_red": ("record", "one per red phase of a listed branch, at most one open (E-66, ADR-4679)"),

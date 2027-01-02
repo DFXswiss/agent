@@ -732,8 +732,45 @@
         },
         {
           "$ref": "#/$defs/frame_device_waiting"
+        },
+        {
+          "$ref": "#/$defs/frame_org_models"
         }
       ]
+    },
+    "data_org_models": {
+      "type": "object",
+      "description": "the hub stored the model list of the organization anew for the person who receives the frame (contracts/changes/ADR-5092-stored-model-list.md): a list where there was none, or one that says something else; content-free, the client reads GET /v1/orgs/{org}/models again",
+      "properties": {
+        "org_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "computed_at": {
+          "$ref": "../../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "org_id",
+        "computed_at"
+      ],
+      "additionalProperties": false
+    },
+    "frame_org_models": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "org_models"
+        },
+        "data": {
+          "$ref": "#/$defs/data_org_models"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ],
+      "additionalProperties": false
     },
     "data_device_waiting": {
       "type": "object",

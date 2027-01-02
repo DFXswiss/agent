@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/browser_operate.close.json",
+  "title": "audit detail browser_operate.close",
+  "description": "detail of audit rows with action browser_operate.close: the conversation of a browser.operate request ended (ADR-5285) - reason as of vnc.close, how long it was open and how many encrypted bytes the hub relayed. Metadata only (02-data-model.md section 2.9): nothing of the page, the steps or the files.",
+  "type": "object",
+  "properties": {
+    "reason": {
+      "type": "string",
+      "enum": [
+        "client_left",
+        "device_left",
+        "record_invalid",
+        "record_too_large",
+        "expired",
+        "key_ended"
+      ]
+    },
+    "seconds": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "bytes": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "required": [
+    "reason",
+    "seconds",
+    "bytes"
+  ],
+  "additionalProperties": false
+}

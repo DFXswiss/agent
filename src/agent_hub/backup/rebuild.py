@@ -112,6 +112,7 @@ NOT_PROJECTED = frozenset(
         "operation_count",
         "operation_count_delta",
         "ops_item",
+        "org_model_list",
         "pr_link_figure",
         "pr_link_state",
         "pr_link_task_total",
@@ -164,6 +165,8 @@ the job `contexts.link_states` works them out again all the time, their ages wit
 the figures have no foreign key to it: a cascade would delete them here and wait for the job. The job deletes the
 figures of a workgroup that is gone.
 Nor is `model_name`: the job `models.names` writes it from the configuration (migration `20261229060700_model_name`).
+Nor is `org_model_list`: the job `models.lists` computes the model list of each organization and member again all the
+time with the hub clock (migration `20270101113202_org_model_list`).
 Nor are the totals of the device lists `list_total` and their marks `list_total_due`: a rebuild leaves marks through the
 triggers as every writer does, and the job `workgroups.list_totals` counts (migration `20261229204500_list_totals`).
 Nor are those of the releases `release_total` and their marks `release_total_due`, for the same reason (the job

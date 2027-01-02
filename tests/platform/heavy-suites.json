@@ -1930,6 +1930,8 @@
         "tests/platform/tool/test_starts*",
         "tests/platform/tool/test_stalled*",
         "tests/platform/tool/test_terminal*",
+        "tests/platform/tool/test_operate*",
+        "tests/platform/tool/test_hubend*",
         "tests/platform/tool/test_vnc*",
         "tests/platform/tool/test_long_tasks*",
         "tests/platform/tool/test_procprofile*",

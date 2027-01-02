@@ -117,6 +117,10 @@
         {
           "type": "device_waiting",
           "data": "ws/sse/device_waiting.json"
+        },
+        {
+          "type": "org_models",
+          "data": "ws/sse/org_models.json"
         }
       ],
       "from_client": []
