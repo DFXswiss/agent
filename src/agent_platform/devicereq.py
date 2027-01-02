@@ -357,6 +357,90 @@ def _telegram_link(body: dict[str, Any]) -> bool:
     return body.get("step") == "done" and set(body) == {"step"}
 
 
+GITHUB_REQUEST_KIND = "github.request"
+GITHUB_PARTS = 32
+GITHUB_BYTES = 5 * 1024 * 1024
+GITHUB_OUTCOMES = frozenset(
+    {"done", "act_not_connected", "act_no_access", "act_refused", "act_stale", "act_invalid", "act_unclear"}
+)
+GITHUB_REASONS = frozenset(
+    {"method", "field", "path", "accept", "body", "graphql", "branch_unnamed", "query", "update_branch", "text"}
+)
+GITHUB_ACTS = frozenset({"merge", "ready", "approve"})
+GITHUB_HEADERS = frozenset(
+    {
+        "content-type",
+        "etag",
+        "last-modified",
+        "link",
+        "location",
+        "retry-after",
+        "x-accepted-oauth-scopes",
+        "x-github-request-id",
+        "x-github-sso",
+        "x-oauth-scopes",
+        "x-ratelimit-limit",
+        "x-ratelimit-remaining",
+        "x-ratelimit-reset",
+        "x-ratelimit-resource",
+    }
+)
+GITHUB_NAMED: dict[str, re.Pattern[str]] = {
+    "repo": re.compile(r"#[0-9]{1,20}|[a-z0-9_.-]{1,100}/[a-z0-9_.-]{1,100}"),
+    "head_sha": re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}"),
+    "method": re.compile(r"merge|squash|rebase"),
+    "base": re.compile(r"[A-Za-z0-9._/-]{1,255}"),
+}
+
+
+def _github_named(value: object) -> bool:
+    """What a `redirect` says of the request: each parameter in its form, `number` a pull request's."""
+    if not isinstance(value, dict) or not set(value) <= {*GITHUB_NAMED, "number"}:
+        return False
+    number = value.get("number", 1)
+    texts = all(_match(value[name], pattern) for name, pattern in GITHUB_NAMED.items() if name in value)
+    return texts and type(number) is int and 1 <= number <= 2_147_483_647
+
+
+def _github_answer(body: dict[str, Any]) -> bool:
+    """A `done` with GitHub's answer."""
+    headers = body["headers"]
+    return (
+        type(body["status"]) is int
+        and 100 <= body["status"] <= 599
+        and isinstance(headers, dict)
+        and set(headers) <= GITHUB_HEADERS
+        and all(isinstance(value, str) and len(value) <= 4096 for value in headers.values())
+        and type(body["bytes"]) is int
+        and 0 <= body["bytes"] <= GITHUB_BYTES
+        and type(body["parts"]) is int
+        and 0 <= body["parts"] <= GITHUB_PARTS
+        and isinstance(body["truncated"], bool)
+    )
+
+
+def _github_request(body: dict[str, Any]) -> bool:
+    """`contracts/requests/github.request.response.json`: a `part` of GitHub's answer, the final `done` with or without
+    one, or the act to take instead."""
+    step = body.get("step")
+    if step == "part":
+        return (
+            _keys(body, {"step", "index", "data"})
+            and type(body["index"]) is int
+            and 0 <= body["index"] < GITHUB_PARTS
+            and _match(body["data"], BASE64_RE, PROFILE_CHUNK_CHARS)
+            and len(body["data"]) >= 4
+        )
+    if step == "redirect":
+        known = _keys(body, {"step", "act", "parameters"}) and body["act"] in GITHUB_ACTS
+        return known and _github_named(body["parameters"])
+    if step != "done" or body.get("outcome") not in GITHUB_OUTCOMES:
+        return False
+    if _keys(body, {"step", "outcome", "status", "headers", "bytes", "parts", "truncated"}):
+        return _github_answer(body)
+    return _keys(body, {"step", "outcome"}, frozenset({"reason"})) and body.get("reason", "text") in GITHUB_REASONS
+
+
 CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "github.connect": _github,
     "claude.login": _login,
@@ -370,6 +454,7 @@ CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     TERMINAL_KIND: _terminal,
     OPERATE_KIND: _operate,
     LINK_KIND: _telegram_link,
+    GITHUB_REQUEST_KIND: _github_request,
 }
 
 

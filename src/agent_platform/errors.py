@@ -302,6 +302,37 @@ ACT_UNCLEAR = (
     "Whether it happened is unknown: look at the pull request with `agent-platform pr show <pull>`, and with "
     "`agent-platform merge list --wg <wg_id>` for a request that still waits, before you run the command again."
 )
+# The next step of a general GitHub request (`githubrequest`): GitHub refused it, it was never sent, nobody knows how it
+# ended, or an act of the platform does what it asks.
+GITHUB_REFUSED = (
+    "GitHub refused the request for your person's account: `status` and `body` are its own answer. Correct what it "
+    "names, then run the command again."
+)
+GITHUB_REQUEST_BLOCKED = (
+    "Nothing was sent to GitHub. `reason` says why: `act_not_connected` - connect an account with `agent-platform "
+    "github connect --token -`; `act_stale` - the connected account changed, run the command again; `branch_unnamed` - "
+    "name the branch in the body; `query` - put the fields into the body; `update_branch` - use `POST "
+    "/repos/<owner>/<repo>/merges` with `base` and `head`; `text` - the text breaks the platform's rule for texts on "
+    "GitHub; anything else names the part of the request that is out of form."
+)
+GITHUB_REQUEST_UNCLEAR = (
+    "Whether GitHub carried it out is unknown: read the object with `agent-platform github request GET <path>` before "
+    "you send the request again."
+)
+GITHUB_WAYS = {
+    "merge": (
+        "Nothing was sent: a merge has its own way. Merge with `agent-platform pr merge <pull>`, or order it with "
+        "`agent-platform merge request`; a production branch takes only such a merge."
+    ),
+    "ready": (
+        "Nothing was sent: Ready has its own way, `agent-platform pr ready <pull>`. Open a new pull request with "
+        "`\"draft\": true` in the body first."
+    ),
+    "approve": (
+        "Nothing was sent: an approval is an act of its own, `agent-platform api POST /v1/orgs/<org_id>/person-acts` "
+        "with the act `approve`."
+    ),
+}
 REQUEST_ENDED = (
     "The request ended already: `request` holds its state, its reason and its blockers. Read its decisions with "
     "`agent-platform merge show <request_id> --wg <wg_id>`; a new merge needs `agent-platform merge request` with a "

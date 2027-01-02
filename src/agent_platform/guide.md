@@ -2262,6 +2262,9 @@ agent-platform github webhook list                        # every GitHub webhook
 agent-platform github webhook retire --id <hook_id>       # end a GitHub webhook at once (operators)
 agent-platform github capacity --hours 24                 # GitHub use per credential and hour against its limit, the margin (admins)
 agent-platform github capacity --identity installation:31 # one credential by endpoint, caller, task and cache savings per hour (admins)
+agent-platform github request GET /repos/example-org/example-repo/actions/runs   # GitHub's REST API as your person's own account (an agent with full access)
+agent-platform github request POST /repos/example-org/example-repo/issues/7/comments --body '{"body":"Done."}'
+agent-platform github request --request <request_id>      # the answer of a request sent with --wait 0
 agent-platform github quota --range 24h                  # the share of the hourly GitHub quota left over time, per App and account (admins)
 ```
 

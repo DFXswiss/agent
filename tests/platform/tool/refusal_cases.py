@@ -492,6 +492,7 @@ ELSEWHERE: dict[str, str] = {
     "claude service remove": "changes the login items of this computer (test_claude)",
     "device add": "installs or removes the execution service of this computer as administrator (test_ownmac)",
     "device remove": "installs or removes the execution service of this computer as administrator (test_ownmac)",
+    "github request": "needs a central executor that answers the sealed request (test_github_request)",
     "github connect": "takes the token of the GitHub CLI of this computer or waits for a device (test_devicereq)",
     "credentials provider set": "needs the hub routes of the provider keys (test_modelcreds)",
     "credentials provider check": "needs the hub routes of the provider keys (test_modelcreds)",

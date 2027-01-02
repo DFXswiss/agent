@@ -74,7 +74,7 @@ class Redirect:
             name: value
             for name, value in named.items()
             if (isinstance(value, str) and name in SHOWN and SHOWN[name].fullmatch(value) is not None)
-            or (type(value) is int and 1 <= value <= NUMBER_MAX)
+            or (name == "number" and type(value) is int and 1 <= value <= NUMBER_MAX)
         }
         return cls(act, kept)
 
