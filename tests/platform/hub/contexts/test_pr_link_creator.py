@@ -12,14 +12,14 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.contexts import linkstates, same, store
+from agent_hub.contexts import involvement, linkstates, same, store
 from agent_hub.crypto import context
 from agent_hub.operations import limits
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import completion, hub_booking, obligations
 from tests.platform.hub.autofix.support import without_auto_fix
 from tests.platform.hub.contexts.support import Checkpoints, error, job_context, link_pass, stored_states
-from tests.platform.hub.contexts.test_pr_link_same import KEYS, REPO, aliases, resolve, rotate, tag
+from tests.platform.hub.contexts.test_pr_link_same import KEYS, REPO, aliases, contended, resolve, rotate, tag
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.operations.support import Ops
@@ -232,6 +232,77 @@ def test_an_adopter_that_worked_on_the_pull_request_gives_the_link_up_too(ops: O
     assert holder(ops)[1] == creator
 
 
+@pytest.mark.parametrize("order", ["row first", "link first"])
+@pytest.mark.parametrize("same_task", [True, False])
+def test_the_link_of_later_work_registered_first_is_the_creator_s_too(ops: Ops, order: str, *, same_task: bool) -> None:
+    """The creator's device could not reach the hub, so the row of another session that only brought the base in came
+    first and made the link. The creator gets it in either order of its two requests, as an adoption's, and every
+    device reads it as the creator's; the other session's later work changes nothing."""
+    worker, creator = two(ops, same_task=same_task)
+    assert resolve(ops, worker, 1) == NEW
+    assert holder(ops)[1] == worker
+    if order == "link first":
+        assert [link(ops, creator) for _again in range(2)] == [NOT_YET] * 2
+        assert holder(ops)[1] == worker
+    before = len(audit_rows(ops.desk, store.LINKED))
+    assert row(ops, creator, "created") == NEW
+    assert [one[3] for one in audit_rows(ops.desk, store.LINKED)[before:]] == [{"epoch": 1, "replaced": True}]
+    assert link(ops, creator) == REPLAYED
+    assert resolve(ops, worker, 1) == NEW
+    assert holder(ops) == (ops.scene.sessions[creator][0], creator)
+    assert opened_as(ops, 1) == ["created"]
+    assert not told_as_adopted(ops)
+    assert found(ops, creator)
+
+
+def test_later_work_and_a_creation_at_once_leave_the_link_to_the_creator(ops: Ops) -> None:
+    """The row of a `github.merge_base` holds the workgroup's lock of `same` while the creator's row comes: that one
+    waits, sees the link and takes it over."""
+    worker, creator = two(ops)
+    creation = finished(ops, creator)
+    worked, _answer = ops.decide(worker, "github.merge_base")
+    ops.finish(worked)
+
+    later = registers(ops, creator, creation, "created")
+    contended(ops, registers(ops, worker, worked, "resolved_conflicts"), later)
+    assert holder(ops) == (ops.scene.sessions[creator][0], creator)
+
+
+def registers(ops: Ops, session: str, operation: str, role: str) -> Callable[[Any], None]:
+    """The registration of the session's row on a connection of the test, which decides when it commits."""
+
+    def run(connection: Any) -> None:
+        replayed = involvement.register(
+            connection,
+            cast(Any, _View()),
+            UUID(ops.device.id),
+            session_id=session,
+            operation_id=operation,
+            epoch=1,
+            tag=tag(1),
+            role=role,
+            sealed=sealed(ops, session),
+            now=ops.hub.clock(),
+            effects=Effects(),
+        )
+        assert not replayed
+
+    return run
+
+
+@pytest.mark.parametrize("role", sorted(involvement.LINKING))
+def test_every_row_that_links_waits_for_the_workgroup_s_lock(ops: Ops, role: str) -> None:
+    """Nothing but the workgroup's lock of `same` is held here, so a row that did not ask for it would not wait: each
+    role that may make the link asks for it before it reads the link."""
+    _task, session = ops.session()
+    kind = "github.merge_base" if role == "resolved_conflicts" else "github.create_pull_request"
+    operation, _answer = ops.decide(session, kind)
+    ops.finish(operation)
+    wg = UUID(ops.scene.wg)
+    contended(ops, lambda connection: same.serialize(connection, wg), registers(ops, session, operation, role))
+    assert holder(ops)[1] == session
+
+
 def test_an_adopter_s_own_link_under_a_newer_key_is_the_creator_s_as_well(ops: Ops) -> None:
     """The adopter's row carries the tag of the old key, its own link the tag of the new one: the creator's requests
     under the new key name both."""
@@ -308,16 +379,108 @@ def test_an_adoption_decided_to_be_the_creation_after_a_rotation_says_created(op
 
 
 def test_a_session_that_only_worked_on_the_pull_request_says_so(ops: Ops) -> None:
-    """Nothing linked the pull request before. Another session's creation is not this link's, and a link without a row
-    of its session says nothing."""
+    """Nothing linked the pull request before. Another session's creation under another key is not this link's, and a
+    link without a row of its session says nothing."""
     _task, session = ops.session()
     _other, creator = ops.session()
     assert resolve(ops, session, 1) == NEW
     assert opened_as(ops, 1) == ["worked"]
-    assert row(ops, creator, "created") == NEW
-    assert (holder(ops)[1], opened_as(ops, 1)) == (session, ["worked"])
+    rotate(ops, 2)
+    assert row(ops, creator, "created", 2) == NEW
+    assert (holder(ops)[1], holder(ops, 2)[1]) == (session, creator)
+    assert opened_as(ops, 1, 2) == ["worked", "created"]
     ops.desk.execute("DELETE FROM hub.pr_involvement WHERE session_id = %s", session)
-    assert opened_as(ops, 1) == [None]
+    assert opened_as(ops, 1, 2) == [None, "created"]
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "said"),
+    [
+        (7001, 7002, "adopted"),  # the repository was made anew under its name: another pull request of the number
+        (7001, 7001, "created"),  # the session's own pull request, found open again by an older runner
+        (None, 7002, "created"),  # an older device named no ID: as before the IDs were kept
+        (7001, None, "created"),
+    ],
+)
+@pytest.mark.parametrize("first", ["created", "adopted"])
+def test_a_creation_counts_only_for_the_pull_request_it_opened(
+    ops: Ops, before: int | None, after: int | None, said: str, first: str
+) -> None:
+    """The tags name a repository and a number, so a pull request of a repository made anew has those of the old one.
+    The session created one and later adopted another of the same number, and brought its base in under a newer key: the
+    hub tells the two by GitHub's ID. A creation after an adoption is the newer pull request's and counts."""
+    _task, session = ops.session()
+    second = "adopted" if first == "created" else "created"
+    for role, pull_id in ((first, before), (second, after)):
+        operation = finished(ops, session)
+        assert row(ops, session, role, operation=operation) == NEW
+        named(ops, operation, pull_id)
+        ops.hub.clock.advance(60)
+    rotate(ops, 2)
+    assert resolve(ops, session, 2, aliases=aliases(1)) == NEW
+    assert opened_as(ops, 1, 2) == [said if first == "created" else "created"] * 2
+
+
+def created_then_adopted(ops: Ops, session: str, before: int | None, after: int | None) -> None:
+    """The session created the pull request of GitHub's ID `before` and adopted that of `after` under the same tag."""
+    for role, pull_id in (("created", before), ("adopted", after)):
+        operation = finished(ops, session)
+        assert row(ops, session, role, operation=operation) == NEW
+        named(ops, operation, pull_id)
+        ops.hub.clock.advance(60)
+
+
+IDS = pytest.mark.parametrize(
+    ("before", "after", "anew"), [(7001, 7002, True), (7001, 7001, False), (None, 7002, False), (7001, None, False)]
+)
+"""GitHub's IDs of a session's creation and its later adoption, and whether they show a repository made anew."""
+
+
+@IDS
+def test_the_creation_of_an_older_pull_request_protects_no_link(
+    ops: Ops, before: int | None, after: int | None, *, anew: bool
+) -> None:
+    """The holder of the link created the pull request of the number in the old repository and only adopted the one of
+    the new repository: the link is the creator's of that one. Without two different IDs its creation counts."""
+    holding, creator = two(ops)
+    created_then_adopted(ops, holding, before, after)
+    assert holder(ops)[1] == holding
+    assert link(ops, creator) == (NOT_YET if anew else REFUSED)
+    assert row(ops, creator, "created") == NEW
+    assert holder(ops)[1] == (creator if anew else holding)
+
+
+@IDS
+def test_the_creation_of_an_older_pull_request_takes_no_link(
+    ops: Ops, before: int | None, after: int | None, *, anew: bool
+) -> None:
+    """The other way round: the session that asks for the link created the old repository's pull request only, so it
+    does not take the link of another adopter of the new one."""
+    adopter, asking = two(ops)
+    created_then_adopted(ops, asking, before, after)
+    assert row(ops, adopter, "adopted") == NEW
+    given_back(ops, adopter)
+    assert link(ops, asking) == (NOT_YET if anew else NEW)
+    assert holder(ops)[1] == (adopter if anew else asking)
+
+
+def named(ops: Ops, operation: str, pull_id: int | None) -> None:
+    """The task link of the operation's row in a listed core repository, with GitHub's ID of its pull request, as
+    `pulls.tasks.link_operation` keeps it."""
+    ops.desk.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds)"
+        " VALUES (gen_random_uuid(), %s, %s, now(), 'ok', 60) ON CONFLICT DO NOTHING",
+        ops.scene.org,
+        REPO.lower(),
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source,"
+        " at, pull_id) SELECT i.id, r.org_id, r.id, 4212, i.task_id, i.session_id, i.id, i.role, 'operation', i.at, %s"
+        " FROM hub.pr_involvement i, hub.core_repo r WHERE i.id = %s AND r.full_name = %s",
+        pull_id,
+        operation,
+        REPO.lower(),
+    )
 
 
 # --- what the lists of the two tasks count ----------------------------------------------------------------------------
