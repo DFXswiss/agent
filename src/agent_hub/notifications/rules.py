@@ -165,7 +165,7 @@ from agent_hub.jobs.turns import WAITS_MS, bound
 from agent_hub.notifications import pings, view
 from agent_hub.push import sender, store
 from agent_hub.sessions.derive import stands_still, unserved_subagents_sql
-from agent_hub.stream.bus import tell
+from agent_hub.stream.bus import tell_all
 from agent_hub.stream.publish import Audience, Published, publish
 from agent_hub.tasks import requests
 from agent_hub.whiteboards.projection import NOTIFY_ACTION, ORG, BoardEvent
@@ -1021,10 +1021,9 @@ def tell_rows(connection: Connection, rows: Iterable[Notification]) -> None:
     commit (`agent_hub.stream.service.StreamService._recounted`); a count that cannot be read here fails the
     transaction, which its caller does again."""
     listed = list(rows)
-    counts = {recipient: store.unread(connection, recipient) for recipient in {n.recipient_id for n in listed}}
-    for notification in listed:
-        data = replace(notification, unread=counts[notification.recipient_id]).frame()
-        tell(connection, Published(Audience("user", notification.recipient_id), FRAME, data))
+    counts = store.counted_of(connection, (n.recipient_id for n in listed))
+    frames = [(n.recipient_id, replace(n, unread=counts[n.recipient_id][0]).frame()) for n in listed]
+    tell_all(connection, [Published(Audience("user", person), FRAME, data) for person, data in frames])
 
 
 async def publish_rows_async(context: Any, rows: Iterable[Notification]) -> None:

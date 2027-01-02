@@ -9,15 +9,18 @@ from typing import Any
 
 import pytest
 
-from agent_hub.audit.chain import append_audits
+from agent_hub.audit.chain import append_audits, brief_audit_lock, try_audit_lock, wait_audit_lock
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.ids import is_uuid7
+from agent_hub.db.pool import transaction
 from agent_hub.jobs import runner
 from agent_hub.log.verify import verify_log
 from agent_hub.monitor import routes as monitor_routes
 from agent_hub.orgs import logs, rights
 from agent_hub.support import jobs, notify, people, projections, store
 from agent_hub.support import routes as support_routes
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.measuring.support import Heard, heard
 from tests.platform.hub.milestones.support import Board
 from tests.platform.hub.orgs.support import Actor, OrgDraft, World, new_id
 from tests.platform.hub.support.conftest import Roots
@@ -284,6 +287,11 @@ def told_orgs(world: Any) -> list[str]:
     return [org for (org,) in found]
 
 
+def noticed(listener: Heard) -> list[uuid.UUID]:
+    """The people whose browsers another hub process heard a notification for, sorted, each as often as it did."""
+    return sorted(item.audience.id for item in listener.items() if item.frame == "notification")
+
+
 def test_the_organizations_of_a_step_are_told_together(roots: Roots, world: World) -> None:
     """A step has the same number of statements however many organizations it tells, and each of them owes its own
     rotation, once."""
@@ -300,8 +308,7 @@ def test_the_organizations_of_a_step_are_told_together(roots: Roots, world: Worl
             assert (left, changes) == (orgs if step[0] == orgs[0] else step, 1)
             counted: Any = Counted(connection)
             told = people.tell(counted, root, due, step)
-        assert told is not None
-        assert told.orgs == step
+        assert told == step
         took.append(counted.statements)
     assert took[0] == took[1]
     assert world.rows("SELECT count(*) FROM hub.support_people_due") == [(0,)]
@@ -354,12 +361,12 @@ def test_an_organization_that_is_held_is_told_alone_after_the_others(
     other = world.hub.pool.getconn()
     other.execute("SELECT 1 FROM hub.org WHERE id = ANY(%s) FOR UPDATE", (held,))
 
-    def watched(connection: Any, root: bytes, due: uuid.UUID, step: list[uuid.UUID]) -> Any:
+    def watched(connection: Any, root: bytes, due: uuid.UUID, step: list[uuid.UUID], audited: bool) -> Any:
         if step == held[:1]:  # the first one told alone: the step before it left every held one on the row
             assert connection.execute("SELECT org_ids FROM hub.support_people_due").fetchall() == [(held,)]
             other.rollback()
-        answer = tell(connection, root, due, step)
-        asked.append((step, None if answer is None else answer.orgs))
+        answer = tell(connection, root, due, step, audited)
+        asked.append((step, answer))
         return answer
 
     monkeypatch.setattr(people, "tell", watched)
@@ -369,6 +376,147 @@ def test_an_organization_that_is_held_is_told_alone_after_the_others(
         other.rollback()
         world.hub.pool.putconn(other)
     assert asked == [(orgs, free), *(([org], [org]) for org in held)]
+    assert told_orgs(world) == [draft.id for draft in drafts]
+
+
+def test_a_step_holds_no_organization_while_it_waits_for_the_audit_lock(
+    roots: Roots, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another writer holds the audit lock and then waits for an organization of the step, as the confirmation of an
+    own agent does: the step gave its organizations back, so nobody waits in a circle, and then all are told once."""
+    person = world.user()
+    roots.support(person)
+    drafts = released_orgs(world, 3, [person])
+    roots.leave(person)
+    turns: list[Any] = []
+    with world.hub.pool.connection() as other:
+        wait_audit_lock(other)
+
+        def turn(connection: Any) -> None:
+            if not turns:
+                other.execute("SELECT 1 FROM hub.org FOR UPDATE NOWAIT")
+                other.commit()
+            turns.append(connection)
+            brief_audit_lock(connection)
+
+        monkeypatch.setattr(jobs, "brief_audit_lock", turn)
+        assert jobs.tell_people(world.hub.app.state.hub) == 3
+    assert len(turns) == 1
+    assert told_orgs(world) == [draft.id for draft in drafts]
+    assert world.rows("SELECT count(*) FROM hub.audit WHERE action = 'support.people'") == [(3,)]
+
+
+def test_a_single_organization_is_waited_for_without_the_audit_lock(
+    roots: Roots, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Held when the audit lock is taken first: the lock is given back before the organization is waited for."""
+    person = world.user()
+    roots.support(person)
+    (draft,) = released_orgs(world, 1, [person])
+    roots.leave(person)
+    tell = people.tell
+    asked: list[bool] = []
+    with world.hub.pool.connection() as audit, world.hub.pool.connection() as holder:
+        wait_audit_lock(audit)
+
+        def watched(connection: Any, root: bytes, due: uuid.UUID, step: list[uuid.UUID], audited: bool) -> Any:
+            if audited:
+                holder.execute("SELECT 1 FROM hub.org FOR UPDATE")
+            elif asked:
+                try_audit_lock(holder)  # free again: it raises while another holds it
+                holder.commit()
+            asked.append(audited)
+            return tell(connection, root, due, step, audited)
+
+        def turn(connection: Any) -> None:
+            audit.commit()
+            brief_audit_lock(connection)
+
+        monkeypatch.setattr(people, "tell", watched)
+        monkeypatch.setattr(jobs, "brief_audit_lock", turn)
+        assert jobs.tell_people(world.hub.app.state.hub) == 1
+    assert asked == [False, True, False]
+    assert told_orgs(world) == [draft.id]
+
+
+def test_a_step_whose_lock_stays_held_is_left_whole_to_the_next_pass_at_once(
+    roots: Roots, world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    person = world.user()
+    roots.support(person)
+    drafts = released_orgs(world, 2, [person])
+    roots.leave(person)
+    monkeypatch.setattr(jobs, "TURNS", 2)
+    woken = runner.wakes(people.JOB)
+    with world.hub.pool.connection() as other:
+        wait_audit_lock(other)
+        assert jobs.tell_people(world.hub.app.state.hub) == 0
+        other.commit()
+    assert runner.wakes(people.JOB) == woken + 1
+    assert "2 organization(s) wait, their locks are held" in caplog.text
+    assert world.rows("SELECT cardinality(org_ids) FROM hub.support_people_due") == [(2,)]
+    assert jobs.tell_people(world.hub.app.state.hub) == 2
+    assert told_orgs(world) == [draft.id for draft in drafts]
+
+
+def test_the_notices_reach_every_hub_with_the_commit_also_when_the_process_ends_right_after_it(
+    roots: Roots, world: World, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing is left to send after the commit that takes the organizations off the row."""
+
+    class Ended(BaseException):
+        """The end of the process."""
+
+    class Ending:
+        """A transaction whose process ends right after the commit that told the organizations."""
+
+        def __init__(self, pool: Any) -> None:
+            self.inner = transaction(pool)
+
+        def __enter__(self) -> Any:
+            self.connection: Any = self.inner.__enter__()
+            return self.connection
+
+        def __exit__(self, *error: Any) -> Any:
+            due = self.connection.execute("SELECT 1 FROM hub.support_people_due").fetchone()
+            ended = self.inner.__exit__(*error)
+            if due is None:
+                raise Ended
+            return ended
+
+    person = world.user()
+    roots.support(person)
+    drafts = released_orgs(world, 3, [person])
+    roots.leave(person)
+    with heard(migrated_db.writer_url) as listener:
+        with monkeypatch.context() as ending:
+            ending.setattr(jobs, "transaction", Ending)
+            with pytest.raises(Ended):
+                jobs.tell_people(world.hub.app.state.hub)
+        assert noticed(listener) == sorted(uuid.UUID(draft.founder.id) for draft in drafts)
+        assert jobs.tell_people(world.hub.app.state.hub) == 0
+    assert told_orgs(world) == [draft.id for draft in drafts]
+
+
+def test_a_count_that_cannot_be_read_leaves_the_organizations_due(
+    roots: Roots, world: World, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without the unread count there is no frame: nothing is committed, and the next pass tells each once."""
+    person = world.user()
+    roots.support(person)
+    drafts = released_orgs(world, 3, [person])
+    roots.leave(person)
+
+    def broken(_connection: object, _users: object) -> dict[uuid.UUID, tuple[int, int]]:
+        raise RuntimeError("the count cannot be read")
+
+    with heard(migrated_db.writer_url) as listener:
+        with monkeypatch.context() as failing:
+            failing.setattr("agent_hub.push.store.counted_of", broken)
+            assert jobs.tell_people(world.hub.app.state.hub) == 0
+        assert (noticed(listener), told_orgs(world)) == ([], [])
+        assert jobs.tell_people(world.hub.app.state.hub) == 3
+        assert noticed(listener) == sorted(uuid.UUID(draft.founder.id) for draft in drafts)
     assert told_orgs(world) == [draft.id for draft in drafts]
 
 
@@ -429,10 +577,10 @@ def test_a_release_row_without_its_org_is_skipped(desk: Desk, roots: Roots, worl
 
 
 def test_an_append_tells_no_organization_itself_and_wakes_the_job(
-    desk: Desk, roots: Roots, world: Any, published: Any
+    desk: Desk, roots: Roots, world: Any, migrated_db: HubDatabase
 ) -> None:
     """The append stores one row however many organizations have a release and wakes the job after its commit; without a
-    release there is no row and no wake. The job publishes the notifications (ADR-096 section 5)."""
+    release there is no row and no wake. The job sends the notifications (ADR-096 section 5)."""
     person = world.user()
     before = runner.wakes(people.JOB)
     roots.support(person)
@@ -452,9 +600,9 @@ def test_an_append_tells_no_organization_itself_and_wakes_the_job(
     assert runner.wakes(people.JOB) == before + 1
     due = desk.rows("SELECT joined_ids, left_ids, org_ids FROM hub.support_people_due")
     assert due == [([], [uuid.UUID(person.id)], orgs)]
-    published.clear()
-    assert tell_people(desk) == len(orgs)
-    frames = [item.data["ref"] for item in published.items() if item.frame == "notification"]
+    with heard(migrated_db.writer_url) as listener:
+        assert tell_people(desk) == len(orgs)
+        frames = [item.data["ref"] for item in listener.items() if item.frame == "notification"]
     assert frames == [f"left:{person.id}"]
 
 
@@ -480,7 +628,7 @@ def test_an_organization_that_fails_or_is_held_waits_and_the_others_are_told(
     root = desk.hub.app.state.hub.config.platform_root_key
     with desk.hub.pool.connection() as other, other.transaction():
         (row,) = people.waiting(other, None)
-        assert people.tell(other, root, row.due, [gone]) == ([gone], [])
+        assert people.tell(other, root, row.due, [gone]) == [gone]
         assert tell_people(desk) == 0
     # a later change, behind the page of the row that fails
     monkeypatch.setattr(people, "PAGE_ROWS", 1)

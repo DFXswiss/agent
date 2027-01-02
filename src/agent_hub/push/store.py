@@ -164,10 +164,8 @@ def counted(connection: Any, user: UUID) -> tuple[int, int]:
 
 
 def counted_of(connection: Any, users: Iterable[UUID]) -> dict[UUID, tuple[int, int]]:
-    """`counted` of many users, in one statement however many they are; none without a user."""
+    """`counted` of many users, in one statement however many they are."""
     wanted = set(users)
-    if not wanted:
-        return {}
     rows = connection.execute(
         "SELECT u.id, c.unread, (extract(epoch FROM transaction_timestamp()) * 1000000)::bigint"
         " FROM unnest(%s::uuid[]) AS u(id) CROSS JOIN LATERAL (SELECT count(*) AS unread FROM hub.notification"
