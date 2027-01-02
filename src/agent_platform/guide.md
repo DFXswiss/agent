@@ -3636,7 +3636,12 @@ agent-platform telegram link --request <request_id> --wait 60
 agent-platform telegram unlink <telegram_user_id>
 agent-platform telegram disconnect
 agent-platform telegram test   # one test message of the monitors' alerts, through the orchestrator (ADR-1495)
+agent-platform telegram messages --limit 20   # what the linked accounts wrote, newest last (full access only)
 ```
+
+`telegram messages` is for you when your user gave you full access: it reads the prompts of the hosted orchestrator's task that came from a linked Telegram account, verified and opened with your own key, and answers them with their texts (`--before <next_before>` for older ones).
+With another kind of access it reads nothing (`full_access_needed`).
+It sends nothing to Telegram: answer as your user does on the platform, with `agent-platform task prompt --task <task_id> --text "…"` to the orchestrator, whose answers go to the linked chats.
 
 A monitor that has had no successful run for its stale time is told to the linked chats through the hosted
 orchestrator, which passes the hub's text on word for word (ADR-1495): `Monitor #<n> läuft seit <HH:MM> nicht mehr:
