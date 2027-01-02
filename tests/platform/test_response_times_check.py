@@ -317,6 +317,26 @@ def test_a_row_without_a_route_is_named_and_does_not_decide(root: Path, capsys: 
     )
 
 
+@pytest.mark.parametrize(("maximum", "reason"), [(",", "no_maximum"), ("x,why", "no_maximum"), ("900,", "no_reason")])
+@pytest.mark.parametrize("measured", [f"3.0,{FRESH}", "0,0"])
+def test_a_row_without_a_route_is_held_to_its_maximum_like_every_other_row(
+    root: Path, capsys: pytest.CaptureFixture[str], maximum: str, reason: str, measured: str
+) -> None:
+    """No measurement is due for it, but the maximum of every row of the file is judged."""
+    other = "POST (unmatched)"
+    assert judged(root, f"{other},{measured},,{maximum}", *ROWS) == 1
+    assert out(root)["reasons"] == {reason: [other]}
+    assert out(root)["rows_without_route"] == [other]
+    assert f"## 1 {check.REASONS[reason][0]}\n\nWhat to do: {check.REASONS[reason][1]}.\n\n- `{other}`\n" in (
+        capsys.readouterr().out
+    )
+    # after the routes of the same reason, and not at all with a maximum that passes
+    assert judged(root, ROWS[0], f"{B},3.0,{FRESH},,{maximum}", ROWS[2], f"{other},{measured},,{maximum}") == 1
+    assert out(root)["reasons"] == {reason: [B, other]}
+    assert judged(root, f"{other},{measured},,900,why", *ROWS) == 0
+    assert out(root)["reasons"] == {}
+
+
 def test_a_row_of_measured_work_is_judged_like_a_route(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """`measured-work.csv` beside the file names work that is no route; its row is due like a route's, also in a
     commit, whose files hold the work file as well."""

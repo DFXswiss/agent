@@ -21,6 +21,7 @@ It extends `WORK-THROUGH-HANDOVER.md`; everything it says of a continuation hold
   So the refusal of an earlier registration that the runner reads after the prompt was registered again releases none of its jobs.
 - When the guest refuses the registration itself, the attempt bound before it is bound again, since the guest took nothing of this one.
   A refusal of that earlier attempt read in the meantime is stored with it (`agent_runner.credentials.acting.RETRIES`, raise file `runner_raises/PR-5236.json` of both packages), so its jobs are handed at once.
+  When only the reply to the commit that stored the guest's answer was lost, the runner stores it once more, and a refusal the row carries by then stays (#5700).
 - Limit: when the answers to two registrations are lost and the third is `409 id_conflict`, the guest holds the first attempt while the second stays bound.
   The refusal of the first then releases no job, so the jobs wait for the acceptance or for `PENDING_S` (15 minutes) of the session's rest.
 - Once the refusal was read, the guest holds nothing of the prompt (#5229).
@@ -30,7 +31,7 @@ It extends `WORK-THROUGH-HANDOVER.md`; everything it says of a continuation hold
   When the guest answers the next registration `409 id_conflict` or `409 state_conflict`, it may hold or have accepted another one, so the jobs wait.
   No refusal without an attempt counts then, whether it was read before that registration, while it was under way or after it: the attempt of that registration stays bound, which the guest never names.
   The wait ends with the acceptance or after `PENDING_S` (15 minutes) of the session's rest.
-- The runner version rises by the raise files `runner_raises/PR-4786.json`, `runner_raises/PR-5229.json`, `runner_raises/PR-5521.json` and `runner_raises/PR-5599.json` of both packages (kind `rule`); the minimum runner version stays.
+- The runner version rises by the raise files `runner_raises/PR-4786.json`, `runner_raises/PR-5229.json`, `runner_raises/PR-5521.json`, `runner_raises/PR-5599.json` and `runner_raises/PR-5700.json` of both packages (kind `rule`); the minimum runner version stays.
 
 ## Compatibility
 

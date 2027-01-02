@@ -43,26 +43,26 @@ def named(connection: Any, orgs: Sequence[UUID], repo: str, head: str) -> list[R
     return [(row_id, str(sha)) for row_id, sha in found]
 
 
-class Told:
+class Told[T: (UUID, Row)]:
     """The rows the job still has to bring up to date, in this process alone: each once, however many checks of its
-    head arrive."""
+    head arrive or reads find it locked (`outside_merge.OWN`)."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._rows: set[Row] = set()
+        self._rows: set[T] = set()
 
-    def add(self, rows: Collection[Row]) -> None:
+    def add(self, rows: Collection[T]) -> None:
         with self._lock:
             self._rows.update(rows)
 
-    def take(self) -> list[Row]:
+    def take(self) -> list[T]:
         """The rows told since the last call."""
         with self._lock:
             rows, self._rows = self._rows, set()
         return sorted(rows)
 
 
-TOLD = Told()
+TOLD: Told[Row] = Told()
 """The rows of the hub process."""
 
 

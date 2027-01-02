@@ -62,10 +62,10 @@ index `audit_task_rare` the read `NEWEST_SWITCH` uses, so they count by the tabl
 SWITCHES = 200_000
 """Model switches of other tasks (`session.model_switched`, the rows of `audit_task_rare`)."""
 HUB_LINE = re.compile(
-    r"hub\.request method=(\w+) route=(\S+) kind=\w+ status=(\d+) ms=([0-9.]+) budget=\w+ statements=(\d+)"
-    r" db_ms=([0-9.]+)"
+    r"hub\.request method=(\w+) route=(\S+) kind=\w+ status=(\d+) ms=([0-9.]+) max_ms=[0-9.]+"
+    r" budget=(?P<budget>\w+) statements=(\d+) db_ms=([0-9.]+)"
 )
-"""The hub's line of one request (`agent_hub.http.timing.RequestClock`)."""
+"""The hub's line of one request (`agent_hub.http.timing.RequestClock`); `budget` is `ok` or `over`."""
 CODEX = {"agent_program": "codex-app-server", "provider_family": "openai", "access_kind": "subscription"}
 MEASURED = "monitor"
 """The first transition reason the reset gives an orchestrator session a measured request placed, as
@@ -103,12 +103,14 @@ def _history(owner: psycopg.Connection[Any], keys: Keys, task: str, n: int, *, s
 
 
 def _at_hub(caplog: pytest.LogCaptureFixture, route: str) -> list[tuple[float, int, float]]:
-    """Every answered request of `route` (`POST /v1/...`) as the hub timed it: `(ms, statements, db ms)`."""
+    """Every answered request of `route` (`POST /v1/...`) as the hub timed it: `(ms, statements, db ms)`; none of them
+    over its budget by the hub's own judgement."""
     found = []
     for record in caplog.records:
         line = HUB_LINE.search(record.getMessage())
         if line is not None and f"{line.group(1)} {line.group(2)}" == route and line.group(3).startswith("2"):
-            found.append((float(line.group(4)), int(line.group(5)), float(line.group(6))))
+            assert line["budget"] == "ok", line.group(0)
+            found.append((float(line.group(4)), int(line.group(6)), float(line.group(7))))
     return found
 
 
