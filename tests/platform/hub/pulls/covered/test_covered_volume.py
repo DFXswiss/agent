@@ -183,6 +183,28 @@ def batches_that_write(full: World, owner: psycopg.Connection[Any]) -> None:
         assert full.one(WRITTEN_ROWS, f"second-org/{prefix}%") == expected
 
 
+def paused_and_back(connection: Any, org: UUID, now: Any) -> None:
+    """The budget holds the reader before the first read of every repository of the page, and of none any more
+    (`store.PAUSED`, which takes the rows it writes in the order of their names)."""
+    every = [repo for _name, repo, _current in repos.countable(connection, org, now)]
+    store.write_paused(connection, org, every)
+    assert {reason for _name, reason in repos.pending(connection, org)} == {repos.BUDGET_PAUSE}
+    store.write_paused(connection, org, [])
+    assert {reason for _name, reason in repos.pending(connection, org)} == {repos.NOT_READ_YET}
+
+
+def record(figures: timing.Timings, work: str, *ran: str) -> int:
+    """Hand the slowest run of each statement of `figures` to the row `WORK <work>` (`measured`), the slowest first;
+    how many statements. Each statement of `ran` is among them."""
+    kept = sorted(figures.snapshot().statements, key=lambda item: item.largest, reverse=True)
+    digests = {item.shape.digest for item in kept}
+    for statement in ran:
+        assert timing.shape_of(statement).digest in digests, statement
+    for item in kept:
+        measured(work, item.largest, "statement " + " ".join(item.shape.text.split())[:110])
+    return len(kept)
+
+
 def test_every_statement_at_the_size_of_the_page(
     full: World, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -195,12 +217,7 @@ def test_every_statement_at_the_size_of_the_page(
             assert len(repos.countable(connection, org, now)) == REPOS
             repos.unreadable(connection, org)
             assert len(repos.pending(connection, org)) == REPOS
-            # the budget holds the reader before the first read of every repository, and of none any more
-            every = [repo for _name, repo, _current in repos.countable(connection, org, now)]
-            store.write_paused(connection, org, every)
-            assert {reason for _name, reason in repos.pending(connection, org)} == {repos.BUDGET_PAUSE}
-            store.write_paused(connection, org, [])
-            assert {reason for _name, reason in repos.pending(connection, org)} == {repos.NOT_READ_YET}
+            paused_and_back(connection, org, now)
             # what the job stores of the repositories outside the figures, and the one row a request reads of it
             assert repos.totals(connection, org) == (0, REPOS)
             shown.keep_outside(connection, org)
@@ -245,13 +262,8 @@ def test_every_statement_at_the_size_of_the_page(
     assert full.one(NAMED_BIG) == (repos.READ,)
     batches_that_write(full, owner)
 
-    kept = sorted(figures.snapshot().statements, key=lambda item: item.largest, reverse=True)
-    assert len(kept) > 15
-    digests = {item.shape.digest for item in kept}
-    for statement in (repos.SEEN_NEW, repos.SEEN, repos.DELETED, repos.KNOWN_NAMES, repos.HELD, store.PAUSED):
-        assert timing.shape_of(statement).digest in digests, statement
-    for item in kept:
-        measured("covered.statements_at_size", item.largest, "statement " + " ".join(item.shape.text.split())[:110])
+    written = (repos.SEEN_NEW, repos.SEEN, repos.DELETED, repos.KNOWN_NAMES, repos.HELD, store.PAUSED)
+    assert record(figures, "covered.statements_at_size", *written) > 15
 
 
 @pytest.mark.parametrize("name", ["DUE", "MARK_HEAD", "OPEN"])
@@ -446,6 +458,7 @@ def job_insert(connection: Any, org: UUID, statement: str, names: Sequence[str],
 
 def insert(
     pool: Any,
+    *,
     org: UUID,
     statement: str,
     names: Sequence[str],
@@ -491,8 +504,9 @@ def inside_inserts(full: World, kept: Callable[[str, str, int], None]) -> dict[s
                 names = [f"{stem}-{number:03}" for number in range(repos.WRITE)]
                 both, inserted = threading.Barrier(2), threading.Event()
                 lasted = None if waited else holds.setdefault(statement, [])
-                given = (full.pool, UUID(ORG), statement, names, now, both, inserted, lasted)
-                thread = threading.Thread(target=insert, args=given)
+                job = {"org": UUID(ORG), "statement": statement, "names": names, "now": now}
+                given = {**job, "both": both, "inserted": inserted, "lasted": lasted}
+                thread = threading.Thread(target=insert, args=(full.pool,), kwargs=given)
                 thread.start()
                 both.wait(5)
                 if waited:
@@ -581,15 +595,21 @@ WHERE k.id = p.repo_id AND k.k % 2 = 0 AND p.state = 'open'
 """
 """The hub keeps only what the platform created of every repository, each with an ID of GitHub, and every open pull
 request of every second repository ended."""
+UNCREATED = (
+    "SELECT count(*) FROM hub.covered_repo c WHERE NOT EXISTS (SELECT 1 FROM hub.covered_pull p"
+    " WHERE p.repo_id = c.id AND p.platform AND p.state = 'open')"
+)
+"""The repositories without an open pull request the platform created."""
 
 
 def test_the_take_over_of_every_pull_request_the_platform_created(
     full: World, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The job `pulls.covered_created` (ADR-4675) at the same size: a third of all pull requests is one of a session.
-    Then the hub keeps only what the platform created of every repository, and the last such pull request of every
-    second one ended: a pass retires those (`created.RETIRED`), which looks for another row of the same repository by
-    GitHub's ID for each of them. The slowest run of each statement goes to the row `WORK covered.created_job`."""
+    Then the hub keeps only what the platform created of every repository, and every open pull request of every
+    second one ended: a pass retires each repository without an open pull request the platform created, more than
+    half of them (`created.RETIRED`), and looks for another row of the same repository by GitHub's ID for each.
+    The slowest run of each statement goes to the row `WORK covered.created_job`."""
     owner.execute(REGISTRATIONS, {"sealed": "I" * 378 + "Q", "at": full.clock() - timedelta(days=1)})
     owner.execute("ANALYZE hub.pr_involvement")
     figures = timing.Timings()
@@ -602,11 +622,10 @@ def test_the_take_over_of_every_pull_request_the_platform_created(
     for statement in ENDING.split(";\n"):
         owner.execute(statement)
     assert created.run_job(full.context) == 0
-    assert full.one("SELECT count(*) FROM hub.covered_repo WHERE state = 'retired'") == (REPOS // 2,)
-    kept = sorted(figures.snapshot().statements, key=lambda item: item.largest, reverse=True)
-    assert timing.shape_of(created.RETIRED).digest in {item.shape.digest for item in kept}
-    for item in kept:
-        measured("covered.created_job", item.largest, "statement " + " ".join(item.shape.text.split())[:110])
+    (retired,) = full.one("SELECT count(*) FROM hub.covered_repo WHERE state = 'retired'")
+    assert full.one(UNCREATED) == (retired,)
+    assert REPOS // 2 <= retired < REPOS
+    record(figures, "covered.created_job", created.RETIRED)
     given = {"at": created.EPOCH, "id": created.NOBODY, "limit": created.BATCH}
     plan = "\n".join(row[0] for row in owner.execute("EXPLAIN " + created.INVOLVED, given).fetchall())
     assert "pr_involvement_created" in plan, plan

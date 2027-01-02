@@ -173,8 +173,9 @@ def inside_inserts(ops: Ops, org: UUID, now: Any, registered: Callable[[str, str
                 names = [f"{stem}-{number:03}" for number in range(repos.WRITE)]
                 both, inserted = threading.Barrier(2), threading.Event()
                 lasted: list[float] | None = None if waited else []
-                given = (ops.hub.pool, org, statement, names, now, both, inserted, lasted)
-                thread = threading.Thread(target=insert, args=given)
+                job = {"org": org, "statement": statement, "names": names, "now": now}
+                given = {**job, "both": both, "inserted": inserted, "lasted": lasted}
+                thread = threading.Thread(target=insert, args=(ops.hub.pool,), kwargs=given)
                 thread.start()
                 both.wait(5)
                 if waited:

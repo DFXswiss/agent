@@ -430,7 +430,15 @@ def readerless(world: World) -> Any:
 def paused(world: World) -> Any:
     two_rows(world, "covered")  # neither was read completely yet, and the budget holds the reader before both
     ids = [row[0] for row in world.writer.execute("SELECT id FROM hub.covered_repo").fetchall()]
-    return lambda connection: store.write_paused(connection, ORG, ids)
+
+    def work(connection: Any) -> None:
+        # whatever plan the database picks: an update alone that went by the index of the names would take the rows
+        # in that index's order, which is the order of the names only in a database that compares text by its bytes
+        connection.execute("SET LOCAL enable_indexscan = off")
+        connection.execute("SET LOCAL enable_bitmapscan = off")
+        store.write_paused(connection, ORG, ids)
+
+    return work
 
 
 @pytest.mark.parametrize("scene", [deleted, retired, revived, readerless, paused])

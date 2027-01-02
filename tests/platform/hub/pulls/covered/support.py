@@ -33,8 +33,7 @@ OTHER = "b" * 40
 Connection = psycopg.Connection[Any]
 
 BLOCKED = (
-    "SELECT count(*) FROM unnest(%s::integer[]) AS worker(pid)"
-    " WHERE %s = ANY(pg_catalog.pg_blocking_pids(worker.pid))"
+    "SELECT count(*) FROM unnest(%s::integer[]) AS worker(pid) WHERE %s = ANY(pg_catalog.pg_blocking_pids(worker.pid))"
 )
 """How many of these backends wait for a lock the backend of that PID holds, by the database's own word of who blocks
 whom. It reads the locks as they are now, also inside an open transaction of the asking connection."""
