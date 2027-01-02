@@ -244,9 +244,11 @@ def _listed(
     way = "ASC" if oldest else "DESC"
     behind = "" if page.before is None else f" AND (i.at, i.task_id) {'>' if oldest else '<'} (%s, %s)"
     cursor = page.before or ()
-    table, key, total = "pr_task_part", stored[0], int(found[0][3])
+    table, key = "pr_task_part", stored[0]
+    total: int | None = int(found[0][3])
     if len(stored) > 1:
-        table, key, total = "pr_same_part", *_same(connection, found)
+        table = "pr_same_part"
+        key, total = _same(connection, found)
     if total is None:
         asked = involvement.columns(stored)
         query = _APART.format(behind=behind, way=way)

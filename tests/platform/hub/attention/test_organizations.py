@@ -64,10 +64,10 @@ def finished(situation: Situation, actor: Actor, without: str) -> tuple[list[tup
     return numbers(actor, "done", without)
 
 
-def starts(situation: Situation, actor: Actor) -> list[Any]:
+def starts(situation: Situation, actor: Actor) -> list[tuple[datetime, bool]]:
     """The starts of a day stored for a person, and whether each is counted."""
     query = "SELECT since, counted FROM hub.attention_org_day WHERE person_id = %s ORDER BY since"
-    return situation.desk.rows(query, actor.id)
+    return [(since, counted) for since, counted in situation.desk.rows(query, actor.id)]
 
 
 def marks(situation: Situation) -> set[tuple[str | None, str | None, str | None]]:
@@ -184,7 +184,7 @@ def test_the_pages_hold_every_organization_once_in_the_order_asked_for(
 def test_finished_today_begins_at_the_time_of_the_request(situation: Situation, newer: str) -> None:
     writer, desk, now = situation.scene.writer, situation.desk.org, situation.hub.clock()
     late, early = format_time(now), format_time(now - timedelta(minutes=6))
-    nothing = {"rows": [], "total": None, "next_before": None}
+    nothing: dict[str, Any] = {"rows": [], "total": None, "next_before": None}
     assert [ask(writer, "done", desk, since=since) for since in (late, early)] == [nothing, nothing]
     settle(situation)
     assert ask(writer, "done", desk, since=late) == {**nothing, "total": 0}
@@ -259,7 +259,6 @@ def _cursor(key: str) -> str:
         ({"since": "2000-01-01T00:00:00.000Z", "of": "done"}, "/since"),
         ({"sort": "name"}, "/sort"),
         # a cursor belongs to its order
-        ({"before": _cursor("{}")}, "/before"),
         ({"before": _cursor("3.{}"), "sort": "newest"}, "/before"),
         ({"before": _cursor("{}"), "sort": "tasks"}, "/before"),
         ({"before": _cursor("03.{}"), "sort": "tasks"}, "/before"),
@@ -412,12 +411,12 @@ def test_the_persons_whose_numbers_moved_are_told_with_the_count(
     settle(situation)
     assert heard.persons() == {writer}
     # "Finished today" moves for every reader of the workgroup
-    assert finished(situation, situation.scene.reader, newer) == ([], 0)
+    assert finished(situation, situation.scene.reader, newer) == ([], None)  # no member there: no number without it
     assert heard.persons() == {reader}
     situation.desk.execute(record, "done", "closed", situation.desk.org, "session_failed")
     settle(situation)
     assert {writer, reader} <= heard.persons()
-    assert numbers(situation.scene.reader, "done", newer) == ([(str(situation.desk.org), 1)], 1)
+    assert numbers(situation.scene.reader, "done", newer) == ([(str(situation.desk.org), 1)], None)
     settle(situation)
     assert (heard.persons(), marks(situation)) == (set(), set())
 

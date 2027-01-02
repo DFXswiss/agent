@@ -47,9 +47,8 @@ export function useElsewhere(
   const shown = usePageShown();
   const list = usePagedList(read, orgKey, turn);
   const { answered, code } = list;
-  useEffect(() => {
-    if (shown && asked !== turn && answered === turn) setTurn(asked);
-  }, [shown, asked, turn, answered]);
+  // the read before ended: the next one begins with this render
+  if (shown && asked !== turn && answered === turn) setTurn(asked);
   const again = useCallback(() => setAsked((value) => value + 1), []);
   const pulses = useStore((state) => state.attentionOrgs.pulses, app.store);
   const seen = useRef(pulses);
