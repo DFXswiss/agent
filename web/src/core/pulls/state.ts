@@ -59,6 +59,25 @@ export function listLoading(store: Store, key: string, keep = false): void {
   });
 }
 
+/** What the last read that wrote a list left in it: its status, never "loading", and the code of a failure. */
+export type ListSettled = Pick<LinkList, 'status' | 'code'>;
+
+/** A read of the list was ended before its answer, because nobody needs it any more, and no other read of the list
+ *  runs (`core/pulls/links.ts` `ended`): while the list still says that it is being read, it is as the last read that
+ *  wrote left it (`settled`; null for a list no read ever wrote, which is gone again), so no list stays "loading" with
+ *  no read running. That is not the state the ended read found: it may have found the "loading" of a read before it
+ *  that has ended without writing since. */
+export function listStopped(store: Store, key: string, settled: ListSettled | null): void {
+  store.update('pulls', (state) => {
+    const list = state.lists[key];
+    if (list === undefined || list.status !== 'loading') return state;
+    if (settled === null) {
+      return { ...state, lists: Object.fromEntries(Object.entries(state.lists).filter(([name]) => name !== key)) };
+    }
+    return { ...state, lists: { ...state.lists, [key]: { ...list, status: settled.status, code: settled.code } } };
+  });
+}
+
 export function listFailed(store: Store, key: string, code: string): void {
   store.update('pulls', (state) => ({
     ...state,
