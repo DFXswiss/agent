@@ -1123,7 +1123,8 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     Since the owner's decision of 2026-12-15 the operator may also remove by hand (`agent-hub storage-cleanup`) the complete checkpoints above 32 MiB sealed before 2026-12-11 and the logs taken before 2026-12-13 of tasks no session works on, and then their archived chunks (ADR-111, second addendum 2026-12-15).
     Quota sums count every object of the org in the live table (except a released `workspace` object)
 - Table: `context_chunk`
-  - Columns: (`object_id` → `context_object` on delete cascade, `chunk_index`) PK, `ct` bytea NULL (the sealed chunk of a row stored before [ADR-5846](../adr/5846-the-bytes-of-context-objects-lie-outside-the-database.md), `04-crypto.md` §4.11), `sha256` bytea, `size` integer NULL (the sealed bytes; set for the place `store`), `place` text default `column` CHECK in (`column`,`store`)
+  - Columns: (`object_id` → `context_object` on delete cascade, `chunk_index`) PK, `ct` bytea NULL (the sealed chunk of a row stored before ADR-5846, `04-crypto.md` §4.11), `sha256` bytea,
+    `size` integer NULL (the sealed bytes; set for the place `store`), `place` text default `column` CHECK in (`column`,`store`)
   - Notes: since [ADR-5846](../adr/5846-the-bytes-of-context-objects-lie-outside-the-database.md) (migration `20270102141400_context_bytes_outside`) the sealed bytes of a chunk lie in the hub's store outside the database (`AGENT_HUB_BLOB_STORE_DIR`, `agent_hub.storage.blobs`), under the kind `context`, the object's ID and the index; the row is their reference, hash and size, and `ct` is NULL (check `context_chunk_place`).
     The bytes are written before the row and returned only when they have the row's SHA-256 and size.
     A row of the place `column` was stored before and keeps its bytes in `ct`.
