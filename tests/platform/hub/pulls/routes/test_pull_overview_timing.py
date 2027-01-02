@@ -496,9 +496,12 @@ def test_a_first_save_at_the_volume_tells_its_counts_within_one_second(
     hub, ident = desk.hub.app.state.hub, UUID(str(org))
     told: list[tuple[float, list[UUID]]] = []
     wholes: list[float] = []
+    parts: list[tuple[float, float]] = []
+    figures = timing.Timings()
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(frames, "counted", lambda orgs: told.append((time.perf_counter(), list(orgs))))
         patch.setattr(nextstore, "wake", lambda name, after=0.0: False)  # no job loop runs in a test
+        patch.setattr(shown, "settle", timing.owned("job", nextstore.SAVED_JOB, shown.settle))
         for _ in range(FIRST_SAVES):
             for statement in UNSET:
                 owner.execute(statement, {"org": org})
@@ -508,10 +511,22 @@ def test_a_first_save_at_the_volume_tells_its_counts_within_one_second(
             began = time.perf_counter()
             response = admin.put(path, json={"repos": SETTING})
             assert response.status_code == 200, response.text
-            nextstore.settle_saved(hub)  # the run the save woke
+            requested = time.perf_counter()
+            with pytest.MonkeyPatch.context() as timed:
+                timed.setattr(timing, "TIMINGS", figures)
+                nextstore.settle_saved(hub)  # the run the save woke
             assert [orgs for _at, orgs in told] == [[ident]], told  # one frame with the counts, of the saved setting
             wholes.append(told[0][0] - began)
+            parts.append((requested - began, told[0][0] - requested))
             assert nextstore.SAVED.take() == []  # settled in its first run
+    found_figures = figures.snapshot()
+    assert found_figures.failures == 0
+    for one in sorted(found_figures.statements, key=lambda one: one.largest, reverse=True)[:6]:
+        print(f"  first save: {one.largest * 1000:6.1f} ms of {one.count}: {one.shape.text[:100]!r}")
+    print(
+        "a first save at the volume, the request and the settlement, in ms:",
+        [(round(request * 1000, 1), round(settlement * 1000, 1)) for request, settlement in parts],
+    )
     found = owner.execute(
         "SELECT (SELECT count(*) FROM hub.core_pull_shown WHERE counted), uncounted FROM hub.core_pull_counted"
         " WHERE org_id = %s",

@@ -711,17 +711,13 @@ WORKED: LiteralString = (
 """Note that a pass worked out every open pull request it listed of these core repositories, with the time of its
 listing (`now`) and the digest of what it listed of each (`listed`, `digest`); a time only moves forward, and its digest
 with it, so two hubs' passes never take one back."""
-LISTED: LiteralString = (
-    "SELECT pg_catalog.sha256(pg_catalog.convert_to(coalesce(string_agg(p.id::text, ',' ORDER BY p.id), ''), 'UTF8'))"
-    " FROM hub.core_pull p WHERE p.repo_id = w.repo_id AND p.state = 'open'"
-)
-"""The digest of the open pull requests of the repository `w.repo_id` now, as `digest` makes it of a pass's listing:
-the partial index `core_pull_open_number` finds them."""
 PROVEN: LiteralString = (
-    "SELECT w.repo_id, w.worked_at FROM hub.core_repo_worked w WHERE w.repo_id = ANY(%(repos)s::uuid[])"
-    " AND w.worked_at >= %(since)s AND w.listed = (" + LISTED + ") AND NOT EXISTS (SELECT 1 FROM hub.core_pull p"
-    " LEFT JOIN hub.core_pull_shown s ON s.pull_id = p.id WHERE p.repo_id = w.repo_id AND p.state = 'open'"
-    " AND (s.pull_id IS NULL OR s.changed_at IS DISTINCT FROM coalesce(p.changed_at, p.read_at)))"
+    "SELECT w.repo_id, w.worked_at FROM hub.core_repo_worked w JOIN (SELECT p.repo_id,"
+    " pg_catalog.sha256(pg_catalog.convert_to(string_agg(p.id::text, ',' ORDER BY p.id), 'UTF8')) AS listed,"
+    " bool_and(s.pull_id IS NOT NULL AND s.changed_at IS NOT DISTINCT FROM coalesce(p.changed_at, p.read_at))"
+    " AS present FROM hub.core_pull p LEFT JOIN hub.core_pull_shown s ON s.pull_id = p.id"
+    " WHERE p.repo_id = ANY(%(repos)s::uuid[]) AND p.state = 'open' GROUP BY p.repo_id) o ON o.repo_id = w.repo_id"
+    " WHERE w.worked_at >= %(since)s AND w.listed = o.listed AND o.present"
 )
 """The core repositories among `repos` a pass of any hub worked out completely since `since` (`WORKED`), whose open
 pull requests are exactly the ones that pass listed (`listed`) and each has a row of its present facts. So a pull
@@ -729,11 +725,14 @@ request the pass did not list - one opened or reopened since, also one whose rea
 stored after it - keeps its repository to the next pass, whatever the clocks of its reader and of the pass say (Review 2
 of #5163, Review 1 of #5337); so does one the pass listed that was closed since. A listed one whose facts changed since
 keeps it too until a row of its present facts is stored, by the next pass or by `nextstore.store_now`, and a row stored
-again of unchanged facts, such as a new age or next step, keeps it proven. Each with the time of that pass's listing."""
+again of unchanged facts, such as a new age or next step, keeps it proven. Each with the time of that pass's listing.
+One read of the open pull requests of `repos` (the partial index `core_pull_open_number`) gives both, the digest as
+`digest` makes it of a listing, and whether each has a row of its present facts (Review 2 of #5337: the first save
+at the volume is measured whole)."""
 
 
 def digest(pulls: Iterable[UUID]) -> bytes:
-    """The digest of a listing of open pull requests of one repository, as `LISTED` makes it of the present ones: the
+    """The digest of a listing of open pull requests of one repository, as `PROVEN` makes it of the present ones: the
     SHA-256 of their IDs in the order of PostgreSQL's `uuid`, which is the order of their text, joined by commas."""
     return hashlib.sha256(",".join(sorted(str(pull) for pull in pulls)).encode()).digest()
 
@@ -949,7 +948,10 @@ def outside(connection: Connection, org_id: UUID, names: bool) -> dict[str, Any]
 def _whole(connection: Connection, repo: UUID, worked: Collection[UUID]) -> bool:
     """Whether every open pull request of the repository is in `worked`, read `WRITE` per statement (`OPENED`). One is
     not when its page failed or was left to another hub, or when it was opened or reopened after the pass had listed the
-    open ones."""
+    open ones. With nothing worked out - a settlement between two passes - one open pull request answers it, so the
+    first is read alone and no page of them (Review 2 of #5337: the first save at the volume is measured whole)."""
+    if not worked:
+        return connection.execute(OPENED, {"repo": repo, "after": 0, "limit": 1}).fetchone() is None
     after = 0
     while True:
         rows = connection.execute(OPENED, {"repo": repo, "after": after, "limit": WRITE}).fetchall()

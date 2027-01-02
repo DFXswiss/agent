@@ -321,8 +321,8 @@ def _note_worked(
     of `OPEN`), with that time and the digest of the listed ones, for the settlement after a save on any hub
     (`shown.worked_out`, `settle_saved`). One statement in a transaction of its own, without the lock of the
     organizations: whether the open pull requests are still exactly the listed ones, each with a row of its present
-    facts, the settlement judges itself (`shown.PROVEN`, Review 1 of #5337). A failure other than a lost connection, which raises, is logged: those settlements then wait for
-    the next pass, as before it."""
+    facts, the settlement judges itself (`shown.PROVEN`, Review 1 of #5337). A failure other than a lost connection,
+    which raises, is logged: those settlements then wait for the next pass, as before it."""
     listed: defaultdict[UUID, list[UUID]] = defaultdict(list)
     for pull, _org, repo, _number in rows:
         listed[repo].append(pull)

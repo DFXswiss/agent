@@ -1429,6 +1429,9 @@ def unlisted(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch, *, read_af
 
     def noting(context: Any, rows: Any, worked: Any, listed_at: datetime) -> None:
         listed.append(listed_at)
+        if len(listed) > 1:  # a later pass: app#2 is open already, and the pass lists it
+            note(context, rows, worked, listed_at)
+            return
         read_at = context.clock() if read_after_the_listing else listed_at - timedelta(seconds=5)
         opened = seed.pull(app, 2, read_at=read_at)
         nextstore.store_now(context, {UUID(opened): org})
