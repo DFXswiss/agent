@@ -14,6 +14,7 @@ Follow-up of #5176, pull request #5301, [ADR-4681](../../docs/platform/adr/4681-
 - Runner migration `20270102005317_rest_commits`: no new column.
   It marks the checkouts of commits that were never pushed, marks the rest of each main session that ended in the middle of its turn, has each resting session reported again, and each that did not end checked before.
   A session that ended before the update is reported as `unknown` until its VM is deleted, unless its checkpoint was due already.
+- Runner migration `20270102052000_session_was_orchestrator`: `runner.session.was_orchestrator`, so a session that was the main orchestrator is never asked for a checkpoint again.
 
 ## Old and new side by side
 

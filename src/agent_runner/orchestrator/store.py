@@ -220,7 +220,10 @@ async def forget(conn: AsyncConnection[Any], session_id: str) -> None:
     a terminal noted as open from before the pairing: its end would ask for a checkpoint (`contexts.rest`). What was
     known of the workspace before that terminal holds no more. A checkpoint still under way answers nothing either (the
     next `due_seq`): it may have read the files before the person or the orchestrator changed them. A request that was
-    `dropped` is forgotten as well, so it is not made again (`contexts.store.mark_unanswered`)."""
+    `dropped` is forgotten as well, so it is not made again (`contexts.store.mark_unanswered`). One that is being
+    carried out can end `dropped` after this, so the session also stays marked as a former orchestrator
+    (`runner.session.was_orchestrator`), and nothing asks for a checkpoint of it again."""
+    await conn.execute("UPDATE runner.session SET was_orchestrator = true WHERE id = %s", (session_id,))
     await conn.execute(
         "UPDATE runner.context_session SET due_at = NULL, due_seq = due_seq + 1, terminal_open = false,"
         " checkpoint_state = NULLIF(checkpoint_state, 'dropped'),"

@@ -2892,6 +2892,7 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
   The report names as `attaches` how many terminals it covers.
   `workspace` is the newest answer of this rest (`context_session.workspace_state`), also from an export refused for its conversation (section 4.4); a later request without an answer takes none away.
   A request that was `dropped` without an answer is made again an hour later while the VM exists (`store.mark_unanswered`).
+  It is never made again for a session that is or was the main orchestrator (section 17.6).
   A main session the runner itself ends in the middle of its turn (`sessions.events.turn_cut`: a guest that does not answer, a stop without a running VM) is marked as such a request, so it is `unknown` at once and asked while its VM runs.
   A directory that stands on a commit no branch at GitHub names makes it `git_unsaved` (`gittree.Tip.unpushed`).
   A push of the task saves that commit, also below the pushed one and also with the signed result of a push on another device (`gittree.record_push_of_task`, `operations.results.pushed`).
@@ -7480,6 +7481,7 @@ the keys only while the session runs; the guest ends the orchestrator only when 
 when the runner ends it).
 The runner deletes the row once the session ended or its pairing moved to the next main session (§17.7), together with a checkpoint still due
 for it and a terminal noted as open from before the pairing, whose end would ask for one.
+In the same transaction it marks the session (`runner.session.was_orchestrator`), so nothing asks for a checkpoint of it again, also when a request still being carried out ends `dropped` only afterwards.
 A person's terminal on it is counted and held like on every main session (ADR-4681 section 8); what was known of its workspace before ends with it, and the runner reports `unknown`.
 The relay also stops once the verified log no longer shows the organization private with the task owner as
 its only user (§17.2), and only the pairing's own key (`Agent-Key` = `agent.<pairing id hex>`) is relayed.

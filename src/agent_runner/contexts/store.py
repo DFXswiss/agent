@@ -18,7 +18,8 @@
 
 A session of the main orchestrator (a row in `runner.orchestrator`, 05-runner.md section 17.6) never becomes due:
 `mark_due`, `mark_periodic` and `mark_vm_due` leave it out, and `due` and `due_on_vm` never name it (also a checkpoint
-that was due before the session became the orchestrator).
+that was due before the session became the orchestrator). Nor does one that was it before
+(`runner.session.was_orchestrator`), also when a request still being carried out is dropped after its pairing ended.
 
 HOT-24 (ADR-093 addendum): a session *worked* when a prompt was accepted for it on this device (`runner.prompt_delivery`
 `accepted`, `_TURNS`). A request that ended for good is `drop_due` with an outcome: `dropped` (as before), `nothing`
@@ -92,8 +93,14 @@ OBJECT_COLUMNS = (
 )
 
 
-_NOT_ORCHESTRATOR = "NOT EXISTS (SELECT 1 FROM runner.orchestrator o WHERE o.session_id = {column})"
-"""The session `{column}` is not the main orchestrator (05-runner.md section 17.6)."""
+_NOT_ORCHESTRATOR = (
+    "NOT EXISTS (SELECT 1 FROM (SELECT {column} AS id) k"
+    " WHERE EXISTS (SELECT 1 FROM runner.orchestrator o WHERE o.session_id = k.id)"
+    " OR EXISTS (SELECT 1 FROM runner.session former WHERE former.id = k.id AND former.was_orchestrator))"
+)
+"""The session `{column}` neither is nor ever was the main orchestrator (05-runner.md section 17.6): its row goes with
+the pairing, and the mark `was_orchestrator` stays (`orchestrator.store.forget`). The column is named once, since it may
+be a parameter."""
 _TURNS = "(SELECT count(*) FROM runner.prompt_delivery d WHERE d.session_id = {column} AND d.state = 'accepted')"
 """The prompts accepted for the session `{column}` on this device (HOT-24: a session with none never worked)."""
 _ON_VM = "(SELECT s.vm_id FROM runner.session s WHERE s.id = {column})"

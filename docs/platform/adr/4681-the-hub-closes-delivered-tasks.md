@@ -279,7 +279,8 @@ The first of these that holds keeps the task open and is the reason of its recor
   A session whose VM is stopped stays `files_unknown` until the VM runs again.
   One that ended after the update is not asked before that, also not after a terminal on it is gone, unless its checkpoint was due already: nothing starts a VM for it, and a due request would keep the VM from being replaced, whose deletion ends the hold as well.
   One that ended before the update is not asked at all unless its checkpoint was due already, also while its VM runs: it stays `files_unknown` until the VM is deleted.
-  It may have been the main orchestrator, which is never checkpointed, and once the runner deleted its orchestrator row nothing tells it apart.
+  It may have been the main orchestrator, which is never checkpointed, and once the runner before deleted its orchestrator row nothing tells it apart.
+  Since the update the runner marks such a session for good (`runner.session.was_orchestrator`), so it is not asked either, also when its last request is dropped only afterwards.
   So each task that rests today is `files_unknown` until the runner of its device is updated.
   The updated runner then asks its resting sessions in its first rounds, at most 32 in each.
   A directory whose modes nobody recorded stays unknown until the next `github.checkout` or the deletion of its VM: the next switch of the VM to a new golden ends it for an ended session.

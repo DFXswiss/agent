@@ -171,6 +171,8 @@ TABLES = {
         "served_record",
         # 20261227150500_session_held_records (ADR-103): the subscription records the session may have been served by
         "held_records",
+        # 20270102052000_session_was_orchestrator (ADR-4681 section 8): the session was the main orchestrator
+        "was_orchestrator",
     ],
     # 0003 (RUN-05) adds task_id, scope_seq, channel and attempts
     # 0026 (KOR-46, ADR-083) adds via_agent; 20261212065927_monitor_turn_end adds ended_at

@@ -13,6 +13,7 @@ from agent_runner.contexts import rest, store, vm_retire
 from agent_runner.contexts.checkpoint import Checkpointer
 from agent_runner.crypto.ids import uuid7
 from agent_runner.orchestrator import store as orchestrator_store
+from agent_runner.store.migrate import MIGRATIONS_DIR
 from agent_runner.terminal import requests as terminal
 
 from ..prompts.kit import run
@@ -156,6 +157,83 @@ def test_a_dropped_request_of_a_former_orchestrator_is_not_made_again(rig: Rig) 
             assert await store.mark_unanswered(conn, at=later, after=rest.AGAIN) == 0
         assert await stored(ck, sid) == (None, None)
         assert await due_rows(ck) == []
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize(("way", "asked"), [("never", 1), ("forget", 0), ("move", 0), ("restored", 0)])
+def test_a_request_dropped_after_the_pairing_ended_is_not_made_again(rig: Rig, way: str, asked: int) -> None:
+    """A request listed before the pairing is still being carried out while the pairing ends, and is dropped only then.
+    Red before for `forget` and `move`: nothing said any more that the session was the orchestrator, and the hourly
+    round asked for its conversation. `restored`: an update failed, the runner before went on with the restored store
+    and ended the pairing without a mark; the next update runs the migrations on that store."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env, state="idle")
+        await observe(ck, sid, state="idle", at=AT)
+        vm = await ck.pk.vm()
+        [due] = await due_rows(ck)
+        now = ck.contexts.now()
+        if way != "never":
+            await make_orchestrator(env, sid, now)
+        await ended(env, sid)
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.vm SET state = 'running' WHERE id = %s", (vm.id,))
+            if way == "forget":
+                await orchestrator_store.forget(conn, sid)
+            elif way == "move":
+                parked = orchestrator_store.Pairing(sid, session_id(9), "handed_over")
+                await orchestrator_store.move(conn, parked, session_id(8), now)
+            elif way == "restored":  # what the runner before did
+                await conn.execute("UPDATE runner.context_session SET due_at = NULL WHERE session_id = %s", (sid,))
+                await conn.execute("DELETE FROM runner.orchestrator WHERE session_id = %s", (sid,))
+            await store.drop_due(conn, sid, due_seq=due.due_seq, at=now - rest.AGAIN)
+            if way == "restored":
+                await conn.execute((MIGRATIONS_DIR / "20270102005317_rest_commits.sql").read_bytes())
+        async with env.pool.connection() as conn:
+            assert await store.mark_unanswered(conn, at=now, after=rest.AGAIN) == asked
+        assert [row.session_id for row in await objects_due(ck, vm.id)] == [sid] * asked
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("former", [False, True])
+def test_a_push_asks_for_no_checkpoint_of_a_former_orchestrator(rig: Rig, *, former: bool) -> None:
+    """Red before: a push of the task asked an ended session with unsaved work again, also a former orchestrator."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env, state="idle")
+        await observe(ck, sid, state="idle", at=AT)
+        await says(ck, sid, "git_unsaved")
+        vm = await ck.pk.vm()
+        now = ck.contexts.now()
+        if former:
+            await make_orchestrator(env, sid, now)
+        await ended(env, sid)
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.vm SET state = 'running' WHERE id = %s", (vm.id,))
+            if former:
+                await orchestrator_store.forget(conn, sid)
+            assert await store.ask_again(conn, [sid], at=now) == (0 if former else 1)
+        assert [row.session_id for row in await objects_due(ck, vm.id)] == ([] if former else [sid])
+
+    run(rig, body)
+
+
+def test_the_mark_of_a_former_orchestrator_comes_with_the_end_of_its_row(rig: Rig) -> None:
+    """One transaction: when the end of the pairing is rolled back, the row stays and there is no mark."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env, state="idle")
+        await make_orchestrator(env, sid, ck.contexts.now())
+        for kept in (False, True):
+            async with env.pool.connection() as conn:
+                await orchestrator_store.forget(conn, sid)
+                if not kept:
+                    await conn.rollback()
+            [[marked]] = await env.rows("SELECT was_orchestrator FROM runner.session WHERE id = %s", sid)
+            rows = await env.rows("SELECT 1 FROM runner.orchestrator WHERE session_id = %s", sid)
+            assert (marked, len(rows)) == (kept, 0 if kept else 1)
 
     run(rig, body)
 

@@ -973,6 +973,7 @@ On the device, `runner.context_session.rest_reported` (runner migration `2026123
 `runner.context_session.workspace_state` text NULL (same migration; `git`, `git_unsaved`) keeps the newest answer of this rest to whether git holds the workspace: from a checkpoint, or from an export the guest refused for its conversation alone (`detail.cause` `workspace_clean`, `workspace_unsaved`).
 `git` is an answer only when the file modes were compared as well, and only while every directory stands on a pushed commit.
 `runner.git_tree.pushed` is false for a commit the task made and did not push, also when it was checked out again by its ID (runner migration `20270102005317_rest_commits` corrects the rows of before).
+`runner.session.was_orchestrator` boolean NOT NULL default false (runner migration `20270102052000_session_was_orchestrator`) marks a session whose row of `runner.orchestrator` was deleted; it is never cleared, and no checkpoint of such a session is asked for.
 A push of the task, also one on another device, makes it true for the pushed commit and the commits below it that the push named, in the rows of every session of the task.
 For that `runner.git_tree.executable` bytea NULL (runner migration `20270101173843_git_tree_executable`) holds the executable files of a recorded commit in the form of `files`, NULL where nobody knows whether the directory held git's modes.
 A later request without an answer leaves `workspace_state`, and the next turn or a person's terminal clears it.
