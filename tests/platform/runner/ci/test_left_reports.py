@@ -20,7 +20,7 @@ from agent_runner.ci.github import Pull
 from agent_runner.ci.link import LinkDown
 
 from .kit import SHA
-from .test_check_run_life import ALL, LINT, UNIT, Scene
+from .test_check_run_life import ALL, LINT, SETTLED_S, UNIT, Scene
 from .test_controller import DEFINITION, NEW
 from .test_start_lifecycle import Counted
 from .test_starts_controller import (
@@ -284,6 +284,7 @@ def test_a_status_the_repository_no_longer_names_ends_with_the_head_that_took_it
     for _ in range(3):
         left.ticks(2)
         scene.finish()
+    scene.time += SETTLED_S  # an end from before the restart waits for the hub's record
     left.ticks(2)
     assert _started(left.link).count((7, SHA, "lint")) == (2 if attempts == 3 else 1)
     ended = "success" if attempts == 3 else "error"

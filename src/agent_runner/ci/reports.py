@@ -24,6 +24,7 @@ import re
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Protocol
 
 from agent_runner.ci.check_runs import PHASES
@@ -50,6 +51,8 @@ class OwnRun:
     name: str
     phase: str
     conclusion: str | None
+    as_of: float | None = None
+    """When GitHub last said so (Unix seconds), None where the hub names no time."""
 
 
 @dataclass(frozen=True)
@@ -86,6 +89,13 @@ class Reports:
     """The name and the report GitHub refused as a check run that goes out as a commit status."""
 
 
+def _time(value: object) -> float | None:
+    try:
+        return datetime.fromisoformat(value).timestamp() if isinstance(value, str) else None
+    except (ValueError, OverflowError):
+        return None
+
+
 def _run(item: object) -> OwnRun | None:
     data = item if isinstance(item, Mapping) else {}
     number, name, phase = (data.get(key) for key in ("id", "name", "status"))
@@ -94,7 +104,8 @@ def _run(item: object) -> OwnRun | None:
     conclusion = data.get("conclusion")
     # GitHub has more names for a run that waits (`waiting`, `requested`, `pending`)
     known = str(phase) if phase in PHASES else "queued"
-    return OwnRun(number, name, known, conclusion if isinstance(conclusion, str) else None)
+    ended = conclusion if isinstance(conclusion, str) else None
+    return OwnRun(number, name, known, ended, _time(data.get("as_of")))
 
 
 def _told(listed: object) -> dict[str, Decision]:

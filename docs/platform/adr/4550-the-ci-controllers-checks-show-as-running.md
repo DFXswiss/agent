@@ -1,6 +1,6 @@
 # ADR-4550: The checks of the CI controller show as running on the pull request
 
-Status: Accepted (2026-12-30), amended twice on 2026-12-31, twice on 2027-01-01 and twice on 2027-01-02 (the last six sections; each replaces what the text above it says otherwise).
+Status: Accepted (2026-12-30), amended twice on 2026-12-31, twice on 2027-01-01 and three times on 2027-01-02 (the last seven sections; each replaces what the text above it says otherwise).
 It carries out for the repositories of the CI controller what [ADR-3794](3794-a-run-that-is-running-shows-as-running.md) decided for the runs of GitHub Actions.
 It amends [ADR-871](871-agent-dfx-swiss-the-only-approval-authority.md) section 10: a check that starts is a new check run, no update of the queued one.
 It amends [ADR-1759](1759-one-github-app-for-dfx-agent.md) section 3 and ADR-3794 point 5: the role `coordinator` gets the operation `ci.checks`, which writes the check runs of the hub's own CI controller and nothing else.
@@ -372,6 +372,60 @@ Three ways were left in which a check run was written without the hub's word, or
 - After a lost file the controller takes up the unfinished check runs the hub names, and only a name of the commit with a report of its own asked for them.
 - With a full file the first run it took up could push that name out, also one that had ended.
   Once the run was ended nobody asked any more, and the next unfinished run stayed for good.
-- Now each followed commit is noted until its record was read whole, and every poll asks for it, whatever became of its names.
+- Now each followed commit with a report of this start is noted until its record was read whole, also over a later restart, and every poll asks for it, whatever became of its names.
 - The note goes with the commit, so there are never more of them than followed commits.
-  The hub's answer serves both for ten seconds, so a commit with a name in the file costs no further question.
+  The hub's answer serves both for ten seconds, so a commit with a name in the file usually costs no further question.
+  It costs one more when its names are only taken up or `neutral`, or when the first loop of the poll takes more than ten seconds.
+
+## Amendment 7 (2027-01-02, #5566)
+
+GitHub shows the newest check run of a name, so that one has to say the last report.
+
+1. **A last report without room in the file becomes a check run as well** (it adds to point 1 of amendment 5).
+   With `both` the commit status counted as the whole report, so nobody made it again and its check run never came.
+   The report still counts as made once its status is posted: made again, it would follow a newer result of another pull request on the commit.
+   The controller remembers it, and a poll creates its check run once there is room.
+   It remembers the last report of at most 10,000 names, in memory only.
+   After a restart the followed heads report again, which makes the check run; a name forgotten beyond that number gets one with its next report.
+   A draft whose ordered checks have ended is not followed again after a restart, so its report without room stays a commit status.
+2. **An unfinished check run newer than the one the hub names takes the report.**
+   Before, the controller ended it as `cancelled`, which then stood over the result.
+   It is the same for one the hub's record of a commit names beside a report of this controller.
+   An unfinished one under a newer run that ended never takes it, since nobody would see it there; it is ended.
+   Where the record names a newer run that ended with something else than the last report, that report gets a new check run over it.
+   This is the first creation for that state and rests on what the hub named; without an answer the hub decides on it as on every other one (E-76).
+   That holds for a report made since the controller started.
+   One it only read from its file may be older than what another controller reported meanwhile, so it gives way to every newer run it does not know, also with the hub's grant.
+   A newer run that ended stands until the next report, and an unfinished one is ended as `cancelled`, as before this amendment: the saved report is never written into it.
+   Without a grant such a report gets a new check run only once the hub's record is whole for everything from before the start (`settled`) and names nothing newer.
+3. **The hub names no check run of a device's creation under a newer one that ended and is not the one looked for**, by its result or its time (`ghmirror/cireports.py`, `decide`).
+   It is the rule of point 3 of amendment 5 for the device's controller: a lost failure was found again under a newer success, and the check stayed green.
+   The creation counts as missing then and is sent again after the usual wait.
+   The controller also writes the report to no earlier unfinished check run there, but makes a new one.
+4. **The name of the file is synced before a creation goes out.**
+   Its content was synced, its place in the directory was not, so a power cut could bring back the file of before, which knows of no creation.
+   The controller's ledger is kept in the same way.
+5. **A file without the list `unread` names the commits of its names whose record was not read** (it adds to amendment 6).
+   A runner from before the list could stop while the run it had taken up was the only name of its commit.
+   The next one noted nothing then, and the other unfinished runs of the commit stayed for good.
+6. **When the newest unknown run ended does not matter for point 3 of amendment 5** (`cicontrol/checkruns.py`, `_FIND`).
+   The lookup still left out the runs from more than a minute before the request and then took the newest of the rest.
+   So an older red run that ended just now was taken for the lost red one under a newer green one that had ended before.
+   Now it takes the newest one first and then compares its time, its phase and its conclusion.
+7. **A result the ledger restores is a saved report as well, in every setting of `reports`.**
+   The controller keeps the end of a check that ran again or was ordered, and posts it again after a restart.
+   That counted as a report of the new start, so an old success went over the failure another controller had reported meanwhile.
+   Now it waits until the hub's record is whole for everything from before the start, and then gives way to whatever another controller said since.
+   - A check run is another controller's when it is newer than the file knew at the start and this process did not make it.
+     A commit status names no author, so the file keeps the state this controller posted last of each name (`posted`); another state is another controller's.
+     Where the repository reports statuses only, a status counts before a check run, which is from before the change of the setting.
+   - What the other one said is kept in the file as well (`others`) until a new result follows it, so a second restart repeats nothing either.
+   - A start nobody finishes is ended without a result: the check run as `cancelled`, a `pending` status with an `error` that says "outdated".
+   - `agent/ci` rests on a saved result as soon as one of its checks does: a success of it gives way in the same way.
+     A check whose saved success gave way counts there as not passed ("outdated"), and a new order of the check settles it.
+   - The comparison with a lost creation's time counts 60 seconds for the clocks, as the hub does: in doubt a saved success gives way and a saved failure is sent.
+   - Where the hub keeps no record of the repository nothing can be compared, and the saved report goes out as before.
+   - Two cases cannot be told apart: a status of another controller that equals the last one of this controller, and a check the runner joins under its old key within an hour, which counts as a new result.
+
+The order of release stays the one of point 2 of amendment 3: where the App lacks the right "Checks" the hub is released before the runner.
+None of the amendments 5, 6 and 7 adds an order of its own, and none takes that one away.

@@ -42,6 +42,14 @@ REPORTS = ("queued", "in_progress", "success", "failure", "cancelled", "neutral"
 OLDER_END = "older_end"
 """`Place.refused` where GitHub refused the end of an earlier run: no report, so no answer about it is one about the
 report that comes next."""
+NEW, MIXED, SAVED = "new", "mixed", "saved"
+"""What a report rests on. `NEW`: on what this process saw itself. `SAVED`: on a result of an earlier start (the
+controller's ledger), so it gives way to what another controller reported since (`AppGitHub.stand`). `MIXED`: an
+aggregate of both that is no result of the saved ones; it goes out, but what another controller said before is noted
+first, for the aggregate that follows."""
+OVERTAKEN, OWN = "overtaken", "own"
+"""How a saved report stands to the hub's record (`AppGitHub.stand`): another controller said something else since or
+began anew; or nobody did."""
 
 
 @dataclass(frozen=True)
@@ -112,8 +120,15 @@ class Place:
     """The report GitHub answered with `403` as a check run, as the hub names it (or `OLDER_END`), until the hub answers
     what becomes of it: no check run of the name is written before (`AppGitHub._after_refusal`)."""
     owed: bool = False
-    """The last report went out as a commit status and not as a check run yet, and nobody makes it again: a poll writes
-    it once the hub lets it (`AppGitHub.tidy_runs`)."""
+    """The last report went out as a commit status and not as a check run yet, or a newer run that ended with something
+    else stands over it (`AppGitHub._overtaken`), and nobody makes it again: a poll writes it once the hub lets it
+    (`AppGitHub.tidy_runs`)."""
+    fresh: bool = field(default=False, compare=False)
+    """This process made the last report itself. One read from the file may be older than what another controller
+    reported meanwhile, so it gives way to every newer run (`AppGitHub._yields`); not kept in the file."""
+    before: int = field(default=0, compare=False)
+    """The newest run of the name the file knew when this process read it: what is newer and not made by this process is
+    of another controller (`AppGitHub.stand`); not kept in the file."""
 
     @property
     def open(self) -> bool:
@@ -211,6 +226,7 @@ def place_of(value: object) -> tuple[Key, Place] | None:
     refused = value.get("refused")
     place.refused = refused if refused in (*REPORTS, OLDER_END) else None
     place.owed = value.get("owed") is True
+    place.before = place.known
     return (repo, sha, name), place
 
 
@@ -232,8 +248,16 @@ class Book:
     """The commits whose record was not read whole yet, for the same repository. They are kept apart from the places:
     the last place of a commit may make room for a new one before that read is done (`AppGitHub.tidy_runs`). At most the
     commits that are followed (`forget`)."""
+    others: dict[Key, str] = field(default_factory=dict)
+    """What another controller said last of a name, as the state of a commit status, until this one has a new result
+    (`AppGitHub.stand`): after another restart its run is one the file knows, and the ledger still names the old
+    result. Kept apart from the places, since a repository that reports statuses has none; at most the names of the
+    commits that are followed (`forget`)."""
+    posted: dict[Key, str] = field(default_factory=dict)
+    """The state of the commit status this controller posted last of each name, by which a later start tells it from
+    another controller's: GitHub's record names no author. Bounded like `others`."""
     text: str | None = None
-    """The file as last written."""
+    """The file as last written, None while nobody knows what it says."""
 
     @classmethod
     def at(cls, path: Path, log: Callable[[str], None]) -> Book:
@@ -251,6 +275,10 @@ class Book:
             return book
         entries, standing, unread = data.get("places"), data.get("standing"), data.get("unread")
         book.unread = {(one[0], one[1]) for one in (unread if isinstance(unread, list) else []) if _texts(one, 2)}
+        for states, listed in ((book.others, data.get("others")), (book.posted, data.get("posted"))):
+            for one in listed if isinstance(listed, list) else []:
+                if _texts(one, 4):
+                    states[(one[0], one[1], one[2])] = one[3]
         for entry in entries if isinstance(entries, list) else []:
             place = place_of(entry)
             if place is not None:
@@ -261,6 +289,8 @@ class Book:
             words = entry[2] if isinstance(entry[2], dict) else {}
             read = {str(name): _word_of(word) for name, word in words.items()}
             book.standing[(entry[0], entry[1])] = {name: word for name, word in read.items() if word is not None}
+        if "unread" not in data:  # from before the list: the last place of such a commit may go with the next poll
+            book.unread = {key[:2] for key in book.places if key[:2] not in book.standing}
         return book
 
     def place(self, key: Key) -> Place | None:
@@ -297,6 +327,9 @@ class Book:
         for commit in [commit for commit in self.standing if commit[0] == repo and commit not in used]:
             del self.standing[commit]
         self.unread = {commit for commit in self.unread if commit[0] != repo or commit[1] in shas}
+        for states in (self.others, self.posted):
+            for key in [key for key in states if key[0] == repo and key[1] not in shas]:
+                del states[key]
 
     def save(self) -> bool:
         """Write the file when the book changed; whether it says what the book says. A write that fails is logged and
@@ -308,7 +341,10 @@ class Book:
             [*commit, {name: word.entry() for name, word in words.items()}] for commit, words in self.standing.items()
         ]
         places = [place.entry(key) for key, place in self.places.items()]
-        data = {"places": places, "standing": standing, "unread": sorted(self.unread)}
+        data: dict[str, Any] = {"places": places, "standing": standing, "unread": sorted(self.unread)}
+        for name, states in (("others", self.others), ("posted", self.posted)):
+            if states:
+                data[name] = [[*key, state] for key, state in sorted(states.items())]
         text = json.dumps(data, sort_keys=True)
         if text == self.text:
             return True
@@ -320,7 +356,13 @@ class Book:
                 handle.flush()
                 os.fsync(handle.fileno())  # a power cut leaves the old file or the new one, never an empty one
             os.replace(temporary, self.path)
+            directory = os.open(self.path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)  # the new name as well: a creation is sent on the word of this file
+            finally:
+                os.close(directory)
         except OSError as error:
+            self.text = None  # the file may be the old one or this one: only the next whole write says which
             if temporary:
                 with contextlib.suppress(OSError):
                     os.unlink(temporary)

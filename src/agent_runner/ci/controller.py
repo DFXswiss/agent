@@ -405,6 +405,7 @@ from agent_runner.ci.area import (
 )
 from agent_runner.ci.attribution import RELEASE_RULE, Attribution, Pulls, Refusal, attribute, release_attribution
 from agent_runner.ci.bounds import LINK_WAIT_S
+from agent_runner.ci.check_runs import MIXED, NEW, SAVED
 from agent_runner.ci.definition import (
     NAME,
     PATH,
@@ -664,6 +665,7 @@ class GitHub(Protocol):
         context: str,
         description: str,
         target_url: str | None = None,
+        basis: str = NEW,
     ) -> None: ...
 
     async def ahead(self, repository: Repository, base: str, head: str) -> int | None: ...
@@ -681,6 +683,8 @@ class CheckRuns(Protocol):
     def red_runs(self, repository: Repository) -> list[tuple[str, str]]: ...
 
     def forget_run(self, repository: Repository, sha: str, context: str) -> None: ...
+
+    def overtaken(self, repository: Repository, sha: str, context: str) -> bool: ...
 
     async def retire_run(self, repository: Repository, sha: str, context: str) -> None: ...
 
@@ -807,6 +811,13 @@ class Run:
     """The check had a status of its own before a restart (`Orphan.own`, `Ended`): it goes on with it also where the
     repository's `statuses` no longer names one, else that status would stay `pending` (`Head.says`), but only while no
     other pull request has anything for it on the commit (`Controller._may_say`)."""
+    saved: bool = False
+    """The result is one of an earlier start, restored from the ledger (`Controller._new_run`), until the check runs
+    again (`Controller._next_key`): another controller may have reported since, so its reports give way to that one's
+    (`AppGitHub.stand`)."""
+    outdated: bool = False
+    """The saved result is a `passed` that another controller's report overtook: the aggregate does not count it as
+    passed (`Controller._outdate`)."""
 
     @property
     def suffix(self) -> str:
@@ -954,7 +965,7 @@ class Head:
         the definition): "0 of 2 running, 2 queued: no room for a 4-core CI VM on this device (memory) since 11:50
         UTC"."""
         held = any(self.held(run) for run in self.runs)
-        checks = [(run.check.name, run.shown_state) for run in self.runs]
+        checks = [(run.check.name, aggregate.OUTDATED if run.outdated else run.shown_state) for run in self.runs]
         state, description = aggregate.aggregate(checks, held=held, records=self.records)
         unstarted = self.unstarted()
         if state == "success" and unstarted:
@@ -968,6 +979,18 @@ class Head:
         if state == "pending" and why is not None:
             return state, fitted(f"{description}: {why}")
         return state, description
+
+    def basis(self, state: str) -> str:
+        """What the aggregate `state` of the head's checks rests on (`check_runs.NEW`, `MIXED`, `SAVED`): a success on
+        saved results as soon as one check is saved, a negative one on those that did not pass, a pending one on
+        all."""
+        saved = [run for run in self.runs if run.saved]
+        if not saved:
+            return NEW
+        if state not in ("success", "pending"):
+            bad = [run for run in self.runs if run.outdated or run.shown_state not in aggregate.OPEN | {"passed"}]
+            return SAVED if all(run.saved for run in bad) else MIXED
+        return SAVED if state == "success" or len(saved) == len(self.runs) else MIXED
 
 
 LEFTOVER_KEEP_S = 3600.0
@@ -1016,6 +1039,8 @@ class Leftover:
     alone: bool = False
     """Posted only where nobody else has anything for the context (`Controller._alone`), asked with every post: the end
     of a left retry decision, and one on a status the repository's `statuses` no longer names."""
+    basis: str = NEW
+    """What the word rests on (`check_runs.NEW`, `MIXED`, `SAVED`)."""
 
     @property
     def place(self) -> tuple[str, str, str]:
@@ -2824,6 +2849,7 @@ class Controller:
             run.unreleased = UNRELEASED
             self.log(f"ci.release_dropped number={head.number} check={name} reason=new_key")
         self._drop_release(head, name)
+        run.saved = run.outdated = False
         run.attempt = self._next_attempt(head, run)
 
     def _joins_end(self, head: Head, run: Run, orders: set[str]) -> bool:
@@ -3118,6 +3144,7 @@ class Controller:
         taken, silent, number = True, set[str](), pull.number
         for context, state, text in words:
             said, now = stamped(version, text), self.clock()
+            # decided now, so it is no saved result
             item = Leftover(repository, pull.head_sha, context, state, said, None, now, party=number, alone=True)
             if not self._alone(item, number):
                 silent.add(context)
@@ -3212,7 +3239,7 @@ class Controller:
                 # of its limit, and is judged by the hub's schedule (`_judge`); one a command had ordered stays ordered,
                 # so its run again is not paused on a draft without the label `ci`
                 run.ordered = ordered or was_ordered
-                run.state, run.reason, run.audited = state, reason, True
+                run.state, run.reason, run.audited, run.saved = state, reason, True, True
                 shown = (STATUS_OF[state], status if status is not None else describe(state, reason, 0, None))
                 run.want = shown
                 waited = min(max(0.0, self.wall() - pending), UNJUDGED_KEEP_S)
@@ -3222,8 +3249,8 @@ class Controller:
                 # a `cancelled`, which the retry schedule never runs again, or a `failure` or `success` (a light check
                 # whose run again passed or failed): it stays ended - no start, so no runner that forgot its key (more
                 # than an hour later, or after a reboot) runs it afresh; its status stays (`status`, the description
-                # the end owes, `Run.want`)
-                run.state, run.reason, run.audited = state, reason, True
+                # the end owes, `Run.want`), unless another controller reported since (`Run.saved`)
+                run.state, run.reason, run.audited, run.saved = state, reason, True, True
                 if status is not None:
                     run.want = (STATUS_OF[state], status)
                 else:
@@ -4469,13 +4496,15 @@ class Controller:
                 self._leave_run(left, run.attempt, run.state)
         superseded = reason == "superseded" and (not head.done or head.summary()[0] == "pending")
         last = ("error", note) if superseded else head.summary()
+        rests = NEW if superseded else head.basis(last[0])
         for run in head.runs:
             waited, run.awaiting = run.awaiting is not None, None
             if run.state in FINAL and not waited:
                 order = self._order(head, run)
                 word = run.want if run.want != run.posted else None  # the one GitHub had not taken
                 if reason == "superseded" and word is not None and head.says(run):
-                    await self._last_word(head, run.check.context, word, order=order, note=note)
+                    basis = SAVED if run.saved else NEW
+                    await self._last_word(head, run.check.context, word, order=order, note=note, basis=basis)
                 continue
             if not waited:
                 if run.check_id is not None:
@@ -4488,7 +4517,7 @@ class Controller:
         if reason == "superseded" and head.sums and last != head.summary_posted:
             # the last aggregate GitHub took may still be pending (its final post was refused): post the head's
             # last word, again on later ticks until GitHub takes it
-            await self._last_word(head, aggregate.CONTEXT, last)
+            await self._last_word(head, aggregate.CONTEXT, last, basis=rests)
         if not await self._report(head):
             self.ending.append((head, self.clock()))  # its last reports are asked again (`advance`)
         self._drop_archive(head)
@@ -5600,18 +5629,28 @@ class Controller:
             owed = head.says(run) and run.want != run.posted
             if owed and run.want is not None and self._may_say(head, run.check.context):
                 state, description = run.want
-                if await self._status(head, run.check.context, state, stamped(head.version, description), page):
+                text, basis = stamped(head.version, description), SAVED if run.saved else NEW
+                if await self._status(head, run.check.context, state, text, page, basis=basis):
                     run.posted, run.withheld = run.want, False
+                    self._outdate(head, run)
                     place = (head.repository.key, head.sha, run.check.context)
                     if state in ("success", "failure"):
                         self._replaced(place, state, run.order)
                     self._taken(place, state, run.order)
         if head.sums and self._may_say(head, aggregate.CONTEXT):
             summary = head.summary()
-            if summary != head.summary_posted and await self._status(
-                head, aggregate.CONTEXT, summary[0], stamped(head.version, summary[1]), page
-            ):
+            # a saved result whose own report waits for the hub's record may be overtaken: no success before it is known
+            waits = any(run.saved and head.says(run) and run.want != run.posted for run in head.runs)
+            if summary == head.summary_posted or (waits and summary[0] == "success"):
+                return
+            text, basis = stamped(head.version, summary[1]), head.basis(summary[0])
+            if await self._status(head, aggregate.CONTEXT, summary[0], text, page, basis=basis):
                 head.summary_posted = summary
+
+    def _outdate(self, head: Head, run: Run) -> None:
+        """A saved `passed` that gave way to another controller's report counts as not passed (`Run.outdated`)."""
+        if run.saved and run.state == "passed" and self.runs is not None:
+            run.outdated = self.runs.overtaken(head.repository, head.sha, run.check.context)
 
     async def _last_word(
         self,
@@ -5621,6 +5660,7 @@ class Controller:
         *,
         order: int = 0,
         note: str = NEW_DEFINITION,
+        basis: str = NEW,
     ) -> None:
         """Post the last status (`word`: state and description) of a superseded head on `context` (a check's own or
         the aggregate), and keep it for later ticks until GitHub takes it (`_leave`, `_flush`), unless it gives way to
@@ -5639,6 +5679,7 @@ class Controller:
             note,
             party=head.number,
             alone=not self._names(head.repository, context),
+            basis=basis,
         )
         if self._may_say(head, context) and not self._yields(item, head.number):
             self._leave(item)
@@ -5813,8 +5854,11 @@ class Controller:
                     context=item.context,
                     description=item.description,
                     target_url=item.link,
+                    basis=item.basis,
                 )
             except GitHubUnavailable as error:
+                if error.kind == AWAITED and item.basis != NEW:
+                    continue  # the hub's record is awaited: no failure of GitHub
                 self.metrics.github["status"] += 1
                 self.log(f"ci.github_failed call=status error={error.kind}")
                 if error.kind in PERMANENT:
@@ -5986,15 +6030,25 @@ class Controller:
             run.reported = seen
         return done
 
-    async def _status(self, head: Head, context: str, state: str, description: str, link: str | None) -> bool:
+    async def _status(
+        self, head: Head, context: str, state: str, description: str, link: str | None, *, basis: str = NEW
+    ) -> bool:
         """Post a status of a followed head; whether GitHub took it. An older leftover on the context goes first, also
         when GitHub refuses the new status: the head posts it again on the next tick (`_post`)."""
         self._overtake(head, context, state)
         try:
             await self.github.status(
-                head.repository, head.sha, state=state, context=context, description=description, target_url=link
+                head.repository,
+                head.sha,
+                state=state,
+                context=context,
+                description=description,
+                target_url=link,
+                basis=basis,
             )
         except GitHubUnavailable as error:
+            if error.kind == AWAITED and basis != NEW:
+                return False  # the hub's record is awaited: no failure of GitHub
             self.metrics.github["status"] += 1
             self.log(f"ci.github_failed call=status error={error.kind}")
             return False

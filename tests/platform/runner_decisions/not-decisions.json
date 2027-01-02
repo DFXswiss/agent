@@ -189,7 +189,8 @@
     "agent_runner.ci.github": {
       "ASK_S": "transport",
       "AppGitHub.gate_due.read": "format",
-      "GATE_RUN_CREATED_S": "transport"
+      "GATE_RUN_CREATED_S": "transport",
+      "SKEW_S": "physics"
     },
     "agent_runner.ci.keep": {
       "rank": "format"
