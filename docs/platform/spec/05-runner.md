@@ -7557,8 +7557,11 @@ The mark is written with the pairing, and for a takeover (§17.7) before the new
 It ends a request still due, and one that arrives at the same moment holds neither the wipe of the task nor the next session's start.
 Since the turns of such a session make no request, a session that worked is held on its VM and its device (`workspace_incomplete`), whatever an earlier checkpoint said; the switch to a new golden still moves an orchestrator whose state is kept (§17.7).
 An export that began before the pairing is checked again in the transaction that would store its checkpoint: the archive is dropped, and its answer about the workspace does not count.
-A session at rest is reported without waiting for a request from before the pairing, which is never taken.
-A person's terminal on it is counted and held like on every main session (ADR-4681 section 8); what was known of its workspace before ends with it, and the runner reports `unknown`.
+The same check drops an export that ends after the wipe of its task: the session's row is gone, so nothing of it is stored again.
+A session at rest is reported without waiting for a request from before the pairing, which is never taken, and always as `unknown`: an answer about its workspace from before the pairing does not count.
+The pairing writes the session's row in `runner.context_session` where it has none, so a session paired before its first request is reported too.
+Once the mark is committed the export loop runs at once, so a session at rest is reported then and not at the loop's next poll.
+A person's terminal on it is counted and held like on every main session (ADR-4681 section 8).
 The relay also stops once the verified log no longer shows the organization private with the task owner as
 its only user (§17.2), and only the pairing's own key (`Agent-Key` = `agent.<pairing id hex>`) is relayed.
 
