@@ -46,6 +46,7 @@
     "vault.ssh",
     "vault.telegram",
     "mail.write",
-    "read.session.read_skill"
+    "read.session.read_skill",
+    "session.archive"
   ]
 }

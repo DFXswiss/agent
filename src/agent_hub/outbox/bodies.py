@@ -108,6 +108,7 @@ OUTBOX_AUDIT_ACTIONS = (
     "vault.telegram",
     "mail.write",
     "read.session.read_skill",
+    "session.archive",
 )
 """A copy of `contracts/enums/outbox-audit-actions.json` (a test compares them)."""
 OPERATION_ERROR_CODES = (
@@ -1716,6 +1717,25 @@ class SessionRest(Strict):
         return self
 
 
+class SessionArchive(Strict):
+    """`session.archive` (ADR-5806 step 4): what became of the final archive of a subagent's session that ended -
+    `taken` (sealed on its device, `object_id`), `none` (`reason`) or `refused` by the hub for good (`reason`) -, and
+    how many files git did not hold at that export (`unsaved`) - never a path or a name."""
+
+    state: Literal["taken", "none", "refused"]
+    reason: (
+        Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.:=-]+( [A-Za-z0-9_.:=-]+)*$", max_length=200)] | None
+    ) = None
+    unsaved: Count | None = None
+    """Absent when the files were not counted, never null."""
+    object_id: Uuid7 | None = None
+
+    @model_validator(mode="after")
+    def _optional(self) -> SessionArchive:
+        _absent_not_null(self, ("reason", "unsaved", "object_id"))
+        return self
+
+
 class TaskWiped(Strict):
     """`runner.task_wiped` (ADR-776): the device removed what a closed task left on it (`ok`) or an attempt failed
     (`failed`, retried); counts and a closed code only - never a path, a name or content."""
@@ -1787,6 +1807,7 @@ AUDIT_DETAILS: dict[str, type[Strict]] = {
     "session.stopped_early": StoppedEarly,
     "session.turn_checked": TurnChecked,
     "session.rest": SessionRest,
+    "session.archive": SessionArchive,
     "runner.task_wiped": TaskWiped,
     "session.skills": SessionSkills,
 }
@@ -1847,6 +1868,7 @@ class AuditBody(Strict):
         "vault.telegram",
         "mail.write",
         "read.session.read_skill",
+        "session.archive",
     ]
     result: Literal["ok", "denied", "rejected", "duplicate", "failed"]
     task_id: Uuid7 | None = None

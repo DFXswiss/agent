@@ -700,6 +700,7 @@ AUDIT_ACTIONS = frozenset(
         "session.stopped_early",
         "session.turn_checked",
         "session.rest",
+        "session.archive",  # ADR-5806 step 4 (contracts/changes/PR-5835.md)
         "session.context_refused",
         "session.pr_linked",
         "session.pr_resealed",

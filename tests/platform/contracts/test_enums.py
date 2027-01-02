@@ -198,6 +198,7 @@ SPEC_OUTBOX_AUDIT = (
     " vault.telegram"  # ADR-904 stage S2b (contracts/changes/ADR-904.md)
     " mail.write"  # ADR-904 stage S2a (contracts/changes/ADR-904.md)
     " read.session.read_skill"  # ADR-433 section 4 (contracts/changes/ADR-433-on-demand.md)
+    " session.archive"  # ADR-5806 step 4 (contracts/changes/PR-5835.md)
 )
 # 03-api.md section 8.1: the session platform tools that read (request_operation writes); get_reference returns text
 # of the image only, so it has no audit row (ADR-2944).
@@ -747,6 +748,9 @@ ADR4686_AUDIT = "session.model_wake"
 ADR4681_AUDIT = "session.turn_checked session.rest"
 """A device reported what it proved about a main session at rest (ADR-4681, contracts/changes/ADR-4681-session-rest.md):
 its guest checked the end of the turn; whether git holds its files and whether a terminal is attached."""
+ADR5806_AUDIT = "session.archive"
+"""A device reported what became of the final archive of a subagent's session that ended (ADR-5806 step 4,
+contracts/changes/PR-5835.md)."""
 ADR1517_AUDIT = "pr.unattended"
 """The guard of open pull requests ordered a notice, a start or gave up on a head, or a device reported its notice
 delivered (ADR-1517, contracts/changes/ADR-1517.md)."""
