@@ -287,6 +287,31 @@ def test_the_reports_count_by_their_time_in_every_order(
 
 @each_kind()
 @EITHER
+def test_what_a_reading_proves_is_never_later_than_its_arrival(
+    meter: Meter, subscription_kind: str, named: bool
+) -> None:
+    """A device whose clock runs fast dates its reading ahead of the hub: the reading keeps that time in the order of
+    the reports, but what it proves of the login counts from its arrival (`order.Kept.shown`). A reading of a right
+    clock after it moves that on though it is the older one by its date, and a refusal ends it."""
+    subscription = Reports(meter, subscription_kind, named)
+    table = "quota_snapshot" if subscription.with_owner else "subscription_quota"
+
+    def shown() -> list[Any]:
+        return [at for at, _fetched in meter.rows(f"SELECT shown_at, fetched_at FROM hub.{table}")]
+
+    subscription.report(15, WORKED)  # five minutes ahead
+    [arrived] = shown()
+    assert subscription.now <= arrived <= meter.hub.clock() < subscription.at(15)
+    meter.hub.clock.advance(120)
+    subscription.report(11, WORKED)
+    assert shown() == [subscription.at(11)]
+    assert meter.rows(f"SELECT fetched_at FROM hub.{table}") == [(subscription.at(15),)]
+    subscription.report(16, REFUSED)
+    assert shown() == ([] if subscription.with_owner else [None])
+
+
+@each_kind()
+@EITHER
 def test_a_further_refusal_between_leaves_the_newest_as_the_start(
     meter: Meter, subscription_kind: str, named: bool
 ) -> None:

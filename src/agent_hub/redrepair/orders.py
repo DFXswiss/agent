@@ -5,6 +5,10 @@ the open task of the one causing pull request, the task of an attempt that only 
 new task gets its main session at once (`openpulls.store.start_main`) and carries no title and no prompt: the hub has no
 key, so the order is the notice (`agent_hub.notices.repair`). `discard` closes such a task again when its order reached
 nobody.
+
+The global audit lock comes before the first lock or write of a task's or a session's row, as everywhere
+(`agent_hub.sessions.taskstate`): `lock_task` takes it for a task there is, `_new` before it chooses and stores a new
+one.
 """
 
 from __future__ import annotations
@@ -17,6 +21,7 @@ from uuid import UUID
 
 from agent_hub.agents import pinning
 from agent_hub.attention import store as attention
+from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.boards import ranks
 from agent_hub.contexts import watch
 from agent_hub.crypto.ids import uuid7
@@ -219,6 +224,7 @@ def _new(connection: Connection, case: Case, now: datetime, hub: Hub) -> Placed 
         named = True
     else:
         return NO_RIGHT if named else NO_OWNER
+    wait_audit_lock(connection)  # before the new rows; `place` holds it already when it locked a task first
     try:
         task = _created(connection, case.org_id, owner, wg_id, now=now, hub=hub)
     except HubError:  # the program or model of a new task of this person is not available; nothing was written yet
@@ -229,11 +235,13 @@ def _new(connection: Connection, case: Case, now: datetime, hub: Hub) -> Placed 
 
 def _created(connection: Connection, org_id: UUID, owner: UUID, wg_id: UUID, *, now: datetime, hub: Hub) -> TaskRow:
     """The row of a new task as `POST /v1/tasks` stores it for this person, with the program and model the hub chooses
-    for them, and without an event."""
+    for them, and without an event. The caller holds the audit lock, so the choice never takes the lock of the choices
+    of new tasks (`choice.Asked.starts` stays false, as in `agent_hub.sessions.rechoice`): `POST /v1/tasks` takes the
+    audit lock while it holds that one, so the two could wait for each other."""
     pinned, model = None, None
     if hub.features.enabled(MULTI_AGENT):
         admin_on = hub.features.enabled(ADMIN_PRIVATE_ACCESSES)
-        creator = pinning.Creator(owner, hub.root_key, admin_on=admin_on, now=now, handling=SESSION, starts=True)
+        creator = pinning.Creator(owner, hub.root_key, admin_on=admin_on, now=now, handling=SESSION)
         pinned, model = pinning.for_new_task(
             connection, wg_id, pinning.NONE, None, hub.catalog, creator=creator, limited=True
         )

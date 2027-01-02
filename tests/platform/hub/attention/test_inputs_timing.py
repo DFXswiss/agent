@@ -16,6 +16,11 @@ the hub is about to book them (`agent_hub.tasks.completion.closes_sql`) down to 
 reviews of each link and what a close may lose. Measured for one task and a batch of `BATCH`, with the custom and the
 generic plan, among `PULLS` merged pull requests, nearly all of them of one other task.
 
+Every measured call is a transaction of its own, as in the hub (`_alone`): the reads turn the JIT compilation off for
+their transaction alone (`agent_hub.attention.pulls.NO_JIT`). In autocommit that setting ended before the statement it
+is for, so the test measured about half a second of compilation the hub never does. That every reader of the hub has
+such a transaction is held by `test_store.py`.
+
 The other task's rows are written by the database's superuser with `session_replication_role = replica`, so no
 trigger runs for them (history, not writes of the hub), as `tests/platform/hub/volume/scene.py` copies its rows."""
 
@@ -35,7 +40,7 @@ from psycopg_pool import ConnectionPool
 
 from agent_hub.attention import pulls, store
 from agent_hub.http import maximum
-from tests.platform.hub import statement_budget
+from tests.platform.hub import resting_sessions, statement_budget
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.quiet import quiet
 
@@ -122,9 +127,10 @@ _MERGED = (
     " status_at, rank) SELECT md5('merged-' || n)::uuid, %(org)s, %(wg)s, %(owner)s, 'idle', %(now)s, %(now)s, %(now)s,"
     f" n, %(now)s, 'a' FROM generate_series(1, {BATCH}) AS n",
     "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, created_at, active_at,"
-    " checked_turn_seq, worked_turn_seq, rest_seq, rest_workspace, rest_terminal, rest_at)"
+    " checked_turn_seq, worked_turn_seq)"
     " SELECT md5('merged-session-' || n)::uuid, md5('merged-' || n)::uuid, %(org)s, %(wg)s, %(owner)s, 0, 'idle',"
-    f" %(now)s, %(now)s, 2, 2, 2, 'git', false, %(now)s FROM generate_series(1, {BATCH}) AS n",
+    f" %(now)s, %(now)s, 2, 2 FROM generate_series(1, {BATCH}) AS n",
+    # the device's report of each rest follows from these transitions (`merged`)
     "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at)"
     " SELECT md5('merged-session-' || n)::uuid, k, CASE WHEN k = 1 THEN 'working' ELSE 'idle' END, %(now)s, %(now)s"
     f" FROM generate_series(1, {BATCH}) AS n CROSS JOIN generate_series(1, 2) AS k",
@@ -197,13 +203,17 @@ def seeded(migrated_db: HubDatabase) -> tuple[UUID, UUID]:
 @pytest.fixture
 def merged(migrated_db: HubDatabase) -> list[UUID]:
     """`_MERGED` before the test's call as marked fixture setup, then its vacuum, analyze and checkpoint (`quiet`); the
-    idle tasks."""
+    idle tasks. What the devices report of the resting sessions comes from the trigger every other hub scene has
+    (`resting_sessions`), the only one that runs for these rows: the hub closes no task without that report
+    (`agent_hub.tasks.pending.unsaved_sql`), and a scene with a copy of its columns misses the next one it needs."""
     values = {"org": _v7(), "wg": _v7(), "owner": _v7(), "repo": _v7(), "now": FIXED_NOW}
     with (
         statement_budget.fixture_setup("merged"),
         migrated_db.admin(autocommit=False) as admin,
         admin.transaction(),
     ):
+        admin.execute(resting_sessions.FIXTURES)
+        admin.execute("ALTER TABLE hub.session_transition ENABLE ALWAYS TRIGGER fixture_rest")
         admin.execute("SET LOCAL session_replication_role = replica")
         for statement in _MERGED:
             admin.execute(statement, values)
@@ -222,16 +232,38 @@ def _slowest(call: Callable[[], object]) -> float:
     return slowest
 
 
+def _alone[T](connection: psycopg.Connection[Any], read: Callable[[], T]) -> T:
+    """`read` in a transaction of its own, as every reader of the hub has one: a setting for the transaction alone
+    (`pulls.NO_JIT`) then covers the statements after it."""
+    with connection.transaction():
+        return read()
+
+
+def _inputs(connection: psycopg.Connection[Any], tasks: list[UUID], now: datetime) -> dict[UUID, store.Read]:
+    return _alone(connection, partial(store.read_inputs_all, connection, tasks, now))
+
+
 def _rows(
     connection: psycopg.Connection[Any], query: str, tasks: list[UUID], now: datetime, *, prepare: bool
 ) -> list[Any]:
-    """The answer of `_INPUTS_ALL` for `tasks`; with `prepare` as a prepared statement (its generic plan under
+    """The answer of `_INPUTS_ALL` for `tasks`, read as `store.read_inputs_all` reads it: after `pulls.NO_JIT`, in one
+    transaction; with `prepare` as a prepared statement (its generic plan under
     `plan_cache_mode = force_generic_plan`)."""
-    return connection.execute(query, {"tasks": tasks, "now": now}, prepare=prepare).fetchall()
+    with connection.transaction():
+        connection.execute(pulls.NO_JIT)
+        return connection.execute(query, {"tasks": tasks, "now": now}, prepare=prepare).fetchall()
+
+
+def _explained(connection: psycopg.Connection[Any], query: str, tasks: list[UUID], now: datetime) -> str:
+    """The plan `_rows` runs for these values, with what ran; the server compiled nothing of it."""
+    plan = "\n".join(str(row[0]) for row in _rows(connection, f"EXPLAIN (ANALYZE) {query}", tasks, now, prepare=False))
+    assert "\nJIT:" not in plan, plan
+    return plan
 
 
 def _lacks(connection: psycopg.Connection[Any], tasks: list[UUID]) -> dict[UUID, str]:
-    return pulls.lacks_sent(connection, tasks, datetime.now(UTC))()
+    with connection.transaction():
+        return pulls.lacks_sent(connection, tasks, datetime.now(UTC))()
 
 
 @pytest.mark.timing
@@ -243,22 +275,19 @@ def test_the_attention_inputs_read_no_other_tasks_links_or_operations(
     query, _params = store._inputs_query([measured], now)
     figures: dict[str, float] = {}
     with hub_pool.connection() as connection:
-        connection.autocommit = True
+        connection.autocommit = True  # each call begins and ends its own transaction (`_alone`)
         # the plan of the statement for the measured task: no scan of the other task's rows
-        plan = "\n".join(
-            str(row[0])
-            for row in connection.execute(f"EXPLAIN (ANALYZE) {query}", {"tasks": [measured], "now": now}).fetchall()
-        )
+        plan = _explained(connection, query, [measured], now)
         assert not scanned(plan), plan
         assert "pr_link_task_open" in plan, plan
         assert "operation_task_running" in plan, plan
         # what the derivation finds: the other task's open link and running operation, none for the measured task
-        reads = store.read_inputs_all(connection, [measured, other], now)
+        reads = _inputs(connection, [measured, other], now)
         # (no link of the other task is named, so nothing is known of its pull requests)
         assert (reads[measured].inputs.pull, reads[measured].inputs.operation_running) == (None, False)
         assert (reads[other].inputs.pull, reads[other].inputs.operation_running) == ("pull_unread", True)
         for name, tasks in (("measured", [measured]), ("other", [other]), ("both", [measured, other])):
-            figures[f"read_inputs_all ({name})"] = _slowest(partial(store.read_inputs_all, connection, tasks, now))
+            figures[f"read_inputs_all ({name})"] = _slowest(partial(_inputs, connection, tasks, now))
             figures[f"_INPUTS_ALL ({name})"] = _slowest(partial(_rows, connection, query, tasks, now, prepare=False))
         # the generic plan, which knows no task: the same bound in every run
         connection.execute("SET plan_cache_mode = force_generic_plan")
@@ -281,16 +310,15 @@ def test_the_attention_inputs_of_tasks_the_hub_is_about_to_close(hub_pool: Pool,
     query, _params = store._inputs_query(merged, now)
     figures: dict[str, float] = {}
     with hub_pool.connection() as connection:
-        connection.autocommit = True
+        connection.autocommit = True  # each call begins and ends its own transaction (`_alone`)
         # every condition of `closes_sql` was asked, down to the last: the hub books each of these tasks
-        reads = store.read_inputs_all(connection, merged, now)
+        reads = _inputs(connection, merged, now)
         assert [reads[task].inputs.closes for task in merged] == [True] * BATCH
         for name, tasks in (("one", merged[:1]), ("batch", merged)):
             # the plan for these values; the generic plan below is held by its time alone
-            explained = connection.execute(f"EXPLAIN (ANALYZE) {query}", {"tasks": tasks, "now": now}).fetchall()
-            plan = "\n".join(str(row[0]) for row in explained)
+            plan = _explained(connection, query, tasks, now)
             assert not [scan for scan in MERGED_SCANNED if scan in f"{plan} "], f"{name}\n{plan}"
-            figures[f"read_inputs_all ({name})"] = _slowest(partial(store.read_inputs_all, connection, tasks, now))
+            figures[f"read_inputs_all ({name})"] = _slowest(partial(_inputs, connection, tasks, now))
             for mode in ("force_custom_plan", "force_generic_plan"):
                 connection.execute(f"SET plan_cache_mode = {mode}")
                 try:

@@ -14,8 +14,8 @@ Per event, in order (the first failing check gives the code, 03-api.md section 1
    (`replayed`) with byte-identical content and `409 event_conflict` otherwise; a replay is not checked again, so
    an outbox retry after a rotation or a membership change still gets its original result;
 5. the org of the header exists (`404 not_found`) and its stored log verifies (`503 unavailable`); the org row is
-   held `FOR SHARE`, so a concurrent membership append (which holds it `FOR UPDATE`) cannot change the rights between
-   the check and the commit;
+   held `FOR KEY SHARE`, so a concurrent membership append (which holds it `FOR UPDATE`) cannot change the rights
+   between the check and the commit;
 6. E1-E8 against the hub's verified log (`agent_hub.log.events.check_event_hub`): `lh` within the log, author an
    active principal at `lh` and not a decertified platform device, E3 kind/scope/author matrix and header rules, E8
    size, E4 signature, E5 right at `lh` **and** at receipt, E6 current epoch or the previous one within 600 s after
@@ -58,7 +58,7 @@ the sessions, the epochs with the head of the platform log. The server runs one 
 its own (READ COMMITTED), so what follows the org rows is read once they are held, as when each was sent after the
 answer before it; the call waits once for all of them instead of once for each.
 
-Then storage: the org rows of the call are held `FOR SHARE` in sorted order, and the row of every new event - its
+Then storage: the org rows of the call are held `FOR KEY SHARE` in sorted order, and the row of every new event - its
 extracted columns of 02-data-model.md section 2.3, its decoded bytes and its audit row - is built (`_prepare`) before
 the first scope head is locked, so that under the locks only statements run (ADR-1191). Then the audit lock, when an
 event of the call gets an audit row, and the locks of the runs of its `ci.check` events are taken. The `scope_head` rows
@@ -386,7 +386,7 @@ def ci_run_binding(connection: Connection, header: Mapping[str, object]) -> None
 
 
 class _Logs:
-    """The verified logs of the orgs one call touches (given by the caller or loaded `FOR SHARE`)."""
+    """The verified logs of the orgs one call touches (given by the caller or loaded `FOR KEY SHARE`)."""
 
     def __init__(
         self, connection: Connection, given: Mapping[str, VerifiedLog] | None, root_key: bytes, orgs: set[str]
@@ -981,8 +981,8 @@ def append_events(
     `created_tasks` maps the ID of a task the caller creates in this transaction (not stored yet) to its workgroup
     (check 7). Refusals
     raise `HubError`; the results keep the order of `events`. Lock order (callers must keep it): org rows
-    (`FOR SHARE`, sorted), the creation lock of check 7 (only for a task in `created_tasks`), the audit lock (when an
-    event of the call gets an audit row), then the `scope_head` rows (sorted). A caller that audits later in the
+    (`FOR KEY SHARE`, sorted), the creation lock of check 7 (only for a task in `created_tasks`), the audit lock (when
+    an event of the call gets an audit row), then the `scope_head` rows (sorted). A caller that audits later in the
     transaction although none of its events does names `audits` (module docstring).
     """
     try:
@@ -1032,7 +1032,7 @@ def check_events(
     origin_seqs: Sequence[int] | None,
 ) -> Ready:
     """The checks of `append_events` alone, for events whose caller takes the scope heads later (`send_events`): the
-    organizations' rows are held `FOR SHARE` from here on, no scope head is locked yet. Never for a `ci.check`: its
+    organizations' rows are held `FOR KEY SHARE` from here on, no scope head is locked yet. Never for a `ci.check`: its
     run is checked again under a lock before the heads (`_lock_runs`), which only `append_events` takes."""
     try:
         ready = _ready(connection, events, author, now=now, root_key=root_key, origin_seqs=origin_seqs)

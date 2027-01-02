@@ -60,6 +60,13 @@ def post(hub: HubHarness, expected: int, entries: list[dict[str, Any]], **kwargs
     return root_client(hub).post("/v1/platform/log", json={"expected_seq": expected, "entries": entries}, **kwargs)
 
 
+def store(hub: HubHarness, entries: list[dict[str, Any]]) -> None:
+    """Append `entries` one by one: a device announces its features (`vector_hub`) after the batch that certifies it."""
+    for seq, entry in enumerate(entries):
+        response = post(hub, seq, [entry])
+        assert response.status_code == 200, response.text
+
+
 def test_the_valid_log_is_accepted_with_the_vector_heads_and_projections(vector_hub: HubHarness) -> None:
     for seq, entry in enumerate(LOG):
         response = post(vector_hub, seq, [entry])
@@ -98,11 +105,10 @@ def test_every_negative_vector_is_refused_with_its_code(vector_hub: HubHarness, 
         assert refused.value.code == expected
         return
     if vector["op"] == "append_platform_log":
-        assert post(vector_hub, 0, prefix).status_code == 200
+        store(vector_hub, prefix)
         response = post(vector_hub, len(prefix), args["append"], extensions={"contract": False})
     elif prefix:
-        if len(prefix) > 1:
-            assert post(vector_hub, 0, prefix[:-1]).status_code == 200
+        store(vector_hub, prefix[:-1])
         batch = [prefix[-1], *args["entries"]]
         response = post(vector_hub, len(prefix) - 1, batch, extensions={"contract": False})
     else:

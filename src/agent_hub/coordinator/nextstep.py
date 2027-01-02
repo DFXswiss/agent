@@ -622,12 +622,14 @@ def _resting(kept: Kept, around: Around) -> Next:
     that may be for it or for a check run, at the latest until the machine orders it again whatever still counts, else
     nothing works on it until then (`machine._rested`). Work that may as well be for another job holds it only until its
     own bound (`Around.bound`), after which it comes again as soon as its growing time passed. One lost with its session
-    waits for a check run alone (`machine._interrupted`)."""
+    waits for a check run alone (`machine._interrupted`); one the machine does not offer for its loss any more waits its
+    growing time, but not less than until it counts as lost (`machine._left`)."""
     began = kept.began
     if around.lost is not None and kept.offered_again and not around.checking:
         return Next(IDLE, kept.job, since=began, until=around.lost)
     latest = _after(began, machine.CHECKS_WAIT)
-    again = None if began is None else machine.again_at(began, kept.rested, around.ends, around.until)
+    held = max((at for at in (around.until, around.lost) if at is not None), default=None)
+    again = None if began is None else machine.again_at(began, kept.rested, around.ends, held)
     if around.live is not None:
         until = latest
         if latest is not None and again is not None and around.bound is not None and not around.checking:
@@ -1118,14 +1120,27 @@ class Task:
         """The most telling running work tied to the pull request `key`. While a review holds its first job
         (`holder`), that one or none: nothing else is what the machine waits for. Once it ended, until the machine's
         next pass, other work is `beside` it. Work the hub can tie to no pull request does not hold a job that comes
-        again when nobody works on it (`Kept.rests`), so it is not named there (`around`)."""
+        again when nobody works on it (`Kept.rests`), so it is not named there (`around`). While the machine waits for a
+        review that has no device, that review goes before other work (`_without_device`): none of it is the review."""
         untied = self.alone() and not (kept is not None and kept.rests)
         here, held = {key, *([None] if untied else [])}, kept is not None and kept.held
         holder = self.holder(kept, key) if kept is not None and held else None
         if holder is not None:
             return holder[1] if holder[0] in here else None
         found = next((live for pull, live, _reviewer in lives if pull in here), None)
+        if found is not None and kept is not None and not held and kept.reason == machine.REVIEW_WAITS_DEVICE:
+            return self._without_device(key, lives) or found
         return replace(found, beside=True) if found is not None and held else found
+
+    def _without_device(self, key: str, lives: Sequence[Work]) -> Live | None:
+        """The newest review among `lives` that waits for a device, tied to the pull request `key` or else to none, and
+        no part of another review, as the machine picks it (`store._newest_review`)."""
+        waits = [
+            (pull, live)
+            for pull, live, _reviewer in lives
+            if live.by == REVIEW and self.sessions[live.id].waits and not self.sessions[live.id].lane
+        ]
+        return next((live for here in (key, None) for pull, live in waits if pull == here), None)
 
     def lives(self) -> list[Work]:
         """The task's running work, each with the pull request the machine ties it to, the most telling first: a test
@@ -1206,8 +1221,8 @@ class Task:
                 untied = next((live for _pull, live, reviewer in lives if not reviewer), None)
             return Around(untied, checks[0], quiet=work.quiet_since)
         began = {item.id: self.working.touches.may_fix(item.session, key) for item in self.working.fixing(key)}
-        if main is not None and self.working.turned(key, main):
-            began[main[0]] = None
+        if main is not None and (work.starting or self.working.turned(key, main)):
+            began[main[0]] = None  # also before its first turn: a job it took over is left to it (`machine._left`)
         bounds = [began[live.id] for _pull, live, _reviewer in lives if live.id in began]
         unsure = [at for at in bounds if at is not None]  # work that may as well be for another job
         bound = max(unsure) if unsure and len(unsure) == len(bounds) else None

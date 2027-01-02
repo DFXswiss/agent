@@ -16,18 +16,21 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub import features
+from agent_hub import features, github_access
+from agent_hub.jobs import wakes
 from agent_hub.operations import limits
 from agent_hub.pulls import device_reviews, review_carry
 from agent_hub.pulls.github_app import GitHubAppError
 from agent_hub.pulls.review_carry import LATER_SECONDS, PASS_SECONDS, Pace
-from agent_hub.records import outside, outside_merge, store
+from agent_hub.records import outside, outside_hold, outside_merge, store
 from tests.platform.feature_switches import without
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_ready_outside_hub import (  # noqa: F401 - fixtures of every test
     CLEAN,
     NUMBER,
+    Installation,
     asked,
+    context,
     installation,
     kept,
     read,
@@ -176,6 +179,35 @@ def test_both_reviews_stay_valid_for_ready_the_merge_a_device_and_the_page(ops: 
     assert asked(ops, session, target(head=NEWER)) == {"state": "accepted", "ready_target": {"accepted": True}}
     assert judge(ops, app, pace, later=PASS_SECONDS) == 0
     assert app.asked.count(f"pulls/{NUMBER}") == 1  # each head once
+
+
+def test_a_carried_review_holds_a_head_without_checks_and_a_later_blocker_ends_that(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #5294 (KONZEPT E-105): the carried review that finishes a head woke nobody, so its hold came with
+    the timed pass. A record of the head itself with a merge blocker counts instead and ends the hold."""
+    monkeypatch.setattr(github_access, "scope_for", lambda _config: Installation(ops.desk.org))
+    monkeypatch.setattr(outside_merge, "WATCH", outside_merge._Watch())
+    job = context(ops, features.Switches("local", frozenset(features.FEATURES)))
+
+    def reason() -> Any:
+        outside_merge.follow(job)
+        return ops.desk.rows("SELECT hold FROM hub.pull_record_pull")[0][0]
+
+    _task, session = kept(ops)
+    moved(ops, session)
+    facts = {**CLEAN, "head_sha": NEWER, "draft": False, "checks": "none", "base_ref": "develop", "guard_file": False}
+    read(ops, facts)
+    assert reason() is None
+    woken = wakes(outside_hold.FOLLOW_JOB)
+    assert judge(ops, Outside(), Pace()) == 2
+    assert wakes(outside_hold.FOLLOW_JOB) > woken
+    assert reason() == "held:no_checks"
+    woken = wakes(outside_hold.FOLLOW_JOB)
+    blocked = ops.register(verdict(ops, session, repo=REPO, number=NUMBER, run=1, head_sha=NEWER)).json()
+    assert told(blocked) == ACCEPTED
+    assert wakes(outside_hold.FOLLOW_JOB) > woken
+    assert reason() is None
 
 
 @pytest.mark.parametrize("counted", [True, False], ids=["the hub read the head", "the comparison comes first"])

@@ -2936,10 +2936,14 @@ them (`merging.requests.settings_of`), so every `off` that holds it is taken bac
 watch row alone."""
 _TAKE_BACK_NAMED = (
     "WITH me AS MATERIALIZED (SELECT * FROM hub.pr_link WHERE wg_id = %(wg)s AND epoch = %(epoch)s AND tag = %(tag)s),"
-    # `pull`: the one pull request the link is, none where names or ties contradict each other
-    " pull AS MATERIALIZED (SELECT x.org_id, x.repo, x.number FROM me CROSS JOIN LATERAL "
+    # `said`: the one pull request its group is, none where names or ties contradict each other
+    " said AS MATERIALIZED (SELECT x.org_id, x.repo, x.number FROM me CROSS JOIN LATERAL "
     + merge_requests.LINK_PULL.format(link="me")
     + " x),"
+    # `pull`: the one pull request the link is, else the one its own tie says whatever the names of its group say
+    " pull AS MATERIALIZED (SELECT * FROM said UNION ALL SELECT x.org_id, x.repo, x.number FROM me CROSS JOIN LATERAL "
+    + merge_requests.OWN_TIE.format(link="me")
+    + " x(org_id, repo, number) WHERE NOT EXISTS (SELECT 1 FROM said)),"
     " named AS MATERIALIZED (SELECT nb.wg_id, nb.epoch, nb.tag FROM pull JOIN hub.pr_link_pull nb"
     " ON nb.repo = pull.repo AND nb.number = pull.number AND nb.org_id = pull.org_id AND nb.wg_id = %(wg)s),"
     # `roots`: the groups marked same of the link, of those named links and of the links tied to the pull request
@@ -2977,21 +2981,22 @@ _TAKE_BACK_NAMED = (
     " AND (m.root_epoch, m.root_tag) NOT IN (SELECT root_epoch, root_tag FROM other)) k"
     " JOIN hub.pr_link ol ON ol.wg_id = %(wg)s AND ol.epoch = k.epoch AND ol.tag = k.tag"
     " WHERE os.wg_id = ol.wg_id AND os.epoch = ol.epoch AND os.tag = ol.tag AND os.setting = 'off'"
-    " AND (os.repo_id IS NULL OR EXISTS (SELECT 1 FROM pull WHERE "
+    " AND (EXISTS (SELECT 1 FROM pull WHERE "
     + merge_requests.tie_allows("os", "pull")
-    + ")) AND (os.epoch, os.tag) <> (%(epoch)s, %(tag)s)"
+    + ") OR (os.repo_id IS NULL AND NOT EXISTS (SELECT 1 FROM pull))) AND (os.epoch, os.tag) <> (%(epoch)s, %(tag)s)"
     " RETURNING os.epoch, os.tag, ol.task_id, os.conditions"
 )
-"""`_TAKE_BACK` for the links whose setting row keeps no core pull request (a repository outside the core list), or
-exactly this one from when the organization listed the repository (`merging.requests.tie_allows`, as it holds): those
-named as the same pull request (`pr_link_pull_number`) - a link without a name is the one the links marked same with it
-agree on, by their names or else by their ties (`merging.requests.LINK_PULL`) -, those tied to it from that time, with
-or without a name (`merging.requests.settings_of`), and the unnamed ones marked same with the link or with one of those
-(`pr_link_root`). Where the names of a group marked same contradict each other, or the hub's own records tie the group
-to another pull request or to more than one, the word for the link reaches no other pull request: a link without a name
-then names none, and the unnamed links of that group keep their `off` (Review 2 of #4723). An unnamed link that
-only shares the task keeps its `off`, since it may be another pull request's (`merging.requests.OUTSIDE_OFF`); a
-person sets that link itself, or names it first."""
+"""`_TAKE_BACK` for the links the hub's records tie to no core pull request (a repository outside the core list, or a
+link known by its name alone), or to exactly this one (`merging.requests.tie_allows`, as it holds): a link named as this
+pull request and tied to another one keeps its `off`, which is that one's. The word reaches those named as the same pull
+request (`pr_link_pull_number`) - a link without a name is the one the links marked same with it agree on, by their
+names or else by their ties (`merging.requests.LINK_PULL`) -, those tied to it from that time, with or without a name
+(`merging.requests.settings_of`), and the unnamed ones marked same with the link or with one of those (`pr_link_root`).
+Where the names of a group marked same contradict each other, or the hub's own records tie the group to another pull
+request or to more than one, the word for the link reaches no other pull request: a link without a name or a tie of its
+own (`merging.requests.OWN_TIE`) then names none, and the unnamed links of that group keep their `off` (Review 2 of
+#4723). An unnamed link that only shares the task keeps its `off`, since it may be another pull request's
+(`merging.requests.OUTSIDE_OFF`); a person sets that link itself, or names it first."""
 
 
 def _take_back_offs(

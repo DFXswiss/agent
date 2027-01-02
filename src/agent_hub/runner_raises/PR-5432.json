@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner reports a coordinator's job as delivered that the guest never got, after a refusal without an attempt, and counts a refusal whose storing was rolled back"}
