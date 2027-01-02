@@ -595,10 +595,11 @@ async def postponed(conn: AsyncConnection[Any], session_id: str, at: datetime) -
     return row is not None and bool(row[0])
 
 
-async def postpone(conn: AsyncConnection[Any], session_id: str, *, next_at: datetime) -> None:
+async def postpone(conn: AsyncConnection[Any], session_id: str, *, next_at: datetime, counted: bool = True) -> None:
+    """`counted` False: nothing was tried yet, so the wait uses up none of the request's attempts."""
     await conn.execute(
-        "UPDATE runner.context_session SET attempts = attempts + 1, next_at = %s WHERE session_id = %s",
-        (next_at, session_id),
+        "UPDATE runner.context_session SET attempts = attempts + %s, next_at = %s WHERE session_id = %s",
+        (int(counted), next_at, session_id),
     )
 
 
@@ -772,6 +773,18 @@ async def has_object(conn: AsyncConnection[Any], session_id: str) -> bool:
         "SELECT 1 FROM runner.context_object WHERE session_id = %s AND kind = 'context' LIMIT 1", (session_id,)
     )
     return await cur.fetchone() is not None
+
+
+async def newest_object(conn: AsyncConnection[Any], session_id: str) -> StoredObject | None:
+    """The newest checkpoint of the session in the local cache, whatever its state."""
+    cursor = conn.cursor(row_factory=dict_row)
+    await cursor.execute(
+        f"SELECT {OBJECT_COLUMNS} FROM runner.context_object WHERE session_id = %s AND kind = 'context'"
+        " ORDER BY created_at DESC, object_id DESC LIMIT 1",
+        (session_id,),
+    )
+    row = await cursor.fetchone()
+    return None if row is None else StoredObject(**row)
 
 
 async def sent_again(conn: AsyncConnection[Any], obj: StoredObject) -> bool:

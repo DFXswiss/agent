@@ -26,8 +26,11 @@ What differs from a checkpoint:
   sealed copy stays in the cache). The hub marks it `complete` itself when it commits the upload.
 - The guest keeps the subagent's directories until the runner says it may let them go (`release`); an export it handed
   out is not enough, since a device that stops before it sealed that export has no copy. The runner says so
-  after the archive is sealed in the cache, after an unchanged export, when the guest has no conversation to export
-  (`nothing`), and when the hub takes no archives (`HUB_WITHOUT`). For every other end of a request - the attempts ran
+  after the archive is sealed in the cache, after an unchanged export whose sealed copy the hub holds or the cache
+  still holds whole (`Checkpointer._held`; else it is sealed again), when the guest has no conversation to export
+  (`nothing`), and when the hub names an API before `ARCHIVE_API` (`HUB_WITHOUT`). While the hub's answer is not
+  known - before the first reconcile of a started runner - the request waits (`decision_missing`), uses up no attempt
+  and releases nothing. For every other end of a request - the attempts ran
   out, the transcript is above the export limit, the key of the workgroup is missing - the runner does not release:
   the guest's copy is the only one, and the guest keeps it for its retention (7 days after the end).
 
@@ -66,19 +69,30 @@ HUB_WITHOUT = "hub_without_archive"
 """Why no export is taken for a hub before `ARCHIVE_API`."""
 REASON_MAX = 200
 _TOKEN = re.compile(r"[A-Za-z0-9_.:=-]+")
+_PATH = re.compile(r"[/\\~]")
+"""A word with one of these is or holds a path."""
+PATH_WORD = "path"
+"""What stands in a reason for a word that holds a path."""
 
 
-def takes(desired: Mapping[str, Any] | None) -> bool:
-    """Whether the hub names `contexts.api` of at least `ARCHIVE_API` in its desired state."""
+def takes(desired: Mapping[str, Any] | None) -> bool | None:
+    """Whether the hub takes the archive of a subagent: its desired state names `contexts.api` of at least
+    `ARCHIVE_API`. None while it is not known: no desired state since the runner started, or one without the value
+    (`decision_missing`, KONZEPT E-76) - never taken for a hub that takes none, since that answer lets the guest delete
+    the only copy."""
     found = None if desired is None else desired.get("contexts")
     api = found.get("api") if isinstance(found, Mapping) else None
-    return isinstance(api, int) and not isinstance(api, bool) and api >= ARCHIVE_API
+    if not isinstance(api, int) or isinstance(api, bool):
+        return None
+    return api >= ARCHIVE_API
 
 
 def reason_of(why: str) -> str:
-    """The reason of a report: the words of the runner's log line for it (codes and `key=value`, never a path or a
-    name) joined by colons into one token, at most `REASON_MAX` characters."""
-    return ":".join(_TOKEN.findall(why))[:REASON_MAX].rstrip(":") or "unknown"
+    """The reason of a report: the words of the runner's log line for it (codes and `key=value`) joined by colons into
+    one token, at most `REASON_MAX` characters. A word that holds a path is replaced whole by `PATH_WORD`, so no part
+    of the path reaches the hub."""
+    words = (PATH_WORD if _PATH.search(word) else word for word in why.split())
+    return ":".join(token for word in words for token in _TOKEN.findall(word))[:REASON_MAX].rstrip(":") or "unknown"
 
 
 async def report(
@@ -93,8 +107,10 @@ async def report(
     object_id: str | None = None,
 ) -> bool:
     """Enqueue the audit `session.archive` of a subagent's session in the caller's transaction, so it is written with
-    the fact it names; False for a hub that does not take it. `unsaved` None: the files were not counted."""
-    if not takes(env.sessions.desired):
+    the fact it names; False for a hub known to be before `ARCHIVE_API`, which refuses it. While the hub's answer is
+    not known (`takes` None) the report is kept in the outbox like any other. `unsaved` None: the files were not
+    counted."""
+    if takes(env.sessions.desired) is False:
         return False
     detail: dict[str, object] = {"state": state}
     if reason is not None:

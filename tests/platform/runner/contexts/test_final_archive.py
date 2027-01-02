@@ -38,11 +38,10 @@ def archiving(ck: CKit, api: int = final_archive.ARCHIVE_API) -> None:
     senv.desired = {**(senv.desired or {}), "contexts": {"api": api, **EXCLUDING}}
 
 
-async def child_of(env: Any, *, api: int | None = final_archive.ARCHIVE_API) -> tuple[CKit, str]:
-    """The kit with one subagent whose guest exports a conversation; `api` None: the hub names no `contexts.api`."""
+async def child_of(env: Any, *, api: int = final_archive.ARCHIVE_API) -> tuple[CKit, str]:
+    """The kit with one subagent whose guest exports a conversation; `api`: the hub's `contexts.api`."""
     ck = await ckit(env)
-    if api is not None:
-        archiving(ck, api)
+    archiving(ck, api)
     sid = await ck.pk.add_session(2, state="working", depth=1)
     ck.guest.archives[sid] = archive(session_id=sid)
     return ck, sid
@@ -63,17 +62,18 @@ def exports(ck: CKit) -> list[str]:
 @pytest.mark.parametrize(
     ("desired", "expected"),
     [
-        (None, False),
-        ({}, False),
-        ({"contexts": {}}, False),
+        (None, None),
+        ({}, None),
+        ({"contexts": {}}, None),
+        ({"contexts": {"api": True}}, None),
+        ({"contexts": {"api": "5"}}, None),
         ({"contexts": {"api": 4}}, False),
-        ({"contexts": {"api": True}}, False),
-        ({"contexts": {"api": "5"}}, False),
         ({"contexts": {"api": 5}}, True),
         ({"contexts": {"api": 6}}, True),
     ],
 )
-def test_only_a_hub_that_names_the_api_takes_the_archive(desired: Any, expected: bool) -> None:
+def test_only_an_answer_of_the_hub_says_whether_it_takes_the_archive(desired: Any, expected: bool | None) -> None:
+    """A missing answer is None, never the "no" that lets the guest delete the only copy (E-76)."""
     assert final_archive.takes(desired) is expected
 
 
@@ -82,12 +82,62 @@ def test_a_reason_is_the_words_of_the_log_line_and_never_longer_than_its_bound()
         "export_refused:error=state_conflict:cause=unknown"
     )
     assert final_archive.reason_of("vm_gone") == "vm_gone"
-    assert final_archive.reason_of("  a/b\tc\n") == "a:b:c"  # no separator of a path and no space survives
-    assert final_archive.reason_of("/ /") == "unknown"
+    assert final_archive.reason_of(" \n") == "unknown"
     long = final_archive.reason_of("word " * 100)
     assert len(long) <= final_archive.REASON_MAX
     assert not long.endswith(":")
     assert final_archive.RELEASE in CONTROL_ACTIONS
+
+
+@pytest.mark.parametrize(
+    ("why", "reason"),
+    [
+        ("  a/b\tc\n", "path:c"),
+        ("export_failed error=/home/someone/notes.txt attempts=8", "export_failed:path:attempts=8"),
+        ("export_failed C:\\Users\\someone", "export_failed:path"),
+        ("export_failed ~someone", "export_failed:path"),
+        ("/ /", "path:path"),
+    ],
+)
+def test_no_part_of_a_path_gets_into_a_reason(why: str, reason: str) -> None:
+    assert final_archive.reason_of(why) == reason
+
+
+@pytest.mark.parametrize("placed", [True, False])
+def test_a_started_runner_waits_for_the_hubs_answer_and_releases_nothing(rig: Rig, placed: bool) -> None:
+    """The time between the start of the runner and its first reconcile: whether the hub takes the archive is not
+    known, so the guest keeps the only copy, no attempt is used up and nothing is reported on a guess."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await child_of(env)
+        await guest_changes(ck, guest_features.FINAL_ARCHIVE.name)
+        if not placed:
+            async with env.pool.connection() as conn:
+                await conn.execute("UPDATE runner.session SET vm_id = NULL WHERE id = %s", (sid,))
+        senv = ck.pk.kit.session_env
+        senv.desired = None
+        worker = Checkpointer(ck.contexts)
+        due = await due_now(ck, sid)
+        for _ in range(MAX_ATTEMPTS + 1):
+            assert await worker.take(due, last=True) == "postponed"
+        assert (exports(ck), controls(ck), await details(ck), await objects(ck)) == ([], [], [], [])
+        assert any("decision_missing cause=contexts.api" in line for line in ck.lines)
+        later = senv.wall() + 10
+        senv.wall = lambda: later
+        [waiting] = await due_rows(ck)
+        assert waiting.attempts == 0
+        senv.desired = {"contexts": {**EXCLUDING}}  # an answer without the value is none either
+        assert await worker.take(waiting, last=True) == "postponed"
+        archiving(ck)
+        assert await worker.take(waiting, last=True) == ("taken" if placed else "dropped")
+        [detail] = await details(ck)
+        if placed:
+            assert detail["state"] == "taken"
+            assert controls(ck) == [(sid, "release")]
+        else:
+            assert detail == {"state": "none", "reason": "never_started"}
+
+    run(rig, body)
 
 
 def test_the_end_of_a_subagent_makes_its_archive_due_and_nothing_else_does(rig: Rig) -> None:
@@ -212,6 +262,41 @@ def test_a_guest_with_the_change_is_released_once_the_archive_is_sealed(rig: Rig
     run(rig, body)
 
 
+@pytest.mark.parametrize("gone", ["refused", "damaged", "committed"])
+def test_an_unchanged_export_is_sealed_again_when_no_whole_copy_is_left(rig: Rig, gone: str) -> None:
+    """The guest is released after an unchanged export only while the archive sealed before still exists."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await child_of(env)
+        await guest_changes(ck, guest_features.FINAL_ARCHIVE.name)
+        worker = Checkpointer(ck.contexts)
+        assert await worker.take(await due_now(ck, sid)) == "taken"
+        [old] = await objects(ck)
+        if gone == "refused":  # a chunk is missing: the upload ends refused, and only the guest still has the session
+            ck.contexts.cache.remove(old.object_id)
+            assert await worker.upload_round() == 1
+            [refused] = await objects(ck)
+            assert refused.state == "refused"
+        elif gone == "damaged":
+            ck.contexts.cache.write_chunk(old.task_id, old.object_id, 0, b"not the sealed chunk")
+        else:  # the hub holds it and the cache let its row go: sealing once more costs an upload, never a copy
+            assert await worker.upload_round() == 1
+            assert await objects(ck) == []
+        later = ck.pk.kit.session_env.wall() + 10
+        ck.pk.kit.session_env.wall = lambda: later
+        assert await worker.take(await due_now(ck, sid)) == "taken"
+        assert any(f"archive_sealed_again session_id={sid}" in line for line in ck.lines)
+        [new] = [row for row in await objects(ck) if row.object_id != old.object_id]
+        assert (new.state, new.child) == ("sealed", True)
+        assert ck.contexts.cache.read_chunk(new.task_id, new.object_id, 0) is not None
+        assert (await details(ck))[-1]["object_id"] == new.object_id
+        assert controls(ck) == [(sid, "release")] * 2  # told only after each seal
+        # with the new copy whole the same content is not sealed a third time
+        assert await worker.take(await due_now(ck, sid)) == "identical"
+
+    run(rig, body)
+
+
 def test_a_main_session_is_never_released_or_reported(rig: Rig) -> None:
     async def body(env: Any) -> None:
         ck = await ckit(env)
@@ -231,10 +316,9 @@ def test_a_main_session_is_never_released_or_reported(rig: Rig) -> None:
     run(rig, body)
 
 
-@pytest.mark.parametrize("api", [None, final_archive.ARCHIVE_API - 1])
-def test_a_hub_that_takes_no_archive_gets_none_and_the_subagent_is_released(rig: Rig, api: int | None) -> None:
+def test_a_hub_that_takes_no_archive_gets_none_and_the_subagent_is_released(rig: Rig) -> None:
     async def body(env: Any) -> None:
-        ck, sid = await child_of(env, api=api)
+        ck, sid = await child_of(env, api=final_archive.ARCHIVE_API - 1)
         await guest_changes(ck, guest_features.FINAL_ARCHIVE.name)
         await observe(ck, sid, state="stopped", at=AT)
         [due] = await due_rows(ck)
@@ -383,6 +467,34 @@ def test_the_archive_of_a_subagent_is_no_checkpoint_of_its_task_and_waits_behind
         ck.contexts.cache_bytes = 0
         assert await worker.evict() == []
         assert len(await objects(ck)) == 3
+
+    run(rig, body)
+
+
+def test_a_checkpoint_sealed_during_a_round_goes_before_the_archives_still_waiting(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        ck, first = await child_of(env)
+        worker = Checkpointer(ck.contexts)
+        second = await ck.pk.add_session(3, state="working", depth=1)
+        ck.guest.archives[second] = archive(session_id=second)
+        main = await ck.pk.add_session(5, state="idle")
+        ck.guest.archives[main] = archive(session_id=main)
+        for sid in (first, second):
+            assert await worker.take(await due_now(ck, sid)) == "taken"
+        sent: list[str] = []
+        send = worker.upload
+
+        async def upload(obj: store.StoredObject) -> str:
+            sent.append(obj.session_id)
+            result = await send(obj)
+            if len(sent) == 1:  # the turn of the main session ends while the first archive is sent
+                assert await worker.take(await due_now(ck, main)) == "taken"
+            return result
+
+        worker.upload = upload  # type: ignore[method-assign]
+        assert await worker.upload_round() == 3
+        assert sent[1] == main
+        assert sorted(sent) == sorted([first, main, second])
 
     run(rig, body)
 

@@ -222,10 +222,13 @@ class _Stop(Exception):
         reason: str | None = None,
         workspace: str | None = None,
         release: bool = False,
+        undecided: bool = False,
     ) -> None:
         super().__init__(why)
         self.why = why
-        self.postpone = postpone
+        self.postpone = postpone or undecided
+        self.undecided = undecided
+        """Postponed without a count: nothing was tried, the hub's answer is not known yet (`decision_missing`)."""
         self.wait = wait
         self.outcome = outcome
         self.reason = reason
@@ -353,7 +356,7 @@ class Checkpointer:
                 if stop.wait:
                     return "waiting"
                 if stop.postpone:
-                    return await self._postpone(due, stop.why)
+                    return await self._postpone(due, stop.why, counted=not stop.undecided)
                 result = await self._drop(due, stop.why, stop.outcome, stop.reason, stop.workspace)
                 if stop.release:
                     await self._release(due.session_id)
@@ -422,7 +425,11 @@ class Checkpointer:
             # identical: the state of the checkpoint it equals, written again over a `dropped` of a request in between
             # (an older guest's is known only after `strip`: the one stored with it; unknown - taken anew)
             same = found.workspace_state if found.workspace == gitpart.WORKSPACE_NONE else due.archive_state
-            if found.content_sha256 == due.archive_sha256 and same is not None:
+            unchanged = found.content_sha256 == due.archive_sha256 and same is not None
+            if unchanged and session.depth != 0 and not await self._held(session):
+                env.line(f"archive_sealed_again session_id={sid}")  # the copy sealed before is gone: a new object
+                unchanged = False
+            if unchanged and same is not None:
                 async with env.sessions.transaction() as conn:
                     await self._storable(conn, sid)
                     await store.taken(
@@ -468,6 +475,27 @@ class Checkpointer:
         )
         return stored
 
+    async def _held(self, session: records.LocalSession) -> bool:
+        """Whether the archive sealed before for the subagent still exists, so its guest may let the session go after
+        an unchanged export: the hub holds it (`committed`), or the cache holds every chunk of it. An archive without a
+        row here counts as gone: the cache drops the row of a committed one, and sealing it once more costs an upload,
+        while a wrong answer costs the only copy."""
+        async with self.env.sessions.transaction() as conn:
+            newest = await store.newest_object(conn, session.id)
+        if newest is None:
+            return False
+        return newest.state == "committed" or await bulkio.run(self._whole, newest)
+
+    def _whole(self, obj: StoredObject) -> bool:
+        """Whether the cache holds the sealed object as its manifest names it (runs in a worker thread)."""
+        hashes = []
+        for index in range(int(obj.manifest["chunks"])):
+            sealed = self.env.cache.read_chunk(obj.task_id, obj.object_id, index)
+            if sealed is None:
+                return False
+            hashes.append(crypto.chunk_hash(sealed))
+        return crypto.digest_of_hashes(hashes) == obj.manifest["digest"]
+
     async def _exportable(self, sid: str) -> tuple[records.LocalSession, vm_records.VmRow]:
         """The session and its running VM; `_Stop` when nothing can be exported now."""
         env = self.env
@@ -476,6 +504,9 @@ class Checkpointer:
         if session is None:
             raise _Stop("session_gone")
         child = session.depth != 0
+        if child and final_archive.takes(env.sessions.desired) is None:
+            # before anything is decided about the subagent: no reason is reported and no guest released on a guess
+            raise _Stop("decision_missing cause=contexts.api", undecided=True)
         if child and session.vm_id is None:
             raise _Stop("never_started")  # no guest ever held it: nothing to archive, and the hub learns why
         vm = None if session.vm_id is None else await vm_records.get(env.db, session.vm_id)
@@ -489,11 +520,11 @@ class Checkpointer:
 
     async def _archivable(self, session: records.LocalSession) -> None:
         """`_Stop` when no final archive of the subagent can be taken now (`final_archive`), asked before the export,
-        so nothing is exported that could not be sealed. A hub before `final_archive.ARCHIVE_API` takes no archive of a
-        subagent: the request ends and the guest lets the session go, as before ADR-5806 step 4. Without the key of
-        the workgroup the request is postponed."""
+        so nothing is exported that could not be sealed. A hub that names an API before `final_archive.ARCHIVE_API`
+        takes no archive of a subagent: the request ends and the guest lets the session go, as before ADR-5806 step 4
+        (a hub that named none yet: `_exportable`). Without the key of the workgroup the request is postponed."""
         env = self.env
-        if not final_archive.takes(env.sessions.desired):
+        if final_archive.takes(env.sessions.desired) is False:
             raise _Stop(final_archive.HUB_WITHOUT, release=True)
         async with env.sessions.transaction() as conn:
             key = await current_key(conn, env.sessions.storage_key, session.wg_id)
@@ -892,12 +923,14 @@ class Checkpointer:
         async with self.env.sessions.transaction() as conn:
             return not await store.has_object(conn, due.session_id)
 
-    async def _postpone(self, due: DueSession, why: str) -> str:
-        if due.attempts + 1 >= MAX_ATTEMPTS:
+    async def _postpone(self, due: DueSession, why: str, *, counted: bool = True) -> str:
+        """Try the request again after its backoff, or drop it when its attempts ran out; with `counted` False (nothing
+        was tried: `_Stop.undecided`) it stays due for as long as it takes."""
+        if counted and due.attempts + 1 >= MAX_ATTEMPTS:
             return await self._drop(due, f"{why} attempts={due.attempts + 1}")
         next_at = self.env.now() + timedelta(seconds=retry_delay(due.attempts))
         async with self.env.sessions.transaction() as conn:
-            await store.postpone(conn, due.session_id, next_at=next_at)
+            await store.postpone(conn, due.session_id, next_at=next_at, counted=counted)
         self.env.line(f"checkpoint_postponed session_id={due.session_id} {why}")
         return "postponed"
 
@@ -1076,15 +1109,29 @@ class Checkpointer:
         return "retry"
 
     async def upload_round(self) -> int:
-        """Upload every pending object whose backoff passed; returns their number."""
+        """Upload every pending object whose backoff passed; returns their number. Before each archive of a subagent the
+        queue is read again: a main session's checkpoint sealed since the round began goes first, so it waits for at
+        most the one archive that is being sent."""
+        env = self.env
+        sent: set[str] = set()
+        for obj in await self._pending():
+            if obj.child:
+                for main in await self._pending():
+                    if not main.child and main.object_id not in sent:
+                        sent.add(main.object_id)
+                        await self.upload(main)
+            if obj.object_id not in sent:
+                sent.add(obj.object_id)
+                await self.upload(obj)
+        if sent:
+            await self.evict()
+        return len(sent)
+
+    async def _pending(self) -> list[StoredObject]:
+        """The objects to send now, main sessions' checkpoints first (`store.uploads`)."""
         env = self.env
         async with env.sessions.transaction() as conn:
-            pending = await store.uploads(conn, env.now())
-        for obj in pending:
-            await self.upload(obj)
-        if pending:
-            await self.evict()
-        return len(pending)
+            return await store.uploads(conn, env.now())
 
     # -- cache ---------------------------------------------------------------------------------------------------
 

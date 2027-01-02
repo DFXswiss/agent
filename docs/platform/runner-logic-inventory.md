@@ -142,8 +142,8 @@ On 2027-01-02 two names the guard's lists had held as deciding nothing got the s
 No item and no module line was added, and the figures were counted again from the summary and the module table, which held two module lines more than the counts above said, one of them without an item: 609 items, 1096 module lines, of which 570 name no item.
 On 2027-01-02 the module lines of `src/agent_runner/jsontext.py` and `src/agent_runner/workvm/browser_rules.py`, which #5582 had added to the detail files alone, were added; neither names an item.
 The figures were counted again, with module lines no count above included: 609 items, 1101 module lines, of which 574 name no item.
-On 2027-01-02 #5835 (ADR-5806 step 4, the final archive of every subagent) added the module lines of `src/agent_runner/contexts/final_archive.py` and `src/agent_guest/control_routes/release.py`, neither of which names an item, and a sentence each to CT-01 and to the item of the guest's cleanup.
-The line numbers of those two sentences refer to the head of that pull request: 609 items, 1103 module lines, of which 576 name no item.
+On 2027-01-02 #5835 (ADR-5806 step 4, the final archive of every subagent) added the module lines of `src/agent_runner/contexts/final_archive.py` and `src/agent_guest/control_routes/release.py`, the second of which names no item, and sentences to CT-01, CT-04, CT-06, CT-12, CT-13, EA-06 and the item of the guest's cleanup.
+The line numbers of those sentences refer to the head of that pull request: 609 items, 1103 module lines, of which 575 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -1726,6 +1726,7 @@ covers that.
   - Kind: retry-policy, threshold
   - Where: `src/agent_runner/contexts/checkpoint.py` `retry_delay` (160), `Checkpointer._postpone` (599), `_take_safely` (608); `src/agent_runner/contexts/store.py` `postpone` (342), `mark_unanswered`; `src/agent_runner/contexts/rest.py` `AGAIN`
   - Decides: that a failed export is retried 5 s doubling to 1 h and dropped for good after 8 attempts.
+    Since #5835 the request of an ended subagent waits without using up an attempt while the hub's answer whether it takes the archive is missing (`decision_missing`, `contexts/final_archive.py` `takes`).
     A resting main session whose request was dropped without an answer about its workspace is the exception: while its VM exists the request is made again every hour (`rest.AGAIN`), with the attempts counted anew.
   - Package: WP-11
 - ID: CT-07
@@ -1750,13 +1751,16 @@ covers that.
   - Kind: retry-policy, fallback
   - Where: `src/agent_runner/contexts/checkpoint.py` `_expired` (254), `Checkpointer.upload` (648), `Checkpointer._expired` (698), `_retry` (731), `upload_round` (738); `src/agent_runner/contexts/store.py` `uploads` (538)
   - Decides: from error codes and JSON pointers whether an upload is retried, whether the hub "expired" it (then a new checkpoint is taken), or whether the object is `refused` for good and stays only on this device; 8 uploads per pass, oldest first.
+    Since #5835 the checkpoints of main sessions go before the archives of subagents, and the queue is read again before each archive; an expired archive of a subagent is sealed again from the cache, since its guest may be gone.
   - Package: WP-11
 - ID: CT-13
   - Risk: medium
   - Verdict: moves
   - Kind: threshold, local-state, schedule
-  - Where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer.evict` (751)
+  - Where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer.evict` (751), `Checkpointer._held`; `src/agent_runner/contexts/final_archive.py` `release`
   - Decides: that the newest object per task is always kept, older ones go once they are no longer uploading, and above `CONTEXT_CACHE_MIB` (default 20 480) the oldest non-newest objects go whatever their state, also ones not uploaded yet.
+    Since #5835 the archive of a subagent counts per subagent, not per task: the newest one is kept until the hub holds it and goes then.
+    The guest's own copy is released (`contexts/final_archive.py` `release`) once the archive is sealed in the cache, after an unchanged export only while the sealed copy still exists (`Checkpointer._held`), when the guest has nothing to export, or when the hub takes no archive of a subagent.
   - Package: WP-11
 - ID: CT-17
   - Risk: medium
@@ -3538,6 +3542,7 @@ covers that.
   - Kind: retry-policy, threshold, schedule
   - Where: `src/agent_runner/taskwipe/wipe.py` `WAIT_S` (151), `RETRY_S` (153), `RETRY_MAX_S` (154), `HOLD_MAX_S` (155), `retry_delay` (691), `Wiper.attempt` (838-876), `Wiper._wait` (944), `Wiper._fail` (953); `src/agent_runner/taskwipe/guest.py` `purge` (41)
   - Decides: that a waiting wipe checks its preconditions every 30 s; that a precondition still holding 86 400 s after the close counts as a failed attempt (`held_<gate>`); that a failed attempt waits `30 s x 2^(attempts-1)`, at most 3600 s, and is retried forever; and that the audit is written only on the first failure and on each new reason.
+    Since #5835 the gate `upload` also holds the wipe while the archive of an ended subagent is not uploaded or was refused, and only a newer committed archive of the same subagent stands for a refused one; a committed checkpoint of the main session does not.
   - Package: WP-17
 - ID: EB-07
   - Risk: low
@@ -4266,6 +4271,7 @@ covers that.
   - Kind: measure-decide, local-state
   - Where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer._checkpoint` (298)
   - Decides: that an archive whose content hash (transcript members, and since the ADR-072 addendum of 2026-12-12 also `unsaved` of `context.json` and an older guest's `git.json`) equals the last one is not sealed and uploaded again - only when the state of that checkpoint is known (`DueSession.archive_state`, else it is taken anew); it then writes that state again.
+    Since #5835 an unchanged archive of a subagent is sealed again when the copy sealed before is neither committed nor whole in the cache (`Checkpointer._held`).
   - Package: -
 - ID: CT-19
   - Risk: low
@@ -5484,7 +5490,7 @@ covers that.
 - Module: `src/agent_runner/contexts/env.py`
   - Items: CT-01, CT-03, CT-13, CT-14, DW-05
 - Module: `src/agent_runner/contexts/final_archive.py`
-  - Items: none - names the order of a subagent's final archive to the guest, releases the guest's copy and reports the outcome; the end that makes it due is the hub's or the parent's (CT-01)
+  - Items: CT-01, CT-04, CT-13
 - Module: `src/agent_runner/contexts/gitpart.py`
   - Items: CT-08, CT-09
 - Module: `src/agent_runner/contexts/gittree.py`
