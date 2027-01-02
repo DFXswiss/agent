@@ -385,11 +385,9 @@ def response_body(kind: str, body: object) -> dict[str, Any] | None:
 # --- devices ---
 
 
-def device_keys(account: Account, device: str, in_time: Callable[[], None] = lambda: None) -> Keys | None:
-    """`(kem, sig)` of a device the user may address, from the verified logs (module docstring); `in_time` raises before
-    a log that would be read too late."""
+def device_keys(account: Account, device: str) -> Keys | None:
+    """`(kem, sig)` of a device the user may address, from the verified logs (module docstring)."""
     for item in account.me().get("orgs", []):
-        in_time()
         try:
             log = account.org_log(str(item["org_id"]))
             skip = excluded(account, log)

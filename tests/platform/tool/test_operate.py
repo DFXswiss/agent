@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
-from agent_platform import devicereq, hubend, operate, tasks, vault, vnc
+from agent_platform import devicereq, hubend, operate, tasks, upkeep, vault, vnc
 from agent_platform.errors import PlatformError
 from agent_platform.hub import AgentClient, refused
 from agent_platform.operate import Local, Options, checked_step, parse_steps, web_address
@@ -818,19 +818,79 @@ def test_no_sandbox_is_made_once_the_time_is_over(
     assert len(sandboxes) == (0 if slow == "home_wg" else 1)
 
 
-def test_no_further_log_is_read_for_a_device_once_the_time_is_over() -> None:
-    account, read = MagicMock(), list[int]()
-    account.me.return_value = {"orgs": [{"org_id": uuid7()}, {"org_id": uuid7()}]}
-    account.org_log.side_effect = PlatformError("hub_unreachable")
+@pytest.mark.parametrize("given", [False, True])
+def test_no_request_of_opening_starts_once_the_time_is_over(
+    *,
+    given: bool,
+    tool: Tool,
+    hub: HubFake,
+    device: Device,
+    session: str,
+    sandboxes: list[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every request takes a second here, and the time ends after each of them once: also one deep in another module,
+    such as a log or the write of the task, starts only before it. What was made is closed again after it. The upkeep
+    around every writing command is none of it."""
+    now, sent, asked = [0.0], list[tuple[float, str, str]](), AgentClient._request
+    ends, bound = list[float](), operate._in_time
 
-    def in_time() -> None:
-        if account.org_log.call_count:
+    def in_time(deadline: float) -> Callable[[float], None]:
+        ends.append(deadline)
+        return bound(deadline)
+
+    monkeypatch.setattr(operate, "_in_time", in_time)
+    monkeypatch.setattr(upkeep, "around", lambda _account, work: work())
+
+    def request(client: AgentClient, method: str, path: str, body: object | None) -> Any:
+        sent.append((now[0], method, path))
+        now[0] += 1
+        return asked(client, method, path, body)
+
+    monkeypatch.setattr(AgentClient, "_request", request)
+    monkeypatch.setattr(operate, "OPTIONS", Options(connect=device.connect, poll=0.01, clock=lambda: now[0]))
+    argv = ("--session", session) if given else ()
+    device.answers = [_opened()]
+    assert tool.run("browser", "open", *argv)[0] == 0
+    needed = len(sent)
+    assert needed > 5
+    for seconds in range(1, needed):
+        now[0] = 0.0
+        sent.clear()
+        sandboxes.clear()
+        offered(hub, 2)
+        device.steps.clear()
+        device.answers = [_opened()]
+        code, found = tool.run("browser", "open", "--wait", str(seconds), *argv)
+        late = [(method, path) for at, method, path in sent if at >= ends[-1]]
+        if code == 0:  # a link of the answer is all that the time left out
+            assert late == []
+            continue
+        assert found["error"] == "browser_failed", (seconds, found)
+        assert sandboxes or late == [], (seconds, late)
+        closing = [f"/v1/tasks/{made['task_id']}/close" for made in sandboxes]
+        assert [path for method, path in late if method != "GET"] == closing, (seconds, late)
+        assert all(path.startswith(f"/v1/tasks/{made['task_id']}") for made in sandboxes for _method, path in late[:1])
+        assert device.steps == [] or found["reason"] == "conversation_ended"
+        for made in sandboxes:
+            assert hub.tasks[made["task_id"]]["task"]["state"] == "closed"
+
+
+def test_the_wait_for_the_limit_of_the_key_ends_with_the_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    client, asked, slept = AgentClient.__new__(AgentClient), list[float](), list[float]()
+    client.wait_rate = True
+    monkeypatch.setattr(client, "_request", MagicMock(side_effect=refused("rate_limited", 429, 30, None)))
+    monkeypatch.setattr("agent_platform.hub.time.sleep", slept.append)
+
+    def in_time(wait: float) -> None:
+        asked.append(wait)
+        if wait:
             raise PlatformError("browser_failed")
-        read.append(1)
 
+    client.before_request = in_time
     with pytest.raises(PlatformError, match="browser_failed"):
-        devicereq.device_keys(account, uuid7(), in_time)
-    assert (account.org_log.call_count, read) == (1, [1])
+        client._call_rate("GET", "/v1/me", None)
+    assert (asked, slept) == ([0.0, 30.0], [])
 
 
 @pytest.mark.parametrize(("clock", "sent"), [(2.0, 1), (3.0, 0)])

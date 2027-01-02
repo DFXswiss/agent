@@ -425,10 +425,10 @@ def _device(
     if not isinstance(device, str) or row.get("state") in FINAL:
         raise PlatformError("no_device", reason="session_not_running", session_id=session)
     in_time()
-    keys = device_keys(account, device, in_time)
+    keys = device_keys(account, device)
+    in_time()  # first: the keys are missing as well when a log came too late to be read
     if keys is None:
         raise PlatformError("no_device", reason="device_not_assigned")
-    in_time()
     if FEATURE not in device_features(account, device):
         raise PlatformError("no_device", reason="device_outdated")
     return device, keys
@@ -629,14 +629,17 @@ def open_browser(account: Account, args: Any, context: Context) -> dict[str, Any
     step = _checked(Step("open", {name: value for name, value in arguments.items() if value is not None}))
     if args.session is not None:
         session = uuid_argument(args.session)
-        task = str(session_row(account, session)["session"].get("task_id"))
+        with account.until(_in_time(deadline)):
+            task = str(session_row(account, session)["session"].get("task_id"))
         try:
-            found = _opened(account, session, step, deadline)
+            with account.until(_in_time(deadline)):
+                found = _opened(account, session, step, deadline)
         except PlatformError as error:
             error.fields.update(session_id=session, task_id=task)
             raise
         return _first_page({"session_id": session, "task_id": task, **found})
-    wg = args.wg or home_wg(account)
+    with account.until(_in_time(deadline)):
+        wg = args.wg or home_wg(account)
     if wg is None:
         raise PlatformError("no_org")
     try:
@@ -651,6 +654,16 @@ def open_browser(account: Account, args: Any, context: Context) -> dict[str, Any
     return _first_page(_sandbox(account, wg, step, deadline))
 
 
+def _in_time(deadline: float) -> Callable[[float], None]:
+    """What raises before a request of `browser open` that would start at or after `deadline` (`Account.until`)."""
+
+    def check(wait: float) -> None:
+        if OPTIONS.clock() + wait >= deadline:
+            raise PlatformError("browser_failed", reason="not_offered", failure="timeout")
+
+    return check
+
+
 def _first_page(found: dict[str, Any]) -> dict[str, Any]:
     """What `browser open` answers: the page it opened, or `browser_failed` `action_failed` when that page did not
     load. The browser is open either way, so its session is named and its task stays."""
@@ -663,14 +676,16 @@ def _first_page(found: dict[str, Any]) -> dict[str, Any]:
 
 def _sandbox(account: Account, wg: str, step: Step, deadline: float) -> dict[str, Any]:
     """A new sandbox with its open browser; its task is closed again when that fails. None is made at or after
-    `deadline`."""
-    if OPTIONS.clock() >= deadline:
-        raise PlatformError("browser_failed", reason="not_offered", failure="timeout")
+    `deadline`, and only the closing sends a request then."""
+    in_time = _in_time(deadline)
+    in_time(0.0)
     task = uuid7()
-    created = tasks.task_create(account, wg, None, title=_title(task), task=task)
+    with account.until(in_time):
+        created = tasks.task_create(account, wg, None, title=_title(task), task=task)
     session = uuid_argument(str(created["session_id"]))
     try:
-        found = _opened(account, session, step, deadline)
+        with account.until(in_time):
+            found = _opened(account, session, step, deadline)
     except (PlatformError, KeyboardInterrupt) as error:
         _close_again(account, str(created["task_id"]), error)
         raise

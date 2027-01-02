@@ -492,6 +492,7 @@ function holdsEach(held, value) {
   if (lost + separators === 0) return true;
   let dots = 0;
   for (const [form, count] of left) if (DOT_RE.test(form)) dots += count;
+  if (dots === 0) return lost === 0 && separators <= freeGaps(held, left); // the spaces are only gone
   return lost + edge + Math.max(0, separators + spaces - freeGaps(held, left)) <= dots;
 }
 
@@ -533,9 +534,12 @@ function holdsAll(held, value) {
   if (number && /^[\d\s./()+-]+$/.test(held)) {
     const abroad = value.includes('+');
     if (!abroad && /\(\d+\)/.test(value) && digits(held) === digits(value)) return true;
-    if (/^\s*(\+|00)/.test(held)) {
+    if (/^[\s(]*(\+|00)/.test(held)) {
       if (digits(held).replace(/^0+/, '').endsWith(digits(value).replace(/^0+/, ''))) return true;
-      if (!abroad) return false;
+      // two zeros with no more digits than the value, or a date, are another order of it and no country code
+      const more = held.replace(/\D/g, '').length > value.replace(/\D/g, '').length;
+      const date = /^\s*\d\d([ ./-])\d\d\1\d\d\s*$/.test(held);
+      if (!abroad && (held.includes('+') || (more && !date))) return false;
     }
   }
   if (holdsEach(held, value)) return true;
@@ -823,7 +827,8 @@ class Browser {
     }
     if (held === value) return;
     const whole = held !== '' && holdsAll(held, value);
-    if (whole || held.length >= 4) this.learn(held); // a shorter part would mask every text with these letters
+    // a shorter part of few letters would mask every text with them
+    if (whole || held.length >= Math.min(4, value.length)) this.learn(held);
     if (whole) return;
     await field.fill('', { timeout: ACTION_MS });
     throw new Error(SHORTER);

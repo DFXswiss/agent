@@ -134,6 +134,7 @@ for (const name of Object.keys(shows)) {
 <button id="former">former</button><button id="capitals">capitals</button><button id="tell">tell</button>
 <button id="turn">turn</button><button id="plain">plain</button><button id="group">group</button>
 <button id="first">first</button><button id="discard">discard</button>
+<button id="echo">echo</button>
 <input id="mail" type="email" aria-label="Mail"><button id="written">written</button>
 <button id="label" aria-labelledby="edit">label</button>
 <p id="said"></p><div id="links"></div>
@@ -153,6 +154,9 @@ document.getElementById('group').onclick = () => {
   code.addEventListener('input', () => { code.value = code.value && code.value.slice(0, 2) + '-'; });
 };
 document.getElementById('discard').onclick = () => { code.addEventListener('input', () => { code.value = ''; }); };
+document.getElementById('echo').onclick = () => {
+  code.addEventListener('input', () => { if (code.value) said.textContent = 'It was ' + code.value; });
+};
 document.getElementById('first').onclick = () => {
   code.addEventListener('input', () => { code.value = code.value.replace(/^-/, ''); });
 };
@@ -840,6 +844,19 @@ console.log(JSON.stringify(JSON.parse(process.argv[2]).map(([held, value]) => ho
         ("0041 79 123 45 67", "+41 79 123 45 67", True),
         ("+41 (0)79 123 45 67", "+41 79 123 45 67", True),
         ("+4112", "1234", False),
+        ("00/12", "12/00", True),
+        ("004321", "123400", True),
+        ("00-05-01", "1.5.00", True),
+        ("00-05-0", "1.5.00", False),
+        ("0041123", "12345", False),
+        ("0041 79 123 45", "079 123 45 1", False),
+        ("+1555123", "5551231", False),
+        ("(+41) 79 123 45 67", "079 123 45 67", True),
+        ("(+41) 79 123 45 6", "079 123 45 67", False),
+        ("+7 912 345-67-89", "8 912 345-67-89", False),
+        ("079 123 45 67", "079-1234567\n", True),
+        ("02. 01. 2027", "2027-01-02\n", True),
+        ("02. 01. 202", "2027-01-02\n", False),
         ("hans@xn--mller-kva.ch", "hans@m\u00fcller.ch", True),
         ("hans@xn--mller-kva.c", "hans@m\u00fcller.ch", False),
         ("p@ss", "p@ss/w\u00f6rd", False),
@@ -891,6 +908,17 @@ def test_what_a_field_holds_makes_up_for_no_other_character_of_a_vault_secret(
     assert ("Sent" in typed["snapshot"]) is kept  # a part is found before anything is submitted
     told = fresh.call("browser_click", target="#tell")
     assert ("It is \u2022\u2022\u2022\u2022" in told["snapshot"]) is kept  # the field holds it, or nothing
+
+
+def test_what_the_page_keeps_of_a_refused_text_is_masked(fresh: Helper, site: str) -> None:
+    """The field is emptied, but the page still shows what stood in it: as long as the value, and under 4 characters."""
+    fresh.call("browser_navigate", url=f"{site}/fields")
+    fresh.call("browser_click", target="#group")
+    fresh.call("browser_click", target="#echo")
+    typed = fresh.call("browser_type", target="#code", secret=sealed(fresh, site, "123"))
+    assert typed["ok"] is False
+    assert "It was \u2022\u2022\u2022\u2022" in typed["snapshot"]
+    assert "12-" not in json.dumps(typed)
 
 
 def test_a_field_for_an_address_keeps_one_of_an_international_domain(fresh: Helper, site: str) -> None:

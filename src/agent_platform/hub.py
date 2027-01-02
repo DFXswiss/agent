@@ -189,6 +189,10 @@ def _anon_request(origin: str, method: str, path: str, body: object | None) -> d
 class AgentClient:
     """Signed requests of the agent with verified answers (synchronous facade over the runner's async client)."""
 
+    before_request: Callable[[float], None] | None = None
+    """Called before every request with 0 and before every wait for the key's limit with its seconds; what it raises
+    ends the call (`Account.until`)."""
+
     def __init__(
         self,
         origin: str,
@@ -305,12 +309,16 @@ class AgentClient:
         """One call with the key's limit waited out while `wait_rate` is on."""
         waited = 0.0
         while True:
+            if self.before_request is not None:
+                self.before_request(0.0)
             try:
                 return self._request(method, path, body)
             except PlatformError as error:
                 pause = rate_pause(error) if self.wait_rate else None
                 if pause is None or waited + pause > RATE_WAIT_MAX_S:
                     raise
+                if self.before_request is not None:
+                    self.before_request(pause)
                 time.sleep(pause)
                 waited += pause
 
