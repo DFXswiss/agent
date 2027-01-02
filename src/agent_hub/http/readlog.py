@@ -9,8 +9,12 @@ reading many pages or filters is many rows. A polled feed's position parameters 
 with a moving position repeats one key (ADR-063 section 3, addendum of 2026-12-14). `GET /v1/device/pull` leaves out
 every parameter but `task`: the row never names a query, so its pulls of one window were rows that said the same
 (ADR-3022). The first read of a key opens a
-window of `window` seconds (300 by default) and is stored at once (`ReadLog.admit`, a worker thread of the request;
-the request pipeline answers `503 unavailable` when that fails, so no read leaves without its committed row). A read's
+window and is stored at once (`ReadLog.admit`, a worker thread of the request;
+the request pipeline answers `503 unavailable` when that fails, so no read leaves without its committed row). The
+window of a read (`read.*`) with the result `ok` lasts `read_window` seconds, in the hub one hour
+(`READ_COUNT_SECONDS`), so a page that polls leaves one row and one count per hour; the window of every other row, of a
+refused read, and of a read whose first row commits
+without waiting for the disk, lasts `window` seconds (300, `READ_WINDOW_SECONDS`; `ReadLog._length`). A read's
 first row is appended to the chain at once when the global audit lock is free; while another transaction holds it, the
 row waits in `hub.audit_read_wait` for its place (`agent_hub.audit.readwait`, ADR-063 section 3 amendment of
 2026-12-18), so a read never waits for a writer of the chain (ADR-1191). The write log's rows are appended at once as
@@ -84,6 +88,7 @@ import hashlib
 import logging
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -200,6 +205,12 @@ class Recorded:
 
 LOG = logging.getLogger("agent_hub.readlog")
 READ_WINDOW_SECONDS = 300.0
+"""The window of the write log's rows, of the accepted pieces of an upload, of a refused read and of a read whose first
+row commits without waiting for the disk (`agent_hub.subscriptions.orders.PENDING_SECONDS` confirms such a row at most
+that long)."""
+READ_COUNT_SECONDS = 3600.0
+"""The window of every other read in the hub: its repeats are counted per hour (ADR-063 section 3, amendment of
+2027-01-01)."""
 SWEEP_SECONDS = 5.0
 MAX_KEYS = 50_000
 FIRST_WAIT_SECONDS = 30.0
@@ -308,6 +319,8 @@ class _Window:
 
     opened: float
     first: AuditRow
+    length: float = READ_WINDOW_SECONDS
+    """How long the window lasts, in seconds (`ReadLog._length`)."""
     first_seq: int | None = None
     waiting: int | None = None
     """The `id` of the first row in `hub.audit_read_wait` while it waits for its place in the chain
@@ -317,6 +330,10 @@ class _Window:
     stored: threading.Event = field(default_factory=threading.Event)
     lazy: Stored | None = None
     """What the first row is when it committed without waiting for the disk (`Stored`)."""
+
+    def over(self, now: float) -> bool:
+        """The window has lasted its length at `now`."""
+        return now - self.opened >= self.length
 
 
 LAZY = "lazy"
@@ -349,14 +366,17 @@ class ReadLog:
         pool: ConnectionPool[psycopg.Connection[Any]],
         *,
         window: float = READ_WINDOW_SECONDS,
+        read_window: float | None = None,
         sweep: float = SWEEP_SECONDS,
         max_keys: int = MAX_KEYS,
         first_wait: float = FIRST_WAIT_SECONDS,
         monotonic: Callable[[], float] = time.monotonic,
         clock: Clock = system_clock,
     ) -> None:
+        """`read_window`: the length of a read's window (`_length`), `window` when it is not given."""
         self._pool = pool
         self.window = window
+        self.read_window = window if read_window is None else read_window
         self.sweep = sweep
         self._max_keys = max_keys
         self._first_wait = first_wait
@@ -366,7 +386,7 @@ class ReadLog:
         # One flush at a time: the final flush of `stop` waits for a write of the sweeper that is still running (its
         # task is cancelled, its thread is not), and writes what that write gave back on failure (HOT-15).
         self._flushing = threading.Lock()
-        self._open: dict[Key, _Window] = {}
+        self._open: OrderedDict[Key, _Window] = OrderedDict()  # in the order the windows opened (`_trim`)
         self._ended: list[_Window] = []  # windows with repeats whose row is not written yet
         self._stored_last: int | None = None
         """The `id` of the newest repeat row this process stored to wait (`_store_repeats`) while it is not known to be
@@ -384,20 +404,26 @@ class ReadLog:
         lengths, read without the lock and without a walk; a figure may be one window behind)."""
         return len(self._open), len(self._ended)
 
+    def _length(self, row: AuditRow, *, lazy: bool = False) -> float:
+        """How long the window `row` opens lasts: `read_window` for a read that was answered (`ok`), `window` for every
+        other row, a refused read included, and for a read whose row commits without waiting for the disk (`lazy`)."""
+        answered = row.action.startswith(DEFERRABLE) and row.result == "ok"
+        return self.read_window if answered and not lazy else self.window
+
     def admit(self, row: AuditRow, query: str = "", *, lazy: bool = False) -> Recorded:
         """Record one read (validated now; `query` is its `query_key`): append the first row of its key, or count a
         repeat once that row is stored. Raises when the read is not recorded (the answer must not leave the hub).
         `lazy`: the first row commits without waiting for the disk (module docstring)."""
         validate_row(row)
         key = _key(row, query, lazy)
-        now = self._monotonic()
         with self._lock:
+            now = self._monotonic()  # under the lock: `_open` keeps the order of these times (`_trim`)
             found = self._open.get(key)
-            if found is not None and now - found.opened >= self.window:
+            if found is not None and found.over(now):
                 self._end(key, found)
                 found = None
             if found is None:
-                mine = self._open[key] = _Window(opened=now, first=row)
+                mine = self._open[key] = _Window(opened=now, first=row, length=self._length(row, lazy=lazy))
                 self._trim()
             else:
                 mine = None
@@ -435,7 +461,7 @@ class ReadLog:
         now = self._monotonic()
         with self._lock:
             found = self._open.get(key)
-            if found is None or not _recorded(found) or now - found.opened >= self.window:
+            if found is None or not _recorded(found) or found.over(now):
                 return None
             found.repeats += 1
             return Recorded(found.lazy)
@@ -502,7 +528,7 @@ class ReadLog:
         now = self._monotonic()
         with self._lock:
             found = self._open.get(key)
-            if found is None or not _recorded(found) or now - found.opened >= self.window:
+            if found is None or not _recorded(found) or found.over(now):
                 return None
             return found
 
@@ -523,14 +549,14 @@ class ReadLog:
         """Open the window of a read whose first row the caller committed (`repeat_window`), appended to the chain or
         stored to wait for its place; a window of the same key that another writer opened meanwhile stays."""
         key = read_key(stored.row, query)
-        now = self._monotonic()
         with self._lock:
+            now = self._monotonic()  # under the lock, as in `admit`
             found = self._open.get(key)
-            if found is not None and now - found.opened < self.window:
+            if found is not None and not found.over(now):
                 return
             if found is not None:
                 self._end(key, found)
-            window = self._open[key] = _Window(opened=now, first=stored.row)
+            window = self._open[key] = _Window(opened=now, first=stored.row, length=self._length(stored.row))
             if isinstance(stored, readwait.Waiting):
                 window.waiting = stored.id
             else:
@@ -545,8 +571,11 @@ class ReadLog:
             self._ended.append(window)
 
     def _trim(self) -> None:
+        """End the oldest windows beyond `max_keys` (under the lock). A window takes its time and its place at the end
+        of `_open` under one hold of the lock and never moves, so the first one is the oldest: no walk over the windows
+        of an hour per new key."""
         while len(self._open) > self._max_keys:
-            oldest = min(self._open, key=lambda key: self._open[key].opened)
+            oldest = next(iter(self._open))
             self._end(oldest, self._open[oldest])
 
     def _repeat_row(self, window: _Window) -> AuditRow:
@@ -558,7 +587,7 @@ class ReadLog:
                 "action": window.first.action,
                 "repeats": window.repeats,
                 "first_seq": window.first_seq,
-                "window_s": int(self.window),
+                "window_s": int(window.length),
             },
         )
 
@@ -622,7 +651,7 @@ class ReadLog:
         now = self._monotonic()
         with self._lock:
             for key, window in list(self._open.items()):
-                if _recorded(window) and (all_windows or now - window.opened >= self.window):
+                if _recorded(window) and (all_windows or window.over(now)):
                     self._end(key, window)
             # a window ended (beyond `max_keys`) while its first row was still being written waits for that write; one
             # whose first row failed has nothing to repeat (its repeats were refused)
