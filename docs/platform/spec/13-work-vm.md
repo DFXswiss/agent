@@ -1109,7 +1109,7 @@ machine-id at first boot (cloud-init new instance-id).
   `idle` (a stopped VM after `decisions.idle.workvm_keep_stopped_s`, default 86400, or the oldest stopped
   VM when the measured disk room is short for a waiting request, one that held nothing unsaved first), `session_ended`
   (scope `session`: its session reached a final state or `stopped`; scope `task`: no session of the task is in an
-  active state any more), `task_closed` (the device state names the session's task closed, `task_closed: true`: the
+  active state any more, and after an end for a move of the workgroup VM no job runs in it, 05-runner.md §3.6 step 0), `task_closed` (the device state names the session's task closed, `task_closed: true`: the
   reconcile step `workvm` deletes every VM of the task at once, KOR-43; when the stop hint ends the task's session
   first, its VMs go with the session, `task_closed` when the runner already knew the task closed, else `session_ended`), `failed` (start failure, unhealthy helper),
   `restart` (the runner started and found a run, browser or login VM, the start of a new VM or a deletion the restart cut off, or a VM
