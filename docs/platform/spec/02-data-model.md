@@ -248,7 +248,7 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
 - Table: `support_people_due` **(new, ADR-096 §5, ADR-1191)**
   - Columns: `id` PK, `joined_ids` uuid[], `left_ids` uuid[] (together at least one), `org_ids` uuid[] (at least one), `at` (the time of the append)
   - Notes: since hub migration `20270102014000_support_people_due`: the organizations still to be told that a person joined or left support, one row per platform-log append that changed the roster, written in its transaction.
-    The job `support.tell_people` (woken by the append, else every 5 s) tells one organization per transaction (owed rotations, audit, notifications), takes it off the row and removes the row with the last one.
+    The job `support.tell_people` (woken by the append, else every 5 s) tells up to 50 organizations per transaction (owed rotations, audit, notifications), takes them off the row and removes the row with the last ones.
 - Table: `platform_policy` [P]
   - Columns: `name` PK (`open_platform_access`, `open_platform_invites`), `on` bool, `seq`
   - Notes: the switches of the platform log (ADR-079, migration 0023); a switch without a row is off
@@ -4801,7 +4801,7 @@ wipe never changes the identity (legacy rule).
 - Table: `platform_log_entry`
   - Columns: `seq` PK, `entry_text`, `entry_hash`
 - Table: `outbox`
-  - Columns: `origin_seq` bigint PK (gapless, `pg_advisory_xact_lock(742180201)` + `MAX+1`), `item_kind` CHECK in (`event`,`session_transition`,`vm_state`,`operation_transition`,`usage`,`quota`,`metrics`,`audit`,`wrap`) (= `contracts/enums/outbox-item-kinds.json`;
+  - Columns: `origin_seq` bigint PK (gapless but for a hole a conflict leaves, `05-runner.md` §2.3, `pg_advisory_xact_lock(742180201)` + `MAX+1`), `item_kind` CHECK in (`event`,`session_transition`,`vm_state`,`operation_transition`,`usage`,`quota`,`metrics`,`audit`,`wrap`) (= `contracts/enums/outbox-item-kinds.json`;
     the kinds added later are listed in `03-api.md` §6.1 - among them ADR-631's `session_release`, runner migration `0072_session_release_item`, and `child_prompt`, `0073_child_prompt_item`), `body_ct` bytea (item body as plaintext JSON encrypted with the storage key), `sealed` jsonb NULL (for `event`: the sealed event, stored at the first push attempt and reused for every retry;
     replaced only after `status:"reseal"`; for a divided `runtime` item: its combined body until the other measurements follow, `05-runner.md` §2.3), `created_at`, `pushed_at` NULL, `task_tag` bytea NULL (the SHA-256 of a prefix and the task of an `event` item, `taskseal.tag`; migration `0083_sealed_results`, also in `outbox_held`).
     An event of a task keeps its body and its sealed event sealed with the task's key as well, only its header in the clear (`agent_runner.taskseal`, ADR-776 §2a)
@@ -4810,7 +4810,10 @@ wipe never changes the identity (legacy rule).
 - Table: `sync_state`
   - Columns: `key` PK, `value`
   - Notes: `pushed_origin_seq`, `hub_ws_last_connect`, `outbox_asked` (the `runtime` item the runner asks the hub for and whether it met a conflict, `05-runner.md` §2.3),
-    `outbox_narrowed` (the last number of a push of several items that met a conflict, until that is settled), `outbox_numbering` (counted up by every renumbering that moved or took away a numbered item of the outbox, `sync.outbox.position`), `workvm_proof_request` and `workvm_proof_result` (`13-work-vm.md` §6)
+    `outbox_narrowed` (the last number of a push of several items that met a conflict, until that is settled),
+    `outbox_unproven` (the end of the open range: the hub's position when the receipt of an item in conflict was missing, until the stop that follows; a new item gets a number behind it, `05-runner.md` §2.3),
+    `outbox_aside` (the former numbers of the items of that range that were moved behind it, in their order there; removed with it),
+    `outbox_numbering` (counted up by every renumbering that moved or took away a numbered item of the outbox, `sync.outbox.position`), `workvm_proof_request` and `workvm_proof_result` (`13-work-vm.md` §6)
 - Table: `inbox_cursor`
   - Columns: `scope_id` PK, `scope_seq`
 - Table: `inbox_start`
