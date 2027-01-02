@@ -1135,6 +1135,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     Since decision B of 2026-12-14 (`20261214164822_narrow_archives`) the chunks of a checkpoint a newer complete checkpoint of its session supersedes are deleted without a copy.
     Since the owner's decision of 2026-12-15 the operator may also remove by hand (`agent-hub storage-cleanup`) the complete checkpoints above 32 MiB sealed before 2026-12-11 and the logs taken before 2026-12-13 of tasks no session works on, and then their archived chunks (ADR-111, second addendum 2026-12-15).
     Quota sums count every object of the org in the live table (except a released `workspace` object)
+    A partial index WHERE `kind` = 'context', `context_object_counted` (`org_id`, with `size`), built concurrently, hub migration `20270102075500_context_object_counted`, holds what the sum at each stored chunk reads (`agent_hub.contexts.store.USED_SQL`).
 - Table: `context_chunk`
   - Columns: (`object_id` → `context_object` on delete cascade, `chunk_index`) PK, `ct` bytea (sealed chunk, `04-crypto.md` §4.11), `sha256` bytea
   - Notes: ciphertext only; inside the transactional backup
