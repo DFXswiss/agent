@@ -2069,6 +2069,10 @@ class SessionManager:
         session = self.context.state.session(session_id)
         if session is None or session.state != "prompt_delivering" or session.claude_session_id is None:
             return False
+        piped = self._codex.get(session_id)
+        if piped is not None:
+            # only `_codex_ready` makes a piped session wait like this; its first prompt makes it `working`
+            return piped.start.resume is not None
         run = self._meta(session_id).get("run")
         if not isinstance(run, dict) or run.get("resumed") is not True or run.get("deferred_prompt_id") is not None:
             return False
@@ -2107,10 +2111,6 @@ class SessionManager:
         """Run the agent of an ``idle`` session - or of one that resumed its conversation and waits in its terminal
         without a prompt (``waits_resumed``: between turns as well) - again with ``--resume`` and the further MCP
         configurations ``mcp_configs`` (the main orchestrator's second server after its claim, 05-runner.md section
-        piped = self._codex.get(session_id)
-        if piped is not None:
-            # only `_codex_ready` makes a piped session wait like this; its first prompt makes it `working`
-            return piped.start.resume is not None
         17.5); the session notice of the resumed conversation carries ``sentence`` once. ``False`` when the session is
         in neither state, has no conversation yet, is being stopped or its run is unknown. Like ``restart``: a new
         token, the state stays (nothing journaled), ``agent_ended`` and ``agent_starting`` are emitted. A session whose
@@ -2222,6 +2222,8 @@ class SessionManager:
             handed, replaced.handed = list(replaced.handed), []
             current = self._codex[session_id]
             current.interrupted = interrupted
+            # the rest of it: a pause may still follow the interrupt and comes before these prompts (`suspend_piped`)
+            current.settle_until = replaced.settle_until
             for waiting in handed:
                 current.queued.add(waiting[0])
                 current.prompts.put(waiting)
@@ -2262,8 +2264,6 @@ class SessionManager:
             sys.stderr.write(f"agent-guest-control: conversation of session {session_id} not marked\n")
 
     def _codex_has_rollout(self, session: Session) -> bool:
-            # the rest of it: a pause may still follow the interrupt and comes before these prompts (`suspend_piped`)
-            current.settle_until = replaced.settle_until
         """Whether the thread of ``session`` was recorded: its rollout is on disk (``contexts.rollout``, ``strict``).
         Any error of the search - the session's, the state or a dated directory, the file itself - counts as one with
         it, so a conversation is never dropped for a read error."""
