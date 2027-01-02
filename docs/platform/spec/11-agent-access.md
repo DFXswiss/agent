@@ -823,6 +823,7 @@ commands and options as `agent-platform <group> --help` lists them):
     that click goes to the hub as the agent's request, so the hub records it and tells the person at once (`agent.account_change`, `device_request`), the device answers it `needs_human` on that request alone, and a hub that does not take it is the second entry `notice` with its own error;
     `add`, `login`, `github connect`, `claude login`, `program login` and `mailbox signin` answer the page of the sign-in to an agent that asks for it (`agent_platform.signinpage`): `--show-page` as the fields `address` and `code` (`secret_fields`), `--out FILE` in a file of mode 0600, both without a browser or a text that carries them;
     a session's answer carries neither unless asked for, and `waiting_for` names what an open step waits for;
+    while the login waits for free memory on its device, the step is `queued` with its `place` and `since` (`waits` of `GET /v1/device-requests/{id}`, 03-api.md §4.10);
     `mailbox --check` sends `mailbox.check {subscription_id}`.
     `mailbox --from-kas` (only the user's own identity, else `invalid_argument` `owner_only`, and never in a session;
     the KAS login of `credentials set-kas`, else `invalid_argument` `kas_missing`, on the organization's path `org_kas_login_missing`;

@@ -1220,7 +1220,7 @@ def next_step(prepared: dict[str, Any], found: dict[str, Any]) -> str | None:
         if not found.get("vnc_available"):
             return human
         return f"{human}; or open its screen for your user with `agent-platform vnc --login {request_id}`"
-    if found["step"] in ("progress", "waiting"):
+    if found["step"] in ("progress", "waiting", "queued"):
         return f"agent-platform subscriptions check --request {request_id}"
     return None
 
@@ -1910,7 +1910,11 @@ def check(account: Account, args: Any, context: Context) -> dict[str, Any]:
             view = read(account, prepared)
             frame, found = _newest_frame(view), progress(view)
             newer = frame is not None and (before is None or frame["frame"] > before["frame"])
-            if newer or found["step"] not in ("verify", "progress", "waiting") or time.monotonic() >= deadline:
+            if (
+                newer
+                or found["step"] not in ("verify", "progress", "waiting", "queued")
+                or time.monotonic() >= deadline
+            ):
                 break
             time.sleep(devicereq.POLL_S)
     found = progress(view)

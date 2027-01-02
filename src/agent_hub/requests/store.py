@@ -6,9 +6,9 @@ the envelope form and the sender's signature (`agent_hub.crypto.request`), the a
 
 States (`device_request.state`): `pending` (stored) → `delivered` (the device fetched it) → `answered` (a response
 with `final:true` arrived; success or error is inside the ciphertext); `expired` 15 min after creation without a final
-response (12 hours for `terminal.attach`, 10 minutes for `telegram.link`, `TTL_BY_KIND`); `failed` when a newer request
-of the same kind replaced it or the device is no longer eligible. Every transition is audited as
-`device_request.<state>`.
+response (12 hours for `terminal.attach`, 10 minutes for `telegram.link`, `TTL_BY_KIND`; for a subscription's login that
+waits for its place the 15 min begin with the place, `agent_hub.requests.places`); `failed` when a newer request of the
+same kind replaced it or the device is no longer eligible. Every transition is audited as `device_request.<state>`.
 
 A **chain** is a request with `follows = ""` (its root) and the follow-up requests that name it in `follows` (e.g. the
 authorization code typed during `claude.login`). Rules:
@@ -455,10 +455,12 @@ def expire_due(connection: Connection, now: datetime, *, user_id: UUID | None = 
 
 def expire_next(connection: Connection, now: datetime, *, user_id: UUID | None = None) -> int | None:
     """Close the chain of the next active request past its expiry (of one user, or all): the number closed, None when
-    no request is due. The job `requests.expire` closes each chain in a transaction of its own (`requests.jobs`)."""
+    no request is due. The oldest chain comes first, the lock order of `fail_device` and of a report of a device's
+    sign-ins (`agent_hub.requests.places`), which moves expiries, so their order is not that of the creation. The job
+    `requests.expire` closes each chain in a transaction of its own (`requests.jobs`)."""
     record = connection.execute(
         f"SELECT {_COLUMNS} FROM hub.device_request WHERE state IN ('pending', 'delivered') AND expires_at <= %s"
-        " AND (%s::uuid IS NULL OR user_id = %s) ORDER BY expires_at, id LIMIT 1 FOR UPDATE",
+        " AND (%s::uuid IS NULL OR user_id = %s) ORDER BY created_at, id LIMIT 1 FOR UPDATE",
         (now, user_id, user_id),
     ).fetchone()
     if record is None:
@@ -549,6 +551,20 @@ def fail_ineligible(connection: Connection, now: datetime, root_key: bytes = b""
 def lock_user(connection: Connection, user_id: UUID) -> None:
     """One request of a user is created at a time."""
     connection.execute("SELECT 1 FROM hub.principal WHERE id = %s FOR UPDATE", (user_id,))
+
+
+def lock_logins(connection: Connection, user_id: UUID, kind: str) -> None:
+    """Lock the user's active requests, oldest first, before a new login (any other `kind`: nothing) closes
+    those that are due and those it replaces, which may be older. A report of a device's sign-ins
+    (`agent_hub.requests.places`) locks several in this order, so neither ever holds a younger one while it waits for
+    an older one."""
+    if kind not in SUBSCRIPTION_LOGINS:
+        return
+    connection.execute(
+        "SELECT 1 FROM hub.device_request WHERE user_id = %s AND state IN ('pending', 'delivered')"
+        " ORDER BY created_at, id FOR UPDATE",
+        (user_id,),
+    )
 
 
 def _check_follows(
@@ -890,6 +906,7 @@ def create_request(
             slot,
             create=org_program_subscriptions,
         )
+    lock_logins(connection, user_id, str(header["kind"]))
     expire_due(connection, now, user_id=user_id)
     expires_at = now + TTL_BY_KIND.get(str(header["kind"]), TTL)
     if header["follows"]:
@@ -1154,10 +1171,18 @@ _ORG_REQUESTS = (
 """`request_org` and the right `org:admin` of the sender there, of many requests (`active_for_device`)."""
 
 
+_MAY_ASK = (
+    "(envelope::jsonb #>> '{header,user}' = user_id::text OR EXISTS (SELECT 1 FROM hub.agent a"
+    " WHERE a.id = (device_request.envelope::jsonb #>> '{header,user}')::uuid AND a.state = 'active'))"
+)
+"""`active_senders` for the sender of the row itself, so the device state needs no round trip of its own for it."""
+
+
 def active_read(device_id: UUID, now: datetime) -> Read:
-    """The read of the requests of `active_for_device`."""
+    """The read of the requests of `active_for_device`, each with whether its sender may still ask (`_MAY_ASK`)."""
     return Read(
-        f"SELECT {_COLUMNS} FROM hub.device_request WHERE device_id = %s AND state IN ('pending', 'delivered')"
+        f"SELECT {_COLUMNS}, {_MAY_ASK} FROM hub.device_request"
+        " WHERE device_id = %s AND state IN ('pending', 'delivered')"
         " AND expires_at > %s ORDER BY created_at, id",
         (device_id, now),
     )
@@ -1168,7 +1193,7 @@ def active_for_device(
 ) -> list[dict[str, str]]:
     """The active requests addressed to the device (oldest first) that it still serves: `serves` for all of them at
     once (ADR-1191: one to six statements per request before), read in the device state's repeatable-read snapshot."""
-    rows = [_row(record) for record in kept.rows(connection, active_read(device_id, now))]
+    rows = [_row(record[:-1]) for record in kept.rows(connection, active_read(device_id, now)) if record[-1]]
     if not rows:
         return []
     named = [row.id for row in rows if row.kind in ORG_KINDS]
@@ -1178,11 +1203,8 @@ def active_for_device(
         org_owners_held(connection, device_id, {org for org, _admin in orgs.values()}, root_key)[1] if orgs else set()
     )
     users = eligible_users(connection, device_id)
-    senders = active_senders(connection, rows)
 
     def served(row: RequestRow) -> bool:
-        if row.sender not in senders:
-            return False
         if row.id in orgs:
             org, admin = orgs[row.id]
             return bool(admin) and org in held

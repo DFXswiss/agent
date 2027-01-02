@@ -46,7 +46,8 @@ A request is announced by the hint `request {request_id}` or listed in `requests
    response carries a picture; the picture of a check for humans goes to the hub's unlogged relay instead
    (`Flow.picture`, ADR-100 amendment of 2026-12-12);
 5. **ends** a flow: the handler's final response; the request's 15 minutes (twelve hours for `terminal.attach`, ten
-   minutes for `telegram.link`, `EXPIRY_BY_KIND`; `{step:"failed", code:"timeout"}`); a
+   minutes for `telegram.link`, `EXPIRY_BY_KIND`; `{step:"failed", code:"timeout"}`), which begin anew when an automatic
+   login gets its place after a wait (`Flow.lives_until`); a
    handler error or a handler that returns without a final response (`upstream_error`); the hub no longer listing
    the root in two consecutive desired states (answered, expired or replaced: the flow is abandoned without answer);
    shutdown (`device_shutdown`, best effort; the row stays `active` until that answer arrived). A request that was
@@ -286,6 +287,8 @@ class Flow:
     chain: list[str] = field(default_factory=list)
     """IDs of the follow-ups handed to this flow."""
     task: asyncio.Task[None] | None = None
+    bound: asyncio.Timeout | None = None
+    """What ends the running handler at the deadline (`RequestService.run_flow`)."""
 
     @property
     def context(self) -> Any:
@@ -325,6 +328,15 @@ class Flow:
     def remaining(self) -> float:
         """Seconds until the request expires (host clock)."""
         return self.deadline - self.service.clock()
+
+    def lives_until(self, expires_at: str) -> None:
+        """The hub let the request expire later (`login.slots`: the wait for a place does not count); never earlier."""
+        seconds = parse_ms_time(expires_at) - self.service.sync.wall()
+        if seconds <= self.remaining():
+            return
+        self.deadline = self.service.clock() + seconds
+        if self.bound is not None and not self.bound.expired():
+            self.bound.reschedule(asyncio.get_running_loop().time() + seconds)
 
     async def sleep(self, seconds: float) -> None:
         await self.service.sleep(seconds)
@@ -477,7 +489,7 @@ class RequestService:
             return
         self.fetches += 1
         try:
-            request = await self.checked(request_id, answer.get("envelope"), self.fetches)
+            request = await self.checked(request_id, answer.get("envelope"), self.fetches, known=found is not None)
         except Refused as refused:
             self.waiting.pop(request_id, None)
             await self.reject(request_id, answer.get("envelope"), refused)
@@ -491,16 +503,17 @@ class RequestService:
             return
         await (self.follow_up(request) if request.follows else self.start(request))
 
-    async def checked(self, request_id: str, envelope: object, fetch: int) -> Incoming | None:
-        """The verified request (`Refused` when refused); None while a log-dependent refusal waits for a refresh."""
+    async def checked(self, request_id: str, envelope: object, fetch: int, *, known: bool = False) -> Incoming | None:
+        """The verified request (`Refused` when refused); None while a log-dependent refusal waits for a refresh.
+        `known`: this device verified it before it was restarted (`verify`)."""
         try:
-            return await self.verify(request_id, envelope)
+            return await self.verify(request_id, envelope, known=known)
         except Refused as ahead:
             if not ahead.log_dependent or (request_id, ahead.code) in self.audited:
                 raise
-        return await self.judge(request_id, envelope, fetch)
+        return await self.judge(request_id, envelope, fetch, known=known)
 
-    async def judge(self, request_id: str, envelope: object, fetch: int) -> Incoming | None:
+    async def judge(self, request_id: str, envelope: object, fetch: int, *, known: bool = False) -> Incoming | None:
         """Verify a request refused against the device's log copy again after a log refresh that started after the
         request was first fetched (`fetch`). Returns the verified request; None when it waits (refresh not due yet, or
         failed fewer than `REFRESH_TRIES` times: offered again later); raises `Refused` when judged."""
@@ -518,7 +531,7 @@ class RequestService:
             await self.refresh()
         waiting.counted = self.refreshes
         try:
-            return await self.verify(request_id, envelope)
+            return await self.verify(request_id, envelope, known=known)
         except Refused as again:
             if self.refresh_complete or not again.log_dependent:
                 raise
@@ -642,7 +655,10 @@ class RequestService:
             raise Refused("device_not_assigned", log_dependent=True)
         return str(org)
 
-    async def verify(self, request_id: str, envelope: object) -> Incoming:
+    async def verify(self, request_id: str, envelope: object, *, known: bool = False) -> Incoming:
+        """The checks of the module docstring, point 2. A request this device already took (`known`) is not refused for
+        its age: a login that waited for its place (`login.slots`) may be older than the expiry of its kind, and after a
+        restart it is still answered `device_shutdown`."""
         try:
             data = envelope if isinstance(envelope, dict) else {}
             header = request_format.check_request_header(data.get("header"))
@@ -672,7 +688,7 @@ class RequestService:
             raise Refused(error.code) from None
         ts = parse_ms_time(str(header["ts"]))
         now = self.sync.wall()
-        if now - ts > expiry(str(header["kind"])):
+        if not known and now - ts > expiry(str(header["kind"])):
             raise Refused("time_skew")
         if ts - now > FUTURE_SKEW_S:
             raise Refused("time_skew", transient=True)
@@ -763,7 +779,13 @@ class RequestService:
     async def run_flow(self, flow: Flow, handler: Handler) -> None:
         outcome = ANSWERED
         try:
-            await asyncio.wait_for(handler(flow), timeout=max(flow.remaining(), 0.0))
+            if flow.remaining() <= 0:
+                raise TimeoutError
+            try:
+                async with asyncio.timeout(flow.remaining()) as flow.bound:
+                    await handler(flow)
+            finally:
+                flow.bound = None
             if not flow.finished:
                 await flow.respond({"step": "failed", "code": "upstream_error"}, final=True)
         except asyncio.CancelledError:
