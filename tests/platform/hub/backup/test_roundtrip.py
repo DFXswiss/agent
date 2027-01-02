@@ -66,6 +66,7 @@ the numbers of open sessions per workgroup and VM, counted from the restored ses
 the deltas summed, as the overview reads them; how they are split between the two tables depends on the folds)."""
 REFILLED_EXCLUDED = (
     "community_reader",
+    "context_use",
     "merge_obligation_open",
     "pr_part_total",
     "pr_task_part",
@@ -80,7 +81,8 @@ current address per subscription record and organization, kept from the restored
 restored rows of `subscription_usage` (migration `20261225031248_subscription_usage_hour`), and what the kept merge
 constraints of a workgroup are worth, from its restored settings events and constraints (migration
 `20261231214800_merge_constraints_state`), and the community figures of each reader, from the restored members and
-messages (migration `20270101140428_community_reader`), and the tasks that took part in a pull request with their
+messages (migration `20270101140428_community_reader`), the stored bytes of an organization, from the restored
+checkpoints and archives (migration `20270102140412_context_use`), and the tasks that took part in a pull request with their
 number, from the restored involvement rows and links (migration `20270102011538_pr_task_part`), so the
 restored hub holds the source's rows."""
 COMPUTED_EXCLUDED = "task_figure"

@@ -13,6 +13,10 @@ at least 29 bytes (`400 request_invalid` at `/ct`) and at most `CHUNK_CT_BYTES` 
 `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (the only kind the hub takes since 2026-12-12; a log or a workspace copy is
 refused, ADR-080 and ADR-631, addenda), those of every checkpoint of the organisation within
 `AGENT_HUB_CONTEXT_ORG_BYTES` (checked under a per-organisation advisory lock, so parallel uploads cannot overshoot).
+The archives of subagents have an allowance of the same size of their own, with a lock of their own (ADR-5806 step 4):
+however many there are, they never take the room a checkpoint needs, and a checkpoint never waits for one. What is used
+is read from `hub.context_use`, one row per organisation and kind that the triggers of `hub.context_object` keep
+(migration `20270102140412_context_use`), so the check costs the same with any number of objects.
 A refusal for a quota is recorded: the route writes the audit row `session.context_refused {reason, scope, limit, used,
 requested, piece, declared?}` (actor the device, result `denied`) in a transaction of its own, after the refused one was
 rolled back.
@@ -173,7 +177,8 @@ Connection = psycopg.Connection[Any]
 STALE_UPLOAD = timedelta(hours=6)
 """An upload without a new chunk for this long is removed by the job `contexts.expire`."""
 CONTEXT_LOCK = 742180233
-"""First key of the two-key advisory lock that serialises the quota check of one organisation."""
+"""First key of the two-key advisory lock that serialises the quota check of one organisation, once for the checkpoints
+of its main sessions and once for the archives of its subagents (`_use`)."""
 COMMIT_LOCK = 742180234
 """First key of the two-key advisory lock that serialises the commits (and their pruning) of one task."""
 _NEWEST_FIRST = (
@@ -256,6 +261,8 @@ class SessionRow:
     wg_id: UUID
     task_id: UUID
     session_id: UUID
+    child: bool = False
+    """A subagent's session: its object is its final archive."""
 
 
 def _invalid(pointer: str) -> HubError:
@@ -281,7 +288,7 @@ def own_session(
         raise HubError("forbidden")
     if main and row[5] != 0:
         raise _invalid("/session_id")
-    return SessionRow(org_id=row[0], wg_id=row[1], task_id=row[2], session_id=row[3])
+    return SessionRow(org_id=row[0], wg_id=row[1], task_id=row[2], session_id=row[3], child=row[5] != 0)
 
 
 class QuotaRefused(HubError):
@@ -335,6 +342,17 @@ def record_refusal(connection: Connection, device: UUID, refused: QuotaRefused, 
             detail=refused.audit_detail,
         ),
     )
+
+
+def _use(connection: Connection, session: SessionRow) -> int:
+    """The sealed bytes the organisation stores of the session's kind - checkpoints of main sessions or archives of
+    subagents - with the quota lock of that kind held until the transaction ends (module docstring)."""
+    key = f"{session.org_id}:archives" if session.child else str(session.org_id)
+    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s, hashtext(%s))", (CONTEXT_LOCK, key))
+    row = connection.execute(
+        "SELECT bytes FROM hub.context_use WHERE org_id = %s AND archive = %s", (session.org_id, session.child)
+    ).fetchone()
+    return 0 if row is None else int(row[0])
 
 
 def put_chunk(
@@ -404,16 +422,7 @@ def put_chunk(
             piece=index,
             declared=size,
         )
-    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s, hashtext(%s))", (CONTEXT_LOCK, str(session.org_id)))
-    used = int(
-        cast(
-            tuple[int],
-            connection.execute(
-                "SELECT COALESCE(SUM(size), 0) FROM hub.context_object WHERE org_id = %s AND kind = %s",
-                (session.org_id, CONTEXT),
-            ).fetchone(),
-        )[0]
-    )
+    used = _use(connection, session)
     org_limit = limits.org_bytes
     if used + len(ct) > org_limit:
         raise QuotaRefused(

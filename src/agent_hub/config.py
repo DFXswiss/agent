@@ -536,7 +536,8 @@ class HubConfig:
     context_keep: int = DEFAULT_CONTEXT_KEEP
     """`AGENT_HUB_CONTEXT_KEEP`: complete checkpoints kept per task; older ones are deleted on a commit."""
     context_org_bytes: int = DEFAULT_CONTEXT_ORG_BYTES
-    """`AGENT_HUB_CONTEXT_ORG_BYTES`: the sealed checkpoint bytes of all tasks of one organisation."""
+    """`AGENT_HUB_CONTEXT_ORG_BYTES`: the sealed checkpoint bytes of all tasks of one organisation, and
+    as much again for the final archives of its subagents (`agent_hub.contexts.store`)."""
     log_keep: int = DEFAULT_LOG_KEEP
     """`AGENT_HUB_LOG_KEEP`: bounds nothing since the hub stores no log (ADR-080, addendum of 2026-12-12); still read
     and checked so a deployment that sets it keeps starting."""

@@ -33,6 +33,11 @@
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "archived": true,
+  "triggers": [
+    ["context_use_insert", "A", ["insert"], "context_use_count"],
+    ["context_use_update", "A", ["update"], "context_use_count"],
+    ["context_use_delete", "A", ["delete"], "context_use_count"]
+  ],
   "notes": {
     "columns": [
       "2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)",
@@ -45,6 +50,10 @@
     ],
     "closed": [
       "workspace: ADR-631, 0105_handed_runs"
+    ],
+    "triggers": [
+      "the stored bytes per organization, enabled always (ADR-5806 step 4, migration 20270102140412_context_use): after",
+      "each statement (0 = statement) that inserts, updates or deletes objects"
     ]
   }
 }

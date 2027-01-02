@@ -437,6 +437,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # what bounds the archive of removed chunks and the hook and read records, and the one way out of each
             # (ADR-3022, migration 20261226200100_bounded_retention)
             ("context_archive_expired",),
+            ("context_use_count",),  # ADR-5806 step 4, migration 20270102140412_context_use: the stored bytes per org
             ("event_expired",),
             ("prune_context_archive",),
             ("prune_expired_events",),

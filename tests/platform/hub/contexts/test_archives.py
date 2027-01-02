@@ -7,6 +7,7 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.contexts import archives, device_state, store
@@ -230,10 +231,81 @@ def test_the_object_limit_of_32_mib_holds_for_an_archive(checkpoints: Checkpoint
     assert kept(checkpoints, child) == NOTHING
     refused = desk.rows("SELECT result, session_id::text FROM hub.audit WHERE action = 'session.context_refused'")
     assert refused == [("denied", child), ("denied", child)]
-    # the quota of the organization counts an archive as it counts a checkpoint
+    # the quota of the archives of an organization is checked as well
     limits(context_org_bytes=near + len(second) - 1)
     org = checkpoints.put(new_id(), 0, child, second)
     assert error(org)[1]["detail"]["quota"]["scope"] == "org"
+
+
+def used(checkpoints: Checkpoints) -> dict[bool, int]:
+    """The stored bytes the quota reads: False the checkpoints of main sessions, True the archives of subagents."""
+    desk = checkpoints.outbox.desk
+    kept = {row[0]: row[1] for row in desk.rows("SELECT archive, bytes FROM hub.context_use WHERE org_id = %s", desk.org)}
+    summed = {
+        row[0]: row[1]
+        for row in desk.rows(
+            "SELECT s.depth > 0, sum(o.size)::bigint FROM hub.context_object o JOIN hub.session s ON s.id = o.session_id"
+            " WHERE o.org_id = %s AND o.kind = 'context' GROUP BY 1",
+            desk.org,
+        )
+    }
+    assert {key: value for key, value in kept.items() if value} == summed
+    return {False: kept.get(False, 0), True: kept.get(True, 0)}
+
+
+def test_the_archives_never_take_the_room_of_a_checkpoint(checkpoints: Checkpoints, limits: Limits) -> None:
+    """The organization's quota holds for each of the two apart: full of archives, it still takes every checkpoint."""
+    desk = checkpoints.outbox.desk
+    task, parent = checkpoints.outbox.session()
+    first = child_of(checkpoints, task, parent)
+    size = int(str(checkpoints.saved(task, first).manifest["size"]))
+    limits(context_org_bytes=size)
+    second = child_of(checkpoints, task, parent)
+    sealed = checkpoints.seal(task, second)
+    refused = checkpoints.put(sealed.object_id, 0, second, sealed.chunks[0])
+    quota = {"scope": "org", "limit": size, "used": size}
+    assert error(refused) == (413, {"error": "quota_exceeded", "detail": {"quota": quota}})
+    main = checkpoints.saved(task, parent)
+    assert used(checkpoints) == {False: int(str(main.manifest["size"])), True: size}
+    # and a full quota of the checkpoints refuses no archive
+    desk.execute("DELETE FROM hub.context_object WHERE session_id = %s", first)
+    assert used(checkpoints)[True] == 0
+    more = checkpoints.seal(task, parent)
+    assert checkpoints.put(more.object_id, 0, parent, more.chunks[0]).status_code == 413
+    assert checkpoints.put(sealed.object_id, 0, second, sealed.chunks[0]).status_code == 200
+
+
+def test_the_stored_bytes_follow_every_change_of_the_objects(checkpoints: Checkpoints, limits: Limits) -> None:
+    limits(context_keep=1)
+    desk, clock = checkpoints.outbox.desk, checkpoints.outbox.hub.clock
+    task, parent = checkpoints.outbox.session()
+    child = child_of(checkpoints, task, parent)
+    assert used(checkpoints) == {False: 0, True: 0}
+    for session in (child, parent, child, parent):  # the second commit of each prunes its first object
+        clock.advance(1)
+        checkpoints.saved(task, session)
+        used(checkpoints)
+    pending = checkpoints.seal(task, child)
+    checkpoints.put(pending.object_id, 0, child, pending.chunks[0])
+    assert checkpoints.put(pending.object_id, 0, child, pending.chunks[0]).json()["replayed"] is True
+    before = used(checkpoints)
+    clock.advance(store.STALE_UPLOAD.total_seconds() + 1)
+    with desk.hub.pool.connection() as connection:
+        assert store.expire(connection, clock()) == 1
+    assert used(checkpoints) == {False: before[False], True: before[True] - len(pending.chunks[0])}
+    with desk.hub.pool.connection() as connection, pytest.raises(psycopg.errors.InsufficientPrivilege):
+        connection.execute("UPDATE hub.context_use SET bytes = 0")  # the hub itself only reads it
+
+
+def test_a_checkpoint_never_waits_for_the_upload_of_an_archive(checkpoints: Checkpoints) -> None:
+    """Each quota has a lock of its own: with that of the archives held, a checkpoint is stored at once."""
+    desk = checkpoints.outbox.desk
+    task, parent = checkpoints.outbox.session()
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "SELECT pg_catalog.pg_advisory_xact_lock(%s, hashtext(%s))", (store.CONTEXT_LOCK, f"{desk.org}:archives")
+        )
+        assert checkpoints.saved(task, parent).object_id in objects(checkpoints)
 
 
 def test_a_device_reports_what_became_of_the_archive(checkpoints: Checkpoints) -> None:

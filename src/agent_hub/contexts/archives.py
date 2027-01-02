@@ -14,9 +14,10 @@ session and removes the older ones of the same session (`prune`); it never touch
 sessions or the archive of another subagent. An archive is no checkpoint of its task: the order "newest first" of
 `store` reads main sessions only, so no main session is ever restored from a subagent's conversation and no archive
 displaces the checkpoint a paused main session continues from. Everything else follows the rules of a checkpoint: the
-limit of one object and the quota of the organization (`store.put_chunk`), the removal of an interrupted upload
+limit of one object (`store.put_chunk`), the removal of an interrupted upload
 (`contexts.expire`), and the retention of a closed task (`agent_hub.storage.contexts`). What is removed moves to
-`hub.context_object_removed` (rule E-66); the hub deletes nothing it received.
+`hub.context_object_removed` (rule E-66); the hub deletes nothing it received. The archives of an organization have a
+quota of their own, as large as that of its checkpoints, so they never use up the room of a main session's checkpoint.
 
 **The state** of a subagent's archive is kept on its session row (migration `20270102132700_session_archive`):
 

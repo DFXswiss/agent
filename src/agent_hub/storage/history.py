@@ -1427,6 +1427,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " milestones.evaluate after its last check of them; the state itself is in pr_link and pr_link_watch"
             " (20261226105659_milestone_pr_state)",
         ),
+        "context_use": (
+            "3c",
+            "the stored bytes per organization, the checkpoints and the archives of subagents apart, summed by the"
+            " triggers of context_object; every object is in hub.context_object or its archive"
+            " (20270102140412_context_use)",
+        ),
         "session_open_count": (
             "3c",
             "the folded number of open sessions per workgroup and VM, summed from session_open_delta by the job"
