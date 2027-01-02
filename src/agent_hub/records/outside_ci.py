@@ -214,7 +214,7 @@ def _parsed(text: str) -> Any:
     """The one document of a YAML file as `_Map`, lists and `_scalar`s, from the parser's events alone. Nothing is
     constructed or unfolded: an alias is the value it names, not a copy, and a merge key stays a key. So neither the
     time nor the memory grows beyond the length of the text, and no value of it can fail (`yaml.load` does both)."""
-    anchors: dict[str, Any] = {}
+    anchors: dict[str | None, Any] = {}
     root: list[Any] = []
     holders: list[list[Any] | _Map] = [root]
     keys: list[Any] = [_KEY]
