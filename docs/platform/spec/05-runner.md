@@ -5118,9 +5118,14 @@ what the runner does: it carries the order out and reports facts.
   `renewed` and `model_unavailable` are the hub's. Given up (`access_renewal_given_up reason=tries|no_access`, the
   error stays visible and the prompts are delivered) after 3 continuations without a successful answer or without a
   valid access within 300 s; the notes of ended sessions are dropped.
-  A shared subscription whose token expired or
-  was refused is fetched from the hub before an order for it is carried out again (at most every 60 s; while the hub
-  has nothing newer the check refuses the order, `token_expired`), and the guest removes Claude Code's own login
+  A shared subscription whose token expired
+  is fetched from the hub before an order for it is carried out again (at most every 60 s; while the hub
+  has nothing newer the check refuses the order, `token_expired`).
+  A subscription the provider refused (`401`, `403`), the owner's own or a shared one, of a main session or a subagent,
+  is read from the hub at once (`model/refused_login.py`; log `runner.model login_read_again id=… refused_version=…`),
+  and its present version is provisioned to every session of the device that holds another one; while the hub has
+  nothing newer, it is read again at most every 60 s, until 300 s after the last refusal.
+  The guest removes Claude Code's own login
   file `home/.claude/.credentials.json` at every create, resume and restore, so neither a missed hint nor a kept
   sandbox brings an old token back (ADR-092 §5).
   A restart of the daemon drops the notes (the session stays as it
