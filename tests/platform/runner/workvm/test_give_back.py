@@ -564,7 +564,7 @@ def test_without_credit_a_vm_of_this_device_and_one_on_another_device_end_withou
 
     world.run(body)
     assert [placement for placement, _ in hub.cancelled] == [PLACEMENT]
-    assert any(line.endswith("reason=credit_exhausted unsaved=changed_files") for line in world.logs)
+    assert not any(" unsaved=" in line for line in world.logs)
 
 
 def test_only_a_checkpoint_after_the_last_exchange_of_files_gives_the_vm_back(world: World) -> None:
