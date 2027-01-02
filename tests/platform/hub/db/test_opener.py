@@ -73,8 +73,10 @@ class _Server:
 def server(migrated_db: HubDatabase) -> Iterator[_Server]:
     with migrated_db.admin() as admin:
         found = _Server(migrated_db, admin)
-        yield found
-        found.start()
+        try:
+            yield found
+        finally:
+            found.start()  # the tests of a process share the role
 
 
 @pytest.fixture
