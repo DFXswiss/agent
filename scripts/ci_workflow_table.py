@@ -24,7 +24,9 @@ its last one; it stands in round brackets and counts in neither limit.
 Limits: a cell at most 3 minutes, the total of a column at most 10. `check` fails when the table is not the one the
 record gives, when a workflow file is named nowhere or twice, or when a deployment job is none. With `--base` it
 also fails for a limit the change itself breaks: a row whose workflow file the change touches is over a limit and slower
-than at the base. Every other value over a limit is an open defect, which it names as a warning.
+than at the base. Every other value over a limit is an open defect, which it names as a warning. Exit code 2: the
+history of the base is missing, so the change was not judged. The light check runs it (`scripts/light_consistency.py`),
+and other repositories through the action `.github/actions/ci-workflow-table`.
 
 `measure` reads GitHub's REST API with `GITHUB_TOKEN` or `GH_TOKEN`: per cell the newest 20 successful first attempts
 since the last change of the workflow file on the default branch, or since `--since`.
@@ -293,11 +295,13 @@ def check(root: Path, base: str | None) -> int:
         fork = (git(root, "merge-base", base, "HEAD") or "").strip()
         names = git(root, "diff", "--name-only", fork) if fork else None
         if names is None:
-            errors.append(f"the change against {base} could not be read")
-        else:
-            changed = set(names.splitlines())
-            old = git(root, "show", f"{fork}:{RECORD}")
-            before = json.loads(old) if old else None
+            for text in errors:
+                print(f"::error title=CI workflow table::{text}")
+            print(f"::error title=CI workflow table::the change against {base} could not be read")
+            return 1 if errors else 2
+        changed = set(names.splitlines())
+        old = git(root, "show", f"{fork}:{RECORD}")
+        before = json.loads(old) if old else None
     red, defects = judge(record, before, changed)
     for text in errors + red:
         print(f"::error title=CI workflow table::{text}")

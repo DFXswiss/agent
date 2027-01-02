@@ -9,6 +9,7 @@ import copy
 import importlib.util
 import io
 import json
+import os
 import subprocess
 import sys
 import urllib.request
@@ -209,8 +210,45 @@ def test_the_check_reads_the_base_from_git(repo: Path, capsys: pytest.CaptureFix
     (repo / ".github" / "workflows" / "check.yml").write_text("on: push\njobs: {test: {}}\n")
     assert m.main(["--root", str(repo), "check", "--base", "develop"]) == 1
     assert "::error title=CI workflow table::check, PR: 4.0 min, at most 3 min" in capsys.readouterr().out
-    assert m.main(["--root", str(repo), "check", "--base", "gone"]) == 1
+    # without the history the change is not judged, but a wrong table still fails
+    assert m.main(["--root", str(repo), "check", "--base", "gone"]) == 2
     assert "could not be read" in capsys.readouterr().out
+    (repo / m.TABLE).unlink()
+    assert m.main(["--root", str(repo), "check", "--base", "gone"]) == 1
+    assert "is not the table" in capsys.readouterr().out
+
+
+def test_the_action_runs_the_script_of_its_own_commit_and_no_code_of_the_checkout(repo: Path, tmp_path: Path) -> None:
+    """The exact shell step of the composite action, in a checkout that holds a planted module and a planted script."""
+    action = yaml.safe_load((ROOT / ".github/actions/ci-workflow-table/action.yml").read_text(encoding="utf-8"))
+    install, check = action["runs"]["steps"]
+    assert "PyYAML==" in install["run"]
+    marker = tmp_path / "planted-code-ran"
+    planted = f"from pathlib import Path\nPath({str(marker)!r}).touch()\n"
+    (repo / "yaml.py").write_text(planted)
+    (repo / "scripts").mkdir()
+    (repo / "scripts" / "ci_workflow_table.py").write_text(planted)
+    python = tmp_path / "temp" / "ci-workflow-table" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.write_text(f'#!/bin/sh\nexec {sys.executable} "$@"\n')
+    python.chmod(0o755)
+    path = str(ROOT / ".github/actions/ci-workflow-table")
+    assert check["env"]["BASE"] == "${{ inputs.base }}"
+    assert "${{" not in install["run"] + check["run"]
+    script = check["env"]["SCRIPT"].replace("${{ github.action_path }}", path)
+    env = {**os.environ, "PYTHONPATH": str(repo), "RUNNER_TEMP": str(tmp_path / "temp"), "SCRIPT": script}
+    for base, code in (("", 0), ("develop", 0), ("gone", 2)):
+        done = subprocess.run(
+            ["bash", "-c", check["run"]],
+            cwd=repo,
+            env={**env, "GITHUB_WORKSPACE": str(repo), "BASE": base},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert done.returncode == code, done.stdout + done.stderr
+        assert "check, PR: 3.3 min, at most 3 min" in done.stdout or code == 2
+    assert not marker.exists()
 
 
 def test_a_job_of_a_called_workflow_or_a_matrix_is_known_by_its_name() -> None:
