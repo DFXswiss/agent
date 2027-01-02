@@ -5,9 +5,11 @@ ends in the state the hub's own start ends in (`tests/platform/hub/core/test_hub
 while a test hub starts: the tests of the functions themselves run the functions.
 
 - `once_per_process`: the list of the hub's areas, read from the directory of the package for every extension point, and
-  the start offsets of the same jobs.
+  the start offsets of the same jobs. The registry and the job runner call `areas` and `offsets` of this module from its
+  import on; both remember only for the start that asked for it, in its own context, and are the hub's own functions
+  for every other caller. So nothing is put back after a start, and starts beside each other cannot disturb one another.
 - `no_hours_left`: the back-fill of the token use per hour, 192 steps with a transaction each, on a database that holds
-  no use to sum.
+  no use to sum; only for a hub with the registered jobs, which include the back-fill.
 """
 
 from __future__ import annotations
@@ -15,8 +17,8 @@ from __future__ import annotations
 import importlib
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime
-from functools import cache
 from typing import Any
 
 import psycopg
@@ -28,22 +30,43 @@ from agent_hub.subscriptions import usagehours
 read_areas = registry.areas
 spread = runner._spread
 
-
-@cache
-def _areas(package: str, _paths: tuple[str, ...]) -> tuple[str, ...]:
-    return tuple(read_areas(package))
-
-
-def areas(package: str = registry.ROOT_PACKAGE) -> list[str]:
-    """`registry.areas`, read once per package and path; which attribute an area's module has is read each time."""
-    return list(_areas(package, tuple(importlib.import_module(package).__path__)))
-
-
+_AREAS: dict[tuple[str, tuple[str, ...]], tuple[str, ...]] = {}
 _OFFSETS: dict[tuple[tuple[str, float, float], ...], tuple[float, dict[str, float]]] = {}
 
 
+class _Start:
+    """One start of a test hub."""
+
+    def __init__(self) -> None:
+        self.running = True
+
+
+_START: ContextVar[_Start | None] = ContextVar("test_hub_start", default=None)
+"""The start this code belongs to. The app's lifespan runs in a copy of the context of the start, for the whole life of
+the hub: so the start itself says when it has ended, not the variable."""
+
+
+def _starting() -> bool:
+    start = _START.get()
+    return start is not None and start.running
+
+
+def areas(package: str = registry.ROOT_PACKAGE) -> list[str]:
+    """`registry.areas`; in a start, read once per package and path. Which attribute an area's module has is read each
+    time."""
+    if not _starting():
+        return read_areas(package)
+    key = (package, tuple(importlib.import_module(package).__path__))
+    if key not in _AREAS:
+        _AREAS[key] = tuple(read_areas(package))
+    return list(_AREAS[key])
+
+
 def offsets(jobs: Sequence[runner.Job]) -> tuple[float, dict[str, float]]:
-    """`runner._spread`, computed once for the same names, intervals and delays, the only figures it reads."""
+    """`runner._spread`; in a start, computed once for the same names, intervals and delays, the only figures it
+    reads."""
+    if not _starting():
+        return spread(jobs)
     key = tuple((job.name, job.interval_seconds, job.initial_delay_seconds) for job in jobs)
     if key not in _OFFSETS:
         _OFFSETS[key] = spread(jobs)
@@ -51,18 +74,19 @@ def offsets(jobs: Sequence[runner.Job]) -> tuple[float, dict[str, float]]:
     return window, dict(found)
 
 
+registry.areas, runner._spread = areas, offsets
+
+
 @contextmanager
 def once_per_process() -> Iterator[Callable[[], None]]:
-    """Until the yielded function is called, and at the latest until the block ends, the registry and the job runner
-    take `areas` and `offsets` from here."""
-    before = registry.areas, runner._spread
-    waiting = [before]
+    """Until the yielded function is called, and at the latest until the block ends, `areas` and `offsets` remember for
+    the code of this block and for what it starts."""
+    start = _Start()
 
     def started() -> None:
-        if waiting:
-            registry.areas, runner._spread = waiting.pop()
+        start.running = False
 
-    registry.areas, runner._spread = areas, offsets
+    _START.set(start)
     try:
         yield started
     finally:
