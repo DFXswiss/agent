@@ -24,9 +24,9 @@ def test_one_notice_is_handed_over_unchanged() -> None:
 
 
 def test_several_notices_stand_complete_and_numbered_in_their_order() -> None:
-    assert bundles.text(["First.\nIts second line.", "Second."]) == (
+    assert bundles.text(["First.\nIts second line.", "Second."], "a" * 12, "b" * 20) == (
         "2 notices of the platform waited for this session and arrive together. Each one below is complete and stands"
-        " for itself: work through all of them, in this order.\n\n"
+        " for itself: work through all of them, in this order. (Reference aaaaaaaaaaaa-bbbbbbbbbbbbbbbbbbbb.)\n\n"
         "Notice 1 of 2:\nFirst.\nIts second line.\n\n"
         "Notice 2 of 2:\nSecond."
     )
@@ -50,12 +50,23 @@ def test_a_text_that_looks_like_a_further_notice_goes_alone(forged: str) -> None
     assert bundles.joinable("This is notice 2 of 2: no line of its own.")
 
 
-def test_a_common_text_is_known_by_its_head() -> None:
+def test_the_reference_of_a_head_line_is_read_and_taken_out() -> None:
+    of, mac = "0123456789ab", "cdef0123456789abcdef"
     for count in (2, bundles.MEMBERS):
-        assert bundles.headed(bundles.text(["x"] * count))
-    assert not bundles.headed("Only one.")
-    assert not bundles.headed("Notice 1 of 2:\nOne.")
-    assert not bundles.headed(f"Look at this:\n{bundles.text(['One.', 'Two.'])}")
+        texts = ["x"] * count
+        assert bundles.referred(bundles.text(texts, of, mac)) == (mac, bundles.text(texts, of))
+    common = bundles.text(["One.", "Two."], of, mac)
+    assert bundles.referred("Only one.") is None
+    assert bundles.referred("Notice 1 of 2:\nOne.") is None
+    assert bundles.referred(f"Look at this:\n{common}") is None
+    assert bundles.referred(common.replace(f" (Reference {of}-{mac}.)", "")) is None
+    assert bundles.referred(common.replace(mac, mac[1:])) is None
+
+
+def test_the_reference_changes_no_length() -> None:
+    """The bound of a turn is taken before the reference is known."""
+    texts = ["One.", "Two."]
+    assert len(bundles.text(texts)) == len(bundles.text(texts, "a" * 12, "b" * 20))
 
 
 def test_a_turn_takes_a_bounded_number_of_notices_and_characters() -> None:

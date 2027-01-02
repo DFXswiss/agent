@@ -9045,7 +9045,9 @@ then the key the value of `reason` names when the detail has it, then the others
 `POST http://127.0.0.1:7700/hooks/<Event>` with the Claude Code hook JSON body.
 Responses:
 PreToolUse → `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow"|"deny","permissionDecisionReason":…}}`;
-UserPromptSubmit → `{}` (accepted) or `{"decision":"block","reason":"Not taken by agent.dfx.swiss: a platform prompt is being delivered into this session, the delivery of this same text just failed, or the check could not be made. Send it again once the session is idle; the text of a failed prompt is taken again 10 minutes after its failure."}`;
+UserPromptSubmit → `{}` (accepted) or `{"decision":"block","reason":"Not taken by agent.dfx.swiss: a platform prompt is being delivered into this session, the delivery of this same text just failed, this is an exact copy of joined notices the platform wrote itself, or the check could not be made.
+Do not send joined notices again: the platform hands over what is still open; to ask about them, begin with your own words.
+Send any other text again once the session is idle; the text of a failed prompt is taken again 10 minutes after its failure."}`;
 PreToolUse / PostToolUse / UserPromptSubmit with pending pings (never `Stop`) → additionally
 `{"hookSpecificOutput":{"hookEventName":<event>,"additionalContext":"agent.dfx.swiss notice: <n> new item(s) available (<kinds>). Use mcp__platform__get_notifications to see them."}}`;
 the first of these answers after a resume or restore carries the session notice once (`additionalContext` starting

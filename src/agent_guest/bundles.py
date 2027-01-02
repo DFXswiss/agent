@@ -11,9 +11,10 @@ parts them, so every prompt keeps its place.
   form of ``PART``, also one written with other or invisible characters (``skills.fold``), goes alone, so no text can
   pretend to be a further notice.
 * ``text(texts)`` - one notice as it is, several behind ``HEAD``, each complete under its own ``PART`` line, in the
-  order of their arrival.
-* ``headed(text)`` - whether a submitted text has the form of a common text: it begins with ``HEAD``. So the guest knows
-  one by itself, however old it is, and takes it only for what it typed last (``agent_guest.prompts``).
+  order of their arrival. The reference at the end of ``HEAD`` is the guest's proof that it wrote the text
+  (``agent_guest.prompts.joined``): ``of`` stands for the notices, ``mac`` for the whole text.
+* ``referred(text)`` - the reference a submitted text carries when it begins with ``HEAD``. The form alone says nothing:
+  anybody can write it, and only ``agent_guest.prompts`` can tell whether the reference is the guest's own.
 * ``senders(lines)`` - the sender lines of these notices for the turn's hook context: that of one as it is, of several
   each different one once with the numbers of its notices.
 
@@ -35,18 +36,30 @@ MAX_CHARS = 65_536
 """The most characters the common text of one turn has, its own lines included; the rest follows in the next turn."""
 HEAD = (
     "{count} notices of the platform waited for this session and arrive together. Each one below is complete and"
-    " stands for itself: work through all of them, in this order."
+    " stands for itself: work through all of them, in this order. (Reference {of}-{mac}.)"
 )
+NO_OF = "0" * 12
+NO_MAC = "0" * 20
+"""What stands in ``HEAD`` for the two parts of the reference, hexadecimal and always this long, until they are known;
+``mac`` is made over the text with this in its place."""
 PART = "Notice {index} of {count}:"
 SENDER = "{line} (This is the sender of notice {numbers} of {count}.)"
 _PART_RE = re.compile(r" ?notice \d+ of \d+\b")
 """``PART`` as ``skills.fold`` leaves it at the start of a line."""
-_HEAD_RE = re.compile(r"\d+" + re.escape(HEAD.removeprefix("{count}")))
+_HEAD_RE = re.compile(
+    r"\d+"
+    + re.escape(HEAD.removeprefix("{count}").partition("{of}")[0])
+    + rf"(?P<of>[0-9a-f]{{{len(NO_OF)}}})-(?P<mac>[0-9a-f]{{{len(NO_MAC)}}})\.\)(?=\n)"
+)
 
 
-def headed(text: str) -> bool:
-    """Whether ``text``, without white space in front, has the form of a common text (module docstring)."""
-    return _HEAD_RE.match(text) is not None
+def referred(text: str) -> tuple[str, str] | None:
+    """``mac`` of the reference in the head line ``text`` begins with, and the text with ``NO_MAC`` in its place; None
+    for a text that begins otherwise (module docstring)."""
+    found = _HEAD_RE.match(text)
+    if found is None:
+        return None
+    return found["mac"], text[: found.start("mac")] + NO_MAC + text[found.end("mac") :]
 
 
 def joinable(text: str) -> bool:
@@ -66,13 +79,13 @@ def fit(waiting: Sequence[tuple[str, str]]) -> list[tuple[str, str]]:
     return together
 
 
-def text(texts: Sequence[str]) -> str:
-    """What the session gets for these notices (module docstring)."""
+def text(texts: Sequence[str], of: str = NO_OF, mac: str = NO_MAC) -> str:
+    """What the session gets for these notices, with this reference (module docstring)."""
     if len(texts) == 1:
         return texts[0]
     count = len(texts)
     parts = (f"{PART.format(index=index, count=count)}\n{notice}" for index, notice in enumerate(texts, start=1))
-    return "\n\n".join((HEAD.format(count=count), *parts))
+    return "\n\n".join((HEAD.format(count=count, of=of, mac=mac), *parts))
 
 
 def senders(lines: Sequence[str | None]) -> str | None:

@@ -1214,6 +1214,11 @@ def accepted(*prompt_ids: str) -> list[dict[str, Any]]:
     return [{"state": "prompt_accepted", "prompt_id": prompt_id} for prompt_id in prompt_ids]
 
 
+def written(context: ControlContext, notices: dict[int, str]) -> str:
+    """The common text the guest writes for these notices, by their place in ``NOTICES``."""
+    return guest_prompts.joined(context.journal, SESSION_ID, [(NOTICES[at], text) for at, text in notices.items()])
+
+
 def test_notices_that_wait_for_a_working_session_arrive_in_one_turn(
     context: ControlContext, engine: delivery.Delivery, tui: FakeTui, clock_: Clock
 ) -> None:
@@ -1228,7 +1233,7 @@ def test_notices_that_wait_for_a_working_session_arrive_in_one_turn(
 
     clock_.on_sleep = finish
     work()
-    assert tui.submitted == [bundles.text(texts)]
+    assert tui.submitted == [written(context, dict(enumerate(texts)))]
     assert without_at(journal(context)) == accepted(*NOTICES[:3])
     assert (engine._queues, engine._queued, engine._shared) == ({}, set(), set())
 
@@ -1261,7 +1266,11 @@ def test_a_prompt_between_two_notices_keeps_its_place_and_its_turn(
         (NOTICES[2], "Three.", True),
         (NOTICES[3], "Four.", True),
     )()
-    assert tui.submitted == [bundles.text(["One.", "Two."]), "A person asks.", bundles.text(["Three.", "Four."])]
+    assert tui.submitted == [
+        written(context, {0: "One.", 1: "Two."}),
+        "A person asks.",
+        written(context, {2: "Three.", 3: "Four."}),
+    ]
     assert without_at(journal(context)) == accepted(*NOTICES[:2], PROMPT_ID, *NOTICES[2:4])
 
 
@@ -1274,7 +1283,7 @@ def test_a_first_prompt_still_goes_ahead_of_the_waiting_notices(
     register(context, "Fix the conflict.", FIX_ID)
     engine.submit(SESSION_ID, FIX_ID, "Fix the conflict.", first=True)
     work()
-    assert tui.submitted == ["Notice 0.", "Fix the conflict.", bundles.text(["Notice 1.", "Notice 2."])]
+    assert tui.submitted == ["Notice 0.", "Fix the conflict.", written(context, {1: "Notice 1.", 2: "Notice 2."})]
 
 
 def test_a_notice_after_the_hand_over_comes_with_the_next_turn(
@@ -1291,7 +1300,7 @@ def test_a_notice_after_the_hand_over_comes_with_the_next_turn(
 
     tui.on_enter = late
     work()
-    assert tui.submitted == [bundles.text(["One.", "Two."]), "Late."]
+    assert tui.submitted == [written(context, {0: "One.", 1: "Two."}), "Late."]
     assert without_at(journal(context)) == accepted(*NOTICES[:3])
 
 
@@ -1329,7 +1338,7 @@ def test_notices_whose_common_text_the_hook_refuses_are_delivered_alone(
     submission of the common text is not taken as typed text."""
     put(context, "idle")
     ends_turns(context, clock_)
-    common = bundles.text(["One.", "Two."])
+    common = written(context, {0: "One.", 1: "Two."})
 
     def mixed() -> None:
         if tui.text == common:
@@ -1371,7 +1380,10 @@ def test_a_notice_withdrawn_while_the_common_text_is_typed_holds_the_others_not_
 
     tui.on_enter = gone
     work()
-    assert tui.submitted == [bundles.text(["Text 0.", "Text 1.", "Text 2."]), bundles.text(["Text 0.", "Text 2."])]
+    assert tui.submitted == [
+        written(context, {0: "Text 0.", 1: "Text 1.", 2: "Text 2."}),
+        written(context, {0: "Text 0.", 2: "Text 2."}),
+    ]
     assert without_at(journal(context))[-2:] == accepted(NOTICES[0], NOTICES[2])
 
 
@@ -1426,7 +1438,7 @@ def test_a_restarted_control_process_recognises_the_common_text(
     put(context, "idle")
     later = restarts_at_enter(engine, make, tui)
     held(context, engine, (NOTICES[0], "One.", True), (NOTICES[1], "Two.", True))()
-    assert tui.submitted == [bundles.text(["One.", "Two."])]
+    assert tui.submitted == [written(context, {0: "One.", 1: "Two."})]
     assert without_at(journal(context)) == accepted(*NOTICES[:2])
     set_state(context, "idle")
     for prompt_id, text in zip(NOTICES, ["One.", "Two."], strict=False):
@@ -1449,7 +1461,7 @@ def test_a_restarted_control_process_runs_no_common_text_with_a_withdrawn_notice
     held(context, engine, (NOTICES[0], "One.", True), (NOTICES[1], "Two.", True))()
     assert [body["state"] for body in journal(context)] == ["prompt_refused"]
     later[0].submit(SESSION_ID, NOTICES[0], "One.", shared=True)
-    assert tui.submitted == [bundles.text(["One.", "Two."]), "One."]
+    assert tui.submitted == [written(context, {0: "One.", 1: "Two."}), "One."]
     assert without_at(journal(context))[1:] == accepted(NOTICES[0])
 
 
@@ -1481,7 +1493,7 @@ def test_a_persons_prompt_with_the_common_text_keeps_its_own_turn(
     """Review 2 of #5761 at caa99f0d, finding 1, through the delivery: the person's prompt was registered first."""
     put(context, "idle")
     ends_turns(context, clock_)
-    common = bundles.text(["One.", "Two."])
+    common = written(context, {0: "One.", 1: "Two."})
     register(context, common, PROMPT_ID)
     work = held(context, engine, (NOTICES[0], "One.", True), (NOTICES[1], "Two.", True))
     engine.submit(SESSION_ID, PROMPT_ID, common)
@@ -1495,7 +1507,7 @@ def test_a_prompt_of_the_form_of_a_common_text_that_is_never_accepted_is_refused
 ) -> None:
     """Such a prompt goes alone: there is nothing to part, so it is refused after the attempts every prompt has."""
     put(context, "idle")
-    common = bundles.text(["One.", "Two."])
+    common = written(context, {0: "One.", 1: "Two."})
 
     def mixed() -> None:
         tui.text += " mixed"

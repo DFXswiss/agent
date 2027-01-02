@@ -1,7 +1,9 @@
 {
-  "summary": "A prompt's registration may be marked shared: the guest hands the marked notices of the platform that wait together to the session in one turn, accepts each with its own prompt ID, and the turn's hook context names the sender line of each, every different one once with the numbers of its notices (pull request #5761).",
+  "summary": "A prompt's registration may be marked shared: the guest hands the marked notices of the platform that wait together to the session in one turn, accepts each with its own prompt ID, and the turn's hook context names the sender line of each, every different one once with the numbers of its notices; the block reason of the UserPromptSubmit hook also names an exact copy of joined notices (pull request #5761).",
   "parts": [
     "contracts/guest/session-prompts.request.json",
+    "contracts/mcp/hook-deny-reasons.json",
+    "contracts/mcp/hooks/UserPromptSubmit.response.json",
     "contracts/mcp/objects.json"
   ]
 }

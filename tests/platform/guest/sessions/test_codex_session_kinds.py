@@ -883,13 +883,19 @@ def accepted_prompts(context: ControlContext) -> list[str]:
     return [body["prompt_id"] for body in records(context, "session.state") if body["state"] == "prompt_accepted"]
 
 
+def written(context: ControlContext, *notices: tuple[str, str]) -> str:
+    """The common text the guest writes for these notices ``(prompt_id, text)``."""
+    return guest_prompts.joined(context.journal, SESSION, notices)
+
+
 def test_notices_that_wait_together_run_in_one_turn(manager: sessions.SessionManager, context: ControlContext) -> None:
     """ADR-5761 for a piped program: one turn with every notice, each accepted with its own ID, once and in order."""
     launcher = started(manager, context)
     before, known = len(turns(launcher)), accepted_prompts(context)
     queue_notices(manager, context, (FOLLOW_UP, "One.", True), (HANDED, "Two.", True), (QUEUED, "Three.", True))
     wait_for(lambda: len(turns(launcher)) > before and state_of(context) == "idle")
-    assert turns(launcher)[before:] == [bundles.text(["One.", "Two.", "Three."])]
+    common = written(context, (FOLLOW_UP, "One."), (HANDED, "Two."), (QUEUED, "Three."))
+    assert turns(launcher)[before:] == [common]
     assert accepted_prompts(context) == [*known, FOLLOW_UP, HANDED, QUEUED]
     worker = manager._codex[SESSION]
     wait_for(lambda: worker.prompts.empty() and not worker.queued and not worker.shared)
@@ -913,7 +919,8 @@ def test_an_instruction_between_two_notices_keeps_its_place_and_its_turn(
         (OTHER, "Three.", True),
     )
     wait_for(lambda: len(turns(launcher)) == before + 3 and state_of(context) == "idle")
-    assert turns(launcher)[before:] == ["One.", "Please stop.", bundles.text(["Two.", "Three."])]
+    common = written(context, (QUEUED, "Two."), (OTHER, "Three."))
+    assert turns(launcher)[before:] == ["One.", "Please stop.", common]
     assert accepted_prompts(context) == [*known, FOLLOW_UP, HANDED, QUEUED, OTHER]
     manager.stop(SESSION)
 
@@ -926,7 +933,30 @@ def test_a_withdrawn_notice_is_left_out_of_the_turn(manager: sessions.SessionMan
         with context.journal.transaction() as db:
             assert withdraw(db, SESSION, HANDED) is True
     wait_for(lambda: len(turns(launcher)) > before and state_of(context) == "idle")
-    assert turns(launcher)[before:] == [bundles.text(["One.", "Two."])]
+    assert turns(launcher)[before:] == [written(context, (FOLLOW_UP, "One."), (QUEUED, "Two."))]
+    manager.stop(SESSION)
+
+
+def test_the_terminal_runs_what_only_begins_like_a_common_text(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    """Review 2 of #5761 at 7bc66b01: red before, the terminal refused every text that begins with the head line, in a
+    session without a single notice. Only an exact copy of a text the guest wrote is refused."""
+    launcher = started(manager, context)
+    before = len(turns(launcher))
+    answers: list[Any] = []
+    genuine = [bundles.HEAD.partition(" (")[0].format(count=2) + "\nWhat is this?", bundles.text(["One.", "Two."])]
+    for number, text in enumerate(genuine, start=1):
+        assert manager._queue_typed(manager._codex[SESSION], Typed("prompt", text, answers.append))
+        wait_for(lambda ran=number: len(turns(launcher)) == before + ran and state_of(context) == "idle")
+    common = written(context, (FOLLOW_UP, "One."), (QUEUED, "Two."))
+    answers.clear()
+    assert manager._queue_typed(manager._codex[SESSION], Typed("prompt", common, answers.append))
+    wait_for(lambda: answers == [None])
+    assert turns(launcher)[before:] == genuine
+    edited = f"{common}\nWhat does the second one mean?"
+    assert manager._queue_typed(manager._codex[SESSION], Typed("prompt", edited, answers.append))
+    wait_for(lambda: turns(launcher)[before:] == [*genuine, edited] and state_of(context) == "idle")
     manager.stop(SESSION)
 
 
@@ -987,7 +1017,7 @@ def test_notices_still_share_a_turn_after_a_reload(manager: sessions.SessionMana
     wait_for(lambda: bool(launcher.processes) and len(turns(launcher)) == 1)
     wait_for(lambda: state_of(context) == "idle")
     (together,) = turns(launcher)
-    assert together.endswith(bundles.text(["One.", "Two."]))
+    assert together.endswith(written(context, (FOLLOW_UP, "One."), (QUEUED, "Two.")))
     assert accepted_prompts(context)[-2:] == [FOLLOW_UP, QUEUED]
     manager.stop(SESSION)
 

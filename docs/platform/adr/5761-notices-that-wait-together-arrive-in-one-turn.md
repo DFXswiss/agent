@@ -45,8 +45,12 @@ It amends section 1 of [ADR-083](083-who-speaks-in-a-shared-session.md) (the sen
    It keeps its registration, its prompt ID and its attempt, and its source learns its outcome from its own `prompt_accepted` or `prompt_refused`.
    The guest accepts all notices of a text in one transaction, or none of them: when one is missing or was withdrawn since, nothing of the text runs.
    What it kept of the text it typed decides, before any waiting prompt of the same text, so no notice is attributed to a person and no person's prompt to the platform.
-   A joined text is known by its first line, which the guest writes: a submission of that form is taken only for the text the guest typed last, and refused otherwise, whatever its age.
-   It is never taken as typed text, also not by a control process that started since, so no notice runs twice; text of that form that a person types into the pane is refused as well.
+   A joined text is known by the reference at the end of its first line, which only the guest can make: a keyed digest of the session, the IDs of the notices and the whole text.
+   The guest draws the key once and keeps it in its own root-only state, where it survives a restart of the control process; no prompt, journal record or answer carries it.
+   A submission whose reference is valid is taken only for the text the guest typed last, and refused otherwise, whatever its age, so no notice runs twice and no ended text has to be stored.
+   Every other submission is what a person typed, and the guest treats it as any typed text ([E-52](../KONZEPT.md#e-52)), also when it begins like a joined text: the form alone refuses nobody.
+   The agent sees the reference, and a notice may repeat one, but neither can make one for another text, other notices or another session.
+   Only an exact copy of a joined text stays refused, because nothing tells it from a late submission of the guest's own; the block text says so, and that a question about it begins with other words.
    The guest keeps the digest of the text with the IDs before it types, so the acceptance also holds when its control process restarts in between; a restart of the runner changes nothing, as it reads the same records.
 7. **A text that does not go through loses no notice.**
    When the program does not take the joined text, the guest refuses nobody: it hands each of its notices over alone, and each has its own outcome.
@@ -73,4 +77,6 @@ It amends section 1 of [ADR-083](083-who-speaks-in-a-shared-session.md) (the sen
 - Waiting a moment to collect more: it would delay every notice, also the one that is alone.
 - Typing a verified text once more with what came during its typing: the first notice would be submitted later than alone, and a restart in that time could lose it.
 - A list of the joined texts that ended: it would have to grow without bound, or forget a text that can still be submitted late.
+- Knowing a joined text by the form of its first line alone: it refused genuine input that merely begins like one, in every session.
+- A reference over the session and the IDs alone: with other content behind it the line would still be valid, so an edited copy a person types would be refused.
 - Putting several notices into the tool answers of a running turn: the agent would be told of work in the middle of a step, and no acceptance would say that it read them.

@@ -2769,6 +2769,7 @@
     ],
     "src/agent_guest/bundles.py": [
       "tests/platform/guest/test_bundles.py",
+      "tests/platform/guest/hooks/test_prompts.py",
       "tests/platform/guest/sessions/test_codex_session_kinds.py"
     ],
     "src/agent_guest/capacity.py": [

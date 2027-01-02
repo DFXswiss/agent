@@ -1826,7 +1826,7 @@ class SessionManager:
                     typed.done(None)
                 return
             together = [prompt] if running is None or typed is not None else self._together(session_id, prompt, running)
-            text = bundles.text([notice for _id, notice in together])
+            text = prompts.joined(self.context.journal, session_id, together)
             registry = PromptRegistry(self.context.journal, self.context.state)
 
             def stage(sender: str | None) -> None:

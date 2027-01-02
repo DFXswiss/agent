@@ -80,18 +80,26 @@ never runs and is typed again; and the text of a prompt whose delivery was just 
   counted and journaled ``prompt_accepted`` with its own ``prompt_id`` and attempt, in their order - and none of them
   otherwise. The answer carries their sender lines, each different one once with the numbers of its notices
   (``bundles.senders``). ``part_bundle`` ends the kept text once it was accepted, another prompt was, another text is
-  typed or it could not be delivered: the rows stay, and each notice goes on alone. A submission of the form of a
-  common text (``bundles.headed``) is taken only for the kept one, never as typed text or for a waiting prompt of the
-  same text, and is refused otherwise: no notice is attributed to a person, and a late hook, however late and also one a
-  restarted control process gets, runs no notice twice. So a single registered prompt whose own text has that form is
+  typed or it could not be delivered: the rows stay, and each notice goes on alone.
+
+* A common text the guest wrote is known by the reference in its head line (``joined``, ``_issued``): a keyed digest of
+  the session, the notices' IDs and the whole text, under a key the guest draws once and keeps in ``guest_meta``
+  (``bundle_proof_key``), which only root reads and no prompt, journal record or answer carries. So the text proves by
+  itself, also to a control process that started since and whatever its age, that the guest wrote it, and no ended text
+  has to be stored. A submission with a valid reference is taken only for the kept text, never as typed text or for a
+  waiting prompt of the same text, and is refused otherwise: no notice is attributed to a person, and a late hook runs
+  no notice twice. Every other submission is what it would be without this, also one that begins like a common text:
+  the form alone never refuses anybody (E-52). A single registered prompt that is an exact copy of a common text is
   kept the same way, as a text of one prompt, and accepted once the guest types it.
 """
 
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import re
+import secrets
 import sqlite3
 import time
 import unicodedata
@@ -127,6 +135,7 @@ _TURNS_KEY = "turns:"
 _HOLD_KEY = "turn_hold:"
 _ATTEMPT_KEY = "turn_attempt:"
 _BUNDLE_KEY = "bundle:"
+_PROOF_KEY = "bundle_proof_key"
 
 
 def _hold_key(session_id: str, prompt_id: str) -> str:
@@ -251,13 +260,46 @@ def _keep(db: sqlite3.Connection, key: str, value: object) -> None:
     db.execute("INSERT OR REPLACE INTO guest_meta (key, value) VALUES (?, ?)", (key, json.dumps(value)))
 
 
+def _mac(key: str, session_id: str, *parts: str) -> str:
+    """The keyed digest of ``parts`` for the session; each part with its length, so no two lists of parts agree."""
+    digest = hmac.new(bytes.fromhex(key), digestmod=hashlib.sha256)
+    for part in (session_id, *parts):
+        data = part.encode("utf-8", "surrogatepass")
+        digest.update(len(data).to_bytes(8, "big") + data)
+    return digest.hexdigest()
+
+
+def joined(journal: Journal, session_id: str, together: Sequence[tuple[str, str]]) -> str:
+    """What the session gets for the notices ``(prompt_id, text)``: a single one as it is, several as the common text
+    with the guest's reference (module docstring). The same notices give the same text."""
+    texts = [text for _id, text in together]
+    if len(texts) == 1:
+        return texts[0]
+    with journal.transaction() as db:
+        key = _kept(db, _PROOF_KEY)
+        if key is None:
+            key = secrets.token_hex(32)
+            _keep(db, _PROOF_KEY, key)
+    of = _mac(key, session_id, *(prompt_id for prompt_id, _text in together))[: len(bundles.NO_OF)]
+    return bundles.text(texts, of, _mac(key, session_id, normalise(bundles.text(texts, of)))[: len(bundles.NO_MAC)])
+
+
+def _issued(db: sqlite3.Connection, session_id: str, text: str) -> bool:
+    """Whether the normalised ``text`` is a common text the guest itself wrote for this session: its reference is the
+    one only the guest's key makes (module docstring)."""
+    found, key = bundles.referred(text), _kept(db, _PROOF_KEY)
+    if found is None or key is None:
+        return False
+    return hmac.compare_digest(found[0], _mac(key, session_id, found[1])[: len(bundles.NO_MAC)])
+
+
 def keep_bundle(journal: Journal, session_id: str, text: str, prompt_ids: Sequence[str]) -> None:
     """``text`` is about to be typed for ``prompt_ids``: the notices of a common text, or one prompt alone. The IDs are
-    kept with the digest of a text that has the form of a common one; every other text is named by its own row. An
-    earlier common text of the session ends with it (module docstring)."""
+    kept with the digest of a common text the guest wrote; every other text is named by its own row. An earlier common
+    text of the session ends with it (module docstring)."""
     with journal.transaction() as db:
         part_bundle(db, session_id)
-        if bundles.headed(normalise(text)):
+        if _issued(db, session_id, normalise(text)):
             digest = prompt_digest(journal, session_id, text)
             _keep(db, _BUNDLE_KEY + session_id, {"sha256": digest, "prompts": list(prompt_ids)})
 
@@ -273,7 +315,7 @@ def part_bundle(db: sqlite3.Connection, session_id: str) -> tuple[str, list[str]
 
 
 def _common(db: sqlite3.Connection, session_id: str, digest: str) -> list[tuple[str, str | None]]:
-    """The rows a submission of the form of a common text takes: all of the kept one's, or none when one of them is
+    """The rows a submission of a common text takes (``_issued``): all of the kept one's, or none when one of them is
     missing, used or was withdrawn since, or when it is not the kept text (module docstring)."""
     kept = _kept(db, _BUNDLE_KEY + session_id)
     if kept is None or kept["sha256"] != digest or kept.get("withdrawn"):
@@ -565,11 +607,11 @@ class PromptRegistry:
     ) -> tuple[list[tuple[str, str | None]], str | None, bool]:
         """The unused rows a submission takes (``decide``): those of a common text, or the one of its text (module
         docstring); the row of its text that a newer turn overtook, which is not taken; and whether the text is a common
-        one, which is never typed text."""
+        one the guest wrote, which is never typed text."""
         if members:
             return _all_unused(db, session_id, members), None, True
         digest = prompt_digest(self.journal, session_id, prompt)
-        if prompt_id is None and bundles.headed(normalise(prompt)):
+        if prompt_id is None and _issued(db, session_id, normalise(prompt)):
             return _common(db, session_id, digest), None, True
         row = _unused(db, session_id, digest, prompt_id)
         if row is None:

@@ -70,7 +70,8 @@ text is typed. The first prompt that is not ``shared`` ends the group, so every 
 ``bundles.MEMBERS`` waiting prompts are looked at. Nothing waits for company: a notice alone is typed as it is, the
 group is fixed when its text is typed, and a notice that arrives after that comes with the next turn, so the text goes
 in as soon as it is verified. The common text is kept with the IDs of its notices (``prompts.keep_bundle``) and the hook
-accepts all of them or none, never another prompt of the same text. A common text that is not accepted in the end
+accepts all of them or none, never another prompt of the same text; the reference in its head line (``prompts.joined``)
+tells it, whenever it is submitted, from text a person types. A common text that is not accepted in the end
 refuses nobody: it is emptied from the input and kept no longer (``_apart``), and each of its notices is delivered
 alone, so one bad text never holds the others back.
 
@@ -118,6 +119,7 @@ from agent_guest.journal import JournalError
 from agent_guest.prompts import (
     attempt_of,
     drop,
+    joined,
     keep_bundle,
     part_bundle,
     prompt_digest,
@@ -564,7 +566,7 @@ class Delivery:
                     # withdrawn meanwhile (the acceptance of a newer turn, `prompts`) or accepted: nothing is typed
                     return True, True
                 together = self._together(session_id, prompt_id, text)
-                text = bundles.text([notice for _id, notice in together])
+                text = joined(self.context.journal, session_id, together)
                 keep_bundle(self.context.journal, session_id, text, [member for member, _text in together])
                 try:
                     written, mark = self._type(name, session_id, prompt_id, text)
