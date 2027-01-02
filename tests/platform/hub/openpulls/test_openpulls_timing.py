@@ -791,8 +791,7 @@ def _words(owner: psycopg.Connection[Any], repo: str, device: object) -> None:
         (repo,),
     )
     owner.execute(
-        "UPDATE hub.core_pull_order SET review2_model = %s WHERE id ="
-        f" (SELECT o.id{_OWN} AND o.number = 1)",
+        f"UPDATE hub.core_pull_order SET review2_model = %s WHERE id = (SELECT o.id{_OWN} AND o.number = 1)",
         (STALE, repo),
     )
     owner.execute(
