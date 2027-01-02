@@ -168,8 +168,20 @@ The four routes keep their maximum of 500 ms, and no statement reads or writes p
 - `POST /v1/device/contexts/{object}/commit` and the reads of a task's contexts: rows only, unchanged.
 
 The file calls run in the worker thread of the request, like its statements, never on the event loop.
-What has to be measured in a test VM before this is called ready: the slowest of each of the three routes with a piece of full size on the volume type of production, alone and beside the load scene, and the longest statement of each of the two jobs.
-The upload route is an open violation of its maximum from before this change; the new figure replaces the old one there.
+Measured at the hub in a test VM of 4 cores on 2027-01-02 with a piece of the largest size, the slowest request of each; the load scene is [measure.py](../measurements/device-load/measure.py) with `--full-pieces`:
+
+| Call | Alone | At production's rate | At twice that rate |
+|---|---|---|---|
+| upload of a piece | 36.5 ms | 91.3 ms | 462.9 ms |
+| read of a checkpoint's piece | 12.6 ms | 35.5 ms | 136.4 ms |
+| read of a log's piece | 8.3 ms | 73.1 ms | 130.1 ms |
+
+The figures of the upload beside the load hold the smaller pieces of the load as well.
+At twice production's rate the test VM no longer kept up: a third of its requests were sent late, and the longest statement of an upload was the wait of 111.8 ms for the lock of the organization's quota.
+At production's rate that wait took at most 11.4 ms.
+The statement of a pass of `storage.blob_sweep` takes 25.2 ms at 640,000 live and as many archived rows, and the statement of a page of `storage.blob_check` 3.3 ms at the same size.
+A test VM does not have the volume of production, so these figures do not say what its disk adds.
+The upload route is an open violation of its maximum from before this change, and it stays one until production shows it within the maximum ([V-PR5135](../hub-call-inventory/V-PR5135.md)).
 
 ### 9. Bounds
 

@@ -1977,6 +1977,10 @@ WORK step_wake.attention,0,0,,500,
 
 WORK step_wake.missed,0,0,,500,
 
+WORK storage.blob_check,0,0,,500,
+
+WORK storage.blob_sweep,0,0,,500,
+
 WORK store.executed,0,0,,500,
 
 WORK stream.heartbeat,0,0,,500,
