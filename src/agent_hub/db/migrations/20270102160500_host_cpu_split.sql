@@ -1,5 +1,6 @@
 -- 20270102160500_host_cpu_split: what a device's CPU went to (08-monitoring.md section 1, 02-data-model.md section 2.8,
 -- contracts/changes/HOST-CPU-SPLIT.md).
+-- requires: 20261214164822_narrow_archives
 -- requires: 20261219200000_disk_series
 --
 -- A device sample names, beside the CPU of the whole host (`cpu_ratio`), two parts of it measured on the host since the

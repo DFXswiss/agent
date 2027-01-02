@@ -457,9 +457,9 @@ def test_the_sums_of_the_split_count_the_fresh_devices_that_measured_it() -> Non
 def test_an_older_runner_and_a_stale_sample_give_no_split(
     watch: Watch, monkeypatch: pytest.MonkeyPatch, cut: bool
 ) -> None:
-    """HOST-CPU-SPLIT: a sample without the parts gives null, one that measured them the split, and the same sample null
-    once it is stale; the sums and the `summary` leave it out alike, whether the lists are whole (`summary_of`) or the
-    database counts (`_summary`)."""
+    """HOST-CPU-SPLIT: a stale sample gives null although it measured the parts, a fresh one without them null, and a
+    fresh one with them the split; the sums and the `summary` leave the stale one out alike, whether the lists are whole
+    (`summary_of`) or the database counts (`_summary`). Each step is a newer sample than the one before."""
     reader = admin(watch)
     if cut:
         monkeypatch.setattr(fleet, "VMS_MAX", 1)
@@ -467,27 +467,25 @@ def test_an_older_runner_and_a_stale_sample_give_no_split(
     watch.vm(watch.own, watch.mine.default_wg)
 
     def own(age: float, **values: Any) -> tuple[dict[str, Any], dict[str, Any]]:
-        watch.desk.execute("DELETE FROM hub.metric_latest")
-        watch.desk.execute("DELETE FROM hub.metric_sample")
         watch.sample("device", watch.own.id, watch.own, age=age, cpu_ratio=4.0, **values)
         watch.sample("vm", agent, watch.own, age=age, memory=MEMORY)
         found = read(reader)
         assert found.get("vms_truncated", False) is cut
         return next(item for item in found["devices"] if item["device_id"] == watch.own.id), found
 
-    device, found = own(1)
-    assert (device["cpu_split"], found["hardware_total"]["cpu_split_devices"]) == (None, 0)
-    assert found["summary"]["memory_alarms"] == 1
     parts = {"cpu_vm_ratio": 2.5, "cpu_platform_ratio": 1.0}
-    device, found = own(1, **parts)
-    assert device["cpu_split"] == {"vms": 2.5, "platform": 1.0, "rest": 0.5}
-    assert (found["hardware_total"]["cpu_split_devices"], found["hardware_total"]["disk_devices"]) == (1, 1)
-    assert not {"cpu_vm_ratio", "cpu_platform_ratio"} & set(device["latest"])
     device, found = own(STALE_SECONDS + 30, **parts)
     assert (device["stale"], device["latest"]["cpu_ratio"]) == (True, 4.0)
     assert (device["cpu_split"], device["cpu_share"], device["disk_free_bytes"]) == (None, None, None)
     assert NO_SPLIT.items() <= found["hardware_total"].items()
     assert (found["hardware_total"]["disk_devices"], found["summary"]["memory_alarms"]) == (0, 0)
+    device, found = own(5)
+    assert (device["cpu_split"], found["hardware_total"]["cpu_split_devices"]) == (None, 0)
+    assert found["summary"]["memory_alarms"] == 1
+    device, found = own(1, **parts)
+    assert device["cpu_split"] == {"vms": 2.5, "platform": 1.0, "rest": 0.5}
+    assert (found["hardware_total"]["cpu_split_devices"], found["hardware_total"]["disk_devices"]) == (1, 1)
+    assert not {"cpu_vm_ratio", "cpu_platform_ratio"} & set(device["latest"])
 
 
 def test_the_hardware_total_sums_the_cores_and_ram_of_the_listed_devices() -> None:
