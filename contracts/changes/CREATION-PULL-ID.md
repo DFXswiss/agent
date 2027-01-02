@@ -30,13 +30,13 @@ No body, code or field of an existing answer changes.
   - `admins.CORE` and `agent_hub.automerge.owners` let a proven creation count for an exemption; a row of anybody else, a creation or adoption too, counts against it whatever pull request it names.
 - `agent_hub.automerge.owners` reads the author of a pull request without a proven creation from the mirror's row only when GitHub's creation time in it is the reader's and its login is the reader's author, compared without case.
   Otherwise the author is unknown and gives no exemption: until the next read of a replaced repository, and after it until a delivery of the present pull request was projected.
-- Two gaps stay, each no worse than before (ADR-695, addendum of 2026-12-31).
+- In front of these rules stands the ID the reader keeps with its own row (`hub.core_pull.github_id`, ADR-695, addendum of 2027-01-02): a creation that names another ID is never proven, whatever the mirror and the times say.
+  An equal ID, or one missing on either side, leaves the decision to the rules above.
+- One gap stays, only where the creation or the reader's row has no ID (an older device, or a row that no delivery or read wrote since the column exists).
   - A creation decided by the times alone, reported late or within the 60 seconds, still counts for a replacement opened before the report arrived.
-  - When the old repository and its replacement opened the number in the same second by the same account, the old mirror's row passes the comparison of the times and of the login until the next read of the repository, so the old ID proves the old creation; a pull request of another account is no longer part of it, so the old author never counts for somebody else.
-    That read ends only the proof by the old ID: until a delivery of the new pull request is projected, no mirror's row of the number is found, the times decide and still count the old creation of the same account.
-    The reader keeps no immutable ID the mirror's row could be compared with, so closing the rest needs a new column and a change of the reader.
-- A read of GitHub that began earlier never writes over what a newer read or a delivery wrote (`agent_hub.pulls.store`: the repository and its read error, a listed branch's head and the blob IDs of its lists, a pull request); one gap stays (to-do 221).
-  Reads that began at the same time, or in processes whose clocks differ, are not ordered: of two such reads the later write stands.
+  - When the old repository and its replacement opened the number in the same second by the same account, the old creation still counts until a delivery of the new pull request is projected; a pull request of another account is no part of it.
+- A read of GitHub that began earlier never writes over what a newer read or a delivery wrote (`agent_hub.pulls.store`: the repository and its read error, a listed branch's head and the blob IDs of its lists, a pull request).
+  Reads that began at the same time, or in processes whose clocks differ, are not ordered: of two such reads the later write stands until the next read or delivery, an accepted limit (ADR-695, addendum of 2027-01-02).
 
 ## Roll-out
 
