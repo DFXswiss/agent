@@ -169,8 +169,10 @@ A runner device gets no new software, service or state with this change; the rea
 **E-93, only the central synchronisation reads GitHub.**
 The mirror reads GitHub beside the central synchronisation, and point 1 of E-93 covers these reads by its wording.
 They are its fetches of the Git objects and refs of the covered repositories - at its start, after a signal of the hub, in its regular comparison and for a missing commit - and, when an App is configured, its requests for an installation token per covered repository.
-This is a gap of the built state against E-93, not an exception: this record claims none, and only the owner decides one (point 9).
-The gap stands in the row "E-93" of the open deviations of [KONZEPT](../KONZEPT.md#d-offen), beside the reads of whole commits the runners make today.
+Until 2027-01-02 this record named them a gap of the built state against E-93, because only the owner decides an exception (point 9).
+The owner decided on 2027-01-02 that exactly these reads are no violation: point 12 of E-93 allows the mirror's fetches of the Git objects and refs of the covered repositories and its requests for the access token for them, and nothing else.
+The decision does not switch the mirror on.
+The reads of whole commits the runners make at GitHub today remain a gap; they stand in the row "E-93" of the open deviations of [KONZEPT](../KONZEPT.md#d-offen).
 Those stay: as the fallback, and as the only path for a repository that is not covered, for a device of an organization and for a hub without an origin of the mirror.
 The mirror reads while its service runs, also after the hub no longer names its origin; only a stopped service reads nothing.
 [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) leaves the transfer of content where it is; it does not place it outside E-93.
