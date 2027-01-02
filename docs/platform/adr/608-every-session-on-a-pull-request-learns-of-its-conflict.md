@@ -393,7 +393,7 @@ On 2027-01-02 between 02:30 and 08:08 UTC one session was woken 487 times.
    - The text comes from the hub as well (`remind_text`), with one place for the names of the pull requests.
      Filling in these names is all that stays on the device: a link outside the core repositories is sealed with the workgroup key, which the hub never has, so the hub cannot name the pull request.
      Without the text, or with one that has not exactly one such place, the device hands nothing.
-   - **One clock per task.** The told conflicts of a task are due together once the oldest of them is, and one prompt names them all, at most 50.
+   - **One clock per task**: the told conflicts of a task are due together once the oldest of them is, and one prompt names them all, at most 50.
      No reminder comes within an hour of the last one a session of the task took (`reminded_at`) or of the guard's last notice of a conflict, so what did not fit waits for the next interval and not for the next round.
    - A task with conflicts in and outside the core repositories gets one prompt for both: the watch's, because only the device can name the sealed links.
      It names of the core repositories what the guard would tell now.
