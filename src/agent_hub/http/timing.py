@@ -47,10 +47,11 @@ own (08-monitoring.md section 3.1).
 `hub.slow` (WARNING) that says where its time went: its statements (`db_ms`), the wait for a connection of the pool
 (`pool_wait_ms`, `HubPool.getconn` of `agent_hub.db.pool`, the pool's check of the lent connection included), the wait
 of its work for a worker thread (`thread_wait_ms`, `TimedExecutor`, the default executor of the served hub's loop), the
-wait for its turn among the device calls that take the audit lock (`turn_wait_ms`, `agent_hub.audit.turns`) and
-its outbound calls (`outbound_ms`, `outbound`, `outbound_call`), and how many requests were in flight. A `long_poll`
-holds on purpose and writes no such line. The requests still in flight are kept (`in_flight`) for the watch of the
-served hub (`agent_hub.http.loadwatch`), which names a request that has not answered yet.
+wait for its turn among the device calls that take the audit lock (`turn_wait_ms`, `agent_hub.audit.turns`; of a
+request cancelled while its work still waits, the wait so far: `turn_waiting`) and its outbound calls (`outbound_ms`,
+`outbound`, `outbound_call`), and how many requests were in flight. A `long_poll` holds on purpose and writes no such
+line. The requests still in flight are kept (`in_flight`) for the watch of the served hub (`agent_hub.http.loadwatch`),
+which names a request that has not answered yet.
 
 **Rules.** No parameter value, path ID, query string, token or client address reaches a line or a figure. An
 exception inside the measurement never reaches the request or the statement: it is counted (`Timings.failures`) and
@@ -164,11 +165,14 @@ class Owner:
     thread_wait_seconds: float = 0.0
     """Time its work waited in the queue of the worker threads (`TimedExecutor`)."""
     turn_wait_seconds: float = 0.0
-    """Time it waited for its turn before its work was handed to a thread (`agent_hub.audit.turns`)."""
+    """Time it waited for its turn before its work was handed to a thread (`agent_hub.audit.turns`, `turn_waiting`)."""
     outbound_seconds: float = 0.0
     """Time of its outbound calls (`outbound_call`)."""
     outbound_calls: int = 0
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    _turn_waits: list[TurnWait] | None = field(default=None, repr=False)
+    """Its waits for a turn that still run (`turn_waiting`): the request's line counts them as far as they are. None
+    until it waits for one, which nearly no owner does; made and changed only under `_lock`."""
 
     @property
     def name(self) -> str:
@@ -188,23 +192,77 @@ class Owner:
             self.statement_seconds += seconds
 
     def waited(self, what: str, seconds: float) -> None:
-        """Count a wait of this owner: `pool` for a connection, `thread` for a worker thread, `turn` for its turn
-        among the calls that take the audit lock, `outbound` for one outbound call."""
+        """Count a wait of this owner: `pool` for a connection, `thread` for a worker thread, `outbound` for one
+        outbound call. Its wait for a turn is counted while it runs (`turn_waiting`)."""
         with self._lock:
             if what == "pool":
                 self.pool_wait_seconds += seconds
             elif what == "thread":
                 self.thread_wait_seconds += seconds
-            elif what == "turn":
-                self.turn_wait_seconds += seconds
             elif what == "outbound":
                 self.outbound_seconds += seconds
                 self.outbound_calls += 1
             else:
                 raise ValueError(f"a wait is one of {WAITS}")
 
+    def turn_waits_so_far(self, now: float) -> None:
+        """Count its waits for a turn that still run up to `now`; each goes on from there, so the time it has later is
+        counted when it ends and no part of it twice."""
+        if not self._turn_waits:  # nearly every request: it waits for no turn when its line is written
+            return
+        with self._lock:
+            for wait in self._turn_waits:
+                self.turn_wait_seconds += max(0.0, now - wait.since)
+                wait.since = max(wait.since, now)
 
-WAITS = ("pool", "thread", "turn", "outbound")
+    def turn_wait_begun(self, wait: TurnWait) -> None:
+        """`wait` runs from now on, until `turn_wait_ended` or `turn_wait_dropped`."""
+        with self._lock:
+            if self._turn_waits is None:
+                self._turn_waits = []
+            self._turn_waits.append(wait)
+
+    def turn_wait_ended(self, wait: TurnWait, now: float) -> None:
+        """`wait` has its turn, or ended without one: count what of it is not counted yet. A wait ends once."""
+        with self._lock:
+            if self._turn_waits and wait in self._turn_waits:
+                self._turn_waits.remove(wait)
+                self.turn_wait_seconds += max(0.0, now - wait.since)
+
+    def turn_wait_dropped(self, wait: TurnWait) -> None:
+        """`wait` runs no more and what of it is not counted yet stays uncounted: its end could not be measured."""
+        with self._lock:
+            if self._turn_waits and wait in self._turn_waits:
+                self._turn_waits.remove(wait)
+
+
+class TurnWait:
+    """One wait for a turn (`turn_waiting`). `since`: from when it is not counted under its owner yet."""
+
+    __slots__ = ("owner", "since")
+
+    def __init__(self, owner: Owner | None, since: float) -> None:
+        self.owner = owner
+        self.since = since
+
+    def ended(self) -> None:
+        """The wait is over: with its turn, without one, or with its task, whatever ended that (`Turns.run` calls this
+        at each of them, and only the first call counts). Never raises (the work goes on unmeasured): a wait whose end
+        cannot be measured is dropped, so the request's line never counts the work behind it as waiting."""
+        owner = self.owner
+        if owner is None:
+            return
+        try:
+            owner.turn_wait_ended(self, time.perf_counter())
+        except Exception:
+            TIMINGS.failed()
+            try:
+                owner.turn_wait_dropped(self)
+            except Exception:
+                TIMINGS.failed()
+
+
+WAITS = ("pool", "thread", "outbound")
 """The waits an owner counts (`Owner.waited`)."""
 
 
@@ -467,6 +525,7 @@ class RequestClock:
             )
         if seconds > SLOW_SECONDS and owner.kind != "long_poll":
             try:  # a failure of the slow line never changes how the request's later work is named
+                owner.turn_waits_so_far(now)  # a cancelled request whose kept work still waits for its turn
                 _slow(owner, self.status, seconds)
             except Exception:
                 TIMINGS.failed()
@@ -583,16 +642,22 @@ def pool_waited(seconds: float) -> None:
     waited(owner, "pool", seconds)
 
 
-def turn_waited(seconds: float) -> None:
-    """The work of this context waited `seconds` for its turn among the device calls that take the audit lock
-    (`agent_hub.audit.turns.Turns.run`): no thread, no connection and no statement ran meanwhile, so no other part of
-    the line `hub.slow` holds this time."""
+def turn_waiting() -> TurnWait:
+    """The work of this context waits from now on for its turn among the device calls that take the audit lock
+    (`agent_hub.audit.turns.Turns.run`), until `ended` of the answer: no thread, no connection and no statement runs
+    meanwhile, so no other part of the line `hub.slow` holds this time. It counts under the request once: what the wait
+    had when the request's line `hub.slow` is written is in that line, also of a request that was cancelled while its
+    kept work still waits, and only the rest counts when the wait ends. Never raises: a wait that cannot be counted is
+    one without an owner."""
     try:
         owner = CURRENT.get()
+        wait = TurnWait(owner, time.perf_counter())
+        if owner is not None:
+            owner.turn_wait_begun(wait)
+        return wait
     except Exception:
         TIMINGS.failed()
-        return
-    waited(owner, "turn", seconds)
+        return TurnWait(None, 0.0)
 
 
 @contextlib.contextmanager

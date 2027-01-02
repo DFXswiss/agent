@@ -338,6 +338,7 @@ def task_create(
     handling: str | None = None,
     optional_mode: str | None = None,
     todos: list[str] | None = None,
+    release_review: dict[str, object] | None = None,
 ) -> dict[str, Any]:
     """A new task with its first prompt in workgroup `wg` (with the files in memory `blobs` attached to that prompt -
     `attached`, ADR-908: the files the user sent the hosted orchestrator; sealed first, uploaded and committed before
@@ -361,7 +362,8 @@ def task_create(
     committed once before it - is sent once more without that mode, and the answer names the modes sent. `todos` (the
     texts `ordertodos.chosen` checked, with the hub's switch `task_todos`) are sealed once as the task's first to-dos
     and sent as `todos` with the task, so every send of the body names the same events (`agent_platform.ordertodos`);
-    the answer names each to-do with its text's event."""
+    the answer names each to-do with its text's event. `release_review` makes the task a review of a release: the
+    values the hub answered for it, sent as they are (`agent_platform.release_reviews`)."""
     org = find_org(account, _id(wg))
     prompt = None if text is None else checked_prompt(text)
     if prompt is not None:
@@ -395,6 +397,7 @@ def task_create(
         body["placement"] = placement
     if analysis is not None:
         body["analysis"] = analysis
+    body.update({} if release_review is None else {"release_review": release_review})
     try:
         answer = _posted(account, body, chosen, optional_mode)
     except PlatformError as error:
@@ -1519,6 +1522,7 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
         "next_after": after,
         "agent_state": record_field(row, found.get("attention"), "agent_state"),
         "agent_reason": record_field(row, found.get("attention"), "reason"),
+        **({"pulls_unfinished": True} if unfinished_beside(found) else {}),
         "next_action": record_field(row, found.get("attention"), "next_action"),
         **standstill(row, found.get("attention")),
         "waits": waits_of(row),

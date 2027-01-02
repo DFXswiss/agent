@@ -55,7 +55,7 @@ Status: Accepted (2026-11-22)
   - Added on 2026-12-28, for tables whose columns had no entry, most of them created since migration `0060_github_enablement`:
     - `audit_count*`, `audit_piece_window`, `audit_prefix_count`, `audit_read_wait` → **audit**: counts of audit rows and rows waiting for their place in the chain.
     - `row_history` → **audit**: the former values of rows the hub overwrites or deletes (E-66); it holds nothing its tables did not hold.
-    - `access_candidate*`, `access_pending`, `session_combination`, `task_combination`, `model_name`, `wg_agent_default`, `org_task_handling`, `task_count`, `task_count_*`, `session_open_*`, `report_*`, `task_todo_item`, `urgency_*` → **tasks**: choices and counts derived from tasks and sessions.
+    - `access_candidate*`, `access_pending`, `session_combination`, `task_combination`, `model_name`, `org_model_list`, `wg_agent_default`, `org_task_handling`, `task_count`, `task_count_*`, `session_open_*`, `report_*`, `task_todo_item`, `urgency_*` → **tasks**: choices and counts derived from tasks and sessions.
     - `task_supervision`, `early_stop_event`, `moved_target_event`, `review2_fallback`, `child_jobs`, `child_prompt`, `model_retry_due`, `model_wake` → **tasks**: events and marks of a task's sessions.
     - `central_build*`, `central_secret`, `build_rule`, `relay_*`, `run_relay_*`, `run_placement`, `work_placement`, `work_start`, `workvm_assignment`, `test_vm`, `vm_image*`, `guest_link`, `host_*`, `launcher_*`, `mac_booking*`, `browser_live`, `browser_watch`, `request_binding`, `request_picture` → **operations**: orders to devices and executors with their states.
     - `operation_count`, `operation_count_delta` → **operations**: counts of operations.

@@ -23,6 +23,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.model_credentials import store
+from agent_hub.models import listnames
 from agent_hub.requests import purposes
 from tests.platform.hub.central.test_central import certificate, features, join, post, root_public
 from tests.platform.hub.credentials.support import CANARY, Desk
@@ -120,12 +121,15 @@ def test_a_record_is_sealed_to_exactly_the_central_executors(desk: Desk) -> None
     executors = listing(owner)["executors"]
     assert [(item["device"], item["certificate"]["cert"]["device"]) for item in executors] == [(central.id, central.id)]
     # sealed to a runner device, or to the executor and a runner device: refused, nothing stored
+    listnames.ASKED.take()
     for recipients in ([device], [central, device]):
         answer = put(owner, record(desk, owner, recipients), 0)
         assert error(answer) == (409, "conflict", {"reason": "recipients_stale"})
     assert rows(desk, owner) == []
     sealed_record = record(desk, owner, [central])
+    assert listnames.ASKED.take().users == set()  # a refused write names no stored model list
     assert put(owner, sealed_record, 0).json() == {"version": 1}
+    assert listnames.ASKED.take().users == {UUID(owner.id)}  # the owner's lists are computed again (ADR-5092)
     # only the executor's device key opens what the hub stored; the hub holds ciphertext only
     stored = central_read(desk, central, owner)
     assert stored == sealed_record
@@ -187,8 +191,11 @@ def test_removal_hides_and_never_deletes(desk: Desk, published: Any) -> None:
     owner, central = desk.scene.writer, executor(desk)
     first = record(desk, owner, [central])
     assert put(owner, first, 0).json() == {"version": 1}
+    listnames.ASKED.take()
     assert owner.browser.delete(f"/v1/me/model-credentials/{KIND}").json() == {}
+    assert listnames.ASKED.take().users == {UUID(owner.id)}  # the owner's stored model lists follow the removal
     assert error(owner.browser.delete(f"/v1/me/model-credentials/{KIND}"))[:2] == (404, "not_found")
+    assert listnames.ASKED.take().users == set()
     assert owner.browser.delete("/v1/me/model-credentials/github").status_code == 404
     assert listing(owner)["credentials"] == []
     assert not usable(desk, owner)

@@ -1,6 +1,7 @@
 """After-commit work of the hub's CI controller on internal signals (ADR-027 section 4 `<area>/signals.py:SUBSCRIBERS`).
 
-- `task.links` (`task_id`; `agent_hub.sessions.taskstate.LINKS_SIGNAL`): a task closed or opened again. Whether a task
+- `task.links` (`task_id`; `agent_hub.sessions.taskstate.LINKS_SIGNAL`): a task closed or opened again, got
+  another assignee, or what ties it to a pull request moved or was sent again. Whether a task
   leads a pull request, and so whether its light checks wait for a Review 1 (`store.UNLED`), follows from the state of
   its tasks, and no change of the pull request tells that: `cicontrol.plan` begins its pass now instead of at its
   interval (KONZEPT E-105). That pass opens the head of one no task leads any more, or wakes the next one for the end of

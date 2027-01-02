@@ -215,8 +215,10 @@ session has an order without an access, which neither of them finds.
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -439,6 +441,23 @@ the access decision sends every candidate's key with (`_RATE_LIMITED`, `_PROBATI
 (ADR-1191, as `agent_hub.audit.chain` found for its insert)."""
 
 
+_WATCHED: contextvars.ContextVar[set[str] | None] = contextvars.ContextVar("agent_hub_limits_watched", default=None)
+"""The access keys `active` was asked for in this context while a caller collects them (`watched`)."""
+
+
+@contextlib.contextmanager
+def watched() -> Iterator[set[str]]:
+    """Collect the access keys whose limits are read in this context until the block ends: every reader of an access
+    asks `active` for its key, so these are the accesses the result depends on. The stored model list keeps them with
+    its row, and a write that names one of them computes the row again (`agent_hub.models.lists`, ADR-5092)."""
+    found: set[str] = set()
+    token = _WATCHED.set(found)
+    try:
+        yield found
+    finally:
+        _WATCHED.reset(token)
+
+
 def active(connection: Connection, keys: Iterable[str], now: datetime) -> dict[str, list[Limit]]:
     """The limits of `keys` that hold at `now` (module docstring), oldest first per key."""
     return active_sent(connection, keys, now)()
@@ -449,6 +468,9 @@ def active_sent(connection: Connection, keys: Iterable[str], now: datetime) -> C
     wanted = sorted(set(keys))
     if not wanted:
         return dict
+    collected = _WATCHED.get()
+    if collected is not None:
+        collected.update(wanted)
     answer = connection.execute(_ACTIVE, {"keys": wanted, "now": now, "record": RECORD_RE.pattern})
 
     def read() -> dict[str, list[Limit]]:

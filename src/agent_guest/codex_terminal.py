@@ -110,11 +110,21 @@ EMPTY_LISTS: dict[str, dict[str, Any]] = {
 @dataclass(frozen=True)
 class Typed:
     """What a person asked for in the terminal, for the session's one worker: ``prompt`` (``text``), ``compact`` or
-    ``renew``. ``done`` takes the program's answer, None when it was not carried out."""
+    ``renew``. ``done`` takes the program's answer, None when it was not carried out; only the first one counts, as a
+    suspend may refuse what the worker has just taken."""
 
     kind: str
     text: str
     done: Callable[[dict[str, Any] | None], None]
+
+    def __post_init__(self) -> None:
+        answer, answered = self.done, threading.Lock()
+
+        def once(found: dict[str, Any] | None) -> None:
+            if answered.acquire(blocking=False):
+                answer(found)
+
+        object.__setattr__(self, "done", once)
 
 
 class Handler(Protocol):
@@ -197,7 +207,7 @@ class Client:
                 return
             self._pending.append(frame(payload, opcode))
             self._size += len(payload)
-            self._ready.notify()
+            self._ready.notify_all()  # the writer, also while `flush` waits
 
     def write_loop(self) -> None:
         while True:
@@ -214,6 +224,13 @@ class Client:
                 return
             with self._ready:
                 self._size = sum(map(len, self._pending))
+                self._ready.notify_all()
+
+    def flush(self) -> None:
+        """Wait until the client got what was said to it, at most ``POLL_SECONDS``: a refusal just before the terminal
+        closes must reach the screen, and a screen that does not read holds nothing up."""
+        with self._ready:
+            self._ready.wait_for(lambda: self.closed or not self._size, POLL_SECONDS)
 
     def _drop(self) -> None:
         self.closed = True
@@ -364,6 +381,7 @@ class Tap:
             self._ready.notify_all()
             clients = list(self.clients)
         for client in clients:
+            client.flush()  # a text that was not taken is refused just before
             client.close()
         self.transport.close()  # the pump sees it with its next look and ends
 
@@ -580,6 +598,7 @@ class Endpoint:
             with contextlib.suppress(OSError):
                 os.unlink(self.path)
         for client in list(self._served):
+            client.flush()
             client.close()
 
     def _accept_loop(self, server: socket.socket) -> None:

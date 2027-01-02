@@ -190,8 +190,9 @@ async def parked_of(conn: AsyncConnection[Any], pairing_id: str) -> Pairing | No
 
 async def move(conn: AsyncConnection[Any], parked: Pairing, session_id: str, at: datetime) -> None:
     """The parked row goes over to the new session `session_id` (`moves.adopt`): the old row and its kept state are
-    deleted (the caller keeps the state again for the new session), the new one is `handed_over` with no claim."""
-    await conn.execute("DELETE FROM runner.orchestrator WHERE session_id = %s", (parked.session_id,))
+    deleted (the caller keeps the state again for the new session), the new one is `handed_over` with no claim. The old
+    session is never checkpointed afterwards either (`forget`)."""
+    await forget(conn, parked.session_id)
     await conn.execute(
         "INSERT INTO runner.orchestrator (session_id, pairing_id, state, registered_at, handed_over_at)"
         " VALUES (%s, %s, 'handed_over', %s, %s)",
@@ -215,9 +216,16 @@ async def handed_over_rows(conn: AsyncConnection[Any], session_ids: list[str] | 
 
 
 async def forget(conn: AsyncConnection[Any], session_id: str) -> None:
-    """Delete the row of an ended session together with a checkpoint still due for it (it must never be taken)."""
+    """Delete the row of an ended session together with a checkpoint still due for it (it must never be taken) and with
+    a terminal noted as open from before the pairing: its end would ask for a checkpoint (`contexts.rest`). What was
+    known of the workspace before that terminal holds no more. A checkpoint still under way answers nothing either (the
+    next `due_seq`): it may have read the files before the person or the orchestrator changed them."""
     await conn.execute(
-        "UPDATE runner.context_session SET due_at = NULL WHERE session_id = %s AND due_at IS NOT NULL", (session_id,)
+        "UPDATE runner.context_session SET due_at = NULL, due_seq = due_seq + 1, terminal_open = false,"
+        " workspace_state = CASE WHEN NOT terminal_open THEN workspace_state END,"
+        " rest_reported = CASE WHEN NOT terminal_open THEN rest_reported END"
+        " WHERE session_id = %s AND (due_at IS NOT NULL OR terminal_open)",
+        (session_id,),
     )
     await conn.execute("DELETE FROM runner.orchestrator WHERE session_id = %s", (session_id,))
 
