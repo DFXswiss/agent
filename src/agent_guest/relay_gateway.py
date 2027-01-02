@@ -34,7 +34,8 @@ Each request goes through these steps; the first that fails answers ``{"error": 
    ``503 combination_unavailable``) carries ``gateway_refusal: true``, as every answer
    the first program's gateway gives itself. A request the provider refused as too long is ``guest.error
    context_overflow``, and the first accepted one with tools after it carries ``context_answered``, as the first
-   program's (``gateway`` module docstring; ``_journal``). Known gap, issue #1398: the relay form of the relay-only
+   program's (``gateway`` module docstring; ``_journal``). One the provider accepted carries the prompt cache
+   measurement of the first program's gateway (its step 8; ``_measured``). Known gap, issue #1398: the relay form of the relay-only
    program skips the slot, the turn gate and the budget and journals no usage, and the relay reports no usage either.
 
 The control process unreachable is ``503 unavailable`` (``api_routes/model.py``).
@@ -50,7 +51,7 @@ import ssl
 import sys
 import threading
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from email.message import Message
 from functools import partial
@@ -290,18 +291,37 @@ def _offers_tools(raw: bytes) -> bool:
     return isinstance(data, dict) and bool(data.get("tools"))
 
 
+def _measured(
+    gateway: Gateway, call: RelayCall, credential: Credential, upstream: http.client.HTTPResponse, started: float
+) -> dict[str, Any]:
+    """The prompt cache measurement of a gated request sent at ``started`` (``gateway.Gateway.measured``, the first
+    program's); the wire names the lifetime the request asked for (``wires.WireRequest.cache_ttl``)."""
+    return gateway.measured(
+        call.session_id,
+        upstream.status,
+        started=started,
+        subscription=credential.served_by(upstream.getheader(SUBSCRIPTION_HEADER)),
+        lifetime=lambda: call.checked.cache_ttl,
+    )
+
+
 def _journal(
-    gateway: Gateway, call: RelayCall, credential: Credential, upstream: http.client.HTTPResponse
+    gateway: Gateway,
+    call: RelayCall,
+    credential: Credential,
+    upstream: http.client.HTTPResponse,
+    cache: Mapping[str, Any] | None = None,
 ) -> Callable[..., None]:
-    """What is journaled once the answer ended: the ``usage`` of the request and, when the provider refused it as too
-    long, the overflow - the order, the mark and the meaning of ``context_answered`` of the first program's gateway
-    (``gateway.Gateway._settle``, ``journal_usage``, ``overflowed``)."""
+    """What is journaled once the answer ended: the ``usage`` of the request with its prompt cache measurement
+    (``cache``, ``_measured``) and, when the provider refused it as too long, the overflow - the order, the mark and
+    the meaning of ``context_answered`` of the first program's gateway (``gateway.Gateway._settle``,
+    ``journal_usage``, ``overflowed``)."""
     status = upstream.status
     wait = provider_wait(upstream.getheader("Retry-After"))
     named = upstream.getheader(SUBSCRIPTION_HEADER)
 
     def journal(meter: ResponsesMeter) -> None:
-        body = usage_body(call, credential, status, meter, named=named)
+        body = {**usage_body(call, credential, status, meter, named=named), **(cache or {})}
         if status >= 400 and wait is not None:
             body["retry_after"] = wait
         gateway.journal_usage(
@@ -445,6 +465,7 @@ def _forward(gateway: Gateway, call: RelayCall, credential: Credential, slot: An
             connection.putheader(name, value)
         connection.putheader("Accept-Encoding", "identity")
         connection.putheader("Content-Length", str(len(call.raw)))
+        started = gateway.clock()
         connection.endheaders(call.raw)
         upstream = connection.getresponse()
     except (OSError, http.client.HTTPException, ValueError):
@@ -464,7 +485,8 @@ def _forward(gateway: Gateway, call: RelayCall, credential: Credential, slot: An
         body = _Body(connection, upstream)  # a relay-only program: unmetered, known gap (issue #1398)
     else:
         meter = ResponsesMeter(status=upstream.status)
-        body = _Metered(connection, upstream, meter, _journal(gateway, call, credential, upstream), slot)
+        cache = _measured(gateway, call, credential, upstream, started)
+        body = _Metered(connection, upstream, meter, _journal(gateway, call, credential, upstream, cache), slot)
     return Response(status=upstream.status, body=body, content_type=_content_type(call, upstream), headers=headers)
 
 

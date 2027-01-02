@@ -17,8 +17,16 @@ This change measures it; it switches no lifetime, changes no price and changes n
 
 Only a request the provider accepted (a status from 200 to 299) is measured and remembered; a refused one, a token count and a request with a cache mark of a form the gateway does not know carry no field.
 The gateway remembers the previous request of a session in memory alone, so the first request after its restart is `first`.
-The gateways of the other agent programs and the relay write none of the fields: their request forms are not read, and nothing is guessed.
+The gateway of every agent program that journals `usage` writes the fields by the same rule (`agent_guest.gateway.Gateway.measured`), in the direct form and in the relay form.
+A request form without a cache mark gives `cache_ttl` `none`, and a retention it asks for in another form (`prompt_cache_retention`) is no lifetime of the measurement, so such a request carries no field.
+An answer that names no split of the cache writes leaves the two counts out.
+The relay form of a relay-only program journals no `usage` record (issue #1398), so there is no record that could carry the fields.
 No field names a kind of subscription, and no kind decides whether a request is measured (KONZEPT E-100).
+
+The classification on the guest is a measuring unit and no decision of the device (KONZEPT E-76).
+The two bounds of `gap`, 5 and 60 minutes, are the two cache lifetimes of the provider, fixed in the enum of this contract.
+Nothing on the device acts on a class: the guest writes it, the runner adds it up, and only the hub's two answers read it.
+The hub cannot classify the requests itself, because a merged item holds the requests of ten seconds and one time.
 
 ## Guest journal (`guest/journal/record.json`, guest change `CACHE-LIFETIME`)
 

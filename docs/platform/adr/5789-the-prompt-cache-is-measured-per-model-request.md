@@ -1,6 +1,6 @@
 # ADR-5789: The prompt cache is measured per model request
 
-Status: Proposed (2027-01-02), with the pull request that builds it.
+Status: Accepted (2027-01-02), built by the pull request that adds it.
 
 - [KONZEPT](../KONZEPT.md): [E-87](../KONZEPT.md#e-87), [E-100](../KONZEPT.md#e-100), [E-66](../KONZEPT.md#e-66), [E-76](../KONZEPT.md#e-76)
 - Deviates from DESIGN.md: no
@@ -20,7 +20,7 @@ Status: Proposed (2027-01-02), with the pull request that builds it.
 
 ### 1. The guest gateway classifies a request it forwards
 
-- `cache_ttl` is read from every `cache_control` of the parsed request body: `none`, `5m`, `1h` or `mixed`.
+- `cache_ttl` is read from every `cache_control` of the parsed request body: `none`, `5m`, `1h` or `mixed`; a request form without a cache mark gives `none`.
   The body is forwarded byte for byte as before.
 - `gap` is the class of the time from the sending of the session's previous accepted request to the sending of this one: `first`, `lt5m`, `5m_60m`, `gt60m`.
   The time is taken when the request is sent, after the wait for a credential, because the provider's cache clock runs from the start of a request.
@@ -30,7 +30,10 @@ Status: Proposed (2027-01-02), with the pull request that builds it.
 - Only a request the provider accepted is classified and remembered.
   A refused request wrote nothing to the cache and read nothing, so it does not count as the request before.
 - The gateway remembers the previous request of each session in memory alone; after a restart the next request is `first`.
-- The classes are fixed units of the measurement, not a decision of the device ([E-76](../KONZEPT.md#e-76)): the gateway reports them and acts on none.
+- The classification on the guest is a measuring unit, not a decision of the device ([E-76](../KONZEPT.md#e-76)).
+  The two bounds of `gap` are the provider's two cache lifetimes, fixed in the enum of the contract, so the device chooses no threshold.
+  Nothing on the device acts on a class: the gateway writes it and the runner adds it up.
+  The hub cannot classify the requests itself, because a merged item holds the requests of ten seconds and one time.
 
 ### 2. The runner carries the classes and decides nothing
 
@@ -60,10 +63,10 @@ Status: Proposed (2027-01-02), with the pull request that builds it.
 ### 5. Every subscription kind alike
 
 - No field, column or branch names a kind of subscription ([E-100](../KONZEPT.md#e-100)).
-- The runner, the hub, the endpoints and the commands take the rows of every agent program.
-- Open: only the gateway of the first agent program classifies its requests.
-  The gateways of the other programs and the relay write no field, so their sessions have no row yet.
-  Their request form carries no cache mark, and their answer names no cache write; the pause and the change of the subscription could be reported there as well.
+- The gateway of every registered kind's agent program classifies its requests by the same method, in the direct form and in the relay form; the runner, the hub, the endpoints and the commands take the rows of every agent program.
+- What differs is the request form of the provider, and it stays with that form: the second program's carries no cache mark, so its `cache_ttl` is `none`.
+  Its answer names the cache reads and no cache write, so its writes and their split are 0.
+- The relay form of a relay-only program, which is no registered kind, is not measured: the guest journals no `usage` record of it (issue #1398), so there is no record that could carry the classes.
 
 ## Consequences
 
@@ -77,4 +80,5 @@ Status: Proposed (2027-01-02), with the pull request that builds it.
 - Sending one item per request: rejected, the runner merges the usage of ten seconds to keep the outbox small.
 - The seconds of the pause in place of its class: rejected, rows of classes merge and add, seconds do not.
 - A row per subscription record: rejected, see section 3.
-- Computing the classes at the hub from the times of the items: rejected, an item holds the requests of ten seconds and one time.
+- Classifying at the hub from the times of the items, so that the device only reports: rejected, a merged item holds the requests of ten seconds and one time, so the hub does not know the pause between two requests.
+  The classes stay a unit the guest measures in, with the bounds of the contract and without any effect on the device (section 1).

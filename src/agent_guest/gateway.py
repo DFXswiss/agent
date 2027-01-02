@@ -64,7 +64,8 @@ gateway is the only way to a model provider (nftables lets only the ``platform``
    of the provider with a ``Retry-After`` of whole seconds adds them as ``retry_after`` (``provider_wait``; FIX-02
    amendment 2026-12-11: the runner continues a turn a rate limit ended not before that time).
    A request the provider accepted (status 2xx) also carries what the prompt cache measurement needs (guest change
-   ``CACHE-LIFETIME``; ``Gateway._measure``): ``cache_ttl``, the cache lifetime its body asked for (``cache_ttl_of``);
+   ``CACHE-LIFETIME``; ``Gateway.measured``, which the gateway of the further agent programs, ``relay_gateway``, asks
+   as well): ``cache_ttl``, the cache lifetime its body asked for (``cache_ttl_of``);
    ``gap``, the class of the time since the session's previous accepted request was sent (``gap_of``; ``first``
    without one since this process started); ``subscription_changed``, whether another subscription record served it
    than that previous request, left out where either is not known; and ``cache_write_5m_tokens`` and
@@ -234,7 +235,7 @@ CACHE_WRITES = (
 """The fields of a ``usage`` record for the cache writes of each lifetime, and the names the provider's answer gives them
 in ``usage.cache_creation``."""
 FIRST = "first"
-"""The ``gap`` of a session's first accepted request since this process started (``Gateway._measure``)."""
+"""The ``gap`` of a session's first accepted request since this process started (``Gateway.measured``)."""
 
 
 def _marks(data: dict[str, Any]) -> Iterator[object]:
@@ -633,7 +634,7 @@ class _Call:
     started: float = 0.0
     """The wall clock time right before the request went to the provider (``Gateway.forward``)."""
     cache: dict[str, Any] = field(default_factory=dict)
-    """The fields of the prompt cache measurement of a request the provider accepted (``Gateway._measure``); empty for
+    """The fields of the prompt cache measurement of a request the provider accepted (``Gateway.measured``); empty for
     every other one."""
 
 
@@ -677,7 +678,7 @@ class Gateway:
         self._last_lock = threading.Lock()
         self._last: dict[str, tuple[float, dict[str, str | None]]] = {}
         """Session -> when its latest accepted request was sent and the field that names the subscription record that
-        served it (``_measure``); kept in this process alone, so a restart begins anew."""
+        served it (``measured``); kept in this process alone, so a restart begins anew."""
         self.sleep = sleep
         self.monotonic = monotonic
         self.clock = clock
@@ -794,29 +795,50 @@ class Gateway:
         return _Call(session_id, model, body, record_usage, acts=can_act(data), data=data)
 
     def _measure(self, call: _Call, status: int) -> None:
-        """The prompt cache measurement of a request the provider accepted (``status`` 2xx; module docstring, step 8),
-        left in ``call.cache`` for its ``usage`` record: the lifetime its body asked for, the class of the time since
-        the session's previous accepted request was sent, and whether another subscription record served it than that
-        one. The provider counts a cache entry's lifetime from a request that used it, so the time runs from sending to
-        sending, by the wall clock: it also counts the time a VM stood still, once its clock was set again. A request
-        the provider refused touched no cache and leaves the session's memory as it is. The first accepted request of a
-        session since this process started has nothing to compare with (``FIRST``, no ``subscription_changed``);
-        ``subscription_changed`` is also left out when the record of either request is not known. A body whose
-        ``cache_control`` has an unknown form (``cache_ttl_of``) records nothing, and still counts as the previous
-        request of the next one. Requests of a session that run at the same time compare with whichever was accepted
-        before them; an earlier one accepted later counts as sent at the same time."""
+        """The prompt cache measurement of the request (``measured``), left in ``call.cache`` for its ``usage``
+        record."""
+        call.cache = self.measured(
+            call.session_id,
+            status,
+            started=call.started,
+            subscription=call.subscription,
+            lifetime=partial(cache_ttl_of, call.data),
+        )
+
+    def measured(
+        self,
+        session_id: str,
+        status: int,
+        *,
+        started: float,
+        subscription: dict[str, str | None],
+        lifetime: Callable[[], str | None],
+    ) -> dict[str, Any]:
+        """The fields of the prompt cache measurement of a request the provider accepted (``status`` 2xx; module
+        docstring, step 8), one rule for the gateways of every agent program (``relay_gateway``): the ``lifetime`` its
+        body asked for, the class of the time since the session's previous accepted request was sent, and whether
+        another ``subscription`` record served it than that one. Empty for every other request. The provider counts a
+        cache entry's lifetime from a request that used it, so the time runs from sending (``started``) to sending, by
+        the wall clock: it also counts the time a VM stood still, once its clock was set again. A request the provider
+        refused touched no cache and leaves the session's memory as it is. The first accepted request of a session
+        since this process started has nothing to compare with (``FIRST``, no ``subscription_changed``);
+        ``subscription_changed`` is also left out when the record of either request is not known. A body that asks for
+        a lifetime in an unknown form (``lifetime`` None) records nothing, and still counts as the previous request of
+        the next one. Requests of a session that run at the same time compare with whichever was accepted before them;
+        an earlier one accepted later counts as sent at the same time."""
         if not 200 <= status < 300:
-            return
+            return {}
         with self._last_lock:
-            before = self._last.get(call.session_id)
-            newest = call.started if before is None else max(before[0], call.started)
-            self._last[call.session_id] = (newest, call.subscription)
-        ttl = cache_ttl_of(call.data)
+            before = self._last.get(session_id)
+            newest = started if before is None else max(before[0], started)
+            self._last[session_id] = (newest, subscription)
+        ttl = lifetime()
         if ttl is None:
-            return
-        call.cache = {"cache_ttl": ttl, "gap": FIRST if before is None else gap_of(call.started - before[0])}
-        if before is not None and before[1] and call.subscription:
-            call.cache["subscription_changed"] = before[1] != call.subscription
+            return {}
+        found: dict[str, Any] = {"cache_ttl": ttl, "gap": FIRST if before is None else gap_of(started - before[0])}
+        if before is not None and before[1] and subscription:
+            found["subscription_changed"] = before[1] != subscription
+        return found
 
     def _turn(self, session_id: str) -> tuple[bool, bool]:
         """Whether the session's turn is confirmed and whether its compaction window is open (op ``turn.check``); a
@@ -1080,7 +1102,7 @@ class Gateway:
     ) -> int | None:
         """Journal ``usage``; its ``seq``, or None when nothing was journaled. ``own``: the gateway answered the
         request itself (``_refuse``), so the record carries ``GATEWAY_REFUSAL``: its status is no answer of the
-        provider. A request the provider accepted carries its prompt cache measurement (``_measure``) and, where the
+        provider. A request the provider accepted carries its prompt cache measurement (``measured``) and, where the
         answer named them, its cache writes of each lifetime (``CACHE_WRITES``)."""
         if not MODEL_ID_RE.fullmatch(call.model):
             return None

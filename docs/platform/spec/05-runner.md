@@ -2705,12 +2705,13 @@ Deltas of different subscriptions are not merged.
 Where such a request is charged (`access_origin` `operator` or `platform`) and the hub takes them (`subscriptions.usage_parts`), a merged item names the requests it adds up in `parts`, each with its time and delta, at most 100 (`model.merge`).
 So the hub judges each one by the use the subscription had then.
 A hub that went back to a version from before them gets none: what waits is written without them once the device state says so, and an item it refused for them goes once more, as a new one without them (`sync.resync.as_before`).
-The gateway of Claude Code also classifies every request its provider accepted (contract change CACHE-LIFETIME, `agent_guest.gateway`), in three fields of the `usage` record.
-`cache_ttl` is the cache lifetime the request asked for (`none`, `5m`, `1h`, or `mixed`), read from every `cache_control` of the request as it was sent, which is never changed.
+The gateway of every agent program that journals `usage` also classifies every request its provider accepted, by one rule (contract change CACHE-LIFETIME, `agent_guest.gateway.Gateway.measured`), in three fields of the `usage` record.
+`cache_ttl` is the cache lifetime the request asked for (`none`, `5m`, `1h`, or `mixed`), read from every `cache_control` of the request as it was sent, which is never changed; a request form without a cache mark gives `none` (`agent_guest.wires`).
 `gap` is the class of the time from the sending of the session's previous accepted request to the sending of this one (`first`, `lt5m`, `5m_60m`, `gt60m`); it is `first` also after a restart of the gateway, which remembers the previous request in memory alone.
 `subscription_changed` says whether another subscription record served the request than the one before, and is absent when one of the two is not known.
 Where the answer splits the cache writes by lifetime, the record also names `cache_write_5m_tokens` and `cache_write_1h_tokens`.
-A request the provider refused, a token count and a request with a cache mark of a form the gateway does not know carry none of these fields, and the other agent programs' gateways and the relay write none: nothing is guessed.
+A request the provider refused, a token count and a request that asks for a cache lifetime in a form the gateway does not know carry none of these fields: nothing is guessed.
+The relay form of a relay-only program journals no `usage` at all (issue #1398), so its requests are not classified.
 The runner turns the fields of a record into one row of the item's `cache` - its gap, change and lifetime with one request and the record's cache tokens - and merging adds the rows of equal classes (`model.usage.cache_row`, `model.merge`).
 It is a measurement beside the counters: `delta`, the price and the charge of an item are the same with it and without it, and the runner reads it for nothing.
 The item carries `cache` only to a hub that takes it (`subscriptions.usage_cache`); what waits is written without it once the device state says otherwise, and an item a hub refused goes once more without it, as for `parts`.

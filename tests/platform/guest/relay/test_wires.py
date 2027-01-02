@@ -29,6 +29,15 @@ def test_a_responses_request_is_checked_and_passes_no_query() -> None:
     assert wire_for("openai").request("/v1/responses", raw(RESPONSES)) == WireRequest("gpt-6-codex", frozenset())
 
 
+@pytest.mark.parametrize(("retention", "ttl"), [(None, "none"), ("24h", None), ("in_memory", None)])
+def test_a_responses_request_names_the_cache_lifetime_it_asks_for(retention: str | None, ttl: str | None) -> None:
+    """The wire has no cache mark, so a request asks for no lifetime; a retention of its own is none the prompt cache
+    measurement has a class for (guest change ``CACHE-LIFETIME``)."""
+    assert wire_for("openai").request("/v1/responses", raw(RESPONSES)).cache_ttl == "none"
+    asked = raw({**RESPONSES, "prompt_cache_retention": retention})
+    assert wire_for("openai").request("/v1/responses", asked).cache_ttl == ttl
+
+
 @pytest.mark.parametrize(
     ("path", "body", "status"),
     [
