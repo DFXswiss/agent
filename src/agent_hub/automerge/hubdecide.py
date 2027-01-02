@@ -67,9 +67,13 @@ Now the hub also decides a link whose pull request may be finished by its own re
   prove it.
 - **Decided again at once** (`again`): a write that may let a waiting link pass without a new build of its facts - a
   freeze ended, a person's setting of a link (also the end of a wait for a person), the workgroup switch, a merge
-  order made or ended, a merge rule saved, and an earlier pull request of the repository that is no longer open
-  (`agent_hub.pulls.handoff`) - makes the waiting pull requests it concerns due now after its commit and wakes the job
-  `automerge.hub_decide` (`JOB`, wakeable), so the next sweep decides them instead of after `TRIED_SECONDS`. The hub
+  order made or ended, a merge rule saved, an earlier pull request of the repository that is no longer open
+  (`agent_hub.pulls.handoff`), and the reader that reads a repository again after a hold, a read error or a failed
+  read, which had made every kept fact undecidable (`hubfacts.current`, `agent_hub.pulls.reader`) - makes the waiting
+  pull requests it concerns due now after its commit and wakes the job
+  `automerge.hub_decide` (`JOB`, wakeable), so the next sweep decides them instead of after `TRIED_SECONDS`. A build
+  whose own pass ended at a lock or with an error wakes it as well (`decide_finished`), so `TRIED_SECONDS` only spaces
+  out decisions on inputs that did not change. The hub
   runs as one process (runbooks/hub-operation.md), so the writer and the job share `WAITING` and the wake
   (`agent_hub.jobs.wake`); the sweep's period stays the safety net.
 - **Bounds**: each statement of the pull requests - one while the switch `hub_self_merge` is off, three while it is on
@@ -188,7 +192,8 @@ class Waiting(NamedTuple):
        (`hubfacts._carry`): that pass takes its build as `_enter` takes a newer one and writes its mark.
     5. Skipped links (`decided`) are written only under rule 2, with the build and generation that pass read; rule 3
        writes none. A newer build, another generation or a build's own pass (rule 7) voids them.
-    6. The other writers: `_enter` raises `seen` to its pass's mark and otherwise only raises the build (a waiting or
+    6. The other writers: `_undecided` makes a waiting entry due now after an error ended the pass of its build, whose
+       mark it takes first (rule 7); `_enter` raises `seen` to its pass's mark and otherwise only raises the build (a waiting or
        due again entry then is due now, a due one keeps its place without skipped links) and never touches a live one
        but for `seen`; `again` makes waiting entries due now and
        raises the generation, so a pass that read before it lets nothing wait; `_asked_live` makes a live entry due now
@@ -1382,9 +1387,46 @@ def decide_finished(pool: Any, clock: Any, *, pulls: Collection[Pull] | None = N
     (`_scan`), the live attempts are asked in turn (`_asked_live`) and the first due ones of the waiting list are read
     (`_taken`), all in one snapshot (`SNAPSHOT`). `patient`: a lock another transaction holds is asked for again for a
     moment (`PATIENCE`), so the decision an event asked for does not wait for the next sweep. The jobs that carry the
-    decisions out begin at once (`agent_hub.jobs.wake`)."""
+    decisions out begin at once (`agent_hub.jobs.wake`). A build's own pass that leaves one of `pulls` undecided - a
+    lock, a bound, a write that overtook it, an error - has it decided by a sweep that begins at once, never after
+    `TRIED_SECONDS`: what the build kept was decided by nobody yet (`_left_undecided`, `_undecided`)."""
     if not merging_policy.hands_over():
         return 0
+    if pulls is None:
+        return _one_pass(pool, clock, None, patient=patient)
+    try:
+        handed = _one_pass(pool, clock, pulls, patient=patient)
+    except Exception:
+        _undecided(pulls)
+        raise
+    if _left_undecided(pulls, clock()):
+        wake(JOB)
+    return handed
+
+
+def _left_undecided(pulls: Collection[Pull], now: datetime) -> bool:
+    """Whether one of `pulls` is due after the pass of its own build: that pass did not go through it in full."""
+    with _WAITING_LOCK:
+        return any((entry := WAITING.get(pull)) is not None and _due(entry, now) for pull in pulls)
+
+
+def _undecided(pulls: Collection[Pull]) -> None:
+    """After an error ended the pass of a build of `pulls`: the ones that wait are due now and the sweep begins at once.
+    The mark of the build is taken (again), so no older pass lets them wait on the facts before the build (`Waiting`
+    rules 2 and 7); one with a live attempt stays asked in turn, one without an entry is found by the windows of that
+    sweep."""
+    _mark(pulls)
+    with _WAITING_LOCK:
+        for pull in pulls:
+            entry = WAITING.get(pull)
+            if entry is not None and not entry.live and entry.until is not None:
+                WAITING[pull] = entry._replace(again=False, until=None, turn=next(_TURNS))
+    unlinked.free(pulls)
+    wake(JOB)
+
+
+def _one_pass(pool: Any, clock: Any, pulls: Collection[Pull] | None, *, patient: bool) -> int:
+    """The pass of `decide_finished`, which says what it does."""
     from agent_hub.db.pool import transaction  # noqa: PLC0415 - the hub's pool helper, as `hubfacts.build_due`
 
     now = clock()
@@ -1462,7 +1504,8 @@ def _decide_links(
             events = _decided(pool, key, now, went.tried, patient=patient, changed=changed)
         except (AuditHeld, psycopg.errors.LockNotAvailable):
             # another transaction holds the audit lock or the link's row: this link's transaction is rolled back; the
-            # next pass (`SWEEP_SECONDS`) decides it and the rest of this one, which stay due at their place. A lock
+            # next pass (at once after a build's own, else `SWEEP_SECONDS`) decides it and the rest of this one, which
+            # stay due at their place. A lock
             # at the first place sets that pull request aside, so the longest due behind it is tried all the same
             if pull == first:
                 aside.add(pull)
@@ -1492,12 +1535,16 @@ def _count(went: _Went, pull: Pull, events: list[str]) -> None:
 
 def _decide_unlinked(transaction: Opener, pool: Any, now: datetime, pulls: Collection[Pull] | None) -> int:
     """After the links (`decide_finished`, `transaction` its pool helper): the pull requests without a link
-    (`agent_hub.automerge.unlinked`); the attempts handed over."""
+    (`agent_hub.automerge.unlinked`); the attempts handed over. One a build named that a lock kept from its decision is
+    left alone no longer, and the sweep that decides it begins at once."""
     with transaction(pool) as connection:
         owned, windows = _unlinked(connection, now, pulls)
     seen: list[tuple[UUID, int]] = []
     handed = unlinked.decide(pool, now, owned, seen)
     _advance(windows, seen)
+    if pulls is not None and (missed := set(owned).difference(seen)):
+        unlinked.free(missed)
+        wake(JOB)
     return handed
 
 
@@ -1505,9 +1552,10 @@ def sweep(context: Any) -> int:
     """The job `automerge.hub_decide` (`agent_hub.automerge.jobs`): the merge constraints of the workgroups first - the
     admins of those that stay without current ones learn of it (`notifications.constraints.overdue`), whether or not a
     merge waits, and the ordered merges refused for it alone are taken up again once they are current
-    (`merging.resume.take_up`) -, then the finished pull requests."""
+    (`merging.resume.take_up`) -, then the finished pull requests. It is patient with a lock (`PATIENCE`): it runs on a
+    thread of its own that no build waits for, and a write or a build may have begun it for one decision."""
     constraints_alarm.overdue(context.pool, context.clock())
     resume.take_up(context.pool, context.clock)
-    handed = decide_finished(context.pool, context.clock)
+    handed = decide_finished(context.pool, context.clock, patient=True)
     _name_left(context.pool, context.clock)
     return handed

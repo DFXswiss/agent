@@ -597,6 +597,9 @@ class Reader:
             ordered = sorted(repos, key=lambda repo: repo.id)
             changed = {repo.org_id for repo in ordered if self._set_state(connection, repo, now)}
         asked.repos(expired)  # after the commit: what the pages show of them is stored anew
+        for repo in ordered:  # its hold ended: the facts kept before or during it decide again (`hubfacts.current`)
+            if repo.reader == "throttled" and self.app is not None and self._held_until(repo, now) is None:
+                heads.decide_again(repo.id)
         if changed:  # a throttled reader makes the kept facts of its repositories undecidable
             told.outdated()
         from agent_hub.automerge import hubfacts  # noqa: PLC0415 - auto-merge imports the pulls area
@@ -681,14 +684,18 @@ class Reader:
     def _set_state(self, connection: Any, repo: store.Repo, now: datetime) -> bool:
         if self.app is None or (self.scope is not None and not self.scope.permits(repo.org_id, repo.full_name)):
             return store.set_reader(connection, repo, "not_configured", None, None)
-        at = now.timestamp()
-        # the reader's own guard ends every pass; the guard of the repository's installation (ADR-2842) holds its own
-        # repositories alone, whose state names it
-        guards = (self.app.guard, self._guard_on(repo))
-        held = max((until for guard in guards if (until := guard.paused_until(at)) is not None), default=None)
+        held = self._held_until(repo, now)
         if held is not None:
             return store.set_reader(connection, repo, "throttled", None, datetime.fromtimestamp(held, UTC))
-        return store.set_reader(connection, repo, "ok", self.app.guard.reconcile_seconds(at), None)
+        return store.set_reader(connection, repo, "ok", self.app.guard.reconcile_seconds(now.timestamp()), None)
+
+    def _held_until(self, repo: store.Repo, now: datetime) -> float | None:
+        """Until when the reads of `repo` are held, None when they are not. The reader's own guard ends every pass; the
+        guard of the repository's installation (ADR-2842) holds its own repositories alone, whose state names it."""
+        assert self.app is not None
+        at = now.timestamp()
+        guards = (self.app.guard, self._guard_on(repo))
+        return max((until for guard in guards if (until := guard.paused_until(at)) is not None), default=None)
 
     def _guard_on(self, repo: store.Repo) -> RateGuard:
         """The rate guard of the installation that reads `repo` (`GitHubApp.guard_on`); the reader's own for a
@@ -1435,6 +1442,7 @@ class Reader:
                 if began:  # what the chain kept in its own transaction stands (`_chain`)
                     heads.decide_again(repo.id)
                 return None
+            unreadable = store.unreadable(connection, repo)
             changed, default_branch = store.write_repo(
                 connection,
                 repo,
@@ -1485,7 +1493,9 @@ class Reader:
         self.repeated.discard(repo.id)
         if page.guard is not None:
             self.guard_read[repo.id] = now.timestamp()
-        if began:  # GitHub named heads contained in the default branch: proofs measured against them count
+        # GitHub named heads contained in the default branch: proofs measured against them count; or the repository can
+        # be read again, so the facts kept before decide again (`hubfacts.current`)
+        if began or unreadable:
             heads.decide_again(repo.id)
         if changed:  # GitHub's ID of the repository or its default branch, which a proof and the author rest on
             asked.repos([repo.id])

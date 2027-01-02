@@ -27,7 +27,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_core.record.connection import parse_connection_string
 from agent_hub import features
-from agent_hub.automerge import asked
+from agent_hub.automerge import asked, heads
 from agent_hub.contexts import linkstates
 from agent_hub.db.pool import open_pool
 from agent_hub.jobs import check_jobs
@@ -2061,6 +2061,54 @@ def test_the_reader_is_throttled_until_the_reset(scene: Scene, frames: MemoryPub
     # the reads the hold stopped in the first pass wait in the queue with the new one
     assert scene.operations()[count:] == ["reconcile", "reconcile", "pull", "pull", "pull"]
     assert scene.one("SELECT reader, reconcile_seconds FROM hub.core_repo WHERE full_name = %s", NAME) == ("ok", 60)
+
+
+def test_the_end_of_a_hold_decides_the_waiting_pull_requests_again_at_once(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """While the reader is throttled no kept fact is decided on (`hubfacts.current`); its first pass after the hold has
+    the repository's waiting pull requests decided again, once. Red before: they waited for
+    `hubdecide.TRIED_SECONDS`."""
+    again: list[UUID] = []
+    monkeypatch.setattr(heads, "decide_again", again.append)
+    scene.github.remaining = 150
+    scene.run()
+    scene.run(1)
+    assert scene.one("SELECT reader FROM hub.core_repo WHERE full_name = %s", NAME) == ("throttled",)
+    again.clear()
+    scene.run(1)
+    assert again == []  # still held
+    scene.github.remaining = 4990
+    scene.github.reset_at = "2026-11-21T14:00:00Z"
+    scene.run(3600)
+    assert again.count(scene.repo().id) == 1
+    again.clear()
+    scene.run(3)
+    assert again == []
+
+
+@pytest.mark.parametrize(
+    ("error", "failure", "decides"),
+    [("forbidden", None, True), (None, "unavailable", True), (None, "rate_limited", False), (None, None, False)],
+)
+def test_a_repository_read_again_after_an_error_decides_its_waiting_pull_requests_again_at_once(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, *, error: str | None, failure: str | None, decides: bool
+) -> None:
+    """A read error and a failed read but GitHub's rate limit make the kept facts undecidable (`hubfacts.current`); the
+    read that clears them has the waiting pull requests decided again. Red before: they waited for
+    `hubdecide.TRIED_SECONDS`."""
+    scene.run()
+    repo = scene.repo()
+    again: list[UUID] = []
+    monkeypatch.setattr(heads, "decide_again", again.append)
+    with scene.writer.transaction():
+        if error is not None:
+            store.set_read_error(scene.writer, repo, error, scene.clock())
+        if failure is not None:
+            store.set_read_failure(scene.writer, repo, store.Failure(failure, None, None, None, None), scene.clock())
+    scene.run(60)
+    assert scene.repo().read_error is None
+    assert again.count(repo.id) == int(decides)
 
 
 def test_a_hold_of_a_further_installation_is_named_on_its_repositories_alone(

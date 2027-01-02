@@ -63,6 +63,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import threading
+from collections.abc import Collection
 from datetime import datetime, timedelta
 from typing import Any, LiteralString, cast
 from uuid import UUID
@@ -427,6 +428,16 @@ def forget(repo: UUID | None = None) -> None:
         _LEFT_GENERATION[0] += 1
         for pull in [pull for pull in LEFT if repo is None or pull[0] == repo]:
             del LEFT[pull]
+
+
+def free(pulls: Collection[tuple[UUID, int]]) -> None:
+    """None of `pulls` is left alone any longer (`LEFT`), nor by a decision whose read came before this call: called by
+    `hubdecide.decide_finished` for those a facts build named and its own pass did not decide, whose facts may be new
+    under the same build time (`hubfacts._carry`)."""
+    with _LEFT_LOCK:
+        _LEFT_GENERATION[0] += 1
+        for pull in pulls:
+            LEFT.pop(pull, None)
 
 
 def left_alone(now: datetime | None) -> dict[str, list[Any]]:

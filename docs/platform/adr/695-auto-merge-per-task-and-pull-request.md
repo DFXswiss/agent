@@ -429,6 +429,9 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    A build's own pass is the exception, as its build may carry a Ready under the same build time (state rule 4 of `Waiting`, Review 2 of #4320).
    A write that may let a waiting link pass makes the pull requests it concerns due now, in the order they were due, and wakes the job (`hubdecide.again`): the end of a freeze, a person's setting (also the end of a wait for a person), the workgroup switch, a merge order made or ended, a merge rule saved, and an earlier pull request of the repository closed.
    A pass that such a write overtook lets none of its pull requests wait.
+   Since #5956 `TRIED_SECONDS` only spaces out decisions on inputs that did not change.
+   Two more changes of an input make the pull requests due and wake the job: the reader reads a repository again after a hold, a read error or a failed read, each of which had made its kept facts undecidable (`hubfacts.current`), and the pass of a build ends at a lock, at a bound or with an error before it decided the facts that build kept (`hubdecide.decide_finished`).
+   The sweep asks again for a moment while another transaction holds a lock (`PATIENCE`), as the pass of the job `pulls.ready` does; the pass of a build inside the reader still waits for none.
    A pull request with a live attempt is not due; up to `LIVE_LIMIT` of them are asked per pass, in turn, whether the attempt ended, and one whose attempt ended is due now, in the order they were asked.
    A pass reads its windows, the live attempts it asks, the pull requests by name, their links and their live attempts in one snapshot, so an attempt that ends meanwhile is seen live or ended by every read of the pass alike.
    A newer build of a waiting pull request makes it due now, and a build that finds a pull request finished decides it at once, as before.
