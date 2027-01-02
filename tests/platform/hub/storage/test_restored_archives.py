@@ -400,6 +400,11 @@ def test_a_fresh_database_runs_drop_and_restore_and_has_the_archives(
         disk = [row for row in found["columns"] if (row[0], row[2]) in disk_series_columns()]
         assert len(disk) == len(disk_series_columns())
         added += disk
+        # and where the bytes of a removed piece lie (`20270102141400_context_bytes_outside`, ADR-5846)
+        outside = {("context_chunk_removed", "size"), ("context_chunk_removed", "place")}
+        pieces = [row for row in found["columns"] if (row[0], row[2]) in outside]
+        assert len(pieces) == len(outside)
+        added += pieces
         assert [row for row in found["columns"] if row not in added] == reference["columns"]
         for part in ("indexes", "rights"):
             assert found[part] == reference[part], part

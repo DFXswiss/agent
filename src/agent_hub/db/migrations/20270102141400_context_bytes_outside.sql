@@ -21,8 +21,9 @@
 -- they leave by the rules that removed them before. The file of a piece of the place `store` is removed only after its
 -- row is gone from both tables (`agent_hub.storage.blob_check.sweep`).
 --
--- Cost: catalog changes only. A column with a constant default and a dropped NOT NULL rewrite and read no row, and the
--- two ALTER TABLE hold the ACCESS EXCLUSIVE lock of their table for the moment of the change.
+-- Cost: catalog changes only. A column with a constant default and a dropped NOT NULL rewrite and read no row. The
+-- ACCESS EXCLUSIVE lock of both tables is held until the transaction of the pending migrations ends, and in a release
+-- 20270101060002_context_lock_order has taken it already, so this file waits for no running hub.
 --
 -- The previous hub code runs on this schema: its rows take the default place `column` with their bytes in `ct`. It
 -- cannot read a piece of the place `store` (its `ct` is NULL), so this hub code is not rolled back once it stored one.

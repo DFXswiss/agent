@@ -2055,6 +2055,9 @@
   "src/agent_hub/stepconfirm/person.py": {
    "LIST_LIMIT": "page"
   },
+  "src/agent_hub/storage/blobs.py": {
+   "ENTERED_MAX": "resource"
+  },
   "src/agent_hub/storage/classes.py": {
    "max_batch": "rate"
   },

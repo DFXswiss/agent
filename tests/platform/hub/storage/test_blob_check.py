@@ -198,6 +198,27 @@ def test_a_file_set_aside_is_taken_back_when_its_row_is_there(
     assert counters(figures) == {"recalled": 1, "orphans_removed": 1, "orphan_bytes_removed": len(data)}
 
 
+def test_a_file_that_left_before_it_was_taken_back_counts_nothing(
+    store: Store, directory: blobs.DirectoryStore, figures: blobs.Figures, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file removed by hand between the listing and the take-back: no figure claims it, and the check reports the
+    row."""
+    kept = store.checkpoint(store.session(store.task()))
+    outside(store, directory, kept)
+    directory.forget(KIND, str(kept), 0, NOW)
+    recall = blobs.DirectoryStore.recall
+
+    def late(self: blobs.DirectoryStore, kind: str, name: str, index: int) -> bool:
+        self.drop(kind, name, index)
+        return recall(self, kind, name, index)
+
+    monkeypatch.setattr(blobs.DirectoryStore, "recall", late)
+    assert sweep(store, directory, NOW) == 1
+    assert counters(figures) == {}
+    assert check(store, directory) == 1
+    assert gauges(figures)["missing"] == 1
+
+
 def test_temporary_files_and_empty_directories_go(
     store: Store, directory: blobs.DirectoryStore, figures: blobs.Figures
 ) -> None:

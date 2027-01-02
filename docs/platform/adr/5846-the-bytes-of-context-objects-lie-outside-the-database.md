@@ -202,6 +202,8 @@ That is a later change and not built here.
 
 - Every hub needs the directory before this release reaches it, on a volume that survives the container and is part of the host's backup.
 - The hub code before this record cannot read a piece of the store, so a rollback after the first stored piece loses the reads of the new pieces until the release is back.
+- The migration changes two tables a running hub uses, in one transaction with the other pending migrations of its release.
+  So `20270101060002_context_lock_order` runs before them and takes these two tables together with those the release locks anyway; without it a request that holds a piece and the release could wait for each other.
 - The database stops growing by the bytes of context objects at once; the files shrink after the move and the reclaim.
 - A hub with several processes needs the same directory in each of them.
 
