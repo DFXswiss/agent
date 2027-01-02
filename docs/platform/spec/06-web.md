@@ -6100,6 +6100,12 @@ read names no source and says so).
   It also has an order by name and a search over the name and the computer of an agent, both made in the browser, because the hub holds them only sealed (E-58).
   Both are of the whole list: while one is chosen the page reads on to the last page, and until then it keeps the hub's order, shows no result of a search, never says that nothing matches, and names what it waits for.
   Card and list page read again as soon as the client learns that the live agents changed, for example by "Disconnect" of the shell's banner.
+- "Made on production by your agents" (ADR-5312 section 12, `core/agents/production.ts`), while an agent of the person is active: what the person's agents with full access made with their own keys, from `GET /v1/me/approval-passkeys?limit=1&agent_keys=true&agent_acts=true` alone.
+  Four card tables: the approval keys of the agents, the deploy devices bound to an agent, the release approvals and the deploy signatures by an agent, each with its newest ten rows and a line that says when there are more.
+  Every row names its agent and says that the agent acted for the person; no row is shown as the person's own.
+  An approval or a signature says whether it counts: its fingerprint is the one of the key of its agent, and the verified log of the row's organization proves an active agent with full access (the rule of the approval page, `agentsOf`); otherwise the row names the reason.
+  The row's menu has "Take over" for a device (`PUT /v1/deploy-targets/{id}/ask` with `take_over` at the version the list read; the list is read again) and "Disconnect agent", which opens the dialog of "Disconnect".
+  A read that failed is shown with the reason of its code and "Try again"; a hub that did not answer is never shown as a missing right.
 - An agent that runs in a session on DFX hardware (`session_id`) is shown "On DFX hardware, in a session of one of your
   tasks"; it is revoked with the reason `session_ended` when the session ends (`11-agent-access.md` §11).
 - "Organizations to confirm" (ADR-082 §9.1 as amended, `core/org/trust.ts`): the orgs an agent the user replaced or

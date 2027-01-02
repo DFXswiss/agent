@@ -12,7 +12,9 @@
 // organizations that wait for the user's explicit confirmation after a re-pairing or a disconnect (`Unconfirmed`,
 // ADR-082 section 9.1 as amended). Where the agent runs: "Runs on another computer" (ADR-067), "On DFX hardware, in a
 // session of one of your tasks" for the orchestrator session (ADR-082 section 6; revoked with the reason
-// `session_ended` when the session ends) or, for another agent with its own key, on its computer.
+// `session_ended` when the session ends) or, for another agent with its own key, on its computer. While an agent is
+// active, the part "Made on production by your agents" (`Production.tsx`, ADR-5312 section 12) follows the
+// orchestrators: what the agents with full access made with their own keys, with "Take over" and "Disconnect agent".
 import { useCallback, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import '../../../../core/i18n/lazy/agents';
@@ -27,6 +29,7 @@ import { PART, PART_HEAD, PART_TITLE } from '../../../screens/task/look';
 import { useAppEnv } from '../../../shell/context';
 import { useReason } from '../github/reason';
 import { DisconnectDialog, type DisconnectTarget } from './Disconnect';
+import { Production } from './Production';
 import {
   agentAttributes,
   AgentCreated,
@@ -158,6 +161,10 @@ export function AgentsSection() {
             </Overview>
           )}
         </section>
+      )}
+      {/* only an active agent has rows there: without one the hub answers none, and nothing is asked */}
+      {known && orchestrators.some((entry) => entry.state === 'active') && (
+        <Production entries={orchestrators} turn={turn} onDisconnect={setTarget} />
       )}
       {known && history.length > 0 && (
         <section className={PART} data-testid="agents.history">
