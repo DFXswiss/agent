@@ -7,6 +7,7 @@ that takes it and fails while the hub answers open to-dos."""
 from __future__ import annotations
 
 import asyncio
+import json
 from typing import Any
 
 import pytest
@@ -271,14 +272,98 @@ def test_an_older_hub_is_not_asked_for_the_verdicts() -> None:
     assert register.todo_fields("task.todo_add", {"text": "x"}, complete=True, texts=True) == {"task_todo": {}}
 
 
+BOUND = 32 * 1024
+"""The most bytes of a page, written out: a page of 49 KB was out of a session's reach (task 01a2c234)."""
+
+
+def _bytes(result: Any) -> int:
+    """The bytes of an answer with this result as a program may see it: JSON inside a JSON text."""
+    answer = json.dumps({"operation_id": TODO, "result": result, "status": "succeeded"}, ensure_ascii=False)
+    return len(json.dumps(answer, ensure_ascii=False).encode())
+
+
+def test_a_list_of_the_reported_size_is_read_page_by_page_within_the_bound(rig: Rig) -> None:
+    """50 to-dos of ten reviews whose findings name no words, about 3 KB each with the summary repeated - before the
+    bound a page of 19 of them had 58 KB, as reported. Page by page every to-do comes once and in order, no page passes
+    the bound, and a page shows each summary once: every further to-do names the one that holds it."""
+
+    async def body(env: Any) -> None:
+        kit_ = await setup(env, executors=EXECUTORS)
+        kit_.pipeline.env.desired = {"limits": {"api": register.TODO_TEXTS_API}}
+        listed: list[dict[str, Any]] = []
+        texts, summaries = {}, {}
+        for number in range(10):
+            record = f"01930000-0000-7000-8000-00000000a{number:03d}"
+            verdict = f"01930000-0000-7000-8000-00000000b{number:03d}"
+            summaries[record] = f"Review {number}: für jeden Befund. " + "x" * 2400
+            findings = [{"class": "task_todo"}] * 5
+            params = {"number": 42, "summary": summaries[record], "record": {"findings": findings}}
+            _params(env, 101 + number, verdict, "review.verdict", params)
+            texts[record] = {"operation_id": verdict, "wg_id": WG, "task_id": TASK}
+            listed += [_review(5 * number + finding, finding, record) for finding in range(1, 6)]
+        sid = await kit_.session()
+        after: int | None = 0
+        pages: list[list[dict[str, Any]]] = []
+        while after is not None:
+            rest = [todo for todo in listed if todo["position"] > after]
+            answer = {"todos": rest, "next_after": None, "open_todos": 50, "review_texts": texts}
+            kit_.hub.decisions.append({"state": "accepted", "todo": answer})
+            op = await kit_.run(sid, "task.todo_list", {"after": after})
+            assert op.state == "succeeded", op
+            assert op.result is not None
+            assert _bytes(op.result) <= BOUND
+            pages.append(op.result["todos"])
+            after = op.result["next_after"]
+        assert len(pages) > 1
+        assert [todo["position"] for page in pages for todo in page] == list(range(1, 51))
+        for page in pages:
+            holders: dict[str, int] = {}
+            for todo in page:
+                assert todo["text_state"] == "review_summary"
+                record = todo["record_id"]
+                if record not in holders:
+                    holders[record] = todo["position"]
+                    assert todo["text"] == summaries[record]
+                else:
+                    assert todo["text"] == todo_words.SUMMARY_AT.format(position=holders[record])
+
+    run(rig, body)
+
+
 def test_a_long_page_ends_at_its_last_whole_todo_and_the_next_one_goes_on_there() -> None:
     long = [_todo(position, "review") | {"text": "x" * 4000} for position in range(1, 51)]
-    first, following = todos.page(long, None)
+    first, following = todo_words.page(long, None)
     assert 1 < len(first) < 50
     assert following == first[-1]["position"]
-    assert todos.page(long[:3], 3) == (long[:3], 3)
-    huge = [_todo(1, "review") | {"text": "x" * todos.PAGE_BYTES}, _todo(2, "review")]
-    assert todos.page(huge, None) == (huge[:1], 1)
+    assert todo_words.page(long[:3], 3) == (long[:3], 3)
+
+
+@pytest.mark.parametrize("text", ["x" * 300, '"\n' * 150, "\\" * 300, "ü" * 300])
+def test_a_page_dense_in_escapes_stays_within_the_bound_as_a_program_sees_it(text: str) -> None:
+    """The bound counts the answer as JSON inside a JSON text, where a quote or a backslash has four bytes: the second
+    agent program cuts at 40,000 bytes of it, without a word. The page is filled: one to-do more would pass it."""
+    listed = [_todo(position, "person") | {"text": text, "text_state": "available"} for position in range(1, 51)]
+    shown, following = todo_words.page(listed, None)
+    assert following == len(shown) < 50
+    assert _bytes({"todos": shown, "next_after": following, "open_todos": 200}) <= BOUND
+    more = {"todos": listed[: len(shown) + 1], "next_after": following, "open_todos": 200}
+    assert _bytes(more) > BOUND - 200
+
+
+def test_the_longest_todo_the_contract_allows_fits_a_page() -> None:
+    """A text of 4,000 characters that JSON in JSON escapes with seven bytes each, every field filled: each has a page
+    of its own within the bound, so the bound holds for every list and no text is ever cut."""
+    repo = "o" * 39 + "/" + "r" * 100
+    done = {"repo": repo, "number": 2**31 - 1, "head_sha": "a" * 64, "session_id": TODO, "by": TODO}
+    filled = {"finding_position": 2**31 - 1, "pull": {"repo": repo, "number": 2**31 - 1}, "done": done}
+    filled |= {"created_by": TODO, "dropped_by": TODO, "text_event_id": TODO, "text_state": "review_summary"}
+    longest = [
+        _todo(position, "review", record_id=record, **filled) | {"text": "\x01" * 4000}
+        for position, record in ((1, RECORD), (2, OTHER))
+    ]
+    shown, following = todo_words.page(longest, None)
+    assert (shown, following) == (longest[:1], 1)
+    assert _bytes({"todos": shown, "next_after": 2**31 - 1, "open_todos": 200}) <= BOUND
 
 
 @pytest.mark.parametrize(

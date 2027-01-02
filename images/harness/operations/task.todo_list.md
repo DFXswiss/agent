@@ -1,7 +1,7 @@
 <!-- when: to read the to-do list of the task -->
 <!-- switch: task_todos -->
-- `task.todo_list` – the to-do list of your own task, 50 by position (`after` takes the `next_after` of the page
-  before); an open to-do keeps your task from being finished:
+- `task.todo_list` – your own task's to-dos by position, a page at most 32 KiB (`after` takes its `next_after`); an
+  open one keeps your task from being finished:
   `{"type": "task.todo_list", "params": {}}`
-  At `review_summary`, `text` is the whole review.
+  `review_summary`: the whole review, or the position of the to-do with it.
 <!-- switch end -->

@@ -7,6 +7,8 @@ the arguments checked before a request."""
 
 from __future__ import annotations
 
+import io
+import json
 from collections.abc import Callable, Iterator
 from types import SimpleNamespace
 from typing import Any, cast
@@ -14,6 +16,7 @@ from typing import Any, cast
 import pytest
 
 from agent_platform import todos
+from agent_platform.cli import emit
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.state import WG
@@ -427,6 +430,26 @@ def test_a_refusal_of_another_kind_ends_the_read_of_a_verdict(monkeypatch: pytes
     with pytest.raises(PlatformError) as caught:
         todos.todo_list(hub, TASK)
     assert caught.value.fields.get("hub_error") == "rate_limited"
+
+
+def test_list_shows_a_summary_once_and_ends_its_page_within_the_bound(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`todo_words.page`, the rule of `task.todo_list`: the hub's page of 50 to-dos of 25 reviews is cut where the
+    answer would pass the bound, and `next_after` names its last to-do."""
+    records = [uuid7() for _ in range(25)]
+    listed = [
+        {"id": uuid7(), "origin": "review", "position": at + 1, "record_id": records[at // 2]} for at in range(50)
+    ]
+    words = {str(todo["id"]): todo_words.shown(todo_words.SUMMARY, "x" * 4000) for todo in listed}
+    monkeypatch.setattr(todos, "_texts", lambda *_args: words)
+    hub: Any = Hub(TASK_ROW, {"todos": listed, "next_after": 50, "open_todos": 50})
+    found = todos.todo_list(hub, TASK)
+    shown = found["todos"]
+    assert 2 < len(shown) < 50
+    assert found["next_after"] == shown[-1]["position"] == len(shown)
+    assert [todo["text"] for todo in shown[:2]] == ["x" * 4000, todo_words.SUMMARY_AT.format(position=1)]
+    printed = io.StringIO()
+    emit(printed, {"ok": True, **found})
+    assert len(json.dumps(printed.getvalue(), ensure_ascii=False).encode()) <= 32 * 1024
 
 
 def test_list_pages_by_position_and_an_empty_page_reads_no_event(monkeypatch: pytest.MonkeyPatch) -> None:

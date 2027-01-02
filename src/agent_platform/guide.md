@@ -1989,6 +1989,9 @@ head the hub knows (else `hub_refused` with `reason` `pull` or `head`); the list
 organization.
 Every to-do comes with its `text`: `text_state` `available` its own words, `review_summary` the whole summary of the
 review it came from (`finding_position` counts its finding there), else a sentence that says why there are none.
+A page holds at most 50 to-dos and 32 KiB and shows the summary of a review once: each further to-do of that review
+names the position of the one that holds it.
+Go on with `--after <next_after>` until `next_after` is null.
 
 ```sh
 agent-platform todo list --task <task_id>                  # by position with state and opened text; --after <position>
