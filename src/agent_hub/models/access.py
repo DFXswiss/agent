@@ -761,6 +761,8 @@ class Scope:
     shared: dict[Any, Any] | None = field(default=None, repr=False, compare=False)
     """The reads of the organizations' subscriptions the pass of `decide_again` keeps (`Pass.shared`), None outside
     one."""
+    piece: Piece | None = field(default=None, repr=False, compare=False)
+    """The rows of the session a look of a pass read in a set (`Pass.piece`, `_piece`), None for every decision."""
     admin: tuple[UUID, ...] = ()
     """The organizations an admin's private organization is served for besides `org` (ADR-1907,
     `agent_hub.subscriptions.shared.admin_orgs`; empty for every other session): their releases and their operator's
@@ -1325,9 +1327,14 @@ def _former(connection: Connection, scope: Scope, known: set[str]) -> list[Draft
     sessions (`Scope.own`), and none for one of those (`Scope.owned`): it is asked by the step `subscription`."""
     if scope.own is not None:
         return []
-    row = connection.execute(
-        "SELECT source, key FROM hub.session_access WHERE session_id = %s AND key IS NOT NULL", (scope.session,)
-    ).fetchone()
+    if scope.piece is None:
+        row = connection.execute(
+            "SELECT source, key FROM hub.session_access WHERE session_id = %s AND key IS NOT NULL", (scope.session,)
+        ).fetchone()
+    else:
+        # the same two columns of the same row, as the piece read them with the order (`CURRENTS`)
+        order = scope.piece.orders[scope.session]
+        row = None if order is None or order[2] is None else (order[1], order[2])
     if row is None or row[1] in known or row[1] in scope.owned:
         return []
     return [Draft(row[1], row[0], _no_row, NOT_RELEASED if row[0] == SHARED else TOKEN)]
@@ -1379,7 +1386,11 @@ def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
     limited, unproven = _marked(connection, scope, keys, kept)
     # the sessions are asked before the candidates are judged, so within a pipeline the database counts meanwhile
     # (ADR-1191)
-    counted = assigned.sent(connection, scope.session, keys, unproven, scope.now)
+    counted = (
+        assigned.sent(connection, scope.session, keys, unproven, scope.now)
+        if scope.piece is None
+        else scope.piece.placed.sent(connection, scope.session, keys, unproven)
+    )
     fable = scope.family == quotas.FABLE
     figures = [product(draft.windows, scope.now, fable=fable) for draft in drafts]
     used = counted()
@@ -1675,8 +1686,8 @@ PROGRAM_MODELS = (
 request's, that of its owner's setting for subagents, and its own combination's or - only without one (`OWN_PROGRAM`) -
 its task's; never the owner's default. The device state reads the same (`agent_hub.sessions.device_state.SESSIONS_SQL`).
 The session runs the first one of its family, else the family's default (`programs.session_model`)."""
-SESSION = (
-    "SELECT s.org_id, s.owner_id, s.device_id, s.depth, COALESCE(u.model_access, 'auto'), " + DECIDED_MODEL + ","
+_SESSION = (
+    "s.org_id, s.owner_id, s.device_id, s.depth, COALESCE(u.model_access, 'auto'), " + DECIDED_MODEL + ","
     " COALESCE(u.fallback_own_to_dfx, false), COALESCE(u.fallback_operator_to_platform, true), t.model_consent,"
     " d.kind = 'platform', %s = ANY(d.features), s.task_id, s.model_id, " + BOUND_FAMILY + ","
     " s.bound_family IS NOT NULL, (SELECT a.wait->>'until' FROM hub.session_access a WHERE a.session_id = s.id),"
@@ -1686,8 +1697,11 @@ SESSION = (
     " s.failover_of IS NOT NULL OR s.moved_from IS NOT NULL, t.urgency, %s = ANY(d.features), %s = ANY(d.features),"
     " " + PROGRAM_MODELS + ", " + shared_rule.TAKES_OWN.format(dv="d") + ""
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id JOIN hub.device d ON d.id = s.device_id"
-    " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id" + BINDING_JOINS + PINNED_JOIN + " WHERE s.id = %s"
+    " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id" + BINDING_JOINS + PINNED_JOIN + " WHERE s.id = "
 )
+SESSION = "SELECT " + _SESSION + "%s"
+SESSIONS = "SELECT s.id, " + _SESSION + "ANY(%s)"
+"""`SESSION` of several sessions at once, each row behind its session's ID (`Piece`)."""
 SESSION_FEATURES = (MODEL_ACCESS_ORDER, PROGRAM_RECORDS, PROGRAM_PERSONAL)
 """The device features `SESSION` asks for, in its order: `Facts.obeys`, `takes_further`, `takes_lent`."""
 MODEL_OF = (
@@ -1789,6 +1803,9 @@ class Pass:
         with the owners the device may open (`_shared`), an owner's own record (`has_record`) and duplicate
         account (`_walked`), the limits and the records on probation of the same keys (`candidates`), and that the
         transaction holds the two locks of `pool`. None outside such a pass: every decision reads them itself."""
+        self.piece: Piece | None = None
+        """Only while a look of a pass runs (`changes`): the rows of the sessions the pass looks at next, read in
+        sets (`Piece`). None for every decision: `decide_again` reads each row itself under its locks."""
 
     def __call__(self, connection: Connection) -> PlatformState | None:
         if not self._found:
@@ -1809,12 +1826,73 @@ def _pass(verified: Verified | None, root_key: bytes) -> Pass:
     return Pass(verified) if verified is not None else platform_once(root_key)
 
 
+PIECE = 100
+"""How many sessions the looks of a pass read in one set (`Piece`): at the volume of 2027-01-02 (2,124 sessions due,
+`tests/platform/hub/models/test_access_review_timing.py`) each of its statements stays far below the maximum of one
+statement (ADR-1191), and a piece is looked through in well under `FRESH_SECONDS`."""
+PIECE_AFTER = 4
+"""The size of the first piece after a decision of the pass (`agent_hub.models.occasions.Looks.decided`)."""
+FRESH_SECONDS = 5.0
+"""How old the rows of a `Piece` may get before a look reads them again (`agent_hub.models.occasions.Looks`)."""
+
+
+class Piece:
+    """What the looks at some sessions of one pass read by the session's ID alone, read in sets: one statement each
+    for the facts (`SESSIONS`), the current orders (`CURRENTS`), what the runners reported (`RUNS_OF`) and the
+    sessions' own rows of the count of KONZEPT E-73 (`assigned.Placed`), instead of four to five statements per
+    session (ADR-1191 section 4). `facts_of`, `changes`, `_gateway`, `_running`, `_former` and `candidates` take a
+    session's rows from here while a look of the pass runs (`Pass.piece`) - the same columns of the same rows, so the
+    look judges exactly as one that reads by itself.
+
+    The rows are read a little before the look that uses them, not in its own statement. That is sound for a look and
+    only for a look: it records nothing, whoever gets True decides again under the locks and reads every row itself
+    (`decide_again` never sees a piece), and a session whose row changed in between is looked at again by the
+    occasion of that change or by the next pass, as for a change right after a look that read by itself. The pass
+    bounds the age all the same: a piece holds at most `PIECE` sessions, and it is read again after `FRESH_SECONDS`
+    and after every decision the pass makes (`agent_hub.models.occasions.Looks`). Every other read of a look - the
+    limits, the organization's subscriptions, the rule's figures - is made by the look itself as before."""
+
+    def __init__(self, connection: Connection, sessions: Sequence[UUID], now: datetime) -> None:
+        asked = list(sessions)
+        self.now = now
+        rows = connection.execute(SESSIONS, (*SESSION_FEATURES, asked)).fetchall()
+        self.sessions: dict[UUID, Sequence[Any] | None] = dict.fromkeys(asked)
+        self.sessions.update({UUID(str(row[0])): row[1:] for row in rows})
+        self.orders: dict[UUID, Sequence[Any] | None] = dict.fromkeys(asked)
+        self.orders.update({UUID(str(row[0])): row[1:] for row in connection.execute(CURRENTS, (asked,)).fetchall()})
+        self.runs = {UUID(str(row[0])): row[1:] for row in connection.execute(RUNS_OF, (asked,)).fetchall()}
+        self.placed = assigned.Placed(connection, asked, now)
+
+    def holds(self, session: UUID | str, now: datetime) -> bool:
+        """Whether the piece read the rows of `session` for a look at `now`."""
+        return now == self.now and UUID(str(session)) in self.sessions
+
+
+def _piece(verified: Verified | None, session: UUID | str, now: datetime) -> Piece | None:
+    """The piece of the caller's pass when it holds the rows of `session` (`Piece.holds`), else None."""
+    piece = verified.piece if isinstance(verified, Pass) else None
+    return piece if piece is not None and piece.holds(session, now) else None
+
+
+def _runs(connection: Connection, facts: Facts) -> Sequence[Any]:
+    """The row of `RUNS` of the session, from the piece of its pass when that holds it."""
+    piece = _piece(facts.verified, facts.session, facts.now)
+    row = connection.execute(RUNS, (facts.session,)).fetchone() if piece is None else piece.runs.get(facts.session)
+    assert row is not None  # `facts_of` found the session
+    return row
+
+
 def facts_of(
     connection: Connection, session_id: UUID | str, now: datetime, root_key: bytes, verified: Verified | None = None
 ) -> Facts | None:
     """The facts of a session that is placed on a device, None for any other. `verified`: the platform state of the
-    caller's pass instead of one verified for this session."""
-    row = connection.execute(SESSION, (*SESSION_FEATURES, session_id)).fetchone()
+    caller's pass instead of one verified for this session; while a look of that pass runs, its `Piece` holds the row."""
+    piece = _piece(verified, session_id, now)
+    row = (
+        connection.execute(SESSION, (*SESSION_FEATURES, session_id)).fetchone()
+        if piece is None
+        else piece.sessions[UUID(str(session_id))]
+    )
     if row is None:
         return None
     # the operator's subscriptions reach platform devices only (`agent_hub.subscriptions.device_state`)
@@ -2409,6 +2487,7 @@ class Reader:
             self.waits,
             facts.waiting,
             shared=None if facts.verified is None else facts.verified.shared,
+            piece=_piece(facts.verified, facts.session, facts.now),
             admin=self.admin,
             program=None if program is None else program.family,
             takes_further=facts.takes_further,
@@ -3296,11 +3375,17 @@ def changes(connection: Connection, session_id: UUID | str, now: datetime, verif
     facts = None if known is None else facts_of(connection, session_id, now, known.root_key, verified)
     if known is None or facts is None:
         return False
-    current = connection.execute(CURRENT, (facts.session,)).fetchone()
+    piece = _piece(verified, facts.session, now)
+    current = (
+        connection.execute(CURRENT, (facts.session,)).fetchone() if piece is None else piece.orders[facts.session]
+    )
     return _judge(connection, facts, known.catalog, current, locked=False).changed
 
 
-RUNS = "SELECT model_access, COALESCE(first_working_at, created_at) FROM hub.session WHERE id = %s"
+_RUNS = "model_access, COALESCE(first_working_at, created_at) FROM hub.session WHERE id = "
+RUNS = "SELECT " + _RUNS + "%s"
+RUNS_OF = "SELECT id, " + _RUNS + "ANY(%s)"
+"""`RUNS` of several sessions at once, each row behind its session's ID (`Piece`)."""
 USED = (
     "SELECT input_tokens + output_tokens + cache_read_tokens + cache_write_tokens, updated_at"
     " FROM hub.usage_counter WHERE session_id = %s"
@@ -3316,9 +3401,7 @@ def _gateway(connection: Connection, facts: Facts) -> str | None:
     first access may be of any kind."""
     if facts.depth == 0:
         return None
-    row = connection.execute(RUNS, (facts.session,)).fetchone()
-    assert row is not None  # `facts_of` found the session
-    return GATEWAY.get(row[0])
+    return GATEWAY.get(_runs(connection, facts)[0])
 
 
 def _latest(connection: Connection, session: UUID) -> dict[str, Any] | None:
@@ -3358,9 +3441,7 @@ def _running(
     nowhere: then the hub's own earlier order is the best it knows when that names a file, and otherwise nothing is
     kept. A token file is no access any more (ADR-538), so such a session gets a new choice. Never the hub's order
     alone: the old runner did not carry it out (ADR-818 section 7)."""
-    row = connection.execute(RUNS, (facts.session,)).fetchone()
-    assert row is not None  # `facts_of` found the session
-    kind, since = row
+    kind, since = _runs(connection, facts)
     if kind is None:
         return None, None
     if kind != "subscription":
@@ -3540,12 +3621,13 @@ def _first_wait(
     return moves.stayed(connection, task, session, refusing, moves.MODEL_UNAVAILABLE, now=facts.now)
 
 
-CURRENT = (
-    "SELECT kind, source, key, wait, applied, cause->>'reason', crossed FROM hub.session_access WHERE session_id = %s"
-)
+_CURRENT = "kind, source, key, wait, applied, cause->>'reason', crossed FROM hub.session_access WHERE session_id = "
+CURRENT = "SELECT " + _CURRENT + "%s"
 """The current order of a session as far as a new decision is compared with it (`(kind, source, key, wait,
 applied)`), the reason it names (`REASON_AT`; read for the hold by urgency only: `_over`, `_waiting`) and its mark
 `crossed` (`CROSSED_AT`)."""
+CURRENTS = "SELECT session_id, " + _CURRENT + "ANY(%s)"
+"""`CURRENT` of several sessions at once, each row behind its session's ID (`Piece`)."""
 REASON_AT = 5
 """The place of the order's reason in a row of `CURRENT`, after the five columns a decision compares."""
 CROSSED_AT = 6

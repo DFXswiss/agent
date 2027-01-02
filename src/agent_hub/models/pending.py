@@ -14,7 +14,8 @@ decisions (`agent_hub.notifications.signals.LANES`), which decides the open rows
    the sessions of a stored or removed record - a stored one, but none that was removed or logged out, also ends the
    blocks a renewed own subscription ends (`occasions.end_blocks`: only where one is there to end, the task rows of the
    sessions that made them locked before the first audit row);
-2. each session is looked at without a lock (`access.changes`, as in the periodic review), and only when its order
+2. each session is looked at without a lock (`access.changes`, as in the periodic review; the sessions of one row
+   read the rows of their own in sets, `occasions.Looks`, `access.Piece`), and only when its order
    would change one short transaction decides it again (`access.decide_again` of that session alone, with the row's
    trigger, `after_answer`: the hold by urgency begins and ends here, as in the periodic review), and its frames,
    hints and notification rows go out after its commit - the decisions, audit rows, notifications and the lock
@@ -433,20 +434,22 @@ def _session(
     session: UUID,
     *,
     trigger: str,
-    now: datetime,
+    looks: occasions.Looks,
     work: Round,
     wait_ms: int,
 ) -> None:
     """Decide one session: a look without a lock first, and under the locks only when its order would change
-    (`access.changes`, as `occasions.review`). No lock is waited for longer than `wait_ms` (`turns.REFUSED`); the lock
+    (`access.changes`, as `occasions.review`; `looks`: the looks at the sessions of the row, at its time). No lock is
+    waited for longer than `wait_ms` (`turns.REFUSED`); the lock
     of the audit chain is taken where the decision takes it, right before the task row, so nothing is read while it is
     held that could be read before. Only a wait above `turns.HOLDING_MS` takes it as the first lock (`turns.bound`)."""
-    verified = work.read.verified
+    verified, now = looks.verified, looks.now
     with connection.transaction():
-        changes = access.changes(connection, session, now, verified)
+        changes = looks.change(connection, session)
     if not changes:
         work.unchanged += 1
         return
+    looks.decided()
     effects, notices = Effects(), list[Notification]()
     begun = time.perf_counter()
     try:
@@ -560,6 +563,13 @@ def _judged(
     held = part.sessions is None and not _found(
         context, connection, row, now, work=work, wait_ms=wait_ms, part=part, pause=pause
     )
+    # the sessions still to look at read their own rows in sets, as in the periodic review (`occasions.Looks`)
+    left = [
+        session
+        for session in part.sessions or ()
+        if session not in part.judged and not seen.covers(session, row.requested_at)
+    ]
+    looks = occasions.Looks(work.read.verified, now, left, shared=False)
     for session in part.sessions or ():
         if session in part.judged:
             continue
@@ -573,7 +583,7 @@ def _judged(
                 return MORE
         begun = True
         try:
-            _session(context, connection, session, trigger=row.trigger, now=now, work=work, wait_ms=wait_ms)
+            _session(context, connection, session, trigger=row.trigger, looks=looks, work=work, wait_ms=wait_ms)
         except turns.REFUSED:
             held = True
             if brief:
