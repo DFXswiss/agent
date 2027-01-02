@@ -273,7 +273,7 @@ def _told_heads(ops: Ops, owner: psycopg.Connection[Any], session: str, took: di
     for round_ in range(ROUNDS):
         pushed, _answer = ops.decide(session, "github.push")
         ops.hub.clock.advance(1)
-        head = _head(3 * ROUNDS + round_)
+        head = _head(3 * ROUNDS + 2 + round_)  # past every head of `_true_heads`, also with one round
         owner.execute(
             "UPDATE hub.covered_pull p SET head_sha = %s, updated_at = %s FROM hub.covered_repo c"
             " WHERE c.id = p.repo_id AND c.org_id = %s AND c.full_name = %s AND p.number = 1",
@@ -285,7 +285,7 @@ def _told_heads(ops: Ops, owner: psycopg.Connection[Any], session: str, took: di
         assert told(moved.json()) == ACCEPTED
         took.setdefault("record of a head GitHub named", []).append(ms)
         ops.finish(pushed)
-        older = {"repo": REPO, "number": 1, "head_sha": _head(4 * ROUNDS + round_)}
+        older = {"repo": REPO, "number": 1, "head_sha": _head(4 * ROUNDS + 2 + round_)}
         answer, ms = _timed(partial(involve, ops, session, pushed, "pushed", pull=older))
         assert answer == (200, {"replayed": False})
         took.setdefault("pushed before the head of the record", []).append(ms)
