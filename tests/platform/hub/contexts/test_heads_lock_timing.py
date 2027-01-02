@@ -62,6 +62,7 @@ from agent_hub.operations import limits
 from agent_hub.pulls import handoff, moves, reader, store, tasks
 from agent_hub.pulls.graphql import Branch, Check, Page, Pull
 from agent_hub.pulls.queue import DirtyQueue
+from agent_hub.webhooks import store as webhooks
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints
@@ -201,6 +202,7 @@ class Bench:
 
         def hold() -> None:
             with transaction(self.pool) as connection:
+                assert webhooks.relay_lock(connection)  # the first statement of a relayed step (`relay.relay_one`)
                 reads = handoff.hand_off_safely(connection, "push", payload, next(self.count), self.hub.clock())
             assert len(reads) == OPEN + 1
 

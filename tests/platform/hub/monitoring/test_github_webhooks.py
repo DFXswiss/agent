@@ -13,6 +13,7 @@ import hashlib
 import json
 import re
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -36,6 +37,8 @@ from agent_hub.storage import textfile
 from agent_hub.storage.sizes import Sizes
 from agent_hub.stream import publish
 from agent_hub.webhooks import deliveries, relay, routes, sizes, store
+from tests.platform.hub.commit_waits import watched_pool
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.feed_reads import feed_reads
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
@@ -1049,6 +1052,18 @@ def test_one_relay_at_a_time_and_none_waits(watch: Watch) -> None:
         assert store.relay_lock(holder)
         assert relayed(watch) == 0
     assert relayed(watch) == 1
+
+
+def test_the_step_of_the_relay_does_not_wait_for_the_disk(watch: Watch, migrated_db: HubDatabase) -> None:
+    """Routes wait for the rows a push holds until its step is committed (ADR-3826, fifth amendment, point 2); a step a
+    crash of the database loses is relayed again. Red before: the step kept these rows for a flush of its own."""
+    hook = create(admin(watch), watch=watch)
+    post(watch, gh.deliver("push", gh.push(repo(), "refs/heads/main", "0" * 40, SHA, 1000), secret_of(hook)))
+    name = "the relay"
+    with watched_pool(migrated_db) as (pool, commits), timing.attributed(name):
+        assert relay.drain(replace(watch.hub.app.state.hub, pool=pool)) == 1
+    assert commits.none_waited(name) >= 2  # the step, and the read that finds no further delivery
+    assert len(stored(watch)) == 1
 
 
 def test_a_redelivery_of_a_delivery_the_feed_holds_from_before_is_stored_once_more_in_full(watch: Watch) -> None:

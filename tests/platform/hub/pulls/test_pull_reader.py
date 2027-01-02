@@ -30,6 +30,7 @@ from agent_hub import features
 from agent_hub.automerge import asked
 from agent_hub.contexts import linkstates
 from agent_hub.db.pool import open_pool
+from agent_hub.http import timing
 from agent_hub.jobs import check_jobs
 from agent_hub.merging import executor
 from agent_hub.mirror.duty import HUB
@@ -44,6 +45,7 @@ from agent_hub.records import outside_hold
 from agent_hub.registry import JOBS, concat_sequences
 from agent_hub.stream.publish import Audience, MemoryPublisher, set_publisher
 from tests.platform.fixtures.a38_review_comments import generate as reviews
+from tests.platform.hub.commit_waits import watched_pool
 from tests.platform.hub.conftest import FIXED_NOW, FixedClock, HubDatabase
 from tests.platform.hub.installation import ORG_A
 from tests.platform.hub.mirror.support import as_the_mirror
@@ -1086,6 +1088,34 @@ def test_a_check_of_the_stored_head_during_a_reconciliation_refuses_nothing(
     assert tuple(scene.one(branch, repo.id)) == (head, checked)
     assert scene.reader.reconciling == {}
     assert _marks(scene) == (scene.clock(), scene.clock()), "the reconciliation did not complete"
+
+
+def test_the_first_page_of_a_reconciliation_does_not_wait_for_the_disk(
+    scene: Scene, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Routes wait for the pull requests into a moved branch until the page is committed (ADR-3826, fifth amendment,
+    point 2); a page a crash of the database loses is read again. Red before: the commit kept them for its flush."""
+    scene.run()
+    scene.github.repos[NAME].branches["develop"] = FakeBranch(PUSHED, "SUCCESS", [check_run("lint", 1)])
+    name, write, keep = "the first page", scene.reader._write_first, scene.reader._chain
+
+    with watched_pool(migrated_db) as (pool, commits):
+        watched = SimpleNamespace(**{**vars(scene.context), "pool": pool})
+
+        def write_first(_context: Any, *args: Any, **more: Any) -> Any:
+            with timing.attributed(name):
+                return write(watched, *args, **more)
+
+        def chain(*args: Any, **more: Any) -> bool:  # commits before the page, and holds no pull request
+            with timing.attributed("the chain"):
+                return keep(*args, **more)
+
+        monkeypatch.setattr(scene.reader, "_write_first", write_first)
+        monkeypatch.setattr(scene.reader, "_chain", chain)
+        scene.run(60)
+    assert commits.none_waited(name) >= 1
+    branch = "SELECT head_sha FROM hub.core_branch WHERE repo_id = %s AND name = 'develop'"
+    assert tuple(scene.one(branch, scene.repo().id)) == (PUSHED,)
 
 
 def test_a_reconciliation_completes_once_its_refused_read_is_read_again(

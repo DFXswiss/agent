@@ -45,7 +45,8 @@ that commit, in the order of arrival, from the relay's position (`hub.github_del
   (`agent_hub.pulls.linked.installation_told`): the delivery is only the occasion, GitHub's answer decides.
 
 One delivery is one transaction: the feed row, the hand-off and the move of the position commit together, so each
-stored delivery is handed on exactly once. A relay holds the try lock `store.RELAY_LOCK` and never waits for another
+stored delivery is handed on exactly once. That commit does not wait for the disk (`store.RELAY_LOCK` says why, and
+what a crash of the database does). A relay holds the try lock `store.RELAY_LOCK` and never waits for another
 one (no statement of it waits for a lock another relay holds). The pull reader's hand-off keeps its own savepoint
 (`hand_off_safely`: a failure there is rolled back alone and counted `handoff_failed`, and the reader's reconciliation
 covers it). Any other failure of a step - the feed row, a database or hub state such as the platform key, the

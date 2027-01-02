@@ -355,3 +355,52 @@ Point 1 of the third amendment is replaced, its point 2 is extended; the rest st
 
      The slowest statement beside the last version took 245 ms, and three measuring runs of it gave 373, 335 and 304 ms as their slowest wait.
      Two more, after later changes of `develop` were merged, gave 424 and 483 ms; the list holds the newest.
+
+## Fifth amendment of 2027-01-02: every push has its number whichever hub takes it, and the waits behind it are shorter
+
+On the findings of the second review of #4884, which #5668 repairs.
+Points 1, 2 and 5 of the fourth amendment are extended; the rest stands.
+
+1. **The database numbers a delivered push (extends point 1).**
+   The hand-off of the new hub gave the number, so a push that a hub of the version before took during a rolling start had none, and an answer of before it could pass as the current merge state until the next reconciliation.
+   Every hub since hub migration `20270101060000_core_branch_place` writes the place of the pushed branch first (`handoff.PLACE`), for each row of the repository's name, listed or not.
+   Hub migration `20270102043552_core_branch_place_move` gives the number there, by a trigger that takes the lock of the repository's heads before it, so the numbers still become visible in their order.
+   The reconciliation of the hub before writes a head it found elsewhere without a number, so a read also notes the kept heads of the branches before it asks GitHub, and one that is another by the write counts as a move (`moves.Mark`, `moves.since`).
+   Two such finds, away and back, lie a whole period of the reconciliation apart, longer than an answer is under way.
+   No switch turns this on: the trigger comes with the migration, which runs before the new hub starts.
+2. **The waits behind a hold are shorter (extends point 5).**
+   The creation of a task behind a push exceeded 500 ms in two of three measurements, 502.7 and 512.7 ms.
+   It waits for the rows of the moved base, and three parts of that wait were longer than they had to be.
+   - The history of the rows compared every column of each pull request a push makes not current.
+     Hub migration `20270102044800_row_history_merge_state` gives a change of the merge state alone a short way through `hub.keep_row()`, which keeps the same old values.
+   - The holder kept its rows while its commit waited for the disk.
+     The step of the relay (`webhooks.store.RELAY_LOCK`) and the first page of a reconciliation (`pulls.reader.FIRST_PAGE`) commit without that wait.
+     A crash of the database can lose the last of them and loses nothing for good: the delivery is on the disk since its route answered and is relayed again, and the next reconciliation reads the page again.
+     The routes themselves still wait for the disk, since a caller was told what they wrote.
+   - The test measured connections that had planned none of their statements, which the served hub prepares before it uses a connection (`configure_warm`); it prepares them the same way now.
+
+   `moves.OUTDATE` is now the one write `store.BASE_UNKNOWN` was.
+   **Measured** on 2027-01-02 in one test VM of 2 cores, `develop` at `2dabaa60` and this change by turns, five times 10 rounds each, the slowest request of each time in ms (`tr-e7cd0ba57ec2`).
+
+   | Version | 1 | 2 | 3 | 4 | 5 |
+   | --- | --- | --- | --- | --- | --- |
+   | before | 487.5 | 512.7 | 465.5 | 502.4 | 551.7 |
+   | with this point | 370.0 | 378.1 | 367.9 | 396.1 | 364.0 |
+
+   The median hold of a push fell from 175 to 187 ms to 131 to 148 ms.
+   A test VM whose host stalls the disk still adds that stall to the commit of the route itself: an earlier state of this change, without the second part, gave up to 748 ms on such a host.
+3. **A push to a repository that is not listed also makes its rows not current.**
+   It had a number, which keeps out an answer of before, but an answer `UNKNOWN` after the repository was listed again kept the clean state of before the push.
+   The push now outdates the open pull requests into the branch in every kept row of the repository's name (`handoff._outdate_beside`).
+4. **A merge the hub completed is a move of its base.**
+   The merge executor numbers it in the transaction that makes the facts of the base old (`merging.executor._base_moved`), so an answer of before the merge is refused also where the push event comes later.
+   It gives the number alone: the rows are marked by the push event or the reconciliation, as for every other push, so an `UNKNOWN` answer between the merge and that event keeps the last state for that time.
+   To mark them at the merge would also make the facts old in repositories whose light checks the platform does not run.
+5. **A hand-off that fails keeps what the push proved.**
+   The number is given in the savepoint of the signs, which an error of the rest does not roll back, and the merge states into the branch are made not current in a savepoint of their own after the failure (`handoff._outdate_failed`).
+6. **A reconciliation writes the pull requests it locked, and no other.**
+   It locks them in the order of their numbers, but a delivery could then reopen a lower one on the same base, which the reconciliation asked for while it held the higher ones.
+   It now writes only those it locked (`store.lock_pulls`, `write_branch` with `reached`); one that joins meanwhile was written by its delivery, whose reopening makes the merge state not current by itself.
+7. **The writers of several branches lock them in the order of their names (new).**
+   The first page of a reconciliation, a check of a commit that is the head of several branches and the sync of the list took them in the order of the page, the plan and the list (`locks.lock_branches`).
+   The sync takes no lock of the heads, so that lock did not keep them apart.

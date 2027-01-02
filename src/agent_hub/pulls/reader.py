@@ -181,6 +181,11 @@ OWN = "SELECT pg_try_advisory_lock(hashtextextended('core_pull_read:' || %s::tex
 DISOWN = "SELECT pg_advisory_unlock(hashtextextended('core_pull_read:' || %s::text, 0))"
 """The ownership of the read of one pull request beside another reader (`Reader._owned`): a session lock on a
 connection of the pool, so it ends with the read, or with the process."""
+FIRST_PAGE = "SELECT pg_catalog.set_config('synchronous_commit', 'off', true)"
+"""The first statement of the write of a reconciliation's first page, for its transaction alone: the commit does not
+wait for the disk, since it holds every pull request into a moved branch until then and routes of the Agent API wait for
+them (as `agent_hub.webhooks.store.RELAY_LOCK` for a push). What a crash of the database loses, the next reconciliation
+reads again; the mark that one is complete is a commit of its own, which waits for the disk and for all before it."""
 OWNED_SECONDS = 60.0
 """How long a reader leaves a pull request to another one that owns its read, before it reads it all the same: a
 process that stands still keeps its locks."""
@@ -1206,6 +1211,7 @@ class Reader:
         effects = Effects()
         began = self._chain(context, repo, now, ask=ask, page=page, answers=answers, decide=False)
         with transaction(context.pool) as connection:
+            connection.execute(FIRST_PAGE)
             store.lock_branches(connection, repo, page.branches)  # before the repository's row, as a delivery does
             if store.superseded(connection, repo, now):
                 LOG.info("pulls.read repo=%s a later reconciliation has written: this page is dropped", repo.id)
