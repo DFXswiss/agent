@@ -112,9 +112,7 @@ def measured(entry: tuple[str, str], at: datetime) -> tuple[str, str]:
     return took(name, "2026-12-28T00:20:48Z", "10.0"), took(name, now, "12.0")
 
 
-def finish(
-    desk: Desk, now: datetime, number: int | None = 7, left_out: dict[str, list[str]] | None = None
-) -> UUID:
+def finish(desk: Desk, now: datetime, number: int | None = 7, left_out: dict[str, list[str]] | None = None) -> UUID:
     """The run under way measures and enters every row and ends with its pull request, or waits for it without one; its
     commit does not hold the rows `left_out`."""
     with transaction(desk.hub.pool) as connection:

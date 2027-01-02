@@ -67,9 +67,9 @@ RUNS = 5
 SUPERSEDED = "refresh_superseded"
 """The code of a pass that lost against another one of the same refresh (`store.refreshed`)."""
 AGAIN = timedelta(minutes=10)
-"""The least time between two looks of one process at GitHub for the same conflict (`_refresh`), and from which a text is
-due to be sent once more: far more than a request to GitHub can last (`dfx_app.provider.TIMEOUT_SECONDS`). A pass that
-comes later does both later."""
+"""The least time between two looks of one process at GitHub for the same conflict (`_refresh`), and from which a text
+is due to be sent once more: far more than a request to GitHub can last (`dfx_app.provider.TIMEOUT_SECONDS`). A pass
+that comes later does both later."""
 ASKED: dict[UUID, datetime] = {}
 """When this process last looked at the conflict of a run."""
 ROUNDED_MS = 1.0
@@ -598,8 +598,8 @@ def _refresh(context: Any, run: Run) -> bool:
 
 def _refresh_conflicts(context: Any) -> None:
     """Refresh each open pull request GitHub reports in conflict, finish each refresh that broke off and send each text
-    once more (`_refresh`). A failure holds nothing: this process looks again after `AGAIN` at the earliest, and the next
-    night writes the pull request anyway."""
+    once more (`_refresh`). A failure holds nothing: this process looks again after `AGAIN` at the earliest, and the
+    next night writes the pull request anyway."""
     now = context.clock()
     with transaction(context.pool) as connection:
         found = [Run(*row) for row in connection.execute(_CONFLICTS, (now, now - SERVES, now)).fetchall()]

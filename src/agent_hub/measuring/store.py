@@ -517,9 +517,9 @@ def refreshed(
     """Keep the newer commit the hub wrote for the open pull request of an ended run, before the branch moves to it: by
     it the pull request stays the hub's own (`agent_hub.prflow.measured`). `follows` is the head of the branch it
     follows and `base` the head of develop it is written on; `text`, what the pull request has to say of exactly this
-    commit, is open until `told`, and `left_out` are the rows this commit does not hold (`published`). False, and nothing
-    kept, when the run no longer has `follows` as its commit: another pass kept one meanwhile, and the branch may be
-    there already."""
+    commit, is open until `told`, and `left_out` are the rows this commit does not hold (`published`). False, and
+    nothing kept, when the run no longer has `follows` as its commit: another pass kept one meanwhile, and the branch
+    may be there already."""
     done = connection.execute(
         "UPDATE hub.measuring_run SET commit_sha = %s, follows_sha = %s, text_base = %s, text_sha = %s, open_text = %s,"
         " text_again_at = NULL, left_out = %s WHERE id = %s AND state = 'done' AND commit_sha = %s",

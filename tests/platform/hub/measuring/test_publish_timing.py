@@ -16,7 +16,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.dfx_app.results import BRANCH
+from agent_hub.dfx_app.results import BASE, BRANCH
 from agent_hub.measuring import publish, renewal
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
@@ -104,7 +104,7 @@ def test_the_rows_of_the_runs_are_read_at_volume(scene: Scene, migrated_db: HubD
     runs: list[UUID] = [run.id, *(row[0] for row in earlier)]
     assert len(runs) == HELD + RENEWALS
     of_pull = HELD * ROWS + RENEWALS * RENEWED
-    asked = (scene.repo, publish.BASE, publish.BASE, publish.BASE, runs)
+    asked = (scene.repo, BASE, BASE, BASE, runs)
     for _ in range(CALLS):
         started = time.perf_counter()
         lines = connection.execute(publish._CHANGES, asked).fetchall()
@@ -117,7 +117,7 @@ def test_the_rows_of_the_runs_are_read_at_volume(scene: Scene, migrated_db: HubD
     entries += [(TEST, f"hub/volume {k}") for k in range(ENDPOINTS + 1, ROWS + 1)]
     names, rows = (list(column) for column in zip(*entries, strict=True))
     since, merged = NOW - timedelta(hours=72), NOW - renewal.TAKEN_OVER
-    wanted = (since, names, rows, scene.repo, publish.BASE, ORG, scene.repo, merged, merged)
+    wanted = (since, names, rows, scene.repo, BASE, ORG, scene.repo, merged, merged)
     for _ in range(CALLS):
         started = time.perf_counter()
         held = connection.execute(publish._CARRIED, wanted).fetchall()
