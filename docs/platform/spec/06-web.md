@@ -2088,6 +2088,7 @@ with its suggestions open (at the top of the situation view, §4.0; with tasks t
   A task without a pinned combination walks its owner's settings, so its picker shows a model of DFX access only with the result the hub names for such a task (`unpinned` of the model: `state`, `until` and `selectable`; `unpinnedModels`), and the reason beside the chosen model of a closed task is read from the same list.
   The form "New task" never drops a model the person chose without a word.
   The hub stores the list before it is asked for (ADR-5092, 03-api.md §4): while it has stored none for the person (`computed_at` null), a line below the select says that the list is being prepared.
+  When a later read of such a list fails, the line gives way to the failure with "Reload", which reads the list again without a further frame: the hub sends none for a list that says the same.
   Every view that reads the list - this form, the model on "Details" (§5.2b), "Task handling" (§8.6) and the default agent of a workgroup - reads it again on the live frame `org_models` of its organization (03-api.md §5) and after a reconnect of the live channel; no timer reads it ([KONZEPT E-105](../KONZEPT.md#e-105)).
   Such a later read that fails leaves the list that is shown.
   While the list is not there, no stored model is replaced: a select keeps showing the stored or preset model by its ID, and the form sends the model of the workgroup's default agent as it is, which the hub judges from the data itself.
@@ -4163,6 +4164,7 @@ A run of the hub between the nights says that it renews values soon too old, and
   Every list and figure of a workgroup's links on the screen is read again at the live frame `pr_links` (contracts/changes/PULLS-LINKS-FRAME.md), which the hub sends once it stored what they answer now, and after every new connection of the live channel (`core/pulls/queries.ts` `watchQuery`).
   The first read begins with the frame, at most four lists at the same time in the order they came onto the screen (`READS_AT_ONCE`) and as many pages as each holds; what arrives while it runs is one more read after it, and no timer has a part in it.
   So the last list of a view with one list per line follows after the longest reads, not after the sum of all: twelve lists whose reads take 100 ms each are all read after 300 ms instead of 1,200 ms (`web/tests/core/pulls/queries.test.ts`).
+  The four are the bound of the workgroup, not of one trigger: the reads a frame began and the ones after a link, an unlink or a change of a link's person on the page itself (`rereadQueries`) share them, and a read that finds none free begins when one that runs has ended, in the order they asked.
   A list that left the screen while the ones before it were read is not read, and none is after a sign-out; both are looked at again right before each read begins.
   A row of a list always stands as the hub answered it, also over a frame `pr_watch` that arrived before or during its read: that frame leaves before the hub stored what it says and may arrive late, so it decides no order against a row.
   Lists share their rows, and each list keeps only its own newest read: among the reads of different lists the one that began later decides a shared row, so a slow first read of one list never puts an older answer over the row a later read of another list brought (`core/pulls/state.ts` `listPage`).
@@ -5427,6 +5429,7 @@ The page shows at a glance what works and what does not: one row per item the hu
 - **A row** names the item, its kind, its state in words, its colour as a badge with a word, and the age of the value.
   A colour never stands alone.
   A kind or a state the client does not know gets a neutral word, never the raw code.
+  Every age on the page is counted on the hub's clock (`as_of`), so a wrong clock in the browser changes none; the exact time on demand is the one the hub stored.
 - **Old or missing data is grey, never green.**
   A shown row turns grey at its `stale_at` on the hub's clock and then says "No current data" with the last known state; a source whose result has ended says "Out of date".
 - **Live without polling**: the page reads when it opens, on the frame `platform_operations` and after a reconnect.
