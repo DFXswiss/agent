@@ -960,7 +960,7 @@ ops_item: metrics | key:code kind:code ref:code name:host state:code colour:code
 hub_start: metrics | id:uuid kind:code at:time version:code commit_sha:code clean:flag oom_kill:number
 hub_wait: metrics | slot:number minute:time kind:code subject:code holder:clear holder_state:clear place:clear
   samples:number waiting:number waited_seconds:number held_seconds:number seen_at:time
-installation_reach: corepulls | org_id:uuid repos:codes read_at:time failed_at:time
+installation_reach: corepulls | org_id:uuid repos:codes read_at:time failed_at:time read_only:codes
 issue_type: issuetypes | id:uuid org_id:uuid level:code icon:code color:code created_by:uuid created_at:time
   archived_at:time
 launcher_order: operations | id:uuid device_id:uuid kind:code spec:clear boot:bytes state:code created_at:time
@@ -1011,7 +1011,7 @@ merge_request: corepulls | id:uuid org_id:uuid wg_id:uuid repo:code number:numbe
   state:code reason:code cancel_requested:flag attempts:number lease_until:time merge_sha:code created_at:time
   updated_at:time ended_at:time claim_id:uuid enqueued_at:time looked_at:time blockers:clear person_act:uuid
   owner_exempt:flag unconfirmed_at:time waits_for:uuid facts_since:time base_since:time
-  review2_follows:flag
+  review2_follows:flag written_at:time
 merge_review: corepulls | wg_id:uuid epoch:number tag:code seq:number at:time review1:code review2:code
 metric_latest: metrics | entity_kind:code entity_id:code ts:time device_id:uuid session_id:uuid state:code
   mem_used_bytes:number guest_mem_available_bytes:number mem_reserve_bytes:number load1:number
@@ -1218,6 +1218,7 @@ session_figure_delta: metrics | id:number session_id:uuid requests:number input_
 task_figure: metrics | task_id:uuid wg_id:uuid tokens:number value_micro_usd:number core_ms:number
   memory_peak_bytes:number runtime_ms:number equivalent_micro_usd:number
 model_name: tasks | model_id:word label:clear
+org_model_list: tasks | org_id:uuid user_id:uuid listed:json due_at:time computed_at:time access_keys:json
 session_open_count: tasks | wg_id:uuid vm_id:code sessions:number
 session_open_delta: tasks | id:number wg_id:uuid vm_id:code sessions:number
 step_confirmation: auth | id:uuid user_id:uuid agent_id:uuid method:code route:clear target:clear request_sha256:bytes

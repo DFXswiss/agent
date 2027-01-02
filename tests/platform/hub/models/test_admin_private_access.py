@@ -46,7 +46,7 @@ from tests.platform.hub.conftest import HubDatabase, hub_environ
 from tests.platform.hub.models import programs
 from tests.platform.hub.models.candidate_support import PROGRAM as SECOND
 from tests.platform.hub.models.candidate_support import pin as _pin
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, stored_models
 from tests.platform.hub.models.test_access import (
     LATER,
     T0,
@@ -209,7 +209,7 @@ def _served(order: Order | None, record: str) -> bool:
 
 def _offered(keys: Keys, org: str) -> bool:
     """`GET /v1/orgs/{org}/models` of the writer offers the organization's pool for some model."""
-    response = keys.bill.scene.writer.browser.get(f"/v1/orgs/{org}/models")
+    response = stored_models(keys.hub, keys.bill.scene.writer, org)
     assert response.status_code == 200, response.text
     return any(
         entry["kind"] == "operator" and entry["available"]
@@ -1449,7 +1449,7 @@ def test_leaving_the_admins_organizations_record_names_its_release(keys: Keys, b
 
 def _program_offered(keys: Keys, org: str) -> bool:
     """`GET /v1/orgs/{org}/models` of the writer offers the second program's models on a subscription."""
-    response = keys.bill.scene.writer.browser.get(f"/v1/orgs/{org}/models")
+    response = stored_models(keys.hub, keys.bill.scene.writer, org)
     assert response.status_code == 200, response.text
     return any(
         entry["kind"] in ("subscription", "operator") and entry["available"]
