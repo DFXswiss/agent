@@ -5117,7 +5117,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
     The results, logs and exit codes of the run are stored centrally before the VM goes; they are the output of the run and no part of the VM.
     The VM goes after a failed run as well.
   - **A work VM** is the separate Ubuntu VM a session asks for ([E-08](#e-08)), the browser VM included.
-    It has done its work when the agent it belongs to has ended ([E-109](#e-109)) or has released it.
+    It has done its work when the agent it belongs to has ended ([E-109](#e-109)), when that agent has released it, or when it ran nothing for the idle time the hub names.
   - **An express order** is an operation of the platform the session calls for that one VM.
     No default, no setting of a workgroup or an organization and no inference from what the VM holds keeps a work VM.
   - **Stored centrally** means the state that is needed to open the VM again: its disk.
@@ -5159,7 +5159,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Keeps [E-66](#e-66), [E-76](#e-76), [E-78](#e-78) and [E-92](#e-92) as read above.
   The sentence of [E-92](#e-92) that the hub stores no copy of code follows [E-67](#e-67) as changed here: it holds for the hub database, and the local files of a session lie in the central store.
 - **Umsetzung:** offen – [ADR-5898](adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) names the readings and ten ordered steps: step 1 is the pull request of this entry, #5898, which brings the rule texts only, and steps 2 to 10 are later pull requests.
-  The built state still keeps stopped VMs on the devices and stores no local files centrally, see [Offene Abweichungen](#d-offen).
+  Step 3 is built (#5945): a work VM is deleted with its disk when its work has ended.
+  The built state still keeps stopped VMs of workgroups on the devices and stores no local files centrally, see [Offene Abweichungen](#d-offen).
 <a id="e-113"></a>
 
 ### E-113 – A runner device manages its Lima VMs and nothing inside them
@@ -5643,11 +5644,12 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Subagents have no archive at the hub, a device keeps stopped VMs and the directories of resting agents, and the states `suspended` and `resuming` and the refusal `vm_full` exist.
   - Schließt: the steps 2 to 10 of [ADR-5806](adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md), each a pull request of its own and none behind a feature switch
 - Regel / Stelle: [E-112](#e-112) A VM leaves nothing, and everything of an agent session lies centrally
-  - Gebauter Stand heute: An idle work VM is stopped and stays on its device with its disk, and a stopped VM of a workgroup stays with the sessions that rest on it.
+  - Gebauter Stand heute: A work VM is deleted with its disk when its agent ended or released it and when it ran nothing for the idle time the hub names (step 3, #5945).
+    A stopped VM of a workgroup stays on its device with the sessions that rest on it.
     A session cannot order a work VM kept, and no VM is stored centrally or opened again on another device.
     The hub stores the conversation of a session as checkpoints and no local files; what git does not hold is lost with the VM and is named to the continued session.
     The Git mirror is built and not switched on, and it only reads from GitHub.
-  - Schließt: the steps 2 to 10 of [ADR-5898](adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md), each a pull request of its own and none behind a feature switch
+  - Schließt: the steps 2 and 4 to 10 of [ADR-5898](adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md), each a pull request of its own and none behind a feature switch
 - Regel / Stelle: [E-78](#e-78), [E-113](#e-113) A runner device manages its Lima VMs and nothing inside them
   - Gebauter Stand heute (`develop` 170e69b4): The runner on the operating system of a device chooses the VM of a session on five ways (start, start set up again, resume, subagent start and terminal wake), all of which end in `VmManager.ensure_vm` (`src/agent_runner/vm/lifecycle.py`).
     It judges from the guest's figures whether one more session fits into a VM and passes VMs over (`src/agent_runner/vm/room.py`), and it holds a resume back with `vm_full`.

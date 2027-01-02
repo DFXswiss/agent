@@ -418,7 +418,8 @@
                 "workvm_keep_stopped_s": {
                   "type": "integer",
                   "minimum": 600,
-                  "maximum": 2592000
+                  "maximum": 2592000,
+                  "description": "No decision any more (contracts/changes/WORKVM-DELETED.md): no work VM is kept stopped. The hub sends the former default 86400 for the runners before that change, which need the leaf; a runner since then does not read it"
                 },
                 "browser_s": {
                   "type": "integer",

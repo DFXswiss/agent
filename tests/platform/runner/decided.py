@@ -19,7 +19,6 @@ PLATFORM: Mapping[str, object] = {
     "idle.session_s": 1800,
     "idle.vm_s": 1800,
     "idle.workvm_s": 600,
-    "idle.workvm_keep_stopped_s": 86_400,
     "idle.browser_s": 600,
     "idle.mac_s": 3600,
     "idle.mac_lost_s": 300,

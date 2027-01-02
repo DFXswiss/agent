@@ -62,9 +62,11 @@ It holds nothing that is not also in the central store, so it can go whenever no
 ### 2. When the work has ended
 
 - **A test VM** has done its work when its run has ended, with any result.
-- **A work VM** has done its work when the agent it belongs to has ended or has released it.
-  An idle time alone ends no work VM and keeps none: the idle stop with a kept disk falls away.
-- The hub decides every end, and the device carries it out ([E-76](../KONZEPT.md#e-76)).
+- **A work VM** has done its work when the agent it belongs to has ended, when that agent has released it, or when it ran nothing for the idle time the hub names (`decisions.idle.workvm_s`, for a browser VM `decisions.idle.browser_s`).
+  In each of the three cases it is deleted with its disk and gives its slot back; the idle stop with a kept disk and the time that disk was kept fall away.
+  The idle time is an end because an idle work VM would otherwise hold its slot, its memory and its disk without working, which the rule forbids and addendum 4 of [ADR-059](059-work-vm-on-request.md) had removed for the capacity of a device.
+  The next command after such an end gets a fresh work VM.
+- The hub decides every end and every time, and the device carries it out ([E-76](../KONZEPT.md#e-76)).
 
 ### 3. The express order
 
@@ -122,8 +124,11 @@ Each step is one pull request or a small group of them, and each names what is m
    An inventory of what a test run leaves on a device today, and a check that fails when anything of an ended run is found.
    Measurable: zero remains of ended test runs per device.
 3. **A work VM is deleted with its work.**
-   The end or release of its agent deletes the VM; the idle stop with a kept disk is removed.
+   The end or release of its agent and the idle time delete the VM; the idle stop with a kept disk is removed.
    Measurable: no stopped work VM on any device.
+   Built with #5945: on the device of the session and on the device the hub placed the VM on, as [WORKVM-DELETED](../../../contracts/changes/WORKVM-DELETED.md) says.
+   A work VM stopped before goes with the first passes of the new runner, and a deletion that fails is repeated by the next pass.
+   Each device reports how many stopped work VMs it has and the bytes they hold, and a number above zero raises the alert `agent-runner-workvm-stopped`.
 4. **The central store for local files and kept VMs.**
    The place, its bounds and its sealing are decided and built, outside the hub database.
    Measurable: the store takes, returns and accounts an object of each kind.

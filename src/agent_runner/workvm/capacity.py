@@ -59,16 +59,17 @@ def _pool_gib(context: Any, workvms: WorkVms | None) -> int:
 
 
 async def reclaim(context: Any, need_mib: int) -> int:
-    """Give `need_mib` of RAM back to a workgroup VM (stopped work VMs keep their disks); returns the MiB given back."""
+    """Give `need_mib` of RAM back to a workgroup VM (an idle work VM is deleted); returns the MiB given back."""
     workvms = existing(context)
     return 0 if workvms is None else await workvms.give_way(need_mib)
 
 
 async def figures(context: Any) -> dict[str, int]:
-    """The work VMs' disk figures of the heartbeat's capacity (`WorkVms.disk_figures`, WORK-DISK.md); none before the
-    work VMs of this process exist."""
+    """The work VMs' disk figures of the heartbeat's capacity (`WorkVms.disk_figures`, WORK-DISK.md) and the stopped
+    work VMs with the bytes they hold (`WorkVms.stopped_figures`, WORKVM-DELETED.md), the latter also while the free
+    space is not known; none before the work VMs of this process exist."""
     workvms = existing(context)
-    return {} if workvms is None else await workvms.disk_figures()
+    return {} if workvms is None else {**await workvms.disk_figures(), **await workvms.stopped_figures()}
 
 
 USAGE = usage

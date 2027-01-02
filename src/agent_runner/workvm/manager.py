@@ -56,7 +56,8 @@
   each key is asked from the hub and opened on this device, and the relay is ready (`SSH_RELAY` otherwise); a job that
   then does not start ends its forwarding at once (`not_started`). The keys never go to the VM.
 - **slots** (ADR-059 addendum 4, 05-runner.md section 3.7): a slot is held only by a VM that is not stopped (and by a
-  pool entry). A stopped VM keeps its disk in its slot's Lima home and starts again in that slot when the slot is
+  pool entry). No VM is kept stopped (ADR-5898): one that is stopped all the same holds its disk in its slot's Lima
+  home until the next idle pass deletes it, and starts again in that slot when a call comes first and the slot is
   free; a new VM prefers the free slot with the fewest stopped VMs. The queue (`queue`, mirrored in
   `runner.workvm_wait`) is FIFO: a request goes when every request before it is a stopped VM whose own slot another VM
   holds; a slot that becomes free wakes the waiting requests at once (`_wake`), not only at the next poll. The
@@ -683,9 +684,6 @@ class Settings:
     ssh_port_base: int
     test_mode: bool
     pool_size: int = 0
-    keep_stopped_seconds: int = 86_400
-    """How long a stopped VM keeps its disk before it is deleted (`decisions.idle.workvm_keep_stopped_s`, ADR-059
-    addendum 4)."""
     retired: frozenset[int] = frozenset()
     """Slots beyond `slots` that `workvm install` retired (HOT-57: their processes ended, the anchor blocks their
     account entirely; `service.retired_slots`). Only their VMs are marked deleted without Lima."""
@@ -960,6 +958,8 @@ class SlotState:
     held: int
     free: int
     stopped: int
+    """Work VMs that are stopped or whose deletion failed, and are not deleted yet (`WorkVms._left_over`): 0 in the
+    normal state (the alarm `agent-runner-workvm-stopped`)."""
     waiting: int
     memory_free_mib: int = 0
     """RAM a new work VM may still use (above the reserve, less room for one more workgroup VM)."""
@@ -1174,6 +1174,10 @@ class Deps:
     )
     """The RAM the VM of each of these slots holds, measured on the host and never asked of the guest
     (`service.footprints_of`); a slot it cannot tell is missing."""
+    allocated: Callable[[Sequence[WorkVm]], Awaitable[Mapping[str, int | None]]] = field(
+        default_factory=lambda: _no_allocated
+    )
+    """The bytes the disks of these VMs hold by VM ID (`service.held_bytes_of`); None or missing: not known."""
     refresh_disk: Callable[[], Awaitable[int]] = field(default_factory=lambda: _no_refresh_disk)
     """Ask the slots' wrappers again for what their VM disks hold (`service.SlotAllocations.refresh`, #1855), outside
     every lock: the daemon task `workvm_disk`; the number of slots asked."""
@@ -1785,6 +1789,10 @@ async def _no_footprints(_slots: Sequence[int]) -> Mapping[int, int]:
     return {}
 
 
+async def _no_allocated(_vms: Sequence[WorkVm]) -> Mapping[str, int | None]:
+    return {}
+
+
 async def _no_refresh_disk() -> int:
     return 0
 
@@ -1911,7 +1919,7 @@ class WorkVms:
         self.base_locks: dict[int, asyncio.Lock] = {}
         """Per slot: held while a clone is made from the slot's base and while its bases are deleted (`_base_lock`)."""
         self.guarding = False
-        """A round of the network guard ends VMs and has not renewed every keep time yet (`guard_pass`)."""
+        """A round of the network guard ends VMs and has not renewed the time of every stop yet (`guard_pass`)."""
         self.parked_deleting: set[str] = set()
         """Stopped VMs being deleted while another VM holds their slot (`_mark_deleting`): their resume waits."""
         self.places: dict[tuple[str, str], Place] = {}
@@ -3837,11 +3845,12 @@ class WorkVms:
         return True
 
     async def slot_state(self) -> SlotState:
-        """The slots now: held (a VM that is not stopped, a pool entry), free, the stopped VMs and the waiting
-        requests - and the capacity that decides: RAM a new work VM may use, CPU load, disk in use."""
+        """The slots now: held (a VM that is not stopped, a pool entry), free, the VMs that are stopped and not deleted
+        (`_left_over`) and the waiting requests - and the capacity that decides: RAM a new work VM may use, CPU load,
+        disk in use."""
         total = self.deps.settings.slots
         held = len(await records.used_slots(self.deps.db))
-        stopped = len(await records.live(self.deps.db, "stopped"))
+        stopped = len(await self._left_over())
         return SlotState(
             total,
             held,
@@ -4405,6 +4414,30 @@ class WorkVms:
             "workvm_disk_pool_mib": await self.deps.agent_pool_gib() * 1024,
         }
 
+    async def _left_over(self) -> list[WorkVm]:
+        """The work VMs that take disk of this device and work no more (ADR-5898): the stopped ones and those whose
+        deletion failed and is repeated by the next pass (`deleting` without a deletion under way), so a failure shows
+        until it is over. None in the normal state."""
+        return [
+            vm
+            for vm in await records.live(self.deps.db, "stopped", "deleting")
+            if vm.state == "stopped" or not self._lock(vm.id).locked()
+        ]
+
+    async def stopped_figures(self) -> dict[str, int]:
+        """The counters of the heartbeat's capacity about the work VMs of `_left_over`
+        (contracts/changes/WORKVM-DELETED.md): their number and the bytes their disks hold. A disk whose allocated bytes
+        are not known counts its whole size."""
+        left = await self._left_over()
+        held = await self.deps.allocated(left) if left else {}
+        whole = {vm.id: (vm.disk_gib or 0) * 1024**3 for vm in left}
+        return {
+            "work_vms_stopped": len(left),
+            "work_vms_stopped_bytes": sum(
+                size if (known := held.get(vm_id)) is None else known for vm_id, size in whole.items()
+            ),
+        }
+
     async def _drop_one_pooled(self, *, free_mib: int, need_mib: int, disk_short: bool) -> bool:
         """Give the slot, RAM and disk of the oldest `ready` pool entry back (a `starting` one belongs to the running
         refill) - when the disk is short or the RAM of all ready entries would make the request fit; False otherwise
@@ -4867,8 +4900,7 @@ class WorkVms:
 
     def _kept_for_hub(self, vm: WorkVm) -> bool:
         """Whether neither its age nor a lack of room may take the disk of the VM now: the guard keeps it
-        (`_disk_goes`), or its placement is just starting for the first time. No figure of this device shortens it,
-        neither its own keep time nor its room."""
+        (`_disk_goes`), or its placement is just starting for the first time. No figure of this device shortens it."""
         starts = vm.disk_proof == records.UNSTARTED and vm.placement in self.placed_deciding
         return starts or not self._disk_goes(vm)
 
@@ -4882,11 +4914,6 @@ class WorkVms:
         that still exists without a keep time), the disk of a placement once the hub no longer keeps it
         (`_kept_for_hub`)."""
         return vm.placement is None or not self._kept_for_hub(vm)
-
-    def _kept_whole(self, vm: WorkVm) -> bool:
-        """Whether the VM is stopped for the device's whole keep time (`decisions.idle.workvm_keep_stopped_s`)."""
-        keep = timedelta(seconds=self.deps.settings.keep_stopped_seconds)
-        return self.deps.now() - (vm.stopped_at or vm.last_used_at) >= keep
 
     async def _delete_parked(self, vm: WorkVm, *, reason: str, by: str | None) -> bool:
         """Delete a stopped VM whose slot another VM holds (`_mark_deleting`; called under the VM's lock), outside the
@@ -6016,8 +6043,8 @@ class WorkVms:
             changed.append(vm.id)
 
     async def give_back_pass(self) -> list[str]:
-        """Delete the stopped VMs only suspended sessions could use (`session_paused`), so their disk is free before
-        `decisions.idle.workvm_keep_stopped_s` passed: a VM that held nothing unsaved when it was stopped (`_unsaved`),
+        """Delete the stopped VMs only suspended sessions could use (`session_paused`), also when the idle pass did not
+        come to them: a VM that held nothing unsaved when it was stopped (`_unsaved`),
         while the session VMs whose workspaces hold its files are still there (after the loss of one, `vm_lost` of
         `sessions.service`, the work VM may hold the only copy), once the newest checkpoint of the sessions that work
         in it is complete and later than the last exchange of files (`Deps.checkpointed`). The next call after the
@@ -6291,7 +6318,7 @@ class WorkVms:
                 await records.update(self.deps.db, vm.id, expect=(vm.state,), state="stopping")
                 return vm.state != "stopping"
             await self._settle_runs(vm, ended=Ended(vm.id, vm.task_id, "stopped", "instance_not_running"))
-            stopped_at = current.stopped_at or self.deps.now()  # a start that failed renews no keep time
+            stopped_at = current.stopped_at or self.deps.now()  # a start that failed is no new stop
             stopped = await records.update(
                 self.deps.db, vm.id, expect=(vm.state,), state="stopped", stopped_at=stopped_at
             )
@@ -7439,8 +7466,8 @@ class WorkVms:
         a running or stopped VM is kept as it is; the slot pass settles it once Lima answers. A placed VM that still
         runs is stopped here: what ran in it was known to the former daemon only, so nothing goes on in it. The restart
         is the last use of one that ran, which tells it from one the device had stopped before
-        (`placed_target.PlacedTarget._asked`), also while its slot cannot be read. While that stop fails its row
-        keeps `stopped_at`, so its keep time counts from here."""
+        (`placed_target.PlacedTarget._left`), also while its slot cannot be read. While that stop fails its row
+        keeps `stopped_at`."""
         if not self._adoptable(vm):
             return False
         placed = self._placed_stop(vm)

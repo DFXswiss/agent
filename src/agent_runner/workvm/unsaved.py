@@ -1,6 +1,6 @@
 """What a work VM holds that its session's workspace lacks (docs/platform/spec/13-work-vm.md section 7): only a VM
-without such unsaved work is given back while its session is suspended (`WorkVms.give_back_pass`); any doubt keeps it,
-as a stopped VM until `decisions.idle.workvm_keep_stopped_s` passed.
+without such unsaved work is given back while its session is suspended (`WorkVms.give_back_pass`); any doubt leaves it
+to the idle pass, which deletes every stopped VM (ADR-5898).
 
 The looks run while the VM still runs, right before it is stopped (`WorkVms._unsaved`), together at most `LOOK_SECONDS`:
 

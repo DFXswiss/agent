@@ -773,7 +773,6 @@ def config(home: Path, **changes: Any) -> SimpleNamespace:
         "workvm_max_cpus": 8,
         "workvm_run_limit": None,
         "workvm_idle_seconds": 14400,
-        "workvm_keep_stopped_seconds": 7200,
         "workvm_pool_size": 1,
         "vm_class": "M6",  # the device's class (`vm.device_class`)
         "workvm_queue_seconds": 900,
@@ -961,7 +960,6 @@ def test_wiring_with_slot_accounts(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
         ssh_port_base=47200,
         test_mode=False,
         pool_size=1,
-        keep_stopped_seconds=7200,
     )
     assert deps.admission is admission.of(ctx)  # the device's one admission, shared with the workgroup VMs
     assert deps.admission.cpu_load_max == 0.85
@@ -2120,6 +2118,29 @@ def test_the_names_and_homes_of_a_slot(tmp_path: Path) -> None:
     (tmp_path / "vm" / "diffdisk").write_bytes(b"x" * 8192)
     assert (service.allocated_bytes_of(tmp_path / "vm") or 0) >= 8192
     assert service.allocated_bytes_of(tmp_path / "missing") is None
+
+
+def test_the_bytes_a_left_over_work_vm_holds(tmp_path: Path) -> None:
+    """ADR-5898: as the slot's wrapper answered them, or measured in the slot's Lima home in self mode; None where they
+    are not known."""
+    first: Any = SimpleNamespace(id="wvm-1", slot=0, lima_name="agent-wvm-1")
+    second: Any = SimpleNamespace(id="wvm-2", slot=5, lima_name="agent-wvm-2")
+    disk = tmp_path / "agent-wvm-1" / "diffdisk"
+    disk.parent.mkdir()
+    disk.write_bytes(b"x" * 8192)
+
+    async def held(measure: Any) -> dict[str, int | None]:
+        figures: dict[str, int | None] = await measure([first, second])
+        return figures
+
+    found = asyncio.run(held(service.held_bytes_of(lambda slot: str(tmp_path) if slot == 0 else None)))
+    assert (found["wvm-1"] or 0) >= 8192
+    assert found["wvm-2"] is None
+    answers = {(0, "agent-wvm-1"): 7}
+    asked = service.held_bytes_of(
+        lambda _slot: None, slot_allocated=lambda slot, names: {name: answers.get((slot, name)) for name in names}
+    )
+    assert asyncio.run(held(asked)) == {"wvm-1": 7, "wvm-2": None}
 
 
 def test_the_disk_task_s_refresh_asks_the_slot_wrappers_and_nothing_in_self_mode(

@@ -142,7 +142,8 @@ def test_the_defaults_of_decisions_stay_the_former_runner_defaults_below_the_dec
     """While the hub accepts runners that ignore `decisions` (`MINIMUM` below `DECISIONS_VERSION`, Review 1 of #1966),
     every platform and kind default the migrations store is the former runner default, so a runner of
     `DECISIONS_VERSION` and an older one run the same: a default may change only in the release that raises the
-    minimum."""
+    minimum. The time a stopped work VM was kept is no decision any more (ADR-5898 step 3): its stored row stays and is
+    not read, and the hub sends these runners its former default (`decisions.FORMER_KEEP`)."""
     if runner_version.MINIMUM >= runner_version.DECISIONS_VERSION:
         return
     with migrated_db.connect(migrated_db.owner_role) as connection:
@@ -152,7 +153,11 @@ def test_the_defaults_of_decisions_stay_the_former_runner_defaults_below_the_dec
     stored = {(row[0], row[1]): row[2] for row in rows}
     assert stored == FORMER_DEFAULTS
     # the hub's own copy, which `PUT /v1/platform/decisions` takes as the only allowed default meanwhile
-    assert dict(decisions.FORMER_DEFAULTS) == FORMER_DEFAULTS
+    kept: dict[tuple[str | None, str], object] = {
+        (None, f"idle.{name}"): value for name, value in decisions.FORMER_KEEP.items()
+    }
+    assert {**decisions.FORMER_DEFAULTS, **kept} == FORMER_DEFAULTS
+    assert not kept.keys() & decisions.FORMER_DEFAULTS.keys()
 
 
 REPO_ROOT = Path(__file__).resolve().parents[4]

@@ -939,7 +939,7 @@ def test_workvm_defaults_offer_no_work_vm(base: dict[str, str]) -> None:
     assert (cfg.workvm_slots_self, cfg.workvm_max_cpus) == (False, 8)
     assert cfg.cpu_load_max_percent is None  # the device's one admission: about 1-2 cores stay free
     assert (cfg.workvm_idle_seconds, cfg.workvm_queue_seconds, cfg.workvm_pool_size) == (600, 900, 1)
-    assert cfg.workvm_keep_stopped_seconds == 86400  # ADR-059 addendum 4
+    assert not hasattr(cfg, "workvm_keep_stopped_seconds")  # no work VM is kept stopped (ADR-5898)
     assert not hasattr(cfg, "workvm_disk_quota_gib")  # retired (#1855): the hub allocates the whole disk
     assert (cfg.workvm_ssh_port_base, cfg.workvm_template) == (47200, None)
     assert not any(name.startswith("AGENT_RUNNER_WORKVM_") for name in environment(cfg))
@@ -1012,7 +1012,6 @@ def test_only_a_persons_limit_holds_a_test_vm(base: dict[str, str]) -> None:
         ("idle.session_s", lambda cfg: cfg.session_idle_seconds),
         ("idle.vm_s", lambda cfg: cfg.vm_idle_seconds),
         ("idle.workvm_s", lambda cfg: cfg.workvm_idle_seconds),
-        ("idle.workvm_keep_stopped_s", lambda cfg: cfg.workvm_keep_stopped_seconds),
         ("idle.browser_s", lambda cfg: cfg.browser_idle_seconds),
         ("idle.mac_s", lambda cfg: cfg.mac_idle_seconds),
         ("idle.mac_lost_s", lambda cfg: cfg.mac_lost_seconds),

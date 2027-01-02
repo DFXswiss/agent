@@ -82,6 +82,7 @@
   "rule.agent-runner-outbox-backlog": "Meldungen des Agent-Runners warten auf den Hub",
   "rule.agent-runner-subscription-unmeasurable": "Abo lässt sich nicht messen",
   "rule.agent-runner-workvm-unresponsive": "Arbeits-VM antwortet nicht",
+  "rule.agent-runner-workvm-stopped": "Arbeits-VM ist gestoppt und nicht gelöscht",
   "rule.agent-runner-vm-memory": "VM hat zu wenig Arbeitsspeicher",
   "rule.agent-runner-vm-disk-low": "VM hat zu wenig Speicherplatz",
   "rule.agent-runner-workvm-boundary": "Abgrenzung der Arbeits-VMs nicht geladen",

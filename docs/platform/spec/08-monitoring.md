@@ -227,10 +227,11 @@ On the page of one device the groups of its VMs, each VM with its own memory lig
 A VM start that failed, a VM set aside after a failed restart (`broken`), a VM or work VM that does not answer and work VM steps that keep failing are events of the VM.
 They show at the VM, in the group "set aside" of the page of one device, and in the VM alerts of §5, which may name the device only as the place where it happened; a device list counts them only as neutral inventory.
 They are no device notice, set no device "needs attention" and change no device state or capacity.
-Five alerts of §5 count them per device, each a VM lifecycle alert counted at the device:
+Six alerts of §5 count them per device, each a VM lifecycle alert counted at the device:
 - `agent-runner-vm-start-failed` (failed VM and work VM starts, `sum by (server)`);
 - `agent-runner-workvm-steps-failing` (failed work VM steps, `sum by (server)`);
 - `agent-runner-workvm-unresponsive` (running work VMs that do not answer, `max by (server)`);
+- `agent-runner-workvm-stopped` (work VMs that are stopped and not deleted, `max by (server)`);
 - `agent-runner-vm-broken` (VMs set aside, `agent_runner_device_vms_broken` by `server`);
 - `agent-hub-device-start-failing` (the hub's count of a device's failed starts of sessions and work VMs, `max by (server, device)`), with which the scheduler takes a device whose starts keep failing out of the candidates for new sessions, moves and children and asks it last for a placed test run or work VM (`03-api.md` §4.6.2 point 8).
 
@@ -560,7 +561,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
 - Metric: `agent_runner_workvm_slots` (work VM slots: `held` by a work VM that is not stopped or a pool entry, `free`; only on a device with work VMs; ADR-059 addendum 4, 05-runner.md §3.7)
   - Type: gauge
   - Labels: `state`
-- Metric: `agent_runner_workvm_requests_waiting` (requests waiting for a work VM slot) / `agent_runner_workvm_stopped` (stopped work VMs: disk kept, no slot held)
+- Metric: `agent_runner_workvm_requests_waiting` (requests waiting for a work VM slot) / `agent_runner_workvm_stopped` (work VMs that run no more and are not deleted yet, a failed deletion included; 0 in the normal state, ADR-5898)
   - Type: gauge
   - Labels: –
 - Metric: `agent_runner_workvm_memory_free_bytes` (RAM a new work VM may use: above the host's base need - 4 GiB, or `MEMORY_RESERVE_MIB` -, less what workgroup VMs - also those starting - and work VMs hold, each with its host share of 208 MiB (05 §1.3.1); the device admission, 05 §3.8) / `agent_runner_workvm_cpu_load_ratio` (host 1-minute load per core, display only;
@@ -987,7 +988,7 @@ Where each rule counts under §1.2:
   - its accounts: `agent-runner-github-identity-foreign`, `agent-runner-github-quota-low`, `agent-runner-subscription-unmeasurable`.
 - VM and session alerts (the device in their labels is only the place):
   - inside a VM or session: `agent-runner-vm-probe-failed`, `agent-runner-vm-memory`, `agent-runner-vm-disk-low`, `agent-runner-guest-memory-high`, `agent-runner-guest-memory-growing`, `agent-runner-session-oom`, `agent-runner-agent-start-timeout`;
-  - the VM lifecycle alerts counted at the device of §1.2: `agent-runner-vm-start-failed`, `agent-runner-workvm-steps-failing`, `agent-runner-workvm-unresponsive`, `agent-runner-vm-broken`, `agent-hub-device-start-failing`.
+  - the VM lifecycle alerts counted at the device of §1.2: `agent-runner-vm-start-failed`, `agent-runner-workvm-steps-failing`, `agent-runner-workvm-unresponsive`, `agent-runner-workvm-stopped`, `agent-runner-vm-broken`, `agent-hub-device-start-failing`.
 - Hub alerts (no device): every other `agent-hub-*` rule.
 
 The rules:
@@ -1152,6 +1153,9 @@ The rules:
 - Rule: `agent-runner-workvm-unresponsive` (critical, HOT-45)
   - Expression (sketch): `max by (server) (agent_runner_workvm_unresponsive) > 0` (running work VMs whose control channel has not answered for 2 minutes, 13-work-vm.md §7; the runner counts the two minutes itself)
   - For: 0m
+- Rule: `agent-runner-workvm-stopped` (warning, ADR-5898)
+  - Expression (sketch): `max by (server) (agent_runner_workvm_stopped) > 0` (a work VM that did its work is deleted completely, 13-work-vm.md §7, so a stopped one that stays is a deletion that failed or is held; log lines `runner.workvm delete_failed` and `runner.workvm disk_held` name it)
+  - For: 5m (the next pass of the runner deletes it first)
 - Rule: `agent-runner-self-check-failed` (critical)
   - Expression (sketch): `sum by (server)(increase(agent_runner_device_self_check_failures_total[15m])) + sum by (server)(increase(agent_runner_device_self_restarts_total{reason!~"vm_class|decisions"}[15m])) + <planned> > 0`,
     where `<planned>` is `clamp_min(sum by (server)(increase(agent_runner_device_self_restarts_total{reason=~"vm_class|decisions"}[1h])) - 2.5, 0)` (0 for a device without such series).
@@ -1634,7 +1638,7 @@ The catalogue is `agent_hub.alerts.rules.RULES`; `tests/platform/hub/alerts/test
   `agent-hub-pulls-read-slow` takes its threshold from the default maximum (`agent_hub.http.maximum`).
 - The hub samples these figures once a minute, Grafana's source every 15 s: a condition shorter than a minute can be seen by one of them alone.
 
-**The rules the hub evaluates (35).**
+**The rules the hub evaluates (36).**
 
 | Rules | Input in the hub |
 |---|---|
@@ -1642,6 +1646,7 @@ The catalogue is `agent_hub.alerts.rules.RULES`; `tests/platform/hub/alerts/test
 | `agent-runner-hub-disconnected` | the connection of each active platform device |
 | `agent-runner-vm-broken` | the VMs set aside in the newest samples of a device |
 | `agent-runner-vm-memory` | the memory alarms of a VM's newest sample |
+| `agent-runner-workvm-stopped` | the stopped work VMs in the capacity of a device with a fresh sample (`work_vms_stopped`) |
 
 A sample counts for these rules while it is fresh; a device without one has no value.
 `agent-hub-database-growth` is `no_data` until the hub has kept the size of the database for a day.

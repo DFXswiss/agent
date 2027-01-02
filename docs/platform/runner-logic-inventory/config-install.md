@@ -122,10 +122,10 @@
 
 ### MI-03  Idle and lost timeouts that pause, stop or release work
 - where: `src/agent_runner/config.py` `_INTEGERS` (149-153, 173, 176, 178); used in `prompts/deliver.py` (1103), `subagents/controller.py` (951), `vm/lifecycle.py` (1465, 1646), `vm/pool.py` (188, 204), `workvm/service.py` (137, 707, 713), `mac/service.py` (135, 137)
-- names: `agent_runner.config:Config.session_idle_seconds`, `agent_runner.config:Config.vm_idle_seconds`, `agent_runner.config:Config.workvm_idle_seconds`, `agent_runner.config:Config.workvm_keep_stopped_seconds`, `agent_runner.config:Config.browser_idle_seconds`, `agent_runner.config:Config.mac_idle_seconds`, `agent_runner.config:Config.mac_lost_seconds`
+- names: `agent_runner.config:Config.session_idle_seconds`, `agent_runner.config:Config.vm_idle_seconds`, `agent_runner.config:Config.workvm_idle_seconds`, `agent_runner.config:Config.browser_idle_seconds`, `agent_runner.config:Config.mac_idle_seconds`, `agent_runner.config:Config.mac_lost_seconds`
 - kind: threshold, schedule, local-state
-- decides: After how long an idle session is suspended, an idle VM stopped, an idle work VM stopped and a stopped one deleted, a browser torn down, and a dedicated Mac released or declared lost.
-- inputs: `SESSION_IDLE_SECONDS` (1800), `VM_IDLE_SECONDS` (1800), `WORKVM_IDLE_SECONDS` (600), `WORKVM_KEEP_STOPPED_SECONDS` (86400), `BROWSER_IDLE_SECONDS` (600), `MAC_IDLE_SECONDS` (3600), `MAC_LOST_SECONDS` (300), and the device's clock.
+- decides: After how long an idle session is suspended, an idle VM stopped, an idle work VM deleted, a browser torn down, and a dedicated Mac released or declared lost.
+- inputs: `SESSION_IDLE_SECONDS` (1800), `VM_IDLE_SECONDS` (1800), `WORKVM_IDLE_SECONDS` (600), `WORKVM_KEEP_STOPPED_SECONDS` (86400, gone with ADR-5898 step 3), `BROWSER_IDLE_SECONDS` (600), `MAC_IDLE_SECONDS` (3600), `MAC_LOST_SECONDS` (300), and the device's clock.
 - hub knows today: The outcome (state changes reported afterwards); nothing of the timeouts.
 - two devices differ: A work VM with unsaved files is deleted after a day on one device and kept a month on another; sessions pause at different times; the session rules promise fixed figures (30 minutes, 10 minutes) that a device setting can silently break.
 - verdict: moves

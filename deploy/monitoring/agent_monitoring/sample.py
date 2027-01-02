@@ -185,7 +185,7 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
         total=4,
         held=4 if capacity_low else 2,
         free=0 if capacity_low else 2,
-        stopped=1,
+        stopped=0,
         waiting=0,
         memory_free_mib=0 if capacity_low else 16384,
         cpu_load=0.25,

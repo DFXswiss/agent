@@ -2,9 +2,9 @@
 (ADR-820, rule E-76; work package WP-00 of `docs/platform/runner-logic-inventory/work-packages.md`).
 
 The hub sends them in the field `decisions` of `GET /v1/device/state` (`agent_hub.device.decisions`): `vm_size`
-`{cpus, memory_mib, disk_gib}`, `idle` `{session_s, vm_s, workvm_s, workvm_keep_stopped_s, browser_s, mac_s,
-mac_lost_s}`, `queue` `{workvm_s, mac_s}`, `pool` `{session, workvm}`, `workvm` `{max_size,
-max_size_by_person}`, `context` `{interval_s, workspace_mib, transcript_mib, wait_s}`, `log_max_mib`,
+`{cpus, memory_mib, disk_gib}`, `idle` `{session_s, vm_s, workvm_s, browser_s, mac_s, mac_lost_s}`,
+`queue` `{workvm_s, mac_s}`, `pool` `{session, workvm}`, `workvm` `{max_size, max_size_by_person}`,
+`context` `{interval_s, workspace_mib, transcript_mib, wait_s}`, `log_max_mib`,
 `browser` `{live_max_kbps, search_url}`, `guest_operator_root`, `default_models` `{opus, sonnet}` (the first program's
 default models, decisions/CLI-355.md decision 9; `agent_runner.sessions.start.model_body`) and `model_guest_changes`
 `{model_id: change}` (the guest change
@@ -78,7 +78,6 @@ LEAVES: Mapping[str, Leaf] = {
     "idle.session_s": _integer(60, 604_800),
     "idle.vm_s": _integer(60, 604_800),
     "idle.workvm_s": _integer(60, 604_800),
-    "idle.workvm_keep_stopped_s": _integer(600, 2_592_000),
     "idle.browser_s": _integer(60, 3600),
     "idle.mac_s": _integer(60, 604_800),
     "idle.mac_lost_s": _integer(30, 86_400),

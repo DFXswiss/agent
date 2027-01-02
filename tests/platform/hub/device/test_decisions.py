@@ -253,10 +253,24 @@ def test_the_idle_times_of_session_vms_give_way_while_sessions_wait_for_room() -
         request = decisions.DecisionRequest(cast(Any, None), stored, "platform", None, waits=waits)
         return decisions.FIELDS["idle"](request)
 
-    assert named(waits=False) == {"session_s": 1800, "vm_s": 120, "workvm_s": 600}
-    assert named(waits=True) == {"session_s": decisions.PRESSURE_IDLE_SECONDS, "vm_s": 120, "workvm_s": 600}
+    rest = {"vm_s": 120, "workvm_s": 600, **decisions.FORMER_KEEP}
+    assert named(waits=False) == {"session_s": 1800, **rest}
+    assert named(waits=True) == {"session_s": decisions.PRESSURE_IDLE_SECONDS, **rest}
     for name in decisions.GIVES_WAY:
         decisions.check(f"idle.{name}", decisions.PRESSURE_IDLE_SECONDS)  # within the bounds a device takes
+
+
+def test_the_former_keep_time_of_a_stopped_work_vm_is_no_decision(fleet: Fleet) -> None:
+    """ADR-5898 step 3: no work VM is kept stopped, so nothing sets the time and a stored value of it changes nothing.
+    A runner before that still gets its former default (`FORMER_KEEP`)."""
+    former = "idle.workvm_keep_stopped_s"
+    assert former not in decisions.LEAVES
+    with pytest.raises(decisions.DecisionInvalid, match=f"{former} is no"):
+        _write(fleet, former, 600)
+    fleet.execute("UPDATE hub.device_decision SET value = '600' WHERE field = %s", former)
+    assert _whole(fleet, _platform(fleet))["decisions"]["idle"]["workvm_keep_stopped_s"] == 86_400
+    without = decisions.DecisionRequest(cast(Any, None), {}, "platform", None)
+    assert decisions.FIELDS["idle"](without) is decisions.OMIT
 
 
 def test_compose_of_an_unknown_device_names_nothing(fleet: Fleet) -> None:

@@ -153,7 +153,8 @@ MOVED_TO_HUB = (
 reads them and holds no default for them: a set one changes nothing, is listed in `Config.moved` and named once at the
 daemon's start (`runner.config_moved name=<NAME>`), like `REMOVED_CAPACITY_SETTINGS` - never `config_invalid`, because
 the installation itself wrote some of them into every device's service environment (`GUEST_OPERATOR_ROOT` with
-`service install --profile`), so a refusal would stop every daemon at the update. `environment` writes none of them."""
+`service install --profile`), so a refusal would stop every daemon at the update. `environment` writes none of them.
+`WORKVM_KEEP_STOPPED_SECONDS` has no decision any more either: no work VM is kept stopped (ADR-5898)."""
 
 # Every name of section 1.3 plus VM_PREFIX (ADR-027 section 7). A variable with the prefix that is not listed is
 # refused, so a typo never silently falls back to a default.
@@ -476,13 +477,8 @@ class Config:
 
     @property
     def workvm_idle_seconds(self) -> int:
-        """An idle work VM is stopped after this (`idle.workvm_s`, ADR-059 addendum 4)."""
+        """An idle work VM is deleted after this (`idle.workvm_s`, ADR-5898)."""
         return int(decisions.require("idle.workvm_s"))
-
-    @property
-    def workvm_keep_stopped_seconds(self) -> int:
-        """A stopped work VM is deleted after this (`idle.workvm_keep_stopped_s`)."""
-        return int(decisions.require("idle.workvm_keep_stopped_s"))
 
     @property
     def browser_idle_seconds(self) -> int:

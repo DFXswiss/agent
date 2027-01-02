@@ -7486,7 +7486,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     A grant on another device, a live placement or a size of another class makes it judged anew in the caller's class, and its unstarted placement ends `cancelled` with the reason `withdrawn`.
     A `close` ends that placement too, and a closed ticket whose VM started on a placement answers that placement.
     While another transaction holds the row of such a closed ticket, its `poll` on this path answers `waiting` with `poll_after_ms` 250 and names no placement, and the hub's worker or the next poll settles the placement.
-    That answer names the placement's state and reason as they are: `running` while its VM runs, `stopped` while its target only keeps the disk, and `placed` or `accepted` during a resume.
+    That answer names the placement's state and reason as they are: `running` while its VM runs, and for a placement from before ADR-5898 step 3 `stopped` until the hub ended it, or `placed` or `accepted` during a resume that was under way.
     Once the placement ended it names the end: `ended`, `lost` with `device_lost` once its target's lease ran out, or `cancelled` with the reason of whoever ended it.
     A closed ticket whose VM never started on a placement answers `closed`.
     While the switch is off the job `workplace.switched_off` ends every placement still running, `cancelled` with the reason `switched_off`, a stopped one as well; one that ended before keeps its state and reason.
@@ -7498,16 +7498,16 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     A placement in production needs the release into `main`, its rollout and runners of `KEPT_DISK_VERSION` or newer on both devices.
 - Endpoint: `POST /v1/device/work-placements/report` **(ML-18)**
   - Right: device, `device` (the placement's target, else `404 not_found`); served whether the feature `work_vm_anywhere` is on or off, so a placement made while it was on is settled after it went off (the switch gates only new placements)
-  - Request → Response: body `{placement_id, event, reason?, resumed_at?}` (`event` `accepted`: it obtained the VM, `refused` with a reason, `alive`, `started`: the VM booted, `stopped`: it had stopped the VM and keeps the disk, `ending`: it can serve the VM no more and asks for the end, `ended`: it deleted the VM) → `{state, kept_until?}`: the placement's state after the report.
+  - Request → Response: body `{placement_id, event, reason?, resumed_at?}` (`event` `accepted`: it obtained the VM, `refused` with a reason, `alive`, `started`: the VM booted, `stopped` of an older runner: it had stopped the VM, `ending`: it can serve the VM no more and asks for the end, `ended`: it deleted the VM) → `{state, kept_until?}`: the placement's state after the report.
     A live placement whose source no longer holds it (its session ends, its task closed, or before the start its ticket's time lapsed) ends `cancelled` on this report; a report of a placement that ended answers its state, and the target deletes the VM.
     A placement that does not run yet does not start on a target whose runner fell below `agent_hub.device.runner_version.KEPT_DISK_VERSION` or is unknown, whatever the target received before.
     Every report of it but `refused` and `ended`, also `started`, ends a first start `cancelled` with the reason `withdrawn` and gives its ticket back.
-    Every report of such a resume but `ended` puts it back to `stopped` with the reason `device_outdated` and its first `kept_until`.
-    A report of a stopped placement answers `stopped`: the target ends the VM and keeps its disk; `ended` then says that the disk is gone and ends the placement.
-    `refused` of a resume (a placement with `kept_until`, below) puts it back to `stopped`, never to another device.
-    `stopped` of a running placement (contracts/changes/ML-18-KEPT-OVER-RESTART.md) holds it as `stop` of its source does, `kept_until` counted from the report; for one that does not run yet it is `400 request_invalid`.
-    `ending` of a running placement (contracts/changes/ML-18-END-DECIDED-AT-HUB.md) ends it `ended`, under the lock a stop and a resume take; every other placement keeps its state and answers it, so the target deletes the disk only after `ended`.
-    An answer `stopped` carries `kept_until`, until when the target keeps the disk; it is left out only while a newer attempt runs, whose disk has no such time.
+    No disk of a stopped VM is kept (contracts/changes/WORKVM-DELETED.md).
+    `ending` of a running placement (contracts/changes/ML-18-END-DECIDED-AT-HUB.md) ends it `ended`, under the lock a stop takes, and so does `stopped` of an older runner; the target then deletes the VM with its disk.
+    Every other placement keeps its state on `ending` and answers it; `stopped` of one that does not run yet is `400 request_invalid`.
+    A placement that is still `stopped` from before ends `cancelled` with the reason `keep_expired` on every report but `ended`, which ends it `ended`.
+    A resume that was under way (a placement with `kept_until`) ends `cancelled` with its reason when its target reports `refused`, or `device_outdated` with every report but `ended` of a target whose runner fell below the version.
+    An answer `stopped`, with `kept_until` where the placement has one, is given to a report of an older attempt alone.
     The optional `resumed_at` names the resume the report belongs to, as `work_placements` named it, and is left out for the first start.
     A report of an older attempt changes nothing and answers `stopped` until the placement ended.
     Stored in `hub.work_placement` (no audit row of its own: the generic `request.write`; its history in `hub.row_history`).
@@ -7522,21 +7522,13 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     A stopped placement and one being resumed count as a running one here: the source names them too.
     `standing` lists `{placement_id, placement_state, reason}` of every named placement of the caller whose VM ran once, as the poll of its closed work start answers it.
     It leaves out one the source has to poll: a VM that starts or resumes, a running one whose target fell silent past its lease (that poll ends it `lost`), and one of a session or task that is over.
-  - Request → Response, third form: body `{placement_id, action, resumed_at?}` (`stop`, `resume`) → `{state, kept_until, reason, resumed_at}` (contracts/changes/ML-18-STOPPED-PLACEMENTS.md): the VM stops and its target keeps the disk, or the target starts that disk again.
-    `stop` of a running placement: `stopped`, and `kept_until` is now plus the target's `decisions.idle.workvm_keep_stopped_s` (24 hours by default); a repeated stop, and one of a resume whose VM does not run yet, keep the first `kept_until`.
-    `resume` of a stopped placement: `placed` on the same target with `kept_until` still set until the VM runs; the target's physical check decides about the room, and the source polls its closed work start for `running`.
-    A refusal, a lease that ran out before the VM ran (`device_lost`), or a VM that does not run 5 minutes after the resume (`start_timeout`, also while the target reports) answers that poll `stopped` with the reason.
-    So does a target whose runner fell below `KEPT_DISK_VERSION` or is unknown before the VM ran (`device_outdated`).
-    The first `kept_until` stays then; the poll does not carry it, only the answer of a stop or a resume and the target's `work_placements` do.
-    At once and without a change the resume is answered `stopped` with `device_offline` for a target the hub does not see online, and with `device_outdated` for one whose runner is below `KEPT_DISK_VERSION` or unknown, or without `work.placed`.
-    `resumed_at` is the time of the newest resume and never repeats; the source names the last one it knows, none before the first.
-    A stop or a resume with an older value changes nothing and answers the placement as it is, so a source without an answer repeats its resume with the same value before it stops the VM.
-    A repeated stop of a stopped placement moves `resumed_at` on by one millisecond without a resume (one millisecond after the placement before the first resume): a resume sent before that stop and delivered after it names an older value and starts nothing, also when the target was offline meanwhile.
-    No resume ever moves to another device or gets a new disk.
-    Both answer an end instead when the disk is not kept any more: `cancelled` with `task_closed`, `session_ended`, `keep_expired` or, for a resume while the switch is off, `switched_off`, or how the placement ended before.
-    From `kept_until` on a stop or a resume of a stopped placement is `keep_expired`, also before the job below ran, and so is a stop that gives up a resume; a resume nobody stops may still reach its VM.
+  - Request → Response, third form: body `{placement_id, action, resumed_at?}` (`stop`, `resume`) → `{state, kept_until, reason, resumed_at}` (contracts/changes/ML-18-STOPPED-PLACEMENTS.md as amended by contracts/changes/WORKVM-DELETED.md).
+    `stop` ends a running placement: `cancelled` with the reason `stopped`; its target deletes the VM with its disk once its desired state no longer lists the placement, also when it was offline meanwhile.
+    `resume` starts nothing: a placement that is still `stopped` from before ends `cancelled` with `keep_expired`, and every other one answers as it stands, so the source asks for a new work VM.
+    Both answer the end when the placement is over: `cancelled` with `task_closed` or `session_ended`, or how it ended before.
+    `resumed_at` names the newest resume from before the change; a stop with an older value changes nothing and answers the placement as it is.
     A placement whose VM never ran is `400 request_invalid`.
-    The job `workplace.kept` ends a stopped placement for the same first three reasons within a minute, and puts a resume nobody asks about back to `stopped`; its target deletes the disk once its desired state no longer lists the placement, also when it was offline meanwhile.
+    The job `workplace.kept` ends within a minute every placement that is still `stopped`, whatever its `kept_until` says, and a resume that was under way whose target fell silent (`device_lost`) or whose VM does not run 5 minutes after it began (`start_timeout`).
 - Endpoint: `POST /v1/device/run-placements/report` **(ADR-1776)**
   - Right: device, `device` (the attempt's target, else `404 not_found`); only while the feature `placed_test_runs` is on, else no route (`404`)
   - Request → Response: body `{placement_id, event, reason?, token?, outcome?}` (`event` `accepted`, `refused`, `alive`, `started` with a fresh 32-hex `token`, `ended` with the run's `outcome`) → `{state, go, keep_until?}`: the attempt's state after the report, `go: true` only to the one start of the operation (again to the same token).

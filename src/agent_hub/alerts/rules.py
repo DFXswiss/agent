@@ -74,12 +74,14 @@ class NoData(Exception):
 @dataclass(frozen=True)
 class Devices:
     """What the devices reported: each active platform device with since when its connection is lost (None while it
-    stands), each device with a fresh sample and its VMs set aside, and each fresh VM (device, VM, kind) with whether
-    its memory raised an alarm."""
+    stands), each device with a fresh sample and its VMs set aside, each fresh VM (device, VM, kind) with whether
+    its memory raised an alarm, and each device with a fresh sample and its work VMs that are stopped and not
+    deleted."""
 
     connected: Mapping[str, datetime | None] = field(default_factory=dict)
     set_aside: Mapping[str, int] = field(default_factory=dict)
     memory: Mapping[tuple[str, str, str], bool] = field(default_factory=dict)
+    stopped: Mapping[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -469,6 +471,13 @@ def _set_aside(inputs: Inputs) -> Series:
     return {labels_of({"device": device}): float(count) for device, count in inputs.devices.set_aside.items()}
 
 
+def _stopped_vms(inputs: Inputs) -> Series:
+    """The work VMs that are stopped and not deleted per device with a fresh sample (ADR-5898 section 2)."""
+    if not inputs.devices.stopped:
+        raise NoData(NO_SERIES)
+    return {labels_of({"device": device}): float(count) for device, count in inputs.devices.stopped.items()}
+
+
 def _short_of_memory(inputs: Inputs) -> Series:
     """1 for a VM whose newest fresh sample raised a memory alarm, 0 for the others."""
     if not inputs.devices.memory:
@@ -712,6 +721,7 @@ RULES = (
     _runner("outbox-backlog", "Agent runner outbox waits for the hub", "warning", "gt", 50, 15 * MINUTE),
     _runner("subscription-unmeasurable", "Agent subscription not measurable", "warning", "gt", 1800, 0),
     _runner("workvm-unresponsive", "Agent work VM does not answer", "critical", "gt", 0, 0),
+    _runner("workvm-stopped", "Agent work VM stopped and not deleted", "warning", "gt", 0, 5 * MINUTE, _stopped_vms),
     _runner("vm-memory", "Agent VM short of memory inside", "warning", "gt", 0, 5 * MINUTE, _short_of_memory),
     _runner("vm-disk-low", "Agent VM short of disk inside", "critical", "gt", 0, 5 * MINUTE),
     _runner("workvm-boundary", "Agent work VM boundary not loaded", "critical", "gt", 0, 0),

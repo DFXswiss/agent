@@ -1,0 +1,13 @@
+{
+  "type": "heartbeat",
+  "capacity": {
+    "vm_memory_budget_mib": 491520,
+    "vm_memory_used_mib": 16384,
+    "pool_ready": 2,
+    "work_vms_running": 1,
+    "work_vms_stopped": 2,
+    "work_vms_stopped_bytes": 38654705664
+  },
+  "sessions": [],
+  "vms": []
+}

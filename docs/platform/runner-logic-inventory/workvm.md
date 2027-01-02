@@ -238,9 +238,9 @@
 
 ### WV-15  Idle stop and deletion of stopped VMs
 - where: `src/agent_runner/workvm/manager.py` `WorkVms.idle_pass` (2723), `WorkVms._idle_one` (2745), `WorkVms._expired` (3958), `WorkVms.stop` (2509)
-- names: `agent_runner.workvm.manager:WorkVms.idle_pass`, `agent_runner.workvm.manager:WorkVms._idle_one`, `agent_runner.workvm.manager:Settings.idle_seconds`, `agent_runner.workvm.manager:Settings.keep_stopped_seconds`, `agent_runner.config:Config.workvm_idle_seconds`, `agent_runner.config:Config.workvm_keep_stopped_seconds`, `agent_runner.workvm.manager:WorkVms.last_call`
+- names: `agent_runner.workvm.manager:WorkVms.idle_pass`, `agent_runner.workvm.manager:WorkVms._idle_one`, `agent_runner.workvm.manager:Settings.idle_seconds`, `agent_runner.config:Config.workvm_idle_seconds`, `agent_runner.workvm.manager:WorkVms.last_call`
 - kind: threshold, schedule, local-state
-- decides: stops a VM after `WORKVM_IDLE_SECONDS` (600) without a call or job and deletes a stopped VM with its disk after `WORKVM_KEEP_STOPPED_SECONDS` (86400).
+- decides: deletes a VM with its disk after the hub's `idle.workvm_s` (600) without a call or job, and a stopped one that still exists with the next pass (ADR-5782, ADR-5898 step 3).
 - inputs: device settings, the device's wall clock, `last_used_at` and in-memory `last_call`.
 - hub knows today: nothing of the thresholds; the outcome through the meter.
 - two devices differ: the same task keeps its installed VM for a day on one device and loses it earlier on another; the billed runtime differs.
@@ -248,7 +248,7 @@
 - why: the hub sends the idle and keep times (or the stop and delete orders); the device reports last use and carries out.
 - adr538: none
 - risk: high
-- since WP-00 (2026-12-21, #1966): the hub sends `decisions.idle.workvm_s` and `decisions.idle.workvm_keep_stopped_s`; the two settings are not read.
+- since WP-00 (2026-12-21, #1966): the hub sends `decisions.idle.workvm_s`; the former settings are not read, and there is no keep time any more (ADR-5898 step 3).
 - since #2959 (2026-12-26): `WorkVms.give_back_pass` deletes the stopped VM of a suspended session earlier when it held nothing unsaved (`agent_runner.workvm.unsaved`) and the session's checkpoint is complete; the device decides it, because only it sees the content of the VM, and it only shortens the hub's keep time.
 
 ### WV-16  Warm pool

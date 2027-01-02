@@ -19,6 +19,7 @@ from unittest import mock
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub import signals
 from agent_hub.alerts import evaluate as judge
@@ -385,6 +386,35 @@ def test_a_vm_set_aside_after_a_failed_restart_fires_by_its_sample(watch: Watch,
         [row] = of(read(reader), "agent-runner-vm-broken")
         assert (row["state"], row["labels"], row["value"]) == expected
         watch.hub.clock.advance(60)
+
+
+def test_a_stopped_work_vm_fires_after_five_minutes_by_the_devices_capacity(watch: Watch, tmp_path: Path) -> None:
+    """ADR-5898 section 2: the count of a device's heartbeat is judged while the device reports samples; a runner that
+    reports no count, or a device that went silent, proves nothing and is never shown as in order."""
+    reader, device = admin(watch), watch.shared
+    name = "agent-runner-workvm-stopped"
+
+    def judged(count: int | None) -> dict[str, Any]:
+        capacity = {"vm_memory_budget_mib": 1, "vm_memory_used_mib": 0, "pool_ready": 0}
+        if count is not None:
+            capacity["work_vms_stopped"] = count
+        watch.desk.execute("UPDATE hub.device SET capacity = %s WHERE id = %s", Jsonb(capacity), device.id)
+        watch.sample("device", device.id, device)
+        evaluate(watch, tmp_path)
+        [row] = of(read(reader), name)
+        watch.hub.clock.advance(60)
+        return row
+
+    assert (judged(None)["state"], judged(None)["reason"]) == ("no_data", rules.NO_SERIES)
+    assert [(row["state"], row["value"]) for row in [judged(0)]] == [("ok", 0)]
+    rows = [judged(2) for _ in range(6)]
+    assert [row["state"] for row in rows] == ["pending"] * 5 + ["firing"]
+    assert (rows[-1]["labels"], rows[-1]["value"], rows[-1]["severity"]) == ({"device": device.id}, 2, "warning")
+    assert judged(0)["state"] == "ok"
+    watch.hub.clock.advance(SAMPLE_SECONDS)
+    evaluate(watch, tmp_path)
+    [row] = of(read(reader), name)
+    assert (row["state"], row["reason"]) == ("no_data", rules.NO_SERIES)
 
 
 @pytest.fixture

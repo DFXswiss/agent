@@ -146,6 +146,21 @@ def test_without_the_size_or_the_disk_figures_there_is_no_figure(figures: dict[s
     assert free_share(30, 40, figures) == Free(None, None, 700, 600, None)
 
 
+@pytest.mark.parametrize("counter", ["work_vms_stopped", "work_vms_stopped_bytes"])
+def test_the_stopped_work_vms_are_capacity_counters_of_the_contract(counter: str) -> None:
+    """The device reports its stopped work VMs and the bytes they hold (WORKVM-DELETED.md): the hub's parser accepts
+    both, the stored capacity keeps and serves them, and they change neither the free figure nor the room."""
+    assert counter in OPTIONAL_CAPACITY_KEYS
+    assert counter in OPTIONAL_KEYS
+    with_it, without = ({**disk(100, 20), **more} for more in ({counter: 7}, {}))
+    assert Capacity.of(with_it).json() == {**Capacity.of(without).json(), counter: 7}
+    assert free_share(30, 40, with_it) == free_share(30, 40, without)
+    capacity = json.loads((ROOT / "contracts" / "common.json").read_text())["$defs"]["capacity"]
+    assert counter in capacity["properties"]
+    assert counter in capacity["anyOf"][0]["properties"]
+    assert counter in capacity["anyOf"][1]["propertyNames"]["enum"]
+
+
 def test_the_size_is_a_capacity_counter_of_the_contract() -> None:
     """The device reports `disk_container_size_mib` in its heartbeat (FREE-FIGURE.md): the hub's parser accepts it,
     the stored capacity keeps and serves it, and the contract names it in the capacity and in both of its forms."""

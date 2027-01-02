@@ -30,6 +30,7 @@ DEVICE_SERIES = {
     "agent_runner_device_hub_connected": "connected",
     "agent_runner_device_vms_broken": "set_aside",
     "agent_runner_vm_memory_alarm": "memory",
+    "agent_runner_workvm_stopped": "stopped",
 }
 """The runner's metrics whose value the hub holds as well, and the input that carries it."""
 
@@ -158,12 +159,15 @@ def _devices(
     connected: dict[str, datetime | None] = {}
     set_aside: dict[str, int] = {}
     memory: dict[tuple[str, str, str], bool] = {}
+    stopped: dict[str, int] = {}
     for name, labels, value in now:
         kind, device = DEVICE_SERIES[name], labels["server"]
         if kind == "connected":
             connected[device] = None if value == 1 else before.get(device) or EPOCH + timedelta(minutes=minute)
         elif kind == "set_aside":
             set_aside[device] = int(value)
+        elif kind == "stopped":
+            stopped[device] = int(value)
         else:
             memory[(device, labels["vm"], labels["kind"])] = value == 1
-    return rules.Devices(connected, set_aside, memory)
+    return rules.Devices(connected, set_aside, memory, stopped)

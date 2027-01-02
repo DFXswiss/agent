@@ -206,6 +206,7 @@ SPEC_RULES = {
     "agent-runner-outbox-backlog": "15m",  # ADR-062: a conflict the hub answers too slowly holds the outbox
     "agent-runner-subscription-unmeasurable": "0m",
     "agent-runner-workvm-unresponsive": "0m",  # HOT-45: the runner counts the two minutes
+    "agent-runner-workvm-stopped": "5m",  # ADR-5898: a pass of the runner deletes it first
     "agent-runner-vm-memory": "5m",  # 08 section 1.1
     "agent-runner-vm-disk-low": "5m",  # ADR-539: the guest frees space itself first
     "agent-runner-workvm-boundary": "0m",  # HOT-57: the runner checks every minute itself
@@ -505,6 +506,13 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     assert evaluator("agent-runner-github-quota-low") == {"type": "lt", "params": [0.2]}
     assert expr("agent-runner-hub-unreachable") == "max by (server, lane) (agent_runner_hub_unreachable_seconds)"
     assert evaluator("agent-runner-hub-unreachable") == {"type": "gt", "params": [600]}
+
+
+def test_a_stopped_work_vm_raises_an_alert_per_device() -> None:
+    """ADR-5898: zero stopped work VMs is the normal state, so one that stays is an alert of its device."""
+    data = rules(alert_doc())["agent-runner-workvm-stopped"]["data"]
+    assert " ".join(data[0]["model"]["expr"].split()) == "max by (server) (agent_runner_workvm_stopped)"
+    assert data[2]["model"]["conditions"][0]["evaluator"] == {"type": "gt", "params": [0]}
 
 
 def test_the_restart_rule_reads_what_the_hub_writes() -> None:

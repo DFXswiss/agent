@@ -1294,6 +1294,31 @@ def disk_measured_of(
     return disk_measured_now
 
 
+def held_bytes_of(
+    work_home: Callable[[int], str | None],
+    *,
+    slot_allocated: Callable[[int, Sequence[str]], Mapping[str, int | None]] | None = None,
+) -> Callable[[Sequence[WorkVm]], Awaitable[dict[str, int | None]]]:
+    """`Deps.allocated` of the device (ADR-5898): per work VM ID the bytes its disk holds now, None where they are not
+    known. Read like the disks of `disk_measured_of`: as the slot's wrapper last answered them (`slot_allocated`), and
+    in self mode measured in the slot's Lima home `work_home(slot)`."""
+
+    def read(vms: Sequence[WorkVm]) -> dict[str, int | None]:
+        found: dict[str, int | None] = {}
+        for vm in vms:
+            if slot_allocated is not None:
+                found[vm.id] = slot_allocated(vm.slot, [vm.lima_name]).get(vm.lima_name)
+            else:
+                where = work_home(vm.slot)
+                found[vm.id] = None if where is None else allocated_bytes_of(Path(where) / vm.lima_name)
+        return found
+
+    async def held(vms: Sequence[WorkVm]) -> dict[str, int | None]:
+        return await asyncio.to_thread(read, vms)
+
+    return held
+
+
 def checkpointed_of(db: Any) -> Callable[[Sequence[str], datetime | None], Awaitable[bool]]:
     """`Deps.checkpointed`: nothing holds the newest checkpoint of any of the sessions (`checkpoint_holds` of
     `contexts.store`), and with `since` each was taken after it (`saved_since`)."""
@@ -1557,7 +1582,6 @@ def workvms_for(context: Any) -> WorkVms | None:
         ssh_port_base=config.workvm_ssh_port_base,
         test_mode=config.test_mode,
         pool_size=config.workvm_pool_size,
-        keep_stopped_seconds=config.workvm_keep_stopped_seconds,
         vm_class=config.vm_class,
         retired=frozenset()
         if config.workvm_slots_self
@@ -1648,6 +1672,10 @@ def workvms_for(context: Any) -> WorkVms | None:
             base_of=base_names(config.vm_prefix, self_mode=config.workvm_slots_self),
         ),
         footprints_mib=footprints_of(command.accounts),
+        allocated=held_bytes_of(
+            slot_lima_homes(slots, lambda: str(lima_home(context.host.env)), self_mode=config.workvm_slots_self),
+            slot_allocated=allocations,
+        ),
         refresh_disk=refresh_disk,
         agent_pool_gib=functools.partial(agent_pool_gib, context),
         claim_agent_pool=functools.partial(claim_agent_pool, context),

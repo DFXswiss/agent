@@ -549,6 +549,7 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
     - `placed_source.py` has the hub stop a session's or task's VM and starts it again from its disk on the same target, or says why not
     - `placed_target.py` keeps the disk of a stopped placement, also over a restart of the daemon (runner migration `20261227194730_workvm_kept_placement`)
     - both name the attempt (`resumed_at`) in their requests and reports, so a late one of an older attempt changes nothing
+    - both parts ended with [ADR-5898](adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) step 3, pull request #5945 ([contracts/changes/WORKVM-DELETED.md](../../contracts/changes/WORKVM-DELETED.md)): no disk of a stopped VM is kept; a stop ends the placement, its target deletes the VM, and the runner keeps the former steps only against an older hub
   - Covered by, the announcement of `work.placed`: pull request #3488, without effect while the switch `work_vm_anywhere` is off ([contracts/changes/ML-18-ANNOUNCED.md](../../contracts/changes/ML-18-ANNOUNCED.md))
     - `agent_runner/sync/ws.py` names the feature, with the raise files `runner_raises/PR-3488.json` of the kind `rule` (E-89)
     - a target whose join the hub refuses `busy` opens its end again while the source's end waits (`calls.JOIN_TRIES`)

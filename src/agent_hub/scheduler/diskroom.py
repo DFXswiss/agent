@@ -427,9 +427,7 @@ class Reads:
     session's admission, three on the disk paths, the due poll, a pinned start without a grant and a work VM placed
     anywhere, two for a placed run). Every promise of disk the hub makes - a grant, a placed run, a placed work VM, a
     session placement - is written under that lock, so a read after it already sees each of them, and the read stays
-    the deciding one (#1855, ADR-1452). The one exception is the resume of a stopped placed work VM
-    (`agent_hub.workplace.store.RESUME_SQL`), which chooses no device and takes no placement lock: its disk is on the
-    target already, and the target's physical check decides about the room. A later read could only add a device's own
+    the deciding one (#1855, ADR-1452). A later read could only add a device's own
     report, which moves a promise into its measurement. Each read asks only the devices not read yet, at the one hub
     clock `now`."""
 
