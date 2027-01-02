@@ -132,7 +132,7 @@ for (const name of Object.keys(shows)) {
 <div id="edit" contenteditable="true" aria-label="Edit"></div>
 <button id="cut">cut</button><button id="squeeze">squeeze</button>
 <button id="former">former</button><button id="capitals">capitals</button><button id="tell">tell</button>
-<button id="turn">turn</button><button id="plain">plain</button>
+<button id="turn">turn</button><button id="plain">plain</button><button id="group">group</button>
 <button id="label" aria-labelledby="edit">label</button>
 <p id="said"></p><div id="links"></div>
 <script>
@@ -143,6 +143,9 @@ document.getElementById('cut').onclick = () => {
 };
 document.getElementById('squeeze').onclick = () => {
   code.addEventListener('input', () => { code.value = [...code.value].slice(0, 9).reverse().join(''); });
+};
+document.getElementById('group').onclick = () => {
+  code.addEventListener('input', () => { code.value = code.value && code.value.slice(0, 2) + '-'; });
 };
 document.getElementById('former').onclick = () => { document.getElementById('short').value = 'former'; };
 document.getElementById('capitals').onclick = () => {
@@ -175,6 +178,18 @@ code.addEventListener('input', () => {
         "text/html",
         b"<!doctype html><title>Outer</title>"
         + b'<iframe src="/frame" style="display:none"></iframe>' * 40
+        + b'<iframe src="/checked" width="400"></iframe>',
+    ),
+    "/full": (  # as many shown frames as are looked at, the check in the last one
+        "text/html",
+        b"<!doctype html><title>Outer</title>"
+        + b'<iframe src="/frame" width="40" height="40"></iframe>' * 31
+        + b'<iframe src="/checked" width="400"></iframe>',
+    ),
+    "/crowded": (
+        "text/html",
+        b"<!doctype html><title>Outer</title>"
+        + b'<iframe src="/frame" width="40" height="40"></iframe>' * 50
         + b'<iframe src="/checked" width="400"></iframe>',
     ),
     "/moment": ("text/html", b"<!doctype html><title>Just a moment...</title><p>Checking</p>"),
@@ -731,6 +746,20 @@ console.log(JSON.stringify(JSON.parse(process.argv[2]).map(([held, value]) => ho
         ("ad", "ada", False),
         ("Value42", "Value-42", False),
         ("VALUE", "Canary-Value-42", False),
+        ("12-", "123", False),
+        ("123-456", "1234567", False),
+        ("12-3", "123!", False),
+        ("1234-567-", "12345678", False),
+        ("123-456-7", "1234567", True),
+        ("02.01.2027", "2027-01-02", True),
+        ("+41 79 123 45 67", "079 123 45 67", True),
+        ("+41 79 123 45 6", "079 123 45 67", False),
+        ("+", "0", False),
+        ("zoe", "zo\u00eb", True),
+        ("\u2022" * 8, "Value-42", True),
+        ("\u2022\u2022\u2022\u20225678", "12345678", True),
+        ("\u2022\u20225678", "12345678", False),
+        ("\u2022\u2022-", "123", False),
     ]
     pairs = json.dumps([case[:2] for case in cases])
     ran = subprocess.run(
@@ -754,6 +783,19 @@ def test_a_field_that_takes_only_a_part_of_a_vault_secret_is_left_empty(
     assert "takes fewer characters" in typed["error"]
     assert not [part for part in ("Canar", "ranaC") if part in json.dumps(typed)]
     assert 'value="' not in typed["snapshot"]
+
+
+@pytest.mark.parametrize(("value", "kept"), [("12", True), ("123", False)])
+def test_what_a_field_adds_makes_up_for_no_character_of_a_vault_secret(
+    fresh: Helper, site: str, value: str, kept: bool
+) -> None:
+    fresh.call("browser_navigate", url=f"{site}/fields")
+    fresh.call("browser_click", target="#group")  # two characters and a hyphen: as long as the value it cut
+    typed = fresh.call("browser_type", target="#code", secret=sealed(fresh, site, value))
+    assert typed["ok"] is kept, typed["error"]
+    assert kept or "takes fewer characters" in typed["error"]
+    told = fresh.call("browser_click", target="#tell")
+    assert ("It is \u2022\u2022\u2022\u2022" in told["snapshot"]) is kept  # the field holds it, or nothing
 
 
 def test_the_name_of_a_download_is_masked_and_in_no_path(fresh: Helper, site: str) -> None:
@@ -844,6 +886,8 @@ def test_a_check_for_humans_is_named_until_it_is_passed(helper: Helper, site: st
     assert helper.call("browser_navigate", url=f"{site}/outer")["human_check"] == "widget"
     assert helper.call("browser_navigate", url=f"{site}/hidden")["human_check"] is None
     assert helper.call("browser_navigate", url=f"{site}/many")["human_check"] == "widget"  # hidden frames do not count
+    assert helper.call("browser_navigate", url=f"{site}/full")["human_check"] == "widget"
+    assert helper.call("browser_navigate", url=f"{site}/crowded")["human_check"] is None  # beyond the limit
 
 
 @pytest.mark.parametrize(

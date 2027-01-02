@@ -319,7 +319,8 @@ function buildSnapshot({ prefix, covered }) {
 const SECRET_INFO = Buffer.from('agent.dfx.swiss/v1/browser-secret\0');
 const SECRET_LIMIT = 4096;
 const MASK = '••••';
-const SHORTER = 'The field takes fewer characters than the value of the vault item has: it was left empty.';
+const SHORTER =
+  'The field takes fewer characters than the value of the vault item has, or replaces some of them: it was left empty.';
 const SPKI_X25519 = Buffer.from('302a300506032b656e032100', 'hex');
 const KEM_SUITE = Buffer.from('4b454d0020', 'hex');
 const HPKE_SUITE = Buffer.from('48504b45002000010002', 'hex');
@@ -439,17 +440,28 @@ function maskSecrets(value, forms) {
   return result;
 }
 
+const SEPARATOR_RE = /[.,:;/()+_-]/; // what a field puts between the characters of a number or a date
+const DOT_RE = /[\u2022\u25cf\u2219*]/; // what a field shows in place of a character
+
 // whether `held` is the whole of `value` in another writing: every character of it is there as often as in `value`, in
-// any order and case; spaces and line breaks may be gone, as a field of one line, for an address or a number drops them
+// any order and case, without its accent or as a dot. Spaces and line breaks may be gone, as a field of one line drops
+// them, separators only when others make up for their number, and the zeros before a phone number for its `+`. What the
+// field adds makes up for no other character, however long it gets
 function holdsAll(held, value) {
-  const characters = (string) => Array.from(string.normalize('NFKC').toUpperCase().replace(/\s+/g, ''));
+  const characters = (string) =>
+    Array.from(string.normalize('NFKD').replace(/\p{M}+/gu, '').toUpperCase().replace(/\s+/g, ''));
+  const phone = held.startsWith('+') && /^[\d\s./()-]*[1-9][\d\s./()-]*$/.test(value);
   const left = new Map();
   for (const char of characters(held)) left.set(char, (left.get(char) || 0) + 1);
-  return characters(value).every((char) => {
+  const missing = characters(phone ? value.replace(/^0+/, '') : value).filter((char) => {
     const count = left.get(char) || 0;
-    left.set(char, count - 1);
-    return count > 0;
+    if (count > 0) left.set(char, count - 1);
+    return count === 0;
   });
+  let dots = 0;
+  for (const [char, count] of left) if (DOT_RE.test(char)) dots += count;
+  const lost = missing.filter((char) => !SEPARATOR_RE.test(char)).length;
+  return lost <= dots && (lost === missing.length || held.length >= value.length);
 }
 
 // runs inside the page: the characters of the field are drawn as dots
@@ -729,7 +741,7 @@ class Browser {
       return; // the page moved on by itself
     }
     if (!held || held === value) return;
-    const whole = held.length >= value.length || holdsAll(held, value);
+    const whole = holdsAll(held, value);
     if (whole || held.length >= 4) this.learn(held); // a shorter part would mask every text with these letters
     if (whole) return;
     await field.fill('', { timeout: ACTION_MS });

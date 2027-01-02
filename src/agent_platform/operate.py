@@ -404,14 +404,17 @@ Conversation = Callable[[Talk], Awaitable[dict[str, Any]]]
 
 
 def _offer(account: Account, prepared: dict[str, Any], seconds: float, options: Options) -> dict[str, Any]:
-    """The device's offer of the conversation, or how the request ended instead."""
+    """The device's offer of the conversation, or how the request ended instead; no read starts once `seconds` are
+    over."""
     deadline = options.clock() + seconds
-    while True:
+    found: dict[str, Any] = {"step": "waiting"}
+    while options.clock() < deadline:
         view = read(account, prepared)
         found = progress(view)
-        if found["step"] != "waiting" or view["state"] in ENDED or options.clock() >= deadline:
-            return found
-        options.sleep(options.poll)
+        if found["step"] != "waiting" or view["state"] in ENDED:
+            break
+        options.sleep(max(0.0, min(options.poll, deadline - options.clock())))
+    return found
 
 
 def _device(account: Account, session: str, row: Mapping[str, Any]) -> tuple[str, Any]:
@@ -490,10 +493,10 @@ async def _leave(channel: Channel) -> None:
 
 
 def _why(account: Account, prepared: dict[str, Any], seconds: float, options: Options) -> str:
-    """The device's own word for the end of a conversation that broke off, `unreachable` without one in `seconds`; it is
-    asked for once at least."""
+    """The device's own word for the end of a conversation that broke off, `unreachable` without one in `seconds`; no
+    read starts once they are over."""
     deadline = options.clock() + seconds
-    while True:
+    while options.clock() < deadline:
         try:
             found = progress(read(account, prepared))
         except PlatformError as error:
@@ -501,9 +504,8 @@ def _why(account: Account, prepared: dict[str, Any], seconds: float, options: Op
             return "unreachable"
         if found["step"] in ("done", "failed"):
             return str(found.get("reason") or found.get("code"))
-        if options.clock() >= deadline:
-            return "unreachable"
-        options.sleep(options.poll)
+        options.sleep(max(0.0, min(options.poll, deadline - options.clock())))
+    return "unreachable"
 
 
 # --- operating ---

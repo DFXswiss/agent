@@ -709,6 +709,32 @@ def test_the_offer_of_a_device_is_asked_for_until_it_comes(monkeypatch: pytest.M
     assert slept == [0.5, 0.5]
 
 
+@pytest.mark.parametrize(("seconds", "read_at"), [(2.5, [0.0, 1.0, 2.0]), (2.0, [0.0, 1.0]), (0.0, [])])
+def test_nothing_is_read_once_the_time_is_over(
+    monkeypatch: pytest.MonkeyPatch, seconds: float, read_at: list[float]
+) -> None:
+    """Neither the offer nor the device's word for an end is asked for at or after the deadline."""
+    now, asked = [0.0], list[float]()
+
+    def read(*_: Any) -> dict[str, Any]:
+        asked.append(now[0])
+        return {"state": "sent"}
+
+    def sleep(length: float) -> None:
+        now[0] += length
+
+    monkeypatch.setattr(operate, "read", read)
+    monkeypatch.setattr(operate, "progress", lambda _: {"step": "waiting"})
+    options = Options(clock=lambda: now[0], sleep=sleep, poll=1.0)
+    account: Any = None
+    assert operate._offer(account, {}, seconds, options) == {"step": "waiting"}
+    assert (asked, now) == (read_at, [seconds])
+    now[0] = 0.0
+    asked.clear()
+    assert operate._why(account, {}, seconds, options) == "unreachable"
+    assert (asked, now) == (read_at, [seconds])
+
+
 def test_the_browser_of_a_session_opens_and_closes_without_its_task(
     tool: Tool, hub: HubFake, device: Device, session: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
