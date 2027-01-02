@@ -4,8 +4,8 @@ and the scene's device with `OPEN` more that still stand.
 
 `TRIES` calls of each, one after the other: storing a refusal, ending the standing ones with a heartbeat, the standing
 ones with the candidates of a placement, the newest one of a page of devices and the frame for the open pages. The row
-`WORK refusals.statements` of the response times takes the slowest of all of them (`tests/platform/hub/measured.py`), and
-the list alone judges it."""
+`WORK refusals.statements` of the response times takes the slowest of all of them (`tests/platform/hub/measured.py`),
+and the list alone judges it."""
 
 from __future__ import annotations
 
