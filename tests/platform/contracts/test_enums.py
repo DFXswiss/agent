@@ -390,7 +390,8 @@ HOT51_AUDIT = "session.recovered session.recovery_exhausted"
 STEP_WAKE_AUDIT = "session.wake session.wake_undelivered"
 """ADR-4685 (contracts/changes/STEP-WAKE.md): the hub told a main session the end of a step, or gave that up."""
 VM_NOT_ORDERED_AUDIT = "session.vm_not_ordered"
-"""ADR-5880 (contracts/changes/ADR-5880-named-vm.md): a runner reported another VM for a session than the hub ordered."""
+"""ADR-5880 (contracts/changes/ADR-5880-named-vm.md): a runner reported another VM for a session than the
+hub ordered."""
 # rule E-40, ADR-102 (KOR-76): the renewal of a browser session
 KOR76_AUDIT = "auth.session_renew"
 # ADR-109 section 3 (contracts/changes/ATT-01.md): a member committed an attachment; the reads come from INDEX.json.

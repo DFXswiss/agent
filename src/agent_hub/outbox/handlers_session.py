@@ -11,7 +11,8 @@ a device) sets `session.vm_id` unless that VM is known as another device's or an
 device without the feature `vm.choice` (one VM per workgroup), an open session without a VM takes the active VM of
 its device and workgroup (`handlers_vm.link_session_vm`). That VM is a report of what the device did, never an order: a
 runner that announced `vm.named` confirms the VM the hub ordered with it, and another one is a defect the hub shows
-(`_reported`, rule E-110); a runner before that chose the VM itself, and the hub accepts its report. `wait_until` and `dfx_choice` (KOR-50) are stored with a
+(`_reported`, rule E-110); a runner before that chose the VM itself, and the hub accepts its report.
+`wait_until` and `dfx_choice` (KOR-50) are stored with a
 `suspended` transition of reason `model_quota_exhausted` only. `jobs` (ADR-631 section 5) is stored for a child that
 runs on another device than its parent (`agent_hub.operations.remote.jobs`).
 
@@ -74,8 +75,8 @@ _ANSWER = (
     " RETURNING s.org_id, s.task_id, CASE WHEN NOT g.gone AND s.named_vm_id <> g.id AND g.id IS DISTINCT FROM"
     " (SELECT b.vm_id FROM hub.session b WHERE b.id = s.id) THEN s.named_vm_id END"
 )
-"""The third column is the VM the hub ordered, only where a runner that obeys the order reports another one for the first
-time (`_reported`); the subquery reads the session as it was before the statement."""
+"""The third column is the VM the hub ordered, only where a runner that obeys the order reports another one for the
+first time (`_reported`); the subquery reads the session as it was before the statement."""
 SET_VM = _REPORTED + _ANSWER
 """The VM the device reports for the session: a fact after the event, no order. The order is `hub.session.named_vm_id`:
 
@@ -171,7 +172,7 @@ def _reported(item: ItemContext, body: SessionTransitionBody, statement: str) ->
             task,
             item.now,
             detail={"ordered_vm_id": ordered, "reported_vm_id": body.vm_id},
-            session_id=body.session_id,
+            session_id=UUID(body.session_id),
             device_id=UUID(str(item.device)),
         )
     return cast(UUID, org)
