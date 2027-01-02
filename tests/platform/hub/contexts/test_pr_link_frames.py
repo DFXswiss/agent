@@ -16,6 +16,7 @@ from agent_hub.contexts import jobs, linkstates, watch
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.device.features import GITHUB_ENABLEMENT
+from agent_hub.merging import requests as merge_requests
 from agent_hub.pulls import handoff, linked
 from agent_hub.sessions import taskstate
 from agent_hub.sessions.effects import Effects
@@ -482,6 +483,29 @@ def test_the_workgroups_of_the_merge_account_begin_the_pass(
         link_pass(checkpoints)
         assert told(published) == one(checkpoints)
         assert page(checkpoints, state="open")["counts"]["waiting"] == waiting
+
+
+def test_a_link_with_many_newer_rows_still_waits_for_the_hub(checkpoints: Checkpoints) -> None:
+    """Review 2 of #5658: after `NEWEST_ROWS` newer rows without a task link the filter and the figure left the link
+    out, while the auto-merge still took it: in a pass, and where the switch stores the links itself."""
+    task, _session = checkpoints.outbox.session()
+    desk, scene = checkpoints.outbox.desk, checkpoints.scene
+    merge_account(checkpoints)
+    link = made(checkpoints, task, 1)
+    tied(checkpoints, link)
+    auto_state(checkpoints, link, "waiting", "checks")
+    desk.execute(
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+        " SELECT overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid, i.wg_id, i.epoch, i.tag, i.task_id, i.session_id, 'read', i.sealed,"
+        " i.at + make_interval(secs => n), i.created_at FROM hub.pr_involvement i, generate_series(1, %s) n",
+        merge_requests.NEWEST_ROWS + 1,
+    )
+    stored_states(checkpoints)
+    assert page(checkpoints, state="open")["counts"]["waiting"] == 1
+    with checkpoints.outbox.hub.pool.connection() as connection, connection.transaction():
+        linkstates.hold(connection, UUID(str(scene.wg)))
+        linkstates.renew_auto(connection, UUID(str(scene.wg)))
+    assert page(checkpoints, state="open")["counts"]["waiting"] == 1
 
 
 def test_an_obligation_a_report_opens_or_settles_begins_the_pass(checkpoints: Checkpoints, woken: list[str]) -> None:

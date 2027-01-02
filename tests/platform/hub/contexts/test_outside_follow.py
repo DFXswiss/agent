@@ -28,6 +28,7 @@ from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.automerge import hubfacts
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import wakes
+from agent_hub.merging import requests
 from agent_hub.operations import limits
 from agent_hub.pulls import handoff
 from agent_hub.pulls.queue import DirtyQueue
@@ -513,6 +514,125 @@ def test_one_lost_event_that_ends_a_hold_and_changes_who_merges_is_named_once(
     assert [line.getMessage() for line in job.lost()] == [outside_merge.LOST % row]
 
 
+def both_wrong(ops: Ops, job: Follower) -> None:
+    """Two rows whose `off` has ended, each still held for it and, for its refused light checks, left to a person."""
+    ready(ops, guardless())
+    set_to(ops, created_link(ops), "off")
+    merged(ops)
+    ops.desk.execute(
+        "UPDATE hub.pull_record_pull SET light_head = head_sha, light_at = %s, refused_by = 'hub',"
+        " light_outcome = 'refused:github_403', facts = facts || '{\"checks\": \"failure\"}'",
+        ops.hub.clock(),
+    )
+    job()
+    set_to(ops, created_link(ops), "inherit")
+    copies(ops, 1)
+
+
+@pytest.mark.parametrize("full", ["neither", "the rows that follow", "the holds that end"])
+def test_one_announced_event_of_a_row_is_written_in_one_transaction(
+    ops: Ops, job: Follower, monkeypatch: pytest.MonkeyPatch, full: str
+) -> None:
+    """Reviews of #5784: the end of an `off` ends the hold of a row and changes who can merge it. Where the limit of one
+    of the two left the row to the next transaction, that one was named as a lost event although its wake had come."""
+    both_wrong(ops, job)
+    rows = "SELECT merge_failure, by_person FROM hub.pull_record_pull ORDER BY id"
+    assert ops.desk.rows(rows) == [("held:opt_out", True)] * 2
+    if full == "the rows that follow":  # the lower row takes the one place of `FOLLOW`
+        ops.desk.execute(
+            "UPDATE hub.pull_record_pull SET merge_failure = NULL WHERE id = (SELECT min(id::text)::uuid"
+            " FROM hub.pull_record_pull)"
+        )
+    with row_held(ops):
+        outside_hold.wake()
+        job()
+    with monkeypatch.context() as patch:
+        if full == "the rows that follow":
+            patch.setattr(outside_follow, "FOLLOW_ROWS", 1)
+            patch.setattr(outside_follow, "FOLLOW", outside_follow.FOLLOW.replace("LIMIT 50", "LIMIT 1"))
+        if full == "the holds that end":
+            patch.setattr(requests, "RELEASE_ROWS", 1)
+            patch.setattr(requests, "RELEASE", requests.RELEASE.replace("LIMIT 50", "LIMIT 1"))
+        job()
+    assert ops.desk.rows(rows) == [(None, False)] * 2
+    assert job.lost() == []
+
+
+def test_a_change_after_a_commit_whose_frames_failed_is_named_as_well(
+    ops: Ops, job: Follower, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5784: an error of the frames counted as one of the transaction, so the row it had written was
+    excused once more and its next lost event was corrected in silence."""
+    ready(ops, guardless(wording=False))
+    merged(ops)
+    job()
+    job()
+    [(row, before)] = ops.desk.rows("SELECT id, by_person FROM hub.pull_record_pull")
+    ops.desk.execute(UNSETTLE, row)  # nobody is woken
+    with monkeypatch.context() as patch:
+        patch.setattr(outside_hold.frames, "send", no_frames)
+        with pytest.raises(RuntimeError, match="the frames fail"):
+            job()
+    assert ops.desk.rows("SELECT by_person FROM hub.pull_record_pull") == [(before,)]
+    ops.desk.execute(UNSETTLE, row)  # nobody is woken
+    job()
+    assert ops.desk.rows("SELECT by_person FROM hub.pull_record_pull") == [(before,)]
+    assert [line.getMessage() for line in job.lost()] == [outside_merge.LOST % row] * 2
+
+
+def no_frames(orgs: list[UUID]) -> None:
+    if orgs:
+        raise RuntimeError("the frames fail")
+
+
+def test_a_finished_head_whose_frames_failed_is_written_and_named_once(
+    ops: Ops, job: Follower, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _task, session = kept(ops, review2=False)
+    read(ops, UNCHECKED)
+    finishes(ops, session)
+    outside_hold.WOKEN.clear()  # as if the record had woken nobody
+    [(row,)] = ops.desk.rows("SELECT id FROM hub.pull_record_pull")
+    with monkeypatch.context() as patch:
+        patch.setattr(outside_hold.frames, "send", no_frames)
+        job()
+    assert (shown(ops), job.retried) == (("no_checks", "hub"), [])
+    job()
+    assert [line.getMessage() for line in job.lost()] == [outside_merge.LOST % row]
+
+
+@pytest.mark.parametrize("locked", [True, False], ids=["a timed pass", "a pass its wake began"])
+def test_what_excuses_a_row_outlives_a_pass_that_fails(
+    ops: Ops, job: Follower, monkeypatch: pytest.MonkeyPatch, locked: bool
+) -> None:
+    """Review 1 of #5784: the wake of the row came, and the pass that was to write it fails as a whole. Only its next
+    change, which nobody announced, is a lost event."""
+    ready(ops, guardless(wording=False))
+    merged(ops)
+    job()
+    job()
+    [(row, before)] = ops.desk.rows("SELECT id, by_person FROM hub.pull_record_pull")
+    ops.desk.execute(UNSETTLE, row)
+    outside_hold.wake()
+    if locked:  # the pass its wake began leaves the row to the timed one, which fails
+        with row_held(ops):
+            job()
+
+    def broken(*_named: Any) -> None:
+        raise RuntimeError("the pass fails")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(outside_follow, "follow", broken)
+        with pytest.raises(RuntimeError, match="the pass fails"):
+            job()
+    job()
+    assert ops.desk.rows("SELECT by_person FROM hub.pull_record_pull") == [(before,)]
+    assert job.lost() == []
+    ops.desk.execute(UNSETTLE, row)  # nobody is woken
+    job()
+    assert [line.getMessage() for line in job.lost()] == [outside_merge.LOST % row]
+
+
 def test_a_wake_noted_in_time_counts_before_it_reaches_the_job(
     ops: Ops, job: Follower, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -561,11 +681,12 @@ def test_a_wake_while_a_pass_runs_counts_from_its_own_time(
     assert [line.getMessage() for line in job.named()] == [outside_merge.IN_DOUBT % row]
 
 
-@pytest.mark.parametrize("unwritten", ["locked", "failed"])
+@pytest.mark.parametrize("unwritten", ["locked", "failed", "failed at its commit"])
 def test_a_finished_head_only_a_timed_pass_finds_is_named_while_it_is_unwritten(
     ops: Ops, job: Follower, monkeypatch: pytest.MonkeyPatch, unwritten: str
 ) -> None:
-    """Review 1 of #5735: a record nobody announced, whose hold the pass cannot write."""
+    """Review 1 of #5735: a record nobody announced, whose hold the pass cannot write, also where that shows only once
+    the row was named (Review 1 of #5784)."""
     _task, session = kept(ops, review2=False)
     read(ops, UNCHECKED)
     finishes(ops, session)
@@ -574,6 +695,13 @@ def test_a_finished_head_only_a_timed_pass_finds_is_named_while_it_is_unwritten(
 
     def broken(*_named: Any) -> None:
         raise RuntimeError("the write of this row fails")
+
+    moved = outside_hold.moved
+
+    def no_commit(connection: Any) -> list[UUID]:
+        if connection.execute("SELECT hold FROM hub.pull_record_pull").fetchone() == ("held:no_checks",):
+            raise RuntimeError("the commit of this row fails")
+        return moved(connection)
 
     def passes() -> None:
         job()
@@ -587,7 +715,10 @@ def test_a_finished_head_only_a_timed_pass_finds_is_named_while_it_is_unwritten(
             passes()
     else:
         with monkeypatch.context() as patch:
-            patch.setattr(outside_merge, "_hold", broken)
+            if unwritten == "failed":
+                patch.setattr(outside_merge, "_hold", broken)
+            else:
+                patch.setattr(outside_hold, "moved", no_commit)
             passes()
     job()
     assert shown(ops) == ("no_checks", "hub")

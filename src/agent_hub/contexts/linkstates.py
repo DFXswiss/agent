@@ -345,7 +345,7 @@ class Fact:
     read_error: str | None
     acts: bool
     """Whether the hub merges here: the involvement rows name a held pull request of a listed coordinated repository
-    (the tie `agent_hub.automerge.reads` decides by)."""
+    (the tie `agent_hub.automerge.reads` decides by, `_ACTS`)."""
     obligated: bool
     repo_id: UUID | None
     number: int | None
@@ -479,6 +479,15 @@ Group = list[tuple[Row, str | None]]
 
 _TIE_OF_NR = TIE.format().replace("{newest}", "SELECT nr.repo_id, nr.number WHERE nr.repo_id IS NOT NULL")
 """The tie of the link `g` (`pulls.held.TIE`) beside its newest involvement row `nr`, which is read once."""
+_ACTS = (
+    "EXISTS (SELECT 1 FROM (SELECT ac.repo_id, ac.number FROM hub.pr_involvement ai JOIN hub.core_pull_task ac"
+    " ON ac.id = ai.id WHERE ai.wg_id = l.wg_id AND ai.epoch = l.epoch AND ai.tag = l.tag"
+    " ORDER BY ai.at DESC, ai.id DESC LIMIT 1) an JOIN hub.core_repo ar ON ar.id = an.repo_id"
+    " AND ar.unlisted_at IS NULL AND ar.coordinated JOIN hub.core_pull ap ON ap.repo_id = ar.id"
+    " AND ap.number = an.number)"
+)
+"""`Fact.acts` of the link `l`: its newest involvement row with a task link, however many newer ones have none, as
+`agent_hub.automerge.reads` finds it, not among the newest rows alone (`merging.requests.NEWEST_ROW`)."""
 
 
 @functools.cache
@@ -493,7 +502,7 @@ def _facts_sql() -> str:
         " r.id IS NOT NULL AND r.unlisted_at IS NULL,"
         " r.id IS NOT NULL AND r.read_error IS NULL AND r.reader <> 'not_configured',"
         " c.state, greatest(c.read_at, r.reconciled_at), c.created_at, d.state, d.read_at, d.read_error,"
-        " nr.repo_id IS NOT NULL AND r.unlisted_at IS NULL AND r.coordinated IS TRUE AND c.id IS NOT NULL,"
+        f" {_ACTS},"
         " EXISTS (SELECT 1 FROM hub.merge_obligation_open o WHERE o.wg_id = l.wg_id AND o.epoch = l.epoch"
         " AND o.tag = l.tag), r.id, coalesce(x.number, p.number), l.task_id,"
         f" {watch.watching_sql('l')}, (SELECT v.xmin::text FROM hub.pr_link_state v WHERE v.wg_id = l.wg_id"
@@ -1241,12 +1250,10 @@ def _going_sql() -> str:
     its auto-merge; the last column is `Fact.acts`."""
     return (
         "SELECT s.epoch, s.tag, s.state = 'open' AND s.counted, s.kept, s.untold, l.sealed IS NOT NULL,"
-        f" EXISTS (SELECT 1 FROM ({merge_requests.NEWEST_ROW}) nr JOIN hub.core_repo r ON r.id = nr.repo_id"
-        " AND r.unlisted_at IS NULL AND r.coordinated JOIN hub.core_pull c ON c.repo_id = r.id"
-        " AND c.number = nr.number) FROM (SELECT * FROM hub.pr_link_state WHERE wg_id = %(wg)s AND state <> 'ended'"
+        f" {_ACTS} FROM (SELECT * FROM hub.pr_link_state WHERE wg_id = %(wg)s AND state <> 'ended'"
         " AND person_id IS NOT NULL ORDER BY opened_at DESC LIMIT %(most)s) s"
         " JOIN hub.pr_link l ON l.wg_id = s.wg_id AND l.epoch = s.epoch AND l.tag = s.tag"
-    ).format(alias="n", wg="l.wg_id", epoch="l.epoch", tag="l.tag")
+    )
 
 
 _SWITCH = (

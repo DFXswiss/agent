@@ -1120,8 +1120,8 @@ says (`_TIED_OFF`, by its watch row alone `_MARKED_OFF`). A link without a name 
 made before its device named pull requests, or under an older key epoch -, so an `off` of it holds too while it is
 marked same as a named or a tied link (`pr_link_root`, `held.TIED_LINKS`) or belongs to a task the hub knows worked on
 the pull request (`pr_link_task`): the row's, a named link's, one in a working role under a named link (`OWNING_ROLES`,
-`pr_involvement_pull`) or one that gave a record of it (`pull_record_outside_by_pull`). In doubt the hub does not merge,
-a person still can. A name (`agent-platform pr name`) ends that doubt. Once the organization lists the repository only
+`pr_involvement_pull`) or one that gave a record of it (`pull_record_outside_by_pull`) - unless its watch row ties it to
+another pull request (`_UNKNOWN_PULL`), whose setting it is then. In doubt the hub does not merge, a person still can. A name (`agent-platform pr name`) ends that doubt. Once the organization lists the repository only
 the named links count here: the row is a leftover then, and the core pull request has its own (`off_at`)."""
 _OWN_NAME = (
     "SELECT n.org_id, n.repo, n.number FROM hub.pr_link_pull n"
