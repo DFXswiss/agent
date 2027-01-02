@@ -259,6 +259,19 @@ describe('confirmPairing', () => {
     expect(await errorOf(() => confirmPairing(other.context, accepted))).toBe('peer_outdated');
   });
 
+  it('states the kind of access beside the certificate that names it (ADR-4880)', async () => {
+    const t = await confirmWorld();
+    const bot = await actor('full bot');
+    t.world.add(bot);
+    // the certificate names the kind for an agent tool that reads that form (ADR-5003)
+    const link = { ...linkOf(bot), form: 3 };
+    const prepared = await preparePairing(pairingOf(bot), link, t.me.id, t.me.identity, ROOT, 1, 'full');
+    const { batches } = await confirmationBatches(t.context, prepared);
+    expect(batches.flatMap((batch) => batch.entries.map((entry) => entry.body))).toEqual([
+      expect.objectContaining({ type: 'agent_add', subject: bot.id, alongside: true, access: 'full' }),
+    ]);
+  });
+
   it('adds a second orchestrator next to the first: nobody is replaced, nothing rotated (ADR-432)', async () => {
     const t = await confirmWorld();
     const [first, second] = [await actor('first bot'), await actor('second bot')];
