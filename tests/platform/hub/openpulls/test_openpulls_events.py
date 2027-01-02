@@ -424,6 +424,8 @@ def test_the_orders_of_former_tasks_are_taken_back_without_a_pause_while_the_tas
     monkeypatch.setattr(store, "FORMER_LIMIT", 2)
     scene = _idle(ops)
     _shown(ops, scene, "draft")
+    # as the hub stores it: without the task the stored step says of no task that it works
+    ops.desk.execute("UPDATE hub.core_pull_shown SET task_id = %s", scene.task)
     _former_orders(ops, scene, 5)
     _session(ops, scene.session, "working", scene.ended)
     noted.NOTED.take()  # the ends of the turns of the scene
