@@ -315,3 +315,41 @@ Consequences, from the log of production (all requests of the hub):
   Two restarts of the hub fell into that time, so the log does not separate their backlog from the effect of this change.
 - The time a writer holds the audit lock is the limit that remains; this change does not shorten it.
 - The database had 40 of its 100 connections in use.
+
+## Amendment: a push that waits is answered at once
+
+2027-01-02 (PR #5783), the repair of the requests that wait for a turn; the turns, the parts, the order, the numbers and the acknowledgement of the outbox stay as they are.
+
+Context: at most two pushes run at a time, because all of them need the one audit lock, and a push of four full parts takes about a second by itself.
+In a test VM twelve devices with a backlog of 360 items each sent 1,193 pushes: 42 of them took longer than 500 ms, all in the first 20 seconds, and the slowest waited about five seconds for its turn.
+With as much other work as one core can do, 143 of 1,153 did.
+The amendments above shortened the work behind the lock; the wait for a turn grows with the number of devices that have something to report, so no shorter part ends it.
+A push that only brings telemetry needs no turn, but its answer waited for the same lock with the row of the write log.
+
+Decision:
+
+1. A device says with `later` that it takes the answer of a push later.
+   The hub then stores the push as before and answers after 100 ms at the latest: with the push's own answer, or with `{queued: <id>}` (`agent_hub.outbox.later`).
+   This is the accept and return of [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 4, in the form a log query has (`agent_hub.loki.pending`).
+2. `queued` acknowledges nothing.
+   The device keeps the items and its position and asks with the ID (`POST /v1/device/outbox/answer`), every 250 ms; the hub holds each ask for 200 ms at most.
+   One push of a device is on the way at a time, as before, so the next one leaves only after the answer of this one.
+3. The answer lies in the memory of the hub's process, for 60 seconds after the push ended.
+   After a restart of the hub the ID is unknown, the device sends the items again, and those that were stored are `replayed`.
+4. A copy of a push that still runs gets the ID of that push and starts nothing.
+   A push that ended is never answered from memory to a copy: an old `ok` would confirm a start the hub has ended since.
+5. A push with `ahead` is answered the same way.
+6. The write log's first row of both routes waits for its place in the chain while the lock is held (`agent_hub.audit.readwait.OUTBOX_ROUTES`), as that of other device calls does.
+7. The hub names `outbox_answers_later` in the device state, and a runner sends `later` only to a hub that does.
+   The requests of an older runner wait for their push as before, until its release.
+
+The queue itself gets no shorter by this: an item reaches the hub when its push has its turn, as before, and its answer up to a quarter of a second later.
+What ends is the request that stands open for that long.
+
+Rejected:
+
+- A request for the answer that the hub holds until the push is stored: it would need a maximum above the 500 ms of [ADR-4525](4525-every-endpoint-has-its-own-maximum-response-time.md), and the wait would only have moved.
+- Storing the items first and working on them afterwards: every item of every push would be written twice, and the results the runner needs, a refusal or a new epoch, come from the work.
+- More turns: they would wait for the audit lock instead, each with a thread and a connection.
+- An error answer to a push that waits: the device would send the same items again, which makes the queue longer.
+- The answer over the WebSocket: a push works without one today, and a lost frame would need the same question.

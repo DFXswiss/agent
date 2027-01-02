@@ -39,7 +39,7 @@ from agent_runner.httpshare import SharedTransport
 from agent_runner.sync import confirm, extensions, outbox, resync, starts
 from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.http import HubClient, HubEvent, LaneStats
-from agent_runner.sync.push import Pusher
+from agent_runner.sync.push import LATER, Pusher
 from agent_runner.sync.seal import Sealer, StoreSealer
 from agent_runner.sync.ws import RENEWAL_FEATURES, RENEWAL_HEADER, Connector, WsClient, websocket_connect
 
@@ -83,8 +83,9 @@ class SyncRuntime:
 
     def take(self, desired: Mapping[str, Any]) -> None:
         """Keep what the hub of this device state says it takes from the outbox (`resync.RESETS`, `confirm.AHEAD`,
-        `starts.AHEAD`)."""
+        `starts.AHEAD`, `push.LATER`)."""
         self.pusher.transition_resets = desired.get(resync.RESETS) is True
+        self.pusher.answers_later = desired.get(LATER) is True
         self.pusher.starts_ahead = desired.get(confirm.AHEAD) is True
         self.pusher.starts.take(desired.get(starts.AHEAD) is True, starts.unfinished(desired))
 

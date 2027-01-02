@@ -68,6 +68,7 @@ from agent_hub.notifications import preferences
 from agent_hub.notifications import signals as notification_signals
 from agent_hub.operations import limits as operation_limits
 from agent_hub.orgs import logs as org_logs
+from agent_hub.outbox import later as outbox_answers
 from agent_hub.platform import fleet_store
 from agent_hub.platform.routes import fleet_builds
 from agent_hub.prflow import ready_writer
@@ -380,6 +381,7 @@ def create_app(
             await _shutdown_begun(context, stream)
             dfx_socket_key.stop()  # a pending key delivery ends now, not at its deadline (ADR-1759 section 5)
             await log_answers.stop()  # the accepted log queries record their outcome while the pool is open
+            await outbox_answers.stop()  # the accepted outbox pushes end while the pool and the live bus are open
             await runner.stop()
             _merging_stopped(installed=installed)
             await read_log.stop()

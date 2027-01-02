@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-outbox-answer.response.json",
+  "title": "POST /v1/device/outbox/answer response",
+  "description": "Body of a successful response to POST /v1/device/outbox/answer (03-api.md section 6.1, ADR-048): the answer of the push as POST /v1/device/outbox gives it, or queued again while the push is not stored yet; a push that was refused or failed answers with that error.",
+  "oneOf": [
+    {
+      "$ref": "device-outbox.response.json#/$defs/stored"
+    },
+    {
+      "$ref": "device-outbox.response.json#/$defs/queued"
+    }
+  ]
+}

@@ -22,6 +22,10 @@ is behind it follows in the next part or, after the last one, with the runner's 
 
 A push with `ahead` is no part of the stream: it brings the steps of one start before the older items of the device, in
 one transaction that leaves the stream position and the receipts as they are (`agent_hub.outbox.ahead`).
+
+A push with `later`, one with `ahead` included, is answered at once: with its own answer when it is stored within a
+short time, else with an ID, with which the device asks for that answer at `POST /v1/device/outbox/answer`
+(`agent_hub.outbox.later`). A request of an older runner waits for its push as before.
 """
 
 from __future__ import annotations
@@ -43,9 +47,9 @@ from agent_hub.features import ADMIN_PRIVATE_ACCESSES
 from agent_hub.http.context import Context
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.notifications.rules import publish_rows_async
-from agent_hub.outbox import ahead, parts
+from agent_hub.outbox import ahead, later, parts
 from agent_hub.outbox.base import AuditFirst, EventsFirst, PartsSpent, SavepointsFirst, TurnFirst
-from agent_hub.outbox.bodies import OutboxRequest, RawItem
+from agent_hub.outbox.bodies import OutboxAnswerRequest, OutboxRequest, RawItem
 from agent_hub.outbox.chains import chains
 from agent_hub.outbox.copies import announced, run_push
 from agent_hub.outbox.pacing import pacer_of
@@ -196,11 +200,25 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
     retry_after = pacer_of(context.limiter, context.clock).admit(device)
     if retry_after is not None:
         raise HubError("rate_limited", headers={"Retry-After": str(retry_after)})
-    now, root = context.clock(), context.config.platform_root_key
     if body.ahead:
         ahead.check(body.items)
-        storing = turns.REGISTRATIONS.run(lambda: _ahead(context, device, body.items, now))
-        return await turns.kept(_answered(context, storing))
+    now = context.clock()
+    # a request that is cancelled leaves the transaction running: what follows its commit goes out all the same
+    if body.later:
+        return await later.answer(device, body, lambda: _stored(context, device, body, now))
+    return await turns.kept(_stored(context, device, body, now))
+
+
+@router.post("/v1/device/outbox/answer", auth="device", right="device")
+async def post_outbox_answer(context: Context, principal: ActiveDevice, body: OutboxAnswerRequest) -> dict[str, Any]:
+    return await later.result(device_id(principal), UUID(body.push))
+
+
+async def _stored(context: Context, device: UUID, body: OutboxRequest, now: datetime) -> dict[str, Any]:
+    """Store the push in its turn and send what follows its commit; its answer."""
+    root = context.config.platform_root_key
+    if body.ahead:
+        return await _answered(context, turns.REGISTRATIONS.run(lambda: _ahead(context, device, body.items, now)))
 
     def attempt(
         before: Outcome | None,
@@ -235,8 +253,7 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
             )
 
     run = _Run(device, body.items, attempt, turn=announced(body.items))
-    # a request that is cancelled leaves the transaction running: what follows its commit goes out all the same
-    return await turns.kept(_answered(context, run_push(device, body.items, run)))
+    return await _answered(context, run_push(device, body.items, run))
 
 
 def _ahead(context: Context, device: UUID, items: Sequence[RawItem], now: datetime) -> Outcome:

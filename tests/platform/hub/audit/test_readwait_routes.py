@@ -5,7 +5,8 @@ waits for its place instead of making the request wait (V23 and V66 of docs/plat
 `20261226103900_audit_wait_work_start`), as does that of a search of a list (migration
 `20261230061049_audit_wait_list_search`) and of a CI controller's question about its creations (migration
 `20261231083000_ci_creation`). The newest version of the check also admits the rows of the two routes of a merge release
-(migration `20261231233800_merge_after_stored`).
+(migration `20261231233800_merge_after_stored`), and then that of a device's outbox push and of its ask for the answer
+of one (migration `20270102100500_audit_wait_outbox`).
 
 Every migration that widens the check writes it anew as a whole, so one built from an older version drops what the
 migrations between them added, and a request then fails on the check while the lock is held. So each version of the
@@ -155,7 +156,13 @@ def test_the_table_refuses_the_write_log_row_beside_the_work_starts_routes(
 
 @pytest.mark.parametrize("action", readwait.WRITE_LOG)
 @pytest.mark.parametrize(
-    ("method", "route"), [*readwait.WORK_START_ROUTES, *readwait.SEARCH_ROUTES, readwait.CI_REPORTS_ROUTE]
+    ("method", "route"),
+    [
+        *readwait.WORK_START_ROUTES,
+        *readwait.SEARCH_ROUTES,
+        readwait.CI_REPORTS_ROUTE,
+        *readwait.OUTBOX_ROUTES,
+    ],
 )
 def test_the_first_write_log_row_of_a_work_start_a_placed_run_or_a_search_waits_durably_and_is_chained(
     hub_pool: Pool, method: str, route: str, action: str

@@ -139,6 +139,11 @@ So do those of the question of a device's CI controller for its check runs (ADR-
 widened in migration `20261231083000_ci_creation`); the route writes no audit row of its own (the record of what it
 decides is `hub.ci_creation` with its history).
 
+So do those of a device's outbox push and of the question for its answer (ADR-048; `OUTBOX_ROUTES`, the check widened in
+migration `20270102100500_audit_wait_outbox`): a push that only brings telemetry writes no row of its own, and the
+answer `queued` leaves before the push has written any. The rows the items of a push write are appended as before, in
+its turn.
+
 `status` is what `GET /v1/orgs/{org}/audit/verify` tells of these rows (`agent_hub.audit.verification`): how many wait
 and since when, together with the windows of accepted pieces that are over and whose row no sweep has written yet
 (`agent_hub.audit.pieces.unwritten`).
@@ -283,6 +288,9 @@ migrations `20261230061049_audit_wait_list_search` and `20270101103000_audit_wai
 CI_REPORTS_ROUTE = ("POST", "/v1/device/github-mirror/{owner}/{name}/ci-reports")
 """The question of a device's CI controller for its check runs, whose write log rows wait here (ADR-4550,
 `agent_hub.ghmirror.cireports`, migration `20261231083000_ci_creation`)."""
+OUTBOX_ROUTES = (("POST", "/v1/device/outbox"), ("POST", "/v1/device/outbox/answer"))
+"""The outbox push of a device and the question for its answer, whose write log rows wait here (ADR-048,
+`agent_hub.outbox.later`, migration `20270102100500_audit_wait_outbox`)."""
 ROUTES = (
     ROUTE,
     HEAD_READ_ROUTE,
@@ -306,6 +314,7 @@ ROUTES = (
     PR_INVOLVEMENT_ROUTE,
     *SEARCH_ROUTES,
     CI_REPORTS_ROUTE,
+    *OUTBOX_ROUTES,
 )
 """Exactly the write routes whose write log rows wait here, method and route template each (their own rows: `ORDERED`
 and `TARGETED`; the routes of a placed CI check write none)."""
