@@ -74,9 +74,7 @@ _ONE_PROMPT = (
 """What the orders of one prompt have in common: the session of those that name a conflict alone (`_merged`), the order
 itself for every other one."""
 _OPEN = (
-    "WITH listed AS MATERIALIZED (SELECT o.id, o.ordered_at, "
-    + _ONE_PROMPT
-    + " AS prompt FROM hub.session s"
+    "WITH listed AS MATERIALIZED (SELECT o.id, o.ordered_at, " + _ONE_PROMPT + " AS prompt FROM hub.session s"
     " JOIN hub.core_pull_order o ON o.session_id = s.id AND o.delivered_at IS NULL AND o.retired_at IS NULL"
     " AND o.kind IN ('notice', 'start')"
     " JOIN hub.task t ON t.id = o.task_id AND t.state <> 'closed' JOIN hub.core_repo r ON r.id = o.repo_id"
@@ -95,8 +93,8 @@ _OPEN = (
     " begun AS (SELECT id, first_value(ordered_at) OVER oldest AS first_at, first_value(id) OVER oldest AS first_id"
     " FROM listed WINDOW oldest AS (PARTITION BY prompt ORDER BY ordered_at, id)),"
     " placed AS (SELECT id, dense_rank() OVER (ORDER BY first_at, first_id) AS place FROM begun)"
-    " SELECT o.id, o.kind, o.session_id, o.number, o.head_sha, r.full_name, o.review2_model, r.coordinated, o.next_step,"
-    " (SELECT f.facts -> " + ignores.KEPT + " FROM hub.core_pull_facts f WHERE f.repo_id = o.repo_id"
+    " SELECT o.id, o.kind, o.session_id, o.number, o.head_sha, r.full_name, o.review2_model, r.coordinated,"
+    " o.next_step, (SELECT f.facts -> " + ignores.KEPT + " FROM hub.core_pull_facts f WHERE f.repo_id = o.repo_id"
     " AND f.number = o.number AND f.head_sha = o.head_sha),"
     " (SELECT ARRAY[h.merge_hold ->> 'kind', h.merge_hold #>> '{found,code}'] FROM hub.core_pull_shown h"
     " WHERE h.pull_id = p.id AND h.changed_at = coalesce(p.changed_at, p.read_at)),"

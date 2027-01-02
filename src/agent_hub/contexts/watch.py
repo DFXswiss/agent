@@ -118,11 +118,12 @@ itself. It decides centrally **who** watches what and keeps the result:
   (`agent_runner.github.watch`, step 4a) and reports each with the time its `remind` named (`reminded`), which starts
   their time anew and counts them. A report that comes twice, or after the conflict was read clean, names a conflict
   or a time that is no longer the kept one: it counts nothing, and nothing else of its item is stored either, since the
-  link's state is newer (`_reminders_taken`). The reminders end where the guard's wakes end (`openpulls.wakes.used_up`): per conflict two at one head
-  (`reminders`) and six over all heads (`reminders_total`), until a report reads the link clean or a person writes to
-  the task. The report that reads the conflict still standing an interval after the last one records the limit, and with
-  it in one transaction the attention record of the idle task, which shows it to a person (`_standstills`,
-  `reminders_used_up`, `openpulls.wakes.reminded_out`). It shows the same for a reminder that no session took within
+  link's state is newer (`_reminders_taken`). The reminders end where the guard's wakes end
+  (`openpulls.wakes.used_up`): per conflict two at one head (`reminders`) and six over all heads
+  (`reminders_total`), until a report reads the link clean or a person writes to the task. The report that reads the
+  conflict still standing an interval after the last one records the limit, and with it in one transaction the
+  attention record of the idle task, which shows it to a person (`_standstills`, `reminders_used_up`,
+  `openpulls.wakes.reminded_out`). It shows the same for a reminder that no session took within
   `UNTAKEN_AFTER` although the task rested all that time (a session that cannot be resumed, a pause). The job
   `contexts.pr_watch_untold` is the safety net for a device that reports nothing.
 - **One reminder for a task** (`_reminders`, `guard_waits`): a task has one clock for its conflicts, whoever reminds of
@@ -2683,9 +2684,7 @@ _HELD_WATCHES = (
 before the reminders write some of them; each with the task that shows its standstill."""
 
 
-def _reminders_taken(
-    connection: Connection, view: DeviceView, device: UUID, items: list[Item], now: datetime
-) -> Taken:
+def _reminders_taken(connection: Connection, view: DeviceView, device: UUID, items: list[Item], now: datetime) -> Taken:
     """The reminders of the report's items, counted before anything else of the report is stored: three statements for
     all of them instead of some per item (ADR-1191), none for a report without one, each link once, also where the
     report names it twice. A reminder names the conflict and the time of its last prompt (`_reminded_sql`). One the hub

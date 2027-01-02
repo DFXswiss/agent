@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from agent_hub.attention import jobs as attention_jobs
+from agent_hub.attention import store as attention_store
 from agent_hub.contexts import jobs
 from agent_hub.contexts import watch as hub_watch
 from agent_hub.crypto.ids import uuid7
@@ -285,7 +286,7 @@ def test_a_limit_without_its_record_is_not_kept(checkpoints: Checkpoints, monkey
         raise RuntimeError("the hub stopped")
 
     with monkeypatch.context() as patch:
-        patch.setattr(jobs.attention, "refresh_all", stopped)
+        patch.setattr(attention_store, "refresh_all", stopped)
         jobs.pr_watch_untold(job_context(checkpoints))
     assert (counts(checkpoints)[2], record(checkpoints, task) == UNFINISHED) == (False, False)
     jobs.pr_watch_untold(job_context(checkpoints))
