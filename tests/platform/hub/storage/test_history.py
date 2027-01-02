@@ -229,6 +229,9 @@ UNWATCHED_ON_PURPOSE = {
     # when the hub looks at a ping again (migration 20261231071000_step_wake): it moves with every try and is cleared
     # when the next main session took the step over; what became of the ping stays in its row (`EXEMPT`, `kept`)
     ("session_ping", "next_at"),
+    # why no final archive of a subagent was taken or kept (migration 20270102132700_session_archive): a later
+    # archive clears it; every state a device reports is an audit row `session.archive` with its reason
+    ("session", "archive_reason"),
 }
 """The columns the hub sets to NULL although the history trigger of their table does not watch them, each a decision of
 the data model with its reason; every other column stays in the guard."""

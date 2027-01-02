@@ -1,5 +1,8 @@
-"""Context checkpoints of main sessions (ADR-072 sections 2-4 and 6; decisions/KOR-33.md, review KOR-33 nos. 2, 7,
-8, 11 and 12).
+"""Context checkpoints of main sessions and the final archive of subagents (ADR-072 sections 2-4 and 6;
+decisions/KOR-33.md, review KOR-33 nos. 2, 7, 8, 11 and 12; ADR-5806 step 4).
+
+A subagent's end makes one export due, which is taken, sealed and sent by the steps below; `final_archive` says what
+differs for it (once at its end, kept per conversation, reported to the hub, the guest released afterwards).
 
 A checkpoint becomes due (`runner.context_session.due_at`) when the guest reports `idle`, `suspended`, `stopped` or
 `failed` for a main session (`session_state.py`), every `interval_s` while it is `working` (`mark_periodic`; counted
@@ -19,7 +22,8 @@ takes the turn's end:
 
 1. the session's VM must run. A VM that exists but does not run (stopped, stopping) keeps the request due without
    counting an attempt until it runs again or is deleted (`store.due` leaves such requests out); a session that is
-   unknown here, a subagent, or whose VM is deleted ends the request (`dropped`);
+   unknown here or whose VM is deleted ends the request (`dropped`), and so does a subagent's while the hub takes no
+   archive of one (`final_archive.HUB_WITHOUT`);
 2. the guest streams the archive (`POST /v1/sessions/{id}/context/export` with the workspace and transcript limits
    and, for a guest with `CONTEXT-NO-WORKSPACE`, the trees of the session's repositories, `gittree.tips`, against
    which it counts what git does not hold) into a scratch file of the runner's `tmp/` (0700, removed afterwards).
@@ -40,8 +44,8 @@ takes the turn's end:
    and was quiet for a minute, the pane shows an input box and no running turn - and only then reports `idle`
    itself, without a key into the pane. That `idle` reaches the runner through the journal like every end of a turn,
    so the instructions that wait for the session are delivered. Only this shape of a missed end is noticed: a turn
-   whose conversation ends with a prompt or a tool result is left to the watchdogs, and subagents are not
-   checkpointed;
+   whose conversation ends with a prompt or a tool result is left to the watchdogs, and a subagent is exported only
+   after its end;
 4. no workspace - the hub stores no copies of code (rule E-67, ADR-072 addendum 2026-12-12, ADR-111 section 1):
    `gitpart.strip` writes every archive again without any `work/` member (an older guest still exports its workspace;
    its unsaved files are counted from it first) and without Claude Code's file history (`gitpart.HISTORY`), with
@@ -103,7 +107,9 @@ refused it, every 10 minutes). Another session's first checkpoint over the limit
 **Cache** (`evict`, review no. 12): the newest object of every task is always kept; an older object of a task is
 removed once it is no longer being uploaded (committed, refused or fetched); then, while the cache is over
 `cache_bytes`, the oldest remaining objects that are not the newest of their task go, whatever their state. A cache
-that is still over the limit with only the newest objects is logged (`cache_full`).
+that is still over the limit with only the newest objects is logged (`cache_full`). The final archive of a subagent
+(`StoredObject.child`) is no object of its task here: it leaves the cache once the hub holds it, and until then the
+newest one of each subagent is kept like the newest of a task - the only copy is never removed for room.
 """
 
 from __future__ import annotations
@@ -114,7 +120,7 @@ import functools
 import json
 import os
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -122,7 +128,7 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from agent_runner import bulkio, sealfile
-from agent_runner.contexts import archive, gitpart, gittree, offload, store
+from agent_runner.contexts import archive, final_archive, gitpart, gittree, offload, store
 from agent_runner.contexts.env import ContextEnv
 from agent_runner.contexts.store import DueSession, StoredObject
 from agent_runner.crypto import context as crypto
@@ -216,15 +222,22 @@ class _Stop(Exception):
         outcome: str = "dropped",
         reason: str | None = None,
         workspace: str | None = None,
+        release: bool = False,
+        undecided: bool = False,
     ) -> None:
         super().__init__(why)
         self.why = why
-        self.postpone = postpone
+        self.postpone = postpone or undecided
+        self.undecided = undecided
+        """Postponed without a count: nothing was tried, the hub's answer is not known yet (`decision_missing`)."""
         self.wait = wait
         self.outcome = outcome
         self.reason = reason
         self.workspace = workspace
         """What the refusal said of the workspace (`WORKSPACE_CAUSES`), None for nothing."""
+        self.release = release or outcome == "nothing"
+        """A subagent's guest is told to let the session go (`final_archive.release`): nothing of it will ever be
+        exported - the guest has no conversation to save, or the hub takes no archive of a subagent."""
 
 
 WORKSPACE_CAUSES = {"workspace_clean": "git", "workspace_unsaved": "git_unsaved"}
@@ -344,12 +357,32 @@ class Checkpointer:
                 if stop.wait:
                     return "waiting"
                 if stop.postpone:
-                    return await self._postpone(due, stop.why)
-                return await self._drop(due, stop.why, stop.outcome, stop.reason, stop.workspace)
+                    return await self._postpone(due, stop.why, counted=not stop.undecided)
+                result = await self._drop(due, stop.why, stop.outcome, stop.reason, stop.workspace)
+                if stop.release:
+                    await self._release(due.session_id)
+                return result
+            # sealed in the cache, or unchanged since it was: a subagent's guest needs nothing of the session any more
+            await self._release(due.session_id)
         if stored is None:
             return "identical"
         self.env.upload_wake.set()
         return "taken"
+
+    async def _release(self, sid: str) -> None:
+        """Let an ended subagent go on its guest (`final_archive.release`); nothing for a main session, whose guest
+        removes it by its export alone, and nothing while the VM does not run. Never fails the take."""
+        env = self.env
+        try:
+            async with env.sessions.transaction() as conn:
+                session = await records.get(conn, sid)
+            if session is None or session.depth == 0 or session.vm_id is None:
+                return
+            vm = await vm_records.get(env.db, session.vm_id)
+            if vm is not None and vm.state == "running":
+                await final_archive.release(env, session, vm)
+        except Exception as exc:
+            env.line(f"archive_release_failed session_id={sid} error={type(exc).__name__}")
 
     async def _as_now(self, due: DueSession, *, last: bool) -> DueSession | str:
         """The request as it is now, under the lock and right before the export: a request marked since `due` was listed
@@ -366,15 +399,7 @@ class Checkpointer:
         """The new object, None for an unchanged archive; `_Stop` when no checkpoint is taken now."""
         env = self.env
         sid = due.session_id
-        async with env.sessions.transaction() as conn:
-            session = await records.get(conn, sid)
-        if session is None or session.depth != 0:
-            raise _Stop("session_gone")
-        vm = None if session.vm_id is None else await vm_records.get(env.db, session.vm_id)
-        if vm is None or vm.state == "deleted":
-            raise _Stop("vm_gone")
-        if vm.state != "running":
-            raise _Stop("vm_not_running", wait=True)
+        session, vm = await self._exportable(sid)
         # the hub's rule of what the checkpoint leaves out: to the guest with the order, else applied by `strip`
         ordered, applied = await self._exclude(vm.id)
         tips, body, counted, modes = await self._trees(sid, vm.id, ordered)
@@ -401,7 +426,11 @@ class Checkpointer:
             # identical: the state of the checkpoint it equals, written again over a `dropped` of a request in between
             # (an older guest's is known only after `strip`: the one stored with it; unknown - taken anew)
             same = found.workspace_state if found.workspace == gitpart.WORKSPACE_NONE else due.archive_state
-            if found.content_sha256 == due.archive_sha256 and same is not None:
+            unchanged = found.content_sha256 == due.archive_sha256 and same is not None
+            if unchanged and session.depth != 0 and not await self._held(session):
+                env.line(f"archive_sealed_again session_id={sid}")  # the copy sealed before is gone: a new object
+                unchanged = False
+            if unchanged and same is not None:
                 async with env.sessions.transaction() as conn:
                     await self._storable(conn, sid)
                     await store.taken(
@@ -414,7 +443,7 @@ class Checkpointer:
                         modes=modes,
                     )
                 env.line(f"checkpoint_identical session_id={sid}")
-                return None
+                return None  # a subagent's archive of this content was reported when it was sealed
             async with env.sessions.transaction() as conn:
                 key = await current_key(conn, env.sessions.storage_key, session.wg_id)
             if key is None:
@@ -426,8 +455,18 @@ class Checkpointer:
             state = archive.git_state(stripping.unsaved)
             stored = await bulkio.run(self._seal, session, key, sealed_tar)
             references = [_reference(tip).json() for tip in tips]
+            if session.depth != 0:
+                # marked only now: `_new_object` builds every object alike, and the row is written with the mark
+                stored = replace(stored, child=True)
+            counted_files = None if stripping.unsaved is None else stripping.unsaved.files
             await self._record(
-                due, stored, sha256=found.content_sha256, workspace=state, references=references, modes=modes
+                due,
+                stored,
+                sha256=found.content_sha256,
+                workspace=state,
+                references=references,
+                modes=modes,
+                unsaved=counted_files,
             )
         finally:
             await bulkio.run(bulkio.remove_scratch, scratch)
@@ -436,6 +475,62 @@ class Checkpointer:
             f" bytes={stored.bytes} workspace={state} {stripping.line()}"
         )
         return stored
+
+    async def _held(self, session: records.LocalSession) -> bool:
+        """Whether the archive sealed before for the subagent still exists, so its guest may let the session go after
+        an unchanged export: the hub holds it (`committed`), or the cache holds every chunk of it. An archive without a
+        row here counts as gone: the cache drops the row of a committed one, and sealing it once more costs an upload,
+        while a wrong answer costs the only copy."""
+        async with self.env.sessions.transaction() as conn:
+            newest = await store.newest_object(conn, session.id)
+        if newest is None:
+            return False
+        return newest.state == "committed" or await bulkio.run(self._whole, newest)
+
+    def _whole(self, obj: StoredObject) -> bool:
+        """Whether the cache holds the sealed object as its manifest names it (runs in a worker thread)."""
+        hashes = []
+        for index in range(int(obj.manifest["chunks"])):
+            sealed = self.env.cache.read_chunk(obj.task_id, obj.object_id, index)
+            if sealed is None:
+                return False
+            hashes.append(crypto.chunk_hash(sealed))
+        return crypto.digest_of_hashes(hashes) == str(obj.manifest["digest"])
+
+    async def _exportable(self, sid: str) -> tuple[records.LocalSession, vm_records.VmRow]:
+        """The session and its running VM; `_Stop` when nothing can be exported now."""
+        env = self.env
+        async with env.sessions.transaction() as conn:
+            session = await records.get(conn, sid)
+        if session is None:
+            raise _Stop("session_gone")
+        child = session.depth != 0
+        if child and final_archive.takes(env.sessions.desired) is None:
+            # before anything is decided about the subagent: no reason is reported and no guest released on a guess
+            raise _Stop("decision_missing cause=contexts.api", undecided=True)
+        if child and session.vm_id is None:
+            raise _Stop("never_started")  # no guest ever held it: nothing to archive, and the hub learns why
+        vm = None if session.vm_id is None else await vm_records.get(env.db, session.vm_id)
+        if vm is None or vm.state == "deleted":
+            raise _Stop("vm_gone")
+        if vm.state != "running":
+            raise _Stop("vm_not_running", wait=True)
+        if child:
+            await self._archivable(session)
+        return session, vm
+
+    async def _archivable(self, session: records.LocalSession) -> None:
+        """`_Stop` when no final archive of the subagent can be taken now (`final_archive`), asked before the export,
+        so nothing is exported that could not be sealed. A hub that names an API before `final_archive.ARCHIVE_API`
+        takes no archive of a subagent: the request ends and the guest lets the session go, as before ADR-5806 step 4
+        (a hub that named none yet: `_exportable`). Without the key of the workgroup the request is postponed."""
+        env = self.env
+        if final_archive.takes(env.sessions.desired) is False:
+            raise _Stop(final_archive.HUB_WITHOUT, release=True)
+        async with env.sessions.transaction() as conn:
+            key = await current_key(conn, env.sessions.storage_key, session.wg_id)
+        if key is None:
+            raise _Stop("key_missing", postpone=True)
 
     async def _storable(self, conn: AsyncConnection[Any], sid: str) -> None:
         """`_Stop` when the session became the main orchestrator since `_as_now` (`store.storable`, 05-runner.md
@@ -454,9 +549,12 @@ class Checkpointer:
         workspace: str,
         references: list[dict[str, Any]],
         modes: bool,
+        unsaved: int | None = None,
     ) -> None:
         """Record the sealed object for the upload and its request as taken, in one transaction; the cached chunks of
-        an object that may not be stored go (`_storable`)."""
+        an object that may not be stored go (`_storable`). The final archive of a subagent (`stored.child`) is
+        reported to the hub in the same transaction (`final_archive.report`: `taken`, with the files git does not
+        hold, `unsaved`, None when they were not counted)."""
         env = self.env
         try:
             async with env.sessions.transaction() as conn:
@@ -469,7 +567,18 @@ class Checkpointer:
                     state="sealed",
                     size=stored.bytes,
                     at=env.now(),
+                    child=stored.child,
                 )
+                if stored.child:
+                    await final_archive.report(
+                        env,
+                        conn,
+                        task_id=stored.task_id,
+                        session_id=stored.session_id,
+                        state=final_archive.TAKEN,
+                        unsaved=unsaved,
+                        object_id=stored.object_id,
+                    )
                 await store.taken(
                     conn,
                     due.session_id,
@@ -784,6 +893,8 @@ class Checkpointer:
         reason: str | None = None,
         workspace: str | None = None,
     ) -> str:
+        """End the request without a checkpoint (`store.drop_due`). For a subagent the hub learns in the same
+        transaction that its final archive was not taken, and why (`final_archive.report`: `none`)."""
         async with self.env.sessions.transaction() as conn:
             await store.drop_due(
                 conn,
@@ -794,6 +905,16 @@ class Checkpointer:
                 reason=reason,
                 workspace=workspace,
             )
+            session = await records.get(conn, due.session_id)
+            if session is not None and session.depth != 0:
+                await final_archive.report(
+                    self.env,
+                    conn,
+                    task_id=session.task_id,
+                    session_id=session.id,
+                    state=final_archive.NONE,
+                    reason=why,
+                )
         self.env.line(f"checkpoint_dropped session_id={due.session_id} {why} outcome={outcome}")
         return "dropped"
 
@@ -804,12 +925,14 @@ class Checkpointer:
         async with self.env.sessions.transaction() as conn:
             return not await store.has_object(conn, due.session_id)
 
-    async def _postpone(self, due: DueSession, why: str) -> str:
-        if due.attempts + 1 >= MAX_ATTEMPTS:
+    async def _postpone(self, due: DueSession, why: str, *, counted: bool = True) -> str:
+        """Try the request again after its backoff, or drop it when its attempts ran out; with `counted` False (nothing
+        was tried: `_Stop.undecided`) it stays due for as long as it takes."""
+        if counted and due.attempts + 1 >= MAX_ATTEMPTS:
             return await self._drop(due, f"{why} attempts={due.attempts + 1}")
         next_at = self.env.now() + timedelta(seconds=retry_delay(due.attempts))
         async with self.env.sessions.transaction() as conn:
-            await store.postpone(conn, due.session_id, next_at=next_at)
+            await store.postpone(conn, due.session_id, next_at=next_at, counted=counted)
         self.env.line(f"checkpoint_postponed session_id={due.session_id} {why}")
         return "postponed"
 
@@ -922,16 +1045,22 @@ class Checkpointer:
                     state="sealed",
                     size=again.bytes,
                     at=again.created_at,
+                    child=obj.child,
                 )
-            await store.mark_due(
-                conn,
-                session_id=obj.session_id,
-                task_id=obj.task_id,
-                org_id=obj.org_id,
-                wg_id=obj.wg_id,
-                at=env.now(),
-                forget=True,
-            )
+            if not obj.child:
+                await store.mark_due(
+                    conn,
+                    session_id=obj.session_id,
+                    task_id=obj.task_id,
+                    org_id=obj.org_id,
+                    wg_id=obj.wg_id,
+                    at=env.now(),
+                    forget=True,
+                )
+            elif again is None:
+                # a subagent ended and its guest let it go: no new export exists, the cached archive could not be
+                # sealed again (a chunk or a key is gone) and stays as it is
+                await self._refused(conn, obj, f"upload_expired code={code}")
         env.wake.set()
         if again is not None:
             env.upload_wake.set()
@@ -955,8 +1084,24 @@ class Checkpointer:
     async def _finish(self, obj: StoredObject, state: str, line: str) -> str:
         async with self.env.sessions.transaction() as conn:
             await store.finish_object(conn, obj.object_id, state, self.env.now())
+            if state == "refused" and obj.child:
+                await self._refused(conn, obj, line)
         self.env.line(f"{line} object_id={obj.object_id} session_id={obj.session_id}")
         return state
+
+    async def _refused(self, conn: AsyncConnection[Any], obj: StoredObject, why: str) -> None:
+        """The hub will not take the sealed final archive of a subagent: it learns so with the object's end
+        (`final_archive.report`: `refused`, with the words of the log line `why`); the sealed copy stays in the
+        cache."""
+        await final_archive.report(
+            self.env,
+            conn,
+            task_id=obj.task_id,
+            session_id=obj.session_id,
+            state=final_archive.REFUSED,
+            reason=why,
+            object_id=obj.object_id,
+        )
 
     async def _retry(self, obj: StoredObject, why: str) -> str:
         next_at = self.env.now() + timedelta(seconds=retry_delay(obj.attempts))
@@ -966,15 +1111,28 @@ class Checkpointer:
         return "retry"
 
     async def upload_round(self) -> int:
-        """Upload every pending object whose backoff passed; returns their number."""
+        """Upload every pending object whose backoff passed; returns their number. Before each archive of a subagent the
+        queue is read again: a main session's checkpoint sealed since the round began goes first, so it waits for at
+        most the one archive that is being sent."""
+        sent: set[str] = set()
+        for obj in await self._pending():
+            if obj.child:
+                for main in await self._pending():
+                    if not main.child and main.object_id not in sent:
+                        sent.add(main.object_id)
+                        await self.upload(main)
+            if obj.object_id not in sent:
+                sent.add(obj.object_id)
+                await self.upload(obj)
+        if sent:
+            await self.evict()
+        return len(sent)
+
+    async def _pending(self) -> list[StoredObject]:
+        """The objects to send now, main sessions' checkpoints first (`store.uploads`)."""
         env = self.env
         async with env.sessions.transaction() as conn:
-            pending = await store.uploads(conn, env.now())
-        for obj in pending:
-            await self.upload(obj)
-        if pending:
-            await self.evict()
-        return len(pending)
+            return await store.uploads(conn, env.now())
 
     # -- cache ---------------------------------------------------------------------------------------------------
 
@@ -995,8 +1153,15 @@ class Checkpointer:
                     newest.add(row.object_id)  # never evicted before the hub has it
                     kept.append(row)
                 continue
-            if row.task_id not in seen:
-                seen.add(row.task_id)
+            owner = f"session:{row.session_id}" if row.child else row.task_id  # kept per conversation, not per task
+            first = owner not in seen
+            seen.add(owner)
+            if row.child and row.state == "committed":
+                # the hub holds the subagent's archive and nothing continues from it here; an older one of the same
+                # subagent is superseded by it
+                removed.append(row.object_id)
+                continue
+            if first:
                 newest.add(row.object_id)
             elif row.state != "sealed":
                 removed.append(row.object_id)
@@ -1022,10 +1187,12 @@ class Checkpointer:
     # -- loop ----------------------------------------------------------------------------------------------------
 
     async def round(self) -> int:
-        """One export pass: periodic dues, then the due checkpoints. Returns their number."""
+        """One export pass: periodic dues and the ends no guest reported (`store.mark_ended`), then the due checkpoints.
+        Returns their number."""
         env = self.env
         async with env.sessions.transaction() as conn:
             await store.mark_periodic(conn, interval_s=env.interval_s, at=env.now())
+            await store.mark_ended(conn, at=env.now())
             dues = await store.due(conn, env.now())
         await self.take_all(dues)
         if dues:

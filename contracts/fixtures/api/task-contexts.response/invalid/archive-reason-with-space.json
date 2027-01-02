@@ -1,0 +1,15 @@
+{
+  "contexts": [],
+  "archives": [
+    {
+      "session_id": "01930033-0000-7000-8000-000000000011",
+      "retry_of": null,
+      "session_state": "stopped",
+      "state": "none",
+      "reason": "vm gone",
+      "unsaved": null,
+      "object_id": null,
+      "at": null
+    }
+  ]
+}

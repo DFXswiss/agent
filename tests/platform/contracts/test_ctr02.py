@@ -74,10 +74,10 @@ SPEC_GUEST = {
         # program (src/agent_guest/contract_changes/ADR-1027-programs.json, rule E-76); question_rule and
         # early_stop_rule: src/agent_guest/contract_changes/WORK-THROUGH.json; question_attempt and accepted_turns:
         # src/agent_guest/contract_changes/WORK-THROUGH-HANDOVER.json (#2335); pull_repos:
-        # src/agent_guest/contract_changes/PULL-REPOS.json
+        # src/agent_guest/contract_changes/PULL-REPOS.json; final_archive: contracts/changes/PR-5835.md
         "session_id task_id agent_program parent_session_id depth harness model resume_claude_session_id restore"
         " initial_prompt limits profile fs_key tools moved_target_rule question_rule early_stop_rule question_attempt"
-        " accepted_turns pull_repos",
+        " accepted_turns pull_repos final_archive",
         "state boot_key",
     ),
     ("PUT", "/v1/sessions/{id}/credential"): (

@@ -2877,6 +2877,9 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
   handed out to its last byte, or that found nothing to save (§6.6: the runner takes that final checkpoint on
   `stopped`/`failed`); for a subagent at its end, as a child has no checkpoint (ADR-072) and nothing reads its sandbox
   after its end.
+  Since pull request #5835 ([ADR-5806](../adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) step 4, guest change `SUBAGENT-FINAL-ARCHIVE`) that holds only for a subagent whose start named no `final_archive` (an older runner).
+  A subagent whose start named it stays after its end, also after an export and while the disk is short, and leaves at once, without the hour below, when the runner releases it (control action `release`, `agent_guest.sessions.release`; §6.6).
+  The release is kept in memory and in the meta file (`released_at`), so a restart of the guest's control does not forget it.
   Since the ADR-072 addendum of 2026-12-12 every complete export leaves the workspace out, so it
   releases the session: the host holds the conversation and never the workspace, which git holds (ADR-539 §3; before,
   only an export above `decisions.context.workspace_mib` or with entries left out did).
@@ -2981,6 +2984,7 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
 
 > Target of [ADR-5806](../adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (2027-01-02, rule [E-109](../KONZEPT.md#e-109)): every agent gets a final archive at the hub, a subagent included, kept per conversation, and a device keeps no copy of it once the hub holds it.
 > This section changes with the pull requests of steps 4, 5, 8 and 10 of ADR-5806 and describes today's state until each of them is merged.
+> Step 4 is built with pull request #5835: the bullet "The final archive of a subagent" below describes it.
 >
 > Target of [ADR-5898](../adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) (2027-01-02, rule [E-112](../KONZEPT.md#e-112)): the local files of a session are synchronized to the central store during the work, each once and with a reference for what git holds, and a restored session gets them back.
 > This section changes with the pull requests of steps 8, 9 and 10 of ADR-5898 and describes today's state until each of them is merged.
@@ -3006,6 +3010,31 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
   An answer an update took back is asked for again once the corrected report is queued (`context_session.recheck`), by no time.
   Only a hub with `contexts.api` 3 or more gets it; one with 3 gets no `attaches`, and `unknown` instead of `git`.
   No report proves that a terminal may be granted; only the hub's answer to the join does (section 11, `Agent-Terminal-Held`).
+- The final archive of a subagent ([ADR-5806](../adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) step 4, ADR-072 amendment of 2027-01-02, `contexts/final_archive.py`).
+  A subagent's session is due once, when its guest reports `stopped` or `failed` (`session_state`) or, for an end no guest reported (a start that failed, a lost VM), at the next export round within a day after it (`store.mark_ended`).
+  It is due at no other moment: not at the end of a turn, not by the interval, not before its VM stops and not by the marks `mark_periodic`, `mark_vm_due` and `mark_unanswered`, which stay with main sessions.
+  Every end is covered: the stop its parent or the hub ordered, the end of its parent and a failure after which the guest answers.
+  The device the subagent ran on takes the export and uploads it, also when its parent runs elsewhere.
+  The runner names `final_archive: true` with the start and every resume of a subagent (request amender `contexts.final_archive`, only to a guest of the change `SUBAGENT-FINAL-ARCHIVE`), so the guest keeps the subagent after its end (§6.3).
+  Before the export the runner checks that the hub takes archives (`contexts.api` 5 or more, `final_archive.takes`) and that it holds the key of the workgroup, so nothing is exported that could not be sealed.
+  Before the first reconcile of a started runner no desired state names `contexts.api`: the request then waits as `decision_missing`, uses up no attempt, reports nothing and releases nothing, and is settled once the hub's answer is there.
+  Due checkpoints of main sessions are taken first (`store.due`).
+  The export, the checks, `gitpart.strip`, the sealing and the cache are those of a checkpoint; the object is marked `runner.context_object.child` (runner migration `20270102132600_archive_object`, boolean NOT NULL DEFAULT false).
+  Once the object is sealed in the cache, or once it is settled that no archive is taken for a reason that will not pass, the runner sends the guest `release`, and the guest removes the subagent at its next cleanup.
+  An export with the content of the archive sealed before releases only when that archive is committed or the cache holds all of it (`Checkpointer._held`); otherwise it is sealed again as a new object.
+  No release follows when the attempts ran out or the guest refused the export for its size: the guest then keeps the subagent for its 7 days.
+  A release that did not arrive is not sent again; the guest then keeps the subagent until its closed task is wiped or its 7 days passed.
+  For every settled request the runner enqueues one outbox audit `session.archive {state, reason?, unsaved?, object_id?}` in the transaction that settles it: `taken` with the files git did not hold, or `none` with the words of its log line as one token (`final_archive.reason_of`, at most 200 characters; a word that holds a path becomes `path`).
+  When the hub later refuses the object for good, a second report says `refused` with the hub's code.
+  A hub that names a `contexts.api` below 5 gets no report; the subagent is released without an export (log line `hub_without_archive`).
+  Upload: the loop of the checkpoints sends it, one object at a time and at most eight per round, the checkpoints of main sessions first (`store.uploads` orders by `child`, then by time).
+  Before each archive the queue is read again, so a checkpoint sealed during the round waits for at most the one archive that is being sent.
+  An upload the hub expired is sealed again from the cache as a new object (`store.sent_again`), since the guest no longer holds the subagent; when that is impossible the report is `refused` with `upload_expired`.
+  The cache keeps the sealed archive until the hub committed it and removes it right after, with older objects of the same subagent (`evict`; owner `session:<id>`).
+  A refused archive is the only copy: it is never evicted for room and holds the wipe of its closed task until a newer committed archive of the same session exists (`taskwipe.wipe`, gate `upload`, failure `held_upload`; ADR-776).
+  An archive is no checkpoint of its task: `store.objects_of_task` and the task's fallback time leave it out, so no main session is restored from it.
+  A VM replacement may wait for a due request of a subagent on it as it waits for a main session's (`vm_pending`), for at most its attempts.
+  Nothing of this reads the agent program, the kind of model access or the rights profile of the subagent.
 - The daemon task `contexts` runs two loops: exports (up to four at a time, one per session, coalesced) and uploads.
   Every mark of a request numbers it (`runner.context_session.due_seq`).
   A take reads the request again under the session's lock right before the export (`store.current`; one taken or
@@ -7001,6 +7030,7 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
 
 > Target of [ADR-5806](../adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (2027-01-02, rule [E-109](../KONZEPT.md#e-109)): the hub ends a child once its job is done, nothing of a child is suspended or resumed, its conversation lies in an archive at the hub, and a further instruction starts a successor from that archive.
 > This section changes with the pull requests of steps 2 to 7 and step 9 of ADR-5806 and describes today's state until each of them is merged.
+> Step 4 is built with pull request #5835: the conversation of a child that ended lies in an archive at the hub (§6.6); nothing restores from it before step 5.
 
 - Created only after hub acceptance of `subagent.request` (the limits depth and total are settings of the hub,
   ADR-088 §2, enforced in check H4; the runner pre-checks them with the values of the device state's `limits`).

@@ -1,0 +1,13 @@
+-- 20270102132600_archive_object: the cached final archive of a subagent is told apart from a task's checkpoints
+-- requires: 0022_test_runs
+--
+-- ADR-5806 step 4 (`agent_runner.contexts.final_archive`): the runner takes the final export of every subagent that
+-- ends, seals it like a checkpoint and sends it to the hub. `child` marks such an object. It is kept per conversation,
+-- not per task: it is never a candidate for the restore of the task's main session
+-- (`agent_runner.contexts.store.objects_of_task`), it leaves the cache once the hub holds it
+-- (`agent_runner.contexts.checkpoint.Checkpointer.evict`), and one the hub refused holds the wipe of its task until a
+-- newer one of the same session is committed (`agent_runner.taskwipe.wipe.GATES`).
+--
+-- Every object sealed before is a main session's: no runner before this migration took an export of a subagent.
+-- Additive: the runner before does not read the column and writes its default.
+ALTER TABLE runner.context_object ADD COLUMN child boolean NOT NULL DEFAULT false;

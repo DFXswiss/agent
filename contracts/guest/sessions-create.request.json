@@ -317,6 +317,10 @@
       "minItems": 1,
       "maxItems": 100,
       "uniqueItems": true
+    },
+    "final_archive": {
+      "description": "contracts/changes/PR-5835.md (guest change SUBAGENT-FINAL-ARCHIVE, ADR-5806 step 4): the runner takes the final export of this subagent after its end and releases it (control action release) once it sealed that export or takes none, so the guest keeps the session's directories after its end until the release, also after the export was handed out, and 7 days at most; sent only for a subagent (depth > 0; 400 request_invalid for a main session, which is kept until its export in any case) and only as true; absent (a runner before the change): the subagent's directories leave after its end as before, without an export",
+      "const": true
     }
   },
   "required": [

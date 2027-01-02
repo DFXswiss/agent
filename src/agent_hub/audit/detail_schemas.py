@@ -4705,6 +4705,17 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["reason", "model_access", "model_id"],
     },
+    "session.archive": {
+        "properties": {
+            "state": [{"type": "string", "enum": ["taken", "none", "refused"]}],
+            "reason": [{"type": "string", "pattern": "^[A-Za-z0-9_.:=-]{1,200}$"}],
+            "unsaved": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "object_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+        },
+        "required": ["state"],
+    },
     "session.context_fact": {
         "properties": {
             "fact": [
@@ -4754,7 +4765,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "session.context_refused": {
         "properties": {
             "reason": [{"type": "string", "enum": ["quota_exceeded"]}],
-            "scope": [{"type": "string", "enum": ["object", "org"]}],
+            "scope": [{"type": "string", "enum": ["object", "org", "archives"]}],
             "limit": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
             "used": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
             "requested": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],

@@ -114,7 +114,7 @@ MONITOR_MARGIN_S = 20.0
 run past the limit and its answer (ADR-940 section 3)."""
 BASE_URL = "http://agent-guest"
 HEALTH_STATES = frozenset({"unassigned", "assigned", "broken"})
-CONTROL_ACTIONS = frozenset({"interrupt", "stop", "suspend", "end_turn", "purge"})
+CONTROL_ACTIONS = frozenset({"interrupt", "stop", "suspend", "end_turn", "purge", "release"})
 _SEGMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 
 

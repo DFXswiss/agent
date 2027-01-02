@@ -6,6 +6,7 @@
 `src/agent_runner/contexts/archive.py` | CT-07, CT-20
 `src/agent_runner/contexts/cache.py` | none - file I/O only
 `src/agent_runner/contexts/env.py` | CT-01, CT-03, CT-13, CT-14, DW-05
+`src/agent_runner/contexts/final_archive.py` | CT-01, CT-04, CT-13
 `src/agent_runner/contexts/checkpoint.py` | CT-01, CT-02, CT-03, CT-04, CT-05, CT-06, CT-07, CT-10, CT-12, CT-13, DW-05
 `src/agent_runner/contexts/gittree.py` | CT-24
 `src/agent_runner/contexts/gitpart.py` | CT-08, CT-09
@@ -86,10 +87,12 @@
 
 ### CT-01  When a checkpoint becomes due (triggers and period)
 - where: `src/agent_runner/contexts/session_state.py` `observe` (31); `src/agent_runner/contexts/store.py` `mark_due` (103), `mark_periodic` (128); `src/agent_runner/contexts/checkpoint.py` `Checkpointer.round` (794); `src/agent_runner/contexts/env.py` `ContextEnv.interval_s` (49)
-- names: `agent_runner.contexts.session_state:CHECKPOINT_STATES`, `agent_runner.contexts.session_state:observe`, `agent_runner.contexts.store:mark_due`, `agent_runner.contexts.store:mark_periodic`, `agent_runner.contexts.store:_NOT_ORCHESTRATOR`, `agent_runner.contexts.store:_SETTLED`, `agent_runner.contexts.env:ContextEnv.interval_s`, `agent_runner.config:context_interval_seconds`
+- names: `agent_runner.contexts.session_state:CHECKPOINT_STATES`, `agent_runner.contexts.session_state:observe`, `agent_runner.contexts.store:mark_due`, `agent_runner.contexts.store:mark_periodic`,
+  `agent_runner.contexts.store:mark_ended`, `agent_runner.contexts.final_archive:ENDS`, `agent_runner.contexts.store:_NOT_ORCHESTRATOR`, `agent_runner.contexts.store:_SETTLED`, `agent_runner.contexts.env:ContextEnv.interval_s`, `agent_runner.config:context_interval_seconds`
 - kind: schedule, threshold, local-state
 - decides: which session states make a checkpoint due, that a working session is saved every `CONTEXT_INTERVAL_SECONDS` (default 600) of work, counted from the `prompt_accepted` that opens a turn (`store.turn_ended`, `store.working_since`), and that an orchestrator session or an "impossible" session is never due.
   Every mark is a numbered request (`due_seq`): a take reads it again right before its export (`store.current`), so a request marked until then is coalesced, and a take or drop clears only the request it read, so the end of a turn marked during a periodic export stays due and is taken next.
+  Since #5835 (ADR-5806 step 4) a subagent's session is due once, at its end: when its guest reports `stopped` or `failed`, or when the runner finds an end no guest reported (`store.mark_ended`).
 - inputs: guest `session.state` records, local session rows, the setting `AGENT_RUNNER_CONTEXT_INTERVAL_SECONDS`, local `runner.context_session` and `runner.orchestrator`.
 - hub knows today: the outcome only (a committed object and its audit `session.context_saved`, `src/agent_hub/contexts/store.py`); not the period and not that a checkpoint was due.
 - two devices differ: with different periods the work lost at a device failure differs per device (10 minutes on one, any other value on another).
@@ -129,9 +132,10 @@
 
 ### CT-04  Export retry schedule and giving up
 - where: `src/agent_runner/contexts/checkpoint.py` `retry_delay` (160), `Checkpointer._postpone` (599), `_take_safely` (608); `src/agent_runner/contexts/store.py` `postpone` (342)
-- names: `agent_runner.contexts.checkpoint:MAX_ATTEMPTS`, `agent_runner.contexts.checkpoint:BACKOFF_BASE_S`, `agent_runner.contexts.checkpoint:BACKOFF_CAP_S`, `agent_runner.contexts.checkpoint:retry_delay`, `agent_runner.contexts.checkpoint:RETRY_REFUSALS`, `agent_runner.contexts.checkpoint:Checkpointer._postpone`
+- names: `agent_runner.contexts.checkpoint:MAX_ATTEMPTS`, `agent_runner.contexts.checkpoint:BACKOFF_BASE_S`, `agent_runner.contexts.checkpoint:BACKOFF_CAP_S`, `agent_runner.contexts.checkpoint:retry_delay`, `agent_runner.contexts.checkpoint:RETRY_REFUSALS`, `agent_runner.contexts.checkpoint:Checkpointer._postpone`, `agent_runner.contexts.final_archive:takes`
 - kind: retry-policy, threshold
 - decides: that a failed export is retried 5 s doubling to 1 h and dropped for good after 8 attempts.
+  Since #5835 the request of an ended subagent waits without using up an attempt while the hub's answer whether it takes the archive is missing (`decision_missing`).
 - inputs: guest errors, a missing workgroup key, local attempt count.
 - hub knows today: nothing (only that no new checkpoint arrives).
 - two devices differ: versions with other counts give up earlier or later; a dropped request means a session without a checkpoint.
@@ -156,9 +160,10 @@
 
 ### CT-06  Skipping an unchanged checkpoint
 - where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer._checkpoint` (298)
-- names: `agent_runner.contexts.checkpoint:Checkpointer._checkpoint`, `agent_runner.contexts.archive:Context.content_sha256`, `agent_runner.contexts.store:taken`
+- names: `agent_runner.contexts.checkpoint:Checkpointer._checkpoint`, `agent_runner.contexts.checkpoint:Checkpointer._held`, `agent_runner.contexts.archive:Context.content_sha256`, `agent_runner.contexts.store:taken`
 - kind: measure-decide, local-state
 - decides: that an archive whose content hash (transcript members, and since the ADR-072 addendum of 2026-12-12 also `unsaved` of `context.json` and an older guest's `git.json`) equals the last one is not sealed and uploaded again - only when the state of that checkpoint is known (`DueSession.archive_state`, else it is taken anew); it then writes that state again.
+  Since #5835 an unchanged archive of a subagent is sealed again when the copy sealed before is neither committed nor whole in the cache.
 - inputs: the hash of the plaintext archive, the stored hash of the last one and the state stored with it (`context_session.archive_state`).
 - hub knows today: nothing (it is blind to content).
 - two devices differ: none; after a move the hash is absent and a new object is made.
@@ -236,9 +241,11 @@
 
 ### CT-12  Reading the hub's upload refusals (retry, expired, refused for good)
 - where: `src/agent_runner/contexts/checkpoint.py` `_expired` (254), `Checkpointer.upload` (648), `Checkpointer._expired` (698), `_retry` (731), `upload_round` (738); `src/agent_runner/contexts/store.py` `uploads` (538)
-- names: `agent_runner.contexts.checkpoint:UPLOAD_RETRY_CODES`, `agent_runner.contexts.checkpoint:EXPIRED_POINTERS`, `agent_runner.contexts.checkpoint:_expired`, `agent_runner.contexts.checkpoint:Checkpointer.upload`, `agent_runner.contexts.checkpoint:Checkpointer._expired`, `agent_runner.contexts.store:uploads`, `agent_runner.contexts.store:finish_object`
+- names: `agent_runner.contexts.checkpoint:UPLOAD_RETRY_CODES`, `agent_runner.contexts.checkpoint:EXPIRED_POINTERS`, `agent_runner.contexts.checkpoint:_expired`, `agent_runner.contexts.checkpoint:Checkpointer.upload`, `agent_runner.contexts.checkpoint:Checkpointer._expired`,
+  `agent_runner.contexts.checkpoint:Checkpointer.upload_round`, `agent_runner.contexts.store:uploads`, `agent_runner.contexts.store:finish_object`
 - kind: retry-policy, fallback
 - decides: from error codes and JSON pointers whether an upload is retried, whether the hub "expired" it (then a new checkpoint is taken), or whether the object is `refused` for good and stays only on this device; 8 uploads per pass, oldest first.
+  Since #5835 the checkpoints of main sessions go before the archives of subagents, and the queue is read again before each archive; an expired archive of a subagent is sealed again from the cache, since its guest may be gone.
 - inputs: hub refusal code and `detail.pointers`, local `uploaded` count.
 - hub knows today: the hub decides acceptance, quota and the 6 h expiry (`STALE_UPLOAD`, `expire` in `src/agent_hub/contexts/store.py`); it does not know what the device concluded.
 - two devices differ: a version that reads a code differently keeps a checkpoint local-only that another would upload again; a local-only checkpoint is lost with the device.
@@ -248,10 +255,12 @@
 - risk: medium
 
 ### CT-13  Which checkpoints the device keeps and deletes
-- where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer.evict` (751)
-- names: `agent_runner.contexts.checkpoint:Checkpointer.evict`, `agent_runner.contexts.env:ContextEnv.cache_bytes`, `agent_runner.config:context_cache_mib`, `agent_runner.contexts.store:cache_rows`
+- where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer.evict` (751), `Checkpointer._held`; `src/agent_runner/contexts/final_archive.py` `release`
+- names: `agent_runner.contexts.checkpoint:Checkpointer.evict`, `agent_runner.contexts.checkpoint:Checkpointer._held`, `agent_runner.contexts.final_archive:release`, `agent_runner.contexts.env:ContextEnv.cache_bytes`, `agent_runner.config:context_cache_mib`, `agent_runner.contexts.store:cache_rows`
 - kind: threshold, local-state, schedule
 - decides: that the newest object per task is always kept, older ones go once they are no longer uploading, and above `CONTEXT_CACHE_MIB` (default 20 480) the oldest non-newest objects go whatever their state, also ones not uploaded yet.
+  Since #5835 the archive of a subagent counts per subagent, not per task: the newest one is kept until the hub holds it and goes then.
+  The guest's own copy is released once the archive is sealed in the cache, after an unchanged export only while the sealed copy still exists, when the guest has nothing to export, or when the hub takes no archive of a subagent.
 - inputs: local object rows, the setting.
 - hub knows today: nothing; it has its own list and pins (`UNPINNED`, `newest` in `src/agent_hub/contexts/store.py`).
 - two devices differ: a device with a small cache deletes checkpoints that a restore on that device would have preferred (CT-15), another keeps them.

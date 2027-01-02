@@ -1,6 +1,7 @@
 """Rows of the context area (`store/migrations/0017_context.sql`; ADR-072 sections 4 and 7).
 
-- `context_session`: one row per main session of this device that was ever due for a checkpoint (`mark_due`, `due`,
+- `context_session`: one row per main session of this device that was ever due for a checkpoint, and per subagent
+  whose final archive became due at its end (ADR-5806 step 4, `final_archive`; `mark_due`, `due`,
   `current`, `taken`, `postpone`, `postponed`, `drop_due`, `pending`, `mark_vm_due`, `due_on_vm`, `turn_ended`,
   `working_since`: the periodic interval counts from the start of a turn, `checkpoint_holds`: whether the newest
   checkpoint is complete, `saved_since`: whether it is complete and newer than a time,
@@ -11,6 +12,8 @@
   `uploads`, `uploaded`, `finish_object`, `retry_upload`, `delete_object`, `cache_rows`), and the
   logs of test runs and work VM jobs an older runner sealed (`kind` `log`, KOR-43; since the ADR-080 addendum of
   2026-12-12 none is sealed or sent, `Checkpointer.upload` refuses them; `objects_of_task` lists only checkpoints).
+  `child` marks the final archive of a subagent (ADR-5806 step 4): kept per conversation, never a checkpoint of its
+  task (`objects_of_task` leaves it out), sent after the checkpoints of main sessions (`uploads`).
 - `context_pr_link`: registrations of pull requests at the hub (`pr_link_work`, `pr_link_state`).
 - `context_pr_involvement` (ADR-650): registrations of every operation that touched a pull request
   (`involvement_work`, `pull_of_branch`, `read_before`, `unreported`, `involvement_state`).
@@ -82,6 +85,8 @@ class StoredObject:
     created_at: datetime
     kind: str = "context"
     """`context` (a checkpoint) or `log` (ADR-080 section 3)."""
+    child: bool = False
+    """The final archive of a subagent (ADR-5806 step 4, `final_archive`), not a checkpoint of the task."""
     session_created_at: datetime | None = None
     """When this device created the object's session (`objects_of_task` only; None for a session of another
     device)."""
@@ -89,7 +94,7 @@ class StoredObject:
 
 OBJECT_COLUMNS = (
     "object_id::text AS object_id, task_id::text AS task_id, session_id::text AS session_id, org_id::text AS org_id,"
-    " wg_id::text AS wg_id, source, state, manifest, sig, bytes, uploaded, attempts, created_at, kind"
+    " wg_id::text AS wg_id, source, state, manifest, sig, bytes, uploaded, attempts, created_at, kind, child"
 )
 
 
@@ -172,6 +177,26 @@ async def mark_periodic(conn: AsyncConnection[Any], *, interval_s: float, at: da
         f" AND (c.last_at IS NULL OR c.last_at <= %s) AND {_NOT_ORCHESTRATOR.format(column='s.id')}"
         f" AND {_SETTLED.format(row='c')}",
         (at, at - timedelta(seconds=interval_s)),
+    )
+    return cur.rowcount
+
+
+ENDED_WITHIN = timedelta(days=1)
+"""How long after the end of a subagent `mark_ended` still makes its final archive due."""
+
+
+async def mark_ended(conn: AsyncConnection[Any], *, at: datetime) -> int:
+    """Subagents that ended within `ENDED_WITHIN` and were never due become due; their number. The guest's report of an
+    end marks its request itself (`session_state`), so this finds the ends no guest reported: a start that failed, a
+    VM that was lost, a stop the runner settled alone. Each then gets its archive or the recorded reason there is none
+    (ADR-5806 step 4), never a silent skip."""
+    cur = await conn.execute(
+        "INSERT INTO runner.context_session (session_id, task_id, org_id, wg_id, due_at)"
+        " SELECT s.id, s.task_id, s.org_id, s.wg_id, %s FROM runner.session s WHERE s.depth > 0"
+        " AND s.state IN ('stopped', 'failed') AND s.ended_at > %s"
+        " AND NOT EXISTS (SELECT 1 FROM runner.context_session c WHERE c.session_id = s.id)"
+        " ON CONFLICT (session_id) DO NOTHING",
+        (at, at - ENDED_WITHIN),
     )
     return cur.rowcount
 
@@ -298,12 +323,15 @@ _WAITING_VM = (
 
 
 async def due(conn: AsyncConnection[Any], at: datetime, limit: int = 16) -> list[DueSession]:
-    """Due checkpoints whose backoff passed, except those waiting for their VM (`_WAITING_VM`)."""
+    """Due checkpoints whose backoff passed, except those waiting for their VM (`_WAITING_VM`): those of main sessions
+    first, then the final archives of subagents, each the longest due first - a burst of ended subagents never holds up
+    a checkpoint."""
     cursor = conn.cursor(row_factory=dict_row)
     await cursor.execute(
         f"SELECT {DUE_COLUMNS} FROM runner.context_session c WHERE c.due_at IS NOT NULL AND c.due_at <= %s"
         f" AND (c.next_at IS NULL OR c.next_at <= %s) AND NOT {_WAITING_VM}"
-        f" AND {_NOT_ORCHESTRATOR.format(column='c.session_id')} ORDER BY c.due_at, c.session_id LIMIT %s",
+        f" AND {_NOT_ORCHESTRATOR.format(column='c.session_id')} ORDER BY EXISTS (SELECT 1 FROM runner.session s"
+        " WHERE s.id = c.session_id AND s.depth > 0), c.due_at, c.session_id LIMIT %s",
         (at, at, limit),
     )
     return [DueSession(**row) for row in await cursor.fetchall()]
@@ -540,7 +568,8 @@ def _hold(row: Mapping[str, Any]) -> str | None:
 
 async def fallback_times(conn: AsyncConnection[Any], session_ids: list[str]) -> dict[str, datetime | None]:
     """Per session: when the checkpoint was taken that it would continue from after a move without its newest state -
-    the newest cached checkpoint of the session, else of its task (`contexts.restore` orders them the same way);
+    the newest cached checkpoint of the session, else of its task (`contexts.restore` orders them the same way; the
+    final archive of a subagent is none of its task's, `StoredObject.child`);
     None when there is none (it starts fresh and reads the task's messages). HOT-24."""
     if not session_ids:
         return {}
@@ -548,7 +577,8 @@ async def fallback_times(conn: AsyncConnection[Any], session_ids: list[str]) -> 
     await cursor.execute(
         "SELECT ids.sid::text AS session_id, COALESCE((SELECT max(o.created_at) FROM runner.context_object o"
         " WHERE o.session_id = ids.sid AND o.kind = 'context'), (SELECT max(o.created_at) FROM runner.context_object o"
-        " JOIN runner.session s ON s.task_id = o.task_id WHERE s.id = ids.sid AND o.kind = 'context')) AS at"
+        " JOIN runner.session s ON s.task_id = o.task_id WHERE s.id = ids.sid AND o.kind = 'context' AND NOT o.child))"
+        " AS at"
         " FROM unnest(%s::uuid[]) ids(sid)",
         (session_ids,),
     )
@@ -569,10 +599,11 @@ async def postponed(conn: AsyncConnection[Any], session_id: str, at: datetime) -
     return row is not None and bool(row[0])
 
 
-async def postpone(conn: AsyncConnection[Any], session_id: str, *, next_at: datetime) -> None:
+async def postpone(conn: AsyncConnection[Any], session_id: str, *, next_at: datetime, counted: bool = True) -> None:
+    """`counted` False: nothing was tried yet, so the wait uses up none of the request's attempts."""
     await conn.execute(
-        "UPDATE runner.context_session SET attempts = attempts + 1, next_at = %s WHERE session_id = %s",
-        (next_at, session_id),
+        "UPDATE runner.context_session SET attempts = attempts + %s, next_at = %s WHERE session_id = %s",
+        (int(counted), next_at, session_id),
     )
 
 
@@ -713,10 +744,13 @@ async def insert_object(
     size: int,
     at: datetime,
     kind: str = "context",
+    child: bool = False,
 ) -> None:
+    """`child`: the final archive of a subagent (`StoredObject.child`)."""
     await conn.execute(
         "INSERT INTO runner.context_object (object_id, task_id, session_id, org_id, wg_id, source, state, manifest,"
-        " sig, bytes, created_at, committed_at, kind) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+        " sig, bytes, created_at, committed_at, kind, child)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
         " ON CONFLICT (object_id) DO NOTHING",
         (
             manifest["object"],
@@ -732,6 +766,7 @@ async def insert_object(
             at,
             at if state == "committed" else None,
             kind,
+            child,
         ),
     )
 
@@ -744,15 +779,28 @@ async def has_object(conn: AsyncConnection[Any], session_id: str) -> bool:
     return await cur.fetchone() is not None
 
 
+async def newest_object(conn: AsyncConnection[Any], session_id: str) -> StoredObject | None:
+    """The newest checkpoint of the session in the local cache, whatever its state."""
+    cursor = conn.cursor(row_factory=dict_row)
+    await cursor.execute(
+        f"SELECT {OBJECT_COLUMNS} FROM runner.context_object WHERE session_id = %s AND kind = 'context'"
+        " ORDER BY created_at DESC, object_id DESC LIMIT 1",
+        (session_id,),
+    )
+    row = await cursor.fetchone()
+    return None if row is None else StoredObject(**row)
+
+
 async def sent_again(conn: AsyncConnection[Any], obj: StoredObject) -> bool:
     """Whether the cached archive of `obj`, whose upload the hub expired, goes up again as it is: its session is or was
     the main orchestrator or may have been (the mark in `runner.orchestrator_session`), so `mark_due` asks for no new
-    export, and no newer checkpoint of it is in the cache."""
+    export, or it is the final archive of a subagent (`StoredObject.child`: its guest let the session go once the
+    archive was sealed, so no new export exists), and no newer checkpoint of it is in the cache."""
     cur = await conn.execute(
-        f"SELECT {_ORCHESTRATOR.format(column='%(session)s::uuid')}"
+        f"SELECT (%(child)s OR {_ORCHESTRATOR.format(column='%(session)s::uuid')})"
         " AND NOT EXISTS (SELECT 1 FROM runner.context_object o WHERE o.session_id = %(session)s"
         " AND o.kind = 'context' AND (o.created_at, o.object_id) > (%(at)s::timestamptz, %(object)s::uuid))",
-        {"session": obj.session_id, "at": obj.created_at, "object": obj.object_id},
+        {"session": obj.session_id, "at": obj.created_at, "object": obj.object_id, "child": obj.child},
     )
     row = await cur.fetchone()
     return row is not None and bool(row[0])
@@ -767,23 +815,27 @@ async def get_object(conn: AsyncConnection[Any], object_id: str) -> StoredObject
 
 async def objects_of_task(conn: AsyncConnection[Any], task_id: str) -> list[StoredObject]:
     """Every cached checkpoint of a task (refused ones too: their local copy is complete), with the creation time of
-    its session where that session is one of this device's."""
+    its session where that session is one of this device's. The final archive of a subagent is none
+    (`StoredObject.child`): the task's main session never continues from it."""
     cursor = conn.cursor(row_factory=dict_row)
     columns = ", ".join(f"o.{part.strip()}" for part in OBJECT_COLUMNS.split(","))
     await cursor.execute(
         f"SELECT {columns}, s.created_at AS session_created_at FROM runner.context_object o"
         " LEFT JOIN runner.session s ON s.id = o.session_id WHERE o.task_id = %s AND o.kind = 'context'"
-        " ORDER BY o.object_id",
+        " AND NOT o.child ORDER BY o.object_id",
         (task_id,),
     )
     return [StoredObject(**row) for row in await cursor.fetchall()]
 
 
 async def uploads(conn: AsyncConnection[Any], at: datetime, limit: int = 8) -> list[StoredObject]:
+    """The sealed objects whose backoff passed, at most `limit` a round: the checkpoints of main sessions first, then
+    the final archives of subagents (`StoredObject.child`), each oldest first - a burst of ended subagents never
+    delays the checkpoint a paused session continues from."""
     cursor = conn.cursor(row_factory=dict_row)
     await cursor.execute(
         f"SELECT {OBJECT_COLUMNS} FROM runner.context_object WHERE state = 'sealed'"
-        " AND (next_at IS NULL OR next_at <= %s) ORDER BY created_at, object_id LIMIT %s",
+        " AND (next_at IS NULL OR next_at <= %s) ORDER BY child, created_at, object_id LIMIT %s",
         (at, limit),
     )
     return [StoredObject(**row) for row in await cursor.fetchall()]

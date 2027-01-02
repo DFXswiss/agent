@@ -2506,6 +2506,9 @@
   "src/agent_runner/contexts/env.py": {
    "object_limits": "size"
   },
+  "src/agent_runner/contexts/final_archive.py": {
+   "REASON_MAX": "size"
+  },
   "src/agent_runner/contexts/gitpart.py": {
    "GIT_JSON_MAX": "size"
   },
@@ -6179,6 +6182,7 @@
    "/properties/workvms_total/maximum": "page"
   },
   "contracts/api/task-contexts.response.json": {
+   "/properties/archives/maxItems": "answer",
    "/properties/contexts/items/properties/chunks/maximum": "integer",
    "/properties/contexts/maxItems": "answer"
   },

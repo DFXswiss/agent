@@ -71,7 +71,8 @@ CATEGORIES: dict[str, str] = {
     "release",
     "contexts": "Context checkpoints (ADR-072): IDs, epoch, chunk counts, sizes, digest and chunk hashes, the signed "
     "manifest, times; pull-request links: opaque tag, epoch, task and session or the user who linked it, the sealed "
-    "body of fixed length (ADR-084); restore outcomes",
+    "body of fixed length (ADR-084); restore outcomes; what became of the final archive of a subagent's session "
+    "(ADR-5806 step 4): state, reason code, a count of files, object and time",
     "attachments": "Attachments of prompts (ADR-109): object, workgroup, organization and uploading user IDs, chunk "
     "count, sizes, chunk hashes and the digest, upload and commit times",
     "profiles": "Rights profiles (ADR-094): names of own profiles, the operation types they allow, their read reach, "
@@ -249,7 +250,7 @@ context_chunk: contexts | object_id:uuid chunk_index:number ct:bytes@ciphertext 
 context_object: contexts | id:uuid@ids org_id:uuid@ids wg_id:uuid@ids task_id:uuid@ids session_id:uuid@ids
   author_id:uuid@ids state:code chunks:number size:number epoch:number digest:code manifest_text:json sig:bytes
   created_at:time updated_at:time completed_at:time kind:code
-  released_at:time
+  released_at:time child:flag
 credential: credentials | id:uuid owner_id:uuid kind:code version:number epoch:number header_text:json
   ct:bytes@ciphertext sig:bytes updated_at:time owner_kind:code created_at:time is_primary:flag
   address:code@ciphertext address_epoch:number address_legacy:flag record_digest:bytes ended_version:number
@@ -474,7 +475,8 @@ session: tasks | id:uuid task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid devic
   turn_failed_at:time turn_finished_at:time answered_at:time context_fact_received_at:time retry_wait_until:time
   retry_wait_at:time requested_by_role:flag@profiles retry_of:uuid active_at:time parent_device_id:uuid
   join_vm_id:code meaning:json checked_turn_seq:number rest_seq:number rest_workspace:code rest_terminal:flag
-  rest_at:time worked_turn_seq:number terminal_attaches:number rest_attaches:number
+  rest_at:time worked_turn_seq:number terminal_attaches:number rest_attaches:number archive_state:code@contexts
+  archive_reason:code@contexts archive_unsaved:number@contexts archive_object_id:uuid@contexts archive_at:time@contexts
 session_ping: notifications | id:uuid session_id:uuid kind:code level:code ref:code created_at:time
   delivered_at:time attempts:number next_at:time gave_up_at:time gave_up_reason:code step_ended_at:time
 step_wake_cursor: notifications | id:number looked_at:time
@@ -1234,6 +1236,7 @@ org_model_list: tasks | org_id:uuid user_id:uuid listed:json due_at:time compute
   joined_seq:number failed_at:time
 org_model_list_alive: tasks | only_row:flag since:time alive_at:time
 session_open_count: tasks | wg_id:uuid vm_id:code sessions:number
+context_use: contexts | id:number org_id:uuid archive:flag bytes:number
 session_open_delta: tasks | id:number wg_id:uuid vm_id:code sessions:number
 step_confirmation: auth | id:uuid user_id:uuid agent_id:uuid method:code route:clear target:clear request_sha256:bytes
   fields:json created_at:time expires_at:time decided_at:time outcome:code proven_by:code used_at:time act:json
@@ -1342,6 +1345,7 @@ context_chunk_removed: contexts | removed_seq:number removed_at:time object_id:u
 context_object_removed: contexts | removed_seq:number removed_at:time id:uuid@ids org_id:uuid@ids wg_id:uuid@ids
   task_id:uuid@ids session_id:uuid@ids author_id:uuid@ids state:code chunks:number size:number epoch:number digest:code
   manifest_text:json sig:bytes created_at:time updated_at:time completed_at:time kind:code released_at:time
+  child:flag
 metric_rollup_removed: metrics | removed_seq:number removed_at:time entity_kind:code entity_id:code ts:time
   device_id:uuid samples:number cpu_ratio_avg:number cpu_ratio_max:number mem_used_bytes_avg:number
   mem_used_bytes_max:number mem_limit_bytes_avg:number mem_limit_bytes_max:number disk_used_bytes_avg:number

@@ -570,6 +570,10 @@
       "group": "runner"
     },
     {
+      "action": "session.archive",
+      "group": "runner"
+    },
+    {
       "action": "runner.task_wiped",
       "group": "runner"
     },

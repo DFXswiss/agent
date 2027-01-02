@@ -1471,6 +1471,10 @@ EXCLUDED: Mapping[str, str] = {
     "release_total_due": (
         "the persons and organizations whose totals wait for that job (same migration): a restore's triggers mark them"
     ),
+    "context_use": (
+        "the stored bytes per organization, the checkpoints and the archives of subagents apart (migration"
+        " 20270102140412_context_use), derived from hub.context_object: a restore's triggers sum them again"
+    ),
     "session_open_delta": (
         "the open sessions' changes not folded yet (migration 20261222182519_session_active_order), derived from"
         " hub.session: a restore's triggers write them again, and its step counts folds and empties them"

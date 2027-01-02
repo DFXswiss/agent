@@ -1,7 +1,7 @@
 """The section `contexts` of `GET /v1/device/state` (ADR-111, addendum "a refused checkpoint stores nothing"; ADR-072
 addendum 2026-12-12; extension point `<area>/device_state.py:SECTION`).
 
-`{"api": 4, "max_object_bytes", "log_max_object_bytes", "exclude"}`:
+`{"api": 5, "max_object_bytes", "log_max_object_bytes", "exclude"}`:
 
 - the hub's limit of one checkpoint (`AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`); `log_max_object_bytes`
   (`AGENT_HUB_LOG_MAX_OBJECT_BYTES`) stays in the section for older runners and bounds nothing, because the hub
@@ -35,8 +35,12 @@ from agent_hub.device.state import Section, StateRequest
 __all__ = ["API", "EXCLUDE", "SECTION", "provide"]
 """`EXCLUDE` stays a name of this module (mypy's strict mode exports only what `__all__` names)."""
 
-API = 4
-"""4 (ADR-4681 section 8): that audit also takes `attaches`, and the hub holds the task of a main session open from the
+API = 5
+"""5 (ADR-5806 step 4): the hub takes the final archive of a subagent's session through the routes of a checkpoint and
+the outbox audit `session.archive` (`agent_hub.contexts.archives`); a runner exports a subagent that ended only for a
+hub of at least this `api` (`agent_runner.contexts.final_archive.ARCHIVE_API`), since an older hub refuses the chunks
+of a subagent's session.
+4 (ADR-4681 section 8): that audit also takes `attaches`, and the hub holds the task of a main session open from the
 moment its device joins a terminal tunnel (`agent_hub.terminal.routes`); to an older hub a runner never says that git
 holds a session's files (`agent_runner.contexts.rest.BOUND_API`). 3 (ADR-4681 section 8): the hub also takes the outbox
 audit `session.rest` (`agent_hub.contexts.outbox`); a runner sends it only to a hub of at least this `api`

@@ -114,6 +114,7 @@ repository, then the note of the former `agent-core` repository.
 17. Migration `0017_context.sql` (columns `restore_audit`, `restore_started` added); subagent sessions are not
     checkpointed; PR links unchanged.
     Amended by [ADR-5806](../adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (2027-01-02, rule [E-109](../KONZEPT.md#e-109)): "subagent sessions are not checkpointed" is replaced for the target design; every subagent gets a final archive at the hub (step 4), and until that step is merged this item is the built state.
+    Built with pull request #5835 ([ADR-072](../adr/072-session-context-resume.md), amendment of 2027-01-02): a subagent's session is checkpointed once, when it ends; the runner migration `20270102132600_archive_object` marks such an object (`runner.context_object.child`).
 
 #### Review 1 (Runner/Guest) - status
 
@@ -209,6 +210,7 @@ only" and "every line must be complete JSON"; the runner accepts archives with a
 6. An upload expires 6 h after its last chunk (not after its creation), so a slow large upload is not cut off.
 7. Subagent sessions cannot upload (`400 request_invalid` at `/session_id`).
    Amended by [ADR-5806](../adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (2027-01-02, rule [E-109](../KONZEPT.md#e-109)): this refusal is replaced for the target design with step 4, which brings the final archive of every subagent to the hub.
+   Built with pull request #5835 ([ADR-072](../adr/072-session-context-resume.md), amendment of 2027-01-02): the hub takes the chunks of a subagent's session and keeps its archive per conversation.
 8. A pull-request tag stays linked to the first task; the same tag from another task is `409 id_conflict`.
 9. `hub.pr_link` is the only table whose name matches the "no pull-request table" guards (ADR-014); the
    tests allow it explicitly because it holds only an opaque HMAC tag.

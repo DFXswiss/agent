@@ -139,6 +139,7 @@ Each step names what can be measured once it is deployed.
    Measurable: the result of an ended child is readable at any later time, no job ends through an ordered end, and no agent of an ended child runs in a VM that was started again.
 4. **The final archive of every subagent lies at the hub.**
    Measurable: every ended subagent has a complete final archive at the hub, or a reported reason why it has none.
+   Built with pull request #5835 ([ADR-072](072-session-context-resume.md), amendment of 2027-01-02): the archive is written, kept per conversation under the subagent's own session ID and readable with its state in `GET /v1/tasks/{task}/contexts`; nothing restores from it before step 5.
 5. **A follow-up starts a successor from the archive.**
    Each conversation has a stable work directory, so that the prefix of the model's prompt cache survives a restore.
    The first part is built with pull request #5841 ([ADR-072](072-session-context-resume.md), amendment of 2027-01-02, pull request #5841): a conversation restored from its archive keeps its work directory, for main sessions and subagents and every agent program.
@@ -171,6 +172,7 @@ Until the named step is merged, the text describes the built state.
   Superseded for the target design; steps 2 to 7 build the change.
 - [ADR-072](072-session-context-resume.md) sections 1, 4 and 6: the fast path of an idle or suspended session on the same VM, no checkpoint for subagent sessions, and one checkpoint kept per task.
   Every agent gets a final archive, kept per conversation; steps 4, 5 and 8.
+  Step 4 is built for subagents (pull request #5835).
 - [ADR-364](364-vms-on-demand-the-real-host-is-the-only-limit.md) addendum 1, point 7: the refusal `vm_full` for a resume tied to its VM.
   It falls away with the last suspend; step 9.
 - [ADR-4686](4686-a-refusal-of-the-model-provider-never-leaves-a-task-standing.md) section 3: a subagent that waits for its next try rests after 7 of the 8 hours of its unit.

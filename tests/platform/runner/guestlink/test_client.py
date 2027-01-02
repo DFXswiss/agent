@@ -235,6 +235,20 @@ def test_a_purge_names_its_task() -> None:
     assert seen[0].extensions["timeout"]["read"] == client_module.DEFAULT_TIMEOUT_S
 
 
+def test_a_release_names_the_action_alone() -> None:
+    """ADR-5806 step 4: `release` lets an ended subagent go on its guest; it names no task."""
+    seen, client = recorder()
+
+    async def body() -> None:
+        async with client:
+            await client.control(SESSION, "release")
+            with pytest.raises(GuestProtocolError):
+                await client.control(SESSION, "release", task_id="01930004-0000-7000-8000-0000000000aa")
+
+    run(body())
+    assert [json.loads(r.content) for r in seen] == [{"action": "release"}]
+
+
 def test_session_endpoints_send_the_documented_requests() -> None:
     seen, client = recorder()
 

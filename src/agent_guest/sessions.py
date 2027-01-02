@@ -84,9 +84,13 @@ failed session's unit is stopped as well.
 ``stop`` (``POST /v1/sessions/{id}/control {"action":"stop"}``): ``systemctl stop agent-session-<id>`` (SIGTERM, 10 s,
 SIGKILL: ``TimeoutStopSec=10s``), close the tmux session, ``stopping`` then ``stopped``. Directories, user and harness
 file of an ended session are removed by the cleanup job (``cleanup``, every minute, ADR-539) once the host holds its
-final state (an export after its end, ``saved``; a subagent at once, it has none): ``SAVED_GRACE_SECONDS`` (1 h) after
-that, under disk pressure (``DISK_PRESSURE_FREE_FRACTION``) already ``PRESSURE_SETTLE_SECONDS`` after it, oldest
-first; ``RETENTION_SECONDS`` (7 days) after its end in any case. ``purge`` (control action ``purge``, ADR-776)
+final state (an export after its end, ``saved``; a subagent whose runner ordered no final archive at its end):
+``SAVED_GRACE_SECONDS`` (1 h) after that, under disk pressure (``DISK_PRESSURE_FREE_FRACTION``) already
+``PRESSURE_SETTLE_SECONDS`` after it, oldest first; ``RETENTION_SECONDS`` (7 days) after its end in any case. A
+subagent started with ``final_archive`` (ADR-5806 step 4, guest change SUBAGENT-FINAL-ARCHIVE) leaves with the next
+cleanup run once the runner released it (control action ``release``, ``release``: its archive is sealed on the host, or
+none is taken for a recorded reason), and by its export alone never before ``RETENTION_SECONDS``. ``purge``
+(control action ``purge``, ADR-776)
 removes the same at once when the runner wipes the session's closed task. ``stop(..., final=
 "suspended")`` is the building block of GST-06's suspend; the session keeps its state (``idle``) until the stop ended,
 so the suspend is recorded in the session's root-only meta file (``"suspending": true``) until then, and a restarted
@@ -403,6 +407,19 @@ def rest_ordered(limits: Mapping[str, Any]) -> bool:
     """The start's limits name ``rest_at_limit`` (guest change RUNTIME-LIMIT-RESTS): the hub's order for a main session,
     which the runner passes on (``agent_runner.sessions.lifetime``); kept in the session's meta for each run."""
     return limits.get("rest_at_limit") is True
+
+
+ARCHIVE_FIELD = "final_archive"
+"""The field of a start's request and of the session's meta file that orders a subagent's final archive
+(``archive_ordered``)."""
+
+
+def archive_ordered(data: Mapping[str, Any]) -> bool:
+    """The start names ``final_archive`` (guest change SUBAGENT-FINAL-ARCHIVE, ADR-5806 step 4): the runner takes the
+    final export of this subagent after its end or releases it, so its directories stay until then (``released_at``);
+    kept in the session's meta for each run. A runner before the change names nothing, and the subagent leaves as
+    before."""
+    return data.get(ARCHIVE_FIELD) is True
 
 
 def rests_at_limit(details: Mapping[str, Any], ordered: bool) -> bool:
@@ -747,6 +764,8 @@ class SessionManager:
     _stopped: dict[str, float] = field(default_factory=dict, init=False)
     """The end of a session whose meta file could not take it (a full disk), or that the cleanup found ended without
     one: from then on (``end_time``)."""
+    _released: dict[str, float] = field(default_factory=dict, init=False)
+    """When the runner released an ended subagent (``release``), also when the meta file could not take it."""
     _closed: threading.Event = field(default_factory=threading.Event, init=False)
     _cleanup: threading.Thread | None = field(default=None, init=False)
     _watcher: Ticker | None = field(default=None, init=False)
@@ -840,6 +859,9 @@ class SessionManager:
             raise SessionError("request_invalid")
         if rest_ordered(data["limits"]) and data["depth"] != 0:
             # the hub orders the rest at the unit's lifetime for a main session only (`rests_at_limit`)
+            raise SessionError("request_invalid")
+        if archive_ordered(data) and data["depth"] == 0:
+            # the final archive is ordered for a subagent only: a main session is kept until its export in any case
             raise SessionError("request_invalid")
         if data.get("restore") is not None and data.get("resume_claude_session_id") is not None:
             raise SessionError("request_invalid")
@@ -980,6 +1002,7 @@ class SessionManager:
                 **({} if folder_key is None else {"folder_key": folder_key}),
                 "identity": _identity(data),
                 "rest_at_limit": rest_ordered(data["limits"]),
+                ARCHIVE_FIELD: archive_ordered(data),
                 "access": data["model"]["access"],
                 "program": relay.program_of(data.get("agent_program")).name,
                 "profile": data.get("profile"),
@@ -1179,6 +1202,7 @@ class SessionManager:
                 **({} if folder_key is None else {"folder_key": folder_key}),
                 "identity": _identity(data),
                 "rest_at_limit": rest_ordered(data["limits"]),
+                ARCHIVE_FIELD: archive_ordered(data),
                 "access": data["model"]["access"],
                 "program": relay.program_of(data.get("agent_program")).name,
                 "profile": data.get("profile"),
@@ -3034,18 +3058,63 @@ class SessionManager:
             except OSError:
                 sys.stderr.write("agent-guest-control: saved state of a session not recorded\n")
 
+    def release(self, session_id: str) -> None:
+        """The runner settled the final archive of an ended subagent (control action ``release``, ADR-5806 step 4): it
+        sealed the export on the host, or it takes none and recorded why. Nothing on the guest is needed of the
+        session any more, and the next cleanup run removes it without a grace time (``let_go``). ``StateError``
+        ``not_found`` for a session the guest does not know, ``state_conflict`` for one that has not ended or is no
+        subagent: a main session leaves by its export alone (``saved``). Kept in memory and in the meta file, like
+        ``saved``; a session released or removed before answers the same."""
+        with self._lock:
+            session = self.context.state.session(session_id)
+            if session is None:
+                raise StateError("not_found")
+            if session.state not in FINAL_STATES:
+                raise StateError("state_conflict")
+            meta = self._meta(session_id)
+            if not meta:
+                return  # removed before (its row stays in the journal): nothing is left to free
+            if not self._child(meta):
+                raise StateError("state_conflict")
+            if self.let_go(session_id, meta):
+                return
+            now = self.context.journal.clock.now()
+            self._released[session_id] = now
+            meta["released_at"] = now
+            try:
+                self._write_meta(session_id, meta)
+            except OSError:
+                sys.stderr.write("agent-guest-control: release of a session not recorded\n")
+
+    def let_go(self, session_id: str, meta: Mapping[str, Any]) -> bool:
+        """Whether the runner released the ended subagent (``release``): it leaves without a grace time."""
+        return isinstance(self._released.get(session_id, meta.get("released_at")), int | float)
+
+    @staticmethod
+    def _child(meta: Mapping[str, Any]) -> bool:
+        """Whether the meta file's identity names a subagent (``depth`` > 0)."""
+        identity = meta.get("identity")
+        depth = identity.get("depth") if isinstance(identity, dict) else None
+        return type(depth) is int and depth > 0
+
     def released_at(self, session_id: str, meta: Mapping[str, Any], stopped_at: float) -> float | None:
         """Since when nothing on the guest is needed any more of an ended session (ADR-539), None while something is:
 
-        * a subagent (``depth`` > 0) at its end - a child never gets a context checkpoint (ADR-072), nothing reads its
-          sandbox after its end, and its results reached the host through the journal while it ran;
-        * any other session once an export after its end was handed out (``saved``): the host's final checkpoint;
+        * a subagent (``depth`` > 0) whose start ordered no final archive (``archive_ordered``: a runner before
+          ADR-5806 step 4) at its end - that runner takes no export of a child, and the child's results reached the
+          host through the journal while it ran;
+        * a subagent the runner released (``release``) at that moment - and it leaves at once (``let_go``);
+        * a main session once an export after its end was handed out (``saved``): the host's final checkpoint;
         * else never - a main session without that export (the runner's final checkpoint is still due, or the session
-          is the main orchestrator's, which has none, 05-runner.md section 17.6) stays until ``RETENTION_SECONDS``."""
-        identity = meta.get("identity")
-        depth = identity.get("depth") if isinstance(identity, dict) else None
-        if type(depth) is int and depth > 0:
-            return stopped_at
+          is the main orchestrator's, which has none, 05-runner.md section 17.6) and a subagent with an ordered
+          archive that is not released: the runner seals its export once and the release says it did, so a
+          handed-out export alone is no proof that another copy exists (a host that stopped before it sealed it). Both
+          stay until ``RETENTION_SECONDS``."""
+        released = self._released.get(session_id, meta.get("released_at"))
+        if self._child(meta):
+            if isinstance(released, int | float):
+                return released
+            return None if meta.get(ARCHIVE_FIELD) is True else stopped_at
         found = self._saved.get(session_id, meta.get("saved_at"))
         return found if isinstance(found, int | float) else None
 
@@ -3063,6 +3132,8 @@ class SessionManager:
         suspended or runs) and context stagings that were never used (``contexts.prune``), oldest end first (ADR-539):
 
         * ``SAVED_GRACE_SECONDS`` after the host got its final state (``released_at``);
+        * at once when the runner released it (``let_go``: a subagent whose final archive is sealed on the host or is
+          not taken for a recorded reason, ADR-5806 step 4);
         * while the disk is short (``short_of_disk``) already ``PRESSURE_SETTLE_SECONDS`` after that, measured again
           after every removal and ended once it is not short any more;
         * ``RETENTION_SECONDS`` after its end in any case.
@@ -3074,7 +3145,7 @@ class SessionManager:
         neither directory nor meta file: it is not seen again."""
         contexts.prune(self.paths.sessions_root, time.time())
         now = self.context.journal.clock.now()
-        ended: list[tuple[float, str, Session, float | None]] = []
+        ended: list[tuple[float, str, Session, float | None, bool]] = []
         for session in self.context.state.sessions():
             if session.state not in FINAL_STATES:
                 continue
@@ -3084,11 +3155,12 @@ class SessionManager:
                 if not os.path.isdir(self.paths.session_dir(session.id)):
                     continue  # removed before (its row stays in the journal) or never created: nothing to free
                 meta, stopped_at = self._end_now(session.id, now)
-            ended.append((stopped_at, session.id, session, self.released_at(session.id, meta, stopped_at)))
+            released = self.released_at(session.id, meta, stopped_at)
+            ended.append((stopped_at, session.id, session, released, self.let_go(session.id, meta)))
         short = self.short_of_disk()
         removed, kept = [], 0
-        for stopped_at, _, session, released in sorted(ended, key=lambda item: item[:2]):
-            if now - stopped_at < RETENTION_SECONDS:
+        for stopped_at, _, session, released, at_once in sorted(ended, key=lambda item: item[:2]):
+            if now - stopped_at < RETENTION_SECONDS and not at_once:
                 if released is None:
                     kept += 1
                     continue
@@ -3186,6 +3258,7 @@ class SessionManager:
         with self._lock:
             self._saved.pop(session.id, None)
             self._stopped.pop(session.id, None)
+            self._released.pop(session.id, None)
         return True
 
     def _drop_folder(self, session_id: str, base: str) -> None:

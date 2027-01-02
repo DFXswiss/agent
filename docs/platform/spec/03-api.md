@@ -137,7 +137,7 @@ in the hub process), `SIGNING_KEY` (Ed25519 seed hex), `HUB_KEY_ID`, `PLATFORM_R
 1 to 2^53−1 bytes, ADR-111 addendum 2026-12-08), `CONTEXT_KEEP` (1 complete checkpoint per task since HOT-37, 1–1000), `CONTEXT_CLOSED_DAYS` (days after the close at which a task's checkpoints and logs go: 30, 1–3650),
 `TEXTFILE_DIR` (absolute path of the node_exporter textfile directory for `agent_hub.prom`; unset: no file; ADR-111 §4),
 `DATA_VOLUME_DIR` (absolute path of an existing directory on the database's file system; unset: its size and free space are not measured; ADR-111 addendum 2026-12-07),
-`CONTEXT_ORG_BYTES` (200 GiB of checkpoints per organisation; all three ADR-072 §6, 1 to 2^53−1 bytes).
+`CONTEXT_ORG_BYTES` (200 GiB of checkpoints per organisation; all three ADR-072 §6, 1 to 2^53−1 bytes), `CONTEXT_ARCHIVE_ORG_BYTES` (200 GiB of final archives of subagents per organisation, counted apart from its checkpoints; ADR-5806 step 4, 1 to 2^53−1 bytes).
 `BACKUP_STATUS_DIR` is the absolute path of an existing directory, mounted read-only, in which the backup script of the hub host writes `agent_hub_backup.prom`; unset, `GET /v1/health/backup` answers `404 not_found` (§4.1).
 `HEALTH_SUBSCRIPTION_ORG` is the ID (lower-case UUID) of the one organization whose subscriptions `GET /v1/health/subscriptions` counts, and `HEALTH_SUBSCRIPTION_TOKEN_SHA256` the SHA-256 (64 lower-case hex) of that route's dedicated read-only token (the token itself lives only in the reading monitor's deployment environment, never in a repository or the hub's environment);
 both or neither, unset that route answers `404 not_found` (§4.1); one without the other or a malformed value stops the start.
@@ -1520,7 +1520,12 @@ The platform never writes an allowed-signers list: the line of a retired approva
     Name, media type and content are known only to readers of the prompt that names the object
 - Endpoint: `GET /v1/tasks/{task}/contexts`
   - Right: task:read
-  - Request → Response: → `{contexts:[{object_id,session_id,author_id,epoch,chunks,size,digest,created_at,completed_at}]}`: the complete context checkpoints of the task (metadata only, newest first as in §4.6.3, at most 1000); uploads in progress are never listed (ADR-072 §5)
+  - Request → Response: → `{contexts:[{object_id,session_id,author_id,epoch,chunks,size,digest,created_at,completed_at}],archives:[{session_id,retry_of,session_state,state,reason,unsaved,object_id,at}]}`: the complete context checkpoints of the task's main sessions (metadata only, newest first as in §4.6.3, at most 1000); uploads in progress are never listed (ADR-072 §5).
+    `archives` (ADR-5806 step 4, contracts/changes/PR-5835.md): every subagent of the task that is `stopped` or `failed` or that a device reported about, newest first by the creation time of its session, at most 1000, with what the hub knows about the final archive of its conversation.
+    `state` is `taken` (the device sealed it and sends it), `complete` (the hub committed it), `none` (no archive, `reason` says why), `refused` (the hub refused the sealed archive for good, `reason` names the code; the copy stays on the device) or null (no device reported).
+    `reason` is one token of codes, `unsaved` the number of files of the subagent's workspace git did not hold at the export (null when not counted), `object_id` the object the state is about, `at` when the hub wrote it, and `retry_of` the first attempt of the chain of the hub's attempts the session belongs to.
+    The archive of a subagent is never listed in `contexts`.
+    The state is the newest the hub received: a report or a commit about an older object than the row names changes nothing, and `none` never replaces the state of an archive that exists; the audit rows `session.archive` and `session.context_saved` keep every step
 - Endpoint: `GET /v1/tasks/{task}/history` **(new, LISTS-HUB-PARTS)**
   - Right: task:read
   - Request → Response: `?before=&limit=` (§1 Pagination) → `{entries:[…],next_before,total}`: what changed the task, newest first by time; at one time an event stands before an audit row, then the higher number first.
@@ -6912,7 +6917,8 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     2 (ADR-072 addendum 2026-12-12): the hub also takes a checkpoint without workspace in `session.context_restored` - `workspace` `git` or `git_unsaved` with `unsaved` (the number of files git did not hold, null when not counted) - and stores `context_reason` `workspace_from_git` or `workspace_unsaved`;
     a runner names those only to a hub with `api` 2 or more and reports `full` or `partial` without `unsaved` to an older one;
     3 (ADR-4681 section 8): the hub also takes the outbox audit `session.rest {workspace, terminal}`, which a runner sends to no older one;
-    4 (ADR-4681 section 8): that audit also takes `attaches`, and a terminal tunnel the header `Agent-Terminal-Attach`; a hub with 3 gets no `attaches`, and `unknown` instead of `git`); `context_refused` (instead of `context`, §4.6.3):
+    4 (ADR-4681 section 8): that audit also takes `attaches`, and a terminal tunnel the header `Agent-Terminal-Attach`; a hub with 3 gets no `attaches`, and `unknown` instead of `git`;
+    5 (ADR-5806 step 4): the hub also takes the final archive of a subagent's session through the chunk and commit routes and the outbox audit `session.archive {state, reason?, unsaved?, object_id?}`; a runner exports no subagent for an older hub and sends it no such audit); `context_refused` (instead of `context`, §4.6.3):
     the checkpoint a main session must not restore because a start from it failed, or - `reason: "model_family"`, ADR-791 - because its conversation crossed provider families, or - `reason: "context_overflow"`, ADR-064 §1a - because its own session failed `context_overflow` (the runner starts a new conversation, emergency path `context_overflow`);
     `overflowed_sessions` (ADR-064 §1a, main sessions only, whatever is offered or refused): the task's sessions that failed `context_overflow`, none of whose checkpoints the runner restores, cached ones included;
     `context.family` (ADR-791): the provider family of the checkpoint's conversation, so the runner starts a new conversation (`model_family_changed`) when the restoring session is bound to the other family; `restore_reports: true`: this hub reads `restored_object` of a failed `session_transition` (outbox object below), and a runner sends that field only to a hub that sends this one;
@@ -7292,23 +7298,30 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     a runner sends it only to a hub whose device state carries `contexts?:{api,max_object_bytes,log_max_object_bytes}`, the hub's limit of one checkpoint (`log_max_object_bytes` is still sent for older runners and bounds nothing since 2026-12-12, ADR-080 addendum of 2026-12-12); `ct` = one sealed chunk, 29 B – 2 MiB + 28 B, `04-crypto.md` §4.11;
     `kind` `context` (the default and the only kind: the hub stores no copy of code, also not encrypted - `log` and `workspace` are refused `400 request_invalid` at `/kind`, a chunk of such an upload begun before is `409 id_conflict` and its commit `400 request_invalid` at `/kind`; ADR-080 and ADR-631, addenda of 2026-12-12;
     a log stored before is read with `GET /v1/tasks/{task}/logs/{object}`); the body may use the 4 MiB batch limit) → `{replayed}`.
-    A context's session must be a main session (`400 request_invalid` at `/session_id`) that runs or ran on the calling device in a workgroup it is assigned to (`403 forbidden`); the first chunk creates the object (`uploading`) for that session and device, another session or device under the same ID is `409 id_conflict`;
+    A context's session runs or ran on the calling device in a workgroup it is assigned to (`403 forbidden`).
+    Since pull request #5835 (ADR-5806 step 4) it may be a subagent's session, whose object is the final archive of its conversation, with the same object limit and audit rows and a quota of its own; a hub before that answers `400 request_invalid` at `/session_id`, and a runner sends none to a hub whose `contexts.api` is below 5.
+    The first chunk creates the object (`uploading`) for that session and device, another session or device under the same ID is `409 id_conflict`;
     identical bytes again `replayed: true`, other bytes at a stored index or a new chunk after the commit `409 id_conflict`.
-    Quotas (`413 quota_exceeded`, `detail.quota {scope:"object"|"org",limit,used}`): `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` per checkpoint, `AGENT_HUB_CONTEXT_ORG_BYTES` for every object of the organisation (serialised per organisation); each refusal is audited as `session.context_refused` with the chunk's position (`piece`).
+    Quotas (`413 quota_exceeded`, `detail.quota {scope:"object"|"org"|"archives",limit,used}`): `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` per checkpoint, `AGENT_HUB_CONTEXT_ORG_BYTES` for the organisation's checkpoints (`org`) and, counted apart, `AGENT_HUB_CONTEXT_ARCHIVE_ORG_BYTES` for its subagents' final archives (`archives`; each serialised per organisation, read from `hub.context_use`).
+    Each refusal is audited as `session.context_refused` with the chunk's position (`piece`).
     Every other refusal is audited as `request.refused` with that position, and the accepted chunks as one `request.write` that names their positions (ADR-063 §1, amendment of 2026-12-25)
 - Endpoint: `POST /v1/device/contexts/{object}/commit`
   - Right: device:session
   - Request → Response: `{manifest,sig}` → `{completed_at,replayed}`: only the author device of an assigned workgroup (`403`); the manifest (`04-crypto.md` §4.11) names exactly the object's IDs and an epoch of the workgroup (`400 request_invalid` at the field), its signature verifies with the device key (`401 signature_invalid`),
     `chunks`/`size`/`digest` equal the stored chunks `0..chunks-1` (`400` at the field).
     Atomically `complete`; the same manifest and signature again `replayed`, anything else afterwards `409 id_conflict`.
-    In the same transaction (one commit per task at a time) the task's complete checkpoints beyond the newest `AGENT_HUB_CONTEXT_KEEP` (order §4.6.3; never the one just committed) are deleted; audit `session.context_saved {chunks,size,pruned}`
+    In the same transaction (one commit per task at a time) the task's complete checkpoints beyond the newest `AGENT_HUB_CONTEXT_KEEP` (order §4.6.3; never the one just committed) are deleted; audit `session.context_saved {chunks,size,pruned}`.
+    The commit of a subagent's final archive (ADR-5806 step 4, pull request #5835) is described at the second entry of this route below
 - Endpoint: `PUT /v1/device/contexts/{object}/chunks/{index}`
   - Right: device:session
   - Request → Response: `{session_id,ct,kind?}` (`ct` = one sealed chunk, 29 B – 2 MiB + 28 B, `04-crypto.md` §4.11; `kind` `context` (the default and the only kind: the hub stores no copy of code, also not encrypted - `log` and `workspace` are refused `400 request_invalid` at `/kind`,
     a chunk of such an upload begun before is `409 id_conflict` and its commit `400 request_invalid` at `/kind`; ADR-080 and ADR-631, addenda of 2026-12-12; a log stored before is read with `GET /v1/tasks/{task}/logs/{object}`); the body may use the 4 MiB batch limit) → `{replayed}`.
-    A context's session must be a main session (`400 request_invalid` at `/session_id`) that runs or ran on the calling device in a workgroup it is assigned to (`403 forbidden`); the first chunk creates the object (`uploading`) for that session and device, another session or device under the same ID is `409 id_conflict`;
+    A context's session runs or ran on the calling device in a workgroup it is assigned to (`403 forbidden`).
+    Since pull request #5835 (ADR-5806 step 4) it may be a subagent's session, whose object is the final archive of its conversation, with the same object limit and audit rows and a quota of its own; a hub before that answers `400 request_invalid` at `/session_id`, and a runner sends none to a hub whose `contexts.api` is below 5.
+    The first chunk creates the object (`uploading`) for that session and device, another session or device under the same ID is `409 id_conflict`;
     identical bytes again `replayed: true`, other bytes at a stored index or a new chunk after the commit `409 id_conflict`.
-    Quotas (`413 quota_exceeded`, `detail.quota {scope:"object"|"org",limit,used}`): `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` per checkpoint, `AGENT_HUB_CONTEXT_ORG_BYTES` for every object of the organisation (serialised per organisation); each refusal is audited as `session.context_refused` with the chunk's position (`piece`).
+    Quotas (`413 quota_exceeded`, `detail.quota {scope:"object"|"org"|"archives",limit,used}`): `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` per checkpoint, `AGENT_HUB_CONTEXT_ORG_BYTES` for the organisation's checkpoints (`org`) and, counted apart, `AGENT_HUB_CONTEXT_ARCHIVE_ORG_BYTES` for its subagents' final archives (`archives`; each serialised per organisation, read from `hub.context_use`).
+    Each refusal is audited as `session.context_refused` with the chunk's position (`piece`).
     Every other refusal is audited as `request.refused` with that position, and the accepted chunks as one `request.write` that names their positions (ADR-063 §1, amendment of 2026-12-25)
 - Endpoint: `POST /v1/device/contexts/{object}/commit`
   - Right: device:session
@@ -7316,7 +7329,10 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     `chunks`/`size`/`digest` equal the stored chunks `0..chunks-1` (`400` at the field).
     Atomically `complete`; the same manifest and signature again `replayed`, anything else afterwards `409 id_conflict`.
     In the same transaction (one commit per task at a time) the task's complete checkpoints beyond the newest `AGENT_HUB_CONTEXT_KEEP` (order §4.6.3; never the one just committed) leave the live tables and move to `context_object_removed` / `context_chunk_removed` (E-66); audit `session.context_saved {chunks,size,pruned}`.
-    Amended 2026-12-14 (the owner's decision B, migration `20261214164822_narrow_archives`, ADR-111 addendum B): the chunks of a pruned checkpoint that a newer complete checkpoint of its session supersedes are deleted without a copy; its object still moves to `context_object_removed`
+    Amended 2026-12-14 (the owner's decision B, migration `20261214164822_narrow_archives`, ADR-111 addendum B): the chunks of a pruned checkpoint that a newer complete checkpoint of its session supersedes are deleted without a copy; its object still moves to `context_object_removed`.
+    Amended 2027-01-02 (ADR-5806 step 4, pull request #5835, `agent_hub.contexts.archives`): the order of §4.6.3 and this pruning read the checkpoints of main sessions only.
+    The commit of a subagent's object keeps per conversation instead: the complete archives of that session beyond the newest `AGENT_HUB_CONTEXT_KEEP` leave the same way, and no checkpoint of the task and no archive of another subagent is touched.
+    It writes `archive_state` `complete` with the object and the time on the session's row, after the audit row, unless a report named a later object
 - Endpoint: `GET /v1/device/contexts/{object}` / `GET /v1/device/contexts/{object}/chunks/{index}`
   - Right: device:wg
   - Request → Response: → `{manifest,sig,created_at,completed_at}` / `{ct}` of a **complete** object of a workgroup the device is assigned to (a restore may run on any device of the workgroup); an upload in progress, an object of another workgroup or a missing chunk is `404 not_found`
@@ -8690,6 +8706,8 @@ JSON bodies except tar streams.
 - Endpoint: `POST /v1/sessions`
   - Request: `{session_id,task_id,parent_session_id,depth,harness,model:{access,model_id,env:{…}},resume_claude_session_id?,restore?:{claude_session_id,object_id,note?},initial_prompt?:{prompt_id,text,speaker?},limits:{memory_max,cpu_quota,tasks_max,runtime_max_sec,runtime_unbounded?,rest_at_limit?},profile?:{name,operations,reads}|null,fs_key?,pull_repos?}`
     → Response: `{state:"sandbox_ready",boot_key?}`; further transitions via journal.
+    `final_archive` (contracts/changes/PR-5835.md; guests with the change `SUBAGENT-FINAL-ARCHIVE`): the optional `final_archive: true` of a subagent's start and resume (`400 request_invalid` with depth 0) orders that the guest keeps the subagent after its end, also after its export was handed out, until the runner released it (control action `release`), 7 days at most.
+    Without it a subagent is released at its end as before.
     `pull_repos` (contracts/changes/PULL-REPOS.md; guests with the change `PULL-REPOS`): the repositories, `owner/name` in lower case, of the open pull requests of the session's task the hub names in the device state, sent with every start and resume of a main session.
     That includes the platform's resumes without a prompt (`prompts.wake.wake_vm`, a notice or an order).
     The guest adds them to the task's known pull requests (`agent_guest.draftpr`), so the session's first change of such a repository is not told to open a pull request and journals no `session.pr_missing`.
@@ -8731,11 +8749,13 @@ JSON bodies except tar streams.
     Without `turn` it goes with every registration of a prompt with jobs of the coordinator, and once such an attempt is bound only the refusal that names it releases those jobs (#4786).
     After a lost VM, a continuation the old guest accepted but whose acceptance the runner had not read is created again on the new VM and can run a second time, as an instruction is handed again there; its effects outside the VM can then happen twice (no at-most-once guarantee, ADR-2194).
 - Endpoint: `POST /v1/sessions/{id}/control`
-  - Request → Response: `{action:"interrupt"|"stop"|"suspend"|"end_turn"|"purge",task_id?}` → `{}`; `end_turn` (CHECKPOINT-CAUSE): a `working` session whose Stop hook never came ends its turn (journal `idle`, no key into the pane) only when it waits for input - its conversation ends with a final answer and was quiet for a minute, the pane shows an input box and no running turn -,
+  - Request → Response: `{action:"interrupt"|"stop"|"suspend"|"end_turn"|"purge"|"release",task_id?}` → `{}`; `end_turn` (CHECKPOINT-CAUSE): a `working` session whose Stop hook never came ends its turn (journal `idle`, no key into the pane) only when it waits for input - its conversation ends with a final answer and was quiet for a minute, the pane shows an input box and no running turn -,
     else `409 state_conflict`; an older guest answers `400 request_invalid` (the runner asks only a guest that has it).
     `purge` (ADR-776): the runner wipes the session's closed task; an ended (`stopped`/`failed`) session's directories, harness file, meta file and user are removed at once, then its rows in the journal database and its task's draft pull-request state (the task `task_id` names - allowed only with `purge` -, else the one of the session's meta file), else `409 state_conflict`;
     `404 not_found` once purged; `503 unavailable` with `detail.cause` `journal_unacked` while a journal record of the session is not acknowledged (nothing removed), `user_left` when its user could not be removed, or `key_left` while the kernel keeps the folder key of its directory or staging (ADR-776 section 4) (the runner asks again and its wipe waits);
-    an older guest answers `400 request_invalid` (the runner asks only a guest of the change `ADR-776`)
+    an older guest answers `400 request_invalid` (the runner asks only a guest of the change `ADR-776`).
+    `release` (ADR-5806 step 4, guest change `SUBAGENT-FINAL-ARCHIVE`): nothing of an ended subagent is needed on the guest any more, because its final archive is sealed on the host or is not taken for a recorded reason; the guest removes its directories, harness file and user at its next cleanup, without the hour it keeps an exported session.
+    It is `409 state_conflict` for a session that has not ended and for a main session, `404 not_found` for an unknown one, and `{}` again for one that is released or gone; an older guest answers `400 request_invalid` (the runner asks only a guest of the change)
 - Endpoint: `POST /v1/sessions/{id}/files/import`
   - Request → Response: `?dir=<relative dir>&replace=true|false`, body `application/x-tar` (regular files and directories only; no links, devices, absolute or `..` paths; ≤ 512 MiB) → `{files,bytes}`; files `0600`, a member with the owner execute bit `0700` (git's `100755`, HOT-62);
     `&changes=true` (with `replace=true`, guest change `HOT-52-import-changes`, HOT-52 stage 4): the archive holds only changes - first member `.agent-import-changes.json` `{expect: {path: blob|null}, delete: [path]}`, then the written files;

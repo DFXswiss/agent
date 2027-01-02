@@ -448,6 +448,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per workgroup, dimension, value, quarter hour with a close and key; the request reads only "
             "today's (20261223162335_task_counts_by)",
         ),
+        "context_use": (
+            "latest",
+            "the stored bytes of each organization's checkpoints and of its subagents' archives: the changes the"
+            " triggers of context_object add, which the next upload puts into one row once they are more than 32"
+            " (20270102140412_context_use)",
+        ),
         "session_open_count": (
             "latest",
             "one row per workgroup and VM (or none) with open sessions: their folded number, written only by the job"

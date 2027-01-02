@@ -127,9 +127,10 @@ Line numbers refer to 35e617f, except those in modules the pull request of the A
 
 ### EA-06  The schedule of a wipe: how often it waits, when a hold fails, and how failures retry
 - where: `src/agent_runner/taskwipe/wipe.py` `WAIT_S` (151), `RETRY_S` (153), `RETRY_MAX_S` (154), `HOLD_MAX_S` (155), `retry_delay` (691), `Wiper.attempt` (838-876), `Wiper._wait` (944), `Wiper._fail` (953); `src/agent_runner/taskwipe/guest.py` `purge` (41)
-- names: `agent_runner.taskwipe.wipe:WAIT_S`, `agent_runner.taskwipe.wipe:RETRY_S`, `agent_runner.taskwipe.wipe:RETRY_MAX_S`, `agent_runner.taskwipe.wipe:HOLD_MAX_S`, `agent_runner.taskwipe.wipe:retry_delay`
+- names: `agent_runner.taskwipe.wipe:WAIT_S`, `agent_runner.taskwipe.wipe:RETRY_S`, `agent_runner.taskwipe.wipe:RETRY_MAX_S`, `agent_runner.taskwipe.wipe:HOLD_MAX_S`, `agent_runner.taskwipe.wipe:retry_delay`, `agent_runner.taskwipe.wipe:GATES`
 - kind: retry-policy, threshold, schedule
 - decides: that a waiting wipe checks its preconditions every 30 s; that a precondition still holding 86 400 s after the close counts as a failed attempt (`held_<gate>`); that a failed attempt waits `30 s x 2^(attempts-1)`, at most 3600 s, and is retried forever; and that the audit is written only on the first failure and on each new reason.
+  Since #5835 the gate `upload` also holds the wipe while the archive of an ended subagent is not uploaded or was refused, and only a newer committed archive of the same subagent stands for a refused one; a committed checkpoint of the main session does not.
 - inputs: the wipe row (`closed_at`, `attempts`, `reason`), the device's clock, the gates, the guests' purge answers.
 - hub knows today: the audits `runner.task_wiped` (`ok`, or `failed` with a reason); not the waits nor the schedule.
 - two devices differ: the hold counts from the time each device first saw the task closed, so the same task fails `held_*` at different times on different devices.

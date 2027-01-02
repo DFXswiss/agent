@@ -47,7 +47,9 @@ def test_the_hub_inserts_only_checkpoints() -> None:
     assert set(writers) == {"agent_hub/contexts/store.py"}
     text = writers["agent_hub/contexts/store.py"]
     assert text.count("INSERT INTO hub.context_object") == 1
-    assert "session.task_id, session.session_id, device, now, now, CONTEXT)" in text
+    flat = " ".join(text.split())  # the values of the insert stand on a line each
+    assert 'state, created_at," " updated_at, kind, child) VALUES (' in flat
+    assert "session.task_id, session.session_id, device, now, now, CONTEXT, session.child, )" in flat
     assert 'CONTEXT = "context"' in text
     assert not re.search(r"INSERT INTO hub\.ci_handover|SET handed_to", "\n".join(_sources("agent_hub").values()))
 

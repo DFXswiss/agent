@@ -5655,6 +5655,76 @@
             "detail"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "session.archive"
+            },
+            "result": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "denied",
+                "rejected",
+                "duplicate",
+                "failed"
+              ]
+            },
+            "task_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "session_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "target_kind": {
+              "type": "string",
+              "pattern": "^[a-z_]{1,32}$"
+            },
+            "target_id": {
+              "type": "string",
+              "description": "an ID (UUID, vm-..., key or code), never content",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            },
+            "detail": {
+              "description": "detail of audit rows with action session.archive (ADR-5806 step 4, contracts/changes/PR-5835.md): what became of the final archive of a subagent's session that ended, reported by the device it ran on, once per request that ended; state = taken (the device sealed the session's final export, object_id names the object it sends), none (no archive was taken, reason says why) or refused (the hub refused the sealed archive for good, reason names its code; the sealed copy stays on the device); reason = the words of the device's log line for it joined by colons, codes and key=value only; unsaved = how many files of the session's workspace git did not hold at that export, absent when they were not counted; the hub itself marks the archive complete when it commits the upload. Metadata only (02-data-model.md section 2.9): never a path or a name.",
+              "type": "object",
+              "properties": {
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "taken",
+                    "none",
+                    "refused"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_.:=-]{1,200}$"
+                },
+                "unsaved": {
+                  "$ref": "../common.json#/$defs/count"
+                },
+                "object_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                }
+              },
+              "required": [
+                "state"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "action",
+            "result",
+            "target_kind",
+            "target_id",
+            "detail"
+          ],
+          "additionalProperties": false
         }
       ]
     },

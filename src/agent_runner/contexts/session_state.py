@@ -19,6 +19,10 @@ In the journal page's transaction, for main sessions:
   or `suspended` closes its start window; `failed` with `agent_start_failed`/`sandbox_failed` inside that window
   marks its checkpoint as not to be tried again on this device. A restored session that fails later is not
   restored again automatically either way: sessions are final, the next prompt starts a new one (decisions/KOR-33).
+
+For a subagent (ADR-5806 step 4, `final_archive`): `stopped` or `failed` makes its final archive due, whoever ordered
+the end, and wakes the export loop. Nothing else of the above holds for it: no checkpoint at the end of a turn, no
+periodic one, no restore.
 """
 
 from __future__ import annotations
@@ -29,7 +33,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from agent_runner.contexts import restore, store
+from agent_runner.contexts import final_archive, restore, store
 from agent_runner.contexts.env import existing
 from agent_runner.sessions.extensions import StateObserver
 from agent_runner.sessions.records import LocalSession
@@ -40,16 +44,24 @@ TURN_START = "prompt_accepted"
 
 
 async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSession, body: Mapping[str, Any]) -> None:
-    if session.depth != 0:
-        return
     env = journal.env
-    await restore.observe(conn, env.outbox, session, body)
     at = datetime.fromtimestamp(env.wall(), UTC)
+    if session.depth != 0:
+        if body.get("state") in final_archive.ENDS:
+            await _due(env, conn, session, at)
+        return
+    await restore.observe(conn, env.outbox, session, body)
     if body.get("state") == TURN_START:
         await store.working_since(conn, session.id, at)
         return
     if body.get("state") not in CHECKPOINT_STATES:
         return
+    await _due(env, conn, session, at)
+    await store.turn_ended(conn, session.id, rests=body.get("state") != "idle")
+
+
+async def _due(env: Any, conn: AsyncConnection[Any], session: LocalSession, at: datetime) -> None:
+    """The session's export becomes due, and the export loop is woken."""
     await store.mark_due(
         conn,
         session_id=session.id,
@@ -58,7 +70,6 @@ async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSessio
         wg_id=session.wg_id,
         at=at,
     )
-    await store.turn_ended(conn, session.id, rests=body.get("state") != "idle")
     found = existing(env.context)
     if found is not None:
         found.wake.set()

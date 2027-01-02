@@ -991,6 +991,16 @@ What a device proved about a main session at rest (ADR-4681 section 8, hub migra
 A report from before the session's newest `working` transition says nothing about its present rest.
 `session.terminal_attaches` integer NULL (hub migration `20270101120600_session_terminal_hold`) is the number of the newest terminal the session's device joined a tunnel for, written before the tunnel is paired, and `rest_attaches` integer NULL how many terminals the newest report covers.
 While the first is greater, or the report names none (an older runner), the hub closes no task on it.
+
+What became of the final archive of a subagent's session (ADR-5806 step 4, hub migration `20270102132700_session_archive`, outbox audit `session.archive {state, reason?, unsaved?, object_id?}` and the commit of the upload, `agent_hub.contexts.archives`):
+`session.archive_state` text NULL is `taken` (the device sealed the archive and sends it), `complete` (the hub committed it), `none` (no archive was taken) or `refused` (the hub refused the sealed archive for good).
+`session.archive_reason` text NULL is the reason of `none` or `refused`, one token of codes of at most 200 characters.
+It is the device's or, for a subagent the hub ends itself before any report, the hub's own: `never_placed` without a device, else `ended_by_hub`, each followed by the reason of the end; a later report or upload of the device replaces it.
+`archive_unsaved` bigint NULL is the number of files git did not hold at the export, `archive_object_id` uuid NULL the object of `hub.context_object` the state is about, and `archive_at` timestamptz NULL when the hub wrote the state.
+The row history does not keep the reason a later state clears: every reported state is an audit row `session.archive` with its reason.
+All five are NULL for a main session and for a subagent that ended on a device that has not reported about it, such as one with an older runner; none has a default, a CHECK or a foreign key, and the migration only adds them.
+The archive itself is the row of `hub.context_object` with the subagent's `session_id`: one task holds the checkpoints of its main sessions, kept per task, and beside them `AGENT_HUB_CONTEXT_KEEP` complete archives per subagent session.
+On the runner, `runner.context_object.child` boolean NOT NULL DEFAULT false (runner migration `20270102132600_archive_object`) marks the sealed object of a subagent.
 On the device, `runner.context_session.terminal_attaches` integer counts the terminals granted on the session, and `terminal_open` boolean says that one was granted and not seen gone yet (runner migration `20270101120500_terminal_attaches`).
 On the device, `runner.context_session.rest_reported` (runner migration `20261231150500_rest_reported`) keeps the last report of the present rest.
 `runner.context_session.workspace_state` text NULL (same migration; `git`, `git_unsaved`) keeps the newest answer of this rest to whether git holds the workspace: from a checkpoint, or from an export the guest refused for its conversation alone (`detail.cause` `workspace_clean`, `workspace_unsaved`).
@@ -1117,7 +1127,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
 #### 2.4.2 Context checkpoints and pull-request links (KOR-33, ADR-072)
 
 - Table: `context_object`
-  - Columns: `id` uuid PK (UUIDv7 of the author device), `org_id`, `wg_id`, `task_id` → `task` **on delete cascade**, `session_id` (a main session), `author_id` (device), `state` CHECK in (`uploading`,`complete`), `chunks`, `size` (sealed bytes stored so far), `epoch` NULL, `digest` NULL, `manifest_text` NULL, `sig` bytea NULL, `created_at`, `updated_at` (last chunk), `completed_at` NULL,
+  - Columns: `id` uuid PK (UUIDv7 of the author device), `org_id`, `wg_id`, `task_id` → `task` **on delete cascade**, `session_id`, `author_id` (device), `state` CHECK in (`uploading`,`complete`), `chunks`, `size` (sealed bytes stored so far), `epoch` NULL, `digest` NULL, `manifest_text` NULL, `sig` bytea NULL, `created_at`, `updated_at` (last chunk), `completed_at` NULL,
     `kind` CHECK in (`context`,`log`,`workspace`) default `context` (`context` a checkpoint, the only kind the hub takes; `log` - the output of a test run or work VM job, ADR-080 §3 - and `workspace` - the sealed copy of a workspace or head archive a handed test run or CI check carried, ADR-631 §8,
     migration `0105_handed_runs` - were written until the addenda of ADR-080 and ADR-631 of 2026-12-12 only:
     the hub stores no copy of code, refuses both kinds at the upload and completes no upload of them begun before;
@@ -1125,6 +1135,8 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     listing, pruning by `AGENT_HUB_CONTEXT_KEEP`, the device state's `context` and the device downloads see only `context`; `released_at` was set until 2026-12-12 when no run or check used a workspace copy any more, and nothing sets it since; neither `contexts.expire` nor `storage.context_retention` removes a workspace copy)
   - Notes: `complete` ⇔ `completed_at` set, and then epoch, digest, manifest and signature are set.
     Only complete objects are listed or downloaded.
+    `session_id` is a main session, or the subagent whose final archive the object is.
+    `child` boolean NOT NULL DEFAULT false (ADR-5806 step 4, hub migration `20270102140412_context_use`) marks such an archive, written with the object and kept in `context_object_removed`; the partial index `context_object_main` (`task_id`, `session_id`, `id` DESC) holds the complete checkpoints without it, so a read of a task's newest checkpoint passes no archive.
     Newest first = (`session.created_at` of its session, `id`) descending (`03-api.md` §4.6.3); beyond `AGENT_HUB_CONTEXT_KEEP` per task (default 1, `agent_hub.config.DEFAULT_CONTEXT_KEEP`; 3 before HOT-37 part 2;
     each at most `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB since 2026-12-08; no log is stored since 2026-12-12, ADR-080 addendum of 2026-12-12) they are deleted (moved to the archives, §2.10) at the next commit (never one pinned for a successor that has none of its own, HOT-37, ADR-111 §1);
     a checkpoint holds the transcript and a git reference (`git.json` v2: repository, branch, pushed and unpushed commit per repository directory) and no workspace - the hub stores no copies of code (rule E-67, ADR-072 addendum 2026-12-12; until then it held what git did not hold);
@@ -1132,8 +1144,15 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     since E-66 every such delete copies the object into `context_object_removed` and its chunks into `context_chunk_removed` (§2.10).
     Since decision B of 2026-12-14 (`20261214164822_narrow_archives`) the chunks of a checkpoint a newer complete checkpoint of its session supersedes are deleted without a copy.
     Since the owner's decision of 2026-12-15 the operator may also remove by hand (`agent-hub storage-cleanup`) the complete checkpoints above 32 MiB sealed before 2026-12-11 and the logs taken before 2026-12-13 of tasks no session works on, and then their archived chunks (ADR-111, second addendum 2026-12-15).
-    Quota sums count every object of the org in the live table (except a released `workspace` object)
-    A partial index WHERE `kind` = 'context', `context_object_counted` (`org_id`, with `size`), built concurrently, hub migration `20270102075500_context_object_counted`, holds what the sum at each stored chunk reads (`agent_hub.contexts.store.USED_SQL`).
+    The quota of an organization is checked against `context_use`
+    A partial index WHERE `kind` = 'context', `context_object_counted` (`org_id`, with `size`), built concurrently, hub migration `20270102075500_context_object_counted`, served the sum at each stored chunk before `context_use`; only a hub of the release before still reads it.
+- Table: `context_use` (ADR-5806 step 4, hub migration `20270102140412_context_use`)
+  - Columns: `id` bigint identity PK, `org_id`, `archive` boolean (index on both), `bytes` bigint; the sum of `bytes` is the sum of `size` of the live `context_object` rows of kind `context` of the organization, `archive` is their `child`.
+  - Written only by the statement triggers `context_object_use_insert`, `context_object_use_update` and `context_object_use_delete` of `context_object` (`hub.context_use_count()`, owner's rights, enabled always), in the transaction that changes the objects; every writer and a restore pass through them.
+    They only add a row with the change, so no commit or removal makes an upload wait.
+  - `hub.context_use_fold(org, of_archives)` (owner's rights) answers the sum and puts the rows into one once there are more than 32; only the check of a chunk calls it, under the lock of the organization and kind, and then reads the sum.
+  - So the check costs the same with any number of objects, and the archives of subagents never take the room of a checkpoint.
+  - Writer gets `SELECT` only; derived, no history, in no export (`agent_hub.backup.tables.EXCLUDED`).
 - Table: `context_chunk`
   - Columns: (`object_id` → `context_object` on delete cascade, `chunk_index`) PK, `ct` bytea (sealed chunk, `04-crypto.md` §4.11), `sha256` bytea
   - Notes: ciphertext only; inside the transactional backup
