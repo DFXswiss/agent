@@ -464,8 +464,6 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     assert evaluator("agent-runner-outbox-rejected") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-outbox-backlog") == "max by (server) (agent_runner_device_outbox_backlog)"
     assert evaluator("agent-runner-outbox-backlog") == {"type": "gt", "params": [50]}
-    assert expr("agent-runner-run-remains") == "max by (server) (agent_runner_device_run_remains)"
-    assert evaluator("agent-runner-run-remains") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-workvm-steps-failing") == (
         "sum by (server) (increase(agent_runner_workvm_step_failures_total[10m]))"
     )
@@ -508,6 +506,13 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     assert evaluator("agent-runner-github-quota-low") == {"type": "lt", "params": [0.2]}
     assert expr("agent-runner-hub-unreachable") == "max by (server, lane) (agent_runner_hub_unreachable_seconds)"
     assert evaluator("agent-runner-hub-unreachable") == {"type": "gt", "params": [600]}
+
+
+def test_any_remain_of_an_ended_test_run_is_over_its_rule() -> None:
+    """Rule E-112: zero is the normal state."""
+    data = rules(alert_doc())["agent-runner-run-remains"]["data"]
+    assert data[0]["model"]["expr"].split() == "max by (server) (agent_runner_device_run_remains)".split()
+    assert data[2]["model"]["conditions"][0]["evaluator"] == {"type": "gt", "params": [0]}
 
 
 def test_the_restart_rule_reads_what_the_hub_writes() -> None:

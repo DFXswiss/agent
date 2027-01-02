@@ -12,13 +12,14 @@ host's really free memory is below the reserve, ADR-364), the slot pass (the slo
 the sessions, ADR-059 addendum 4), the sweep of failed deletions and orphan instances, the space pass (an unused VM goes
 while the disk is short, ADR-2928), the warm pool refill, the removal of the result files of test runs whose time
 passed (ADR-2488), and at last the look for what ended test runs left (`runremains`, ADR-5898). A volume of the slot
-homes that does not hang at its mount point is logged at the start (`volume_missing`, HOT-25); no work VM is offered until it does. Every round first takes a fresh look at the volume
-(`volume_pass`, before the retried reconciliations too: mounted back when it was unmounted, the alarm while it stays
-away); every deletion a pass decides because something is absent waits for a fresh look and for the volume to have
-stayed in place since the pass gathered that evidence (`WorkVms.volume_gone`). Every pass of this task that stops or
-deletes VMs is held while the volume is away (`WorkVms.volume_away`): the reconciliation of the test runs and of the
-work VMs, the browser idle pass with its sweep, the idle pass, the pass that gives disks back, the pressure pass, the
-space pass, the slot pass, the sweep and the pool refill. The task ends at once on a device without work VMs.
+homes that does not hang at its mount point is logged at the start (`volume_missing`, HOT-25); no work VM is offered
+until it does. Every round first takes a fresh look at the volume (`volume_pass`, before the retried reconciliations
+too: mounted back when it was unmounted, the alarm while it stays away); every deletion a pass decides because something
+is absent waits for a fresh look and for the volume to have stayed in place since the pass gathered that evidence
+(`WorkVms.volume_gone`). Every pass of this task that stops or deletes VMs is held while the volume is away
+(`WorkVms.volume_away`): the reconciliation of the test runs and of the work VMs, the browser idle pass with its sweep,
+the idle pass, the pass that gives disks back, the pressure pass, the space pass, the slot pass, the sweep, the pool
+refill and the look for remains. The task ends at once on a device without work VMs.
 
 Beside it `workvm_guard` runs the boundary guard every `INTERVAL` seconds (`guard_pass`: every live VM is ended when the
 host filter check fails; a session's VM keeps its disk). It is not held while the volume is away: a host filter that no
