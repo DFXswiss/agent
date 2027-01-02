@@ -409,7 +409,7 @@ def test_a_position_not_known_yet_and_a_stopped_push_send_nothing(harness: Harne
         async with harness.env() as env:
             pusher = env.sync.pusher
             assert await pusher.steps_ahead(uuid()) is False
-            assert await pusher._begun() is None
+            assert await pusher._starts_left() is None
             pusher.fatal = "origin_seq_conflict"
             assert await pusher.steps_ahead(uuid()) is False
             assert env.hub.requests == []

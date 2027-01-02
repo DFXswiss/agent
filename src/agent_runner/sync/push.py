@@ -345,7 +345,7 @@ class Pusher:
         self.starts_ahead = False
         # the starts that wait until the hub took their `vm_ready` (ADR-2928)
         # the starts whose later steps go ahead of the outbox as well
-        self.starts = Starts(states=self._session_states, begun=self._begun, send=self.steps_ahead, line=self.line)
+        self.starts = Starts(states=self._session_states, begun=self._starts_left, send=self.steps_ahead, line=self.line)
         self.confirmations = Confirmations(
             lambda: client.request("GET", STATE_TARGET), ahead=self.start_ahead, begun=self.starts.follow
         )
@@ -1116,7 +1116,7 @@ class Pusher:
             return False
         return True
 
-    async def _begun(self) -> list[str] | None:
+    async def _starts_left(self) -> list[str] | None:
         """The starts whose steps wait in the outbox (`outbox.begun`); None while the position is not known."""
         async with self.pool.connection() as conn:
             pushed = await outbox.pushed_origin_seq(conn)
