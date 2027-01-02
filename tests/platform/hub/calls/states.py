@@ -14,10 +14,10 @@ from agent_hub.centralbuilds import loop, seams
 from agent_hub.centralbuilds import store as build_store
 from agent_hub.community import crypto as community_format
 from agent_hub.config import LokiLogin
+from agent_hub.crypto import context, runlog
 from agent_hub.crypto.encoding import b64u_encode, canonical
 from agent_hub.loki import client as loki_client
 from agent_hub.release import update
-from agent_runner.contexts.archive import PIECE_BYTES
 from tests.platform.hub.analysis.support import Reads
 from tests.platform.hub.attachments.test_attachments import put, seal, upload
 from tests.platform.hub.auth import test_approval_passkeys as passkeys
@@ -375,16 +375,23 @@ def upload_begun(stage: Stage) -> None:
 
 
 def piece(stage: Stage) -> None:
-    """A piece of a new checkpoint, as large as the runner seals them (nonce and tag are 28 bytes)."""
-    ct = secrets.token_bytes(PIECE_BYTES + 28)
+    """A piece of a new checkpoint, the largest the hub takes (2 MiB and the 28 bytes of nonce and tag)."""
+    ct = secrets.token_bytes(context.CHUNK_CT_BYTES)
     stage.values.update(object=new_id(), index="0", ct=b64u_encode(ct), size=len(ct))
 
 
 def piece_stored(stage: Stage) -> None:
-    """A committed checkpoint of one piece, as large as the runner seals them."""
+    """A committed checkpoint of one piece, the largest the hub takes."""
     task, session = stage.values["task"], stage.values["session"]
-    saved = stage.checkpoints.saved(task, session, [secrets.token_bytes(PIECE_BYTES)])
+    saved = stage.checkpoints.saved(task, session, [secrets.token_bytes(context.CHUNK_BYTES)])
     stage.values.update(object=saved.object_id, index="0")
+
+
+def log_piece_stored(stage: Stage) -> None:
+    """A complete log of one piece, the largest of a log (256 KiB), whose bytes lie in the hub's store."""
+    task, session = stage.values["task"], stage.values["session"]
+    log = stage.checkpoints.outside(stage.checkpoints.logged(task, session, secrets.token_bytes(runlog.CHUNK_BYTES)))
+    stage.values.update(object=log.object_id, index="0")
 
 
 def watched(stage: Stage) -> None:
@@ -640,6 +647,7 @@ STATES: dict[str, Callable[[Stage], None]] = {
         kas_stored,
         launcher,
         link,
+        log_piece_stored,
         logs,
         mac_booked,
         member,

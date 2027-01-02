@@ -50,6 +50,15 @@ and hashed as soon as it is formed, and the ID sets that select the rows hold on
 (the task, session and operation rows are selected by subqueries). So the memory of an export depends neither on the
 size of the org nor on the number of large rows, only on `FETCH_BYTES` and the largest single row. The bytes of the
 file do not depend on the blocks.
+
+Bytes outside the database (ADR-5846): a row of `STORED` whose `place` is `store` keeps its bytes in the hub's store
+(`agent_hub.storage.blobs`), not in its column. The export stays self-contained: it reads those bytes from the store,
+checks them against the row's SHA-256 and size, and writes the row as one whose bytes lie in its column (`place`
+`column`), one row at a time. So a file holds every byte its rows name, whatever the store directory holds later, and
+`agent-hub restore` needs no store: the restored rows keep their bytes in the column and are read from there. Bytes
+that are missing or differ end the export (`blobs.StoreError`, the CLI's `failed store`), as do such rows in a process
+without a store; the snapshot keeps the rows, and the sweep keeps a file for a day after its row went, so an export
+that runs shorter than that finds every file of its snapshot.
 """
 
 from __future__ import annotations
@@ -60,6 +69,7 @@ from collections.abc import Callable, Iterator, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
+from types import MappingProxyType
 from typing import Any, BinaryIO
 from uuid import UUID
 
@@ -79,6 +89,7 @@ from agent_hub.backup.tables import (
 )
 from agent_hub.db.blocks import blocks, size_sql
 from agent_hub.db.migrate import LOCK_TIMEOUT_MS
+from agent_hub.storage import blobs
 
 Connection = psycopg.Connection[Any]
 FETCH_ROWS = 500
@@ -87,6 +98,9 @@ FETCH_BYTES = 16 * 1024 * 1024
 """At most about this many stored bytes per block (module docstring)."""
 SIZE_ROWS = 10_000
 """Row sizes read per fetch of the size cursor (one number each)."""
+STORED = MappingProxyType({"context_chunk": blobs.CONTEXT.name, "context_chunk_removed": blobs.CONTEXT.name})
+"""The tables whose rows may keep their bytes in the hub's store, with the store's kind (module docstring): each has
+the columns `object_id`, `chunk_index`, `ct`, `sha256`, `size` and `place`."""
 HEADER_ORDER = (
     "format",
     "org_id",
@@ -252,10 +266,27 @@ def _sizes(cursor: psycopg.ServerCursor[Any]) -> Iterator[int]:
             yield int(size)
 
 
-def rows(connection: Connection, table: Table, selection: Selection, now: datetime) -> Iterator[dict[str, object]]:
+def _inline(table: Table, kind: str, record: Sequence[Any], store: blobs.Store | None) -> Sequence[Any]:
+    """A row of `STORED` as one whose bytes lie in its column (module docstring); unchanged when they do already."""
+    at = {column.name: position for position, column in enumerate(table.columns)}
+    if record[at["place"]] != blobs.STORE:
+        return record
+    if store is None:
+        raise blobs.NotConfigured(f"{blobs.VARIABLE} is not set")
+    data = store.get(kind, str(record[at["object_id"]]), int(record[at["chunk_index"]]))
+    changed = list(record)
+    changed[at["ct"]] = blobs.checked(data, bytes(record[at["sha256"]]), record[at["size"]])
+    changed[at["place"]] = blobs.COLUMN
+    return changed
+
+
+def rows(
+    connection: Connection, table: Table, selection: Selection, now: datetime, store: blobs.Store | None = None
+) -> Iterator[dict[str, object]]:
     """The org's rows of one table in primary-key order, read in blocks bounded by bytes (module docstring); `now` is
     the export time (`%(now)s` of a column expression of the rule). Runs inside the snapshot of `write_export`: both
-    cursors see the same rows in the same (unique) key order."""
+    cursors see the same rows in the same (unique) key order. `store` holds the bytes of the rows of `STORED`."""
+    kind = STORED.get(table.name)
     rule = RULE_BY_TABLE[table.name]
     expressions = [rule.columns.get(column.name, f'"{column.name}"') for column in table.columns]
     size = size_sql(
@@ -272,14 +303,15 @@ def rows(connection: Connection, table: Table, selection: Selection, now: dateti
         cursor.execute(f"SELECT {', '.join(expressions)} {source}", params)
         for count in blocks(_sizes(sizes), max_rows=FETCH_ROWS, max_bytes=FETCH_BYTES):
             for record in cursor.fetchmany(count):
-                yield encode_row(table, record)
+                yield encode_row(table, record if kind is None else _inline(table, kind, record, store))
 
 
 class _Body:
     """The lines before the trailer: written to `out` and hashed as they are formed, counted when they are rows."""
 
-    def __init__(self, out: BinaryIO) -> None:
+    def __init__(self, out: BinaryIO, store: blobs.Store | None = None) -> None:
         self._out = out
+        self._store = store
         self._digest = hashlib.sha256()
         self.rows = 0
 
@@ -289,7 +321,7 @@ class _Body:
         self._out.write(data)
 
     def table(self, connection: Connection, table: Table, selection: Selection, now: datetime) -> None:
-        for row in rows(connection, table, selection, now):
+        for row in rows(connection, table, selection, now, self._store):
             self.emit({"table": table.name, "row": row})
             self.rows += 1
 
@@ -309,13 +341,14 @@ def _org_file(
     out: BinaryIO,
     now: datetime,
     hub_wide: HubWideRef | None,
+    store: blobs.Store | None = None,
 ) -> int:
     """The org's file inside the caller's snapshot: self-contained, or with `hub_wide` without the rows of `HUB_WIDE`
     and with the reference to that hub-wide file of the same snapshot. `tables` None: read after the header, so an
     unknown org is OrgUnknown before `export_tables` compares the names of the schema's tables with the rules (a
     table without a rule is ValueUnwritable there); a rule table the schema lacks was refused before, by the `LOCK`
     of `_snapshot` (ValueUnwritable)."""
-    body = _Body(out)
+    body = _Body(out, store)
     first = header(connection, org, signer.key_id, now)
     if hub_wide is not None:
         first["hub_wide"] = hub_wide.member()
@@ -338,10 +371,11 @@ def _hub_wide_file(
     now: datetime,
     *,
     orgs: Sequence[UUID],
+    store: blobs.Store | None = None,
 ) -> HubWideRef:
     """The hub-wide file inside the caller's snapshot, naming the `orgs` of the backup; the reference its org files
     carry (it covers the list: the digest and the signature cover the header)."""
-    body = _Body(out)
+    body = _Body(out, store)
     body.emit(hub_wide_header(connection, signer.key_id, now, orgs))
     nobody = Selection(org=NIL, wgs=[], users=[], devices=[])  # `ALL_ROWS` reads none of its sets
     for table in tables:
@@ -371,12 +405,21 @@ def _snapshot(connection: Connection) -> None:
         raise ValueUnwritable("the hub schema and the export rules name different tables") from None
 
 
-def write_export(connection: Connection, org: UUID, signer: HubSigner, out: BinaryIO, now: datetime) -> int:
+def write_export(
+    connection: Connection,
+    org: UUID,
+    signer: HubSigner,
+    out: BinaryIO,
+    now: datetime,
+    *,
+    store: blobs.Store | None = None,
+) -> int:
     """Write the self-contained export of `org` to `out`; the number of rows. Runs its own snapshot transaction, with
-    every exported table locked against rewrites (`_snapshot`)."""
+    every exported table locked against rewrites (`_snapshot`). `store` is the hub's store of large bytes (module
+    docstring)."""
     with connection.transaction():
         _snapshot(connection)
-        return _org_file(connection, org, None, signer, out=out, now=now, hub_wide=None)
+        return _org_file(connection, org, None, signer, out=out, now=now, hub_wide=None, store=store)
 
 
 def org_file_name(org: UUID) -> str:
@@ -390,7 +433,13 @@ directory that becomes the backup only when every file is complete)."""
 
 
 def write_split(
-    connection: Connection, orgs: Sequence[UUID], signer: HubSigner, open_file: Opener, now: datetime
+    connection: Connection,
+    orgs: Sequence[UUID],
+    signer: HubSigner,
+    open_file: Opener,
+    now: datetime,
+    *,
+    store: blobs.Store | None = None,
 ) -> dict[str, int]:
     """Write one split backup (module docstring): `HUB_WIDE_NAME` and the file of every org of `orgs` (every org of
     the snapshot when empty, by ID), all in ONE `REPEATABLE READ, READ ONLY` transaction, so the heads of every file
@@ -406,11 +455,11 @@ def write_split(
         if not chosen:
             raise OrgsMissing("no org")
         with open_file(HUB_WIDE_NAME) as out:
-            reference = _hub_wide_file(connection, tables, signer, out, now, orgs=chosen)
+            reference = _hub_wide_file(connection, tables, signer, out, now, orgs=chosen, store=store)
         written[HUB_WIDE_NAME] = reference.rows
         for org in chosen:
             with open_file(org_file_name(org)) as out:
                 written[org_file_name(org)] = _org_file(
-                    connection, org, tables, signer, out=out, now=now, hub_wide=reference
+                    connection, org, tables, signer, out=out, now=now, hub_wide=reference, store=store
                 )
     return written

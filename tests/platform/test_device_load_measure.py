@@ -240,7 +240,8 @@ def test_the_script_runs_the_phase_of_the_pulls_by_its_name(
 
     built: list[int] = []
 
-    def build(_database: Any, pushes: int) -> Any:
+    def build(_database: Any, pushes: int, *, full: bool) -> Any:
+        assert not full  # only `--full-pieces` asks for the largest pieces
         built.append(pushes)
         return SimpleNamespace(org="org")
 

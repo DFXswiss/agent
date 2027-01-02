@@ -10,7 +10,8 @@ at least 29 bytes (`400 request_invalid` at `/ct`) and at most `CHUNK_CT_BYTES` 
 (`413 quota_exceeded` with `detail.quota {scope, limit, used}`): the sealed bytes of one checkpoint stay within
 `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (the only kind the hub takes since 2026-12-12; a log or a workspace copy is
 refused, ADR-080 and ADR-631, addenda), those of every checkpoint of the organisation within
-`AGENT_HUB_CONTEXT_ORG_BYTES` (checked under a per-organisation advisory lock, so parallel uploads cannot overshoot).
+`AGENT_HUB_CONTEXT_ORG_BYTES` (checked under a per-organisation advisory lock, so parallel uploads cannot overshoot;
+the lock is taken after the bytes are on the disk, so no upload waits for the disk of another, ADR-5846).
 A refusal for a quota is recorded: the route writes the audit row `session.context_refused {reason, scope, limit, used,
 requested, piece, declared?}` (actor the device, result `denied`) in a transaction of its own, after the refused one was
 rolled back.
@@ -46,6 +47,18 @@ A deleted checkpoint, log or upload moves to `hub.context_object_removed` (rule 
 complete checkpoint of the same session supersedes it - the last checkpoint of each session, logs and uploads keep
 them, the checkpoints this commit supersedes do not (decision B of 2026-12-14, migration
 `20261214164822_narrow_archives`, decided at the commit).
+
+**The bytes lie outside the database** (ADR-5846, `agent_hub.storage.blobs`): the row of a piece keeps `object_id`,
+`chunk_index`, `sha256`, `size` and `place`, and the sealed bytes lie in the hub's store (`place` `store`), never in
+`ct`. `put_chunk` writes the bytes first - under the object's lock (`blobs.hold`), durably - and the row after them, so
+a row never names bytes that are not there; a transaction that fails after the write leaves a file without a row, which
+the sweep sets aside and removes later (`agent_hub.storage.blob_check`). A stored index is compared by its SHA-256,
+so a replay reads no bytes. Other bytes at an index whose file an archived row of the same object still names are
+`409 id_conflict` as well: they would replace that file. A read returns the bytes only when they have the SHA-256 (and
+the size) of the row; bytes that are missing or differ fail the request loudly (`blobs.Missing`, `blobs.Damaged`: an
+error of the hub, counted in `agent_hub_blob_store_read_failures_total`), never as `404`. A piece stored before keeps
+its bytes in `ct` (`place` `column`) and is read from there. Nothing here deletes a file: every removal removes rows as
+before, and the file of a piece goes only after its row is gone from the live table and from the archive.
 
 **Newest first** means: ordered by the creation time of the checkpoint's session at the hub, then by the object ID
 (UUIDv7, chosen by the session's own device), both descending - never by a device clock or by the time of the commit.
@@ -141,6 +154,7 @@ view show the new counts and drop or show the badge at once.
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -162,8 +176,10 @@ from agent_hub.pulls import age
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import LINKS_SIGNAL
+from agent_hub.storage import blobs
 
 Connection = psycopg.Connection[Any]
+LOG = logging.getLogger("agent_hub.contexts")
 STALE_UPLOAD = timedelta(hours=6)
 """An upload without a new chunk for this long is removed by the job `contexts.expire`."""
 CONTEXT_LOCK = 742180233
@@ -344,10 +360,12 @@ def put_chunk(
     ct: bytes,
     now: datetime,
     limits: Limits,
+    blob: blobs.Store,
     size: int | None = None,
 ) -> bool:
     """Store one sealed chunk of a checkpoint (module docstring); True when the identical chunk was stored before.
-    `size` is the sealed size of the whole object the device declares (None: not declared)."""
+    `size` is the sealed size of the whole object the device declares (None: not declared). The bytes go to `blob`,
+    the row names them (ADR-5846)."""
     if len(ct) < context.MIN_CT_BYTES:
         raise _invalid("/ct")
     if len(ct) > context.CHUNK_CT_BYTES:
@@ -366,9 +384,15 @@ def put_chunk(
     # an object of another kind (a log or a workspace copy a runner began before 2026-12-12) takes no chunk
     if row[0] != session.session_id or row[1] != device or row[4] != CONTEXT:
         raise HubError("id_conflict")
-    stored = connection.execute(
-        "SELECT ct FROM hub.context_chunk WHERE object_id = %s AND chunk_index = %s", (object_id, index)
-    ).fetchone()
+    digest = context.chunk_hash(ct)
+    # the archived row of an earlier upload of the same object names the same file (ADR-5846)
+    found = connection.execute(
+        "SELECT sha256, true FROM hub.context_chunk WHERE object_id = %(object)s AND chunk_index = %(index)s"
+        " UNION ALL SELECT sha256, false FROM hub.context_chunk_removed WHERE object_id = %(object)s"
+        " AND chunk_index = %(index)s AND place = 'store' AND sha256 <> %(digest)s",
+        {"object": object_id, "index": index, "digest": digest},
+    ).fetchall()
+    stored = next((row for row in found if row[1]), None)
     upload = pieces.Upload(
         route=pieces.CHECKPOINT,
         object_id=object_id,
@@ -381,11 +405,11 @@ def put_chunk(
         device_id=device,
     )
     if stored is not None:
-        if bytes(stored[0]) != ct:
+        if bytes(stored[0]) != digest:  # the same SHA-256 is the same bytes: a replay reads none
             raise HubError("id_conflict")
         pieces.record(connection, upload, index, now)
         return True
-    if row[2] != "uploading":
+    if row[2] != "uploading" or found:  # other bytes would replace those the archive still names
         raise HubError("id_conflict")
     object_limit = limits.max_object_bytes
     # a declared size above the limit is refused at the first chunk sent, so nothing of the object is stored
@@ -400,21 +424,30 @@ def put_chunk(
             piece=index,
             declared=size,
         )
-    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s, hashtext(%s))", (CONTEXT_LOCK, str(session.org_id)))
-    used = int(
-        cast(
-            tuple[int],
-            connection.execute(USED_SQL, (session.org_id,)).fetchone(),
-        )[0]
-    )
-    org_limit = limits.org_bytes
-    if used + len(ct) > org_limit:
-        raise QuotaRefused(
-            session, object_id, scope="org", limit=org_limit, used=used, requested=len(ct), piece=index, declared=size
+
+    def within_org() -> None:
+        used = int(
+            cast(
+                tuple[int],
+                connection.execute(USED_SQL, (session.org_id,)).fetchone(),
+            )[0]
         )
+        limit = limits.org_bytes
+        if used + len(ct) > limit:
+            raise QuotaRefused(
+                session, object_id, scope="org", limit=limit, used=used, requested=len(ct), piece=index, declared=size
+            )
+
+    within_org()  # before the write, so a full organization writes no file; what counts is the one under the lock
+    # Bytes first, then the row: a failure after the write leaves a file without a row, never a row without bytes.
+    blobs.hold(connection, blobs.CONTEXT.name, str(object_id))
+    blob.put(blobs.CONTEXT.name, str(object_id), index, ct)
+    # The organization's lock only after the write: no other upload of the organization waits for this one's disk.
+    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s, hashtext(%s))", (CONTEXT_LOCK, str(session.org_id)))
+    within_org()
     connection.execute(
-        "INSERT INTO hub.context_chunk (object_id, chunk_index, ct, sha256) VALUES (%s, %s, %s, %s)",
-        (object_id, index, ct, context.chunk_hash(ct)),
+        "INSERT INTO hub.context_chunk (object_id, chunk_index, sha256, size, place) VALUES (%s, %s, %s, %s, %s)",
+        (object_id, index, digest, len(ct), blobs.STORE),
     )
     connection.execute(
         "UPDATE hub.context_object SET chunks = chunks + 1, size = size + %s, updated_at = %s WHERE id = %s",
@@ -556,19 +589,42 @@ def get_object(connection: Connection, view: DeviceView, object_id: UUID) -> dic
     return _described(_complete(connection, view, object_id))
 
 
-def _chunk(connection: Connection, object_id: UUID, index: int) -> dict[str, Any]:
+def piece_bytes(connection: Connection, blob: blobs.Store | None, object_id: UUID, index: int) -> bytes | None:
+    """The sealed bytes of one stored piece, None when no row names it: from the store, or from `ct` for a piece
+    stored before ADR-5846, and only when they have the SHA-256 (and the size) of the row. `blob` None: a process
+    without a store, which reads only the pieces of before. Bytes that are missing or differ raise (`blobs.Missing`,
+    `blobs.Damaged`, `blobs.NotConfigured`), counted and never answered as an absent piece."""
     found = connection.execute(
-        "SELECT ct FROM hub.context_chunk WHERE object_id = %s AND chunk_index = %s", (object_id, index)
+        "SELECT ct, sha256, size, place FROM hub.context_chunk WHERE object_id = %s AND chunk_index = %s",
+        (object_id, index),
     ).fetchone()
     if found is None:
+        return None
+    try:
+        if found[3] == blobs.COLUMN:
+            return blobs.checked(bytes(found[0]), bytes(found[1]), found[2])
+        if blob is None:
+            raise blobs.NotConfigured(f"{blobs.VARIABLE} is not set")
+        return blobs.checked(blob.get(blobs.CONTEXT.name, str(object_id), index), bytes(found[1]), found[2])
+    except blobs.StoreError:
+        blobs.FIGURES.add(blobs.CONTEXT.name, "read_failures")
+        LOG.error("contexts.store read_failed object=%s piece=%d place=%s", object_id, index, found[3])
+        raise
+
+
+def _chunk(connection: Connection, blob: blobs.Store | None, object_id: UUID, index: int) -> dict[str, Any]:
+    data = piece_bytes(connection, blob, object_id, index)
+    if data is None:
         raise HubError("not_found")
-    return {"ct": b64u_encode(bytes(found[0]))}
+    return {"ct": b64u_encode(data)}
 
 
-def get_chunk(connection: Connection, view: DeviceView, object_id: UUID, index: int) -> dict[str, Any]:
+def get_chunk(
+    connection: Connection, view: DeviceView, object_id: UUID, index: int, blob: blobs.Store | None
+) -> dict[str, Any]:
     """`{ct}` of one chunk of a complete checkpoint of an assigned workgroup."""
     _complete(connection, view, object_id)
-    return _chunk(connection, object_id, index)
+    return _chunk(connection, blob, object_id, index)
 
 
 def _log(connection: Connection, task_id: UUID, object_id: UUID) -> tuple[Any, ...]:
@@ -583,10 +639,12 @@ def task_log(connection: Connection, task_id: UUID, object_id: UUID) -> dict[str
     return _described(_log(connection, task_id, object_id))
 
 
-def task_log_chunk(connection: Connection, task_id: UUID, object_id: UUID, index: int) -> dict[str, Any]:
+def task_log_chunk(
+    connection: Connection, task_id: UUID, object_id: UUID, index: int, blob: blobs.Store | None
+) -> dict[str, Any]:
     """`{ct}` of one chunk of a complete log of the task."""
     _log(connection, task_id, object_id)
-    return _chunk(connection, object_id, index)
+    return _chunk(connection, blob, object_id, index)
 
 
 def task_contexts(connection: Connection, task_id: UUID, limit: int) -> dict[str, Any]:

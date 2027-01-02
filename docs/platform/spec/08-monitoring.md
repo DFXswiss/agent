@@ -542,6 +542,15 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   the watch looks every 2 seconds in a thread and on a connection of its own and keeps in `hub.hub_wait` which work held the lock, how long, in which state and at which place of the code, a ring of 2,000 rows
   - Type: gauge
   - Labels: `kind`
+- Metric: `agent_hub_blob_store_*` (the hub's store of large bytes outside the database, [ADR-5846](../adr/5846-the-bytes-of-context-objects-lie-outside-the-database.md); hub textfile, `agent_hub.storage.blobs`, only with `AGENT_HUB_BLOB_STORE_DIR`):
+  counters `_read_failures_total`, `_orphans_set_aside_total`, `_orphans_removed_total`, `_orphan_bytes_removed_total`, `_recalled_total`, `_temporary_removed_total`;
+  gauges of the last complete round of the check `_missing`, `_wrong_size`, `_rows_in_store`, `_bytes_in_store`, `_rows_in_column`, `_bytes_in_column` and of the sweep `_files`, `_file_bytes`, `_orphan_files`;
+  `_missing` above 0 means rows whose bytes are not in the store, after a restore whose directory is older than its database or after a lost file, and no alert rule reads it yet
+  - Type: counter / gauge
+  - Labels: `kind` (`context`)
+- Metric: `agent_hub_blob_store_volume_size_bytes` / `agent_hub_blob_store_volume_free_bytes` (`statvfs` of `AGENT_HUB_BLOB_STORE_DIR`)
+  - Type: gauge
+  - Labels: -
 - Metric: `agent_hub_urgency_holds` (the open holds of live main sessions by the urgency rule, [ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) §8; hub textfile, `agent_hub.urgency.store`) / `agent_hub_urgency_holds_total` (every hold so far: the rows of `hub.urgency_hold`, which are never deleted)
   - Type: gauge / counter
   - Labels: `urgency` (`low`, `normal`, `high`; a line for each, 0 without a hold)

@@ -73,6 +73,10 @@ ADR-074 §7), `COMMIT` (the full SHA of the commit the hub image was built from;
 argument, never in the host's environment file; unset or malformed is reported as `unknown` by `GET /v1/health` and
 never stops the start; a hub from before this setting refuses it, so an environment's image build sets it only once
 the environment's branch contains it, [platform-release.md §0.1](platform-release.md#01-which-commit-runs)).
+`BLOB_STORE_DIR` (required by `serve`; the absolute path of an existing directory on a data volume that outlives the container, [ADR-5846](../adr/5846-the-bytes-of-context-objects-lie-outside-the-database.md)).
+There the hub keeps the sealed bytes of context objects outside the database.
+At its start the hub writes and syncs a probe file in it and exits with the configuration error when it cannot.
+Every process of one hub names the same directory, and the host's backup copies it after the database ([hub-storage.md section 10](hub-storage.md#10-the-store-outside-the-database)).
 `RELAY_ORIGIN` (optional; `wss://<host>` of the hub's relay process, §2.6; without it the data between two devices passes the device sockets of this process).
 `OWNER_DATABASE` is for `migrate` and `restore` only and refused in the hub process.
 Any other `AGENT_HUB_*` name is refused; the

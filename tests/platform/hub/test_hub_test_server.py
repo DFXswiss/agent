@@ -122,6 +122,14 @@ def test_the_option_sets_both_fixture_settings_to_its_directory_only(tmp_path: P
     assert server().child_base(INHERITED) == {"PATH": "/usr/bin"}  # the helpers' environment as well
 
 
+def test_the_test_hub_gets_the_blob_store_the_script_creates() -> None:
+    """ADR-5846: the hub refuses to start without a directory for the bytes of context objects."""
+    module = server()
+    args = module.arguments(BASE_ARGS)
+    given = module.hub_environment(INHERITED, args, "postgresql://writer/t", "s" * 64, "/tmp/store")
+    assert given == {**_hub_environment(BASE_ARGS), "AGENT_HUB_BLOB_STORE_DIR": "/tmp/store"}
+
+
 @pytest.mark.parametrize("value", ["relative/trust", "/does/not/exist", "file"])
 def test_the_option_takes_only_an_existing_absolute_directory(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], value: str

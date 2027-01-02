@@ -161,6 +161,9 @@ class Scene:
         self.devices: list[tuple[Any, list[str], list[Json]]] = []
         self.calls: list[tuple[Any, Json]] = []
         self.org = ""
+        self.full: list[tuple[Any, Json]] = []
+        """With `build(…, full=True)`: the reads of a checkpoint's and of a log's piece of the largest size, and the
+        body of an upload of one, whose object ID the sender fills in (`{object}`)."""
 
 
 class Pusher:
@@ -197,8 +200,9 @@ class Pusher:
         return sorted(found, key=lambda one: int(one["origin_seq"]))
 
 
-def build(database: Any, pushes: int) -> Scene:
-    """An organization with `SCOPES - 1` workgroups that every device reads, stored through the hub's own routes."""
+def build(database: Any, pushes: int, *, full: bool = False) -> Scene:
+    """An organization with `SCOPES - 1` workgroups that every device reads, stored through the hub's own routes; with
+    `full` the pieces of `Scene.full` too, which a checkout from before ADR-5846 cannot store."""
     from agent_core.record.connection import parse_connection_string
     from agent_hub.config import load_config
     from agent_hub.crypto.encoding import format_time
@@ -298,6 +302,21 @@ def build(database: Any, pushes: int) -> Scene:
                 get("/v1/device/github-events?after=0", signer(platform)),
                 (signer(platform), {"method": "POST", "url": "/v1/device/github-budgets", "json": {"budgets": []}}),
             ]
+            if full:
+                from agent_hub.crypto import context, runlog
+                from agent_hub.crypto.encoding import b64u_encode
+
+                task, session = outbox.session()
+                saved = checkpoints.saved(task, session, [os.urandom(context.CHUNK_BYTES)])
+                log = checkpoints.outside(checkpoints.logged(task, session, os.urandom(runlog.CHUNK_BYTES)))
+                reader = scene.reader.browser.auth
+                reader.clock = lambda: datetime.now(UTC)
+                sent = {"session_id": session, "ct": b64u_encode(os.urandom(context.CHUNK_CT_BYTES))}
+                made.full = [
+                    get(f"/v1/device/contexts/{saved.object_id}/chunks/0"),
+                    get(f"/v1/tasks/{task}/logs/{log.object_id}/chunks/0", reader),
+                    (device, {"method": "PUT", "url": "/v1/device/contexts/{object}/chunks/0", "json": sent}),
+                ]
             return made
     finally:
         orgs.OrgDraft.invite = invite

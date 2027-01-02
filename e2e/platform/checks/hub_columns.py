@@ -245,7 +245,7 @@ community_wrap: community | epoch:number user_id:uuid wrap:bytes@ciphertext sig:
 attachment_chunk: attachments | object_id:uuid chunk_index:number ct:bytes@ciphertext sha256:bytes
 attachment_object: attachments | id:uuid@ids org_id:uuid@ids wg_id:uuid@ids author_id:uuid@ids state:code
   chunks:number size:number digest:code created_at:time updated_at:time completed_at:time
-context_chunk: contexts | object_id:uuid chunk_index:number ct:bytes@ciphertext sha256:bytes
+context_chunk: contexts | object_id:uuid chunk_index:number ct:bytes@ciphertext sha256:bytes size:number place:code
 context_object: contexts | id:uuid@ids org_id:uuid@ids wg_id:uuid@ids task_id:uuid@ids session_id:uuid@ids
   author_id:uuid@ids state:code chunks:number size:number epoch:number digest:code manifest_text:json sig:bytes
   created_at:time updated_at:time completed_at:time kind:code
@@ -1338,7 +1338,7 @@ attachment_chunk_removed: attachments | removed_seq:number removed_at:time objec
 attachment_object_removed: attachments | removed_seq:number removed_at:time id:uuid@ids org_id:uuid@ids wg_id:uuid@ids
   author_id:uuid@ids state:code chunks:number size:number digest:code created_at:time updated_at:time completed_at:time
 context_chunk_removed: contexts | removed_seq:number removed_at:time object_id:uuid chunk_index:number
-  ct:bytes@ciphertext sha256:bytes
+  ct:bytes@ciphertext sha256:bytes size:number place:code
 context_object_removed: contexts | removed_seq:number removed_at:time id:uuid@ids org_id:uuid@ids wg_id:uuid@ids
   task_id:uuid@ids session_id:uuid@ids author_id:uuid@ids state:code chunks:number size:number epoch:number digest:code
   manifest_text:json sig:bytes created_at:time updated_at:time completed_at:time kind:code released_at:time

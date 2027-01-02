@@ -61,6 +61,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -258,11 +259,19 @@ def release_fixture(directory: Path | None) -> dict[str, str]:
 
 
 def hub_environment(
-    environ: Mapping[str, str], args: argparse.Namespace, writer_url: str, signing_key: str
+    environ: Mapping[str, str],
+    args: argparse.Namespace,
+    writer_url: str,
+    signing_key: str,
+    blob_store: str | None = None,
 ) -> dict[str, str]:
     """The environment of the test hub: the caller's without its `AGENT_HUB_*` variables (`child_base`), the hub's
-    own settings and, only with `--release-trust-fixture-dir`, the release gate's fixture (`release_fixture`)."""
+    own settings and, only with `--release-trust-fixture-dir`, the release gate's fixture (`release_fixture`).
+    `blob_store` is the directory for the bytes of context objects (ADR-5846), which `main` creates for the hub it
+    starts; the hub refuses to start without one."""
+    store = {} if blob_store is None else {"AGENT_HUB_BLOB_STORE_DIR": blob_store}
     return {
+        **store,
         **child_base(environ),
         "AGENT_HUB_PUBLIC_URL": f"http://localhost:{args.port}",
         "AGENT_HUB_DATABASE": writer_url,
@@ -293,6 +302,14 @@ def arguments(argv: Sequence[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def drop_database(params: dict[str, Any], name: str, roles: Sequence[str]) -> None:
+    """Remove the database of a run and its roles."""
+    with psycopg.connect(**params, autocommit=True) as admin:
+        admin.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(name)))
+        for role in roles:
+            admin.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(role)))
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = arguments(argv)
     environ = dict(os.environ)
@@ -303,6 +320,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     create_database(params, name, ((owner, owner_password), (writer, writer_password)))
     hub: subprocess.Popen[bytes] | None = None
     director: subprocess.Popen[bytes] | None = None
+    blob_store = tempfile.mkdtemp(prefix="agent-hub-blob-store-")
     volume_env: dict[str, str] = {}
 
     def stop(signum: int, _frame: FrameType | None) -> None:
@@ -340,7 +358,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             signing_key, volume_env = volume_data(
                 args.volume_cache, admin_url, signing_key, renew, deadline=deadline_of(args.ready_within)
             )
-        hub_env = hub_environment(environ, args, writer_url, signing_key)
+        hub_env = hub_environment(environ, args, writer_url, signing_key, blob_store)
         hub = subprocess.Popen(
             [
                 sys.executable,
@@ -367,12 +385,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         if director is not None:
             director.terminate()
             director.wait()
+        shutil.rmtree(blob_store, ignore_errors=True)
         if "WEB_E2E_VOLUME_LOCK" in volume_env:
             volume_cache().release(Path(volume_env["WEB_E2E_VOLUME_LOCK"]))
-        with psycopg.connect(**params, autocommit=True) as admin:
-            admin.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(name)))
-            for role in (writer, owner):
-                admin.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(role)))
+        drop_database(params, name, (writer, owner))
 
 
 if __name__ == "__main__":

@@ -48,6 +48,8 @@ STATIC_DIR = "AGENT_HUB_STATIC_DIR"
 DOWNLOADS_DIR = "AGENT_HUB_DOWNLOADS_DIR"
 TEXTFILE_DIR = "AGENT_HUB_TEXTFILE_DIR"
 DATA_VOLUME_DIR = "AGENT_HUB_DATA_VOLUME_DIR"
+BLOB_STORE_DIR = "AGENT_HUB_BLOB_STORE_DIR"
+"""The directory of the hub's store for large bytes, outside the database (ADR-5846, `agent_hub.storage.blobs`)."""
 BACKUP_STATUS_DIR = "AGENT_HUB_BACKUP_STATUS_DIR"
 RELEASE_TRUST_DIR = "AGENT_HUB_RELEASE_TRUST_DIR"
 """The trusted configuration of the release gate of ADR-1821 (`agent_hub.release.trust`): a root-owned, read-only
@@ -138,6 +140,7 @@ KNOWN_VARIABLES = frozenset(
         DOWNLOADS_DIR,
         TEXTFILE_DIR,
         DATA_VOLUME_DIR,
+        BLOB_STORE_DIR,
         BACKUP_STATUS_DIR,
         RELEASE_TRUST_DIR,
         RELEASE_TRUST_FIXTURE,
@@ -556,6 +559,11 @@ class HubConfig:
     data_volume_dir: Path | None = None
     """`AGENT_HUB_DATA_VOLUME_DIR`: a directory on the file system of the hub database (ADR-111 addendum 2026-12-07);
     `agent_hub.prom` then names that file system's size and free bytes. None = not measured."""
+    blob_store_dir: Path | None = None
+    """`AGENT_HUB_BLOB_STORE_DIR`: the directory of a data volume of the hub that holds its large bytes, today those of
+    the context objects (ADR-5846, `agent_hub.storage.blobs`). None = this process has no store: `agent-hub serve`
+    refuses to start (`agent_hub.cli.serve_command`), and any other process that needs a piece fails on it; nothing
+    falls back to the database."""
     release_trust_dir: Path | None = None
     """`AGENT_HUB_RELEASE_TRUST_DIR`: the absolute path of the release gate's trusted configuration (ADR-1821,
     `agent_hub.release.trust`); None = no release ever counts. Not checked at start: a missing or unsafe directory is
@@ -1292,6 +1300,7 @@ def load_config(
         downloads_dir=_downloads_dir(environ),
         textfile_dir=_downloads_dir(environ, TEXTFILE_DIR),
         data_volume_dir=_downloads_dir(environ, DATA_VOLUME_DIR),
+        blob_store_dir=_downloads_dir(environ, BLOB_STORE_DIR),
         backup_status_dir=_downloads_dir(environ, BACKUP_STATUS_DIR),
         release_trust_dir=_absolute_path(environ, RELEASE_TRUST_DIR),
         release_trust_owner=_release_trust_owner(environ, production=real_access),

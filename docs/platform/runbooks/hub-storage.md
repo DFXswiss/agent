@@ -551,3 +551,24 @@ DEV and STG do not run it: there #1019 reached `develop` at 2026-12-12T14:31:47Z
 
 The export of every organization carries the anchor (`audit_anchor`), and the restore verifies the chain from it ([export-restore.md](export-restore.md)); an export taken before step 2 restores the chain without gaps as it was.
 `tests/platform/hub/audit/test_anchor.py`, `test_anchor_verification.py` and `test_cli.py` run these paths.
+
+## 10. The store outside the database
+
+Since [ADR-5846](../adr/5846-the-bytes-of-context-objects-lie-outside-the-database.md) the sealed bytes of context objects lie in a directory, not in `context_chunk`.
+
+- `AGENT_HUB_BLOB_STORE_DIR=<an existing directory on a data volume>`: required by `agent-hub serve`, which exits with the configuration error without it or when it cannot write and sync a file there.
+  Create the directory and mount it into the hub before the release with this change reaches the environment, on every environment.
+  The volume has to outlive the container, and every process of one hub names the same directory.
+- Sizing: the directory holds what the two chunk tables held, plus every new object for as long as the rules of section 1 keep its rows, plus 24 hours.
+  `agent_hub_blob_store_volume_free_bytes` and `agent_hub_blob_store_bytes_in_store` in `agent_hub.prom` show it.
+- Backup: take the snapshot of the database first and copy the directory after it, beginning within 24 hours.
+  In that order the copy holds the bytes of every row of the snapshot.
+  `agent-hub export` needs nothing of this: its files carry the bytes.
+- After a restore look at `agent_hub_blob_store_missing`, once the first round of the job `storage.blob_check` is complete (a round reads 5,000 rows a minute).
+  Above 0, the log names the rows (`storage.blob_check missing kind= name= index=`): restore the files of those names from the copy of the directory, and the next round clears the figure.
+  Nothing deletes such a row; a read of it fails until then.
+- Files without a row need no step: the job `storage.blob_sweep` sets them aside (`.orphan`) and removes them a day later.
+  Never remove a file by hand that is not set aside.
+- No rollback below this release once a piece was stored: the hub code before it reads bytes only from the column.
+- The pieces stored before stay in the database (`agent_hub_blob_store_bytes_in_column`) until they leave by the rules of section 1.
+  Section 4 gives their space back to the file system once they are gone.

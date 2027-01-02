@@ -181,7 +181,9 @@ def test_tamper(tmp_path: Path) -> None:
     assert call(ctx, "POST", "/hub-db/contexts/tamper", body)[0] == 409
     ctx.cluster = Cluster(node, "/pg", "/data", 21005, {})
     assert call(ctx, "POST", "/hub-db/contexts/tamper", body) == (200, {"objects": [OBJECT]})
-    assert "set_byte(c.ct, 20, get_byte(c.ct, 20) # 255)" in statements[-1]
+    assert "set_byte(s.ct, 20, get_byte(s.ct, 20) # 255)" in statements[-1]
+    assert "SET place = 'column', ct = n.ct, sha256 = sha256(n.ct)" in statements[-1]  # the hub checks what it reads
+    assert "decode(repeat('5a', s.size), 'hex')" in statements[-1]  # bytes that lie outside the database (ADR-5846)
     assert f"o.task_id = '{TASK}' AND o.state = 'complete'" in statements[-1]
     assert call(ctx, "POST", "/hub-db/contexts/tamper", {"task": TASK, "action": "delete"})[0] == 200
     assert statements[-1] == f"DELETE FROM hub.context_object WHERE task_id = '{TASK}' RETURNING id"

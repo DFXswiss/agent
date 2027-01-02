@@ -32,6 +32,13 @@ port 8788; an older checkout by the path of this file with its `src` first in `P
 
     python docs/platform/measurements/device-load/measure.py --title develop --phases 0 1 1-profile 2
 
+`--full-pieces` sends beside the load of every phase, from one more client and one each `FULL_S`, the upload and the
+read of a checkpoint's largest piece (2 MiB and 28 bytes) and the read of a log's largest (256 KiB and 28, ADR-5846),
+and prints what that client waited for the slowest of each; the hub's own figures of the two routes of a checkpoint
+hold the smaller pieces of the load as well:
+
+    python docs/platform/measurements/device-load/measure.py --title store --phases 0 1 2 --full-pieces
+
 `--one-lane` serves the same hub without the worker lanes of the reports and of the work starts
 (`agent_hub.http.timing.REPORT_ROUTE`, `START_ROUTE`): their work shares the device lane, for a comparison.
 """
@@ -90,6 +97,9 @@ RATES = {
 SCALE = PRODUCTION / sum(RATES.values())
 CHUNK = 256 * 1024
 CHUNKS = 8
+FULL_S = 0.3
+"""The time between two requests with a piece of the largest size (`--full-pieces`)."""
+LOG_PIECE = "/v1/tasks/{task}/logs/{object}/chunks/{index}"
 TICKET_POLLS = 6
 STRETCH_S = 0.01
 PULLS = "pulls"
@@ -169,7 +179,7 @@ class Control(lane.Control):  # type: ignore[misc, name-defined]
         def recorded(method: str, route: str, kind: str, seconds: float) -> None:
             record(method, route, kind, seconds)
             owner = timing.CURRENT.get()
-            if owner is not None and route.startswith("/v1/device/"):
+            if owner is not None and (route.startswith("/v1/device/") or route == LOG_PIECE):
                 longest, shape = owner.__dict__.get(LONGEST, (0.0, ""))
                 self.requests.append(
                     [
@@ -378,6 +388,27 @@ def drive(mixes: list[Mix], factor: float, seconds: float) -> Counter[str]:
     return answers
 
 
+def full_pieces(calls: list[tuple[Any, Json]], seconds: float, waited: dict[str, list[float]]) -> None:
+    """The requests of `lane.Scene.full` in turn for `seconds`, one each `FULL_S`; the ms its client waited by call."""
+    import httpx
+
+    from agent_hub.crypto.ids import uuid7
+
+    with httpx.Client(base_url=base.BASE, timeout=60) as client:
+        due = time.perf_counter()
+        ends, number = due + seconds, 0
+        while due < ends:
+            time.sleep(max(0.0, due - time.perf_counter()))
+            auth, request = calls[number % len(calls)]
+            sent = {**request, "url": request["url"].replace("{object}", uuid7())}
+            begun = time.perf_counter()
+            found = client.request(auth=auth, **sent)
+            spent = (time.perf_counter() - begun) * 1000
+            kind = "log" if "/logs/" in sent["url"] else "checkpoint"
+            waited[f"{sent['method']} {kind} {found.status_code}"].append(spent)
+            number, due = number + 1, due + FULL_S
+
+
 def pulls(mixes: list[Mix], seconds: float) -> Counter[str]:
     """One pull after the other for `seconds`: the phase `pulls`. The devices take turns, or the rate limit of one
     device refuses a part of them and the figures count refusals."""
@@ -498,6 +529,7 @@ def main() -> int:
     parser.add_argument("--phases", nargs="+", default=["0", "1", "1-profile", "2"])
     parser.add_argument("--out", type=Path)
     parser.add_argument("--one-lane", action="store_true", help="reports and work starts share the device lane")
+    parser.add_argument("--full-pieces", action="store_true", help="pieces of the largest size beside every phase")
     options = parser.parse_args()
     if options.serve is not None:
         return serve(json.loads(options.serve.read_text(encoding="utf-8")), options.one_lane)
@@ -510,7 +542,7 @@ def main() -> int:
     figures: Json = {}
     with base.fresh_database() as database, tempfile.TemporaryDirectory() as directory:
         folder = Path(directory)
-        scene = lane.build(database, int(pushes) + 2 * len(phases) + 5)
+        scene = lane.build(database, int(pushes) + 2 * len(phases) + 5, full=options.full_pieces)
         present(database)
         mixes = [Mix(scene, index) for index in range(DEVICES)]
         environ, log = folder / "environ.json", folder / "hub.log"
@@ -533,16 +565,25 @@ def main() -> int:
                     asked = ["record", "--pid", str(hub.pid), "--gil", "--threads", "--nolineno", "--format", "raw"]
                     asked += ["--rate", "200", "--duration", str(int(options.seconds)), "--output", str(folded)]
                     spy = subprocess.Popen([shutil.which("py-spy") or "py-spy", *asked], stdout=subprocess.DEVNULL)
+                waited: dict[str, list[float]] = defaultdict(list)
+                full = None
+                if options.full_pieces:
+                    full = threading.Thread(target=full_pieces, args=(scene.full, options.seconds, waited))
+                    full.start()
                 if phase == PULLS:
                     answers = pulls(mixes, options.seconds)
                 else:
                     answers = drive(mixes, float(factor), options.seconds)
+                if full is not None:
+                    full.join()
                 hub.stdin.write(b"end\n")
                 hub.stdin.flush()
                 base.wait_for(result.exists, hub, "the hub wrote no figures", log)
                 figures[f"{number}. {phase}"] = json.loads(result.read_text(encoding="utf-8"))
                 report(options.title, phase, figures[f"{number}. {phase}"])
                 print(f"\nAnswers: {dict(sorted(answers.items()))}", flush=True)
+                for name, ms in sorted(waited.items()):
+                    print(f"Largest piece, {name}: {len(ms)} requests, the client waited at most {max(ms):.1f} ms")
                 if spy is not None and spy.wait(timeout=120) == 0:
                     profile(folded)
             lines = log.read_text(encoding="utf-8").splitlines()

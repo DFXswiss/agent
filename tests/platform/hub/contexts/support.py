@@ -21,6 +21,7 @@ from agent_hub.contexts.linkstates import LinkStates, shown_of
 from agent_hub.crypto import context, runlog
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical
 from agent_hub.crypto.ids import uuid7
+from agent_hub.storage import blobs
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.outbox.support import Outbox
@@ -224,6 +225,21 @@ class Checkpoints:
     def logged(self, task: str, session: str, output: bytes = b"1 passed\n", device: Actor | None = None) -> Sealed:
         """A complete log stored before 2026-12-12 (`stored`)."""
         return self.stored(self.seal_log(task, session, output, device))
+
+    def outside(self, sealed: Sealed) -> Sealed:
+        """The pieces of an object of `stored` as the hub keeps those it takes since ADR-5846: the bytes in its store,
+        their reference in the row."""
+        blob = blobs.of(self.outbox.hub.config.blob_store_dir)
+        for index, chunk in enumerate(sealed.chunks):
+            blob.put(blobs.CONTEXT.name, sealed.object_id, index, chunk)
+            self.outbox.desk.execute(
+                "UPDATE hub.context_chunk SET place = 'store', ct = NULL, size = %s WHERE object_id = %s"
+                " AND chunk_index = %s",
+                len(chunk),
+                sealed.object_id,
+                index,
+            )
+        return sealed
 
 
 # --- the stored states of the linked pull requests (contracts/changes/PULLS-LINK-STATES.md) --------------------------

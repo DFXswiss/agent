@@ -34,6 +34,10 @@ route (ADR-056, `agent_hub.agents.scope`). The three routes that change links se
 of the task with its link counts and "no PR" mark (`store.mark_frame`, contracts/changes/PR-LINKS.md, DRAFT-PR.md).
 A chunk upload carries up to 2 MiB of ciphertext as b64u, so it may use the batch body limit (4 MiB). Device routes
 read the device's view from the verified logs (`agent_hub.device.access`) in their transaction.
+The bytes of a chunk are written to and read from the hub's store outside the database (ADR-5846,
+`agent_hub.storage.blobs`) in the worker thread of the request, never on the event loop: one file of at most 2 MiB
+and 28 bytes per request, written with one `fsync` of the file and one of its directory (and of the parents, for the
+first chunk of an object a process writes).
 """
 
 from __future__ import annotations
@@ -83,6 +87,7 @@ from agent_hub.records import contained, device_local_ci, outside, outside_hold
 from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions.effects import Effects
+from agent_hub.storage import blobs
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
@@ -335,6 +340,13 @@ def _limits(context: HubContext) -> store.Limits:
     )
 
 
+def _blob(context: HubContext) -> blobs.Store | None:
+    """The store of the pieces' bytes (ADR-5846); None in a process without one, which reads only the pieces whose
+    bytes still lie in the database."""
+    root = context.config.blob_store_dir
+    return None if root is None else blobs.of(root)
+
+
 async def _device_work[T](
     context: HubContext,
     principal: Any,
@@ -410,6 +422,7 @@ async def put_chunk(
     except CryptoError:
         raise HubError("request_invalid", detail={"pointers": ["/ct"]}) from None
     now, limits = context.clock(), _limits(context)
+    blob = blobs.of(context.config.blob_store_dir)  # no store, no piece: nothing falls back to the database
     try:
         replayed = await _device_work(
             context,
@@ -424,6 +437,7 @@ async def put_chunk(
                 ct=ct,
                 now=now,
                 limits=limits,
+                blob=blob,
                 size=body.size,
             ),
         )
@@ -478,10 +492,11 @@ async def get_object(context: Context, principal: ActiveDevice, object: str) -> 
 )
 async def get_chunk(context: Context, principal: ActiveDevice, object: str, index: str) -> dict[str, Any]:
     object_id, number = path_id(object), _number(index, INDEX_RE)
+    blob = _blob(context)
     return await _device_work(
         context,
         principal,
-        lambda connection, view, _device: store.get_chunk(connection, view, object_id, number),
+        lambda connection, view, _device: store.get_chunk(connection, view, object_id, number, blob),
         read=True,
     )
 
@@ -757,12 +772,13 @@ async def get_task_log_chunk(
 ) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
     task_id, object_id, number = path_id(task), path_id(object), _number(index, INDEX_RE)
+    blob = _blob(context)
     return await asyncio.to_thread(
         _task_log,
         context,
         user,
         task_id,
-        lambda connection: store.task_log_chunk(connection, task_id, object_id, number),
+        lambda connection: store.task_log_chunk(connection, task_id, object_id, number, blob),
     )
 
 

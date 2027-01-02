@@ -84,6 +84,7 @@ def measure(context: Any, connection: Any, now: datetime) -> None:
             config.data_volume_dir,
             hooks=ledger.current_hooks(config),
             expected=ledger.expected_hooks(config),
+            store_dir=config.blob_store_dir,
         )
 
 

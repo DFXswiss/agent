@@ -625,6 +625,22 @@ Since the addendum "a checkpoint holds no workspace" of the same day
      back, but needs a new field of the import with its compatibility path for older guests on both runner targets
      (work VM and Mac).
 
+## Addendum 2027-01-02: the bytes of a checkpoint lie outside the database
+
+[ADR-5846](5846-the-bytes-of-context-objects-lie-outside-the-database.md) chooses what "Alternatives considered" rejected: the sealed bytes of each chunk are a file in the hub's store, a directory of a data volume, and `hub.context_chunk` keeps the reference, the hash, the size and the state.
+
+The reason of the rejection was that files lie outside the transactional backup.
+It no longer decides, for two reasons.
+The owner decided that the bytes of archives do not belong in the database, and the two chunk tables were its largest.
+And the concern has an answer that needs no transaction across both: the bytes are written before the row, a file is removed only a day after its row went, and so a snapshot of the database followed by a copy of the directory within that day holds the bytes of every row (ADR-5846 section 6).
+The hub's own export still is one snapshot: it writes each such chunk with its bytes.
+A row whose bytes are missing after a restore is reported by a job of the hub and never read as an absent chunk.
+
+Section 5 reads with this: "stores the chunk" means the file first and then the row, a replay is known by the stored SHA-256, and a download returns the bytes only when they have the hash and the size of the row.
+The routes, their bodies and answers, the quotas and every rule of section 6 are unchanged; the rules remove rows, and the files follow them.
+Chunks stored before keep their bytes in `ct` and stay readable.
+Runners and guests need nothing for it.
+
 ## Amendment (2027-01-02, pull request #5841): a restored conversation keeps its work directory
 
 This amendment is the first part of step 5 of [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (rule [E-109](../KONZEPT.md#e-109)).
@@ -714,6 +730,7 @@ Details: `decisions/KOR-33.md`.
 - Store checkpoints as events: events are fanned out to browsers and limited to 256 KiB; checkpoints are device-only
   bulk data.
 - Filesystem storage at the hub: outside the transactional backup; PostgreSQL `bytea` chunks of 2 MiB are adequate.
+  Chosen after all on 2027-01-02 ([ADR-5846](5846-the-bytes-of-context-objects-lie-outside-the-database.md), addendum below).
 - Summary into a new session: explicitly excluded by idea 40.
 
 ## Deviation from DESIGN.md
