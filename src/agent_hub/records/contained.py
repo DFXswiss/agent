@@ -103,11 +103,13 @@ CONTAINED: LiteralString = (
 )
 """The count of the release pull request `o` (module docstring, "What a release contains")."""
 COUNT: LiteralString = (
-    "UPDATE hub.core_pull r SET contained_open_todos = c.n FROM (SELECT o.id, (" + CONTAINED + ") AS n"
-    " FROM hub.core_pull o WHERE o.repo_id = %(repo)s AND o.release AND o.state = 'open') c"
-    " WHERE r.id = c.id AND r.contained_open_todos IS DISTINCT FROM c.n"
+    "UPDATE hub.core_pull r SET contained_open_todos = c.n FROM (SELECT o.id, v.n"
+    " FROM hub.core_pull o CROSS JOIN LATERAL (" + CONTAINED + ") v (n)"
+    " WHERE o.repo_id = %(repo)s AND o.release AND o.state = 'open' AND o.contained_open_todos IS DISTINCT FROM v.n"
+    " ORDER BY o.number FOR NO KEY UPDATE OF o) c WHERE r.id = c.id"
 )
-"""The count of every open release pull request of the repository, written only where it changed."""
+"""The count of every open release pull request of the repository, written only where it changed; the rows are locked in
+the order of their numbers before the first is written (`agent_hub.pulls.locks`, point 5)."""
 DONE: LiteralString = (
     "UPDATE hub.release_todos_due SET counted_at = %(now)s"
     " WHERE repo_id = %(repo)s AND requests = %(requests)s AND counted_at IS NULL"

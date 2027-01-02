@@ -281,7 +281,8 @@ def _may_pass(error: PlatformError) -> bool:
 def _put_constraints(account: Account, wg: str, body: dict[str, Any]) -> dict[str, Any]:
     """The hub's answer to the publication, repeated at most `PUBLISH_RETRIES` times while its failure may pass: after
     the hub's `Retry-After`, else after the shared backoff, both at most `PUBLISH_BACKOFF_CAP_S`. The hub answers the
-    repetition of one it already took with the constraints it keeps, so a lost answer does no harm."""
+    repetition of one it already took with the constraints it keeps, so a lost answer does no harm. Only the last
+    attempt stands for the publication in the command's answer (`refusals`)."""
     backoff = Backoff(cap=PUBLISH_BACKOFF_CAP_S)
     for _ in range(PUBLISH_RETRIES):
         try:
@@ -289,6 +290,7 @@ def _put_constraints(account: Account, wg: str, body: dict[str, Any]) -> dict[st
         except PlatformError as error:
             if not _may_pass(error):
                 raise
+            refusals.settled(error)  # the same request follows: its outcome is the one of this publication
             after = error.fields.get("retry_after")
             SLEEP(min(float(after), backoff.cap) if isinstance(after, int) else backoff.next())
     return account.call("PUT", _constraints_path(wg), body)

@@ -8,7 +8,9 @@ event (`hub.prompt_withdrawal.withdrawn_at` = the receive time) only while the r
 undelivered (`agent_hub.sessions.prompts.device_holder`: a main session of that device that is neither `stopping` nor
 ended has it pending - exactly the condition that lists it in that device's `prompt_queue.withdrawn`), and records the
 `session` frame of that session, so the browsers read the queue again. The confirmed prompt leaves the routing
-(`agent_hub.sessions.prompts`). A report for a prompt without a requested withdrawal, a confirmed one, one delivered
+(`agent_hub.sessions.prompts`), so the task's state and attention record follow in the same push
+(`ItemContext.settles`, ADR-4783): a resting task no longer waits for its device to take it. A report
+for a prompt without a requested withdrawal, a confirmed one, one delivered
 meanwhile or one the device does not hold changes nothing beyond the audit row (a late report can never make a
 delivered prompt leave the routing, which would count the next one as delivered). The target must be an event
 (`target_kind` `event`, a UUID; `400 request_invalid` otherwise, the item is `rejected`). Other audit actions pass
@@ -54,6 +56,7 @@ def prompt_withdrawn(item: ItemContext, body: AuditBody) -> None:
         return
     item.connection.execute("UPDATE hub.prompt_withdrawal SET withdrawn_at = %s WHERE event_id = %s", (item.now, event))
     item.effects.org_frame(requested[1], "session", rows.session_frame(item.connection, holder))
+    item.settles.append(requested[0])
 
 
 HANDLERS: Mapping[str, Handler] = {"audit": prompt_withdrawn}

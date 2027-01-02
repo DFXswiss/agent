@@ -41,7 +41,7 @@ Line numbers are those of `docs/platform/agent-parity.md`.
 - `support-area` (823) and `support-read-write` (827): `unintended` (U1); as remaining `n/a` rows they belong to group D.
 - `session-terminal` (998): `kept` (group D, D5).
 - `session-orchestrator` (1244) and `hosted-orchestrator-start` (1268): `kept` (group A, D6).
-- `release-reviews` (1272): `kept` (group B, D7); **repaired** at the hub by #4749, the command is missing.
+- `release-reviews` (1272): `kept` (group B, D7); **repaired** at the hub by #4749 and in the tool by #5506 (`release reviews`, `release review-start`).
 - `error-pages` (1280): `equal`; every failure of the tool is one JSON object with its next step.
 - `ui-health-report` (1284): `impossible for a program`; a browser measures its own main thread, nobody acts or reads.
 
@@ -70,7 +70,7 @@ Line numbers 2509 to 2744 hold one entry per step that names a person, a browser
 - Kind `built`, `equal`: `next:claude_unused`, `next:openai_unused`, `next:not_moved_by_you`, `next:program_exists`, `next:kas_org_unconfirmed`.
 - Kind `built`, `equal`: `next:claim_held`, `next:led_by_other`, `next:lead_name_missing`, `next:mission_base_stale`, `next:org_admin`.
 - Kind `built`, `equal`: `next:claim_lost`; the text names `agents revoke --id` by another agent first.
-- Kind `built`, `not full access`: `next:ci_start_session`, `next:mode_needs_instruction`, `next:orchestrator_only`, `next:workflow_run_session`.
+- Kind `built`, `not full access`: `next:ci_start_session`, `next:mode_needs_instruction`, `next:orchestrator_only`, `next:release_review_session`, `next:workflow_run_session`.
   They stop the agent of a task's session; a local agent and the hosted orchestrator run the commands.
 - Kind `built`, `kept` (group A): `action:connect-agent` and `action:agents-pair` (D8), `next:confirmation_required` and `next:confirmation_declined` (D4).
 - Kind `built`, `kept` (group A) on an account with a passkey: `action:recovery-new` (D17), `action:passkey-add` (D16).
@@ -280,9 +280,9 @@ A passkey is never copied and a gesture never imitated; the audit names the agen
   Outside: no; hub and target device check signatures against listed keys and have to accept the agent's kind of key.
 - D7, `release-reviews`.
   **Repaired** at the hub by #4749 (`tasks/service.py` `_check_review`): it takes the start from an agent with full access like from its person.
-  Blocks today: the tool has no command of its own; only the raw signed call works.
+  **Repaired** in the tool by #5506: `release reviews` reads `GET /v1/me/release-reviews`, or `GET /v1/orgs/{org}/release-reviews` with `--org`.
+  `release review-start` reads the same state and sends `POST /v1/tasks` with `release_review` as answered there and the fixed order as the first prompt.
   Decision: pull-request-records.md, "How a release is recorded", before 2026-12-31; it protects the review from being ordered by the author of the release.
-  Opened: `release review start` reads `GET /v1/orgs/{org}/release-reviews` and sends `POST /v1/tasks` with `release_review` as answered there.
   Web client: the same two requests.
   Outside: no; a session without full access stays refused.
 - D9, `deploy sign` (`deploy.py:1117`).

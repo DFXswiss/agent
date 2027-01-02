@@ -54,7 +54,7 @@ from agent_hub.sessions.taskstate import TaskRow, lock_task
 from agent_hub.tasks import requests
 from agent_hub.usage import binding
 from agent_runner.github import a38_models
-from tests.platform.hub.models.support import Keys, verified_only
+from tests.platform.hub.models.support import Keys, stored_models, verified_only
 from tests.platform.hub.models.test_access import (
     LATER,
     T0,
@@ -2630,7 +2630,7 @@ def test_the_model_picker_bars_paid_access_beside_a_logged_out_own_subscription(
     _settings(keys, own_to_dfx=crossing)
 
     def platform() -> set[tuple[bool, str | None]]:
-        response = keys.bill.scene.writer.browser.get(f"/v1/orgs/{keys.org}/models")
+        response = stored_models(keys.hub, keys.bill.scene.writer, keys.org)
         assert response.status_code == 200, response.text
         listed = [entry for model in response.json()["models"] for entry in model["access"]]
         found = {(entry["available"], entry["reason"]) for entry in listed if entry["kind"] == "platform"}

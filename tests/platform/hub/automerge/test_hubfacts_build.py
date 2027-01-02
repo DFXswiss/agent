@@ -903,6 +903,11 @@ def _ended(path: str, conclusion: str | None, suite: int, hour: int = 10, status
     return {**run, "id": suite, "created_at": f"2026-12-15T{hour}:00:00Z", "pull_requests": [{"number": NUMBER}]}
 
 
+def _undated(path: str, conclusion: str | None, suite: int, status: str = "completed") -> dict[str, Any]:
+    """A run without a time: it may be the newest one, whatever the others say (`checks.latest`)."""
+    return {**_ended(path, conclusion, suite, status=status), "created_at": None}
+
+
 @pytest.mark.parametrize("message", ["The job has exceeded the maximum execution time of 3m0s",
                                      "The runner has received a shutdown signal."])  # fmt: skip
 def test_the_details_name_the_workflows_that_passed_beside_a_run_nothing_in_the_change_ended(
@@ -951,6 +956,12 @@ def test_the_details_name_the_workflows_that_passed_beside_a_run_nothing_in_the_
         # it was started once more, and that run was lost as well
         ([_ended("a.yml", "cancelled", 3, hour=9), _ended("a.yml", "cancelled", 1)], None, None),
         ([_ended("a.yml", "cancelled", 1), _ended("b.yml", "cancelled", 2)], None, True),
+        # red before: no time tells which run is the newest, and the stopped one hid the other, which a start repeated
+        ([_ended("a.yml", "cancelled", 1), _undated("a.yml", None, 2, "in_progress")], ["a.yml"], None),
+        ([_undated("a.yml", "cancelled", 1), _ended("a.yml", None, 2, status="queued")], ["a.yml"], None),
+        # the one that still runs is the one that lost a job, or nothing runs any more
+        ([_undated("a.yml", None, 1, "in_progress"), _ended("a.yml", "success", 2)], None, None),
+        ([_ended("a.yml", "cancelled", 1), _undated("a.yml", "success", 2)], None, None),
     ],
 )
 def test_the_details_name_what_still_runs_and_whether_a_lost_workflow_was_started_again(
@@ -966,6 +977,31 @@ def test_the_details_name_what_still_runs_and_whether_a_lost_workflow_was_starte
     details = build(read).facts["check_details"]
     expected = None if running is None else [f".github/workflows/{name}" for name in running]
     assert (details.get("running"), details.get("first_loss")) == (expected, first)
+
+
+@pytest.mark.parametrize(
+    ("known", "first"), [([], None), ([21], True)], ids=["only the one without a suite", "beside one with a suite"]
+)
+def test_a_stopped_check_without_a_suite_stops_no_running_workflow_without_one(
+    rules: Rules, known: list[int], first: bool | None
+) -> None:
+    """Red before: both missing IDs counted as the same suite, so the workflow that still ran was no longer named and a
+    start repeated it. Only a known suite ties a stopped check to its workflow."""
+    read = world()
+    running = {**_ended("b.yml", None, 2, status="in_progress"), "check_suite_id": None}
+    read.answers[f"/repos/{REPO}/actions/runs"] = {"workflow_runs": [_ended("a.yml", "cancelled", 1), running]}
+    read.answers[f"/repos/{REPO}/commits/{HEAD}/check-runs"] = {
+        "check_runs": [
+            run_("extra", "cancelled", suite=None, ident=22),
+            *(run_("unit", "cancelled", suite=1, ident=ident) for ident in known),
+        ]
+    }
+    message = "The runner has received a shutdown signal."
+    for ident in (*known, 22):
+        read.answers[f"/repos/{REPO}/check-runs/{ident}/annotations"] = [{"title": "", "message": message}]
+    details = build(read).facts["check_details"]
+    assert sorted(details["runner"]) == [*known, 22]
+    assert (details.get("running"), details.get("first_loss")) == ([".github/workflows/b.yml"], first)
 
 
 def test_the_details_of_the_checks_are_no_part_of_what_auto_merge_decides(rules: Rules) -> None:
