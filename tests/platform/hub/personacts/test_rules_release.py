@@ -313,20 +313,21 @@ def test_a_push_ends_a_release_also_when_the_head_comes_back(checkpoints: Checkp
     ]
 
 
+def moved(checkpoints: Checkpoints, base: str) -> None:
+    """The pull request goes to another base, and the facts are built for it."""
+    set_pull(checkpoints, NUMBER, base=base)
+    checkpoints.outbox.desk.execute("UPDATE hub.core_pull_facts SET base_ref = %s WHERE number = %s", base, NUMBER)
+
+
 def test_a_release_counts_for_its_base_alone(checkpoints: Checkpoints, acts: Acts) -> None:
     """Red on the old state: a pull request moved to another base kept its release."""
     changing(checkpoints, ONLY)
     assert release(acts)[0] == 200
-
-    def moved(base: str) -> None:
-        set_pull(checkpoints, NUMBER, base=base)
-        acts.desk.execute("UPDATE hub.core_pull_facts SET base_ref = %s WHERE number = %s", base, NUMBER)
-
-    moved("release/next")
+    moved(checkpoints, "release/next")
     assert (held(checkpoints, base="release/next"), core(checkpoints)) == ("rules_release", False)
     assert release(acts)[0] == 200
     assert (held(checkpoints, base="release/next"), core(checkpoints)) == (None, True)
-    moved("develop")  # the head and the base of the first release again: the same content
+    moved(checkpoints, "develop")  # the head and the base of the first release again: the same content
     assert (held(checkpoints), core(checkpoints)) == (None, True)
 
 
@@ -490,6 +491,35 @@ def test_a_release_of_the_organization_counts_for_its_head_alone(checkpoints: Ch
     assert (held(checkpoints, NEW_HEAD), core(checkpoints)) == ("rules_release", False)
     acts.desk.execute("UPDATE hub.core_pull_facts SET facts = facts || jsonb_build_object('rules_files', 'mixed')")
     assert reason(release(acts, head=NEW_HEAD, client=admin.browser)) == (409, "conflict", "rules_mixed")
+
+
+def test_a_push_or_another_base_ends_a_release_of_the_organization(checkpoints: Checkpoints) -> None:
+    """A release without an account has its scope as well: it ends with every push, also when the head comes back, and
+    with another base; given again it counts, and its repetition answers the kept one."""
+    acts, admin = Acts(checkpoints), checkpoints.scene.admin
+    changing(checkpoints, ONLY)
+    reached(checkpoints, NAME)
+    assert release(acts, client=admin.browser)[0] == 200
+    for head in (NEW_HEAD, HEAD):
+        pushed(checkpoints, head)
+        assert (held(checkpoints, head), core(checkpoints)) == ("rules_release", False)
+    acts.hub.clock.advance(5)
+    status, body = release(acts, client=admin.browser)
+    assert status == 200, body
+    assert (held(checkpoints), core(checkpoints)) == (None, True)
+    acts.hub.clock.advance(5)
+    assert release(acts, client=admin.browser) == (200, body)
+    moved(checkpoints, "release/next")
+    assert (held(checkpoints, base="release/next"), core(checkpoints)) == ("rules_release", False)
+    assert release(acts, client=admin.browser)[0] == 200
+    assert (held(checkpoints, base="release/next"), core(checkpoints)) == (None, True)
+    assert acts.desk.rows(ROWS) == [(NUMBER, HEAD, admin.id, None, None, None)]
+    assert len(audit_rows(acts.desk, "pr.rules_release")) == 3
+    assert acts.desk.rows("SELECT base, head_moves FROM hub.rules_release_scope ORDER BY released_at, base DESC") == [
+        ("develop", 0),
+        ("develop", 2),
+        ("release/next", 2),
+    ]
 
 
 def test_the_release_of_an_admin_of_the_organization_leads_to_the_merge(checkpoints: Checkpoints) -> None:

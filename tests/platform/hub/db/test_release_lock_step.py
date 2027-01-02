@@ -27,6 +27,7 @@ PENDING = frozenset(
         "model_list_indexes",
         "rules_release_lock_order",
         "rules_release_org_admin",
+        "rules_release_scope",
         "release_tables_lock_order",
         "browser_operate",
         "installation_reach_read_only",

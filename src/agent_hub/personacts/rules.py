@@ -53,14 +53,14 @@ NEEDS = "admin"
 BY_ORG, BY_REPO = "org_admin", "repo_admin"
 """`basis` of the audit row: which of the two roles the release rests on."""
 _PULL: LiteralString = (
-    "SELECT r.id, p.state, p.head_sha, CASE WHEN f.head_sha = p.head_sha AND f.base_ref = p.base"
-    " THEN f.facts ->> 'rules_files' END, p.base, " + HEAD_MOVES + ", "
-    + by_org_admin("%(person)s", "r.id")
-    + " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
+    "SELECT r.id, p.state, p.head_sha,"
+    " p.base, " + HEAD_MOVES + ", CASE WHEN f.head_sha = p.head_sha AND f.base_ref = p.base"
+    " THEN f.facts ->> 'rules_files' END, " + by_org_admin("%(person)s", "r.id") + " FROM hub.core_repo r"
+    " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
 )
-"""The pull request, what its kept changed files are, its base, how often its head moved and whether the person is an
+"""The pull request, its base, how often its head moved, what its kept changed files are and whether the person is an
 admin of the organization the repository belongs to: each row by its key, and all of one moment, so a push that commits
 later always ends the release."""
 _KEEP = (
@@ -129,7 +129,7 @@ def release(
     found = connection.execute(_PULL, {"org": org, "repo": repo, "number": number, "person": person}).fetchone()
     if found is None:
         raise _refused("pull_unknown")
-    repo_id, state, present, kind, base, moves, org_admin = found
+    repo_id, state, present, base, moves, kind, org_admin = found
     if state != "open":
         raise _refused("not_open")
     if present != head:

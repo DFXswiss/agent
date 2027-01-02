@@ -63,7 +63,7 @@ Its text is `docs/a38.md`, "Rules documents", which [E-108](../KONZEPT.md#e-108)
   An agent that acts as a session is refused, and so is the operation from every session but the main one of a hosted orchestrator, whatever its rights profile says.
   A session can therefore not release the change of the rules it wrote.
 - **For what.**
-  It counts for one repository, one number, one head and one base, as long as the account still is an admin of the repository.
+  It counts for one repository, one number, one head and one base, as long as the role it rests on holds.
   Every new head needs a new release.
   Since 2027-01-01 every push the hub saw ends it for good, also when the head comes back to the released commit, and so does another base.
   `hub.rules_release_scope` keeps for each release its base and how often the hub had seen the head move (the rows `head` of `hub.core_pull_change`); it counts only while both are still so.
@@ -173,7 +173,7 @@ GitHub's role `admin` in the repository, as section 2 describes it, stays the se
 **The audit** names the role in `basis`: `org_admin` or `repo_admin`.
 
 **What stays.**
-One pull request, one head, the end with every new head, both reviews, the checks, `rules_mixed`, and that no session releases by itself.
+One pull request, one head, one base, the end with every push and with another base (`hub.rules_release_scope` keeps a row for such a release too), both reviews, the checks, `rules_mixed`, and that no session releases by itself.
 The other acts on GitHub (a person's own merge, approval and closing, ADR-3726) still need the person's own GitHub account.
 
 **Older hubs.**
