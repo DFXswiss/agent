@@ -5,10 +5,10 @@
 - **Start** (`start_child`, the executor of `subagent.request`, `executors.py`): only after the hub accepted the
   operation and named the child (`child_session_id`). The child is started through the session start of RUN-04
   (`SessionService.schedule_start`) with `depth = parent.depth + 1`, the parent as `parent_session_id`, the parent's
-  task, owner and model (or the requested, checked `model_id`, or the task's model); the parent's VM is its first
-  preference, and it is placed by the rules of a new task (`vm.lifecycle`, ADR-075 addendum 9): a full, unmeasured,
-  outdated or older-size parent VM gives it another VM of the workgroup, and a stalled start is set up again on another
-  VM (`startguard`, the request is kept until the agent started, `forget_started`; ADR-364 addendum 1). The hub lists
+  task, owner and model (or the requested, checked `model_id`, or the task's model). It runs on the VM the hub named
+  for it with the registration (`child_vm`, rule E-110; `child_vm`), which need not be its parent's, and a stalled start
+  is set up again on the VM the hub names then (`startguard`, the request is kept until the agent started,
+  `forget_started`; ADR-364 addendum 1). The hub lists
   the child only later, but it decided the child's model access with the registration of the operation and named it
   in the answer (`child_access`, ADR-818 section 5): the child starts on exactly that access (`child_desired`,
   `model.ordered`), and this device probes and chooses none - without an order the start fails
@@ -127,7 +127,7 @@ from agent_runner.prompts import speaker
 from agent_runner.prompts.resume import child_model, desired_of, listed
 from agent_runner.selfcheck.check import ending
 from agent_runner.sessions import records
-from agent_runner.sessions.desired import Desired, Program, desired_sessions, with_program, workgroup_cpus
+from agent_runner.sessions.desired import Desired, Program, desired_sessions, with_program
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail, session_event
 from agent_runner.sessions.extensions import InitialPrompt
@@ -152,6 +152,7 @@ from agent_runner.subagents.instructions import Instruction
 from agent_runner.subagents.rules import child_limits, harness_line, initial_prompt
 from agent_runner.subagents.turns import WAIT_S, Turns, passed_on
 from agent_runner.terminal import attached
+from agent_runner.vm import named as named_vm
 from agent_runner.vm import records as vm_records
 from agent_runner.vm.records import VmRow
 
@@ -243,7 +244,7 @@ def child_desired(
     order: orders.Order | None = None,
     decided: orders.ChildModel | None = None,
     *,
-    vm_cpus: int | None = None,
+    vm: named_vm.NamedVm | None = None,
 ) -> Desired:
     """The child's start as the session start needs it. The hub lists the child only with a later desired state;
     its model access is the access order the registration answer named for it (`order`: `child_access`, ADR-818
@@ -262,9 +263,8 @@ def child_desired(
     as a required model (ADR-641 section 2: every session of the task runs it, also a subagent that names none, while
     that setting is null), or the owner's default as a preference. Only without an answer and without a model of the
     request it is the model its parent runs on, a preference (`start_child` reads the child's entry first). The access
-    preference only fills the entry: the parent's recorded access. `vm_cpus` is the size of a new VM of the
-    child: the hub's `child_vm_cpus` of the registration answer, else its `vm_cpus` of the entries of its workgroup
-    (`Subagents._child_cpus`)."""
+    preference only fills the entry: the parent's recorded access. `vm` is the VM the hub named for the child
+    (`child_vm`)."""
     assert parent.owner_id is not None
     assert parent.model_access is not None
     model, required = orders.model_pref(decided, parent.model_id)
@@ -282,7 +282,7 @@ def child_desired(
         owner_id=parent.owner_id,
         model_access_pref=parent.model_access,
         model_id_pref=model,
-        vm_cpus=vm_cpus,
+        vm=vm,
         model_required=required,
         access=order,
     )
@@ -328,12 +328,24 @@ def child_program(env: Any, child: str) -> tuple[str, Program] | None:
     return None
 
 
+def child_vm(env: Any, child: str) -> named_vm.NamedVm | None:
+    """The VM the hub named for a child this device starts (rule E-110): `child_vm` of its registration answer
+    (`orders.remembered_vm`), else - once the device state lists the child, which drops the remembered one - `vm` of its
+    entry. None when neither names one in the contract's form: the start is refused (`decision_missing sessions.vm`)."""
+    remembered = orders.remembered_vm(env.context, child)
+    entry = listed(env, child) if remembered is None else None
+    if entry is None:
+        return remembered
+    with contextlib.suppress(ValueError):
+        return named_vm.parse(entry.get("vm"))
+    return None
+
+
 @dataclass(frozen=True)
 class ChildSpec:
-    """What the platform asked for: the operation, the parent, purpose and prompt. Not the parent's VM: the child is
-    placed by the rules of every session and may get another VM of the workgroup (ADR-075 addendum 9). Kept from the
-    request until the child's agent started (`forget_started`): a stalled start is set up again on another VM with
-    the same request (`startguard`, ADR-364 addendum 1)."""
+    """What the platform asked for: the operation, the parent, purpose and prompt. Not its VM, which the
+    hub names (`child_vm`). Kept from the request until the child's agent started (`forget_started`): a stalled start is
+    set up again with the same request (`startguard`, ADR-364 addendum 1)."""
 
     operation_id: str
     parent_id: str
@@ -419,13 +431,6 @@ class Subagents:
 
     # -- start ---------------------------------------------------------------------------------------------------
 
-    def _child_cpus(self, child: str, wg_id: str) -> int | None:
-        """The size of a new VM of the child (ADR-1085): the hub's `child_vm_cpus` of the registration answer, else the
-        `vm_cpus` the device state names for the sessions of its workgroup; None when the hub named neither - the VM
-        manager then starts no new VM for it (`vm_start_failed` `vm_size_invalid`), never one of a guessed size."""
-        named = orders.remembered_cpus(self.env.context, child)
-        return named if named is not None else workgroup_cpus(self.env.desired, wg_id)
-
     async def start_child(self, ctx: OperationContext) -> dict[str, Any]:
         op, parent = ctx.operation, ctx.session
         child = op.child_session_id
@@ -452,7 +457,7 @@ class Subagents:
         decided = orders.remembered_model(self.env.context, child)
         requested = ctx.params.get("model_id")
         named = isinstance(requested, str) and bool(requested)
-        desired = child_desired(parent, child, requested, order, decided, vm_cpus=self._child_cpus(child, parent.wg_id))
+        desired = child_desired(parent, child, requested, order, decided, vm=child_vm(self.env, child))
         if decided is None and (orders.obeys(self.env.desired) or not named):
             # nothing of the registration answer names a model any more: the model of the child's entry when the
             # device state lists it, never silently the parent's (`listed_model`) - nor, towards a hub that decides
@@ -545,7 +550,7 @@ class Subagents:
 
     async def forget_started(self, child: str) -> None:
         """Drop the request of `child` once its start ended, unless its agent is still starting (`agent_starting`): the
-        start guard may set that start up again on another VM, and the request is completed again from it (`amend`).
+        start guard may set that start up again, and the request is completed again from it (`amend`).
         A child that moves on is dropped by `observed`, one that ends by `reconcile`."""
         async with store_session(self.env.db) as conn:
             found = await records.get(conn, child)
@@ -560,7 +565,6 @@ class Subagents:
     async def amend(self, session: LocalSession, request: dict[str, Any]) -> None:
         """The `POST /v1/sessions` request of a child: initial prompt, limits, harness line (05 section 13)."""
         spec = self.specs.get(session.id)
-        # a new child may start on another VM of the workgroup when its parent's VM has no room (ADR-364 addendum 1)
         if spec is None or spec.parent_id != session.parent_id or spec.task_id != session.task_id:
             raise RunnerError("subagent_not_requested")
         text = initial_prompt(spec.purpose, spec.prompt)

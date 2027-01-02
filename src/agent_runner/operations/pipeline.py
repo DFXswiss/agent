@@ -1293,10 +1293,9 @@ class Pipeline:
                 orders.remember(
                     self.env.context, decision.child_session_id, decision.child_access, decision.child_model
                 )
-            cpus = None if decision.child_elsewhere else decision.child_vm_cpus
-            if decision.child_session_id is not None and cpus is not None:
-                # ADR-1085: the size of a new VM of the child, until a device state lists it with its `vm_cpus`
-                orders.remember_cpus(self.env.context, decision.child_session_id, cpus)
+            if decision.child_session_id is not None and decision.child_vm is not None:
+                # rule E-110: the VM of the child, until a device state lists it with its `vm`
+                orders.remember_vm(self.env.context, decision.child_session_id, decision.child_vm)
             if decision.child_session_id is not None and decision.child_program is not None:
                 # ADR-1027: the child's agent program, until a device state lists it with its `agent_program`
                 orders.remember_program(self.env.context, decision.child_session_id, decision.child_program)

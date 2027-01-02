@@ -215,6 +215,7 @@ from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.http import HubClient, HubRefusal, HubTransportError
 from agent_runner.sync.outbox import event_draft
 from agent_runner.sync.seal import Sealer, check_draft
+from agent_runner.vm import named as named_vm
 
 TARGET = "/v1/device/operations"
 INVALID_TYPE = "invalid.type"
@@ -295,10 +296,9 @@ class Decision:
     next to `child_access`); None when the answer names none."""
     child_elsewhere: bool = False
     """`subagent.request` (ADR-631 section 7): the hub placed the child on another device."""
-    child_vm_cpus: int | None = None
-    """`subagent.request` (ADR-1085): the size of a new VM of the child (`child_vm_cpus`, the workgroup's
-    `session_vm_cpus`; a size of some class table, the device's class judges it at the placement), None when the hub
-    names none (a hub before the field, or a runner that did not announce `vm.cpus`)."""
+    child_vm: named_vm.NamedVm | None = None
+    """`subagent.request` (rule E-110): the VM of a child this device starts (`child_vm`, in the form of
+    `sessions[].vm`); None when the hub names none: the child's start is refused (`decision_missing sessions.vm`)."""
     child_program: tuple[str, Program] | None = None
     """`subagent.request` (ADR-1027): the agent program of a child this device starts and the hub's decision for it
     (`child_program`); None for the first program."""
@@ -920,6 +920,7 @@ DECISION_FIELDS = frozenset(
         REQUEST_TASK,
         "child_elsewhere",
         "child_vm_cpus",
+        "child_vm",
         "child_program",
         "milestone",
         TODO_ANSWER,
@@ -1054,7 +1055,10 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
         ci_stored, ci_unstored = local_ci_record.parse(data.get(local_ci_record.DATA))
         cpus = data.get("child_vm_cpus")
         if cpus is not None and (child is None or type(cpus) is not int or cpus not in vm_size.ALL_SIZES):
-            raise ValueError("decision")  # a size of some class table, only with the child
+            raise ValueError("decision")  # a size of some class table, only with the child; what an older runner takes
+        vm = named_vm.parse(data.get("child_vm"))
+        if vm is not None and (child is None or elsewhere is not None):
+            raise ValueError("decision")  # the VM of a child this device starts
         program = _child_program(data, child, elsewhere)
         return Decision(
             "accepted",
@@ -1066,7 +1070,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             child_access_named="child_access" in data,
             child_model=parse_model(data["child_model"]) if "child_model" in data else None,
             child_elsewhere=elsewhere is not None,
-            child_vm_cpus=cpus,
+            child_vm=vm,
             child_program=program,
             milestone=None if milestone is None else dict(milestone),
             todo=None if todo is None else dict(todo),

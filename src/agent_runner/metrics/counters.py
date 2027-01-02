@@ -10,7 +10,6 @@ Device counters are read from the daemon at each sample; the areas that count th
 | `agent_runner_device_outbox_rejected_total` | `sync.push.Pusher.rejected`: items the hub refused (HOT-44) |
 | `agent_runner_vm_start_failures_total` | `VmEnv.start_failures` of the shared VM manager (VM-02), else 0 |
 | `agent_runner_vm_placements_total{reason}` | `VmEnv.placements` of the shared VM manager (HOT-32), else 0 |
-| `agent_runner_vm_room_checks_total{result}` | `VmEnv.room_checks` of the shared VM manager (HOT-32), else 0 |
 | `agent_runner_device_reads_slow_total` | `sessions.readwatch.watch_for(context).slow` (HOT-46) |
 | `agent_runner_github_identity_foreign_total` | `github.identity.foreign_counts(context).total` (ADR-628) |
 | `agent_runner_operator_github_connects_total` | `github.operator.state_for(context).connects` (KOR-27) |
@@ -99,26 +98,19 @@ def _vm_start_failures(context: Any, _dropped: int) -> int:
     return int(manager.env.start_failures) if manager is not None else 0
 
 
-def _vm_count(field: str, key: str) -> Callable[[Any, int], int]:
-    """A count the shared VM manager keeps by key (`VmEnv.placements`, `VmEnv.room_checks`), else 0."""
+def _placements(reason: str) -> Callable[[Any, int], int]:
+    """The VMs the shared VM manager carried out for sessions by reason (`VmEnv.placements`), else 0."""
 
     def read(context: Any, _dropped: int) -> int:
         manager = vars(context).get(vm_tasks.MANAGER_KEY)
-        return int(getattr(manager.env, field).get(key, 0)) if manager is not None else 0
+        return int(manager.env.placements.get(reason, 0)) if manager is not None else 0
 
     return read
 
 
-PLACEMENT_REASONS = ("preferred", "room", "restart", "replaced", "new_vm", "refused")
-"""Reasons of a session placement (`vm.lifecycle`, HOT-32): a preferred VM, a running VM with measured room, a
-restarted or replaced stopped VM, a new VM (pool or clone), or refused (`capacity_exhausted` and other refusals)."""
-ROOM_RESULTS = ("room", "full", "disk", "unmeasured", "size", "golden", "cordoned", "withheld", "program")
-"""Results of the room check of a VM before a placement: room, full (measured), its guest's free disk below
-`VM_DISK_FREE_MIN_MIB` (ADR-539), not measured (its guest did not
-answer, no room), an older size (takes no new session), an older golden while a newer one is ready (takes no new task;
-a running one still does when no VM of the newest golden can be made), closed for new sessions by an operator
-(`agent-runner vm cordon`, a requested `vm replace`), withheld from new sessions by the hub (`session_vm_order`,
-ADR-1872), holding a session of another agent program (ADR-3028)."""
+PLACEMENT_REASONS = ("running", "restart", "new_vm", "refused")
+"""What the VM the hub named for a session took (`vm.lifecycle`, rule E-110): it ran, it was restarted, it was made, or
+it was refused (`capacity_exhausted`, `vm_start_failed`, `vm_set_aside`)."""
 
 
 def _start_timeouts(context: Any, _dropped: int) -> int:
@@ -176,20 +168,11 @@ DEVICE_COUNTERS = (
     *(
         DeviceCounter(
             "agent_runner_vm_placements_total",
-            "Session placements on workgroup VMs by reason (room measured on a running VM, new VM, refused, ...).",
-            _vm_count("placements", reason),
+            "VMs the hub named for sessions, by what each took (running, restart, new VM, refused).",
+            _placements(reason),
             (("reason", reason),),
         )
         for reason in PLACEMENT_REASONS
-    ),
-    *(
-        DeviceCounter(
-            "agent_runner_vm_room_checks_total",
-            "Room checks of running or stopped workgroup VMs before a placement by result (room, full, ...).",
-            _vm_count("room_checks", result),
-            (("result", result),),
-        )
-        for result in ROOM_RESULTS
     ),
     DeviceCounter(
         "agent_runner_operator_github_connects_total",

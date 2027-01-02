@@ -43,8 +43,8 @@ deletion took it; neither has a row, and the startup reconciliation deletes it b
 clones while the hub's device state names warm reserve VMs (`warm_pool`, the switch `warm_vm_pool`, ADR-1824;
 `VmEnv.warm_pool`, `VmEnv.pool_size`); otherwise it keeps none, `take` hands none out and `purge` gives back the ready
 ones, and a session's VM is cloned on demand: `refill()` (asynchronous, at most 2 clones in parallel, only while the
-free RAM and disk hold one, never on the hot path), `take(...)` (hot path: the oldest pool VM of the ready golden, only
-for a placement whose `vm_cpus` are the pool's `decisions.vm_size.cpus` - another size is cloned fresh -,
+free RAM and disk hold one, never on the hot path), `take(...)` (the oldest pool VM of the ready golden, for the golden
+switch and the rebuild of a lost VM of the pool's size - a session gets the VM the hub named, `lifecycle` -,
 `POST /v1/assign`, row `assigning` -> `running`) and `purge(...)` (pool VMs of a retired golden or of another size than
 `decisions.vm_size.cpus` are deleted, so the pool follows the setting, HOT-32).
 
@@ -89,7 +89,6 @@ from agent_runner.vm.guest_hub import SessionLinks
 from agent_runner.vm.lima import SHARED_PREFIX, Instance, Lima, LimaError, memory_gib
 from agent_runner.vm.lima import blocking as lima_blocking
 from agent_runner.vm.records import GoldenRef, TokenStore, VmRow
-from agent_runner.vm.room import Room
 
 TOKEN_PARAM = "AGENT_GUEST_CONTROL_TOKEN"
 HEALTH_TIMEOUT_S = 30.0
@@ -246,16 +245,6 @@ async def _no_figures() -> dict[str, int]:
     return {}
 
 
-async def _room_unmeasured(_row: VmRow) -> Room:
-    """Without a measuring collaborator (`vm.room.checker`, set by `vm.tasks`) a running VM has room."""
-    return Room(True)
-
-
-def _no_desired() -> Mapping[str, Any] | None:
-    """Without the session service's device state (`vm.tasks` sets it) the hub names no order of the VMs (ADR-1872)."""
-    return None
-
-
 async def _idle_cpu() -> float:
     return 0.0
 
@@ -282,7 +271,7 @@ CONTAINER_SIZE = "disk_container_size_mib"
 @dataclass(frozen=True)
 class VmSettings:
     cpus: int
-    """The cores of a pool VM (`decisions.vm_size.cpus`); a new workgroup VM has the `vm_cpus` of its placement."""
+    """The cores of a pool VM (`decisions.vm_size.cpus`); a session's VM has the size the hub orders (`vm.named`)."""
     memory_mib: int
     """The RAM of a pool VM: twice its cores in GiB (`agent_runner.vm_size`)."""
     disk_gib: int
@@ -380,8 +369,7 @@ class DecidedVmSettings(VmSettings):
 
 def has_size(row: VmRow, cpus: int, vm_class: str = vm_size.DEFAULT_CLASS) -> bool:
     """True when the VM has `cpus` cores and the RAM of that size in the table of the device's class
-    (`agent_runner.vm_size`): the size a new workgroup VM of a placement with `vm_cpus` = `cpus` gets (HOT-32: a VM of
-    another size - also one of another class - keeps its sessions and takes no new task)."""
+    (`agent_runner.vm_size`): the size of the pool's VMs (HOT-32)."""
     return (row.cpus, row.memory_mib) == (cpus, vm_size.memory_mib(cpus, vm_class))
 
 
@@ -421,25 +409,15 @@ class VmEnv:
     figures: Callable[[], Awaitable[Mapping[str, int]]] = _no_figures
     """The other areas' measured counters of the heartbeat's capacity that need the daemon's context (their `FIGURES`,
     `registry.capacity_figures`: the disk figures of a work start, WORK-DISK.md); default: none."""
-    session_room: Callable[[VmRow], Awaitable[Room]] = _room_unmeasured
     allocated_of: Callable[[str], int | None] = lambda _name: None
     """The allocated bytes of an instance directory of this Lima home by its name (`capacity.allocated_bytes`), None
     when unknown (`diskfit.session_disks`; default: never known, every disk counts its whole nominal size)."""
-    """The measured room of a running VM for one more session (`vm.room.checker`; default: room)."""
-    desired: Callable[[], Mapping[str, Any] | None] = _no_desired
-    """The device state of the last reconcile (`SessionEnv.desired`), for the hub's order of the running VMs of a
-    workgroup (`session_vm_order`, `lifecycle.hub_vm_order`, ADR-1872); default: none, the running VMs by ID."""
     placements: dict[str, int] = field(default_factory=dict)
-    """Placements of sessions by reason (`agent_runner_vm_placements_total{reason}`, HOT-32)."""
-    room_checks: dict[str, int] = field(default_factory=dict)
-    """Room checks of running VMs by result (`agent_runner_vm_room_checks_total{result}`, HOT-32)."""
-    held: dict[str, dict[str, float]] = field(default_factory=dict)
-    """Resumes placed on a VM whose guest does not run them yet, by VM and session, with the `clock` of the placement
-    (`VmManager.ensure_vm`, `vm.room.checker`): each holds room there until its guest reports it working, at most
-    `vm.room.HOLD_S` (review of ADR-364 addendum 1: concurrent resumes all saw the same room)."""
-    programs: dict[str, str] = field(default_factory=dict)
-    """The agent program of each session placed on a VM and not provisioned yet (`VmManager.ensure_vm`, ADR-3028):
-    until the device recorded it (`runner.session.agent_program`), the next placement knows it from here."""
+    """The VMs carried out for sessions, by what it took (`agent_runner_vm_placements_total{reason}`, `lifecycle`)."""
+    arriving: dict[str, set[str]] = field(default_factory=dict)
+    """The sessions being resumed on a VM whose guest has not taken them yet, by VM (`VmManager.ensure_vm` with `book`
+    False until `VmManager.arrived`): the session's row still names the VM it had, so the store does not show it here,
+    and the golden switch must not stop the VM under it."""
     admission: Admission = field(default_factory=_admission)
     """The device's one admission (`agent_runner.admission`, shared with the work VMs): its transaction (`lock`, the
     pool's slot lock), the order of the kinds (fewest active first), CPU; default: idle CPU."""
@@ -764,15 +742,16 @@ def _unassigned(health: Health) -> bool:
 GIB = 1024**3
 
 
-async def clone_disk_gib(env: VmEnv, golden: GoldenRef, cpus: int) -> int:
-    """The disk a new VM of `cpus` cores gets as a clone of `golden`: exactly the disk of its cores on the device's
-    class (15 GiB per core, `VmSettings.disk_of`), but never less than the golden's own disk, read from Lima before
+async def clone_disk_gib(env: VmEnv, golden: GoldenRef, cpus: int, ordered: int | None = None) -> int:
+    """The disk a new VM of `cpus` cores gets as a clone of `golden`: the disk the hub `ordered`, without an order
+    (pool, golden switch) the disk of its cores on the device's class (15 GiB per core, `VmSettings.disk_of`), but never
+    less than the golden's own disk, read from Lima before
     every clone and never assumed. Lima grows a clone and never shrinks it ("shrinking the disk ... is not
     supported", every start on class M5 on 2026-12-15): a golden built before the 15 GiB images (a mixed upgrade,
     until the device built its new golden) gives its clones its larger disk, and the row, the in-flight booking and
     the disk room count that larger disk (`vm.clone_disk`), never the smaller one of the cores. The same rule as the
     work VMs' bases (`agent_runner.workvm.manager.WorkVms._clone_disk`)."""
-    wanted = env.settings.disk_of(cpus)
+    wanted = env.settings.disk_of(cpus) if ordered is None else ordered
     # a shared golden cache (`cache-golden-<tag>`, `image adopt`) lies outside the runner's prefix: `get` refuses it,
     # `shared` reads it, as `golden.Builder.adopt` does; every other golden is the runner's own instance
     read = env.lima.shared if golden.lima_name.startswith(SHARED_PREFIX) else env.lima.get
@@ -799,12 +778,14 @@ class Provisioner:
         pool: bool,
         before_clone: Callable[[str], Awaitable[None]] | None = None,
         cpus: int | None = None,
+        memory_mib: int | None = None,
         disk_gib: int | None = None,
     ) -> str:
         """Provision a VM of `cpus` cores (a size of the device class's table - 1, 2, 4, 8, 12 on M6; 1, 2, 4, 8, 16 on
         M5 -, with RAM and disk from that row; None: the pool's `decisions.vm_size.cpus`); returns its
-        Lima name. Retries once under a new name, then `vm_start_failed`. `disk_gib` is the clone's disk as the caller
-        booked it (`clone_disk_gib`); None: read here the same way.
+        Lima name. Retries once under a new name, then `vm_start_failed`. `memory_mib` is the RAM of the
+        order (None: the RAM of the cores), `disk_gib` the clone's disk as the caller booked it (`clone_disk_gib`; None:
+        read here the same way).
 
         `before_clone(name)` runs before each clone (the hot path records the name in the row first, so the row
         always names the instance that may exist).
@@ -821,7 +802,8 @@ class Provisioner:
             try:
                 cores = env.settings.cpus if cpus is None else cpus
                 disk = await clone_disk_gib(env, golden, cores) if disk_gib is None else disk_gib
-                await self._provision(golden, name, token, pool=pool, guard=guard, cpus=cores, disk_gib=disk)
+                memory = env.settings.memory_of(cores) if memory_mib is None else memory_mib
+                await self._provision(golden, name, token, pool=pool, guard=guard, size=(cores, memory, disk))
             except (RunnerError, OSError) as exc:
                 env.start_failures += 1
                 code = exc.code if isinstance(exc, RunnerError) else "vm_files"
@@ -842,9 +824,11 @@ class Provisioner:
         raise RunnerError("vm_start_failed")
 
     async def _provision(
-        self, golden: GoldenRef, name: str, token: str, *, pool: bool, guard: threading.Lock, cpus: int, disk_gib: int
+        self, golden: GoldenRef, name: str, token: str, *, pool: bool, guard: threading.Lock, size: tuple[int, int, int]
     ) -> None:
+        """One clone with `size` (`(cpus, memory_mib, disk_gib)`), started and healthy."""
         env = self.env
+        cpus, memory_mib, disk_gib = size
 
         def locked(call: Callable[..., Any]) -> Callable[..., Any]:
             def run(*args: Any, **kwargs: Any) -> Any:
@@ -853,11 +837,11 @@ class Provisioner:
 
             return run
 
-        # cores, RAM and disk of the cores on this device's class (ADR-1085 D3): the golden has the disk of one package,
-        # grown here; a larger golden of an older build gives its own disk (`clone_disk_gib`)
+        # the golden has the disk of one package (ADR-1085 D3), grown here; a larger golden of an older build gives its
+        # own disk (`clone_disk_gib`)
         sets = [
             f".cpus = {cpus}",
-            f'.memory = "{memory_gib(env.settings.memory_of(cpus))}GiB"',
+            f'.memory = "{memory_gib(memory_mib)}GiB"',
             f'.disk = "{disk_gib}GiB"',
         ]
         if pool:
@@ -1112,14 +1096,14 @@ class Pool:
 
     async def take(self, golden: GoldenRef, org_id: str, wg_id: str, cpus: int | None = None) -> VmRow | None:
         """Hot path: assign the oldest pool VM of `golden` and of the pool's size to the workgroup; None when the pool
-        has none, or when the placement asks for another size (`cpus`, the hub's `vm_cpus`, not the pool's
-        `decisions.vm_size.cpus`: such a VM is cloned fresh).
+        has none, or when the caller wants another size (`cpus`, not the pool's `decisions.vm_size.cpus`: such a VM is
+        cloned fresh).
 
         A pool VM that refuses the assignment or does not answer is deleted and the next one is tried, and so is one
         that booted with another operator-root value than the device's now (`VmEnv.operator_root_stale`).
 
         None as well while the pool keeps no VM (`VmEnv.pool_size` 0: the hub names no warm reserve VMs, ADR-1824): the
-        session's VM is cloned on demand, and a warm VM left from before goes with the next `purge`.
+        VM is cloned on demand, and a warm VM left from before goes with the next `purge`.
         """
         env = self.env
         if env.pool_size() == 0 or not env.settings.size_known() or (cpus is not None and cpus != env.settings.cpus):

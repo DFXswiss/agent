@@ -1,0 +1,1 @@
+{"kind": "vm", "reason": "The hub orders by ID the VM a session runs in and the size of a new one; an older runner chooses another VM or makes one under an ID of its own."}

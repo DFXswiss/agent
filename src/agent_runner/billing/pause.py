@@ -243,9 +243,7 @@ async def _continue(
         session = await records.get(conn, session_id)
     audit = None
     if interrupted and session is not None and session.state not in records.FINAL:
-        # a device without room leaves the session `suspended` and the pause open (`resume.NO_ROOM`): the next run tries
-        # again; a prompt is delivered beside the open pause, and its resume fails there, so the hub places it elsewhere
-        if session.state in {"suspended", "resuming"} and await resumer.resume(session, waits_for_room=True) != RESUMED:
+        if session.state in {"suspended", "resuming"} and await resumer.resume(session) != RESUMED:
             return
         async with env.transaction() as conn:
             current = await records.get(conn, session_id)

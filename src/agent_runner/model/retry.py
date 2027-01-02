@@ -875,19 +875,19 @@ async def _emptied(env: Any, session: LocalSession) -> bool:
 async def _wake(deliverer: Any, session: LocalSession) -> str | None:
     """Resume a suspended session for its continuation; every outcome but `RESUMED` leaves the row due. The continuation
     is a prompt of the platform, so the session is `idle` once its agent is ready, also when the hand-over that follows
-    fails; a device without room leaves it `suspended` (`resume.NO_ROOM`). A subagent is resumed by its own area
+    fails. A subagent is resumed by its own area
     (`subagents.turns.Turns.wake_child`), and only while its order names an access it does not wait for: a resume
     without one would end it (`ordered.attempt`)."""
     env: SessionEnv = deliverer.env
     if session.depth == 0:
-        outcome: str = await deliverer.resumer.wake(session, reason=PLATFORM_WAKE, waits_for_room=True)
+        outcome: str = await deliverer.resumer.wake(session, reason=PLATFORM_WAKE)
         return outcome
     from agent_runner.subagents import controller  # noqa: PLC0415 - import cycle: its observer imports this module
 
     order, area = ordered.current(env, desired_of(env, session)), controller.existing(env.context)
     if area is None or order is None or order.kind is None or (order.until or 0) > env.wall():
         return None
-    return await area.turns.wake_child(session.id, PLATFORM_WAKE, waits_for_room=True)
+    return await area.turns.wake_child(session.id, PLATFORM_WAKE)
 
 
 async def _continue(deliverer: Any, session_id: str) -> None:

@@ -13,9 +13,9 @@ the session has moved on by then; `TICK_S` * `MISSES` is the time to notice, abo
 `agent_exited` - under the deliverer's lock of the session (no prompt is handed over meanwhile; a suspend or resume
 holds it too) and after reading its state again under the row lock -, its guest session is stopped in the background
 (the VM may not answer), and the line `agent_gone` is logged. The hub then starts it again by itself with the
-unanswered instruction (`agent_hub.sessions.recovery`): the runner places the new start in a VM that has room for it
-(`session_room`), so a full VM gets no new session. A VM that does not answer the read is not judged (nothing is
-concluded, its count is kept); a VM that stays unreachable is the VM area's (`guest_unreachable`).
+unanswered instruction (`agent_hub.sessions.recovery`) and names the VM of the new start (`vm.named`). A VM that does
+not answer the read is not judged (nothing is concluded, its count is kept); a VM that stays unreachable is the VM
+area's (`guest_unreachable`).
 """
 
 from __future__ import annotations

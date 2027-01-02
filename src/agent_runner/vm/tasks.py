@@ -47,7 +47,7 @@ from agent_runner.registry import TaskSpec
 from agent_runner.subagents.guest_features import GUEST_HUB_LINK, current_guest
 from agent_runner.sync.http import HubTransportError
 from agent_runner.sync.runtime import runtime
-from agent_runner.vm import device_class, lima, records, room
+from agent_runner.vm import device_class, lima
 from agent_runner.vm.capacity import (
     NO_USAGE,
     Usage,
@@ -182,16 +182,9 @@ def build_manager(context: Any) -> VmManager:
         warm_pool_unreadable=functools.partial(warm_pool_unreadable_of, context),
         allocated_of=lambda name: allocated_bytes(Path(home) / name),
     )
-    env.session_room = room.checker(
-        env,
-        load_max=config.vm_load_max_percent / 100,
-        tasks_of=lambda row: records.session_tasks(env.db, row.id),
-        disk_min_mib=config.vm_disk_free_min_mib,
-    )
-    env.desired = functools.partial(desired_of, context)
     env.guest_links = SessionLinks(
         request=functools.partial(hub_request, context),
-        desired=env.desired,
+        desired=functools.partial(desired_of, context),
         holds_change=functools.partial(current_guest, env.db, version=GUEST_HUB_LINK),
         now=env.now,
         log=log,
@@ -207,7 +200,7 @@ def build_manager(context: Any) -> VmManager:
 
 def desired_of(context: Any) -> Mapping[str, Any] | None:
     """The device state of the last reconcile (`SessionEnv.desired`), None before the first one (no session service
-    yet): the hub's order of the running VMs of a workgroup comes from it (`session_vm_order`, ADR-1872)."""
+    yet): the states of the session VMs' own links come from it (`vm.guest_hub`)."""
     from agent_runner.model.gateways import running_service  # noqa: PLC0415 - the session service imports the VM area
 
     service = running_service(context)

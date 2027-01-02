@@ -7,10 +7,9 @@ retire, row)` says whether it may move (`Verdict.holds` empty) and which paused 
 - every session on the VM that is not `stopped` or `failed` is a main session in state `suspended` - else the hold
   `session_active` (a main session in any other state) or `subagent` (a child session on this VM: it has no context
   checkpoint, so it is never moved; it ends with its turn, `subagent.stop`, its parent's end, the task's close or the
-  runtime setting). Such a VM still drains: a new subagent is placed by the rules of a new task, so it is not placed on
-  an outdated VM while a VM of the newest golden can be had, also when its parent works there (`vm.lifecycle`, ADR-075
-  addendum 9). An `idle` main session works no more than a suspended one (HOT-38): once nothing else keeps the VM,
-  the switch pauses it first (`Retire.pause`, the prompts area: the guest's `suspend` like after the session's idle
+  runtime setting). Which VM a new session gets the hub decides (`vm.lifecycle`). An `idle` main session works no more
+  than a suspended one (HOT-38): once nothing else keeps the VM, the switch pauses it first (`Retire.pause`, the prompts
+  area: the guest's `suspend` like after the session's idle
   time, never for a session with an open prompt, the main orchestrator's session - except the hosted orchestrator's
   one the hub marks `orchestrator_kept` whose state is kept, 05-runner.md section 17.7 - or a session a person's
   terminal is attached to, ADR-544) and judges again - the paused
@@ -29,7 +28,7 @@ retire, row)` says whether it may move (`Verdict.holds` empty) and which paused 
 - each paused session has a complete newest checkpoint or nothing to save, as the retire hooks judge it
   (`Retire.checkpoints`: `checkpoint_due`, `checkpoint_missing`, `workspace_incomplete`, `checkpoint_impossible`; a
   session no hook vouches for is held). A session that never worked holds nothing (HOT-24);
-- no resume is placed on the VM that its guest has not taken yet (`room.held_resumes`, `VmEnv.held`: its row still
+- no resume is placed on the VM that its guest has not taken yet (`VmEnv.arriving`: its row still
   names the VM it left, so the store does not show it here) - else the hold `session_active` of that session, so the
   VM is neither stopped nor retired under it (ADR-093 addendum of 2026-12-22).
 
@@ -69,17 +68,17 @@ claim (`vm.claims`), so no session start chooses the VM meanwhile (one a start w
    golden_version}` with the golden it was on): nothing waits for a VM, and the workgroup's next session start makes a
    VM of the newest golden as for a new workgroup. Otherwise the new VM - a pool VM of the newest golden, else a clone
    (no other workgroup's VM is stopped for it) - is assigned, the switch recorded (`runner.golden_switch`) and the new
-   VM stopped again unless a session lives on it (`replacement` with `running` False: none of the paused sessions runs
+   VM stopped again unless a session lives on it (`replacement`: none of the paused sessions runs
    before its next prompt); only then the old VM is deleted (`vm_state` `deleted` with `replaced_by`). So a switch
    never leaves more running VMs, or more disk and memory promised to running VMs, than it found (a production release
    of 2026-12 replaced every empty outdated VM by a running one until `capacity_exhausted`). A failure deletes nothing:
    `capacity` or `switch_failed`, the next attempt after `retry_delay` (5 min doubling, at most 1 h; a request by hand
    tries again at once); a recorded successor is reused, a stopped one as it is, and a running one on which a resume
-   is held (`room.held_resumes`) stays running.
+   is on its way (`VmEnv.arriving`) stays running.
 
-The paused sessions keep their `vm_id`; their next prompt resumes them on another VM of the workgroup (normally the new
-one, which the resume restarts: `VmManager.ensure_vm` step 3) from their checkpoint (`prompts.resume`,
-`contexts.restore`, place `golden`).
+The paused sessions keep their `vm_id`; their next prompt resumes them on the VM the hub names then (normally the new
+one, which the resume restarts: `VmManager.ensure_vm`) from their checkpoint (`prompts.resume`, `contexts.restore`,
+place `golden`).
 
 Every outdated VM's status goes to the hub with its `vm_state` (`upgrade`: `{golden_version, golden_built_at, state:
 waiting|switching, holds: [{reason, session_id?, since}], sessions}`), whenever it changes, and `upgrade: null` once a
@@ -110,7 +109,6 @@ from agent_runner.vm.extensions import Retire
 from agent_runner.vm.lima import LimaError
 from agent_runner.vm.pool import format_time
 from agent_runner.vm.records import GoldenRef, VmRow
-from agent_runner.vm.room import held_resumes
 
 if TYPE_CHECKING:
     from agent_runner.vm.lifecycle import VmManager
@@ -220,7 +218,7 @@ async def judge(env: VmEnv, retire: Retire, row: VmRow) -> Verdict:
             paused.append(session.id)
     # a resume placed on the VM that its guest has not taken yet: its row still names the VM it left
     active = {hold.session_id for hold in holds if hold.reason == "session_active"}
-    holds.extend(Hold("session_active", sid) for sid in held_resumes(env, row.id) if sid not in active)
+    holds.extend(Hold("session_active", sid) for sid in sorted(env.arriving.get(row.id, ())) if sid not in active)
     if paused:
         reasons = await retire.checkpoints(row, paused)
         holds.extend(Hold(reason, sid) for sid in paused if (reason := reasons[sid]) is not None)
@@ -309,7 +307,7 @@ class GoldenSwitch:
 
     async def _visit(self, row: VmRow, golden: GoldenRef) -> bool:
         assert row.wg_id is not None
-        async with self.manager.claims.alone(row.wg_id, row.id, "switch", cpus=row.cpus, wait=False) as mine:
+        async with self.manager.claims.alone(row.wg_id, row.id, "switch", wait=False) as mine:
             if not mine:
                 return False  # a session starts it or it is being stopped: the next pass
             current = await records.get(self.env.db, row.id)
@@ -417,7 +415,7 @@ class GoldenSwitch:
         store, which follows the guest's journal: an agent the store shows paused still runs there; a VM that cannot be
         asked counts as busy, at most `MAX_UNREAD` passes in a row). The store's own judgement needs no second look:
         no start or resume takes a VM the switch holds (`vm.claims`), and a resume placed on it before whose guest has
-        not taken it yet is a hold of `judge` (`room.held_resumes`). A VM without a live session is not asked at all: no
+        not taken it yet is a hold of `judge` (`VmEnv.arriving`). A VM without a live session is not asked at all: no
         unit there could hold it. A unit of an ended (or unknown) session holds nothing - it outlived a stop of its
         guest session that nobody waited for - and ends with the stop (`vm.golden_stop_strays`). A VM whose units cannot
         be read `MAX_UNREAD` passes in a row is stopped on the store's judgement alone (`vm.golden_stop_unread`): a read
@@ -510,7 +508,7 @@ class GoldenSwitch:
             env.log("vm.guest_outgrown", {"vm_id": row.id, "golden_version": row.golden_version,
                                           "sessions": len(outgrown)})  # fmt: skip
         try:
-            new = await manager.replacement(golden, row, replaced_by=self.hub_reads_status, running=False)
+            new = await manager.replacement(golden, row, replaced_by=self.hub_reads_status)
         except RunnerError as exc:
             if exc.code != "capacity_exhausted":
                 raise

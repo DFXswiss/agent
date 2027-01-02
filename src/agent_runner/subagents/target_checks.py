@@ -6,8 +6,8 @@ must name a child of the requesting session in the same task that has not ended 
 `failed`; a child the hub placed on another device in the state the hub lists for it, ADR-631 section 7,
 `remote.RemoteChild`; with the first child's ID of a child a device refused for capacity, the hub's newest attempt,
 `retries.current`); anything else is refused with `not_found`. An instruction for a `suspended` child resumes it;
-that is never refused because the child's own VM is full (HOT-32: a child belongs to running work; it resumes on its
-own VM, ADR-075 addendum 9; the placement of new tasks keeps a reserve, `vm.room`).
+that is never refused because the child's own VM is full (HOT-32: a child belongs to running work; the hub names the VM
+it resumes on, rule E-110).
 """
 
 from __future__ import annotations

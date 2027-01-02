@@ -6,8 +6,8 @@ kept for seven days, the placement measured RAM and load but not the disk, and 1
 disk file) says nothing about it: deleting files inside the VM does not shrink the file.
 
 The guest reports its root file system in every `GET /v1/metrics` (`disk_used_bytes`, `disk_total_bytes`, the
-used blocks against the size). Free is the difference. The minimum is `VM_DISK_FREE_MIN_MIB`, the same value the
-placement keeps free (`vm.room.judge`: a VM below it takes no session, passed over as `disk`). `Watch.judge` logs
+used blocks against the size). Free is the difference. The minimum is `VM_DISK_FREE_MIN_MIB`, below it
+the alert fires; which VM takes a session is the hub's decision. `Watch.judge` logs
 `runner.alert vm_disk_low ...` when a VM falls below the minimum and `runner.metrics vm_disk_ok ...` when it is above
 again - normally because the guest removed ended sessions whose final state the host holds
 (`agent_guest.sessions`, by disk pressure first); the gauge `agent_runner_vm_disk_low` feeds the alert rule

@@ -1,8 +1,7 @@
 """Whether a session VM has room for one more session (ADR-3028, 05-runner.md section 3.3.1).
 
-The one formula of the hub and the runner: `takes` judges the figures the hub keeps of a VM as the runner's check before
-the placement judges what it measures (`agent_runner.vm.room.judge`), with the same constants;
-`tests/platform/hub/scheduler/test_sessionroom.py` compares both over a grid of figures. One more task as large as the
+The one formula: `takes` judges the figures the hub keeps of a VM. A runner that announces `vm.named` has none of its
+own (rule E-110); `tests/platform/hub/scheduler/test_sessionroom.py` holds the bounds. One more task as large as the
 largest task on the VM still leaves the reserve, its load stays below the bound, and the VM reports no memory pressure.
 A session placed there that no sample holds yet keeps room of its own. No number of sessions decides.
 
