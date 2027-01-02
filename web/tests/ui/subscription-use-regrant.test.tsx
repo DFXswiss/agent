@@ -660,6 +660,20 @@ describe('the form of a subscription without a chosen use while another form sav
     expect(card.getByTestId('subuse.own-sessions')).toBeChecked();
   };
 
+  // one radio group for both would leave the choice checked in the form rendered last alone
+  it.each(FURTHER)('keeps its choice checked when another form of it opens or changes ($provider)', async (one) => {
+    const { formOf } = await scene(one, () => null, 2);
+    const [first, second] = [formOf(0), formOf(1)];
+    second.open();
+    ownChosen(second);
+    first.open();
+    ownChosen(first);
+    ownChosen(second);
+    fireEvent.click(first.card.getByTestId('subuse.measure'));
+    expect(first.card.getByTestId('subuse.measure')).toBeChecked();
+    ownChosen(second);
+  });
+
   it.each(UNCHOSEN)(
     'keeps the own sessions chosen, and changes nothing without another choice ($provider, $kind, the other $save, the list $list)',
     async ({ name, use, save, list, ...one }) => {
