@@ -468,7 +468,13 @@ def converse(
         cause = str(found.get("code") or found.get("reason") or "timeout")
         raise PlatformError("browser_failed", reason="not_offered", failure=cause, request_id=prepared["id"])
     path = f"/v1/vnc/{segment(prepared['id'])}"
-    connect = steady(lambda: account.upgrade(path), opts.connect)
+
+    def reach(url: str, headers: Mapping[str, str]) -> Any:
+        if late():  # also before a further try of `steady`
+            raise Ended(False)
+        return opts.connect(url, headers)
+
+    connect = steady(lambda: account.upgrade(path), reach)
     url, headers = account.upgrade(path)
     tunnel = Tunnel(b64u_decode(found["key"], 32), prepared["id"], CLIENT)
 

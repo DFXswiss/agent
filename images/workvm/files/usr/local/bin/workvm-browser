@@ -526,14 +526,26 @@ const CODE = `(?:${SHORT_CODE}|(?!${SHORT_CODE})[2-9]\\d\\d)`;
 const TRUNK_RE = new RegExp(`^([\\s(]*(?:\\+|00)[\\s(]*${CODE}[\\s)./-]*)\\(\\s*0\\s*\\)`);
 const CODE_RE = new RegExp(`^${CODE}`);
 
-// whether the number `held`, written with a country code, is a cut `digits`: behind the code and the first zeros stand
-// at least six of them in order, but not all. Any other text with a sign or two zeros is no phone number of it
-function cutBehindCode(held, digits) {
-  const rest = held.replace(CODE_RE, '').replace(/^0+/, '');
-  if (!CODE_RE.test(held) || rest.length < 6 || rest.length >= digits.length) return false;
+// the digits of a number, without a `(0)` right after its country code
+function digitsOf(string) {
+  return string.replace(TRUNK_RE, '$1').replace(/\D/g, '');
+}
+
+// a number that begins with `+` or `00` and a country code: the code, and the digits behind it with and without their
+// first zeros; null for every other one
+function international(string) {
+  const [, sign] = /^[\s(]*(\+|00)/.exec(string) || [];
+  const all = sign ? digitsOf(string).slice(sign === '00' ? 2 : 0) : '';
+  const [code] = CODE_RE.exec(all) || [];
+  return code ? { code, rest: all.slice(code.length), own: all.slice(code.length).replace(/^0+/, '') } : null;
+}
+
+// whether `part` is at least six of `digits` in order, but not all
+function cutOf(part, digits) {
+  if (part.length < 6 || part.length >= digits.length) return false;
   let at = 0;
-  for (const digit of digits) if (digit === rest[at]) at += 1;
-  return at === rest.length;
+  for (const digit of digits) if (digit === part[at]) at += 1;
+  return at === part.length;
 }
 
 // whether `held` is the whole of `value` in another writing (13-work-vm.md section 13.4a)
@@ -541,19 +553,16 @@ function holdsAll(held, value) {
   if (held.length < value.length && !holdsPlainly(held, value)) return false;
   // a phone number: what stands before it in its international form makes up for none of its digits; a code that begins
   // with three zeros is none
-  const digits = (string) => string.replace(TRUNK_RE, '$1').replace(/\D/g, '');
   const [shown, typed] = [held, value].map((string) => string.normalize('NFKC').replace(/[\u2010-\u2015\u2212]/g, '-'));
-  const number = /^[\s(]*\+?[\d\s./()-]*\d\s*$/.test(typed) && /[1-9]/.test(typed) && !digits(typed).startsWith('000');
+  const number = /^[\s(]*\+?[\d\s./()-]*\d\s*$/.test(typed) && /[1-9]/.test(typed) && !digitsOf(typed).startsWith('000');
   if (number && /^[\d\s./()+-]+$/.test(shown)) {
-    const abroad = typed.includes('+');
-    if (!abroad && /\(\d+\)/.test(typed) && digits(shown) === digits(typed)) return true;
-    const [, sign] = /^[\s(]*(\+|00)/.exec(shown) || [];
-    if (sign) {
-      const all = digits(typed).replace(/^0+/, '');
-      if (digits(shown).replace(/^0+/, '').endsWith(all)) return true;
-      const own = abroad ? all.replace(CODE_RE, '').replace(/^0+/, '') : all; // without the country code
-      if (cutBehindCode(digits(shown).slice(sign === '00' ? 2 : 0), own)) return false;
-    }
+    if (!typed.includes('+') && /\(\d+\)/.test(typed) && digitsOf(shown) === digitsOf(typed)) return true;
+    const [to, from] = [shown, typed].map(international);
+    const all = digitsOf(typed).replace(/^0+/, '');
+    if (/^[\s(]*(\+|00)/.test(shown) && digitsOf(shown).replace(/^0+/, '').endsWith(all)) return true;
+    // the same country code, and at most a zero more behind it
+    if (to && from && to.code === from.code && to.own === from.own && to.rest.endsWith(from.rest)) return true;
+    if (to && cutOf(to.own, from ? from.own : all)) return false;
   }
   if (holdsEach(held, value)) return true;
   // a field for e-mail addresses writes their domains in ASCII; a domain has no other ASCII character than these

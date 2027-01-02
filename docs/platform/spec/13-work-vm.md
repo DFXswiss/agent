@@ -2289,11 +2289,11 @@ search is not switched on: open a search page with url, like a person."
   It is a part when a character of the value is missing, whatever the field adds and however long it gets.
   Another writing of the whole value stays and is masked as well; a text shorter than the value only when nothing but spaces or line breaks is missing.
   These are all there are:
-  - another order or case, Latin and Greek letters without their accents or strokes, other kinds of quotes and dashes;
+  - another order or case, Latin and Greek letters without their accents or strokes, other kinds of quotes and dashes, the plain form of a character such as a ligature or a full-width digit;
   - dots in place of characters, one for each as it was typed, also for a space or a separator unless the field shows as many between its characters;
   - dropped spaces or line breaks;
   - a separator (`.,:;/()+_'-`) between other characters replaced by another one or a space, when the field has one between its characters for each that stands for no other, or a dot;
-  - a phone number in its international form (`+` or `00`, also in brackets) that ends with all its digits in order, its first zeros aside, or one without its brackets and a `(0)` directly after the country code; another first digit that the field drops, such as the 8 of a Russian number, is missing;
+  - a phone number in its international form (`+` or `00`, also in brackets) that ends with all its digits in order, its first zeros aside, one with a zero more behind its country code, or one without its brackets and a `(0)` directly after the country code; another first digit that the field drops, such as the 8 of a Russian number, is missing;
   - an e-mail address with its domain in ASCII.
   Everywhere else the helper masks the value, and it refuses a screenshot that would show it.
   One browser takes either `browser_evaluate` or vault values, whichever comes first, and refuses the other one until it is closed and opened again.

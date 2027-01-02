@@ -1266,6 +1266,26 @@ def test_the_time_to_open_bounds_the_offer_the_other_end_and_the_step(
     assert device.steps == []
 
 
+def test_no_further_try_of_the_tunnel_starts_after_a_slow_renewal(
+    tool: Tool, device: Device, session: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Signing the second try takes the time that is left, without a pause the clock of the loop could end."""
+    now, signed, upgrade = [0.0], list[str](), AgentClient.upgrade
+
+    def slow(client: AgentClient, path: str) -> Any:
+        signed.append(path)
+        now[0] += 60.0 if len(signed) > 1 else 0.0
+        return upgrade(client, path)
+
+    monkeypatch.setattr(AgentClient, "upgrade", slow)
+    monkeypatch.setattr(operate, "OPTIONS", Options(connect=device.connect, poll=0.01, clock=lambda: now[0]))
+    device.refusals = [HandshakeFailed(403), HandshakeFailed(403)]
+    found = tool.run("browser", "open", "--session", session, "--wait", "30")[1]
+    assert (found["reason"], found["may_have_run"]) == ("conversation_ended", False)
+    assert (len(signed), len(device.refusals)) == (2, 1)
+    assert device.steps == []
+
+
 def test_the_time_to_open_bounds_the_further_tries_and_the_question_why(
     tool: Tool, device: Device, session: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
