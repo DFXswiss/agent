@@ -54,7 +54,11 @@ Writes
   `read_at`, which the record does not move); until then the decision names the missing facts (fail closed).
   Nothing on GitHub changes with a record, so no delivery asks for that read: the answer says `read` when the row was
   written, and the caller puts the pull request into the reader's queue after its commit (the
-  signal `agent_hub.pulls.signals.RECORDED`, E-93: the central reader alone reads). A fixed number of statements,
+  signal `agent_hub.pulls.signals.RECORDED`, E-93: the central reader alone reads). The hub's decision on Ready and
+  merge does not wait for that read: the answer carries what the transaction saw of the pull request right before
+  the review row (`agent_hub.automerge.ownrecord.seen`, one statement by the row's key), and the same signal starts
+  the decision, which keeps the facts of the head across the record where nothing else changed
+  (`agent_hub.automerge.recorddecide`, ADR-695, addendum of 2027-01-02). A fixed number of statements,
   each by a key or one index range; no GitHub call and no stored decision in the caller's transaction.
   The caller sends the frame `pulls` after its commit when the answer says `changed`.
 - `carry_record` (ADR-2930, migration `20261226150000_review_carry`): the copy of a clean review record for a later head
@@ -1589,10 +1593,15 @@ class Decided:
     `pulls` after its commit), and whether it wrote the record's row of `hub.core_review` (`read`): that row moved the
     pull request's `changed_at`, so the caller puts the pull request into the reader's queue after its commit
     (`agent_hub.pulls.signals.RECORDED`). The dispatch of the light checks of a clean Review 1 is planned and recorded
-    inside it (`prflow.jobs.plan_record` and `prflow.jobs.record_planned`); its outcome is no part of the answer."""
+    inside it (`prflow.jobs.plan_record` and `prflow.jobs.record_planned`); its outcome is no part of the answer.
+    `seen`: what the transaction saw of the pull request right before it wrote the review row
+    (`agent_hub.automerge.ownrecord.Seen`), with which the hub's decision after the commit keeps the facts of the head
+    across the record instead of waiting for a read at GitHub (`agent_hub.automerge.recorddecide`); it takes no part
+    in a comparison of two answers."""
 
     changed: bool
     read: bool = False
+    seen: Any = field(default=None, compare=False)
 
 
 def decide_review(connection: Any, stored: Stored, *, switches: Any, now: datetime) -> Decided:
@@ -1600,6 +1609,7 @@ def decide_review(connection: Any, stored: Stored, *, switches: Any, now: dateti
     the transaction of `insert_record` (a savepoint when the caller holds one) after it; a record of another kind, a
     record of a repository the hub does not coordinate (`COORDINATED`) or a call while `records_decide` is off writes
     nothing."""
+    from agent_hub.automerge import ownrecord  # noqa: PLC0415 - auto-merge imports the records
     from agent_hub.features import RECORDS_DECIDE  # noqa: PLC0415
     from agent_hub.prflow import jobs as flow  # noqa: PLC0415 - the flow imports the coordinator and the merge queue
     from agent_hub.pulls import records as kept  # noqa: PLC0415
@@ -1620,6 +1630,8 @@ def decide_review(connection: Any, stored: Stored, *, switches: Any, now: dateti
             if clean_review1
             else None
         )
+        # the row's newest change and what the hub holds of the head, right before the review row moves `changed_at`
+        seen = ownrecord.seen(connection, record.repo, record.number, record.id, record.head)
         row = connection.execute(
             INSERT_REVIEW,
             {
@@ -1643,7 +1655,7 @@ def decide_review(connection: Any, stored: Stored, *, switches: Any, now: dateti
         changed = kept.write_reviews(connection, record.repo, record.number, now)
         if planned is not None:
             flow.record_planned(connection, planned, switches=switches, now=now)
-    return Decided(changed, read=True)
+    return Decided(changed, read=True, seen=seen)
 
 
 # ----------------------------------------------------------------------------------------------------------- reads

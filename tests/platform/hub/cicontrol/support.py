@@ -83,11 +83,20 @@ class CheckRun:
         state = {None: "pending", "cancelled": "error"}.get(self.conclusion, str(self.conclusion))
         return state, self.text
 
+    def answer(self, sent: dict[str, Any]) -> dict[str, Any]:
+        """The fields of GitHub's answer to the write `sent` that the hub reads."""
+        app_id, slug = display.app()
+        found = {"id": self.id, "head_sha": self.sha, "name": self.name, "status": self.status}
+        found |= {"conclusion": self.conclusion, "completed_at": sent.get("completed_at")}
+        found |= {"started_at": sent.get("started_at"), "app": {"id": app_id, "slug": slug}, "check_suite": {"id": 3}}
+        return found
+
 
 class GitHub:
     """What the controller reads and writes at GitHub. `answer` stands in for GitHub's to the next writes of a check
     run: `held:…` and `refused:…` for one that wrote nothing, `unclear:…` for one GitHub carried out all the same
-    while `arrives` is true."""
+    while `arrives` is true. With `whole` an answer shows the check run (`CheckRun.answer`), else its ID alone, so the
+    hub learns a result only from a delivery."""
 
     def __init__(self) -> None:
         self.raw: bytes | None = document()
@@ -98,6 +107,7 @@ class GitHub:
         self.fault: Exception | None = None
         self.answer, self.arrives = checkrun.DONE, True
         self.linked = self.based = True
+        self.whole = False
         self.merge_base = MERGE_BASE
         self.compared: list[str] = []
 
@@ -123,11 +133,12 @@ class GitHub:
             raise GitHubAppError("not_found", 404)
         return RestAnswer({"merge_base_commit": {"sha": self.merge_base}})
 
-    def post(self, _head: Any, entry: statuses.Entry, url: str) -> None:
+    def post(self, _head: Any, entry: statuses.Entry, url: str) -> dict[str, Any] | None:
         if self.fault is not None:
             raise self.fault
         assert "?tab=ci&run=" in url
         self.posted.append((entry.context, entry.state, entry.description.split("] ", 1)[1]))
+        return {"id": 900 + len(self.posted), "context": entry.context, "state": entry.state} if self.whole else None
 
     def send(self, _org: str, repo: str, ident: int | None, body: dict[str, Any]) -> tuple[str, int | None]:
         """A write of a check run; one the App's operation refuses, or GitHub could not carry out, fails the test."""
@@ -192,7 +203,10 @@ class App:
                 return SimpleNamespace(status=int(code.removeprefix("http_")), data=None)
             if outcome != checkrun.DONE:
                 raise DfxAppError(code or outcome, unsent=kind == "held")
-            return SimpleNamespace(status=200 if ident else 201, data={"id": made})
+            shown = {"id": made}
+            if self.github.whole and made is not None:
+                shown = self.github.runs[made].answer(json)
+            return SimpleNamespace(status=200 if ident else 201, data=shown)
 
         return SimpleNamespace(request=request)
 
@@ -206,8 +220,8 @@ class Wire(statuses.ReportWriter):
         source: Any = lambda: self.app  # noqa: E731 - stands for the shared provider (`shared.current`)
         super().__init__(source, lambda: scope)
 
-    def post(self, head: Any, entry: statuses.Entry, url: str) -> None:
-        self.app.github.post(head, entry, url)
+    def post(self, head: Any, entry: statuses.Entry, url: str) -> Any:
+        return self.app.github.post(head, entry, url)
 
 
 class Scene:

@@ -1471,6 +1471,34 @@ There is no new feature switch; the owner asked for none.
 
 Data: no migration and no changed row.
 
+## Addendum of 2027-01-02: the hub merges in the moment the last merge condition is met
+
+- **The rule**: the hub merges a pull request in the moment its last merge condition is met.
+  A merge that comes later is a defect of the platform, of priority 1, whatever pass or budget explains it.
+  The event that meets the last condition starts the decision and the merge itself; a periodic pass is only a safety net, and what it finds is a defect of the event path.
+  No merge condition is weakened for it.
+- **What was measured** (738 merges of the hub, 2026-12-30 to 2027-01-02): none followed its last condition within 5 seconds; the median was 123 seconds, a tenth took more than 392 seconds and 42 took more than ten minutes.
+  DFXswiss/backend#7637 was merged 10 minutes and 22 seconds after its Review 2 record.
+- **The cause**: the decision was started by a fresh read of the pull request at GitHub, never by the event.
+  A review record moves `hub.core_pull.changed_at`, which made the kept facts of the head stale; the decision answered `not_read_yet` until the reader had read GitHub and built the facts anew, twice where the hub set the Ready itself.
+  The builds share GitHub's rate budget with the operations of every session; while it was low, one build read at a time or none.
+- **A review record decides at once** (`agent_hub.automerge.ownrecord`, `agent_hub.automerge.recorddecide`): the record's transaction notes what the hub holds of the pull request right before its review row.
+  After its commit the job `automerge.record_decide` keeps the facts of the head across the record where nothing else changed, and decides the pull request in the same pass, with the conditions of every other decision.
+  No request to GitHub lies between the record and the Ready or the order.
+  The facts are kept only while they are of exactly the record's head, without a failure, knew the row's newest change before the record, and the hub holds the same state, draft, head, base, merge state, CI, title, labels and checks as the record's transaction saw; else the build decides as before.
+  A review record changes nothing a build reads: Review 1, Review 2, the class and the end of a person's draft hold come from the review columns and the records at each decision.
+- **The figure** (`agent_hub.automerge.mergelag`): every merge of the hub's own orders counts the seconds from the last condition of its head, its newest review record or check, to the end of the merge request (`agent_auto_merge_condition_seconds`).
+  One later than 30 seconds counts as late (`agent_auto_merge_late_total`) and is named in an error line `automerge.merge late`.
+- **A check result the hub writes itself decides at once** (`agent_hub.pulls.ownresult`): when GitHub accepted the end of a check of the hub's CI controller (`agent/<check>`, `agent/ci`), the hub stores it from GitHub's answer, as the delivery would, and no longer waits for that delivery or for the reader.
+  The end of the aggregate `agent/ci` then asks for the build of its pull requests without a wait; it is the first of the next pass of `pulls.ready`, which begins at once and decides at its end.
+  A build is needed there, because two parts of the facts do not follow from the hub's rows of the checks: GitHub's own word on whether the pull request can be merged, which changes with the check, and whether the result was reached under the definition of the checks at the tip of the base.
+  The status `agent/migrations` repeats the hub's own judgement and is never a condition a merge waits for; where the kept facts already let the head merge, it no longer makes them stale.
+  A result that says none (`cancelled`, `error`), an older run, or an answer that does not prove the hub's App waits for its delivery as before.
+- **What still reads GitHub**: the facts of a head whose last condition is a check, which a build reads; the merge state after the hub's own Ready, which GitHub computes only then (`agent_hub.automerge.readied`); and the writer's own requests of the Ready and the merge.
+  Each of these is counted by the figure, and a merge they hold past the bound is a late one.
+
+Data: no migration; the job writes `source_read_at` of one row of `hub.core_pull_facts`.
+
 ## Consequences
 
 - People no longer merge into `develop`; they watch the release pull requests and merge `develop` → `staging` →

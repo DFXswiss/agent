@@ -1102,5 +1102,8 @@ def record(
         effects.org_frame(found.org, frames.FRAME, {"org_id": str(found.org)})
     if decided.read:
         # the review row made the kept facts of the head stale and nothing on GitHub changed: after the commit the
-        # pull request goes into the central reader's queue, nothing more in this request (`pulls.signals.RECORDED`)
-        effects.signal(pull_signals.RECORDED, repo_id=found.repo, number=found.number)
+        # pull request goes into the central reader's queue, nothing more in this request (`pulls.signals.RECORDED`);
+        # the same signal starts the hub's decision on Ready and merge at once, with what this transaction saw of the
+        # pull request before the review row (`automerge.recorddecide`, in memory and in a job, never in this request)
+        seen = {} if decided.seen is None else decided.seen.ids()
+        effects.signal(pull_signals.RECORDED, repo_id=found.repo, number=found.number, **seen)

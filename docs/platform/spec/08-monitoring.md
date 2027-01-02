@@ -481,6 +481,9 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   `agent_hub_pull_facts_lag_seconds` (seconds from a change of an open head, or from when it became due, to its kept facts) / `agent_hub_pull_facts_late_total` (facts kept more than 120 s after the change); kept in the hub process, hub textfile, `agent_hub.pulls.metrics.Facts`
   - Type: gauge / gauge / histogram / counter
   - Labels: –
+- Metric: `agent_auto_merge_condition_seconds` (seconds from the last merge condition of a head, its newest review record or check, to its merge by the hub's own order) / `agent_auto_merge_late_total` (such merges later than 30 s, each also one error line `automerge.merge late`); kept in the hub process, hub textfile, `agent_hub.automerge.metrics.Lag`
+  - Type: histogram / counter
+  - Labels: –
 - Metric: `agent_hub_coordinator_standstill` (open pull requests the hub leads that stand still by a defect of the hub, [ADR-1417](../adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md): `silent` waits without a named reason for 2 minutes,
   `review_late` has no review job and `light_late` no light checks 15 minutes after nothing else was left to wait for;
   `step_failed` counts the decisions of the hub that failed three times in a row, one for each pull request or hand-back, and one for a failure of a whole task; a pull request counts once for each cause it has); counted from the coordinator's kept states by one statement per write; hub textfile, `agent_hub.coordinator.standstill`

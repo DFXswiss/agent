@@ -83,27 +83,35 @@ class CheckWriter(Coordination):
     def send(self, org: str, repo: str, ident: int | None, body: Mapping[str, Any]) -> tuple[str, int | None]:
         """Create the check run `body`, or change the one of `ident` to it (`head_sha` left out): the outcome and
         GitHub's ID, None where a creation gave none."""
+        outcome, made, _ = self.sent(org, repo, ident, body)
+        return outcome, made
+
+    def sent(
+        self, org: str, repo: str, ident: int | None, body: Mapping[str, Any]
+    ) -> tuple[str, int | None, Mapping[str, Any]]:
+        """`send` with the check run as GitHub's answer shows it, empty for every outcome but `done`."""
         provider = self._source()
         if provider is None:
-            return "held:no_provider", ident
+            return "held:no_provider", ident, {}
         path = f"/repos/{repo}/check-runs"
-        sent = dict(body)
+        said = dict(body)
         if ident is not None:
-            sent.pop("head_sha", None)  # a caller may leave it out itself (`cicontrol.checkruns`)
+            said.pop("head_sha", None)  # a caller may leave it out itself (`cicontrol.checkruns`)
         try:
             client = provider.role(ROLE).client(self.operation, repo, tenant=org)
             if ident is None:
-                answer = client.request("POST", path, json=sent)
+                answer = client.request("POST", path, json=said)
             else:
-                answer = client.request("PATCH", f"{path}/{ident}", json=sent)
+                answer = client.request("PATCH", f"{path}/{ident}", json=said)
         except DfxAppError as error:
             if error.code in LIMITED:
-                return RATE_LIMITED, ident
+                return RATE_LIMITED, ident, {}
             unclear = error.code in SENT and not error.unsent
-            return code(UNCLEAR if unclear else "held:", error.code), ident
+            return code(UNCLEAR if unclear else "held:", error.code), ident, {}
         if answer.status in (200, 201):
-            made = checks.github_id(answer.data.get("id")) if isinstance(answer.data, dict) else None
+            shown = answer.data if isinstance(answer.data, dict) else {}
+            made = checks.github_id(shown.get("id"))
             if ident is None and made is None:
-                return f"{UNCLEAR}no_id", None
-            return DONE, ident if made is None else made
-        return f"{UNCLEAR if answer.status >= 500 else 'refused:'}http_{answer.status}", ident
+                return f"{UNCLEAR}no_id", None, {}
+            return DONE, ident if made is None else made, shown
+        return f"{UNCLEAR if answer.status >= 500 else 'refused:'}http_{answer.status}", ident, {}

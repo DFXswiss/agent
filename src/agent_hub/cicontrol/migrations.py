@@ -9,6 +9,9 @@ never lifts it, so a refusal the hub wrote would hold the head for ever, also af
 fit therefore gets no status, and one that no longer fits keeps the green one: the merge asks the judgement, which holds
 the head beside a green status too, and the platform's page names it.
 
+The status says what the kept facts say already, so it never makes them stale for a head that can be merged: the hub
+stores it itself when GitHub accepted it (`agent_hub.pulls.ownresult`, "The status `agent/migrations`").
+
 It stays a commit status, no check run: it is never `pending`, so it shows no yellow dot (ADR-4550). A write takes its
 room from the budget all such writes of the hub share (`prflow.live`, "Pace")."""
 
@@ -25,6 +28,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.measuring.writer import Access, NotWritten
 from agent_hub.prflow import live
+from agent_hub.pulls import ownresult
 
 LOG = logging.getLogger("agent_hub.cicontrol")
 SUCCESS = "success"
@@ -52,12 +56,14 @@ def wanted(judgement: str | None, files: str | None, unread: bool) -> str | None
 
 
 class Writer(Access):
-    def post(self, org: str, repo: str, sha: str, text: str, url: str) -> None:
+    def post(self, org: str, repo: str, sha: str, text: str, url: str) -> Any:
+        """The status as GitHub's answer shows it."""
         client = self.client(org, repo, ROLE, OPERATION)
         sent = {"state": SUCCESS, "context": MIGRATIONS, "description": text, "target_url": url}
         answer = client.request("POST", f"/repos/{repo}/statuses/{sha}", json=sent)
         if answer.status != 201:
             raise NotWritten(f"status_http_{answer.status}")
+        return answer.data
 
 
 WRITER: list[Any] = [Writer()]
@@ -79,12 +85,15 @@ def run(context: Any) -> int:
             break  # the next pass goes on
         budget.spend(1)
         try:
-            WRITER[0].post(org, repo, sha, text, f"{context.config.public.origin}/github/{repo}/pull/{number}")
+            url = f"{context.config.public.origin}/github/{repo}/pull/{number}"
+            answer = WRITER[0].post(org, repo, sha, text, url)
         except (NotWritten, DfxAppError) as error:
             LOG.warning("cicontrol.migrations repo=%s number=%s not_written=%s", repo, number, error.code)
             continue
         _posted[repo, sha] = None
         while len(_posted) > KEPT:
             _posted.popitem(last=False)
+        if isinstance(answer, dict):  # the answer names no commit, a delivery does
+            ownresult.accepted(context.pool, context.clock, repo, "status", {**answer, "sha": sha}, known=True)
         count += 1
     return count
