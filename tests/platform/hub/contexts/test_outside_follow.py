@@ -604,7 +604,7 @@ def test_the_first_check_a_delivery_names_ends_the_hold_at_once(
 
 @pytest.mark.usefixtures("reached")
 @pytest.mark.parametrize(
-    ("first", "facts", "hold"),
+    "case",
     [
         (UNCHECKED, None, ("no_checks", "hub")),
         (UNCHECKED, {**UNCHECKED, "checks": "unknown"}, ("no_checks", "hub")),
@@ -615,15 +615,11 @@ def test_the_first_check_a_delivery_names_ends_the_hold_at_once(
     ids=["a failed read", "unknown checks", "unread, a failed read", "unread, unknown checks", "a draft"],
 )
 def test_a_check_a_delivery_names_ends_the_hold_also_after_a_read_that_cannot_tell(
-    ops: Ops,
-    job: Follower,
-    frames_sent: list[str],
-    first: dict[str, Any],
-    facts: dict[str, Any] | None,
-    hold: tuple[str, str],
+    ops: Ops, job: Follower, frames_sent: list[str], case: tuple[dict[str, Any], dict[str, Any] | None, tuple[str, str]]
 ) -> None:
     """Review 2 of #5393 (KONZEPT E-105): such a read keeps the hold, and the delivery found no row by its facts, so
     only the next read ended it. That holds for every hold without a build, whichever reason it names."""
+    first, facts, hold = case
     kept(ops)
     read(ops, first)
     job()
