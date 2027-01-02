@@ -288,11 +288,14 @@ def test_the_hub_keeps_nothing_uncompared_but_the_kept_steps() -> None:
 
 
 def test_a_count_differs_by_all_but_the_moment_it_was_taken() -> None:
-    """Two counts of different moments are equal; another number, a missing time and one in another unit are not."""
+    """Two counts of different moments are equal; another number, a missing time, and one in another unit or as text are
+    not."""
     count = {"unread": 0, "counted_at": 1_798_860_810_595_099}
     shown = plain(count, {})
     assert plain({**count, "counted_at": 1_798_860_804_507_645}, {}) == shown
-    others = ({**count, "unread": 1}, {"unread": 0}, {**count, "counted_at": 1_798_860_810}, {**count, "counted_at": 0})
+    seconds, nanoseconds, written = 1_798_860_810, 1_798_860_810_595_099_000, "2027-01-02T03:33:30.595Z"
+    times = [{**count, "counted_at": other} for other in (0, seconds, seconds * 1000, nanoseconds, written)]
+    others = [{**count, "unread": 1}, {"unread": 0}, *times]
     assert [other for other in others if plain(other, {}) == shown] == []
 
 
