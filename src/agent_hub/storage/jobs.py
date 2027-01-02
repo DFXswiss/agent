@@ -6,8 +6,9 @@
   (`storage.context_retention objects=… bytes=…`).
 - `storage.context_archive` (every ten minutes): removes the chunks that lie in the archive of removed contexts longer
   than 72 hours (`agent_hub.storage.archive`, ADR-3022).
-- `storage.event_retention` (every minute): removes the events of the kinds `expired.KINDS` and the contents
-  `expired.CONTENTS` names of ended operations, stored more than 14 days ago (`agent_hub.storage.expired`, ADR-3022).
+- `storage.event_retention` (every minute): removes the events of the kinds `expired.KINDS` stored more than 14 days
+  ago and the contents `expired.CONTENTS` names of operations that ended more than 14 days ago
+  (`agent_hub.storage.expired`, ADR-3022).
 - `storage.audit_wait_retention` (every minute): removes the waiting read rows that have had their place in the audit
   chain for a day (`agent_hub.storage.auditwait`, ADR-3022). These three work in short transactions, a bounded number
   per pass, and log what they removed.

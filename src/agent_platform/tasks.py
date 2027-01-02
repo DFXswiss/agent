@@ -1041,7 +1041,8 @@ def task_show(account: Account, task: str, limit: int | None = None, before: int
     `before` (default: the newest), opened and verified, with `next_before` for the older ones - and where its main
     session runs. The chat is read from its end, so the length of a task does not matter (HOT-29). The placeholders of
     the events the hub's cleanup removed (`agent_platform.removed`) stand where their events stood, within the seqs the
-    page shows."""
+    page shows. `contents_expired_before`: the tool, hook and read records from before it are no longer stored
+    (ADR-3022); null for a task that began later and from an older hub."""
     count = SHOW_DEFAULT if limit is None else limit
     if count < 1 or (before is not None and before < 0):
         raise PlatformError("invalid_argument")
@@ -1105,6 +1106,7 @@ def task_show(account: Account, task: str, limit: int | None = None, before: int
             removed.placeholders(account, wg, task, tail.next_before or 0, before),
         ),
         "next_before": tail.next_before,
+        "contents_expired_before": answer.get("contents_expired_before"),
         "unverified": unread + skipped,
     }
 
@@ -1250,7 +1252,7 @@ def task_follow(account: Account, task: str, after: int, wait: int) -> dict[str,
     While the hub has `auto_fix_conflicts` on, the chat includes the hand-overs of an auto-fix order
     (`pr.fix_instruction`, ADR-1088 section 10), each with its one `line` (`autofix.chat_line`, null for a body of
     another form). The placeholders of the events the hub's cleanup removed (`agent_platform.removed`) after `after`
-    stand where their events stood, and `next_after` passes them too.
+    stand where their events stood, and `next_after` passes them too; `contents_expired_before` as in `task show`.
     """
     if after < 0 or not 0 <= wait <= FOLLOW_WAIT_MAX_S:
         raise PlatformError("invalid_argument")
@@ -1292,6 +1294,7 @@ def task_follow(account: Account, task: str, after: int, wait: int) -> dict[str,
         "next": task_next(now, _main_row(answer), chosen_access(account, now)),
         "events": chat,
         "next_after": last,
+        "contents_expired_before": answer.get("contents_expired_before"),
         "unverified": skipped,
     }
 

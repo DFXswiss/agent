@@ -87,12 +87,13 @@ def test_session_show_and_control(tool: Tool, hub: HubFake, account: User) -> No
         "vm",
         "children",
         "undelivered_control",
+        "contents_expired_before",
         "binding",
         "subscriptions",
         "runtime_s",
         "device_reachable",
     }
-    assert shown["undelivered_control"] is None
+    assert (shown["undelivered_control"], shown["contents_expired_before"]) == (None, None)
     # a session no subscription served (ADR-103 section 5): `none`, with its access
     assert shown["subscriptions"] == {"access": None, "now": "none", "served": [], "unattributed_tokens": 0}
     late = {"action": "stop", "at": "2026-12-03T17:00:00.000Z", "since": "2026-12-03T17:01:00.000Z"}

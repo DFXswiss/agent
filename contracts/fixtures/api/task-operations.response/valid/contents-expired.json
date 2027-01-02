@@ -8,7 +8,7 @@
       "session_id": "01930004-0000-7000-8000-000000000004",
       "device_id": "01930014-0000-7000-8000-000000000014",
       "actor_id": "0193000a-0000-7000-8000-00000000000a",
-      "type": "github.comment",
+      "type": "github.get_checks",
       "state": "succeeded",
       "error_code": null,
       "retryable": false,
@@ -21,9 +21,14 @@
       "started_at": "2026-11-21T12:00:00.000Z",
       "finished_at": "2026-11-21T12:00:05.250Z",
       "executor_id": null,
-      "expired_contents": null
+      "expired_contents": {
+        "kept_days": 14,
+        "parts": [
+          "params",
+          "result"
+        ]
+      }
     }
   ],
-  "next_before": null,
-  "contents_expired_before": "2026-11-07T12:00:00.000Z"
+  "next_before": null
 }

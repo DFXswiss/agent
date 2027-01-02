@@ -243,7 +243,7 @@ function ClaudeCodeView({ task }: { readonly task: TaskRow }) {
                   </Branch>
                 </div>
               )}
-              <ExpiredNote task={task.task_id} color={CLAUDE.inactive} />
+              <ExpiredNote of={task.task_id} color={CLAUDE.inactive} />
               <Timeline
                 listId="task.chat"
                 pages={taskPages(task.org_id, task.task_id)}

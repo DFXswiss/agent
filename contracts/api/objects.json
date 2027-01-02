@@ -2781,7 +2781,7 @@
                   "type": "integer",
                   "minimum": 1,
                   "maximum": 3650,
-                  "description": "how many days the contents of such an operation are kept"
+                  "description": "how many days after its end the contents of such an operation are kept"
                 },
                 "parts": {
                   "type": "array",
@@ -2806,7 +2806,7 @@
               "type": "null"
             }
           ],
-          "description": "which contents of the operation are past their retention (ADR-3022 point 7), so their events are gone or go with the next passes; null: none; absent from live frames and from an older hub"
+          "description": "which contents of the operation the retention removed (ADR-3022 point 7): their events are no longer stored; null: none; absent from live frames and from an older hub"
         }
       },
       "required": [

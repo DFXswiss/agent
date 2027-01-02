@@ -1,23 +1,25 @@
--- 20270101210000_event_retention_rules: the tool records, the stored work VM records and the operation contents a person no longer needs are kept 14 days too (ADR-3022)
+-- 20270101210000_event_retention_rules: the tool records and the operation contents a person no longer needs are kept 14 days too (ADR-3022)
 -- requires: 20261226200100_bounded_retention
 --
--- Two more kinds of `hub.event` go after the 14 days of `session.hook` and `platform.read`, because nobody reads them
--- after the work: `session.tool` and `workvm.run` (no new ones since ADR-3022). Of the sealed parameters and results of
--- ended operations only those go that this file names; everything else stays, also every operation type added later.
+-- One more kind of `hub.event` goes after the 14 days of `session.hook` and `platform.read`: `session.tool`. Of the
+-- sealed parameters and results of ended operations only those go that this file names; everything else stays, also
+-- every operation type added later.
 -- This file removes no row itself; the job `storage.event_retention` (`agent_hub.storage.expired`) calls the function.
 --
--- - `hub.event_expired(kind, received_at)`: now the four kinds `agent_hub.storage.expired.KINDS` names.
+-- - `hub.event_expired(kind, received_at)`: now the three kinds `agent_hub.storage.expired.KINDS` names.
 -- - `hub.operation_event_deletable(kind, type)`: the list. A type is on it only when every reader of its contents does
 --   without them after 14 days (ADR-3022 point 7). The reads of GitHub, of the to-dos and of the notes lose both
 --   events: what they read stands at its source. `dfx.debug` and `loki.query` lose the result only, the question
 --   stays.
--- - `hub.operation_event_expired(kind, ref, received_at)`: a listed event stored more than 14 days ago whose operation
---   (`ref`) is known and ended. An open operation keeps its events.
+-- - `hub.operation_event_expired(kind, ref, received_at)`: a listed event whose operation (`ref`) is known and ended
+--   more than 14 days ago, so both events of an operation expire together. An open operation keeps its events.
 -- - `hub.event_expiry_cursor`: how far the events were looked at, in the order they were stored. What is kept is looked
 --   at once.
 -- - `hub.prune_events_onward(events, at)` looks at the next `events` events of any kind after the position, removes
---   those one of the two rules names and moves the position past all of them. It stops in front of the first event the
---   audit job has not counted yet. It reads `event_received`, which exists since the first migration, so no index is
+--   those one of the two rules names and moves the position past all of them. With an event of an ended operation it
+--   removes the other listed one too: the parameters of an operation that ran for long lie behind the position when
+--   its result is reached. An event is looked at an hour after its 14 days, because an operation ends a moment after
+--   its result is stored. It stops in front of the first event the audit job has not counted yet. It reads `event_received`, which exists since the first migration, so no index is
 --   built for it.
 -- - It books what it removes in `hub.event_pruned`, so the restore still proves that nothing else is missing.
 --   `hub.refuse_change()` lets exactly these deletes through; its other branches are unchanged.
@@ -27,7 +29,7 @@
 
 CREATE OR REPLACE FUNCTION hub.event_expired(p_kind text, p_received_at timestamptz) RETURNS boolean
   LANGUAGE sql STABLE PARALLEL SAFE AS $$
-  SELECT p_kind IN ('session.hook', 'platform.read', 'session.tool', 'workvm.run')
+  SELECT p_kind IN ('session.hook', 'platform.read', 'session.tool')
      AND p_received_at < now() - interval '14 days'
 $$;
 
@@ -49,6 +51,7 @@ CREATE FUNCTION hub.operation_event_expired(p_kind text, p_ref text, p_received_
        SELECT 1 FROM hub.operation o
         WHERE o.id = CASE WHEN p_ref ~ '^[0-9a-f]{{8}}(-[0-9a-f]{{4}}){{3}}-[0-9a-f]{{12}}$' THEN p_ref::uuid END
           AND o.state IN ('rejected', 'duplicate', 'denied', 'succeeded', 'failed', 'expired')
+          AND COALESCE(o.finished_at, o.decided_at, o.created_at) < now() - interval '14 days'
           AND hub.operation_event_deletable(p_kind, o.type))
 $$;
 
@@ -104,18 +107,32 @@ BEGIN
   WITH next AS MATERIALIZED (
     SELECT e.received_at, e.scope_id, e.scope_seq, e.kind, e.ref
       FROM hub.event e
-     WHERE e.received_at >= place.received_at AND e.received_at < now() - interval '14 days'
+     WHERE e.received_at >= place.received_at AND e.received_at < now() - interval '14 days 1 hour'
        AND (e.received_at, e.scope_id, e.scope_seq) > (place.received_at, place.scope_id, place.scope_seq)
      ORDER BY e.received_at, e.scope_id, e.scope_seq LIMIT p_events
   ), counted AS MATERIALIZED (
     SELECT n.*, bool_and(COALESCE(n.scope_seq <= c.covered_seq, false))
                   OVER (ORDER BY n.received_at, n.scope_id, n.scope_seq) AS covered
       FROM next n LEFT JOIN hub.event_audit_cover c ON c.scope_id = n.scope_id
-  ), removed AS (
-    DELETE FROM hub.event e USING counted n
+  ), ended AS MATERIALIZED (
+    SELECT o.params_event_id, o.result_event_id
+      FROM counted n
+      JOIN hub.operation o
+        ON o.id = CASE WHEN n.ref ~ '^[0-9a-f]{{8}}(-[0-9a-f]{{4}}){{3}}-[0-9a-f]{{12}}$' THEN n.ref::uuid END
+     WHERE n.covered AND hub.operation_event_expired(n.kind, n.ref, n.received_at)
+  ), going AS MATERIALIZED (
+    SELECT n.scope_id, n.scope_seq FROM counted n
      WHERE n.covered
        AND (hub.event_expired(n.kind, n.received_at) OR hub.operation_event_expired(n.kind, n.ref, n.received_at))
-       AND e.scope_id = n.scope_id AND e.scope_seq = n.scope_seq
+    UNION
+    SELECT e.scope_id, e.scope_seq
+      FROM ended o CROSS JOIN LATERAL unnest(ARRAY[o.params_event_id, o.result_event_id]) AS named(id)
+      JOIN hub.event e ON e.id = named.id
+      JOIN hub.event_audit_cover c ON c.scope_id = e.scope_id AND e.scope_seq <= c.covered_seq
+     WHERE hub.operation_event_expired(e.kind, e.ref, e.received_at)
+  ), removed AS (
+    DELETE FROM hub.event e USING going g
+     WHERE e.scope_id = g.scope_id AND e.scope_seq = g.scope_seq
     RETURNING e.scope_id, e.scope_seq, e.size
   ), noted AS (
     INSERT INTO hub.event_pruned AS p (scope_id, events, seq_xor, bytes, updated_at)

@@ -76,7 +76,7 @@ function ChatView({ task }: { readonly task: TaskRow }) {
           newestFirst
           empty={t(load?.status === 'loading' ? 'task.chat.loading' : 'task.chat.empty')}
         />
-        <ExpiredNote task={task.task_id} />
+        <ExpiredNote of={task.task_id} />
       </div>
     </section>
   );

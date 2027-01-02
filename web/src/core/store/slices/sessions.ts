@@ -14,6 +14,7 @@ import { isRecord } from '../../registry';
 import type { TasksContext } from '../../tasks/pull';
 import { loadTask, sendErrorCode } from '../../tasks/send';
 import type { Slice, Store } from '../store';
+import { putExpiredBefore } from './operations';
 import { isSessionRow, isTransition, putSession, type SessionRow } from './tasks';
 
 export interface SessionDetail {
@@ -55,6 +56,7 @@ export async function loadSession(context: TasksContext, session: string): Promi
     if (store.generation !== generation) return body.session;
     const transitions = Array.isArray(body.transitions) ? body.transitions.filter(isTransition) : [];
     putSession(store, body.session, transitions, context.now());
+    putExpiredBefore(store, session, body.contents_expired_before);
     await loadTask(context, body.session.task_id);
     const ids = Array.isArray(body.children) ? body.children.filter((id) => typeof id === 'string') : [];
     const served = await import('../../consumption/consumption').then(

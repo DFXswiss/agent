@@ -37,12 +37,12 @@ The database therefore grows; section 6 says how to size the disk.
   - Bound of the live table: none (rule E-46): the hub refuses the kind; every stored event goes
   - Where: `storage-cleanup --apply --class terminal` (section 3), `hub.prune_terminal`
   - What is kept: nothing: a recorded exception to E-66 until the owner decides between E-46 and E-66
-- Data: Hook, read and tool records of a session (`session.hook`, `platform.read`, `session.tool`) and the commands of work VMs stored before (`workvm.run`)
+- Data: Hook, read and tool records of a session (`session.hook`, `platform.read`, `session.tool`)
   - Bound of the live table: 14 days after the hub stored them ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md))
-  - Where: job `storage.event_retention` (every minute, at most 2,000 events a pass, only events the audit job counted), `hub.prune_expired_events`, and `hub.prune_events_onward` for the last two kinds
+  - Where: job `storage.event_retention` (every minute, at most 2,000 events a pass, only events the audit job counted), `hub.prune_expired_events`, and `hub.prune_events_onward` for the last kind
   - What is kept: the counts in `event_pruned`, and in the audit `hook.denied` (a tool call refused before it ran: tool and rule number, not the reason text) and `read.session.<tool>`
 - Data: Parameters and results of operations (`operation.params`, `operation.result`)
-  - Bound of the live table: 14 days after the hub stored them, once the operation ended, for the types `hub.operation_event_deletable` names: reads of GitHub, to-dos and notes, and the results of `dfx.debug` and `loki.query` ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) point 7)
+  - Bound of the live table: 14 days after their operation ended, both together, for the types `hub.operation_event_deletable` names: reads of GitHub, to-dos and notes, and the results of `dfx.debug` and `loki.query` ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) point 7)
     Every other type has no bound, also every type added later
   - Where: job `storage.event_retention` (every minute, looks at the next 4,000 events a pass), `hub.prune_events_onward`; its place is `hub.event_expiry_cursor`
   - What is kept: the operation with its steps and times, the counts in `event_pruned`, and every content the list does not name

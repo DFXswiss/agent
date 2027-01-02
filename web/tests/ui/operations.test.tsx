@@ -4,9 +4,8 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
-import { loadOperations } from '../../src/core/operations/load';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
-import { type OperationRow, putOperations } from '../../src/core/store/slices/operations';
+import { type OperationRow, putExpiredBefore, putOperations } from '../../src/core/store/slices/operations';
 import { setLog } from '../../src/core/store/slices/orgs';
 import { putSession, putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
@@ -558,18 +557,15 @@ describe('issue and pull request operations', () => {
   });
 });
 
-describe('the line of a conversation older than its reads (ADR-3022)', () => {
-  const answer = (before: string | null) => ({ operations: [], next_before: null, contents_expired_before: before });
-
-  it('stands below the chat with the time the hub names, and not without one', async () => {
-    const { t } = await page('?tab=chat', (w) =>
-      w.client.on(`GET /v1/tasks/${TASK}/operations`, () => answer('2026-11-07T12:00:00.000Z')),
-    );
+describe('the line of a conversation older than its tool records (ADR-3022)', () => {
+  it('stands below the chat with the time the hub names, without any operation, and not without one', async () => {
+    const { t } = await page('?tab=chat');
+    expect(screen.queryByTestId('chat.expired')).toBeNull();
+    act(() => putExpiredBefore(t.store, TASK, '2026-11-07T12:00:00.000Z'));
     const line = await screen.findByTestId('chat.expired');
     expect(line).toHaveTextContent('no longer stored');
     expect(line).toHaveTextContent('2026');
-    t.client.on(`GET /v1/tasks/${TASK}/operations`, () => answer(null));
-    await act(async () => void (await loadOperations(t.context, TASK)));
+    act(() => putExpiredBefore(t.store, TASK, null));
     expect(screen.queryByTestId('chat.expired')).toBeNull();
   });
 });

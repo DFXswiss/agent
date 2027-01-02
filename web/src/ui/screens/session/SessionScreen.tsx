@@ -150,7 +150,7 @@ function SessionChat({ entry }: { readonly entry: SessionEntry }) {
         newestFirst
         empty={t('session.chat.empty')}
       />
-      <ExpiredNote task={task} />
+      <ExpiredNote of={session} />
     </>
   );
 }

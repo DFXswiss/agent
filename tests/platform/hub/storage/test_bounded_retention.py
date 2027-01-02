@@ -1,7 +1,7 @@
 """U-HUB-storage (bounded retention, ADR-3022, migrations `20261226200100_bounded_retention`,
 `20270101210000_event_retention_rules` and `20270101210100_audit_read_wait_retention`): the archive of removed context
-chunks keeps 72 hours (`agent_hub.storage.archive`), the hook, read and tool records of a session, the stored work VM
-records and the contents of the operations a list names 14 days (`agent_hub.storage.expired`), a chained read row one
+chunks keeps 72 hours (`agent_hub.storage.archive`), the hook, read and tool records of a session and the contents of
+the operations a list names 14 days (`agent_hub.storage.expired`), a chained read row one
 day (`agent_hub.storage.auditwait`). The rules stand in the database: whoever calls the functions, nothing younger, no
 other kind and no other table's row goes, and what leaves `hub.event` is accounted in `event_pruned`."""
 
@@ -60,7 +60,14 @@ def test_the_database_holds_the_numbers_of_the_modules(store: Store) -> None:
         ago(hours + MINUTE),
         ago(hours - MINUTE),
     ) == [(True, False)]
-    for kind in (*sorted(expired.KINDS), *sorted(expired.OPERATION_KINDS), "session.output", "prompt", "workvm.state"):
+    for kind in (
+        *sorted(expired.KINDS),
+        *sorted(expired.OPERATION_KINDS),
+        "session.output",
+        "prompt",
+        "workvm.run",
+        "workvm.state",
+    ):
         named = kind in expired.KINDS
         assert store.rows(
             "SELECT hub.event_expired(%s, %s), hub.event_expired(%s, %s)",
@@ -102,8 +109,8 @@ def test_a_removed_checkpoint_leaves_the_database_and_its_row_stays(store: Store
 def test_expired_events_go_and_are_accounted_per_scope(store: Store) -> None:
     old, session = ago(timedelta(days=15)), store.session()
     gone = [store.event(session, kind, 20, received_at=old) for kind in ("session.hook", "platform.read")]
-    onward = [store.event(session, kind, 20, received_at=old) for kind in ("session.tool", "workvm.run")]
-    stay = [store.event(session, kind, 20, received_at=old) for kind in ("session.output", "prompt", "workvm.state")]
+    onward = [store.event(session, kind, 20, received_at=old) for kind in ("session.tool", "session.tool")]
+    stay = [store.event(session, kind, 20, received_at=old) for kind in ("session.output", "prompt", "workvm.run")]
     stay.append(store.event(session, "session.hook", 20, received_at=ago(timedelta(days=13))))
     other = store.event(session, "session.hook", 5, scope=OTHER, received_at=old - MINUTE)
     pool = store.hub.pool
@@ -257,12 +264,12 @@ LATER = "github.something_added_later"
 READ = GO_BOTH[0]
 
 
-def operation(store: Store, op_type: str = READ, state: str = "succeeded") -> UUID:
-    """An operation of the workgroup, its ID."""
+def operation(store: Store, op_type: str = READ, state: str = "succeeded", age: timedelta = timedelta(days=15)) -> UUID:
+    """An operation of the workgroup, created `age` ago and, in a final state, ended then; its ID."""
     found = UUID(new_id())
     store.execute(
         "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
-        " duplicate_of, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now())",
+        " duplicate_of, created_at, finished_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         found,
         new_id(),
         WG,
@@ -273,8 +280,18 @@ def operation(store: Store, op_type: str = READ, state: str = "succeeded") -> UU
         op_type,
         state,
         new_id() if state == "duplicate" else None,
+        ago(age),
+        ago(age) if state in FINAL else None,
     )
     return found
+
+
+def named(store: Store, ref: UUID, places: list[int]) -> None:
+    """The operation names its two events, as the hub stores them with its steps."""
+    params, result = (store.rows("SELECT id FROM hub.event WHERE scope_seq = %s", seq)[0][0] for seq in places)
+    store.execute(
+        "UPDATE hub.operation SET params_event_id = %s, result_event_id = %s WHERE id = %s", params, result, ref
+    )
 
 
 def contents(store: Store, ref: object, age: timedelta = timedelta(days=15), covered: bool = True) -> list[int]:
@@ -328,7 +345,7 @@ def test_the_contents_of_ended_operations_go_after_14_days(store: Store) -> None
     stay.append(params)
     stay += contents(store, new_id())  # an operation the hub does not know
     stay += contents(store, "no-operation")
-    young = contents(store, operation(store), timedelta(days=13))
+    young = contents(store, operation(store, age=timedelta(days=13)), timedelta(days=13))
     pool = store.hub.pool
     assert expired.prune(pool, store.now()) == Pruned()  # no business of the other function
     assert expired.prune_onward(pool, store.now(), events=3) == Pruned(len(gone), 20 * len(gone))
@@ -341,26 +358,70 @@ def test_the_contents_of_ended_operations_go_after_14_days(store: Store) -> None
         assert connection.execute("SELECT * FROM hub.prune_events_onward(50, now())").fetchone() == (0, 0, 0)
 
 
-@pytest.mark.parametrize(
-    ("op_type", "state", "created", "ended", "parts"),
-    [
-        (READ, "succeeded", 15, 15, ["params", "result"]),
-        (READ, "succeeded", 15, 13, ["params"]),
-        (READ, "denied", 15, None, ["params", "result"]),
-        (READ, "executing", 15, None, None),
-        (READ, "succeeded", 13, 13, None),
-        ("loki.query", "failed", 15, 15, ["result"]),
-        ("github.comment", "succeeded", 400, 400, None),
-        (LATER, "succeeded", 400, 400, None),
-    ],
-)
-def test_an_operation_names_what_is_past_its_retention(
-    op_type: str, state: str, created: int, ended: int | None, parts: list[str] | None
-) -> None:
-    now = datetime.now(UTC)
-    at, end = now - timedelta(days=created), None if ended is None else now - timedelta(days=ended)
-    found = expired.expired_contents(op_type, state, at, end, now)
-    assert found == (None if parts is None else {"kept_days": 14, "parts": parts})
+def test_both_contents_go_together_after_the_end_of_a_long_operation(store: Store) -> None:
+    """The position passed the parameters while the operation ran: they stay with it, and go with its result."""
+    ref = operation(store, state="executing", age=timedelta(days=30))
+    params = store.event(None, "operation.params", 20, ref=str(ref), received_at=ago(timedelta(days=30)))
+    pool = store.hub.pool
+    assert expired.prune_onward(pool, store.now()) == Pruned()
+    result = store.event(None, "operation.result", 20, ref=str(ref), received_at=ago(timedelta(days=15)))
+    named(store, ref, [params, result])
+    ended = "UPDATE hub.operation SET state = 'succeeded', finished_at = %s WHERE id = %s"
+    store.execute(ended, ago(timedelta(days=13)), ref)
+    with store.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
+        assert connection.execute("SELECT * FROM hub.prune_events_onward(50, now())").fetchone() == (1, 0, 0)
+    assert kept(store) == [params, result]  # the operation ended 13 days ago
+    store.execute(ended, ago(timedelta(days=15)), ref)
+    assert expired.prune_onward(pool, store.now()) == Pruned(2, 40)
+    assert kept(store) == []
+
+
+def test_the_parameters_of_a_query_stay_when_its_result_goes(store: Store) -> None:
+    ref = operation(store, "loki.query")
+    params, result = contents(store, ref)
+    named(store, ref, [params, result])
+    assert expired.prune_onward(store.hub.pool, store.now()) == Pruned(1, 20)
+    assert kept(store) == [params]
+
+
+def test_an_operation_names_only_what_was_removed(store: Store) -> None:
+    """`expired_contents` follows the stored events, not the age: nothing is named before the pass."""
+    refs = [operation(store, name) for name in (READ, "loki.query", "github.comment", LATER)]
+    for ref in refs:
+        named(store, ref, contents(store, ref))
+    refs.append(operation(store, state="denied"))  # it names no event, so none of it was removed
+
+    def answer() -> list[list[str] | None]:
+        with store.hub.pool.connection() as connection:
+            rows = [
+                connection.execute(
+                    "SELECT type, params_event_id, result_event_id FROM hub.operation WHERE id = %s", (ref,)
+                ).fetchone()
+                for ref in refs
+            ]
+            columns = ("type", "params_event_id", "result_event_id")
+            found = expired.expired_contents(connection, [dict(zip(columns, row or (), strict=True)) for row in rows])
+        assert all(item is None or item["kept_days"] == expired.KEEP_DAYS for item in found)
+        return [None if item is None else item["parts"] for item in found]
+
+    assert answer() == [None] * 5
+    expired.prune_onward(store.hub.pool, store.now())
+    assert answer() == [["params", "result"], ["result"], None, None, None]
+
+
+def test_a_task_names_the_place_of_the_removal_once_it_passed_its_start(store: Store) -> None:
+    """`expired_before` needs no operation, and says nothing while the events of the task were not looked at."""
+    old, looked = ago(timedelta(days=20)), ago(timedelta(days=16))
+
+    def before(began_at: datetime) -> datetime | None:
+        with store.hub.pool.connection() as connection:
+            return expired.expired_before(connection, began_at)
+
+    store.event(None, "session.tool", 20, received_at=looked)
+    assert before(old) is None
+    expired.prune_onward(store.hub.pool, store.now())
+    assert before(old) == looked
+    assert before(ago(timedelta(days=15))) is None
 
 
 def test_the_retention_of_operations_waits_for_the_audit_job(store: Store) -> None:
@@ -384,7 +445,7 @@ def test_no_other_content_of_an_operation_leaves_the_table(store: Store, migrate
     [old, _] = contents(store, operation(store))
     [kept_type, _] = contents(store, operation(store, "github.comment"))
     [still_open, _] = contents(store, operation(store, state="executing"))
-    [young, _] = contents(store, operation(store), timedelta(days=1))
+    [young, _] = contents(store, operation(store, age=timedelta(days=1)), timedelta(days=15))
     statement = "DELETE FROM hub.event WHERE scope_seq = %s"
     with psycopg.connect(migrated_db.writer_url, autocommit=True) as writer:
         writer.execute("SELECT set_config('hub.prune', 'event-onward', false)")

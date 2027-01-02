@@ -1409,6 +1409,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `updated_at` is the task's newest counter, null before the first one) + `reader`, the caller's `task_reader` of the task, only while the feature `work_management` is on (see `GET /v1/workgroups/{wg}/tasks`).
     The response also carries `retry_at`: the earliest future time at which the platform continues a live session of the task by itself after a model error, null without one; by the hub's clock, over every session of the task and whichever attention record wins (ADR-4581 section 2, contracts/changes/TASK-WORKS.md).
     For 60 seconds after that time it is the end of these 60 seconds, within which the turn starts (ADR-4686).
+    `contents_expired_before`: the time before which the tool, hook and read records of its sessions are no longer stored ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)), null while the task began later.
     It carries `main_stop` as well: the class of the refusal (`model_stop_reason`) when the last turn of the task's main session was refused by the model provider, null otherwise.
     The hub reads `main_stop` over the whole history of that session, whatever reason the session row names and however many transitions the answer serves; it says how a turn ended and names neither work nor a wait.
 - Endpoint: `POST /v1/tasks/{task}/prompts`
@@ -1480,6 +1481,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Right: task:read
   - Request → Response: → session incl. transitions, usage, device, vm, parent, children and `undelivered_control {action,at,since,reason}` (null without one): a stop or interrupt that has not taken effect two online windows of a device (60 s by default) after the hub accepted it, `reason` `device_offline` or `not_carried_out` (CONTROL-DELIVERY);
     `device_online` (whether the session's device is online now, null without one; TASK-SESSION-FACTS);
+    `contents_expired_before` as in `GET /v1/tasks/{task}`, null while the session began later;
     and `subscriptions {access, current: {subscription_id, owner_id, primary, provider}|null, served: [{subscription_id, owner_id, primary, provider, first_at, last_at, requests, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, tokens, token_share}], unattributed_tokens, decision}` (ADR-103 §5;
     `decision` ADR-818 §8, only in this answer: why the session runs on its model access - the newest row of `hub.access_decision` for it, null for a session the hub never decided for:
     `{seq, trigger, decided_at, applied, kind, source, wait, reason, chosen, most_free, in_flight, candidates}` with `chosen` the subscription of the organization it was placed on (else null, also on the owner's own subscription;
@@ -3940,8 +3942,7 @@ pointer.
 `GET /v1/tasks/{task}/operations?before=&limit=` (task:read) → `{operations, next_before, total}`, newest first; `total`
 is the number of the task's operations whatever the page, counted up to 10001 (that many or more, #2893); `GET /v1/operations/{id}` (task:read) → operation
 with transitions and the IDs of the `operation.params` / `operation.result` events.
-Both name in `expired_contents` `{kept_days, parts}` which contents of an operation are past their retention ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) point 7), null for none.
-The list names in `contents_expired_before` the time before which such contents and the tool records of sessions are gone, null while the task has no operation that old.
+Both name in `expired_contents` `{kept_days, parts}` which contents of an operation the retention removed ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) point 7), null for none.
 
 ### 4.8 Credentials
 

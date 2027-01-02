@@ -248,6 +248,28 @@ describe('controls', () => {
 });
 
 describe('loadSession', () => {
+  it('keeps the time before which the records of the session and of its task are gone (ADR-3022)', async () => {
+    const t = await taskWorld();
+    const times = { task: '2026-11-07T12:00:00.000Z', session: '2026-11-08T12:00:00.000Z' };
+    t.client.on(`GET /v1/sessions/${SESSION}`, () => ({
+      session: sessionRow(t),
+      contents_expired_before: times.session,
+    }));
+    t.client.on(`GET /v1/tasks/${TASK}`, () => ({
+      task: taskRow(t),
+      sessions: [],
+      contents_expired_before: times.task,
+    }));
+    await loadSession(t.context, SESSION);
+    const kept = () => t.store.getState().operations.expiredBefore;
+    expect(kept()).toEqual({ [TASK]: times.task, [SESSION]: times.session });
+    // null, and an older hub without the field: nothing of it is gone
+    t.client.on(`GET /v1/sessions/${SESSION}`, () => ({ session: sessionRow(t), contents_expired_before: null }));
+    t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task: taskRow(t), sessions: [] }));
+    await loadSession(t.context, SESSION);
+    expect(kept()).toEqual({});
+  });
+
   it('stores the session, loads its task and keeps the child IDs', async () => {
     const t = await taskWorld();
     const transition = { seq: 1, state: 'working', reason: null, at: 'x', received_at: 'y' };

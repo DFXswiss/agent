@@ -154,7 +154,8 @@ The owner's rule of 1 December: *what is a copy, derivable or only passing throu
 The
 `session.terminal` events are the screen bytes of a session.
 What the session did is kept already, in a form a person
-reads: the conversation (`session.output`), the facts of every tool call (`session.tool`, no result text) and the file
+reads: the conversation (`session.output`), the facts of every tool call (`session.tool`, no result text; for 14 days since
+[ADR-3022](3022-what-the-hub-stops-keeping.md)) and the file
 changes as path, operation, size and digest (`session.file`), both since the owner's decision of 2026-12-12.
 The
 recording is a second copy of the same work - 3.4 million events and 3.9 GB of the 6.4 GB event

@@ -30,7 +30,7 @@ the names in code; renaming requires an ADR.
    a row of kind `session.tool`, `operation.result`, `workvm.run` or `session.file` stored before 2026-12-14 with more than 8192 sealed bytes, through `hub.prune_event_contents`, which writes its placeholder into `event_removed` in the same statement.
    With the owner's decisions there are three such exceptions for `hub.event` (terminal, browser pictures, event contents), each only through its own owner's function and each accounted for in `event_pruned`.
    A fourth is a retention ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md), migration `20261226200100_bounded_retention`): `session.hook` and `platform.read` go 14 days after the hub stored them through `hub.prune_expired_events`, once the audit counted them, accounted for in `event_pruned` as well.
-   Its migration `20270101210000_event_retention_rules` extends it to `session.tool` and `workvm.run` and to those `operation.params` and `operation.result` of ended operations whose type `hub.operation_event_deletable` names, through `hub.prune_events_onward`.
+   Its migration `20270101210000_event_retention_rules` extends it to `session.tool` and, 14 days after their operation ended, to those `operation.params` and `operation.result` whose type `hub.operation_event_deletable` names, through `hub.prune_events_onward`.
    The archive `context_chunk_removed` has one too: a chunk goes 72 hours after its removal through `hub.prune_context_archive`.
    The row trigger of `audit` runs its own guard `hub.refuse_audit_change()` (ADR-063 §6, migration `20261215135608_audit_anchor`): the legacy read rows of §2.9 may go until the audit has its anchor.
    Every other UPDATE, DELETE or TRUNCATE of an [AO] row is
@@ -270,7 +270,7 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
     - `browser.action` rows go through `hub.prune_browser`
     - the event contents of before 2026-12-14 that the owner's decision of 2026-12-15 names go through `hub.prune_event_contents`
     - `session.hook` and `platform.read` rows go through `hub.prune_expired_events` after 14 days ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)); their partial index `event_expiry` is (`received_at`,`scope_id`,`scope_seq`)
-    - `session.tool` and `workvm.run` rows, and the `operation.params` and `operation.result` rows of ended operations whose type `hub.operation_event_deletable` names, go through `hub.prune_events_onward` after 14 days (ADR-3022); it reads the events in the order of `event_received` (`received_at`) from its place in `event_expiry_cursor`
+    - `session.tool` rows go through `hub.prune_events_onward` after 14 days, and the `operation.params` and `operation.result` rows whose type `hub.operation_event_deletable` names 14 days after their operation ended (ADR-3022); it reads the events in the order of `event_received` (`received_at`) from its place in `event_expiry_cursor`
 
     Two further indexes: (`task_id`,`scope_seq` DESC) WHERE `kind` = 'task.meta' (a task's newest `task.meta`, migration `20261211110549_task_meta_newest`) and (`task_id`,`scope_id`,`scope_seq`) WHERE `kind` = 'task.meta' (a task's first `task.meta` in its workgroup: the responsible person of the cost monitoring and the AI value overview, migration `20261214162345_event_task_meta_scope`).
     Two for the pages of events of named kinds, in page order from the index alone (ADR-1191, migration `20261224191918_event_kind_order`, built concurrently): (`scope_id`,`kind`,`scope_seq`) INCLUDE (`epoch`) and (`task_id`,`scope_id`,`kind`,`scope_seq`) INCLUDE (`epoch`).
@@ -3589,7 +3589,7 @@ The backup exports none of them: a restored hub projects its audit again.
     the disk reads (DISK-SERIES, migration `20261219200000_disk_series`, `08-monitoring.md` §1): `disk_host_probe` text NULL (`ok`, `no_permission`, `not_running`, `failed`), `disk_guest_probe` text NULL (`ok`, `task_unreadable`, `not_running`, `timeout`, `failed`, `no_channel`; a VM or work VM only), `disk_avail_bytes` and `host_work_{total,used,avail}_bytes` bigint NULL (a device only),
     `guest_root_{total,used,avail}_bytes`, `guest_root_inodes_free`, `guest_task_{total,used,avail}_bytes`, `guest_task_inodes_free` bigint NULL (the task volume of a work VM only); a NULL beside a status other than `ok` is a gap with its reason, a sample without a status one of an older runner; each CHECK `>= 0` or of its statuses (`NOT VALID`, every new row checked)
   - Notes: raw, 7 h (HOT-37, ADR-111 §3), then deleted without a copy (ADR-3022, migration `20270101210200_metric_sample_archive_ends`; `metric_sample_removed` of §2.10 takes no new row).
-    Since decision B of 2026-12-14 (`20261214164822_narrow_archives`) only a sample its bucket's rollup did not take in is moved there, the others are deleted without a copy: a work VM sample that did not run, one received after the rollup's `received_through`, one of a bucket without a rollup or whose rollup has no `received_through`
+    The rollup of a bucket names how far it read (`received_through`); a sample it did not take in goes as well, without a copy
 - Table: `metric_rollup`
   - Columns: same key with `ts` = 5-minute bucket; avg and max columns for gauges, last value for counters
     Since `20261214164822_narrow_archives` also `received_through` timestamptz NULL: the newest `received_at` of the raw samples the rollup took in, at most the pass's start minus `LATE_COMMIT_SECONDS` (NULL for a rollup written before `20261214164822_narrow_archives`)
@@ -4630,7 +4630,8 @@ seeded rows) and the one-time data changes of the past migrations 0022, 0054, 00
 Outside the tables as well, by the owner's decision of 2026-12-15: the event contents of before 2026-12-14
 (`hub.prune_event_contents`, each with a placeholder in `event_removed`).
 And by [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md):
-`session.hook`, `platform.read`, `session.tool` and `workvm.run` events (`hub.prune_expired_events`, `hub.prune_events_onward`) and the contents of ended operations of the types `hub.operation_event_deletable` names (`hub.prune_events_onward`) after 14 days,
+`session.hook`, `platform.read` and `session.tool` events (`hub.prune_expired_events`, `hub.prune_events_onward`) after 14 days,
+the contents of the operation types `hub.operation_event_deletable` names (`hub.prune_events_onward`) 14 days after the operation ended,
 chained rows of `audit_read_wait` after a day (`hub.prune_audit_read_wait`) and the archived context chunks after 72 hours (`hub.prune_context_archive`).
 
 **Export** (`agent_hub.backup.tables`): every keep table is in the backup; `request_nonce` and

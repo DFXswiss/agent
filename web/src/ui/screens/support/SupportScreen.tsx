@@ -40,6 +40,7 @@ import { useI18n } from '../../i18n';
 import { AuthorNames } from '../../names/support';
 import { useAppEnv } from '../../shell/context';
 import { supportPages } from '../../task-pages';
+import { ExpiredNote } from '../../task-tabs/chat/ExpiredNote';
 import { Timeline } from '../../task-tabs/chat/Timeline';
 import { BUTTON, PRIMARY } from '../members/ActionDialog';
 import { type RowAttributes, type RowProps, WindowedList } from '../../lists/WindowedList';
@@ -426,6 +427,7 @@ export function SupportTaskScreen() {
               headAbove
               empty={t('support.task.empty')}
             />
+            <ExpiredNote of={task} />
           </AuthorNames.Provider>
           {access === 'write' ? (
             <Composer org={org} wg={wg} task={task} />

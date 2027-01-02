@@ -68,7 +68,7 @@ export interface OperationsState {
    * frames, so the operation lists are pulled again for each value (push is a hint, pull is the truth).
    */
   readonly round: number;
-  /** Per task the time before which its reads and tool records are no longer stored, as the hub's list names it. */
+  /** Per task and session the time before which its tool and read records are no longer stored, as the hub names it. */
   readonly expiredBefore: Readonly<Record<string, string>>;
 }
 
@@ -175,12 +175,14 @@ export function putOperations(store: Store, rows: readonly OperationRow[]): void
   });
 }
 
-/** Stores the time before which the contents of `task` are gone; null: nothing of it is that old. */
-export function putExpiredBefore(store: Store, task: string, before: string | null): void {
+/** Stores the time before which the records of the task or session `id` are gone (`contents_expired_before` of its
+ *  answer); null, and what is no time: nothing of it is gone. */
+export function putExpiredBefore(store: Store, id: string, value: unknown): void {
+  const before = typeof value === 'string' ? value : null;
   store.update('operations', (state) => {
-    const { [task]: known, ...rest } = state.expiredBefore;
+    const { [id]: known, ...rest } = state.expiredBefore;
     if (before === (known ?? null)) return state;
-    return { ...state, expiredBefore: before === null ? rest : { ...rest, [task]: before } };
+    return { ...state, expiredBefore: before === null ? rest : { ...rest, [id]: before } };
   });
 }
 
