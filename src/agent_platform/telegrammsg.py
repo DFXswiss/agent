@@ -26,7 +26,8 @@ channel decides again by its own verified log; this tool checks what it is given
   counts `chats` and `failed`.
   Without a serving device the answer is `no_device` with the reason `no_orchestrator` (the hub's `409 conflict` with
   that reason), without a bot `not_found` with `no_telegram_bot`: neither is a refusal of the agent. A failure of the
-  device is `device_request_failed` with its code: `credential_missing` (the device does not serve the bot now, or no account is linked), `upstream_error`
+  device is `device_request_failed` with its code: `credential_missing` (the device does not serve the bot now, or no
+  account is linked), `upstream_error`
   (Telegram took the text for no chat, or the device's runner does not know the request yet), `upstream_unreachable`
   (Telegram or the hub gave the device no answer: nothing is said about the agent's right), `forbidden` (the sender is
   not the person's agent with full access). `--request ID [--wait N]` follows a request sent before.
@@ -38,7 +39,7 @@ import argparse
 from typing import Any, cast
 from urllib.parse import urlencode
 
-from agent_platform import devicereq
+from agent_platform import devicereq, refusals
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -208,13 +209,16 @@ def message_text(text: str) -> str:
 
 def followed(account: Account, prepared: dict[str, Any], seconds: int) -> dict[str, Any]:
     """The state of a sent request after waiting up to `seconds`: `sent` with the counts, `waiting`, or
-    `device_request_failed` with the device's code."""
+    `device_request_failed` with the device's code. A text that reached some linked chats and not others is `sent`
+    with the part that did not happen named in `refused` (step `chats`), so the command does not answer success."""
     found = devicereq.wait(account, prepared, seconds, SEND_ENDS)
     if found["step"] == "failed":
         devicereq.finish(prepared, found)
     shown = {"request_id": prepared["id"], "device_id": prepared["device"]}
     if found["step"] != "sent":
         return {**shown, "state": "waiting"}
+    if found["failed"]:
+        refusals.refuse("chats", PlatformError("device_request_failed", reason="chats_failed", chats=found["failed"]))
     return {**shown, "state": "sent", "chats": found["chats"], "failed": found["failed"]}
 
 

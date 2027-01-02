@@ -97,7 +97,7 @@ def entry(text: str | None = CANARY, kind: str = "text", **changed: object) -> J
 def stored(
     hub: HubFake,
     inbox: Inbox,
-    user: User,
+    person: User,
     device: str,
     body: object,
     **forged: Any,
@@ -105,7 +105,7 @@ def stored(
     """A message as the hub stores it: sealed by `device` to the agent's own key; `forged` changes the header
     (`user`, `kind`, `in_reply_to`, `seq`, `final`), the signing device (`sign_with`), the key it is sealed to (`to`)
     or the ID the hub names for it (`row_id`)."""
-    agent = agent_of(hub, user)
+    agent = agent_of(hub, person)
     event = uuid7()
     header = {
         "v": 1,
@@ -330,11 +330,25 @@ def test_send_takes_the_text_from_stdin_and_follows_the_device(
     assert opened(hub, request) == {"text": CANARY}  # sealed to the device: the line end of stdin is not part of it
     assert "canary" not in json.dumps(kept["envelope"])
     assert "canary" not in json.dumps(started)
-    respond(hub, request, {"step": "sent", "chats": 2, "failed": 1}, final=True)
+    respond(hub, request, {"step": "sent", "chats": 2, "failed": 0}, final=True)
     code, done = tool.run("telegram", "send", "--request", request)
     assert code == 0, done
     assert (done["request_id"], done["device_id"], done["state"]) == (request, device, "sent")
-    assert (done["chats"], done["failed"]) == (2, 1)
+    assert (done["chats"], done["failed"]) == (2, 0)
+    assert "refused" not in done
+
+
+def test_a_text_that_reached_only_some_chats_is_no_plain_success(
+    tool: Tool, hub: HubFake, account: User, inbox: Inbox
+) -> None:
+    served(tool, hub, account)
+    relay_of(hub).script["telegram.message"] = [[({"step": "sent", "chats": 2, "failed": 1}, True)]]
+    code, done = tool.run("telegram", "send", stdin=CANARY)
+    assert (code, done["state"], done["chats"], done["failed"]) == (1, "sent", 2, 1)
+    assert [(item["step"], item["error"], item["reason"], item["chats"]) for item in done["refused"]] == [
+        ("chats", "device_request_failed", "chats_failed", 1)
+    ]
+    assert "canary" not in json.dumps(done)
 
 
 def test_send_answers_at_once_when_the_device_does(tool: Tool, hub: HubFake, account: User, inbox: Inbox) -> None:

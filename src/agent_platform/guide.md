@@ -3657,6 +3657,8 @@ goes when the agent is revoked.
 That is an answer, not a refusal: your right is untouched, and messages arrive once a device serves the channel.
 `telegram send` takes one text on stdin (1 to 16000 characters, never an argument) and hands it to the device that
 serves the channel, which sends it to every linked chat and answers `sent` with the counts `chats` and `failed`.
+A text that reached only some of the linked chats is `sent` with that part named in `refused` (step `chats`), and the
+command ends with the exit code 1.
 Without a serving device it answers `no_device` with the reason `no_orchestrator`, without a bot `not_found` with
 `no_telegram_bot`; neither says anything about your right.
 A failure of the device is `device_request_failed` with its `failure`: `credential_missing` (the device does not serve

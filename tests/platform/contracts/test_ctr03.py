@@ -196,6 +196,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "ADR-4550",  # what the App reported on a commit: the CI controller asks the hub after a lost answer
         "HOT-33",  # point 16: a device asks which account writes a core repository
         "PR-3714",  # ADR-092 section 2: a device claims the renewal of a subscription login before it asks the provider
+        "ADR-5556",  # the serving device hands the sealed Telegram messages for an agent with full access to the hub
     )
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}
     assert {e["path"] for e in rows} | later >= {
