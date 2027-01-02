@@ -51,8 +51,10 @@ Status: Accepted (2027-01-01), to repair a finding by rule E-101 that a later re
    The named job asks its loop for its next pass at the earliest such time of all rows (`agent_hub.jobs.next_pass`: one wait of the loop set to that moment, not a poll) and computes the row then.
    So `quota_used_up` with a past `until`, or a deferral that has ended, is replaced at that moment, and `computed_at` says from when the answer is.
    The loop waits from the end of a pass, so the pass asks for what is left of that time at its end, not at its beginning; a time that passed meanwhile is a pass at once.
-   Both jobs store rows, and only the named job waits for a time: `models.lists` wakes it at the commit of a row that names an earlier time than the one the named job waits for, before the pause and the pairs that follow in its pass, and the woken pass then waits for that time.
-   The named job says in the memory of the process until when it waits at the latest, and nothing while one of its passes runs, when every such time wakes it; the loop keeps a wake during a pass.
+   Both jobs store rows, and only the named job waits for a time: the earliest time a stored row names that no pass of the named job has taken yet is kept in the memory of the process, and a job that stores a row with an earlier one sets it.
+   `models.lists` wakes the named job at the commit of such a row, before the pause and the pairs that follow in its pass; that holds for every such row, also for a second one of the same pass after the named job has computed the first.
+   A pass of the named job forgets a known time that has come when it asks for what is due, and sets it anew from the stored rows when it ends; the loop keeps a wake during a pass.
+   No pause of the named job goes past the known time (decision 15).
 5. **A choice is never decided from the stored list.**
    `PUT /v1/tasks/{task}/model` and the creation of a task read the catalog, the pin and the accesses themselves, as before.
    A model the stored list still calls selectable and the data no longer allows is refused there.
@@ -125,14 +127,18 @@ Status: Accepted (2027-01-01), to repair a finding by rule E-101 that a later re
     After an outage of the jobs longer than five minutes the rows from before it are answered to nobody until they are computed again, as before.
     The first mark of a hub sets `since` five minutes before its own time, so exactly the rows the age answered until then stay answered.
     The frame of decision 7 and the log line of decision 9 judge a row by the same rule.
-15. **What a pass of the named job takes is a batch of its own, and the youngest batch comes first** (amendment of 2027-01-02, after findings of the same review and of the review of #5584).
-    The named job takes what was named as one batch, with the time it was taken at, and works on it until a pass finds no more of it.
-    What is named meanwhile is a batch of its own and never joins one a pass found rows of, so a row the job computed is not due again because other names arrived, and every batch ends.
-    A pass asks for the youngest batch first, with half of the pairs it may still take, and for the oldest with the rest, one statement per batch: what was named last is computed by the next pass, whatever an older batch still needs, and the oldest still goes on in every pass.
-    A pass in which rows are named ends after the pair it computes and is followed at once by the pass that takes them, so a new name waits for one pair and not for the up to 40 pairs and pauses of a pass.
-    A kept change of a person wakes the job without a name and is found by the pass after the running one, as before.
-    There are at most 4 batches; beyond them the youngest takes the new names with the time of that pass, and its rows are computed once more.
-    What waits behind the oldest batch is bounded as the names nobody took are: beyond 10,000 names every row is asked for instead.
+15. **The named job never pauses past work that is known, and what it takes is a batch of its own** (amendment of 2027-01-02, after findings of the same review and of the reviews of #5584).
+    One rule holds for every pause of the named job: it ends at the earliest time a stored row names (decision 4), and after it the job looks whether rows were named, a change of a person was kept or that time has come.
+    A pass works in rounds: a round takes what was named, asks for what is due and computes it, and it ends after the pair during whose pause such work arrived; the next round of the same pass begins at once with that work in front.
+    So a new name, a kept change and a time that has come each wait for one pair, whatever the pass was doing, and not for the up to 40 pairs and pauses of a pass.
+    The cases this one rule holds: a near time the sweep stores during one of its passes; two such times in one pass of the sweep; a time that arrives while the named job pauses; an organization named while a batch is in flight; a steady stream of names; and that finished work is never computed again.
+    What a round takes is a batch of its own, with the time it was taken at, and it never grows or joins another one: a row the job computed is not due again because other names arrived, and every batch ends with the round that finds no more of it.
+    The number of batches has no bound that would merge two of them; what waits behind the oldest batch is bounded as the names nobody took are, and beyond 10,000 names every row is asked for instead.
+    The order of a round: first the rows whose time has come and the kept changes, then the batches from the newest to the older ones, each with half of the pairs the pass may still take, and one of every 4 pairs the job computes is of the oldest batch.
+    What was named last is therefore computed next, and the oldest batch goes on under a steady stream of names until it is through and the next one is the oldest.
+    A round asks with one statement for the urgent pairs and one per batch, for at most 4 batches: the 3 newest and the oldest; a batch between them waits until newer ones are through or it is the oldest.
+    A pair a pass stored is not computed again by the same pass for a kept change its row already holds: only when the time its new row names has come, when a further change is kept, or by the pass that follows the margin of such a change.
+    The sweep keeps its pause after each pair and ends no pass early: where the runner has a single thread for both jobs, a pass of the sweep still holds up the named job for its up to 40 pairs, which this decision does not change.
 
 ## Consequences
 

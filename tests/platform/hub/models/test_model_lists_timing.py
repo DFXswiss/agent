@@ -25,7 +25,8 @@ ago, and `PENDING` rows of sessions in `hub.access_pending`.
 **What the plans say.** `lists.NEXT_DUE` reads the earliest time by the partial index `org_model_list_due`, and the
 search of the showing organizations reads `hub.access_candidate` by `access_candidate_owner` and the members of a named
 organization by the primary key of `hub.org_member` (migration `20270101235528_model_list_indexes`): none of them reads
-a table by a sequential scan. A person's kept changes are read by `access_pending_personal`, once for every member.
+a table by a sequential scan. A person's kept changes are read by `access_pending_personal`, once for every member,
+by the call of `lists.NAMED` without a name alone.
 `lists.DUE` and `lists.NAMED` themselves read every active human member of every organization and every stored row in
 each call (`WALKED`): a member without a row is found only by comparing both tables, and the conditions of
 `lists.NAMED` are alternatives over both. Their time grows with the members of the hub; their figures are the subject
@@ -248,9 +249,11 @@ def _due(now: datetime, *, everyone: bool) -> dict[str, Any]:
 
 
 def _named(now: datetime, **names: list[Any]) -> dict[str, Any]:
-    """The values of `lists.NAMED` as `lists.Named._due` names them, with the names given taken at `now`."""
+    """The values of `lists.NAMED` as `lists.Named._rows` names them: the names given as a batch taken at `now`, or
+    without a name the urgent pairs."""
     return {
         "now": now,
+        "urgent": not names,
         "asked": now if names else None,
         "orgs": names.get("orgs", []),
         "users": names.get("users", []),
@@ -313,7 +316,8 @@ def _read_plans(connection: psycopg.Connection[Any], now: datetime, due: Values,
             # the prepared candidates and a person's kept changes are never walked
             assert "Seq Scan on access_candidate" not in plan, plan
             assert "Seq Scan on access_pending" not in plan, plan
-            assert "access_pending_personal" in plan, plan
+            if name == "NAMED, nothing named":  # only the urgent pairs read the kept changes
+                assert "access_pending_personal" in plan, plan
 
 
 def _found(connection: psycopg.Connection[Any], now: datetime, due: Values, named: Values) -> None:

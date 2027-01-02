@@ -46,10 +46,13 @@ SUBSCRIPTION_USED_UP = ("subscription", "quota_used_up")
 
 @pytest.fixture(autouse=True)
 def nothing_asked() -> Iterator[None]:
-    """What the signals named lives in the process: no test leaves it to the next one."""
-    listnames.ASKED.take(), listnames.ASKED.take_everyone()
+    """What the signals named, and the earliest time the jobs know, live in the process: no test leaves them to the
+    next one."""
+    listnames.ASKED.take(), listnames.ASKED.take_everyone(), listnames.ASKED.take_personal()
+    lists.NEAREST.forget()
     yield
-    listnames.ASKED.take(), listnames.ASKED.take_everyone()
+    listnames.ASKED.take(), listnames.ASKED.take_everyone(), listnames.ASKED.take_personal()
+    lists.NEAREST.forget()
 
 
 @pytest.fixture(autouse=True)
@@ -877,7 +880,7 @@ def test_a_named_organization_stands_for_those_that_show_a_record_of_it_or_its_m
         """The pairs of a pass of the named job after an entry of the organization's log."""
         job = lists.Named()
         lists.on_moved(SIGNAL, {"org": source})
-        return {(org, user) for org, user, _computed in job._due(keys.hub, keys.hub.clock())[0]}
+        return {(org, user) for org, user, _computed in job._due(keys.hub, keys.hub.clock())}
 
     def shows(owner: str) -> None:
         """The other organization's prepared list holds a record of `owner`, and no other one."""
@@ -930,7 +933,7 @@ def test_an_entry_of_an_organizations_log_names_every_row_of_its_members(keys: K
     theirs = (UUID(other), UUID(writer.id))
 
     def due() -> set[Pair]:
-        return {(org, user) for org, user, _computed in lists.Named()._due(keys.hub, keys.hub.clock())[0]}
+        return {(org, user) for org, user, _computed in lists.Named()._due(keys.hub, keys.hub.clock())}
 
     lists.on_moved(SIGNAL, {"org": new_id()})  # an organization the person is no member of
     assert theirs not in due()
@@ -1276,9 +1279,11 @@ def test_a_time_the_sweep_stores_before_the_one_the_named_job_waits_for_wakes_th
     named = lists.Named()
     keys.hub.clock.advance(lists.EVERY.total_seconds())
     assert _pass(keys, named) == 0
-    # no row names a time: the named job waits for its period, and says until when
+    # no row names a time within its period: the named job waits for that, and what it knows is far away or nothing
     assert asked == []
-    assert lists.ARMED_AT[0] == keys.hub.clock() + lists.EVERY
+    far = lists.NEAREST.at()
+    assert far is None or far > keys.hub.clock() + lists.EVERY
+    woken.clear()  # the first row of a hub that names a time woke the job as well
     soon = keys.hub.clock() + timedelta(seconds=30)
     _record(keys, writer.id, "claude_subscription")
     _quota(keys, writer.id, "five_hour", 100, soon)
@@ -1290,20 +1295,21 @@ def test_a_time_the_sweep_stores_before_the_one_the_named_job_waits_for_wakes_th
     # the woken pass finds nothing to compute and waits for that time
     assert _pass(keys, named) == 0
     assert asked == [(lists.NAMED_NAME, 30.0)]
-    assert lists.ARMED_AT[0] == soon
+    assert lists.NEAREST.at() == soon
     # every row is computed again and names the same time: the named job waits for it already
     lists.on_moved(SIGNAL, {"platform": 7})
     keys.hub.clock.advance(1)
     assert _pass(keys, sweep) == len(_pairs(keys))
     assert woken == [lists.NAMED_NAME]
-    # while a pass of the named job runs nobody knows what it will wait for: the first time the sweep stores wakes
-    # it, and so does each earlier one after it
-    lists.ARMED_AT[0] = None
+    # once no time is known any more the first one the sweep stores wakes the job again, and so does each earlier
+    # one after it, down to the earliest
+    lists.NEAREST.forget()
     lists.on_moved(SIGNAL, {"platform": 7})
     keys.hub.clock.advance(1)
     assert _pass(keys, sweep) == len(_pairs(keys))
     assert len(woken) > 1
     assert set(woken) == {lists.NAMED_NAME}
+    assert lists.NEAREST.at() == soon
 
 
 def test_the_wait_for_a_time_a_row_names_is_what_is_left_of_it_when_the_pass_ends(
@@ -1327,22 +1333,26 @@ def test_the_wait_for_a_time_a_row_names_is_what_is_left_of_it_when_the_pass_end
     assert job(keys.hub, sleep=lambda _seconds: keys.hub.clock.advance(0.5)) == len(mine)
     assert keys.rows("SELECT DISTINCT due_at FROM hub.org_model_list WHERE user_id = %s", writer.id) == [(soon,)]
     assert asked == [(lists.NAMED_NAME, 2.0)]
-    assert lists.ARMED_AT[0] == soon
-    # the pass that follows the margin of a kept change is counted from the row's time as well
+    assert lists.NEAREST.at() == soon
+    # the pass that follows the margin of a kept change is counted from the row's time as well; the time the rows
+    # named has passed by then, so the pass computes each of them once, for that time and for the name alike
     asked.clear()
     resets = "UPDATE hub.quota_snapshot SET resets_at = %s WHERE owner_id = %s"
     keys.execute(resets, keys.hub.clock() + timedelta(hours=1), writer.id)
     lists.on_moved(SIGNAL, {"owner": writer.id})
-    keys.hub.clock.advance(1)
+    keys.hub.clock.advance(3)
     assert job(keys.hub, sleep=lambda _seconds: keys.hub.clock.advance(0.5)) == len(mine)
     assert asked == [(lists.NAMED_NAME, lists.FOLLOW_SECONDS - took)]
-    # a time that passed while the pass ran is a pass at once
+    # a time that comes while the pass runs is computed by that pass, after the pair in work: the first row names a
+    # release a quarter of a second ahead, the pause after it goes past that, and the row is computed again at once
     asked.clear()
-    keys.execute(resets, keys.hub.clock() + timedelta(seconds=1.25), writer.id)
+    passed = keys.hub.clock() + timedelta(seconds=1.25)
+    keys.execute(resets, passed, writer.id)
     lists.on_moved(SIGNAL, {"owner": writer.id})
     keys.hub.clock.advance(1)
-    assert job(keys.hub, sleep=lambda _seconds: keys.hub.clock.advance(0.5)) == len(mine)
-    assert asked == [(lists.NAMED_NAME, 0.0)]
+    assert job(keys.hub, sleep=lambda _seconds: keys.hub.clock.advance(0.5)) == len(mine) + 1
+    assert (passed,) not in keys.rows("SELECT DISTINCT due_at FROM hub.org_model_list WHERE user_id = %s", writer.id)
+    assert asked == [(lists.NAMED_NAME, lists.FOLLOW_SECONDS - took)]
 
 
 def test_names_that_arrive_while_a_batch_is_in_flight_wait_as_the_next_batch(
@@ -1422,13 +1432,13 @@ def test_what_waits_behind_the_oldest_batch_stays_bounded(keys: Keys, monkeypatc
     assert listnames.ASKED.take_everyone() is True
 
 
-def test_an_organization_named_while_a_batch_is_in_flight_is_computed_by_the_next_pass(
+def test_an_organization_named_while_a_batch_is_in_flight_is_computed_after_the_pair_in_work(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """KONZEPT E-105: a pass works on the rows of one organization when another one is named, whose member waits for
-    the list. The pass ends after the pair it computes, and the next one computes that member's rows first and then
-    goes on with the batch in flight, each of whose rows is computed once (red before: the new name waited until
-    the batch in flight was through, each of its full passes 40 pauses long)."""
+    the list. The round ends after the pair in work, and the next round of the same pass computes a row of that
+    member next and goes on with the batch in flight, each of whose rows is computed once (red before: the new name
+    waited until the batch in flight was through, each of its full passes 40 pauses long)."""
     mine = _concerned(keys, keys.org)
     other = _strange_org(keys)
     theirs = _concerned(keys, other)
@@ -1439,6 +1449,24 @@ def test_an_organization_named_while_a_batch_is_in_flight_is_computed_by_the_nex
     job = lists.Named()
     asked: list[tuple[str, float]] = []
     monkeypatch.setattr(lists, "next_pass", lambda name, seconds: asked.append((name, seconds)))
+    computed = _computing(monkeypatch)
+
+    def pause(_seconds: float) -> None:
+        if len(computed) == 1:  # the other organization is named while the first pair of the pass pauses
+            lists.on_moved(SIGNAL, {"org": str(other)})
+
+    lists.on_moved(SIGNAL, {"org": keys.org})
+    assert job(keys.hub, sleep=pause) == len(mine) + len(theirs)
+    assert computed[0] == mine[0]
+    assert computed[1] in theirs  # the member who waits is next, whatever is left of the batch in flight
+    assert sorted(computed) == sorted(mine + theirs)
+    assert job.batches == []
+    # everything is through: the pass asks only for the one that follows the margin of a kept change
+    assert asked == [(lists.NAMED_NAME, lists.FOLLOW_SECONDS)]
+
+
+def _computing(monkeypatch: pytest.MonkeyPatch) -> list[Pair]:
+    """The pairs the jobs compute from now on, in their order."""
     computed: list[Pair] = []
     real = lists.compute
 
@@ -1446,22 +1474,227 @@ def test_an_organization_named_while_a_batch_is_in_flight_is_computed_by_the_nex
         computed.append((org, user))
         return real(connection, org, user, shared)
 
-    def pause(_seconds: float) -> None:
-        if len(computed) == 1:  # the other organization is named while the first pair of the pass pauses
+    monkeypatch.setattr(lists, "compute", compute)
+    return computed
+
+
+class _Loop:
+    """The loop of the named job as the runner keeps it, on the hub clock of the test: a wake begins a pass at the
+    next turn, and so does the time the last pass asked for (`next_pass`)."""
+
+    def __init__(self, keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.keys, self.job = keys, lists.Named()
+        self.woken = False
+        self.at: datetime | None = None
+        self.passes: list[tuple[datetime, int]] = []
+        """The hub clock and the rows stored of every pass so far."""
+        monkeypatch.setattr(lists, "wake", self.wake)
+        monkeypatch.setattr(lists, "next_pass", self.next_pass)
+
+    def wake(self, name: str) -> bool:
+        assert name == lists.NAMED_NAME
+        self.woken = True
+        return True
+
+    def next_pass(self, name: str, seconds: float) -> None:
+        if name == lists.NAMED_NAME:
+            self.at = self.keys.hub.clock() + timedelta(seconds=seconds)
+
+    def turn(self) -> None:
+        """Begin the pass that is due at the hub clock, if one is."""
+        now = self.keys.hub.clock()
+        if self.woken or (self.at is not None and self.at <= now):
+            self.woken, self.at = False, None
+            self.passes.append((now, _pass(self.keys, self.job)))
+
+
+def test_a_second_near_time_of_the_same_pass_of_the_sweep_reaches_the_named_job_as_well(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """KONZEPT E-105, two times in one pass of the sweep: its first row names a release 0.3 s ahead, the named job is
+    woken, computes the row at that time and then waits for the pass that follows the margin, 5.5 s later. A later
+    row of the same pass of the sweep names a release in 3 s: the named job is woken again and waits for that time
+    (red before: the sweep remembered the first time for the whole pass and woke nobody for a later one, so the
+    second release came with the pass after the margin, seconds late)."""
+    sweep = _settled(keys)
+    loop = _Loop(keys, monkeypatch)
+    loop.woken = True
+    loop.turn()  # no row names a time: the named job waits for its period
+    assert (loop.passes, loop.at) == ([(keys.hub.clock(), 0)], None)
+    pairs = _pairs(keys)
+    first = pairs[0][1]
+    second = next(user for _org, user in reversed(pairs) if user != first)
+    began = keys.hub.clock()
+    near, later = began + timedelta(seconds=0.3), began + timedelta(seconds=3)
+    for user, resets in ((first, near), (second, later)):
+        _record(keys, str(user), "claude_subscription")
+        _quota(keys, str(user), "five_hour", 100, resets)
+    listnames.ASKED.take(), listnames.ASKED.take_everyone()  # written past every signal: the sweep alone finds it
+    lists.on_moved(SIGNAL, {"platform": 7})
+    pauses: list[float] = []
+
+    def pause(seconds: float) -> None:
+        """The first pause goes past the first release; the loop of the named job has its turn in every pause."""
+        pauses.append(seconds)
+        keys.hub.clock.advance(0.5 if len(pauses) == 1 else seconds)
+        loop.turn()
+
+    assert len(pairs) * lists.PAUSE_SECONDS < 2
+    assert sweep(keys.hub, sleep=pause) == len(pairs)
+    # the first release was computed when it came, in the first pause of the sweep
+    assert loop.passes[1] == (began + timedelta(seconds=0.5), 1)
+    assert keys.hub.clock() < later
+    due = "SELECT DISTINCT due_at FROM hub.org_model_list WHERE user_id = %s"
+    assert keys.rows(due, second) == [(later,)]
+    # and the named job waits for the second one, not for the pass after the margin
+    assert loop.at == later
+    keys.hub.clock.advance((later - keys.hub.clock()).total_seconds())
+    loop.turn()
+    assert loop.passes[-1][0] == later
+    assert loop.passes[-1][1] > 0
+    assert keys.rows(due, second) != [(later,)]
+
+
+def test_a_time_that_comes_while_the_named_job_pauses_reaches_the_member_who_waits_at_that_time(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, published: MemoryPublisher
+) -> None:
+    """KONZEPT E-105, the delivery: the named job works on the rows of one organization. During its first pause the
+    sweep stores the row of a person of another organization, whose quota is released 0.07 s later, and wakes the
+    job. The running pass does not pause past that time: it computes that row when the time has come, before what is
+    left of its batch, and the person's pages get the frame of that moment (red before: the wake named nothing, so
+    the pass went through the pause of every pair it had, 2 s in a pass of 40, and the release followed after it)."""
+    stranger = keys.bill.scene.stranger
+    mine = _concerned(keys, keys.org)
+    his = [pair for pair in _pairs(keys) if pair[1] == UUID(stranger.id)]
+    assert len(mine) > 2
+    assert his
+    assert set(his).isdisjoint(mine)
+    sweep = _settled(keys)
+    job = lists.Named()
+    woken: list[str] = []
+    monkeypatch.setattr(lists, "wake", _waker(woken))
+    monkeypatch.setattr(lists, "next_pass", lambda _name, _seconds: None)
+    computed = _computing(monkeypatch)
+    began = keys.hub.clock()
+    soon = began + timedelta(seconds=0.07)
+    old = "UPDATE hub.org_model_list SET computed_at = computed_at - interval '2 minutes' WHERE user_id = %s"
+
+    def pause(seconds: float) -> None:
+        if len(computed) == 1:
+            # past every signal the person's quota is used up until `soon`; the sweep finds the old rows and stores it
+            _record(keys, stranger.id, "claude_subscription")
+            _quota(keys, stranger.id, "five_hour", 100, soon)
+            keys.execute(old, stranger.id)
+            assert _pass(keys, sweep) == len(his)
+            assert woken == [lists.NAMED_NAME]
+        keys.hub.clock.advance(seconds)
+
+    lists.on_moved(SIGNAL, {"org": keys.org})
+    published.clear()
+    assert job(keys.hub, sleep=pause) == len(mine) + len(his)
+    # the first pair of the batch, the sweep's computation in its pause, the second pair: then the time has come,
+    # 0.02 s into a pause of 0.05 s, and the release is computed next, before what is left of the batch
+    count = len(his)
+    assert computed[0] == mine[0]
+    assert sorted(computed[1 : 1 + count]) == his
+    assert computed[1 + count] == mine[1]
+    assert computed[2 + count] in his
+    assert sorted(computed[2 + count :]) == sorted(his + mine[2:])
+    at = "SELECT DISTINCT computed_at FROM hub.org_model_list WHERE user_id = %s"
+    assert keys.rows(at, stranger.id) == [(soon,)]
+    frames = [data for _kind, user, data in _frames(published) if user == UUID(stranger.id)]
+    assert sorted(data["org_id"] for data in frames if data["computed_at"] == format_time(soon)) == sorted(
+        str(org) for org, _user in his
+    )
+
+
+def test_an_organization_named_while_many_batches_are_in_flight_is_computed_next(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, published: MemoryPublisher
+) -> None:
+    """KONZEPT E-105, many names in flight: four sets of names were taken one after another, each with rows still
+    due - three people and then their organization - when another organization is named whose one member changed
+    something and waits for the list. Its row is older than none of the others, and the pass takes few pairs. The
+    next pass computes that row first and the member's pages get the frame (red before: at four batches the new name
+    joined the youngest one, whose older rows filled the pairs of the pass, and the member waited for a later
+    pass)."""
+    stranger = keys.bill.scene.stranger
+    mine = _concerned(keys, keys.org)
+    other = _strange_org(keys)
+    theirs = _concerned(keys, other)
+    target = (other, UUID(stranger.id))
+    people = sorted({user for _org, user in mine}, key=str)[:3]
+    assert len(people) == 3
+    assert target in theirs
+    assert set(theirs).isdisjoint(mine)
+    _settled(keys)
+    # the rows of the batch in flight are the oldest, the member's row the oldest of its organization's names
+    age = "UPDATE hub.org_model_list SET computed_at = computed_at - %s::interval WHERE org_id = %s AND user_id = %s"
+    for org, user in mine:
+        keys.execute(age, "2 seconds", org, user)
+    keys.execute(age, "1 second", *target)
+    job = lists.Named()
+    monkeypatch.setattr(lists, "next_pass", lambda _name, _seconds: None)
+    monkeypatch.setattr(lists, "PAIRS", 2)
+    for person in people:
+        listnames.named(users=[person])
+        assert job._due(keys.hub, keys.hub.clock())  # taken as a batch of its own, and rows of it are due
+    lists.on_moved(SIGNAL, {"org": keys.org})
+    assert job._due(keys.hub, keys.hub.clock())
+    assert len(job.batches) == 4
+    keys.hub.clock.advance(1)
+    # the member's change, and the entry of the organization's log that names it
+    _record(keys, stranger.id, "claude_subscription")
+    _quota(keys, stranger.id, "five_hour", 100, keys.hub.clock() + timedelta(hours=1))
+    lists.on_moved(SIGNAL, {"org": str(other)})
+    computed = _computing(monkeypatch)
+    published.clear()
+    now = format_time(keys.hub.clock())
+    assert _pass(keys, job) == 2
+    assert computed[0] == target
+    assert computed[1] == mine[0]
+    assert ("user", UUID(stranger.id), {"org_id": str(other), "computed_at": now}) in _frames(published)
+    # and every row that was named is computed, none of them twice
+    while _pass(keys, job):
+        assert len(computed) == len(set(computed))
+    assert set(mine + theirs) <= set(computed)
+    assert job.batches == []
+
+
+def test_a_steady_stream_of_names_does_not_hold_up_the_oldest_batch(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another organization is named again in every pause of the job, so every round ends after one pair and has
+    rows of a newer batch in front. One of every `OLDEST_EVERY` pairs is of the oldest batch all the same, and each
+    of its rows is computed once (red before: what was named last always came first, and the rows of the batch in
+    flight waited for as long as the names kept arriving)."""
+    mine = _concerned(keys, keys.org)
+    other = _strange_org(keys)
+    theirs = _concerned(keys, other)
+    assert len(mine) > 2
+    assert theirs
+    assert set(theirs).isdisjoint(mine)
+    _settled(keys)
+    job = lists.Named()
+    monkeypatch.setattr(lists, "next_pass", lambda _name, _seconds: None)
+    computed = _computing(monkeypatch)
+    most = lists.OLDEST_EVERY * len(mine)
+
+    def pause(seconds: float) -> None:
+        keys.hub.clock.advance(seconds)
+        if len(computed) < most:
             lists.on_moved(SIGNAL, {"org": str(other)})
 
-    monkeypatch.setattr(lists, "compute", compute)
     lists.on_moved(SIGNAL, {"org": keys.org})
-    began = keys.hub.clock()
-    assert job(keys.hub, sleep=pause) == 1
-    assert computed == [mine[0]]
-    assert asked == [(lists.NAMED_NAME, 0.0)]
-    assert (job.names, job.asked) == (Names(orgs={UUID(keys.org)}), began)
-    # the next pass computes the rows of the member who waits first, then what is left of the batch in flight
-    keys.hub.clock.advance(1)
-    assert _pass(keys, job) == len(theirs) + len(mine) - 1
-    assert sorted(computed[1 : 1 + len(theirs)]) == theirs
-    assert sorted(computed[1 + len(theirs) :]) == mine[1:]
+    while len(computed) < most:
+        assert job(keys.hub, sleep=pause) > 0
+    # the first pair is of the batch in flight, which was alone then, and after it every fourth one
+    every = lists.OLDEST_EVERY
+    places = [place for place, pair in enumerate(computed) if pair in mine]
+    assert places == [0, *range(every - 1, every * (len(mine) - 1), every)]
+    # the stream ends: what is left is computed, every batch ends, and no row of the oldest one was computed twice
+    while _pass(keys, job):
+        pass
+    assert [pair for pair in computed if pair in mine] == mine
     assert job.batches == []
 
 
@@ -1488,9 +1721,9 @@ def test_a_near_time_the_sweep_stores_wakes_the_named_job_at_the_commit_of_its_r
 
     writer = keys.bill.scene.writer
     sweep = _settled(keys)
+    assert _pass(keys, lists.Named()) == 0  # the named job waits for its period: no row names a time within it
     monkeypatch.setattr(lists, "wake", wake)
     monkeypatch.setattr(lists, "put", put)
-    monkeypatch.setattr(lists, "ARMED_AT", [keys.hub.clock() + lists.EVERY])  # the named job waits for its period
     soon = keys.hub.clock() + timedelta(seconds=0.5)
     _record(keys, writer.id, "claude_subscription")
     _quota(keys, writer.id, "five_hour", 100, soon)

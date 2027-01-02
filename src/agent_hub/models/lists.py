@@ -33,17 +33,26 @@ wakes the job; its pass begins at once, and a burst of wakes is one pass every `
 - a time the row names has passed (`due_at`: the earliest release of a used-up quota or end of a deferral among its
   `until`, and the day a model is retired): the pass asks its loop for its next pass at the earliest such time of all
   rows (`agent_hub.jobs.next_pass`, one wait of the loop, no polling), so the state that follows is computed at that
-  moment. The wait is what is left of that time when the pass ends (`Named._timer`), and the sweep wakes the named
-  job at the commit of a row that names an earlier time than the one that job waits for (`ARMED_AT`), before the
-  pause and the pairs that follow, so the moment depends neither on the period of a job nor on the length of a pass.
+  moment. The wait is what is left of that time when the pass ends (`Named._timer`).
 
-What a pass takes is a batch of its own (`Batch`, `Named.batches`): it keeps its names and the time they were taken
-at until a pass finds no more of it, so a row it computed is never due again because other names arrived. A pass
-asks for the youngest batch first, with half of the pairs it may still take, and for the oldest with the rest: what
-was named last is computed by the next pass, whatever an older batch still needs. A pass in which rows are named
-ends after the pair it computes, and the next one begins at once and takes them, so a new name waits for one pair
-and not for a pass. There are at most `MOST_BATCHES` batches, and what waits behind the oldest is bounded as the
-names nobody took are (`listnames.MOST_KEPT`).
+**One rule for the pauses** (KONZEPT E-105). The named job never pauses past work that is known: a row that was
+named, a kept change of a person, or the earliest time a stored row names. Both jobs say that time in the memory of
+the process when they store a row that names an earlier one than any known (`NEAREST`), and the sweep wakes the named
+job at the commit of such a row, before its own pause and the pairs that follow. A pass of the named job works in
+rounds: a round takes what was named, asks for what is due and computes it, and after each pair it pauses for
+`PAUSE_SECONDS` or until the known time, whichever is earlier. When rows were named, a change was kept or that time
+has come, the round ends after that pair and the next one begins at once with that work in front. So such work waits
+for one pair, whatever the pass was doing, and the moment depends neither on the period of a job nor on the length
+of a pass, also when a second time follows the first within one pass of the sweep.
+
+**What was named is never computed twice, and nothing starves.** What a round takes is a batch of its own (`Batch`,
+`Named.batches`): it keeps its names and the time they were taken at until a round finds no more of it, and it never
+grows, so a row it computed is never due again because other names arrived. There is no bound on the number of
+batches that would merge two of them; what waits behind the oldest is bounded as the names nobody took are
+(`listnames.MOST_KEPT`). The order of a round (`Named._due`): the rows whose time has come and the kept changes
+first, then the batches from the newest to the older ones, and of every `OLDEST_EVERY` pairs the job computes one is
+of the oldest batch. What was named last is therefore computed next, and the oldest batch goes on under a steady
+stream of names until it is through and the next one is the oldest.
 
 In a hub process that runs no jobs the names go to the processes that do, over the PostgreSQL bus (`listnames`).
 ADR-5092 holds the table of every input of a row with the write that changes it, its event and the rows it names.
@@ -90,6 +99,7 @@ it. The right `org:member` is checked before, so nobody reads a row after leavin
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -185,14 +195,17 @@ NAMED = (
     " OR (m.principal_id IN (SELECT a.principal_id FROM hub.org_member a"
     " WHERE a.kind = 'user' AND a.org_id IN " + _NAMED_ORGS + ")"
     " AND EXISTS (SELECT 1 FROM hub.org o WHERE o.id = m.org_id AND o.private))))"
-    " OR l.due_at <= %(now)s OR EXISTS (SELECT 1 FROM hub.access_pending p WHERE p.user_id = m.principal_id"
-    " AND p.occasion IN ('owner', 'credential') AND p.requested_at >= l.computed_at - %(margin)s::interval))"
+    " OR (%(urgent)s::boolean AND (l.due_at <= %(now)s"
+    " OR EXISTS (SELECT 1 FROM hub.access_pending p WHERE p.user_id = m.principal_id"
+    " AND p.occasion IN ('owner', 'credential') AND p.requested_at >= l.computed_at - %(margin)s::interval))))"
     " ORDER BY l.computed_at NULLS FIRST, m.org_id, m.principal_id LIMIT %(count)s"
 )
-"""The pairs a write named, a kept change of the person concerns or whose time has passed (module docstring), with the
-time of the row each has. A named device stands for the organizations it is or was a member of. A named organization
-stands for the organizations that show a record of it or of its members as well (`_NAMED_WITH`): an entry of its log
-may change the verdict on such a record wherever it is released. An organization named by itself (`orgs`, not by a
+"""The pairs a write named and, with `urgent`, those a kept change of the person concerns or whose time has passed
+(module docstring), with the time of the row each has: a pass asks for the urgent ones alone, without a name, and for
+each batch of names without them. A named device stands for the organizations it is or was a member of. A named
+organization stands for the organizations that show a record of it or of its members as well (`_NAMED_WITH`): an
+entry of its log may change the verdict on such a record wherever it is released. An organization named by itself
+(`orgs`, not by a
 device, whose state is no part of a verdict) stands for every row of its human members, present and former, in
 whatever organization: the further records a person uses for the own sessions are shown in each of that person's
 organizations (`choice._mine`) and judged by the logs of all of them. Every named organization
@@ -236,11 +249,68 @@ SERVED = (
     "SELECT l.listed, l.computed_at FROM hub.org_model_list l"
     " WHERE l.org_id = %(org)s AND l.user_id = %(user)s AND " + ANSWERED.format(row="l")
 )
-ARMED_AT: list[datetime | None] = [None]
-"""The hub clock at which the named job of this process begins its next pass at the latest, as its last pass left it
-(`Named._timer`); None while a pass of it runs or none has ended. A pass of the sweep that stored a row which names an
-earlier time wakes the named job, whose pass then waits for that time (`Pass`): a wake while a pass runs is kept by
-the job's loop, so no such time is lost between the two."""
+
+
+class Nearest:
+    """The earliest time a stored row names that no pass of the named job has taken yet, in the memory of the process
+    and for both jobs (module docstring, "One rule for the pauses"). Every row stored with a time says it (`note`); a
+    pass of the named job forgets a time that has come when it begins to compute what is due (`taken`) and sets the
+    time anew from the database when it ends (`settle`)."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._at: datetime | None = None
+        self._notes = 0
+
+    def note(self, due: datetime) -> bool:
+        """A row was stored that names `due`; whether that is earlier than what was known, so the named job is to be
+        woken for it."""
+        with self._lock:
+            if self._at is not None and self._at <= due:
+                return False
+            self._at, self._notes = due, self._notes + 1
+            return True
+
+    def at(self) -> datetime | None:
+        with self._lock:
+            return self._at
+
+    def notes(self) -> int:
+        """How often an earlier time was noted: `settle` compares it with the number from before its read."""
+        with self._lock:
+            return self._notes
+
+    def come(self, at: datetime) -> datetime | None:
+        """The known time when it has come at `at`, else None."""
+        with self._lock:
+            return self._at if self._at is not None and self._at <= at else None
+
+    def within(self, at: datetime, most: float) -> float:
+        """The seconds a pass may pause at `at`: `most`, but never past the known time."""
+        with self._lock:
+            left = most if self._at is None else (self._at - at).total_seconds()
+        return max(0.0, min(most, left))
+
+    def taken(self, at: datetime) -> None:
+        """A pass of the named job asks at `at` for what is due: a known time that has come is its work now."""
+        with self._lock:
+            if self._at is not None and self._at <= at:
+                self._at = None
+
+    def settle(self, notes: int, found: datetime | None) -> datetime | None:
+        """The earliest time the stored rows name, as read after `notes` was taken: it is what is known from now on,
+        unless an earlier time was noted during the read, which then stays. What is known."""
+        with self._lock:
+            if self._notes == notes or self._at is None or (found is not None and found < self._at):
+                self._at = found
+            return self._at
+
+    def forget(self) -> None:
+        with self._lock:
+            self._at = None
+
+
+NEAREST = Nearest()
 
 
 def on_moved(_name: str, ids: Mapping[str, Any]) -> None:
@@ -437,6 +507,8 @@ def behind(now: datetime, rows: list[datetime | None], stored: int, full: bool, 
 
 
 Failed = dict[tuple[UUID, UUID], datetime]
+Due = tuple[UUID, UUID, datetime | None]
+"""A pair of an organization and a person that is due, with the time of the row it has."""
 
 
 NOT_STORED = Stored(told=False, missed=False, due=None)
@@ -471,6 +543,11 @@ def _own_owner(key: str) -> UUID | None:
         return UUID(limits.owned(key)[1])
     except ValueError:
         return None
+
+
+def _come(due: datetime | None, now: datetime) -> bool:
+    """Whether the time a row names has come at `now`."""
+    return due is not None and due <= now
 
 
 def _lasting(failed: Failed, now: datetime) -> Failed:
@@ -523,17 +600,14 @@ class Pass:
             self.everyone = False
             return 0
         shared = shared_at(context, now)
-        woken: datetime | None = None
         for org, user, computed, reason in pairs:
             kept = _stored(context, org, user, shared, self.failed)
             if kept is not None:
                 stored += 1
-                waited = [moment for moment in (ARMED_AT[0], woken) if moment is not None]
-                if kept.due is not None and all(kept.due < moment for moment in waited):
-                    # the row names a time before the one the named job waits for: that job is woken at the commit
-                    # of the row, before the pause and the pairs that follow, and its pass waits for that time instead
+                if kept.due is not None and NEAREST.note(kept.due):
+                    # the row names an earlier time than any known: the named job is woken at the commit of the row,
+                    # before the pause and the pairs that follow, and no pause of that job goes past that time
                     wake(NAMED_NAME)
-                    woken = kept.due
                 if kept.missed and reason == OLD and computed is not None:
                     # the safety net found what no event named: a defect of the event path (KONZEPT E-105 point 6)
                     age = int((now - computed).total_seconds())
@@ -558,13 +632,14 @@ class Batch:
 
     names: Names
     asked: datetime
-    """The hub clock of the pass that took the names: a row computed since is not due for them again."""
-    begun: bool = False
-    """Whether a pass found a row of it: from then on it takes no further name, which would need a new time."""
+    """The hub clock at which the names were taken: a row computed since is not due for them again. Neither the
+    names nor the time of a batch ever change."""
 
 
-MOST_BATCHES = 4
-"""The most batches of the named job at a time: each is one statement of a pass."""
+MOST_ASKED = 4
+"""The most batches one round of the named job asks for, each with one statement: the newest ones and the oldest."""
+OLDEST_EVERY = 4
+"""Of so many pairs the named job computes, one is of its oldest batch while that has rows left."""
 
 
 class Named:
@@ -576,7 +651,11 @@ class Named:
         self.failed: Failed = {}
         self.batches: list[Batch] = []
         """What was named and is not through yet, the oldest batch first: each keeps its names and the time they
-        were taken at until a pass finds no more of it."""
+        were taken at until a round finds no more of it."""
+        self.turn = 0
+        """The pairs computed so far, over all passes: every `OLDEST_EVERY`-th is of the oldest batch."""
+        self.done: dict[tuple[UUID, UUID], datetime | None] = {}
+        """The pairs the running pass stored, each with the time its new row names."""
 
     @property
     def names(self) -> Names:
@@ -597,20 +676,15 @@ class Named:
         return found
 
     def _take(self, now: datetime) -> tuple[Names, Batch | None]:
-        """Take what was named since the last pass, as a batch of its own with the time of this pass: a batch that a
-        pass found rows of never grows, so none of its rows is due again because other names arrived. A batch no pass
-        found a row of yet takes the names and the time instead, which resets nothing. Beyond `MOST_BATCHES` the
-        youngest batch takes them with the time of this pass, and its rows are computed once more. What was taken,
-        and the batch it went to."""
+        """Take what was named since the last round, always as a batch of its own with the time of this round: no
+        batch ever grows or gets a new time, so no row is due again because other names arrived. What was taken, and
+        its batch."""
+        if ASKED.take_personal():
+            self.done.clear()  # a change was kept since: it may be of a person whose row this pass stored already
         taken = ASKED.take()
         if not taken:
             return taken, None
         taken.users |= {owner for owner in map(_own_owner, taken.keys) if owner is not None}
-        last = self.batches[-1] if self.batches else None
-        if last is not None and (not last.begun or len(self.batches) >= MOST_BATCHES):
-            last.names.add(taken)
-            last.asked, last.begun = now, False
-            return taken, last
         self.batches.append(Batch(taken, now))
         return taken, self.batches[-1]
 
@@ -621,9 +695,34 @@ class Named:
             del self.batches[1:]
             listnames.named(everyone=True)
 
-    def _due(self, context: Any, now: datetime) -> tuple[list[tuple[UUID, UUID, datetime | None]], list[Batch]]:
-        """The pairs of this pass with the time of the row each has (`NAMED`, one statement per batch), and the
-        batches it takes every row that is left of. A named platform device stands for
+    def _rows(self, context: Any, now: datetime, batch: Batch | None, count: int) -> list[Due]:
+        """At most `count` pairs of a batch with the time of the row each has, or without a batch the urgent ones: a
+        kept change of a person and a row whose time has passed (`NAMED`, one statement)."""
+        names = Names() if batch is None else batch.names
+        named = {
+            "now": now,
+            "urgent": batch is None,
+            "asked": None if batch is None else batch.asked,
+            "orgs": list(names.orgs),
+            "users": list(names.users),
+            "keys": sorted(names.keys),
+            "devices": list(names.devices),
+            "margin": MARGIN,
+            "failed": [f"{org}/{user}" for org, user in self.failed],
+            "count": count,
+        }
+        with context.pool.connection() as connection, connection.transaction():
+            return [(org, user, computed) for org, user, computed in connection.execute(NAMED, named).fetchall()]
+
+    def _due(self, context: Any, now: datetime, most: int | None = None) -> list[Due]:
+        """The pairs of one round in their order, at most `most` (`PAIRS` without one), with the time of the row each
+        has. What was named meanwhile is taken first. Then the round asks, each with one statement and half of what
+        it may still take: for the urgent pairs, for the newest batches and at last for the oldest one, at most
+        `MOST_ASKED` batches. A batch of which nothing is left is through and forgotten. The urgent pairs come first
+        and the newer batches before the older ones, but every `OLDEST_EVERY`-th pair the job computes is of the
+        oldest batch, so that one goes on whatever is named, and each batch is the oldest in the end.
+
+        A named platform device stands for
         every row as well: the central executors among them serve the model traffic of every organization, so what
         one of them announces, and whether it is certified, decides what the devices of any organization open
         (`shared.TAKES_OWN`, `RELAY_ADMITS`, `model_credentials.store.has_usable`). The job asks its own database for
@@ -650,85 +749,95 @@ class Named:
             if row is not None and row[0]:
                 listnames.named(everyone=True)
         self._bound()
-        pairs: list[tuple[UUID, UUID, datetime | None]] = []
-        through: list[Batch] = []
+        most = PAIRS if most is None else most
         seen: set[tuple[UUID, UUID]] = set()
-        # the youngest batch first, each with half of what the pass may still take and the oldest with the rest: what
-        # was named last is computed by the next pass, and a batch that needs many passes still goes on in each
-        order: list[Batch | None] = list(reversed(self.batches))
-        if not order:
-            order.append(None)  # nothing is named: the rows whose time has passed and the kept changes alone
-        for place, asked in enumerate(order):
-            left = PAIRS - len(pairs)
+
+        def new(rows: list[Due]) -> list[Due]:
+            found = [row for row in rows if row[:2] not in seen]
+            seen.update(row[:2] for row in found)
+            return found
+
+        # a pair this pass computed is urgent again only when the time its new row names has come: a kept change
+        # counts for `MARGIN` after the row's time, and the pass that follows after `FOLLOW_SECONDS` is the one for it
+        urgent = self._rows(context, now, None, max(1, most // 2) + len(self.done))
+        front = new([row for row in urgent if row[:2] not in self.done or _come(self.done[row[:2]], now)])
+        for newer in self.batches[:0:-1][: MOST_ASKED - 1]:  # the newest first, without the oldest
+            left = most - len(front)
             if left <= 0:
                 break
-            count = left if place == len(order) - 1 else max(1, left // 2)
-            names = Names() if asked is None else asked.names
-            named = {
-                "now": now,
-                "asked": None if asked is None else asked.asked,
-                "orgs": list(names.orgs),
-                "users": list(names.users),
-                "keys": sorted(names.keys),
-                "devices": list(names.devices),
-                "margin": MARGIN,
-                "failed": [f"{org}/{user}" for org, user in self.failed],
-                "count": count,
-            }
-            with context.pool.connection() as connection, connection.transaction():
-                rows = connection.execute(NAMED, named).fetchall()
-            if asked is not None:
-                asked.begun = asked.begun or bool(rows)
-                if len(rows) < count:  # the pass takes every row that is left of it
-                    through.append(asked)
-            for org, user, computed in rows:
-                if (org, user) not in seen:
-                    seen.add((org, user))
-                    pairs.append((org, user, computed))
-        return pairs, through
+            rows = self._rows(context, now, newer, max(1, left // 2))
+            if not rows:
+                self.batches.remove(newer)
+            front += new(rows)
+        oldest: list[Due] = []
+        if self.batches:
+            rows = self._rows(context, now, self.batches[0], most)
+            if not rows:
+                del self.batches[0]
+            oldest = new(rows)
+        pairs: list[Due] = []
+        while len(pairs) < most and (front or oldest):
+            its_turn = (self.turn + len(pairs)) % OLDEST_EVERY == OLDEST_EVERY - 1
+            pairs.append(oldest.pop(0) if oldest and (its_turn or not front) else front.pop(0))
+        return pairs
 
-    def _timer(self, context: Any, now: datetime, *, again: bool) -> None:
+    def _timer(self, context: Any, now: datetime, *, last: datetime | None) -> None:
         """Ask the loop for the next pass at the earliest time a stored row names: the state that follows is computed
-        at that moment, by one wait of the loop and no polling. `again`: this pass computed rows, and a kept change of
-        a person committed while its row was computed is found only `MARGIN` after the row's time, so one pass
-        follows then; it asks for no further one when it finds nothing.
+        at that moment, by one wait of the loop and no polling. `last`: the time of the last rows this pass computed,
+        None when it computed none. A kept change of a person committed while its row was computed is found only
+        `MARGIN` after the row's time, so one pass follows then; it asks for no further one when it finds nothing.
 
         The loop waits from the end of the pass, so each wait is what is left of its time at the hub clock of this
-        call, not at `now`, the beginning of the pass: a time that passed meanwhile is a pass at once. What the loop
-        waits for at the latest is kept for the sweep (`ARMED_AT`)."""
+        call, not at `now`, the beginning of the last round: a time that passed meanwhile is a pass at once. The time
+        read here is what both jobs know from now on (`NEAREST`), unless a row stored during the read names an
+        earlier one."""
+        notes = NEAREST.notes()
         with context.pool.connection() as connection, connection.transaction():
             row = connection.execute(NEXT_DUE, (now,)).fetchone()
+        known = NEAREST.settle(notes, None if row is None else row[0])
         at = context.clock()
-        waits = [FOLLOW_SECONDS - (at - now).total_seconds()] if again else []
-        if row is not None and row[0] is not None:
-            waits.append((row[0] - at).total_seconds())
+        waits = [] if last is None else [FOLLOW_SECONDS - (at - last).total_seconds()]
+        if known is not None:
+            waits.append((known - at).total_seconds())
         wait = max(0.0, min([INTERVAL_SECONDS, *waits]))
-        ARMED_AT[0] = at + timedelta(seconds=wait)
         if wait < INTERVAL_SECONDS:  # a time no earlier than the period is the period the loop waits anyway
             next_pass(NAMED_NAME, wait)
 
     def __call__(self, context: Any, *, sleep: Callable[[float], None] = time.sleep) -> int:
-        """One pass on the hub clock; the number of rows stored."""
-        now, stored = context.clock(), 0
-        ARMED_AT[0] = None  # until this pass has asked for its next one, a time the sweep stores wakes the job
+        """One pass on the hub clock, in rounds (module docstring, "One rule for the pauses"); the number of rows
+        stored. A round takes what was named, asks for what is due in its order (`_due`) and computes it, and it ends
+        after the pair during whose pause rows were named, a person's change was kept or a time a row names has
+        come: the next round begins at once with that work in front. The pass ends when nothing is left or after
+        `PAIRS` pairs, and then the next one goes on at once."""
+        now, stored, computed = context.clock(), 0, 0
+        last: datetime | None = None
         self.failed = _lasting(self.failed, now)
-        pairs, through = self._due(context, now)
-        cut = False
-        if pairs:
-            shared = shared_at(context, now)
-            for place, (org, user, _computed) in enumerate(pairs):
-                stored += _stored(context, org, user, shared, self.failed) is not None
-                sleep(PAUSE_SECONDS)
-                if place + 1 < len(pairs) and ASKED.waits():
-                    # rows were named meanwhile: the pass ends here, and the next one takes them first (KONZEPT E-105)
-                    cut = True
+        self.done = {}
+        while computed < PAIRS:
+            now = context.clock()
+            NEAREST.taken(now)
+            plan = self._due(context, now, PAIRS - computed)
+            if not plan:
+                if self.batches:  # a batch was through, and one that waited behind it is asked for now
+                    continue
+                break
+            shared, last = shared_at(context, now), now
+            for org, user, _computed in plan:
+                kept = _stored(context, org, user, shared, self.failed)
+                computed += 1
+                self.turn += 1
+                if kept is not None:
+                    stored += 1
+                    self.done[org, user] = kept.due
+                    if kept.due is not None:
+                        NEAREST.note(kept.due)
+                sleep(NEAREST.within(context.clock(), PAUSE_SECONDS))
+                if ASKED.waiting() or NEAREST.come(context.clock()) is not None:
                     break
-        if not cut:  # a pass that ended early did not compute every row it found: its batches stay
-            self.batches = [batch for batch in self.batches if all(batch is not done for done in through)]
-        if cut or self.batches or len(pairs) >= PAIRS:
+        if computed >= PAIRS or self.batches:
             next_pass(NAMED_NAME, 0.0)  # more is due: the next pass goes on at once
-            return stored
-        self._timer(context, now, again=bool(pairs))
+        else:
+            self._timer(context, now, last=last)
         return stored
 
 
