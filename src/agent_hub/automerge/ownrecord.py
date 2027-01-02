@@ -98,11 +98,12 @@ def of_ids(ids: Any) -> Seen | None:
 
 def seen(connection: Connection, repo: UUID, number: int, record: UUID, head: str) -> Seen | None:
     """What the record's transaction sees of the pull request before it writes the review row (`STATE`); None for a
-    pull request the hub does not keep or one without a `changed_at`."""
+    pull request the hub does not keep. A row nothing changed yet has no `changed_at`: no facts are older than that, so
+    it counts as the beginning of time."""
     row = connection.execute(STATE, (repo, number)).fetchone()
-    if row is None or row[0] is None:
+    if row is None:
         return None
-    return Seen(record, head, row[0], str(row[1]))
+    return Seen(record, head, row[0] or _EPOCH, str(row[1]))
 
 
 def carry(connection: Connection, repo: UUID, number: int, found: Seen) -> bool:
