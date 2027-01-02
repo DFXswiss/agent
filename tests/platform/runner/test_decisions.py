@@ -74,6 +74,9 @@ def test_parse_keeps_the_leaves_of_their_form() -> None:
         {"vm_health": {"free_frac": 0.1}, "idle": {"session_s": 59, "vm_s": "1800", "mac_s": True, "browser_s": 600}}
     )
     assert found == {"idle.browser_s": 600}
+    # the hub still names the former size of a reserve for released runners: this one reads none
+    former = {"pool": {"session": 0, "workvm": 0}}
+    assert decisions.parse({**section(dict(decided.PLATFORM)), **former}) == dict(decided.PLATFORM)
     # a size is its cores with their RAM and disk, never one of them alone
     assert decisions.parse({"vm_size": {"cpus": 4, "memory_mib": 8192}}) == {}
     # the first program's default models: both or none, each a model ID (decisions/CLI-355.md decision 9)

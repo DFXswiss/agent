@@ -114,7 +114,7 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
   warn `unknown` (no daemon start of this version yet, or the store cannot be read); value `limit=<n>,need=<n>`.
 - `workvm_queue` (owner, 2026-12-03): ok `empty` / `moving`, fail `stuck` when a work VM request has waited longer
   than 60 s (value `waiting=<n>,oldest_s=<s>`, for `stuck` also `,granted_s=<s>`: the seconds since the queue last
-  granted a request its VM - new, pooled or resumed, `runner.sync_state` `workvm_granted`; `none` before the first;
+  granted a request its VM - new or resumed, `runner.sync_state` `workvm_granted`; `none` before the first;
   a fact the device reports, ADR-953: the runner release's preflight judges whether such a queue still moves); warn
   `unknown` without the store. The release's operational check runs it after the restart; the runner log names what
   held a request back (`runner.alert workvm_start_wait`).

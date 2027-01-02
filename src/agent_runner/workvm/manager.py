@@ -3034,9 +3034,8 @@ class WorkVms:
         """Every slot account is held while the host still has room (or `slot`, the own slot of a stopped VM, is held):
         the slot of the least recently used idle task or session VM (`idle`: no call, no job and not used for
         `decisions.idle.workvm_s` or no working session) is given back - the VM is stopped (`idle`), its disk stays.
-        The accounts only isolate; they
-        never hold a request back while an idle VM could give way (owner, 2026-12-03, the queue of up to six minutes
-        after a restart). True when a slot was freed."""
+        The accounts only isolate; they never hold a request back while an idle VM could give way (owner, 2026-12-03,
+        the queue of up to six minutes after a restart). True when a slot was freed."""
         for vm in await self.idle():
             if slot in (None, vm.slot) and await self.stop(vm, reason="idle", unless_busy=True):
                 self.deps.log(f"runner.workvm gave_slot slot={vm.slot} workvm_id={vm.id}")
