@@ -1075,46 +1075,9 @@ def test_a_notice_another_hub_writes_behind_an_ended_one_is_left_to_it(
 def test_an_end_waits_for_no_hub_that_writes_a_notice_and_waits_for_the_audit_chain(
     world: World, context: Any, frames: Heard, owner: psycopg.Connection[Any], caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Another hub has the turn of the branch for its green notice and waits for the audit lock. Red on the old state:
-    the end of the red one waited as long as that hub. Now its try is given back before anything is sent, and the green
-    one waits for the red one all the same."""
-    admin = member(world, "admin")
-    world.green("a")
-    with notices.collecting() as own:
-        broken(world, "b", "a")
-    red = notices._taken(context.pool, world.clock, own, ())
-    assert red is not None
-    world.push("c", "b")
-    world.check("c", types="success")
-    now, branch = world.clock.advance(60), world.id()
-
-    def other_hub() -> None:
-        with world.writer.transaction():
-            assert store.step(world.writer, branch, now) is not None
-
-    with ThreadPoolExecutor(max_workers=2) as threads:
-        with owner.transaction():
-            owner.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
-            writing = threads.submit(other_hub)
-            until_waiting(owner, writing)
-            assert not writing.done()
-            with pytest.raises(notices.TurnTaken):
-                threads.submit(notices._try, context.pool, red, world.clock).result(20)
-            assert not writing.done()
-        writing.result(20)
-    assert (states(world), sent(frames)) == ([("red", "open", 0), ("green", "open", 0)], [])
-    assert world.rows("SELECT tried_at, free_at FROM hub.core_branch_notice WHERE side = 'red'") == [(None, now)]
-    assert notices.deliver(context.pool, world.clock, own) == set()
-    assert states(world) == [("red", "sent", 1), ("green", "sent", 1)]
-    assert sent(frames) == [(BRANCH_RED, admin), (BRANCH_GREEN, admin)]
-    assert "notice found by the sweep" not in caplog.text
-
-
-def test_the_writer_of_a_notice_waits_for_no_hub_that_ends_the_one_before_it(
-    world: World, context: Any, frames: Heard, caplog: pytest.LogCaptureFixture
-) -> None:
-    """The other order: the hub that ends the red one has the turn and is about to commit. Red on the old state: the
-    writer of the green one waited for it. Now it writes nothing at all, neither the end of the phase nor its notice."""
+    """Another hub writes its green notice and waits for the audit lock. Red on the old state: it had the turn of the
+    branch meanwhile, so the red one could not go out. The end of the red one cannot see the green one, which its
+    writer then finds free to go."""
     admin = member(world, "admin")
     world.green("a")
     with notices.collecting() as own:
@@ -1127,6 +1090,43 @@ def test_the_writer_of_a_notice_waits_for_no_hub_that_ends_the_one_before_it(
 
     def other_hub() -> set[notices.Key]:
         with notices.collecting() as written, world.writer.transaction():
+            assert store.step(world.writer, branch, now) is not None
+        return written
+
+    with ThreadPoolExecutor(max_workers=2) as threads:
+        with owner.transaction():
+            owner.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+            writing = threads.submit(other_hub)
+            until_waiting(owner, writing)
+            assert not writing.done()
+            assert threads.submit(notices._try, context.pool, red, world.clock).result(20) is None
+            assert not writing.done()
+            assert sent(frames) == [(BRANCH_RED, admin)]
+        green = writing.result(20)
+    assert states(world) == [("red", "sent", 1), ("green", "open", 0)]
+    assert notices.deliver(context.pool, world.clock, green) == set()
+    assert states(world) == [("red", "sent", 1), ("green", "sent", 1)]
+    assert sent(frames) == [(BRANCH_RED, admin), (BRANCH_GREEN, admin)]
+    assert "notice found by the sweep" not in caplog.text
+
+
+def test_the_writer_of_a_notice_waits_for_no_hub_that_ends_the_one_before_it(
+    world: World, context: Any, frames: Heard, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The other order: the hub that sends the red one has the turn and has not ended it yet. Red on the old state: the
+    writer of the green one wrote neither the end of the phase nor its notice. The end then finds the green one."""
+    admin = member(world, "admin")
+    world.green("a")
+    with notices.collecting() as own:
+        broken(world, "b", "a")
+    red = notices._taken(context.pool, world.clock, own, ())
+    assert red is not None
+    world.push("c", "b")
+    world.check("c", types="success")
+    now, branch, green = world.clock.advance(60), world.id(), (red.red, notices.GREEN)
+
+    def other_hub() -> set[notices.Key]:
+        with notices.collecting() as written, world.writer.transaction():
             store.step(world.writer, branch, now)
         return written
 
@@ -1134,19 +1134,43 @@ def test_the_writer_of_a_notice_waits_for_no_hub_that_ends_the_one_before_it(
 
         def clock() -> datetime:
             """The end asks for its time once it has the turn."""
-            with pytest.raises(notices.TurnTaken):
-                threads.submit(other_hub).result(20)
+            assert threads.submit(other_hub).result(20) == {green}
             return now
 
-        assert notices._try(context.pool, red, clock) is None
-    assert states(world) == [("red", "sent", 1)]
-    light = world.light()
-    assert light is not None
-    assert light.state == "red"
-    notices.deliver(context.pool, world.clock, other_hub())
+        assert notices._try(context.pool, red, clock) == green
+    assert states(world) == [("red", "sent", 1), ("green", "open", 0)]
+    assert notices.deliver(context.pool, world.clock, {green}) == set()
     assert states(world) == [("red", "sent", 1), ("green", "sent", 1)]
     assert sent(frames) == [(BRANCH_RED, admin), (BRANCH_GREEN, admin)]
     assert "notice found by the sweep" not in caplog.text
+
+
+def test_a_round_asks_for_the_turns_only_when_it_has_notices_of_its_own(
+    world: World, context: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    member(world, "admin")
+    world.green("a")
+    with notices.collecting() as own:
+        broken(world, "b", "a")
+    asked: list[str] = []
+
+    @contextmanager
+    def recorded(pool: Any) -> Iterator[Any]:
+        with transaction(pool) as connection:
+
+            def execute(query: str, params: Any) -> Any:
+                asked.append(query)
+                return connection.execute(query, params)
+
+            yield SimpleNamespace(execute=execute)
+
+    monkeypatch.setattr(notices, "transaction", recorded)
+    assert notices.deliver(context.pool, world.clock) == set()
+    assert asked == [notices._CLAIM]
+    asked.clear()
+    monkeypatch.setattr(notices, "_try", lambda *_: None)
+    assert notices.deliver(context.pool, world.clock, own) == set()
+    assert asked == [notices._TURNS, notices._CLAIM, notices._CLAIM]
 
 
 @pytest.fixture
@@ -1237,7 +1261,16 @@ def test_a_round_that_fails_forgets_no_notice_it_stepped_back_from(
     assert (len(timed), passes.back, passes.backs) == (3, set(), 0)
 
 
-def test_a_verdict_without_the_turn_is_written_with_its_notice_soon(
+def woken(world: World, context: Any, passes: red_jobs.Passes, seconds: float = 60) -> None:
+    """A pass an event of the repository woke, in a thread, so one that waits fails the test; no sweep is due."""
+    world.clock.advance(seconds)
+    passes.swept_at = world.clock()
+    told.announce([world.repo])
+    with ThreadPoolExecutor(max_workers=1) as threads:
+        threads.submit(passes.run, context).result(20)
+
+
+def test_a_branch_that_flaps_while_its_turn_is_held_loses_no_phase_and_no_notice(
     world: World,
     context: Any,
     frames: Heard,
@@ -1246,26 +1279,137 @@ def test_a_verdict_without_the_turn_is_written_with_its_notice_soon(
     timed: list[float],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Another hub holds the turn of the branch that turns red. Red on the old state: the pass waited for it."""
+    """The branch turns green and then red again while another hub holds its turn. Red on the old state: the green
+    verdict was rolled back, so the second red went on with the first phase, and two notices were never written."""
     admin = member(world, "admin")
     world.green("a")
     passes = red_jobs.Passes()
     passes.run(context)
     world.push("b", "a")
     world.check("b", types="failure")
-    world.clock.advance(1)
-    told.announce([world.repo])
-    branch = world.id()
-    with ThreadPoolExecutor(max_workers=1) as threads, owner.transaction():
-        assert owner.execute(notices._ORDER, (branch,)).fetchone() == (True,)
-        threads.submit(passes.run, context).result(20)
+    woken(world, context, passes)
+    assert sent(frames) == [(BRANCH_RED, admin)]
+    with owner.transaction():
+        assert owner.execute(notices._ORDER, (world.id(),)).fetchone() == (True,)
+        world.push("c", "b")
+        world.check("c", types="success")
+        woken(world, context, passes)
+        assert states(world) == [("red", "sent", 1), ("green", "open", 0)]
+        world.push("d", "c")
+        world.check("d", types="failure")
+        woken(world, context, passes)
+        assert states(world) == [("red", "sent", 1), ("green", "open", 0), ("red", "open", 0)]
+        assert (len(passes.back), sent(frames)) == (2, [(BRANCH_RED, admin)])
+    passes.run(context)  # the next pass asked for; no sweep is due
+    assert states(world) == [("red", "sent", 1), ("green", "sent", 1), ("red", "sent", 1)]
+    assert sent(frames) == [(BRANCH_RED, admin), (BRANCH_GREEN, admin), (BRANCH_RED, admin)]
+    assert world.rows("SELECT ended_at IS NULL FROM hub.core_branch_red ORDER BY since") == [(False,), (True,)]
+    assert (timed, passes.back) == ([0.25, 0.5], set())
+    assert "notice found by the sweep" not in caplog.text
+
+
+def test_a_notice_written_behind_the_look_of_an_end_goes_out_with_the_next_short_pass(
+    world: World,
+    context: Any,
+    frames: Heard,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    timed: list[float],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Another hub ends the red notice and has looked for one that waited (`_FREE`), but has not committed. The pass
+    that writes the green one now still finds the red one open. Without the question for the turn nobody would send
+    the green one before a sweep."""
+    admin = member(world, "admin")
+    world.green("a")
+    passes = red_jobs.Passes()
+    passes.run(context)
+    with notices.collecting() as own:
+        broken(world, "b", "a")
+    red = notices._taken(context.pool, world.clock, own, ())
+    assert red is not None
+    world.push("c", "b")
+    world.check("c", types="success")
+    ending, green = notices._end, (red.red, notices.GREEN)
+
+    def then_written(connection: Any, notice: notices.Open, *, sent: bool, now: datetime) -> notices.Key | None:
+        freed = ending(connection, notice, sent=sent, now=now)
+        woken(world, context, passes)
+        assert states(world) == [("red", "open", 1), ("green", "open", 0)]
+        return freed
+
+    with monkeypatch.context() as beside:
+        beside.setattr(notices, "_end", then_written)
+        assert notices._try(context.pool, red, world.clock) is None  # it missed the green one
+    assert (states(world), sent(frames)) == ([("red", "sent", 1), ("green", "open", 0)], [(BRANCH_RED, admin)])
+    assert (passes.back, timed) == ({green}, [0.25])
+    world.clock.advance(0.25)
+    passes.run(context)  # no sweep is due
+    assert states(world) == [("red", "sent", 1), ("green", "sent", 1)]
+    assert sent(frames) == [(BRANCH_RED, admin), (BRANCH_GREEN, admin)]
+    assert (passes.back, timed) == (set(), [0.25])
+    assert "notice found by the sweep" not in caplog.text
+
+
+def test_a_notice_comes_soon_although_another_branch_used_up_the_retries(
+    world: World, context: Any, frames: Heard, owner: psycopg.Connection[Any], *, timed: list[float]
+) -> None:
+    """`develop` is held for longer than its repository is taken again, and then `staging` turns red while another hub
+    holds its turn. Red on the old state: the verdict on `staging` had no retry left and waited for the sweep."""
+    admin = member(world, "admin")
+    world.branch = "staging"
+    world.green("1")
+    world.branch = "develop"
+    world.green("a")
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.push("b", "a")
+    world.check("b", types="failure")
+    with owner.transaction():
+        owner.execute("SELECT 1 FROM hub.core_branch WHERE id = %s FOR UPDATE", (world.id(),))
+        for _ in red_jobs.RETRIES:
+            woken(world, context, passes)
+        assert passes.busy[world.repo][0] == len(red_jobs.RETRIES)
+        assert states(world) == []
+        timed.clear()
+        world.branch = "staging"
+        world.push("2", "1")
+        world.check("2", types="failure")
+        with owner.transaction(force_rollback=True):  # its end lets go of the turn alone
+            assert owner.execute(notices._ORDER, (world.id(),)).fetchone() == (True,)
+            woken(world, context, passes)
+        assert (states(world), sent(frames), timed) == ([("red", "open", 0)], [], [0.25])
+        world.clock.advance(0.25)
+        passes.run(context)  # no sweep is due
+        assert (states(world), sent(frames), timed) == ([("red", "sent", 1)], [(BRANCH_RED, admin)], [0.25])
+
+
+def test_a_verdict_is_written_without_the_turn_and_its_notice_goes_out_soon(
+    world: World,
+    context: Any,
+    frames: Heard,
+    owner: psycopg.Connection[Any],
+    *,
+    timed: list[float],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Another hub holds the turn of the branch that turns red. Red on the old state: the verdict waited as well."""
+    admin = member(world, "admin")
+    world.green("a")
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.push("b", "a")
+    world.check("b", types="failure")
+    with owner.transaction():
+        assert owner.execute(notices._ORDER, (world.id(),)).fetchone() == (True,)
+        woken(world, context, passes, 1)
     light = world.light()
     assert light is not None
-    assert (light.state, states(world), passes.held) == ("green", [], {branch})
-    assert timed == [0.25 + told.MARGIN]
+    assert (light.state, states(world), passes.held) == ("red", [("red", "open", 0)], set())
+    assert (timed, sent(frames)) == ([0.25], [])
     world.clock.advance(1)
-    passes.run(context)  # the reminder; no sweep is due
-    assert (states(world), sent(frames), passes.held) == ([("red", "sent", 1)], [(BRANCH_RED, admin)], set())
+    passes.run(context)  # the next pass asked for; no sweep is due
+    assert (states(world), sent(frames), timed) == ([("red", "sent", 1)], [(BRANCH_RED, admin)], [0.25])
     for _ in range(2):
         world.clock.advance(60)
         passes.run(context)

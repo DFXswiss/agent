@@ -222,6 +222,7 @@ def test_the_statements_of_a_notice_are_measured_at_production_volume(
         people = {"org": org, "repo": repo, "red": red}
         [(branch,)] = connection.execute("SELECT branch_id FROM hub.core_branch_red WHERE id = %s", (red,)).fetchall()
         order, free = notices._ORDER, notices._FREE
+        own: dict[str, Any] = {"reds": [red], "sides": [notices.RED]}
 
         def frames() -> Sequence[Any]:
             rows = rules.branch_rows(connection, BRANCH_RED, ref)
@@ -230,6 +231,7 @@ def test_the_statements_of_a_notice_are_measured_at_production_volume(
 
         found = {
             "_ORDER": _slowest(connection, lambda: connection.execute(order, (branch,)).fetchall(), "_ORDER"),
+            "_TURNS": _slowest(connection, asked(notices._TURNS, own), "_TURNS"),
             "_FREE": _slowest(connection, lambda: connection.execute(free, (now, branch)).fetchall(), "_FREE"),
             "_ABOUT": _slowest(connection, asked(notices._ABOUT, about), "_ABOUT"),
             "every": _slowest(connection, asked(notices._ABOUT, about | {"every": True}), "_ABOUT with every cause"),
@@ -245,7 +247,7 @@ def test_the_statements_of_a_notice_are_measured_at_production_volume(
         found |= _named(connection, branch) | _blocked(connection, branch, repo)
     people_told = ADMINS + 1
     one = dict.fromkeys(("_ORDER", "_FREE", "_ABOUT", "every", "_CLAIM", "_MINE", "_BACK"), 1)
-    one |= dict.fromkeys(("BLOCKERS", "UNSETTLED", "BLOCK"), 1)
+    one |= dict.fromkeys(("BLOCKERS", "UNSETTLED", "BLOCK"), 1) | {"_TURNS": 0}  # the turn is free
     many = {"_RESPONSIBLE": people_told, "rows": people_told, "frames": people_told}
     assert found == one | many | dict.fromkeys(("WAY", "MERGED", "both"), PULLS)
     assert _synchronized(pool, monkeypatch) == [True] * CALLS

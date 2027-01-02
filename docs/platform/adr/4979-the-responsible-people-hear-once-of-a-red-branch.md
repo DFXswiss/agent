@@ -58,11 +58,14 @@ A notice per commit would be no help either, because a red branch gets many comm
    The frames go out with the commit that writes `sent`, so a hub that stops has done both or neither.
    Each frame says when its count was read, so a hub that delivers it does not count again and no later message waits for that.
    One round tries a notice once, however long the try took; one that failed waits for a later round.
-   Writing a notice and ending one take turns on a branch, by a lock of the transaction.
-   So the one that ends a notice sees every later one, and sends at once the one that waited for it and no other.
-   Nobody waits for that turn (#5785), because a hub may hold it for as long as it waits for the lock of the audit chain: the database answers at once whether it is free.
-   A hub that writes a notice without the turn rolls the whole change of the phase back and judges the branch again after 0.25 s, then after 2, 4, 8 and 16 s, and then with the sweep.
-   A hub that sends one asks before it sends anything, gives its try back and comes again after 0.25, 0.5, 1, 2 and then every 4 s.
+   Who sends a notice has the turn of its branch until the end is committed, by a lock of the transaction, and sends at once the one that waited for it and no other.
+   Who writes a notice needs no turn (#5785), so the change of the phase and its notice are stored in any case, also when the branch turns again a moment later.
+   An end that began before that commit may not see the new notice, so the round behind the commit first asks whether the turn of the branch is free.
+   If it is, every such end is committed and the round finds the earlier notice ended, and every later end finds the new one.
+   If it is not, the hub keeps the notice as its own and comes again soon.
+   Nobody waits for the turn, because a hub may hold it for as long as it waits for the lock of the audit chain: the database answers at once whether it is free.
+   A hub that sends a notice asks before it sends anything, and gives its try back when the turn is taken.
+   In both cases it comes again after 0.25, 0.5, 1, 2 and then every 4 s.
    That uses up none of the five tries, and a later notice of the branch still waits for the earlier one, so red stays before green.
    Giving back sets `free_at` anew, so another hub leaves the notice to this one for ten seconds more.
    After five tries the notice is `failed`, with a second audit row and an error in the log; the row stays in each person's list.
@@ -91,12 +94,14 @@ A notice per commit would be no help either, because a red branch gets many comm
   Passes that events wake come between them and may try it again after 30 s, so about two minutes at the least.
 - Load, calculated from the code: one statement more per sweep, so one per minute, and two more after each notice that was tried to its end.
   A red phase costs about seven statements and one insert per person when it opens, and about six, one count and one message on the live bus per person to send; its end costs the same.
-  A turn another hub holds costs one short pass per try, with two small writes, so at most one every 4 s once the first four are over, and only while it is held.
+  A round with notices of its own asks for their turns in one statement more.
+  A turn another hub holds costs one short pass per try, with that question and at most two small writes per branch, so at most one pass every 4 s once the first four are over, and only while it is held.
   No model takes part.
 
 ## Alternatives
 
 - **Waiting for the turn with a time limit**: refused, each pass would still stand still that long, and every other branch with it.
+- **The turn for the writer as well, which rolls the change of the phase back without it**: refused, a branch that turns again before the next try would lose the phase and its notices for good.
 - **A list of recipients per repository**: refused, the role of an admin and the responsible task already say who it is, and a second list would have to be kept beside them.
 - **Telling every member**: refused, most of them can do nothing about it.
 - **`agent_hub.notifications.work.notify`**: refused, it writes only for a task and only while work management is on.

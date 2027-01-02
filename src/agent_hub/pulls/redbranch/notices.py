@@ -26,12 +26,15 @@ green again, each once per phase.
 - **Left behind**: a pass knows the notices it wrote itself (`collecting`) and sends them at once. Any other one that
   nobody tried it leaves for `OWN`, because its writer does the same. One that is there longer is a defect of that way
   and is logged. One that waited for an earlier notice of its branch is sent in the round that ended the earlier one, so
-  its time counts from then (`free_at`), whichever hub that was. Writing a notice and ending one take turns on a branch
-  (`_ORDER`): the end finds the notice written before it, or that one's writer finds the earlier one ended.
-- **Nobody waits for that turn**: another hub may hold it for as long as it waits for the lock of the audit chain. Who
-  does not get it steps back (`TurnTaken`) and the job does it again soon. The writer rolls its whole transaction back,
-  so the phase and its notice still come together. The sender gives its try back (`_BACK`) before it sent anything, so
-  it uses up none; the notice stays the first of its branch, and a later one still waits for it.
+  its time counts from then (`free_at`), whichever hub that was.
+- **No notice falls between two hubs**: who sends a notice has the turn of its branch (`_ORDER`) until its end is
+  committed. Who writes one needs no turn, so nothing holds back the phase it comes with. An end that began before the
+  writer's commit may not see the new notice. So the writer's round first asks whether the turn is free (`_TURNS`). If
+  it is, every such end is committed and the round finds the earlier notice ended, and every later end finds the new
+  one. If it is not, the job asks again soon.
+- **Nobody waits for that turn**: another hub may hold it for as long as it waits for the lock of the audit chain. A
+  sender that does not get it gives its try back (`_BACK`) before it sent anything, so it uses up none, and the job does
+  it again soon. The notice stays the first of its branch, and a later one still waits for it.
 
 `store` calls the three before it writes its own audit row: the first audit row of a transaction takes the lock of the
 whole chain, and no read for a notice runs while it is held.
@@ -86,13 +89,21 @@ _HOLD = (
     "INSERT INTO hub.core_branch_notice (red_id, side, org_id, at, state) VALUES (%s, 'red', %s, %s, 'held')"
     " ON CONFLICT DO NOTHING"
 )
-_ORDER = (
-    "SELECT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended('core_branch_notice:' || %s::uuid, 0))"
+_LOCK = "pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended('core_branch_notice:' || {}, 0))"
+"""The turn of a branch, for the transaction. It answers at once whether the transaction has it."""
+_ORDER = "SELECT " + _LOCK.format("%s::uuid")
+"""One transaction at a time sends a notice of a branch and writes its end (`_turn`). It comes after the row of the
+notice and before the lock of the audit chain."""
+_TURNS = (
+    "WITH k AS MATERIALIZED (SELECT o.red_id, o.side, e.branch_id FROM hub.core_branch_notice o"
+    " JOIN hub.core_branch_red e ON e.id = o.red_id WHERE o.state = 'open'"
+    " AND (o.red_id, o.side) IN (SELECT * FROM unnest(%(reds)s::uuid[], %(sides)s::text[]))),"
+    " b AS MATERIALIZED (SELECT DISTINCT branch_id FROM k),"
+    " t AS MATERIALIZED (SELECT branch_id, " + _LOCK.format("branch_id") + " AS free FROM b)"
+    " SELECT k.red_id, k.side FROM k JOIN t ON t.branch_id = k.branch_id WHERE NOT t.free"
 )
-"""One transaction at a time writes a notice of a branch or ends one. Without it an end could miss a notice that is
-written and not committed, and nothing would say since when that one waits no more. It answers at once whether the
-transaction has it (`_turn`). It comes after the row of the branch or of the notice and before the lock of the audit
-chain."""
+"""Those of the open notices `reds`, `sides` whose branch another transaction has the turn of. `MATERIALIZED` has each
+branch asked once, whatever the plan. The turns that were free end with this transaction."""
 _TAKE = (
     "INSERT INTO hub.core_branch_notice AS n (red_id, side, org_id, at, ref, told, state)"
     " VALUES (%(red)s, %(side)s, %(org)s, %(at)s, %(ref)s, %(told)s::uuid[], %(state)s)"
@@ -141,8 +152,8 @@ _FREE = (
 
 
 class TurnTaken(Exception):
-    """Another transaction writes or ends a notice of the branch at this moment: nothing was told or sent, and the
-    caller does it again soon (`agent_hub.pulls.redbranch.jobs`)."""
+    """Another transaction has the turn of the branch at this moment: nothing was sent, and the caller does it again
+    soon (`agent_hub.pulls.redbranch.jobs`)."""
 
 
 class About(NamedTuple):
@@ -222,18 +233,12 @@ def _audit(
     )
 
 
-def _turn(connection: Any, branch: UUID) -> bool:
-    """Take the turn of the branch for the transaction (`_ORDER`); False, at once, while another one has it."""
-    return bool(connection.execute(_ORDER, (branch,)).fetchone()[0])
-
-
 def _tell(connection: Any, side: str, about: About, people: Collection[UUID], reason: str, *, now: datetime) -> None:
-    """Write the notice for those of `people` who did not switch it off, unless this side was told before. `TurnTaken`,
-    which ends the transaction of the phase, while another one has the turn of the branch."""
+    """Write the notice for those of `people` who did not switch it off, unless this side was told before. It asks for
+    no turn: the lock `store.step` has on the branch keeps a second writer out, and `deliver` sees to an end that may
+    have missed the notice."""
     told = sorted(set(people) - preferences.switched_off(connection, people, PREFERENCE))
     row = {"red": about.red, "side": side, "org": about.org, "at": now, "ref": about.ref, "told": told}
-    if not _turn(connection, about.branch):
-        raise TurnTaken
     if connection.execute(_TAKE, row | {"state": "open" if told else "none"}).fetchone() is None:
         return
     written = _WRITTEN.get()
@@ -281,6 +286,21 @@ def closed(connection: Any, red: UUID, now: datetime) -> None:
 
 
 # --- after its commit ---
+
+
+def _turn(connection: Any, branch: UUID) -> bool:
+    """Take the turn of the branch for the transaction (`_ORDER`); False, at once, while another one has it."""
+    return bool(connection.execute(_ORDER, (branch,)).fetchone()[0])
+
+
+def _unsure(pool: Any, own: Collection[Key]) -> set[Key]:
+    """Those of the notices `own` that an end may not have seen which is not committed yet (`_TURNS`). Its transaction
+    is over before the first claim, which so reads what every other end wrote. Without `own` it asks nothing."""
+    if not own:
+        return set()
+    asked = {"reds": [red for red, _side in own], "sides": [side for _red, side in own]}
+    with transaction(pool) as connection:
+        return {(red, side) for red, side in connection.execute(_TURNS, asked).fetchall()}
 
 
 def _sent(connection: Any, notice: Open) -> bool:
@@ -355,8 +375,10 @@ def deliver(pool: Any, clock: Callable[[], datetime], own: Collection[Key] = ())
     own, however long the ones before it took. One whose end cannot be written is logged and holds up its own branch
     alone.
 
-    The notices it stepped back from (`TurnTaken`): the caller asks again soon, with them among its `own`."""
+    The notices it stepped back from (`TurnTaken`), and those of `own` it did not try while another transaction had the
+    turn of their branch (`_unsure`): the caller asks again soon, with them among its `own`."""
     mine, tried, held = set(own), set[Key](), set[Key]()
+    unsure = _unsure(pool, mine)
     while (notice := _taken(pool, clock, mine, tried)) is not None:
         key = (notice.red, notice.side)
         tried.add(key)
@@ -372,4 +394,4 @@ def deliver(pool: Any, clock: Callable[[], datetime], own: Collection[Key] = ())
             continue
         if freed is not None:
             mine.add(freed)
-    return held
+    return held | (unsure - tried)

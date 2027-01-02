@@ -18,9 +18,9 @@ way, since no later sweep finds it again.
 A branch another transaction holds is not waited for, neither to end its red phase nor to judge it. That transaction may
 end without a change and so without an announcement, so its repository is taken again after each of `RETRIES`, and then
 with the sweep. This is no announcement of the repository: what a pass finds meanwhile on another branch of it counts
-as any other find. Nor is the turn waited for in which the notices of a branch are written and ended (`notices._ORDER`):
-the verdict of a branch without it is taken again the first time after the first of `SOON`, and a notice after each of
-`SOON`, the last one repeated, until it got its turn.
+as any other find. Nor is the turn waited for in which a notice of a branch is sent and ended (`notices._ORDER`): the
+verdict is written without it, and its notice is taken again after each of `SOON`, the last one repeated, until the turn
+was free.
 
 A pass reads all its branches in the same few statements without a lock and judges them in the process. Only a branch
 whose verdict differs from what is stored is judged again under its lock and written, in a transaction of its own. One
@@ -64,8 +64,8 @@ QUEUED = timedelta(seconds=10)
 RETRIES = tuple(timedelta(seconds=seconds) for seconds in (1, 2, 4, 8, 16))
 """How long after each try a repository is taken again that another transaction held, itself or a branch of it."""
 SOON = (0.25, 0.5, 1.0, 2.0, 4.0)
-"""The seconds after which what lacked only the turn of its branch (`notices.TurnTaken`) is done again. Each is shorter
-than `notices.OWN`, for which other hubs leave such a notice to this one."""
+"""The seconds after which a notice that met a taken turn of its branch (`notices.deliver`) is taken again. Each is
+shorter than `notices.OWN`, for which other hubs leave such a notice to this one."""
 LOOKS = 2
 """How often a pass writes whether a repository is blocked and looks at it again after the commit."""
 Busy = dict[UUID, set[UUID]]
@@ -124,12 +124,11 @@ class Passes:
         the newest try asked for (`_retry`). The next pass takes them."""
         self.held: set[UUID] = set()
         """The branches another transaction held: what a pass found there is a find already, and only there."""
-        self.turns: set[UUID] = set()
-        """The repositories with a branch whose verdict lacked only the turn of its notices in this pass."""
         self.blocking: dict[UUID, dict[UUID, bool]] = {}
         """The branches that blocked each repository when a pass looked last (`store.blockers`)."""
         self.back: set[notices.Key] = set()
-        """The notices the last round stepped back from, or had to send when it failed; the next pass takes them."""
+        """The notices `notices.deliver` gave back in the last round, or had to send when it failed; the next pass takes
+        them."""
         self.backs = 0
         """How many rounds one after the other stepped back from a notice or failed."""
 
@@ -155,11 +154,11 @@ class Passes:
                 self._deliver(context, made.notices)
 
     def _deliver(self, context: Any, written: Collection[notices.Key]) -> None:
-        """Send the notices `written` by this pass and those left over; the next pass comes soon for one it stepped back
-        from, because whoever had the turn of its branch announces nothing. It is asked for as the one next pass and not
-        as a wake of its own: a pass an event brings meanwhile asks anew, and no second row of tries begins. A round
-        that fails counts as one that stepped back from all of them: one it sent already is not open, so it is not sent
-        again."""
+        """Send the notices `written` by this pass and those left over; the next pass comes soon for one that met a
+        taken turn of its branch, because whoever has that turn announces nothing. It is asked for as the one next pass
+        and not as a wake of its own: a pass an event brings meanwhile asks anew, and no second row of tries begins. A
+        round that fails counts as one that stepped back from all of them: one it sent already is not open, so it is not
+        sent again."""
         self.back = {*written, *self.back}
         try:
             self.back = notices.deliver(context.pool, context.clock, self.back)
@@ -235,7 +234,9 @@ class Passes:
         began or ceased to block since the last look (`blocking` is this one) does not explain itself. One does that
         this pass changed, one that is a find of its own, and one another transaction holds or held at the pass before
         (`held`), which may have brought its verdict - but not one that blocks by its CI alone, or did at the last look:
-        an event of the CI brings and ends that, and announces it."""
+        an event of the CI brings and ends that, and announces it. The accepted limit is one rare false line in the log:
+        the first verdict of another hub turns such a branch green while its CI still fails, for example by a check the
+        rule ignores, and that hub stops before it stored the figure."""
         found = set()
         for repo in differ:
             before, after = self.blocking.get(repo, {}), blocking.get(repo, {})
@@ -248,7 +249,7 @@ class Passes:
 
     def _judge(self, context: Any, one: store.Standing, now: datetime, busy: Busy) -> Judged | None:
         """Judge one branch and write what is new; None where nothing is, or where it failed. One another transaction
-        holds joins `busy`, and so does one whose notice has to wait for its turn."""
+        holds joins `busy`."""
         try:
             said = rules.decide(one.facts, now)
             if isinstance(said, rules.Wait) and said.until is not None:
@@ -262,8 +263,6 @@ class Passes:
             ):
                 if store.take(connection, one.id):
                     return Judged(said, store.step(connection, one.id, context.clock()), written, causes)
-        except notices.TurnTaken:  # rolled back whole: the verdict and its notice come together, soon
-            self.turns.add(one.repo_id)
         except Exception:
             LOG.exception("pulls.red_branches branch=%s not judged", one.id)
             return None
@@ -272,18 +271,15 @@ class Passes:
 
     def _retry(self, busy: Busy, now: datetime) -> None:
         """Keep the repositories another transaction held, themselves or a branch of theirs, and wake the job for
-        each after the next of `RETRIES`; after the last one only the sweep and other events bring it. The first try is
-        sooner where a verdict lacked only the turn of its notices."""
+        each after the next of `RETRIES`; after the last one only the sweep and other events bring it."""
         kept = {}
         for repo in busy:
             tries, at = self.busy.get(repo, (0, now))
             if at <= now and tries < len(RETRIES):
-                wait = timedelta(seconds=SOON[0]) if not tries and repo in self.turns else RETRIES[tries]
-                at, tries = now + wait, tries + 1
+                at, tries = now + RETRIES[tries], tries + 1
                 told.TOLD.remind(repo, at, now)
             kept[repo] = (tries, at)
         self.busy, self.held = kept, {branch for branches in busy.values() for branch in branches}
-        self.turns = set()
 
     def _block(self, context: Any, repos: list[UUID] | None, made: Made, busy: Busy) -> None:
         """Store which of `repos`, or of all, are blocked; `made.figures` gets those whose stored value was another one
