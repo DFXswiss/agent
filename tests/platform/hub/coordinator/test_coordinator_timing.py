@@ -925,7 +925,7 @@ def test_the_way_back_stays_below_100_ms(
     def taken() -> None:
         with transaction(pool) as connection:
             elsewhere = store._elsewhere(connection, task_id)
-        assert store._taken_over(elsewhere, cast(Any, found), None, now) == state
+        assert store._taken_from(elsewhere, cast(Any, found), None, now) == state
 
     def awaited() -> None:
         with transaction(pool) as connection:

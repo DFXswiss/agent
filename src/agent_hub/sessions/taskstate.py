@@ -415,24 +415,35 @@ def refresh_task(
     *,
     scheduling_reason: str | None = None,
     reopen: bool = False,
-    derived: Derived | None = None,
     turns_ended: Collection[UUID] = (),
 ) -> TaskRow:
     """Derive and store the task state with its waits and the meaning of its sessions, touch `last_activity_at`, record
     the `task` frame (module docstring).
 
     `scheduling_reason` is the scheduler's reason while the main session waits for a device; without it a task that
-    stays `scheduling` keeps its reason. A closed task is left alone unless `reopen` (a follow-up prompt). `derived`:
-    the derivation the caller read under the lock of the row (`settle_all`). `turns_ended`: the sessions whose turn ends
-    with the very transition this refresh follows (`agent_hub.sessions.transitions.record_all` alone names them).
+    stays `scheduling` keeps its reason. A closed task is left alone unless `reopen` (a follow-up prompt).
+    `turns_ended`: the sessions whose turn ends with the very transition this refresh follows
+    (`agent_hub.sessions.transitions.record_all` alone names them here, a push to `settle_all`).
     """
     if task.state == CLOSED and not reopen:
         attention.refresh(connection, task.id, now, effects)
         return task
-    if derived is None:
-        row = connection.execute(_DERIVE, {"task": task.id}).fetchone()
-        assert row is not None  # scalar subqueries: always one row
-        derived = _derived(connection, task, row, now, scheduling_reason)
+    row = connection.execute(_DERIVE, {"task": task.id}).fetchone()
+    assert row is not None  # scalar subqueries: always one row
+    derived = _derived(connection, task, row, now, scheduling_reason)
+    task, meant = _store_sent(connection, task, derived, now, actor=actor, effects=effects)
+    _session_frames(connection, task, meant(), effects)
+    effects.org_frame(task.org_id, "task", rows.task_json(connection, task.id) or {})
+    attention.refresh(connection, task.id, now, effects)
+    return _booked(connection, task, now, effects, turns_ended)
+
+
+def _store_sent(
+    connection: Connection, task: TaskRow, derived: Derived, now: datetime, *, actor: Actor, effects: Effects
+) -> tuple[TaskRow, Callable[[], dict[str, Meaning]]]:
+    """Write a derivation of the locked task: its state with a transition when it changed, its waits, its last activity
+    and the meaning of its sessions. The task as it is now, and the sessions whose meaning was written, whose answer
+    the returned call reads: in a pipeline the writes of several tasks cost one wait."""
     found = derived.state
     # a wait, a silent device and a stop by the model provider began before this write; while the state and its reason
     # stay, the oldest one may still have ended, and the task names the time of the one that holds now
@@ -440,26 +451,37 @@ def refresh_task(
     if (found.state, found.reason) != (task.state, task.state_reason):
         task = _write_state(connection, task, found.state, found.reason, now, actor=actor, effects=effects, since=since)
     values = (now, Jsonb(derived.waits), since, task.id)
-    if derived.sessions:
-        written = connection.execute(_KEEP_ALL, (Jsonb(derived.sessions), list(derived.sessions), *values)).fetchall()
-        _session_frames(connection, task, {str(row[0]): row[1] for row in written}, effects)
-    else:
+    if not derived.sessions:
         connection.execute(_KEEP, values)
-    effects.org_frame(task.org_id, "task", rows.task_json(connection, task.id) or {})
-    attention.refresh(connection, task.id, now, effects)
-    if task.state == IDLE:
-        # the task rests: its agent may have booked it as done in its last turn (HOT-53, `agent_hub.tasks.completion`)
-        from agent_hub.tasks.completion import agent_done  # noqa: PLC0415 - the tasks area builds on this module
-
-        return agent_done(connection, task, now, effects, turns_ended=turns_ended) or task
-    return task
+        return task, dict
+    written = connection.execute(_KEEP_ALL, (Jsonb(derived.sessions), list(derived.sessions), *values))
+    return task, lambda: {str(row[0]): row[1] for row in written.fetchall()}
 
 
-def _session_frames(connection: Connection, task: TaskRow, changed: dict[str, Meaning], effects: Effects) -> None:
-    """The `session` frames of the sessions whose stored meaning changed: a frame the caller recorded before (a
-    transition records it ahead of the derivation) takes the new meaning; only a session without one is read."""
+def _booked(
+    connection: Connection, task: TaskRow, now: datetime, effects: Effects, turns_ended: Collection[UUID]
+) -> TaskRow:
+    """The last step of a derivation, after the attention record: an `idle` task rests, and its agent may have booked
+    it as done in its last turn (HOT-53, `agent_hub.tasks.completion`); `turns_ended` as in `refresh_task`."""
+    if task.state != IDLE:
+        return task
+    from agent_hub.tasks.completion import agent_done  # noqa: PLC0415 - the tasks area builds on this module
+
+    return agent_done(connection, task, now, effects, turns_ended=turns_ended) or task
+
+
+def _session_frames(
+    connection: Connection,
+    task: TaskRow,
+    changed: dict[str, Meaning],
+    effects: Effects,
+    recorded: Sequence[Effects] = (),
+) -> None:
+    """The `session` frames of the sessions whose stored meaning changed: a frame the caller recorded before, in
+    `effects` or `recorded` (a transition records it ahead of the derivation), takes the new meaning; only a session
+    without one is read."""
     rest = dict(changed)
-    for _audience, frame, data, _wg in effects.frames:
+    for _audience, frame, data, _wg in [found for each in (*recorded, effects) for found in each.frames]:
         row = data.get("session") if frame == "session" else None
         if row is not None and row["session_id"] in changed:
             row["meaning"] = changed[row["session_id"]]
@@ -537,7 +559,15 @@ def settle(connection: Connection, task_id: UUID | str, now: datetime, actor: Ac
 
 
 def settle_all(
-    connection: Connection, task_ids: Sequence[UUID], now: datetime, actor: Actor, effects: Effects
+    connection: Connection,
+    task_ids: Sequence[UUID],
+    now: datetime,
+    actor: Actor,
+    effects: Effects,
+    *,
+    touched: Collection[UUID] = (),
+    recorded: Sequence[Effects] = (),
+    turns_ended: Collection[UUID] = (),
 ) -> list[UUID]:
     """After something a task's state is derived from changed - an operation of each task began or ended, a test took
     or lost its place, a device went away -: the task state follows, then the attention record (ADR-4759). The tasks
@@ -547,23 +577,39 @@ def settle_all(
     The caller holds the global audit lock (a registration, a reported step and the expiry job, which tried it), so
     the task rows are taken without asking for it again, in the order of their IDs and after the operation rows, as a
     push that reports a step and then a session's wait takes them. One statement locks the rows and reads what each
-    state is derived from; only a task whose stored state, beginning or waits disagree is written (`refresh_task`,
-    which refreshes its attention record), the records of the others are refreshed together as before."""
+    state is derived from; only a task whose stored state, beginning or waits disagree is written, as `refresh_task`
+    writes it, and the records of all of them are refreshed together: a push waits a few times for all its tasks, not
+    for each of them, while the whole hub waits for the audit lock (ADR-1191).
+
+    `touched`: those of the tasks of which a session made a transition (`agent_hub.sessions.transitions.apply`,
+    `later`): such a task is written in any case, since its last activity and its `task` frame follow every transition.
+    `recorded`: what these transitions have to send, whose `session` frames take the new meanings. `turns_ended`: the
+    sessions whose turn ended with the last of these transitions of their task (as in `refresh_task`)."""
     tasks = sorted(set(task_ids))
     if not tasks:
         return []
-    rest: list[UUID] = []
-    corrected: list[UUID] = []
+    found: list[tuple[TaskRow, Derived | None]] = []
     for row in connection.execute(_SETTLE, (tasks,)).fetchall():
         task, derived = _outdated(connection, row, now)
-        if derived is not None:
-            refresh_task(connection, task, now, actor, effects, derived=derived)
-            corrected.append(task.id)
-        else:
-            rest.append(task.id)
-    if rest:
-        attention.refresh_all(connection, rest, now, effects)
-    return corrected
+        if derived is None and task.id in touched and task.state != CLOSED:
+            derived = _derived(connection, task, row[8:], now)
+        found.append((task, derived))
+    if not found:  # only unknown tasks
+        return []
+    with connection.pipeline():
+        sent = [
+            _store_sent(connection, task, derived, now, actor=actor, effects=effects)
+            for task, derived in found
+            if derived is not None
+        ]
+        frames = rows.tasks_json(connection, [task.id for task, _meant in sent]) if sent else {}
+        for task, meant in sent:
+            _session_frames(connection, task, meant(), effects, recorded)
+            effects.org_frame(task.org_id, "task", frames.get(task.id, {}))
+        attention.refresh_all(connection, [task.id for task, _derived_now in found], now, effects)
+    for task, _meant in sent:
+        _booked(connection, task, now, effects, turns_ended)
+    return [task.id for task, _meant in sent]
 
 
 def close_task(connection: Connection, task: TaskRow, now: datetime, actor: Actor, effects: Effects) -> TaskRow:

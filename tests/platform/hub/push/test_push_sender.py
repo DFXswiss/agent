@@ -242,8 +242,10 @@ def test_the_unread_count_is_the_badge_and_the_frames(
     finally:
         publish.set_publisher(previous)
     sender.wait()
-    assert browser.read(requests[0])["unread"] == 1
-    assert [item.data["unread"] for item in recorder.items()] == [1]
+    payload, [item] = browser.read(requests[0]), recorder.items()
+    assert (payload["unread"], item.data["unread"]) == (1, 1)
+    assert item.data["counted_at"] > 0
+    assert "counted_at" not in payload
 
 
 @pytest.mark.parametrize(("status", "kept"), [(404, False), (410, False), (429, True), (500, True), (400, True)])

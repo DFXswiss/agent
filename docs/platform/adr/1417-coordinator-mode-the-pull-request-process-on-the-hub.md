@@ -584,6 +584,7 @@ Everything below holds only where the hub leads: since 2026-12-28 for the tasks 
   When the responsible task changes, the new one goes on from the state the one before kept for the same head (addendum "The way back").
 - **A light run that only its time limit ended is started once more** by the flow of [ADR-1661](1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md); the machine waits `RERUN_WAIT` for it before it orders a fix.
   Amended on 2026-12-31 (#4696): so is one that a proven failure of a runner or of GitHub ended ([ADR-1467](1467-coordinator-triage-of-red-checks.md) section 2).
+  Amended on 2027-01-01: when some of those runs pass and the others are still red, that is the same wait with its first begin (`State.limited`).
 - **The wait for the checks has one deadline per head** (added on 2026-12-31, #4696).
   `CHECKS_WAIT` counts from the first time the head waited for its checks, not anew with every return to the step (`State.checks_since`).
   - Where nothing makes the checks green by itself, the job `ask` comes after `LIGHT_WAIT` (15 minutes) and not after 6 hours: they are held (`checks_held`), or light checks the hub owes have no run.
@@ -876,7 +877,7 @@ Every task the hub had enrolled stayed in the mode, where the machine repeated n
   Once that task leaves the mode or is closed too, the guard answers for the pull request again, and an order it still owes is told then.
   A responsible task that was never in the mode gets the guard's normal times then.
 - **The responsible task changes.**
-  The new driving task takes over the newest state another task keeps for the same repository, number and head (`store._taken_over`, `machine.handed_over`).
+  The new driving task takes over the newest state another task keeps for the same repository, number and head (`store._taken_from`, `machine.handed_over`).
   The newest is the one whose last decision is the latest (`at`), the task's own included.
   So a task that drove the pull request before, for example one opened again, goes on from what another task did since, and from its own state when nobody did anything.
   Rounds, judgements, writes and a delivered review stay, so no review of the head is ordered a second time.
@@ -956,6 +957,8 @@ Every task the hub had enrolled stayed in the mode, where the machine repeated n
   Failures of another kind before that pass, for example statements that ran into their time limit, use up nothing of this wait.
   Then an open pull request goes on without it (`machine.rebuilt`) as if the job of the next missing review had just been delivered, because that review may be running.
   A result the hub holds moves it on at once, and a review is started again only once the run has ended or its longest wait passed, so no review is ordered twice.
+  A state parked for another task that drives the pull request now is not bound to the 15 minutes: it stays until that task has taken it over or nobody awaits it any more (`store._awaited`), and when it cannot be read, that task takes it over through `machine.rebuilt`.
+  When the other task leaves without it, the task that parked it goes on from it.
   After a clean Review 1 that review is Review 2, also while a light check runs again, when the unreadable state names a Review 2 of the head or a review of the pull request runs that started after the result of Review 1.
   Without either sign Review 2 waits for the light checks as always.
   A head without a change is observed again (`observe`) and gets no review.

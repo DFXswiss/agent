@@ -853,18 +853,19 @@ The fields, statuses, owners and what is and is not timed are defined in `agent_
 The lines of [08-monitoring.md §3.1](../spec/08-monitoring.md#31-durations-of-hub-requests-and-statements) are written on the hub's standard error, so the container's log and the log egress carry them.
 None of them holds a request's content, a path ID, a token, a client address or a query's values.
 
-- `hub.slow`: one line per request over `AGENT_HUB_SLOW_REQUEST_MS` (default 1000 ms), with its statements' time (`db_ms`), its wait for a pool connection (`pool_wait_ms`), its wait for a worker thread (`thread_wait_ms`) and its outbound calls (`outbound_ms`).
-  Example: `hub.slow method=GET route=/v1/health kind=plain status=200 ms=2731.4 db_ms=1.2 statements=2 pool_wait_ms=2702.9 thread_wait_ms=15.0 outbound_ms=0.0 outbound=0 in_flight=41`.
+- `hub.slow`: one line per request over `AGENT_HUB_SLOW_REQUEST_MS` (default 1000 ms), with its statements' time (`db_ms`), its wait for a pool connection (`pool_wait_ms`), its wait for a worker thread (`thread_wait_ms`), its wait for a turn among the device calls that take the audit lock (`turn_wait_ms`) and its outbound calls (`outbound_ms`).
+  Example: `hub.slow method=GET route=/v1/health kind=plain status=200 ms=2731.4 db_ms=1.2 statements=2 pool_wait_ms=2702.9 thread_wait_ms=15.0 turn_wait_ms=0.0 outbound_ms=0.0 outbound=0 in_flight=41`.
 - `hub.stall` and `hub.stall_end`: the event loop did not answer for longer than the same bound; `stack` names the code the loop's thread was in.
   While the loop is blocked no request ends, so no `hub.request` or `hub.slow` line is written in that time: `hub.stall` is then the only trace.
 - `hub.load`: every 10 s while a borrower waits for the pool, work waits for a worker thread, a request has waited longer than the bound or the loop is late, with the counts of the pool, the threads and the database's sessions (`db_lock_waits` for lock waits).
   Example, in one line: `hub.load reason=pool_waiting,threads_queued in_flight=41 oldest_ms=2900.0 oldest="POST /v1/device/outbox" threads_busy=8 threads_queued=23 threads=28 device_threads_busy=8 device_threads_queued=23 report_threads_busy=0 report_threads_queued=0 start_threads_busy=0 start_threads_queued=0`
-  `pool_size=10 pool_available=0 pool_waiting=7 pool_max=10 general_pool_size=3 general_pool_available=2 general_pool_waiting=0 general_pool_max=10 http_connections=63`
+  `pool_size=18 pool_available=0 pool_waiting=7 pool_max=18 general_pool_size=3 general_pool_available=2 general_pool_waiting=0 general_pool_max=10 http_connections=63`
   `loop_lag_ms=3.1 db_active=10 db_idle_in_transaction=0 db_lock_waits=6 db_oldest_transaction_ms=2810.2`.
-  The connections have two lanes and the worker threads four: the device calls (`/v1/device/...`) use `device_threads_*` and `pool_*` (10 connections), every other call and job the general threads and `general_pool_*` (at most 10 connections).
+  The connections have two lanes and the worker threads four: the device calls (`/v1/device/...`) use `device_threads_*` and `pool_*` (18 connections), every other call and job the general threads and `general_pool_*` (at most 10 connections).
   The outbox push (`POST /v1/device/outbox`), which reports the states of the sessions, has worker threads of its own, `report_threads_*`, and borrows its connections from `pool_*`: it waits for no thread behind the other device calls.
+  The registrations of operations (`POST /v1/device/operations`) use the same threads.
   The work starts (`POST /v1/device/work-start`) have worker threads of their own as well, `start_threads_*`, and borrow from `pool_*`: a long queue there means that many starts wait for a VM.
-  So a hub process opens at most 20 pooled connections, the live bus's own, and for the lanes of the mirror's jobs at most 8 more with one for their duty (§3.1), 30 in all; a mirror process opens at most 9, two of them during a release 18.
+  So a hub process opens at most 28 pooled connections, the live bus's own, and for the lanes of the mirror's jobs at most 8 more with one for their duty (§3.1), 38 in all; a mirror process opens at most 9, two of them during a release 18.
   One connection of the lanes, and one general one while an event's read of a repository is under way, sits idle with the locks of the running reconciliations (§3.1): that is no leak.
   With the database's `max_connections` of 100 (3 reserved) that leaves room for the operator's tools.
 - `hub.load reason=heartbeat`: at the start and every 5 minutes otherwise.
@@ -890,12 +891,12 @@ None of them holds a request's content, a path ID, a token, a client address or 
   Tell a kill for memory apart with the kernel log of the host (`journalctl -k | grep -i 'out of memory'`; Docker's `State.OOMKilled` is reset when it restarts the container); the `hub.memory` lines before the gap show the growth.
   The counts are also in `hub_starts` of `GET /v1/platform/fleet` and in `agent_hub.prom`; the alert rule `agent-hub-restarts-unclean` fires while more than one start of the last 24 hours was unclean.
   Read the starts of a period from the database: `SELECT kind, at, clean, oom_kill, commit_sha FROM hub.hub_start WHERE at > now() - interval '24 hours' ORDER BY at`.
-- `hub.device_connections`: one line per start, before the hub listens (`agent_hub.device.rehearsal`): how many of the 10 connections of the device calls have the statements of `GET /v1/device/state` prepared.
+- `hub.device_connections`: one line per start, before the hub listens (`agent_hub.device.rehearsal`): how many of the 18 connections of the device calls have the statements of `GET /v1/device/state` prepared.
   Example: `hub.device_connections prepared=7 unprepared=3 failed=0 devices=2 ms=5003 error=-` (WARNING).
   It is a WARNING on an error, when the limit of 5 s was reached, or when one stayed unprepared although there was a device to read; else INFO.
   The hub serves in every case: the first request on an unprepared connection prepares its statements and is slower for it.
   `unprepared` without `failed` is the limit; the start then took about 5 s longer than without the preparation.
-  `error` names the class and the SQLSTATE of the first failure: `55P03` is a lock not granted within 10 ms, for example during `agent-hub storage-reclaim`, `57014` a statement over 90 ms; another SQLSTATE that repeats is a defect of a statement of the device state.
+  `error` names the class and the SQLSTATE of the first failure: `55P03` is a lock not granted within 10 ms, for example during `agent-hub storage-reclaim`, `57014` a statement over its maximum of 500 ms; another SQLSTATE that repeats is a defect of a statement of the device state.
   While the hub serves, a connection that replaces an expired one is prepared before it is lent, and the hub writes the line for it only when that failed.
   A WARNING with `prepared=0 unprepared=1` is such a connection and no start of the hub; `hub.start` names the starts.
   One that replaces a broken connection, or that a request already waits for, is lent unprepared and not counted, and a request that rolls back drops what was prepared on its connection.

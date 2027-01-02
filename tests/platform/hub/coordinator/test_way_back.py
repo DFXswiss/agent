@@ -1,5 +1,5 @@
 """U-HUB-coordinator: the way back when the hub stops leading, and a pull request whose task changes (ADR-1417, addendum
-"The way back"; `agent_hub.coordinator.withdraw`, `store._taken_over`, `machine.handed_over`, and the guard of ADR-1517,
+"The way back"; `agent_hub.coordinator.withdraw`, `store._taken_from`, `machine.handed_over`, and the guard of ADR-1517,
 `agent_hub.openpulls.store`, "Left by the hub"), against a real PostgreSQL."""
 
 from __future__ import annotations

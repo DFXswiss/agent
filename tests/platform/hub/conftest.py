@@ -593,16 +593,21 @@ def copy_template(database: HubDatabase, template: MigratedTemplate) -> None:
 def template_copy() -> Iterator[HubDatabase]:
     """A database of its own that is a copy of the process's migrated template, with the template's two roles: its
     objects and privileges are theirs already, so nothing is handed over (`copy_template` does that for other roles,
-    which cost as much as the copy itself). Dropped at the end, also when making it failed, over a connection of its
-    own; the roles stay for the next test of the process, so a test that changes a role puts it back."""
+    which cost as much as the copy itself). Dropped at the end over a connection of its own, also when making it failed
+    or the server's answer was lost; only a database whose name was taken already is another's and stays. The roles
+    stay for the next test of the process, so a test that changes a role puts it back."""
     template = migrated_template(admin_params(), shared=True)
     database = dataclasses.replace(template.database, name=f"t_hub_{secrets.token_hex(6)}")
     name, owner, writer = map(sql.Identifier, (database.name, database.owner_role, database.writer_role))
+    taken = False
     try:
         with psycopg.connect(**database.admin_params, autocommit=True) as admin:
-            admin.execute(
-                sql.SQL("CREATE DATABASE {} TEMPLATE {} OWNER {}").format(name, sql.Identifier(template.name), owner)
-            )
+            make = sql.SQL("CREATE DATABASE {} TEMPLATE {} OWNER {}")
+            try:
+                admin.execute(make.format(name, sql.Identifier(template.name), owner))
+            except psycopg.errors.DuplicateDatabase:
+                taken = True
+                raise
             admin.execute(
                 sql.SQL("REVOKE ALL ON DATABASE {0} FROM PUBLIC; GRANT CONNECT ON DATABASE {0} TO {1}").format(
                     name, writer
@@ -610,8 +615,9 @@ def template_copy() -> Iterator[HubDatabase]:
             )
         yield database
     finally:
-        with psycopg.connect(**database.admin_params, autocommit=True) as admin:
-            drop_database(admin, database.name, ())
+        if not taken:
+            with psycopg.connect(**database.admin_params, autocommit=True) as admin:
+                drop_database(admin, database.name, ())
 
 
 def forget_access_decisions() -> None:

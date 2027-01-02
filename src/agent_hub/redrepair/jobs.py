@@ -1,18 +1,21 @@
 """The job `redrepair.sweep` (ADR-4983, point 2): decides on every open cause of a red branch and every open repair,
 each in a transaction of its own (`store.step`).
 
-The judge of the branches wakes it after each change of a cause (`agent_hub.redrepair.announce`). Every
-`SWEEP_SECONDS` it looks again, because an attempt fails and a pause ends by time alone. A cause that only this look
-found - it has no repair yet, or it ended and its repair did not - is a defect of the event's path (E-105): it is logged
-when no announcement follows within `QUEUED`. The first pass after a start logs nothing, since the announcements before
-it were lost with the process.
+The judge of the branches wakes it after each change of a cause (`agent_hub.redrepair.announce`), and so does what else
+a repair waits for, each after its commit: the start of the session of an order (`tell`), the end of a re-run that
+GitHub did not take (`agent_hub.workflowruns.jobs`), a step or the end of a measuring run
+(`agent_hub.redrepair.signals`) and a new owner of the tasks (`agent_hub.redrepair.routes`). Every `SWEEP_SECONDS` it
+looks again, because an attempt fails and a pause ends by time alone. A cause that only this look found - it has no
+repair yet, or it ended and its repair did not - is a defect of the event's path (E-105): it is logged when no
+announcement of this very cause follows within `QUEUED`. The first pass after a start logs nothing, since the
+announcements before it were lost with the process.
 
 A step waits for a lock only for a moment, also for the audit lock: one left over is rolled back whole and comes first
 in a pass that follows soon (`agent_hub.jobs.turns`). What goes to a device or a page goes after the commit.
 
 An order can come before its session takes one: the session still starts, or it works. The job `redrepair.tell` runs
 when a session becomes able to (`agent_hub.redrepair.signals`) and tells the device of each such task a message waits
-for.
+for. Where the repair names the wait for that start as its reason, it wakes the sweep, which takes the reason back.
 """
 
 from __future__ import annotations
@@ -49,13 +52,16 @@ class Passes:
         self.seen: set[UUID] | None = None
         """The causes the pass before found unanswered; None before the first pass."""
         self.finds: dict[UUID, datetime] = {}
+        self.announced: set[UUID] = set()
+        """The announced causes no pass has read yet: one that fails before it read them leaves them to the next."""
 
     def run(self, context: Any) -> dict[str, int]:
         """One pass (module docstring); the number of steps of each kind."""
-        now, announced = context.clock(), redrepair.taken()
+        now = context.clock()
+        self.announced |= redrepair.taken()
         with transaction(context.pool) as connection:
             due = store.due(connection)
-        self._report({cause for cause, _repo, new in due if new}, now, announced=announced)
+        self._report({cause for cause, _repo, new in due if new}, now)
         counted: dict[str, int] = {}
         orgs: set[UUID] = set()
         with LEFT.round() as pass_:
@@ -75,17 +81,18 @@ class Passes:
             LOG.info("redrepair.sweep %s", " ".join(f"{kind}={count}" for kind, count in sorted(counted.items())))
         return counted
 
-    def _report(self, new: set[UUID], now: datetime, *, announced: bool) -> None:
-        """Log the causes an earlier pass found first when nothing announced a change since, and keep those this pass
-        finds; one an earlier pass left over is no find."""
-        if announced:
-            self.finds.clear()
+    def _report(self, new: set[UUID], now: datetime) -> None:
+        """Log each cause an earlier pass found first and nothing announced within `QUEUED`, and keep those this pass
+        finds; one an earlier pass left over is no find. The announcement of another cause says nothing about it."""
+        announced, self.announced = self.announced, set()
         for cause, at in list(self.finds.items()):
             if now - at > QUEUED:
                 LOG.warning("redrepair.sweep cause=%s found by the sweep, no event announced it", cause)
-                del self.finds[cause]
-        if self.seen is not None and not announced:
-            self.finds.update(dict.fromkeys(new - self.seen, now))
+            elif cause not in announced:
+                continue
+            del self.finds[cause]
+        if self.seen is not None:
+            self.finds.update(dict.fromkeys(new - self.seen - announced, now))
         self.seen = new
 
 
@@ -123,7 +130,9 @@ def tell(context: Any) -> int:
     if not tasks:
         return 0
     with transaction(context.pool) as connection:
-        devices = orders.takers(connection, tasks)
+        devices, waited = orders.takers(connection, tasks), orders.waited(connection, tasks)
+    if waited:
+        redrepair.announce()
     effects = Effects()
     for device in devices:
         effects.hint(device, NOTICE_HINT, {})

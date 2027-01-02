@@ -83,7 +83,7 @@
 `off` keeps the driver state and the machine no longer runs. An `on` after a person's `off` clears it
 (`agent_hub.modes.store.switch_on`), so the machine starts over; after the hub's own `off` (`hub_leads_off`,
 `chooser_left`) the machine goes on from it (`resumed`). Of the states several tasks keep of one pull request at its
-present head the newest by its time counts (`_taken_over`).
+present head the newest by its time counts (`_taken_from`).
 """
 
 from __future__ import annotations
@@ -903,6 +903,8 @@ class Work:
     """The delivered job of the pull request was lost with its session (`_lost`)."""
     lost_at: datetime | None = None
     """From when it counts as lost while nothing changes; None while something may still answer it."""
+    starting: bool = False
+    """The main session that took the place of the one with that job has not begun its first turn (`_starting`)."""
 
 
 CHECK_WAITS = ("test.run", "github.get_checks")
@@ -1384,6 +1386,7 @@ def work_on(
         may_until=may_until,
         lost=lost_at is not None and working.now > lost_at,
         lost_at=lost_at,
+        starting=_starting(working, pull, main, worked),
     )
 
 
@@ -1404,18 +1407,32 @@ def _worked(connection: Connection, working: Working, main: Newest, once: Once) 
     return once(first_worked, connection, main[0])
 
 
+def _taken_over(working: Working, pull: str, main: Newest) -> Touch | None:
+    """The delivered job of `pull` that went to a main session `main` took the place of since; None for every other."""
+    job = next((touch for touch in reversed(working.touches.jobs) if touch.pull == pull), None)
+    if job is None or job.session is None or main is None or main[0] == job.session:
+        return None
+    return job
+
+
+def _starting(working: Working, pull: str, main: Newest, worked: datetime | None) -> bool:
+    """`main` took the place of the session with the delivered job of `pull` and has not begun its first turn
+    (`worked`), nor ended without one: its `DELIVERY_BOUND` to go on with the job has not begun (`_lost`)."""
+    return worked is None and main is not None and main[1] not in QUIET and _taken_over(working, pull, main) is not None
+
+
 def _lost(
     working: Working, pull: str, main: Newest, worked: datetime | None, reviewed: datetime | None
 ) -> datetime | None:
     """From when the delivered job of `pull` counts as lost with its session (ADR-4700 point 10): it went to a main
     session `main` took the place of since. `main` may go on with what it took over, so the job is left to it for
     `DELIVERY_BOUND` of its first turn (`worked`; of its rest, where it never had one), and so it is to what may answer
-    the job (`_answers`) while that runs and as long after it. None for every other job, while such work runs, while
-    `main` still starts, and for a job that writes the head while a turn of `main` may be on it. Other work of the task
-    counts for nothing here: in a task where something always runs a lost review came again only after
-    `machine.REVIEW_WAIT`. `reviewed` is the time of the result of Review 1 (`work_on`)."""
-    job = next((touch for touch in reversed(working.touches.jobs) if touch.pull == pull), None)
-    if job is None or job.session is None or main is None or main[0] == job.session:
+    the job (`_answers`) while that runs and as long after it as it holds the job (`_holds_until`). None for every other
+    job, while such work runs, while `main` still starts (`_starting`), and for a job that writes the head while a turn
+    of `main` may be on it. Other work of the task counts for nothing here: in a task where something always runs a lost
+    review came again only after `machine.REVIEW_WAIT`. `reviewed` is the time of the result of Review 1 (`work_on`)."""
+    job = _taken_over(working, pull, main)
+    if job is None or main is None:
         return None
     rests = main[1] in QUIET
     began = worked or (main[3] if rests else None)
@@ -1426,7 +1443,7 @@ def _lost(
         on = working.touches.on(main[0], None)
         if on == pull or (on is None and main[3] is not None and main[3] <= until):
             return None
-    ends: list[datetime | None] = []
+    ends = [until]
     before = reviewed if job.second else None
     for item in working.items:
         if before is not None and item.subagent is not None and item.subagent.at <= before:
@@ -1440,8 +1457,17 @@ def _lost(
             runs, end = item.ended is None, item.ended
         if runs:
             return None
-        ends.append(end)
-    return max([until, *(at + DELIVERY_BOUND for at in ends if at is not None)])
+        if end is not None:
+            ends.append(_holds_until(working, item, pull, end))
+    return max(ends)
+
+
+def _holds_until(working: Working, item: Item, pull: str, end: datetime) -> datetime:
+    """Until when the work `item`, which ended at `end`, still holds the delivered job of `pull`: for `DELIVERY_BOUND`,
+    and where it may as well have been for another job never past the bound of that (`Touches.may_fix`), after which it
+    holds nothing."""
+    bound = working.touches.may_fix(item.session, pull)
+    return end + DELIVERY_BOUND if bound is None else min(end + DELIVERY_BOUND, bound)
 
 
 def _answers(working: Working, item: Item, job: Touch, pull: str, until: datetime) -> bool:
@@ -1484,8 +1510,7 @@ def _may_work(working: Working, pull: str, main: Newest) -> tuple[bool, datetime
         if runs:
             return True, None
         if end is not None:
-            bound = working.touches.may_fix(item.session, pull)
-            ends.append(end + DELIVERY_BOUND if bound is None else min(end + DELIVERY_BOUND, bound))
+            ends.append(_holds_until(working, item, pull, end))
     until = max(ends, default=None)
     return (False, None) if until is None or until < working.now else (True, until)
 
@@ -1722,6 +1747,9 @@ def _facts_of(
         mixed = not turn_ended and working.mixed(cast(Any, newest)[0], key_of(repo, number))
         # a turn on another pull request, or one the hub ties to none, holds this one no longer (ADR-3486)
         turn_ended = turn_ended or working.touches.on(cast(Any, newest)[0], None) != key_of(repo, number)
+        # nor does a session that took the place of the one with its job and has not begun: it has no turn yet, and
+        # `machine._left` leaves the job to it, no longer than the longest wait of the step (ADR-4700 point 10)
+        turn_ended = turn_ended or work.starting
         busy_since, quiet_since = work.busy_since, work.quiet_since  # the other pull requests' work left out
     merge = mergeable if current else "unknown"  # ADR-1137 keeps the last answer
     prepared = merge == "conflict" and basemerge.enabled(switches)  # ADR-1469: the files of both sides
@@ -1937,6 +1965,7 @@ def _led(
         "untied": work.untied,
         "lost": work.lost,
         "lost_at": work.lost_at,
+        "starting": work.starting,
         "held": personwaits.waits(connection, pull[0]),
         "timed_out": timed_out_of(connection, pull[10], str(pull[4]), str(pull[23]), failed),
         "first_loss": failed is not None and check_details.first_loss(failed),
@@ -2503,7 +2532,7 @@ def resumed(stored: dict[str, Any], now: datetime) -> dict[str, Any]:
     the mode itself (`agent_hub.modes.store.switch_on`): what it knows of each pull request stays, so a review that
     still runs is not ordered a second time, and only a job no session got yet is withdrawn (`machine.handed_over`,
     `same`). Each state keeps its time (`_kept_at`), so one another task drove further meanwhile is still the newer one
-    (`_taken_over`). The hand-backs stay as they are, and so does a state the machine cannot read, which stops no other
+    (`_taken_from`). The hand-backs stay as they are, and so does a state the machine cannot read, which stops no other
     one and not the mode; the failures are counted anew (`failing`)."""
 
     def again(value: dict[str, Any]) -> dict[str, Any]:
@@ -2621,7 +2650,7 @@ def _elsewhere(connection: Connection, task_id: UUID) -> Kept:
     return {key_of(str(repo), int(number)): state for repo, number, state in rows}
 
 
-def _taken_over(
+def _taken_from(
     elsewhere: Kept, found: machine.Facts, own: Mapping[str, Any] | None, now: datetime, *, over: bool = False
 ) -> machine.State | None:
     """The state of a pull request another task drove at this very head before (`elsewhere`; ADR-1417 addendum "The way
@@ -2669,9 +2698,9 @@ def _of_other(
 ) -> tuple[machine.State | None, bool, bool]:
     """The state another open pull request of the task is decided from (None: its own one cannot be read and is given
     up, `over` as for `_from`), whether one was kept, and whether it is the one of the task that drove it before
-    (`_taken_over`) and not the task's own."""
+    (`_taken_from`) and not the task's own."""
     own = kept.get(key_of(found.repo, found.number))
-    taken = _taken_over(elsewhere, found, own, now, over=over)
+    taken = _taken_from(elsewhere, found, own, now, over=over)
     if taken is not None:
         return taken, True, True
     return _from(own, over=over), own is not None, False
@@ -2720,11 +2749,11 @@ def _newest_decision(
     over: bool,
 ) -> Decision:
     """The decision of the task's newest pull request (`pull`, its row of `_PULL`; None: the hub keeps none) from its
-    kept state `value`, or from the newer one of the task that drove it before (`elsewhere`, `_taken_over`); one left
+    kept state `value`, or from the newer one of the task that drove it before (`elsewhere`, `_taken_from`); one left
     `alone` (`step`) keeps it. `over` as for `_from`."""
     read = None if pull is None else facts(connection, task_id, switches, now, org, leads=leads, pull=pull, once=once)
     found = None if read is None else read[0]
-    taken = None if found is None else _taken_over(elsewhere, found, value, now, over=over)
+    taken = None if found is None else _taken_from(elsewhere, found, value, now, over=over)
     was = _from(value, over=over) if taken is None else taken
     before = machine.rebuilt(value, found, now) if was is None else was
     after = before
@@ -3362,7 +3391,7 @@ class Decision:
     audit rows (its `number`), its state before and after, for a place kept for a hand-back of this pass the key of
     that hand-back (`hand_backs`, `_followed`), whether the pass started a session for its job (`_one_wake`),
     whether stale facts hide its job from the device (`machine.hidden`), whether the state before is another task's
-    (`_taken_over`), the time a state kept for another task keeps (`_closed`, `_kept_as`), how far it is from its merge
+    (`_taken_from`), the time a state kept for another task keeps (`_closed`, `_kept_as`), how far it is from its merge
     (`machine.distance`), whether its kept state could not be read and is given up (`machine.rebuilt`): its state
     before is then the empty one, `start` the one it was decided from, whose age the queue of the heavy runs reads
     (`_in_turn`); and what a closing record of its head without a job names (`machine.closed_carried`). The new state
