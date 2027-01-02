@@ -6,8 +6,9 @@ and no two sessions share a directory. The session's unit sees an empty sessions
 into it (``sandbox.unit``). A session that was created from a context archive gets the directory bound under the name
 the archive's conversation was written with - the ID of the session the conversation's paths come from, its *root* -
 so the work directory, ``HOME`` and the transcript's location key are the same texts before and after the restore, the
-restore changes no byte of the transcript, and the model provider's prompt cache of the conversation still matches its
-requests. A session that was not restored is shown under its own ID, as before.
+restore leaves them as they are in the transcript, and the model provider's prompt cache of the conversation still
+matches its requests (a text that names the archived session's own directory instead is replaced once,
+``contexts._rewrite``). A session that was not restored is shown under its own ID, as before.
 
 The root is recorded in the root-only file ``conversation-root`` of the session directory: ``contexts.stage`` writes it
 into the staging beside the transcript it belongs to, and ``contexts.restore`` moves it in with that transcript.
@@ -20,7 +21,8 @@ the directory on disk (``Session.workspace`` and everything derived from it), th
 A path the program hands over is mapped before root code judges it (``disk_path``), and the program is started with
 the shown texts (``base``, ``work``). A path that was not mapped does not point into the session's directory on disk,
 so the checks that keep root code inside the workspace refuse it: a forgotten mapping is a refusal, never a way into
-another session.
+another session. An absolute path in a journal record is the one the program names (``seen_path``): the records of its
+tools hold the program's own text, and the record's session ID says whose directory it is.
 
 Interface:
 
@@ -35,6 +37,7 @@ Interface:
   path unchanged
 * ``disk_path(workspace, path) -> str`` - a path the program of the session with ``workspace`` names, as the control
   process finds it
+* ``seen_path(workspace, path) -> str`` - the inverse: a path on disk as that program names it
 """
 
 from __future__ import annotations
@@ -110,3 +113,10 @@ def disk_path(workspace: str, path: str) -> str:
     it: one below the shown session directory becomes the same place below the directory on disk."""
     directory = os.path.dirname(workspace)
     return on_disk(path, base(directory), directory)
+
+
+def seen_path(workspace: str, path: str) -> str:
+    """The inverse of ``disk_path``: a path below the directory on disk of the session with the work directory
+    ``workspace`` as its program names it, for a journal record; every other path as it is."""
+    directory = os.path.dirname(workspace)
+    return on_disk(path, directory, base(directory))

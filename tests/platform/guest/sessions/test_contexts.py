@@ -1975,7 +1975,7 @@ def test_the_stage_rewrites_paths_and_names_and_the_restore_only_moves(tmp_path:
     (project / f"{CID}.jsonl").write_text(json.dumps({"cwd": old_cwd}) + "\n")
     (project / "dir.jsonl").mkdir()
     base = tmp_path / "srv" / SESSION
-    contexts._rewrite(str(staging), {"cwd": old_cwd}, str(base))
+    contexts._rewrite(str(staging), {"cwd": old_cwd, "session_id": OLD}, str(base))
     new_key = cwd_key(str(base / "work"))
     staged_project = staging / "transcript" / "projects" / new_key
     assert json.loads((staged_project / f"{CID}.jsonl").read_text()) == {"cwd": str(base / "work")}

@@ -192,7 +192,8 @@ def deny_reason(reason_id: str, tool_name: str = "") -> str:
 
 @dataclass(frozen=True)
 class Decision:
-    """Outcome of one PreToolUse check; ``path`` is the resolved path (journal only, never audited)."""
+    """Outcome of one PreToolUse check; ``path`` is the resolved path on disk (journal only, as the program names it
+    (``shown.seen_path``), never audited)."""
 
     decision: Literal["allow", "deny"]
     rule: int

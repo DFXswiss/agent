@@ -640,19 +640,25 @@ This is derived from the code and from the way the cache works; it was not measu
    A session created from an archive is shown that directory, inside its own unit, under the ID of the session the archive's `cwd` names: the root of the conversation.
    The unit binds the directory on disk under both names into its otherwise empty `/srv/sessions` and starts the program with the root's name: work directory, `HOME`, the program's configuration directory and the launcher's paths (05-runner.md §4.3).
    The guest records the root in the root-only file `conversation-root` of the session directory (`agent_guest.shown`).
-2. **Nothing of the transcript is rewritten.**
-   The stage leaves every file and file name of such an archive as it is and records the root in the staging; the restore moves the record in with the transcript.
+2. **The conversation keeps the paths its program wrote.**
+   The stage leaves the root's paths and every file name of such an archive as they are and records the root in the staging; the restore moves the record in with the transcript.
    The conversation lies under the slug of the root's work directory, which is the slug the program computes from the work directory it is started in.
-   The checkpoint of a restored session names the root's work directory as its `cwd`, so a chain of restores keeps one root and is never rewritten.
+   The checkpoint of a restored session names the root's work directory as its `cwd`, so a chain of restores keeps one root.
+   One text is replaced: the archived session's own directory, `/srv/sessions/<its ID>/`, becomes the root's.
+   A session that was itself restored can have it in its conversation, because the runner names a file it placed for the window by it and the own name is valid in that session's unit.
+   The next unit no longer binds that name, so without the replacement the program could not open the file by the path its history holds.
+   Each such text is replaced once, at the next stage; the prompt cache misses once from that place on and matches again afterwards.
+   A conversation without such a text is staged byte for byte.
 3. **Where the replacement of §7 remains.**
    A sandbox that already exists keeps the name it is shown under for as long as it exists; an archive that names another directory is rewritten into that name at the stage (the return of a session to its own sandbox, review amendment 14).
    An archive whose `cwd` is not `/srv/sessions/<uuid>/work` names no session directory of this guest and is rewritten to the new session's own directory.
-   An archive taken before this change names its own session's directory, so it is restored without a rewrite like a new one.
+   An archive taken before this change names its own session's directory, so it is restored without a rewrite.
 4. **Isolation is unchanged.**
    No directory on disk is shared: the only directory bound into a unit is the session's own, under both names, and the session whose ID the shown name is remains invisible to it.
    Every read-only bind below the session directory is made under both names.
    The Landlock rules are made for the shown name and hold for the directory itself, whichever name a path takes.
    A path the program hands to the control process is mapped from the shown name to the directory on disk before a rule judges it; a path that is not mapped lies outside the session's directory on disk and is refused, so a missing mapping is a refusal and never a way into the session the name belongs to.
+   An absolute path in a journal record is the shown one: the records of the program's tools hold the program's own text, so the path of a hook decision is mapped back to it before it is journaled, and the record's session ID says whose directory it is.
 5. **Every agent program.**
    The first program finds its conversation by the slug of its work directory; the second and the third get the work directory of their thread from the guest, which names the shown one ([E-100](../KONZEPT.md#e-100)).
    A subagent follows the same rule as a main session, so the second part of step 5 needs no further change of paths.
@@ -663,7 +669,10 @@ This is derived from the code and from the way the cache works; it was not measu
 7. **What still differs across a restore.**
    The first program keeps the system prompt of a conversation, the session rules included, in its transcript and continues with it; changed rules reach it as a notice at the end of the history.
    Outside the platform's paths the prefix still changes with the version of the agent program (its own prompt and tool descriptions), the tools the start offers (access kind and rights profile), the model, the account of the model access, and the lifetime of the provider's cache.
-   The second program is given the session rules again with every resumed thread, and they name the new session's ID; its prefix still differs after a restore.
+   The second program is given the session rules again with every resumed thread, and the third program gets them ahead of the first prompt after every start; they name the new session's ID.
+   The prefix of the second program therefore still differs after a restore.
+   That is another mechanism than the path of the work directory; it is not changed here and stays open under [E-100](../KONZEPT.md#e-100).
+   The header of a session's view on the web shows a work directory it builds from the session's ID (`web/src/ui/claude-items/countdown.tsx`), so for a restored session it is not the directory the program names; showing that one needs a field of the Agent API and is a later change.
    The session's user name and the path of its harness file are the new session's and appear in the history only where a tool printed them.
 8. **Measured with** the cache figures the gateway records per request: the cache read and cache write tokens of the first request of a session with `context_restore` `restored`, before and after the guest with this change is deployed.
 

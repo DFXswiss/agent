@@ -19,6 +19,9 @@ import pytest
 from agent_guest import contexts, draftpr, sessions, shown
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import hooks as control_hooks
+from agent_guest.hook_summary import HookSummaries
+from agent_guest.limits import HookLimits
+from agent_guest.policy import Policy
 from agent_guest.sandbox import unit
 from agent_guest.state import Session, StateError
 from agent_guest.transcript import cwd_key
@@ -28,6 +31,7 @@ from tests.platform.guest.sessions.test_codex_lifecycle import FakeLauncher, cod
 from tests.platform.guest.sessions.test_contexts import (
     CID,
     OLD,
+    assistant,
     build_session,
     context_json,
     export,
@@ -83,7 +87,7 @@ def test_a_chain_of_restores_keeps_the_first_work_directory_and_rewrites_nothing
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A -> B -> C: the checkpoint of the restored session names the work directory of the first one, its conversation
-    is the bytes the first one wrote, and the third session is staged without a byte replaced."""
+    is the bytes the first one wrote, and so is what is staged for the third session."""
     old, base = restored(manager, context, control_client)
     seen = old / "work"
     key = cwd_key(str(seen))
@@ -104,16 +108,72 @@ def test_a_chain_of_restores_keeps_the_first_work_directory_and_rewrites_nothing
 
     real = contexts.replace_bytes
 
-    def unchanged(path: str, pairs: Sequence[tuple[bytes, bytes]]) -> None:
-        assert all(old_text == new_text for old_text, new_text in pairs)  # every pair replaces a text by itself
+    def only_the_own_name(path: str, pairs: Sequence[tuple[bytes, bytes]]) -> None:
+        # the archived session's own directory, which this conversation does not name, is the only text looked for
+        assert [pair for pair in pairs if pair[0] != pair[1]] == [(f"{base}/".encode(), f"{old}/".encode())]
         real(path, pairs)
 
-    monkeypatch.setattr(contexts, "replace_bytes", unchanged)
+    monkeypatch.setattr(contexts, "replace_bytes", only_the_own_name)
     assert stage_raw(control_client, reply.body, THIRD).status == 200
     staging, root = staged_record(manager, THIRD)
     assert root == OLD
     assert Path(staging.path, "transcript", "projects", key, f"{CID}.jsonl").read_bytes() == complete
     assert contexts.staged_base(staging, str(base.parent / THIRD)) == str(old)
+
+
+def test_a_path_by_the_restored_sessions_own_name_is_the_shown_one_after_the_next_restore(
+    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
+) -> None:
+    """The runner names a file it placed for the window by the session's own directory. A unit binds that name only
+    while it is its own, so the next stage writes the shown one in its place, once: the program of the third session
+    still reads the file, and a further restore finds nothing to replace."""
+    old, base = restored(manager, context, control_client)
+    seen = str(old / "work")
+    place = "attachments/window-1/note.txt"
+    conversation = base / "home" / ".claude" / "projects" / cwd_key(seen) / f"{CID}.jsonl"
+    before = conversation.read_bytes()
+    placed = line(prompt(f"look at {base}/work/{place}", seen)) + line(assistant("msg_2", "I did", seen))
+    conversation.write_bytes(before + placed)
+    at_rest(manager, context, "idle")
+    reply = export(control_client, SESSION)
+    assert reply.status == 200, reply.body
+    assert stage_raw(control_client, reply.body, THIRD).status == 200
+    staging, root = staged_record(manager, THIRD)
+    assert root == OLD
+    written = Path(staging.path, "transcript", "projects", cwd_key(seen), f"{CID}.jsonl").read_bytes()
+    assert written == before + placed.replace(str(base).encode(), str(old).encode())
+    assert str(base).encode() not in written
+    # the third session's policy finds the path the conversation now names; the one before would be another session's
+    third = base.parent / THIRD
+    (third / "work" / "attachments" / "window-1").mkdir(parents=True)
+    (third / "work" / place).write_text("placed\n")
+    rules = Policy(str(third / "work"), str(third / "harness.md"), shown=seen)
+    assert rules.evaluate("Read", {"file_path": f"{seen}/{place}"}).decision == "allow"
+    assert rules.evaluate("Read", {"file_path": f"{base}/work/{place}"}).decision == "deny"
+
+
+def test_the_own_name_in_a_further_programs_thread_is_replaced_too(
+    manager: sessions.SessionManager, control_client: ControlClient
+) -> None:
+    """The same for the rollout of the second program (rule E-100: every program)."""
+    root = manager.paths.sessions_root
+    seen, own = f"{root}/{OLD}/work", f"{root}/{FOREIGN}/work"
+    rollout = f"sessions/2026/12/14/rollout-2026-12-14T10-00-00-{CID}.jsonl"
+
+    def thread(path: str) -> bytes:
+        content = [{"type": "input_text", "text": f"look at {path}/attachments/window-1/a.png"}]
+        said = {"type": "message", "role": "user", "content": content}
+        return line({"type": "session_meta", "payload": {"id": CID, "cwd": seen}}) + line(
+            {"type": "response_item", "payload": said}
+        )
+
+    head = context_json(agent_kind="codex-app-server", session_id=FOREIGN, cwd=seen, transcript_files=[rollout])
+    raw = tar_of(("context.json", head), (f"transcript/{rollout}", thread(own)))
+    reply = stage_raw(control_client, raw, THIRD)
+    assert reply.status == 200, reply.body
+    staging, recorded = staged_record(manager, THIRD)
+    assert recorded == OLD
+    assert Path(staging.path, "transcript", rollout).read_bytes() == thread(seen)
 
 
 def test_an_existing_sandbox_keeps_its_shown_directory_and_a_foreign_archive_is_rewritten_into_it(
@@ -262,6 +322,31 @@ def test_the_control_process_takes_a_restored_programs_paths_as_its_own_director
     assert draftpr.checkout_repo(own, f"{base.parent}/{FOREIGN}/work/repos/o/n/a.py") is None
     # the session the name belongs to is not restored: the same text is another session's directory for it
     assert draftpr.checkout_repo(seen, f"{own}/repos/o/n/a.py") is None
+    manager.stop(SESSION)
+
+
+def test_the_journal_names_a_path_as_the_sessions_program_does(
+    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
+) -> None:
+    """The decision is taken for the place on disk, its record holds the shown path: the same text as the records of
+    the program's tools, whichever name the call used."""
+    old, base = restored(manager, context, control_client)
+    context.journal.summaries = HookSummaries(HookLimits(summary_seconds=0))  # a record of its own for every call
+
+    def journaled(path: str) -> tuple[str, str]:
+        args = {"session_id": SESSION, "tool_name": "Read", "tool_input": {"file_path": path}}
+        control_hooks.pre_tool_use(context, args)
+        found, _ = context.journal.read(after=0, limit=10000)
+        body = [record["body"] for record in found if record["kind"] == "session.hook"][-1]
+        return body["decision"], body["path"]
+
+    for name in (f"{old}/work/a.txt", f"{base}/work/a.txt", "a.txt"):
+        assert journaled(name) == ("allow", f"{old}/work/a.txt")
+    home = f"home/.claude/{CID}"
+    for name in (f"{old}/{home}", f"{base}/{home}"):
+        assert journaled(name) == ("deny", f"{old}/{home}")
+    for outside in (f"{base.parent}/{FOREIGN}/work/a.txt", "/nowhere/passwd"):
+        assert journaled(outside) == ("deny", os.path.realpath(outside))
     manager.stop(SESSION)
 
 

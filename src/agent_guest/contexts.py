@@ -89,8 +89,10 @@ no. 19). Transcript lines are not parsed one by one (review no. 13): the runner 
 signed manifest) and Claude Code tolerates damaged lines of its own transcripts. Then the heavy part of the restore is
 done here, not in the ``POST /v1/sessions`` that follows (review no. 9). The conversation keeps its paths (ADR-072
 amendment of 2027-01-02, ``agent_guest.shown``): a new sandbox is shown to its program under the session directory the
-archive's ``cwd`` names, so an archive whose ``cwd`` is ``<sessions root>/<uuid>/work`` is staged without a byte of its
-transcript replaced, and that session ID is recorded in the staging (``shown.ROOT_FILE``) for the restore to move in.
+archive's ``cwd`` names, so the paths of an archive whose ``cwd`` is ``<sessions root>/<uuid>/work`` stay as they are,
+and that session ID is recorded in the staging (``shown.ROOT_FILE``) for the restore to move in. One text is replaced
+there: the directory of the archived session itself, where a session that was restored has it in its conversation beside
+the shown one (a file the runner placed for the window); the next unit binds only its own and the shown directory.
 Only where that cannot be - a sandbox that already exists keeps the directory it is shown under, and a ``cwd`` of
 another form names no session directory of this guest - the paths are rewritten once, as every archive was before:
 in the contents of every transcript file the old session directory ``/srv/sessions/<old id>/`` and the old cwd key
@@ -1495,12 +1497,15 @@ def keeps_path(found: Staged, base: str) -> bool:
 def _rewrite(tree: str, context: dict[str, Any], base: str) -> None:
     """The path rewrite and the transcript baseline of the module docstring, inside the staging ``tree``; ``base`` is
     the session directory the restored program will name (``_target_base``), recorded in the staging. An archive whose
-    conversation already names ``base`` is left byte for byte as it is."""
+    conversation names only ``base`` is left byte for byte as it is. The archived session's own directory is a second
+    name its conversation can hold when that session was itself restored (the runner names a file it placed for the
+    window by it): the next unit does not bind that name, so it becomes ``base`` too."""
     old_cwd = str(context["cwd"])
     old_key, new_key = cwd_key(old_cwd), cwd_key(f"{base}/work")
     pairs = [
         (f"{os.path.dirname(old_cwd)}/".encode(), f"{base}/".encode()),
         (old_key.encode(), new_key.encode()),
+        (f"{os.path.dirname(base)}/{context['session_id']}/".encode(), f"{base}/".encode()),
     ]
     staged_transcript = f"{tree}/{TRANSCRIPT}"
     conversations: list[str] = []

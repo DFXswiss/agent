@@ -192,6 +192,179 @@ def test_the_second_programs_unit_keeps_protected_names_and_its_configuration_re
         sessions.remove()
 
 
+NAMES = textwrap.dedent(
+    """
+    import json, os, sys
+    sys.path.insert(0, sys.argv[1])
+    import probe
+    own, seen, third = sys.argv[2:5]
+    protected = sys.argv[5:]
+    root = os.path.dirname(own)
+    names = {"own": own, "seen": seen}
+
+    def read(path):
+        with open(path, encoding="utf-8") as source:
+            return source.read()
+
+    def put(path, text):
+        with open(path, "w", encoding="utf-8") as target:
+            target.write(text)
+        return "ok"
+
+    def done(call, *args):
+        call(*args)
+        return "ok"
+
+    def attempt(call, *args):
+        return probe.observe(lambda: call(*args))
+
+    out = {"cwd": os.getcwd(), "sessions": attempt(lambda: sorted(os.listdir(root)))}
+    # what one name wrote the other one reads
+    out["shared"] = [attempt(put, f"{own}/work/a.txt", "by own"), attempt(read, f"{seen}/work/a.txt"),
+                     attempt(put, f"{seen}/work/a.txt", "by seen"), attempt(read, f"{own}/work/a.txt")]
+    os.symlink(f"{seen}/work/secret.txt", "to-seen")
+    os.symlink(f"{third}/work/secret.txt", "to-third")
+    os.symlink(f"{own}/../{os.path.basename(third)}/work", "to-third-work")
+    climbed = [f"{one}/work/../../{os.path.basename(two)}/work/secret.txt"
+               for one in names.values() for two in (own, seen, third)]
+    links = [f"{name}/work/{link}" for name in names.values()
+             for link in ("to-seen", "to-third", "to-third-work/secret.txt")]
+    out["foreign_reads"] = {path: attempt(read, path) for path in
+                            [f"{base}/work/secret.txt" for base in (own, seen, third)] + climbed + links}
+    out["third_writes"] = {path: attempt(put, path, "planted") for path in
+                           [f"{third}/work/secret.txt", f"{third}/work/new.txt", "to-third",
+                            "to-third-work/secret.txt", f"{own}/../{os.path.basename(third)}/work/new.txt",
+                            f"{seen}/../{os.path.basename(third)}/work/new.txt"]}
+    out["own_writes"] = [attempt(put, f"{name}/work/secret.txt", "of this session") for name in names.values()]
+    put("spare", "planted")
+    out["protected"] = {}
+    for place in protected:
+        for name, base in names.items():
+            path = f"{base}/{place}"
+            out["protected"][f"{name} {place}"] = {
+                "read": attempt(read, path),
+                "write": attempt(put, path, "planted"),
+                "unlink": attempt(done, os.unlink, path),
+                "rename": attempt(done, os.rename, path, f"{base}/work/taken"),
+                "replace": attempt(done, os.rename, f"{base}/work/spare", path),
+                "replace_own": attempt(done, os.rename, f"{own}/work/spare", path),
+                "replace_seen": attempt(done, os.rename, f"{seen}/work/spare", path),
+            }
+    print(json.dumps(out))
+    """
+)
+PROTECTED: dict[str, dict[str, str]] = {
+    "codex": {
+        "codex/config.toml": unit.CODEX_CONFIG_SOURCE,
+        "codex/models.json": unit.CODEX_CATALOG_SOURCE,
+        "work/.git/config": "work/.git/config",
+        "work/AGENTS.md": "work/AGENTS.md",
+    },
+    "agy": {f"{unit.AGY_STATE_DIR}/{unit.AGY_SETTINGS_TARGET}": unit.AGY_SETTINGS_SOURCE},
+}
+"""The files each further program's unit binds read-only: their place in the unit and their source on disk, both below
+the session directory."""
+
+
+@pytest.fixture
+def third() -> Iterator[Path]:
+    """One more session on the disk that only the sandbox hides: everybody may read and write it."""
+    base = Path(unit.session_dir(str(uuid.uuid4())))
+    try:
+        open_to_everybody(base)
+        yield base
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+
+
+def open_to_everybody(base: Path) -> None:
+    (base / "work").mkdir(parents=True, exist_ok=True)
+    for path in (base, base / "work"):
+        path.chmod(0o777)
+    secret = base / "work" / "secret.txt"
+    secret.write_text("other session\n")
+    secret.chmod(0o666)
+
+
+def untouched(base: Path) -> bool:
+    return os.listdir(base / "work") == ["secret.txt"] and (
+        (base / "work" / "secret.txt").read_text() == "other session\n"
+    )
+
+
+@pytest.mark.parametrize("launcher", [False, True], ids=["mounts alone", "with Landlock"])
+@pytest.mark.parametrize("agent", ["codex", "agy"])
+def test_a_session_shown_under_another_name_reaches_its_own_directory_only(
+    guest: Guest, third: Path, agent: unit.Agent, launcher: bool
+) -> None:
+    """ADR-072 amendment of 2027-01-02: the unit of a restored session has its own directory under two names, its own
+    and the ID of the session its conversation comes from. That session is alive here, and the modes of its files keep
+    nobody out: only the sandbox does. The first run has the unit's mounts alone, the second Landlock on top of them."""
+    sessions = ThrowawaySessions(agent)
+    try:
+        sessions.create()
+        own, seen = Path(unit.session_dir(sessions.own)), Path(unit.session_dir(sessions.other))
+        open_to_everybody(seen)
+        entry = pwd.getpwnam(sessions.user)
+        places = PROTECTED[agent]
+        for place, source in places.items():
+            directory = own
+            for part in Path(place).parent.parts:
+                directory /= part
+                if not directory.exists():
+                    directory.mkdir(mode=0o700)
+                    os.chown(directory, entry.pw_uid, entry.pw_gid)
+            for path in (own / place, own / source):
+                path.write_text("original\n")
+                path.chmod(0o644)
+            if place == source:  # a file of the workspace is the session user's: only the bind protects it
+                os.chown(own / place, entry.pw_uid, entry.pw_gid)
+        spec = unit.SessionSpec(
+            session_id=sessions.own,
+            token="T" * 43,
+            python=guest.python,
+            lib_dynload=guest.lib_dynload,
+            exec_paths=guest.exec_paths,
+            agent=agent,
+            codex=guest.claude,
+            agy=guest.claude,
+            launcher=str(LAUNCHER),
+            shown_as=sessions.other,
+        )
+        script = [guest.python, "-I", "-c", NAMES, str(SANDBOX_DIR), str(own), str(seen), str(third), *places]
+        command = (
+            unit.launcher_command(spec, script, extra_exec=[guest.python], extra_ro=[str(SANDBOX_DIR)])
+            if launcher
+            else script
+        )
+        result = run_unit(unit.systemd_run(spec, command, unit_name=f"agent-unit-test-{uuid.uuid4().hex}", mode="pipe"))
+        assert result.returncode == 0, result.stderr
+        found = json.loads(result.stdout)
+        assert found["cwd"] == f"{seen}/work"
+        if not launcher:  # Landlock refuses the list of the directory above
+            assert found["sessions"] == sorted([sessions.own, sessions.other])
+        assert found["shared"] == ["ok", "by own", "ok", "by seen"]
+        # neither name, no path through both and no link opens a file of another session: there is none in the unit
+        assert set(found["foreign_reads"].values()) == {"errno:ENOENT"}, found["foreign_reads"]
+        for path, outcome in found["third_writes"].items():
+            assert outcome in ("errno:ENOENT", "errno:EACCES"), (path, outcome)
+        assert found["own_writes"] == ["ok", "ok"]
+        assert (own / "work" / "secret.txt").read_text() == "of this session"
+        assert untouched(seen)
+        assert untouched(third)
+        assert set(found["protected"]) == {f"{name} {place}" for name in ("own", "seen") for place in places}
+        refused = {"errno:EBUSY", "errno:EROFS", "errno:EXDEV", "errno:EACCES"}
+        for where, outcomes in found["protected"].items():
+            assert outcomes.pop("read") == "original\n", where
+            assert outcomes.pop("write") == "errno:EROFS", where
+            assert set(outcomes.values()) <= refused, (where, outcomes)
+        for source in places.values():
+            assert (own / source).read_text() == "original\n"
+        assert (own / "work" / "spare").read_text() == "planted"
+    finally:
+        sessions.remove()
+
+
 SCREEN = textwrap.dedent(
     """
     import json, os, socket, sys

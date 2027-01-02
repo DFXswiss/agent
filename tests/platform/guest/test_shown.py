@@ -100,6 +100,21 @@ def test_a_programs_path_as_the_control_process_finds_it(tmp_path: Path) -> None
     assert shown.disk_path(work, f"{tmp_path}/{OTHER}/work/a.txt") == f"{tmp_path}/{OTHER}/work/a.txt"
 
 
+def test_a_path_on_disk_as_the_program_names_it(tmp_path: Path) -> None:
+    """The inverse of ``disk_path``, for the records of the journal."""
+    base = tmp_path / OWN
+    (base / "work").mkdir(parents=True)
+    work, seen = f"{base}/work", f"{tmp_path}/{ROOT}"
+    assert shown.seen_path(work, f"{work}/a.txt") == f"{work}/a.txt"  # no record: one name
+    shown.write_root(str(base), ROOT)
+    assert shown.seen_path(work, str(base)) == seen
+    for place in ("work", "work/a.txt", "home/.claude/settings.json"):
+        assert shown.seen_path(work, f"{base}/{place}") == f"{seen}/{place}"
+        assert shown.disk_path(work, shown.seen_path(work, f"{base}/{place}")) == f"{base}/{place}"
+    for other in (f"{seen}/work/a.txt", f"{base}x/work", f"{tmp_path}/{OTHER}/work/a.txt", "/etc/passwd", "a.txt"):
+        assert shown.seen_path(work, other) == other
+
+
 class Tree:
     """A restored session ``OWN`` on disk whose program names its directory ``ROOT``; the session ``ROOT`` itself and
     a third one exist on the same disk."""
