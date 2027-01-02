@@ -62,7 +62,8 @@ MOVE_SAMPLES = 2000
 """The most samples one round moves, about 2 MiB. With 20,000 a device that came back from an outage put up to 20 MiB
 ahead of its live items every 15 s, and these reached the hub up to 17 minutes late until all held samples were sent
 (production, 2027-01-02)."""
-MOVE_ROWS = 1000
+MOVE_ROWS = 100
+"""The most held rounds one round reads: each is decoded in the daemon's event loop, also one that does not go out."""
 WORKVM_CAP = 256
 """The most distinct work VMs one `metrics` item names: the hub takes at most that many work VM IDs in one push
 (`agent_hub.outbox.process.WORKVM_CAP`) and ends a push before an item that would exceed it, but always takes a push's
