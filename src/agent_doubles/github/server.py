@@ -1853,7 +1853,8 @@ class _Handler(DoubleHandler):
 
     def _r_delete_ref(self, call: Call) -> Result:
         """``DELETE …/git/refs/{ref}``: ``204`` without a body; ``422`` for a ref that does not exist and for a branch
-        a rule of type ``deletion`` protects (`DELETION_REFUSED`)."""
+        a rule of type ``deletion`` protects (`DELETION_REFUSED`). The request names no commit, so GitHub compares no
+        head here; the runner deletes a branch only with a push, whose old value GitHub compares (`_pushed`)."""
         repo = call.the_repo
         name = f"refs/{call.params['ref']}"
         if name not in repo.refs:

@@ -9431,7 +9431,7 @@
     },
     "params_github_delete_branch": {
       "type": "object",
-      "description": "github.delete_branch: delete one branch of the repository while its head is exactly expected_sha; the branch stays when its head is another commit, and GitHub's own refusal (a protected branch, the default branch, a missing right) is passed on with GitHub's status and message",
+      "description": "github.delete_branch: delete one branch of the repository while its head is exactly expected_sha; GitHub itself compares the head when it deletes, so the branch stays when its head is another commit, and GitHub's own refusal (a protected branch, the default branch, a missing right) is passed on with GitHub's own reason",
       "properties": {
         "repo": {
           "$ref": "#/$defs/repo"

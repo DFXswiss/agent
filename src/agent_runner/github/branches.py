@@ -32,24 +32,31 @@ It deletes `branch` of `repo` only while its head is `expected_sha`, and its res
    platform is added to that.
 3. The branch is deleted with a push of the ref alone from `expected_sha` to nothing (`gitsend.remove`): GitHub
    compares the old commit with the branch under its lock, so a branch that moved between the read and the deletion
-   stays. Where that push does not delete - GitHub refuses it, it does not answer - the head is read once more (gone
-   after a push whose answer was lost: deleted; another head: step 1) and the branch is deleted with `DELETE
-   /repos/{r}/git/refs/heads/{branch}`, directly after that comparison.
+   stays.
 
-What GitHub refuses there - a protected branch, the default branch, a right the token lacks - ends the operation as
-`upstream_error` with GitHub's request, HTTP status and message (`ops.refused_text`); the platform adds no refusal of
-its own and rewrites none. GitHub not reachable, a `429` and a `5xx` are `upstream_error` with `retryable`, never a
-refusal. The branch is deleted in the repository the operation names: no fork is looked for, a fork's branch is
-deleted by naming the fork.
+**A branch is never deleted without a comparison of its head made at GitHub itself**: that push is the only request
+that deletes, and its failure ends the operation.
+
+- GitHub's offer names another head, or none: `head_changed` with that head, or `not_found`; no command was sent.
+- GitHub refuses the command: the head is read once more only to name the outcome - another head is `head_changed`, no
+  branch `not_found`, and a branch still at `expected_sha` ends the operation as `upstream_error`, not retryable, with
+  GitHub's own reason unchanged (`REFUSED_PUSH`; a protected branch, the default branch, a rule of the repository).
+- GitHub refuses the request of the push with an HTTP status (a right the token lacks): `upstream_error`, not
+  retryable, with GitHub's request, status and message (`ops.refused_text`).
+- No answer to the command: the head is read; a branch that is gone was deleted by that push (success), another head is
+  `head_changed`, and a branch still at `expected_sha` is `upstream_error` with `retryable`.
+- No offer, GitHub not reachable, a `429` or a `5xx`: `upstream_error` with `retryable`, never a refusal.
+
+The platform adds no refusal of its own and rewrites none. The branch is deleted in the repository the operation
+names: no fork is looked for, a fork's branch is deleted by naming the fork.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from typing import Any
-from urllib.parse import quote
 
-from agent_runner.github import fork, gitdata, gitsend, ops, push
+from agent_runner.github import fork, gitdata, gitsend, gitwire, ops, push
 from agent_runner.github.client import GitHubClient, GitHubError, refused_here
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.operations.rules import FULL_SHA_RE, SHA_RE
@@ -58,6 +65,9 @@ EXISTS_TEXT = "reference already exists"
 MISSING_TEXT = "The branch does not exist."
 HEAD_CHANGED = "head_changed"
 """The reason a `github.delete_branch` names when the branch is not at the expected commit."""
+REFUSED_PUSH = "GitHub refused the deletion of the branch: "
+"""What precedes GitHub's own reason of a refused deletion, which follows unchanged."""
+UNANSWERED = "GitHub did not answer the deletion of the branch; the branch is still there."
 PULLS_MAX = 100
 """The most open pull requests of a deleted branch its result names."""
 
@@ -146,15 +156,31 @@ async def _open_from(client: GitHubClient, repo: str, branch: str) -> list[int]:
     return sorted({ops.integer(ops.obj(item).get("number"), ops.MAX_NUMBER) for item in answer.data})[:PULLS_MAX]
 
 
-async def _delete(ctx: OperationContext, client: GitHubClient, repo: str, branch: str) -> None:
-    """`DELETE /repos/{r}/git/refs/heads/{branch}`. What GitHub refuses - a protected branch, the default branch, a
-    right the token lacks - ends the operation with GitHub's own status and message (`ops.refused_text`), whatever the
-    status; a failure of the moment, a token GitHub no longer takes and a request this client did not send go the way
-    of every executor (`ops.executor`)."""
+async def _removed(ctx: OperationContext, client: GitHubClient, repo: str, branch: str, expected: str) -> None:
+    """Delete the branch with the one push that compares its head at GitHub (`gitsend.remove`), and end the operation
+    with what came of it when the push did not delete (module docstring). It returns only when the branch is gone by
+    that push."""
     try:
-        await client.request("DELETE", f"/repos/{repo}/git/refs/heads/{quote(branch, safe='/')}")
+        await gitsend.remove(client, repo, branch, expected)
+    except gitsend.Elsewhere as found:
+        _at(found.head, expected)
+        raise OperationFailed("upstream_error", retryable=True, message=UNANSWERED) from None
+    except gitsend.Refused as refused:
+        ctx.env.log(f"runner.github git_push_refused reason={refused.reason.replace(branch, 'the branch')}")
+        _at(await gitdata.tip(client, repo, branch), expected)
+        raise OperationFailed("upstream_error", message=ops.printable_cut(REFUSED_PUSH + refused.reason)) from None
+    except gitsend.Unanswered as lost:
+        ctx.env.log(f"runner.github git_push_unanswered error={lost}")
+        head = await gitdata.tip(client, repo, branch)
+        if head is None:  # the push arrived and only its answer was lost
+            return
+        _at(head, expected)
+        raise OperationFailed("upstream_error", retryable=True, message=UNANSWERED) from None
+    except gitwire.WireInvalid as error:
+        ctx.env.log(f"runner.github git_push_failed sent=False error={error}")
+        raise OperationFailed("upstream_error", retryable=True, message=UNANSWERED) from None
     except GitHubError as error:
-        if refused_here(error) or error.retryable or error.sso or error.kind == "unauthorized":
+        if refused_here(error) or error.retryable or error.status is None or error.sso or error.kind == "unauthorized":
             raise
         ctx.context.log.write(ops.refused_line(ctx, error))
         raise OperationFailed("upstream_error", message=ops.refused_text(error)) from None
@@ -166,12 +192,7 @@ async def delete_branch(ctx: OperationContext, client: GitHubClient) -> dict[str
     expected = str(ctx.params["expected_sha"]).lower()
     _at(await gitdata.tip(client, repo, branch), expected)
     pulls = await _open_from(client, repo, branch)
-    removed = await gitsend.remove(client, repo, branch, expected, log=ctx.env.log)
-    if not removed:
-        head = await gitdata.tip(client, repo, branch)
-        if removed is not None or head is not None:  # a push whose answer was lost and a branch that is gone: deleted
-            _at(head, expected)
-            await _delete(ctx, client, repo, branch)
+    await _removed(ctx, client, repo, branch, expected)
     return {"branch": branch, "sha": expected, "pull_requests": pulls}
 
 

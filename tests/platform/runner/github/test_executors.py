@@ -20,6 +20,7 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.github import (
     branches,
     comments,
+    gitdata,
     labeller,
     merge,
     pullquery,
@@ -451,9 +452,63 @@ def test_delete_branch_refuses_another_head_and_a_missing_branch(
     with_env(store_dsn, github, body)
 
 
+def add_commit_to_topic(github: GitHub) -> None:
+    github.double.world.add_commit({"repo": REPO, "branch": "topic", "commit": {"files": {"docs/c.md": "c\n"}}})
+
+
+def test_delete_branch_never_deletes_a_branch_a_commit_reached_before_the_deletion(
+    store_dsn: str, github: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A branch is never deleted without a comparison of its head made at GitHub itself. A commit that arrives between
+    the read of the head and the deletion stays on the branch, and the operation is no success: when it arrives before
+    the command of the push reaches GitHub, GitHub refuses the command; when the push gets no answer and the commit
+    arrives right after the head was read again, nothing else deletes the branch."""
+
+    async def body(env: Env) -> None:
+        topic = github.repo()["refs"]["refs/heads/topic"]
+        sent = GitHubClient.receive_pack
+
+        async def commit_before_the_command(self: GitHubClient, *args: Any) -> int:
+            add_commit_to_topic(github)
+            return await sent(self, *args)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(GitHubClient, "receive_pack", commit_before_the_command)
+            raced = await fails(env, "github.delete_branch", delete_params("topic", topic))
+        first = github.repo()["refs"]["refs/heads/topic"]
+        assert first != topic
+        assert (raced.code, raced.retryable) == ("non_fast_forward", False)
+        assert raced.message == f"head_changed: the branch is at {first}, not at expected_sha; nothing was deleted."
+
+        read, reads = gitdata.tip, 0
+
+        async def commit_after_the_second_read(*args: Any, **kw: Any) -> str | None:
+            nonlocal reads
+            found = await read(*args, **kw)
+            reads += 1
+            if reads == 2:
+                add_commit_to_topic(github)
+            return found
+
+        async def no_answer(*_args: Any) -> int:
+            raise GitHubError("unreachable", retryable=True)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(GitHubClient, "receive_pack", no_answer)
+            patched.setattr(gitdata, "tip", commit_after_the_second_read)
+            unanswered = await fails(env, "github.delete_branch", delete_params("topic", first))
+        assert reads == 2
+        second = github.repo()["refs"]["refs/heads/topic"]
+        assert second not in (topic, first)  # the branch stays, with the commit that arrived
+        assert (unanswered.code, unanswered.retryable) == ("upstream_error", True)
+        assert not [line for line in github.journal() if line.startswith("DELETE ")]
+
+    with_env(store_dsn, github, body)
+
+
 def test_delete_branch_passes_the_refusal_of_github_on_unchanged(store_dsn: str, github: GitHub) -> None:
-    """A branch a rule of GitHub protects: the operation ends with GitHub's request, status and message, the branch
-    stays, and the runner's log names the refusal without GitHub's message."""
+    """A branch a rule of GitHub protects: the operation ends with GitHub's own reason unchanged, not retryable, the
+    branch stays, and no other request deletes it."""
 
     async def body(env: Env) -> None:
         topic = github.repo()["refs"]["refs/heads/topic"]
@@ -462,36 +517,24 @@ def test_delete_branch_passes_the_refusal_of_github_on_unchanged(store_dsn: str,
         found.branch_rules["topic"] = [{"type": "deletion"}]
         refused = await fails(env, "github.delete_branch", delete_params("topic", topic))
         assert (refused.code, refused.retryable) == ("upstream_error", False)
-        assert refused.message is not None
-        assert refused.message.startswith("GitHub refused the request: DELETE /repos/{r}/git/refs/")
-        assert refused.message.endswith(
-            " answered HTTP 422 (unprocessable): Repository rule violations found Cannot delete this branch."
+        assert refused.message == (
+            "GitHub refused the deletion of the branch: "
+            "ng refs/heads/topic push declined due to repository rule violations"
         )
         assert github.repo()["refs"]["refs/heads/topic"] == topic
-        assert github.paths()[-1] == f"DELETE /repos/{REPO}/git/refs/heads/topic"
-        assert "runner.github github_refused operation_id=" in env.log()
-        assert "Cannot delete this branch" not in env.log()
+        assert not [line for line in github.journal() if line.startswith("DELETE ")]
+        assert "runner.github git_push_refused reason=" in env.log()
 
     with_env(store_dsn, github, body)
 
 
-@pytest.mark.parametrize(
-    ("status", "said", "kind"),
-    [
-        (403, "Resource not accessible by integration", "forbidden"),
-        (422, "Cannot delete the default branch", "unprocessable"),
-        (404, "Not Found", "not_found"),
-        (409, "Conflict", "conflict"),
-    ],
-)
-def test_delete_branch_never_rewrites_what_github_refuses(store_dsn: str, status: int, said: str, kind: str) -> None:
-    """Whatever status GitHub refuses the deletion with - a right the token lacks, the default branch -, the operation
-    ends with exactly that status and message: no code and no sentence of the platform stands in for it."""
-    sha = "a" * 40
+def test_delete_branch_never_rewrites_a_refusal_of_the_push_request(store_dsn: str) -> None:
+    """GitHub refuses the request of the push itself, a right the token lacks: the operation ends with exactly that
+    status, not retryable, and no request deletes the branch."""
+    sha, asked = "a" * 40, []
 
     def handle(request: httpx.Request) -> httpx.Response:
-        if request.method == "DELETE":
-            return httpx.Response(status, json={"message": said})
+        asked.append(request.method)
         if request.url.path.endswith("/pulls"):
             return httpx.Response(200, json=[])
         return httpx.Response(200, json={"object": {"sha": sha}})
@@ -504,8 +547,9 @@ def test_delete_branch_never_rewrites_what_github_refuses(store_dsn: str, status
             refused = await fails(env, "github.delete_branch", delete_params("b", sha, "o/r"))
             assert (refused.code, refused.retryable) == ("upstream_error", False)
             assert refused.message is not None
-            assert refused.message.startswith("GitHub refused the request: DELETE /repos/{r}/git/refs/")
-            assert refused.message.endswith(f" answered HTTP {status} ({kind}): {said}.")
+            assert refused.message.startswith("GitHub refused the request: ")
+            assert " answered HTTP 403 (forbidden)" in refused.message
+            assert "DELETE" not in asked
 
     asyncio.run(main())
 
@@ -531,8 +575,8 @@ def test_delete_branch_reports_an_unreachable_github_as_that(store_dsn: str) -> 
 def test_delete_branch_reports_a_5xx_and_a_429_as_failures_of_the_moment(
     store_dsn: str, github: GitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A `5xx` and a `429` of GitHub are `upstream_error` with `retryable`, never a refusal, and the branch stays; a
-    push whose answer is lost has deleted the branch when it is gone afterwards."""
+    """A `5xx` and a `429` of GitHub are `upstream_error` with `retryable`, never a refusal, the branch stays and no
+    other request deletes it; a push whose answer is lost has deleted the branch when it is gone afterwards."""
 
     async def body(env: Env) -> None:
         refs = github.repo()["refs"]
@@ -548,20 +592,19 @@ def test_delete_branch_reports_a_5xx_and_a_429_as_failures_of_the_moment(
             done = await execute(env, "github.delete_branch", delete_params("feature", feature))
         assert done == {"branch": "feature", "sha": feature, "pull_requests": [1]}
         assert "refs/heads/feature" not in github.repo()["refs"]
-        no_pushes(monkeypatch)  # the deletion goes over REST, whose answer names the failure
-        route = "DELETE /repos/{owner}/{repo}/git/refs/{ref}"
-        github.faults({"route": route, "kind": "error", "status": 502, "times": 1})
-        server = await fails(env, "github.delete_branch", delete_params("topic", topic))
-        assert (server.code, server.retryable) == ("upstream_error", True)
-        github.faults({"route": route, "kind": "retry_after", "retry_after": 3})
-        limited = await fails(env, "github.delete_branch", delete_params("topic", topic))
-        assert (limited.code, limited.retryable, limited.retry_after) == ("upstream_error", True, 3.0)
+        for route in ("GET /{owner}/{repo}.git/info/refs", "POST /{owner}/{repo}.git/git-receive-pack"):
+            github.faults({"route": route, "kind": "error", "status": 502, "times": 5})
+            server = await fails(env, "github.delete_branch", delete_params("topic", topic))
+            assert (server.code, server.retryable) == ("upstream_error", True)
+            github.faults({"route": route, "kind": "retry_after", "retry_after": 3})
+            limited = await fails(env, "github.delete_branch", delete_params("topic", topic))
+            assert (limited.code, limited.retryable) == ("upstream_error", True)
+            github.faults()
         assert github.repo()["refs"]["refs/heads/topic"] == topic
-        github.faults()
-        over_rest = await execute(env, "github.delete_branch", delete_params("topic", topic))
-        assert over_rest == {"branch": "topic", "sha": topic, "pull_requests": []}
+        assert not [line for line in github.journal() if line.startswith("DELETE ")]
+        done = await execute(env, "github.delete_branch", delete_params("topic", topic))
+        assert done == {"branch": "topic", "sha": topic, "pull_requests": []}
         assert "refs/heads/topic" not in github.repo()["refs"]
-        assert github.paths()[-1] == f"DELETE /repos/{REPO}/git/refs/heads/topic"
 
     with_env(store_dsn, github, body)
 

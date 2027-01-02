@@ -6121,8 +6121,9 @@ Pipeline for every `request_operation`:
 - Type: `github.delete_branch`
   - Steps: head of `branch` at GitHub (Git protocol, `GET /repos/{r}/git/ref/heads/{branch}` as the fallback): missing ⇒ `not_found`, another commit than `expected_sha` ⇒ `non_fast_forward` with `head_changed:` and the head found
     → `GET /repos/{r}/pulls?state=open&head={owner}:{branch}` for the pull requests the result names → the deletion over the Git protocol with `expected_sha` as the old value, which GitHub carries out only while the branch stands there;
-    when that deletes nothing the head is read again, judged the same way, and a branch still at `expected_sha` is deleted with `DELETE /repos/{r}/git/refs/heads/{branch}`
-  - What GitHub refuses there (a protected branch, the default branch, a missing right) ends `upstream_error`, non-retryable, with GitHub's call, status and message unchanged; an unreachable GitHub, a `429` and a `5xx` end `upstream_error`, retryable.
+    a branch is never deleted without a comparison of its head made at GitHub itself, so that push is the only request that deletes and its failure ends the operation
+  - What GitHub refuses there (a protected branch, the default branch, a missing right) ends `upstream_error`, non-retryable, with GitHub's own reason unchanged; an unreachable GitHub, a `429` and a `5xx` end `upstream_error`, retryable.
+    A push without an answer is read once: a branch that is gone was deleted by it, another head is `head_changed`, and a branch still at `expected_sha` ends `upstream_error`, retryable.
     The runner adds no rule of its own about open pull requests: GitHub closes them.
 - Type: `github.commit`
   - Steps: uses the snapshot taken in step 3 (no second export) → parent = head of `branch` at GitHub at check time, or the checkout commit if the branch does not exist → compare with the parent tree (`GET /repos/{r}/git/trees/{parent}?recursive=1`;

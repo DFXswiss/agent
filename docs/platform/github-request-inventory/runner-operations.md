@@ -323,10 +323,10 @@ Added by #3819 (2026-12-28, after this inventory and outside its counts): the de
 Added by #5610 (2027-01-02, after this inventory and outside its counts): the operation `github.delete_branch` (`src/agent_runner/github/branches.py`), a write of the lane and the budget of `github.push`.
 
 - Pre-check: P, as for `github.push` (the identity and R-011); no fork route, the operation deletes the branch of the repository it names.
-- `gitdata.tip` reads the branch's head over the Git protocol, with R-089 as its fallback: once before the deletion, and once more only when the deletion did not answer or was refused.
+- `gitdata.tip` reads the branch's head over the Git protocol, with R-089 as its fallback: once before the deletion, and once more only when the deletion did not answer or was refused, to name the outcome.
 - `_open_from` is `GET /repos/{r}/pulls?state=open&head={owner}:{branch}&per_page=100`, once: the pull requests GitHub closes with the branch, which the result names.
 - `gitsend.remove` is the **WRITE** of the Git protocol (`git-receive-pack` with the expected commit as the old value), once: GitHub deletes the branch only while it stands at that commit.
-- `_delete` is the **WRITE** `DELETE /repos/{r}/git/refs/heads/{branch}`, at most once and only after the Git protocol did not delete a branch that still stands at the expected commit; what GitHub refuses there is passed on with its status and its message.
+- No other request deletes a branch: a push that fails ends the operation, and what GitHub refuses there is passed on with GitHub's own reason.
 
 Notes:
 

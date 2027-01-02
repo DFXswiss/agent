@@ -1,7 +1,8 @@
 """What the runner sends to GitHub over Git's smart HTTP protocol (`git-receive-pack`; ADR-370 addendum of 2026-12-26,
 "Git data travels over the Git protocol"): the objects of a commit and the moves of a branch, which cost no request of
 the REST quota that way. The `git` binary is not used, and nothing here is needed: when a push fails, for whatever
-reason, the caller does the same over REST, whose answer names the failure as before.
+reason, the caller does the same over REST, whose answer names the failure as before - except the deletion of a branch,
+which only a push makes (`remove`).
 
 **The request** (gitprotocol-http, gitprotocol-pack): `GET .../info/refs?service=git-receive-pack` offers the refs with
 their objects and the server's capabilities (`Offer`); `POST .../git-receive-pack` carries one command `<old> <new>
@@ -14,6 +15,8 @@ report names every command `ok` or `ng` with a reason; anything but `ok` for eac
 may be made is the caller's to know: Git itself takes one that is no fast-forward.
 
 **The deletion of a branch** (`remove`): one command from the commit the branch must be at to `zero`, and no pack.
+It is the only way a branch is deleted: the comparison of its head is GitHub's own, under the lock of the ref, and a
+push that fails ends the deletion: no other request deletes a branch.
 
 **Content for a commit** (`held`): GitHub signs a commit, or takes a signature, only at `POST /repos/{r}/git/commits`
 (`commit`), so that request stays; its tree must exist at GitHub before. The new blobs and trees therefore come with one
@@ -81,6 +84,19 @@ class Refused(Exception):
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
+
+
+class Elsewhere(Exception):
+    """The branch a deletion names is not at the expected commit in GitHub's offer: `head` is the commit it is at, None
+    when there is no such branch (`remove`)."""
+
+    def __init__(self, head: str | None) -> None:
+        super().__init__("the branch is elsewhere")
+        self.head = head
+
+
+class Unanswered(Exception):
+    """A deletion went out and its report did not come (`remove`)."""
 
 
 class _Enough(Exception):
@@ -251,20 +267,36 @@ async def move(
     return await _one(github, repo, Update(ref, zero(fmt) if old is None else old, new), old, log)
 
 
-async def remove(github: GitHubClient, repo: str, branch: str, old: str, *, log: Callable[[str], None]) -> bool | None:
+async def remove(github: GitHubClient, repo: str, branch: str, old: str) -> None:
     """Delete `branch` of `repo` while it is at the commit `old`: one command and no pack. GitHub compares `old` with
-    the branch under its lock, so a branch that moved meanwhile stays. True when GitHub deleted it, False when it did
-    not - the branch is elsewhere or gone, a rule refuses it, no offer came -, None when the push went out and its
-    answer did not come: the branch is at `old` or gone then. `log` gets GitHub's reason, as `move`."""
-    fmt = gitobj.object_format(old)
-    return await _one(github, repo, Update(HEADS + branch, old, zero(fmt)), old, log)
+    the branch under its lock, so a branch that moved meanwhile stays; this push is the only deletion of a branch, and
+    nothing stands in for it when it fails. It returns when GitHub deleted the branch, and raises else:
+
+    - `Elsewhere`: GitHub's offer names the branch at another commit, or not at all; no command was sent;
+    - `Refused`: GitHub's report refuses the command, with GitHub's reason;
+    - `Unanswered`: the command went out and no report came; the branch is at `old` or gone then;
+    - `GitHubError` or `gitwire.WireInvalid`: no offer came and no command was sent, or GitHub refused the request of
+      the push itself with an HTTP status."""
+    from agent_runner.github.client import GitHubError, note_kept  # noqa: PLC0415 - the client imports `objects`
+
+    fmt, ref = gitobj.object_format(old), HEADS + branch
+    with note_kept():
+        found = await offer(github, repo, ref)
+        if found.refs.get(ref) != old:
+            raise Elsewhere(found.refs.get(ref))
+        try:
+            await send(github, repo, [Update(ref, old, zero(fmt))], [], offered=found, fmt=fmt)
+        except (GitHubError, gitwire.WireInvalid) as error:
+            if isinstance(error, GitHubError) and error.status is not None and not error.retryable:
+                raise  # GitHub answered the push with a refusal of the request itself
+            raise Unanswered(str(error)) from error
 
 
 async def _one(
     github: GitHubClient, repo: str, update: Update, old: str | None, log: Callable[[str], None]
 ) -> bool | None:
-    """Send the one command `update` of a ref the offer names at `old` (None: it names no such ref), as `move` and
-    `remove` say."""
+    """Send the one command `update` of a ref the offer names at `old` (None: it names no such ref), as `move`
+    says."""
     from agent_runner.github.client import GitHubError, note_kept  # noqa: PLC0415 - the client imports `objects`
 
     fmt, ref = gitobj.object_format(update.old), update.ref

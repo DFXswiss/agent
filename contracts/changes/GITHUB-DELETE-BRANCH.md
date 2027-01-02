@@ -9,7 +9,8 @@ No feature switch, no new route of the hub and no migration.
   - Added: the operation type `github.delete_branch` of the class `write`, with the rights of `github.push` and `github.create_branch`, without dedupe fields.
   - Params: `{repo, branch, expected_sha, github_identity?}`; `expected_sha` is required, the full commit the branch must stand at.
   - Result: `{branch, sha, pull_requests}`; `sha` is the commit the branch stood at, with which `github.create_branch` restores it, and `pull_requests` the numbers of the pull requests that were open from the branch (the first 100), which GitHub closes.
-  - Errors, all of the existing codes: `not_found` for a missing branch; `non_fast_forward` with a message that begins `head_changed:` and names the head found, for another head; `upstream_error`, non-retryable, with GitHub's status and message for what GitHub refuses; `upstream_error`, retryable, for an unreachable GitHub, a `429` or a `5xx`.
+  - Errors, all of the existing codes: `not_found` for a missing branch; `non_fast_forward` with a message that begins `head_changed:` and names the head found, for another head; `upstream_error`, non-retryable, with GitHub's own reason unchanged for what GitHub refuses; `upstream_error`, retryable, for an unreachable GitHub, a `429`, a `5xx` or a deletion GitHub did not answer while the branch is still there.
+  - A branch is never deleted without a comparison of its head made at GitHub itself: the one request that deletes names `expected_sha` as the commit GitHub must find.
 
 ## Changed
 
