@@ -165,7 +165,7 @@ from uuid import UUID
 import psycopg
 from psycopg_pool import ConnectionPool
 
-from agent_hub.automerge import asked, mergerules, owners, release_hold, rulesrelease, selfmerge
+from agent_hub.automerge import asked, mergelag, mergerules, owners, release_hold, rulesrelease, selfmerge
 from agent_hub.coordinator import light
 from agent_hub.crypto.ids import uuid7
 from agent_hub.mergepolicy import constraints, kept
@@ -1211,6 +1211,10 @@ def _merged(
         if done is None:
             return "lost"
         requests.audit(connection, done, "merged", now=now, actor=None, said=told)
+    if row[9] in requests.AUTOMATIC:
+        # after the commit: how long the merge came after the last condition of its head (ADR-695, addendum of
+        # 2027-01-02); the measurement never reaches the merge
+        mergelag.measure(pool, row[1], str(row[3]), int(row[4]), str(row[6]), now)
     return "merged"
 
 
