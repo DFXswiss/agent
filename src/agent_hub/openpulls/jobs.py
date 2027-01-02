@@ -62,7 +62,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.evaluation import decide
 from agent_hub.features import E93_AGENT_DB_AUTHORITY, OPEN_PULL_GUARD, PULL_SUPERVISION, RECORDS_DECIDE
 from agent_hub.jobs import Job, wake
-from agent_hub.jobs.turns import REFUSALS, REFUSED, WAITS_MS, Turns, bound
+from agent_hub.jobs.turns import HOLDING_MS, REFUSALS, REFUSED, WAITS_MS, Turns, bound
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.pulls import frames
 from agent_hub.records import kinds
@@ -433,7 +433,8 @@ def _park(context: Any, keys: Sequence[Key], now: datetime) -> None:
 def _guarded(context: Any, found: Sequence[_Found], now: datetime, taken: _Taken) -> dict[str, int]:
     """The guard's decision of each open pull request whose task rests and whose facts are there, never come, or were
     waited for as long as it may (module docstring), and of one whose task works only when it is repeated. The next step
-    of those in `taken.again` was worked out before, and the one of a task at work is nobody's to take."""
+    of those in `taken.again` was worked out before, and the one of a task at work is nobody's to take. Nobody waits for
+    the decision of a task at work, so it never waits for a lock longer than `HOLDING_MS`."""
     due: list[_Found] = []
     for each in found:
         until = _facts_until(each, now)
@@ -447,9 +448,10 @@ def _guarded(context: Any, found: Sequence[_Found], now: datetime, taken: _Taken
     if stored:
         _tried("next step", lambda: nextstore.store_now(context, stored))
     counted: dict[str, int] = {}
+    at_work = {each.key for each in due if each.works}
     with NOTED_LEFT.round() as pass_:
         for key in pass_.turns(each.key for each in due):
-            with pass_.step(key) as wait_ms:
+            with pass_.step(key, most_ms=HOLDING_MS if key in at_work else WAITS_MS[-1]) as wait_ms:
                 kind = _decide(context, *key, now, wait_ms)
                 if kind is not None:
                     counted[kind] = counted.get(kind, 0) + 1
