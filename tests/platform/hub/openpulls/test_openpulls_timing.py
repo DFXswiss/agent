@@ -161,7 +161,8 @@ def test_the_reads_of_the_next_step_stay_below_their_maximum(
 ) -> None:
     """What ADR-1517 section 10 reads of `hub.core_pull_shown`, `hub.core_pull_change` and `hub.core_check`, measured
     with the wait for the pool's connection (ADR-1191): `wakes.seen`, which every pass asks once per own pull request,
-    `wakes.look`, which the listing asks once for all of its orders, and `store.on_offer` with everything it asks."""
+    `wakes.look`, which the listing asks once for all of its orders, and `store.on_offer` with everything it asks; and
+    the two reads of a silent device, `wakes.untaken_since` and `wakes.silent_since`."""
     repo = _orders(ops, owner)
     quiet(migrated_db, *(f"hub.{table}" for table in ORDERS_SEEDED))
     pool, now = ops.hub.pool, _now(ops) + LATER
@@ -192,7 +193,24 @@ def test_the_reads_of_the_next_step_stay_below_their_maximum(
         with transaction(pool) as connection:
             assert len(store.on_offer(connection, offered, now)) == ORDERS
 
-    for name, call in (("wakes.seen", seen), (f"wakes.look ({ORDERS})", look), (f"on_offer ({ORDERS})", on_offer)):
+    one = offered[0]
+
+    def untaken() -> None:
+        with transaction(pool) as connection:
+            assert wakes.untaken_since(connection, UUID(repo), one.pull.number, one.session) == one.ordered_at
+
+    def silent() -> None:
+        with transaction(pool) as connection:
+            assert wakes.silent_since(connection, UUID(str(one.pull.task_id)), one.session) is None
+
+    reads = (
+        ("wakes.seen", seen),
+        (f"wakes.look ({ORDERS})", look),
+        (f"on_offer ({ORDERS})", on_offer),
+        ("wakes.untaken_since", untaken),
+        ("wakes.silent_since", silent),
+    )
+    for name, call in reads:
         spent: list[float] = []
         for _ in range(CALLS):
             started = time.perf_counter()
@@ -247,7 +265,11 @@ def test_taking_back_the_orders_of_former_tasks_stays_below_the_maximum(
             assert len(connection.execute(store._RETIRE, (now, orders)).fetchall()) == ORDERS - 1
 
     def offered() -> None:
-        ops.desk.execute("UPDATE hub.core_pull_order SET retired_at = NULL WHERE id = ANY(%s)", orders)
+        ops.desk.execute(
+            "UPDATE hub.core_pull_order SET retired_at = NULL, session_id = coalesce(session_id, retired_session),"
+            " retired_session = NULL WHERE id = ANY(%s)",
+            orders,
+        )
 
     resets: tuple[tuple[str, Callable[[], None], Callable[[], None]], ...] = (
         (f"_FORMER ({ORDERS - 1})", former, lambda: None),
@@ -279,13 +301,12 @@ def test_the_open_pull_notices_stay_below_the_maximum(
     listed = [item for item in notices if item["kind"] == "pull"]
     # one answer holds at most 100 notices: the monitor's one prompt and 99 of the 100 orders
     assert (len(notices), len(listed)) == (100, ORDERS - 1)
-    order = listed[0]
-    path = f"/v1/device/notices/{order['id']}"
+    order, taken_back = listed[:2]
 
-    def post(outcome: str, state: str) -> Callable[[], Any]:
+    def post(outcome: str, state: str, of: dict[str, Any] = order) -> Callable[[], Any]:
         def call() -> None:
-            body = {"kind": "pull", "outcome": outcome, **{key: order[key] for key in ("session_id", "covers")}}
-            assert ok(device.post(path, json=body)) == {"state": state}
+            body = {"kind": "pull", "outcome": outcome, **{key: of[key] for key in ("session_id", "covers")}}
+            assert ok(device.post(f"/v1/device/notices/{of['id']}", json=body)) == {"state": state}
 
         return call
 
@@ -294,11 +315,20 @@ def test_the_open_pull_notices_stay_below_the_maximum(
             "UPDATE hub.core_pull_order SET delivered_at = NULL, delivered_by = NULL WHERE id = %s", order["id"]
         )
 
+    def retired() -> None:
+        ops.desk.execute(
+            "UPDATE hub.core_pull_order SET delivered_at = NULL, delivered_by = NULL, retired_at = now(),"
+            " retired_session = %s, session_id = NULL WHERE id = %s",
+            taken_back["session_id"],
+            taken_back["id"],
+        )
+
     routes: dict[str, tuple[Callable[[], Any], Callable[[], Any]]] = {
         "GET /v1/device/notices (pull)": (lambda: ok(device.get("/v1/device/notices")), lambda: None),
         "POST /v1/device/notices/{id} pull held": (post("held", "open"), lambda: None),
         "POST /v1/device/notices/{id} pull delivered": (post("delivered", "delivered"), undelivered),
         "POST /v1/device/notices/{id} pull delivered (repeated)": (post("delivered", "delivered"), lambda: None),
+        "POST /v1/device/notices/{id} pull delivered (retired)": (post("delivered", "delivered", taken_back), retired),
     }
     _measure(ops, monkeypatch, routes)
 

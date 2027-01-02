@@ -873,7 +873,11 @@ def outside_on(context: Any) -> bool:
 
 async def judge_outside(context: Any, app: GitHubApp | None, scope: Any, pace: Pace = OUTSIDE) -> int:
     """One pass of comparisons outside the core repositories with the client bound to what the installation reaches and
-    the installation's `scope` (`github_access.Scope`); how many reviews were carried over."""
+    the installation's `scope` (`github_access.Scope`); how many reviews were carried over. A carried review may finish
+    a head without any check, so it wakes the job that holds such a head, as a recorded one does
+    (`records.outside_merge.finished_later`)."""
+    from agent_hub.records import outside_hold  # noqa: PLC0415 - the records import the pulls area
+
     if app is None or scope is None or not scope.known or not outside_on(context):
         return 0
     org = UUID(str(scope.org_id))
@@ -881,4 +885,7 @@ async def judge_outside(context: Any, app: GitHubApp | None, scope: Any, pace: P
     def find(connection: Any, now: datetime) -> list[Due]:
         return [item for item in due_outside(connection, org, now) if scope.reaches(item.repo)]
 
-    return len(await _run(context, app, pace, find))
+    carried = await _run(context, app, pace, find)
+    if carried:
+        outside_hold.wake()
+    return len(carried)

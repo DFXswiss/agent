@@ -1,7 +1,8 @@
 """U-HUB-attention (timing, ADR-1191 sections 2 and 6): the read of the attention inputs (`agent_hub.attention.store.
-read_inputs_all`, which every refresh of a task's record runs) answers within the maximum in every single run beside
-`ROWS` links, as many watch rows of them and `ROWS` operations of another task, and its statement reads none of these
-tables by a sequential scan (`scanned`).
+read_inputs_all`, which every refresh of a task's record runs) is measured in every single run beside `ROWS` links, as
+many watch rows of them and `ROWS` operations of another task (row `WORK attention.inputs`), and its statement reads
+none of these tables by a sequential scan (`scanned`). The rows of the response times alone judge the figures
+(ADR-3753).
 
 On develop 57db10d its statement took 120.2 ms in the volume test of #1939, which seeds 1,000,000 links of one other
 task: the task is a parameter of the correlated lookups, so the planner estimated every link to be the task's, expected
@@ -14,7 +15,8 @@ generic plan (`plan_cache_mode = force_generic_plan`, as a statement prepared by
 A second scene (`_MERGED`) has idle tasks whose pull requests are all merged, so the same statement also asks whether
 the hub is about to book them (`agent_hub.tasks.completion.closes_sql`) down to its last condition: the hub's own clean
 reviews of each link and what a close may lose. Measured for one task and a batch of `BATCH`, with the custom and the
-generic plan, among `PULLS` merged pull requests, nearly all of them of one other task.
+generic plan, among `PULLS` merged pull requests, nearly all of them of one other task (row
+`WORK attention.about_to_close`).
 
 Every measured call is a transaction of its own, as in the hub (`_alone`): the reads turn the JIT compilation off for
 their transaction alone (`agent_hub.attention.pulls.NO_JIT`). In autocommit that setting ended before the statement it
@@ -39,14 +41,15 @@ import pytest
 from psycopg_pool import ConnectionPool
 
 from agent_hub.attention import pulls, store
-from agent_hub.http import maximum
 from tests.platform.hub import resting_sessions, statement_budget
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
+from tests.platform.hub.measured import measured as figure
 from tests.platform.hub.quiet import quiet
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
-BOUND = maximum.DEFAULT_SECONDS
-"""ADR-1191 section 1: every call within the maximum, each single one."""
+INPUTS_WORK = "attention.inputs"
+CLOSING_WORK = "attention.about_to_close"
+"""The rows `WORK <name>` of the response times (`measured-work.csv`): each takes the slowest of its figures."""
 TRIES = 20
 ROWS = 1_000_000
 """Links and operations of the other task: the volume of #1939's test that found the overrun."""
@@ -273,7 +276,6 @@ def test_the_attention_inputs_read_no_other_tasks_links_or_operations(
     measured, other = seeded
     now = datetime.now(UTC)
     query, _params = store._inputs_query([measured], now)
-    figures: dict[str, float] = {}
     with hub_pool.connection() as connection:
         connection.autocommit = True  # each call begins and ends its own transaction (`_alone`)
         # the plan of the statement for the measured task: no scan of the other task's rows
@@ -287,44 +289,40 @@ def test_the_attention_inputs_read_no_other_tasks_links_or_operations(
         assert (reads[measured].inputs.pull, reads[measured].inputs.operation_running) == (None, False)
         assert (reads[other].inputs.pull, reads[other].inputs.operation_running) == ("pull_unread", True)
         for name, tasks in (("measured", [measured]), ("other", [other]), ("both", [measured, other])):
-            figures[f"read_inputs_all ({name})"] = _slowest(partial(_inputs, connection, tasks, now))
-            figures[f"_INPUTS_ALL ({name})"] = _slowest(partial(_rows, connection, query, tasks, now, prepare=False))
-        # the generic plan, which knows no task: the same bound in every run
+            figure(INPUTS_WORK, _slowest(partial(_inputs, connection, tasks, now)), f"read_inputs_all, {name}")
+            read = partial(_rows, connection, query, tasks, now, prepare=False)
+            figure(INPUTS_WORK, _slowest(read), f"_INPUTS_ALL, {name}")
+        # the generic plan, which knows no task: figures of the same row
         connection.execute("SET plan_cache_mode = force_generic_plan")
         try:
             for name, tasks in (("measured", [measured]), ("other", [other])):
-                figures[f"_INPUTS_ALL generic ({name})"] = _slowest(
-                    partial(_rows, connection, query, tasks, now, prepare=True)
-                )
+                read = partial(_rows, connection, query, tasks, now, prepare=True)
+                figure(INPUTS_WORK, _slowest(read), f"_INPUTS_ALL generic, {name}")
             # the statement of the pull requests (`agent_hub.attention.pulls`), prepared by its repetition
-            figures["lacks_sent generic (both)"] = _slowest(partial(_lacks, connection, [measured, other]))
+            lacks = partial(_lacks, connection, [measured, other])
+            figure(INPUTS_WORK, _slowest(lacks), "lacks_sent generic, both")
         finally:
             connection.execute("RESET plan_cache_mode")
-    print("\n".join(f"ADR-1191 {name}: {seconds * 1000:.2f} ms" for name, seconds in figures.items()))
-    assert all(seconds < BOUND for seconds in figures.values()), figures
 
 
 @pytest.mark.timing
 def test_the_attention_inputs_of_tasks_the_hub_is_about_to_close(hub_pool: Pool, merged: list[UUID]) -> None:
     now = datetime.now(UTC)
     query, _params = store._inputs_query(merged, now)
-    figures: dict[str, float] = {}
     with hub_pool.connection() as connection:
         connection.autocommit = True  # each call begins and ends its own transaction (`_alone`)
         # every condition of `closes_sql` was asked, down to the last: the hub books each of these tasks
         reads = _inputs(connection, merged, now)
         assert [reads[task].inputs.closes for task in merged] == [True] * BATCH
         for name, tasks in (("one", merged[:1]), ("batch", merged)):
-            # the plan for these values; the generic plan below is held by its time alone
+            # the plan for these values; of the generic plan below only the time is measured
             plan = _explained(connection, query, tasks, now)
             assert not [scan for scan in MERGED_SCANNED if scan in f"{plan} "], f"{name}\n{plan}"
-            figures[f"read_inputs_all ({name})"] = _slowest(partial(_inputs, connection, tasks, now))
+            figure(CLOSING_WORK, _slowest(partial(_inputs, connection, tasks, now)), f"read_inputs_all, {name}")
             for mode in ("force_custom_plan", "force_generic_plan"):
                 connection.execute(f"SET plan_cache_mode = {mode}")
                 try:
                     read = partial(_rows, connection, query, tasks, now, prepare=True)
-                    figures[f"_INPUTS_ALL {mode} ({name})"] = _slowest(read)
+                    figure(CLOSING_WORK, _slowest(read), f"_INPUTS_ALL {mode}, {name}")
                 finally:
                     connection.execute("RESET plan_cache_mode")
-    print("\n".join(f"ADR-1191 about to close, {name}: {value * 1000:.2f} ms" for name, value in figures.items()))
-    assert all(seconds < BOUND for seconds in figures.values()), figures

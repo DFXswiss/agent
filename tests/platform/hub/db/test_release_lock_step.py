@@ -1,0 +1,142 @@
+"""MIG-01 for the migrations 20270101060040_core_pull_order_lock_order, 20270101060050_rules_release_lock_order and
+20270101060100_release_tables_lock_order: the migrations that wait for the next release run beside a hub of the release
+before, and neither waits for the other."""
+
+from __future__ import annotations
+
+import shutil
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+
+from agent_hub.db import migrate
+from agent_hub.db.migrate import run_migrate
+from tests.platform.hub.conftest import HubDatabase
+
+MIGRATIONS = Path(migrate.__file__).with_name("migrations")
+STEP = "20270101060040_core_pull_order_lock_order"
+NEWEST = "20270101205000_ci_placement_task_ended"
+"""The newest migration of the release before."""
+PENDING = frozenset(
+    {
+        "core_pull_order_lock_order",
+        "core_pull_order_retired_session",
+        "org_model_list",
+        "model_list_indexes",
+        "rules_release_lock_order",
+        "rules_release_org_admin",
+        "release_tables_lock_order",
+        "browser_operate",
+        "installation_reach_read_only",
+        "core_branch_place_characters",
+        "release_total",
+        "pull_record_pull_no_checks_held",
+        "merge_request_written_at",
+        "pull_overview_unsettled",
+        "merge_release_identity",
+        "core_base_move_repo",
+    }
+)
+"""The names of the migrations that release does not have, whose tables the step locks. One that is not there yet is
+left out, and none is named by its number, which an open pull request can still change."""
+EARLIER = frozenset({"core_base_move", "core_pull_lock_order", "core_pull_own_change"})
+"""The pending migrations that run before the step, so they may lock no table a running hub uses."""
+MODES = (
+    "AccessShareLock",
+    "RowShareLock",
+    "RowExclusiveLock",
+    "ShareUpdateExclusiveLock",
+    "ShareLock",
+    "ShareRowExclusiveLock",
+    "ExclusiveLock",
+    "AccessExclusiveLock",
+)
+"""The modes of a table lock, the weakest first."""
+
+
+def _pending(stem: str, names: frozenset[str] = PENDING) -> bool:
+    return stem.split("_", 1)[1] in names
+
+
+def _released(hub_db: HubDatabase, tmp_path: Path) -> None:
+    """The schema of the release before."""
+    previous = tmp_path / "previous"
+    previous.mkdir()
+    waiting = PENDING | EARLIER
+    released = [path for path in MIGRATIONS.glob("*.sql") if path.stem <= NEWEST and not _pending(path.stem, waiting)]
+    for path in released:
+        shutil.copy(path, previous / path.name)
+    assert run_migrate(hub_db.migrate_env(), directory=previous) == (f"applied {len(released)}", 0)
+
+
+@pytest.mark.parametrize(
+    "tables",
+    [
+        ("core_pull", "core_pull_merge_release"),
+        ("core_pull_merge_release", "core_pull"),
+        ("core_pull", "rules_release"),
+        ("rules_release", "core_pull"),
+        ("core_pull", "core_pull_order"),
+        ("core_pull_order", "core_pull"),
+    ],
+    ids=" then ".join,
+)
+def test_the_pending_migrations_end_in_no_deadlock_with_a_running_hub(
+    hub_db: HubDatabase, tmp_path: Path, tables: tuple[str, str]
+) -> None:
+    """A hub of the release before reads the two tables in either order while the migrations run. Red before for the
+    first order: the migrations held the release and waited for the pull requests, which that hub held."""
+    _released(hub_db, tmp_path)
+    waiting = (
+        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
+        " AND (wait_event = 'PgSleep' OR cardinality(pg_catalog.pg_blocking_pids(pid)) > 0)"
+    )
+    with (
+        hub_db.admin() as admin,
+        hub_db.connect(hub_db.owner_role) as reader,
+        ThreadPoolExecutor(max_workers=1) as threads,
+    ):
+        with reader.transaction():
+            reader.execute(f"SELECT count(*) FROM hub.{tables[0]}")
+            running = threads.submit(run_migrate, hub_db.migrate_env())
+            end = time.monotonic() + 30
+            while admin.execute(waiting).fetchone() == (0,):
+                assert time.monotonic() < end
+                assert not running.done()
+                time.sleep(0.01)
+            reader.execute(f"SELECT count(*) FROM hub.{tables[1]}")
+        assert running.result(60) == (f"applied {len(migrate.load_migrations())}", 0)
+
+
+def test_the_pending_migrations_take_no_lock_the_step_did_not_take(hub_db: HubDatabase, tmp_path: Path) -> None:
+    """A lock that comes later, or is stronger than the one held, is awaited while others are held. Reading waits for
+    no writer, and a table the migrations create is known to nobody else. Those before the step lock nothing at all
+    (red while `core_base_move` came with its foreign key, which locks `core_repo`)."""
+    _released(hub_db, tmp_path)
+    taken = (
+        "SELECT c.relname, l.mode FROM pg_catalog.pg_locks l JOIN pg_catalog.pg_class c ON c.oid = l.relation"
+        " WHERE l.pid = pg_catalog.pg_backend_pid() AND l.granted AND c.oid = ANY(%s) AND l.locktype = 'relation'"
+    )
+    pending = [migration for migration in migrate.load_migrations() if _pending(migration.stem)]
+    assert pending[0].stem == STEP
+    with hub_db.connect(hub_db.owner_role) as owner:
+        tables = "SELECT oid FROM pg_catalog.pg_class WHERE relkind = 'r' AND relnamespace = 'hub'::regnamespace"
+        known = [row[0] for row in owner.execute(tables).fetchall()]
+        earlier = [migration for migration in migrate.load_migrations() if _pending(migration.stem, EARLIER)]
+        assert len(earlier) == len(EARLIER)
+        assert earlier[-1].stem < STEP
+        for migration in earlier:
+            owner.execute(migrate.compose(migration, hub_db.name, hub_db.writer_role))
+            assert (migration.stem, owner.execute(taken, (known,)).fetchall()) == (migration.stem, [])
+        held: dict[str, int] = {}
+        for migration in pending:
+            owner.execute(migrate.compose(migration, hub_db.name, hub_db.writer_role))
+            locks: dict[str, int] = {}
+            for table, mode in owner.execute(taken, (known,)).fetchall():
+                locks[table] = max(locks.get(table, 0), MODES.index(mode))
+            held = held or locks
+            later = {table: MODES[mode] for table, mode in locks.items() if mode > held.get(table, 0)}
+            assert (migration.stem, later) == (migration.stem, {})
+        owner.rollback()

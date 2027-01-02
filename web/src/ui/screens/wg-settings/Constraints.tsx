@@ -80,9 +80,11 @@ export interface Constraints {
   readonly outcome: Outcome;
   readonly place: Place;
   readonly busy: boolean;
-  /** The newest settings here are known to be another person's: the hub takes their merge rules only from that person
-   *  and their connected agent, so this page offers no publication of them. */
-  readonly foreign: boolean;
+  /** The `scope_seq` of the newest settings here when they are known to be another person's, else null: the hub takes
+   *  their merge rules only from that person and their connected agent, so this page offers no publication of them
+   *  while they are the hub's newest too. A later event at the hub may be this person's own: the page offers the
+   *  publication then, which fetches that event first. */
+  readonly foreign: number | null;
   readonly read: () => Promise<void>;
   readonly publish: () => Promise<void>;
   /** Runs a save; a signal that arrives meanwhile is read after it. */
@@ -92,14 +94,14 @@ export interface Constraints {
 }
 
 /** The merge rules of `wg` at the hub (module comment); `latest`: the signed order of the newest settings here, null
- *  while they are not loaded yet; `writer`: whether this person may publish merge rules; `foreign`: whether the newest
- *  settings here are known to be another person's (`Constraints.foreign`). */
+ *  while they are not loaded yet; `writer`: whether this person may publish merge rules; `foreign`: the `scope_seq` of
+ *  the newest settings here when they are known to be another person's (`Constraints.foreign`). */
 export function useConstraints(
   org: string,
   wg: string,
   latest: string | null,
   writer = false,
-  foreign = false,
+  foreign: number | null = null,
 ): Constraints {
   const { app } = useAppEnv();
   const answered = useRef<unknown>(null); // the hub's last answer, compared once the settings are loaded
@@ -242,8 +244,10 @@ export function ConstraintsNotice({
         ? t('wg-settings.constraints.state-unknown')
         : null;
   if (failure === null && warned === null && unread === null) return null;
-  // somebody else's settings are published by a new save of this person alone, as the text beside says
-  const own = writer && !foreign;
+  // somebody else's settings are published by a new save of this person alone, as the text beside says; they are the
+  // ones in question unless the hub is known to hold a later event as the newest
+  const theirs = foreign !== null && !(kept.kind === 'known' && kept.newestSeq > foreign);
+  const own = writer && !theirs;
   const publishable = own && (byState ? unpublished : !NEEDS_SAVE.has(failure) && state !== 'disputed');
   return (
     <div
