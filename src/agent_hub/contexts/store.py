@@ -94,7 +94,7 @@ registered is a fact of the task and stays (`409 id_conflict`); an unknown one i
 A device assigned to the workgroup reads one tag with `device_pr_link` (`GET /v1/device/pr-links/{wg}/{epoch}/{tag}`,
 `device:wg`; the CI controller's attribution of a pull request created on another device, spec 16 section 18.6); for
 any other workgroup the tag names nothing (`404 not_found`). Its row also carries `opened_as`, how the link's session
-came to the pull request (contracts/changes/PR-LINK-OPENED-AS.md).
+came to the pull request, and `opened_as_by_id` (contracts/changes/PR-LINK-OPENED-AS.md).
 
 Members read (`wg:read`, checked by the route) one tag with `pr_link` and the links of a workgroup or of one of its
 tasks with `list_links`: newest first by `created_at`, then epoch and tag descending, pages of at most `LIST_MAX`
@@ -228,6 +228,9 @@ _OBJECT = (
 )
 CONTEXT = "context"
 """The one kind the hub takes (module docstring)."""
+USED_SQL = f"SELECT COALESCE(SUM(size), 0) FROM hub.context_object WHERE org_id = %s AND kind = '{CONTEXT}'"
+"""The sealed bytes an organization stores. The kind is in the text, not a parameter: only then a plan the server keeps
+for every value reads the partial index `context_object_counted`, which holds the sizes and no log."""
 WORKSPACE = "workspace"
 """The kind of a workspace copy stored before 2026-12-12 (kept, never read; module docstring)."""
 
@@ -401,10 +404,7 @@ def put_chunk(
     used = int(
         cast(
             tuple[int],
-            connection.execute(
-                "SELECT COALESCE(SUM(size), 0) FROM hub.context_object WHERE org_id = %s AND kind = %s",
-                (session.org_id, CONTEXT),
-            ).fetchone(),
+            connection.execute(USED_SQL, (session.org_id,)).fetchone(),
         )[0]
     )
     org_limit = limits.org_bytes
@@ -819,8 +819,9 @@ def _awaited(connection: Connection, session: SessionRow, tags: Sequence[tuple[i
     return row is None or (row[0] == "adopted" and row[1] > now - CREATOR_WAIT)
 
 
-def _created(connection: Connection, session: SessionRow, tags: Sequence[tuple[int, str]]) -> bool:
-    """Whether a row of the session says that it created the pull request."""
+def created(connection: Connection, session: SessionRow, tags: Sequence[tuple[int, str]]) -> bool:
+    """Whether a row of the session says that it created the pull request the tags name now, and no older one
+    (`_OPENED_AS`)."""
     row = connection.execute(_OPENED_AS, _asked(session, tags)).fetchone()
     return row is not None and row[0] == "created"
 
@@ -947,7 +948,8 @@ def link_pr(
         if aliases
         else same.group(connection, session.wg_id, (epoch, tag))
     )
-    replayed = _link_pr(connection, session, device, tags=places, sealed=sealed, now=now, effects=effects)
+    tags = found.every(places)
+    replayed = _link_pr(connection, session, device, tags=tags, sealed=sealed, now=now, effects=effects)
     same.join(connection, session.wg_id, (epoch, tag), found)
     same.settle(connection, session.wg_id, found.held | {(epoch, tag)})
     changes = same.net(connection, session.wg_id, found, found.held | {(epoch, tag)})
@@ -969,10 +971,11 @@ def _link_pr(
     now: datetime,
     effects: Effects | None,
 ) -> bool:
-    """`link_pr` of a checked session and epoch: the link of the first of `tags`, without the marks of its aliases, the
-    others. A link of another session that did not create the pull request (`_ADOPTED_LINK`) becomes the session's where
-    its row says it created it; while that row may still come the link is `not_found`, which every runner asks again,
-    and never `id_conflict`, which an older one takes for final (contracts/changes/PR-LINK-CREATOR.md)."""
+    """`link_pr` of a checked session and epoch: the link of the first of `tags`, without the marks of its aliases; the
+    others are all tags of the pull request the request names or holds (`same.Recorded.every`). A link of another
+    session that did not create the pull request (`_ADOPTED_LINK`) becomes the session's where its row says it created
+    it; while that row may still come the link is `not_found`, which every runner asks again, and never `id_conflict`,
+    which an older one takes for final (contracts/changes/PR-LINK-CREATOR.md)."""
     epoch, tag = tags[0]
     if new_link(connection, session, device, epoch=epoch, tag=tag, sealed=sealed, now=now, effects=effects):
         return False
@@ -992,9 +995,10 @@ def _link_pr(
         _told(session, (epoch, tag), effects)
         return False
     if found[4] != session.session_id:
+        connection.execute(NO_JIT)  # the estimates of the reads below grow with the tags
         if _awaited(connection, session, tags, now):
             raise HubError("not_found")
-        if _created(connection, session, tags) and take_adopted(
+        if created(connection, session, tags) and take_adopted(
             connection, session, device, tags=tags, sealed=sealed, now=now, effects=effects
         ):
             return False
@@ -1056,14 +1060,15 @@ def device_pr_link(connection: Connection, view: DeviceView, wg_id: UUID, epoch:
     """`pr_link` for a device assigned to the workgroup (`device:wg`); a workgroup the device is not assigned to names
     nothing (`404 not_found`), so the answer never tells whether a tag exists there. The CI area of a runner reads it to
     learn which task and session created a pull request on another device (spec 16 section 18.6); `opened_as` says how
-    the link's session came to the pull request (`_OPENED_BY_LINK`; null without such a row and for a person's link)."""
+    the link's session came to the pull request (`_OPENED_BY_LINK`; null without such a row and for a person's link),
+    and `opened_as_by_id`, always true, that GitHub's IDs were regarded for it: a hub of before says the first only."""
     if not view.reads_wg(wg_id):
         raise HubError("not_found")
     found = pr_link(connection, wg_id, epoch, tag)
     row = None
     if found["session_id"] is not None:
         row = connection.execute(_OPENED_BY_LINK, {"wg": wg_id, "epoch": epoch, "tag": tag}).fetchone()
-    return {**found, "opened_as": None if row is None else row[0]}
+    return {**found, "opened_as": None if row is None else row[0], "opened_as_by_id": True}
 
 
 _OPENED_BY_LINK = (

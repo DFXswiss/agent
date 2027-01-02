@@ -7,7 +7,8 @@ it waits for is known nowhere else. Therefore the transaction that writes such a
 
 - `keep`: after a read, at most one row per pull request, and only when what is awaited changed. Nothing awaited leaves
   the row empty (the hub does not delete, E-66), and a pull request on which nothing ever was has none;
-- `of_pull`: before a read, so a reader knows also what the other one waits for;
+- `of_pull`: before a read, so a reader knows also what the other one waits for, and again in the transaction that
+  writes the answer, because another read may have ended since;
 - `of_repo`: once per repository, when a reader starts or takes the reconciliation over (`reader.Reader._recall`).
 
 A row counts for its head alone: after a push it is history, until something is awaited on the new head."""
@@ -75,8 +76,9 @@ def _said(awaited: Awaited) -> tuple[Any, ...]:
 
 
 def keep(connection: Any, repo: Any, number: int, before: Awaited | None, now: Awaited) -> None:
-    """Write what is awaited `now` where it differs from the row `before` the read; the caller owns the read of the
-    pull request and holds the lock of its row (`store.write_pull`)."""
+    """Write what is awaited `now` where it differs from the row `before`, which the caller read under the lock of the
+    pull request it still holds (`store.write_pull`): two reads may overlap (`reader.Reader._owned`), so the row may
+    have changed since this read began."""
     if before is None or before.head_sha != now.head_sha:
         before = Awaited(now.head_sha, frozenset(), frozenset(), False, now.at)
     if _said(before) == _said(now):

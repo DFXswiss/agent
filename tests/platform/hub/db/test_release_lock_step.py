@@ -1,7 +1,8 @@
-"""MIG-01 for the migrations 20270101060010_list_totals_lock_order, 20270101060020_core_pull_wait_lock_order,
-20270101060030_release_lock_name_order, 20270101060040_core_pull_order_lock_order,
-20270101060050_rules_release_lock_order and 20270101060100_release_tables_lock_order: the migrations that wait for the
-next release run beside a hub of the release before and beside a rebuild, and neither waits for the other."""
+"""MIG-01 for the migrations 20270101060005_core_check_lock_order, 20270101060010_list_totals_lock_order,
+20270101060020_core_pull_wait_lock_order, 20270101060030_release_lock_name_order,
+20270101060040_core_pull_order_lock_order, 20270101060050_rules_release_lock_order and
+20270101060100_release_tables_lock_order: the migrations that wait for the next release run beside a hub of the release
+before and beside a rebuild, and neither waits for the other."""
 
 from __future__ import annotations
 
@@ -20,7 +21,7 @@ from agent_hub.db.migrate import run_migrate
 from tests.platform.hub.conftest import HubDatabase
 
 MIGRATIONS = Path(migrate.__file__).with_name("migrations")
-STEP = "20270101060010_list_totals_lock_order"
+STEP = "20270101060005_core_check_lock_order"
 NEWEST = "20270101205000_ci_placement_task_ended"
 """The newest migration of the release before."""
 DELIVERED = 810
@@ -28,12 +29,15 @@ DELIVERED = 810
 a new migration belongs into `PENDING`, also one whose number is below `NEWEST`."""
 PENDING = frozenset(
     {
+        "core_check_lock_order",
         "core_pull_wait_lock_order",
         "release_lock_name_order",
         "core_pull_order_lock_order",
         "core_pull_order_retired_session",
         "org_model_list",
         "model_list_indexes",
+        "org_model_list_alive",
+        "org_model_list_valid",
         "rules_release_lock_order",
         "rules_release_org_admin",
         "core_pull_wait_offered",
@@ -55,6 +59,7 @@ PENDING = frozenset(
         "pr_task_part",
         "attention_org_total",
         "support_people_due",
+        "core_check_counted_at",
     }
 )
 """The names of the migrations that release does not have, whose tables the step locks. One that is not there yet is
@@ -68,7 +73,7 @@ WRITTEN = (
     ("org_member", "task_attention"),
 )
 """Pairs of tables that hub writes: the migrations only add triggers to them, which waits for a writer and no reader."""
-ALONE = frozenset({"core_head_write_newest"})
+ALONE = frozenset({"core_head_write_newest", "context_object_counted"})
 """The pending migrations with `-- transaction: none`: they run after the others, which have given their locks back."""
 MODES = (
     "AccessShareLock",
@@ -124,6 +129,8 @@ def test_every_migration_is_of_the_release_before_or_named() -> None:
         *WRITTEN,
         ("core_pull", "core_pull_wait"),
         ("core_pull_wait", "core_pull"),
+        ("core_pull", "core_check"),
+        ("core_check", "core_pull"),
     ],
     ids=" then ".join,
 )
@@ -190,7 +197,7 @@ def test_the_pending_migrations_take_no_lock_the_step_did_not_take(hub_db: HubDa
 def test_the_step_takes_its_tables_in_the_order_of_a_rebuild() -> None:
     first = (MIGRATIONS / f"{STEP}.sql").read_text().partition("LOCK TABLE")[2].partition(" IN SHARE UPDATE")[0]
     tables = re.findall(r"hub\.(\w+)", first)
-    assert len(tables) == 23
+    assert len(tables) == 24
     assert tables == sorted(tables)
 
 
