@@ -385,7 +385,7 @@
 - risk: medium
 
 ### CT-23  Polling the outcome of pull requests
-- where: `src/agent_runner/contexts/outcomes.py` `WORK` (66), `due` (120), `_read` (142), `_links` (210), `_store_answer` (251), `round` (308); `src/agent_runner/contexts/tasks.py` `loop` (72)
+- where: `src/agent_runner/contexts/outcomes.py` `WORK` (111), `due` (170), `_read` (211), `_links` (421), `_store_answer` (464), `round` (533); `src/agent_runner/contexts/tasks.py` `loop` (55)
 - names: `agent_runner.contexts.outcomes:ROUND_S`, `agent_runner.contexts.outcomes:RECHECK`, `agent_runner.contexts.outcomes:READS_PER_ROUND`, `agent_runner.contexts.outcomes:ENDED_RECHECK`, `agent_runner.contexts.outcomes:ENDED_PER_ROUND`, `agent_runner.contexts.outcomes:PAGE`, `agent_runner.contexts.outcomes:WORKING`, `agent_runner.contexts.outcomes:due`,
   `agent_runner.contexts.outcomes:_read`, `agent_runner.contexts.outcomes:_links`, `agent_runner.contexts.outcomes:_store_answer`, `agent_runner.contexts.outcomes:round`
 - kind: schedule, rank, admit, choose, threshold

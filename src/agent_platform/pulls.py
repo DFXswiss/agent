@@ -98,7 +98,7 @@ from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import segment
 from agent_platform.orgs import find_org, seal_epoch
-from agent_platform.pullstate import FRESH_NOTE, Hub, ShownStates, fixable, outside
+from agent_platform.pullstate import FRESH_NOTE, Hub, ShownStates, fixable, name_unknown, outside
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7
@@ -899,6 +899,7 @@ def pr_list(
         _with_states(states, links)
         if org is not None and listed in (OPEN, None):
             more = _without_task(states, uuid_argument(org), links)
+        name_unknown([*links, *more.get("state_unknown", [])])
     # the auto-fix fields first: `_with_urls` copies each link
     fix = _with_auto_fix(account, links)
     noted = {"fresh": FRESH_NOTE} if fresh and status else {}
@@ -1022,6 +1023,7 @@ def pr_show(account: Account, ref: str, wg: str | None, status: bool, *, fresh: 
     states, orgs = ShownStates(account), _state_orgs(account, found, links, wg)
     if shown["merge_state"] is None:
         shown.update(_shown_state(states, orgs, name, number))
+        name_unknown([{**shown, "repo": name}])
     # a release stands until an admin takes it back, also after the merge; only a core repository takes one, which
     # `Hub.repos` alone says
     released = mergeafter.shown(

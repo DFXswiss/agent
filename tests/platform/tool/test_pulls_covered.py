@@ -222,7 +222,19 @@ def test_one_of_an_unknown_state_is_named_apart_from_the_open_ones(tool: Tool, h
     assert all((item["pull"]["state"], item["state_current"]) == ("unknown", False) for item in found.values())
     [link] = listed["links"]
     assert (link["number"], link["merge_state"], link["status_error"]) == (7, "unknown", "not_read_yet")
+    # the answer names each repository once as not read, with the reason, and stays a success
+    assert listed["ok"] is True
+    assert sorted((item["step"], item["org_id"], item["repo"], item["reason"]) for item in listed["not_read"]) == [
+        ("pull_state", org, "else/absent", "not_installed"),
+        ("pull_state", org, "else/old", "archived"),
+        ("pull_state", org, "else/other", "not_configured"),
+        ("pull_state", org, "else/where", "not_read_yet"),
+    ]
+    assert "not_read" not in tool.run("pr", "show", "Else/Where#6")[1]
     shown = tool.run("pr", "show", "Else/Absent#1", "--fresh")[1]
+    assert [(item["step"], item["repo"], item["reason"]) for item in shown["not_read"]] == [
+        ("pull_state", "else/absent", "not_installed")
+    ]
     assert (shown["pull"]["state"], shown["merge_state"], shown["status_error"]) == (
         *("unknown", "unknown"),
         "not_installed",

@@ -27,7 +27,8 @@ for the core repositories of its organization and keeps every pull request of th
   webhook and the hub can read it (ADR-4675). The route says `open` of each of them, but where GitHub never answered for
   it or the hub cannot read its repository the hub does not know whether it still is, and the form of the row says so
   (`state_known`): then its state and its `merge_state` are `unknown`, `status_error` and `state_line` name the reason,
-  and it is in none of these two lists but in `ShownStates.state_unknown`.
+  and it is in none of these two lists but in `ShownStates.state_unknown`. The answer of the command names its
+  repository in `not_read` as well (`name_unknown`).
   `not_kept` is left for any other pull request of a repository that is neither; the hub names a covered one it cannot
   read, or not yet, to an admin of the organization only, so for anybody else it is `not_kept` too, and
   `ShownStates.totals` says how many there are.
@@ -52,10 +53,12 @@ when it pushes (ADR-084 section 4).
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlencode
 
+from agent_platform import refusals
 from agent_platform.account import Account, unverified
 from agent_platform.errors import PlatformError
 from agent_platform.hub import segment
@@ -408,9 +411,9 @@ class ShownStates:
                     for part in OUTSIDE:
                         found.totals[f"{part}_total"] = _outside_total(page, part)
                         for name, repo in _outside_repos(page, part).items():
-                            kept = found.repos.setdefault(name, repo)  # `repos` says more of one it names
-                            if part == "unreadable" and kept["read_error"] is None:
-                                kept["read_error"] = repo["read_error"]  # but not that it is archived
+                            said = found.repos.get(name, {})  # `repos` says more of one it names, but not `archived`
+                            if not said or part == "unreadable":
+                                found.repos[name] = {**repo, **{k: v for k, v in said.items() if v is not None}}
                 found.pulls.update({(str(pull["repo"]).lower(), int(pull["number"])): pull for pull in pulls})
                 if page.get("more") is not True:
                     break
@@ -523,6 +526,20 @@ class ShownStates:
         line = f"state_source: hub, {UNKNOWN_WORDS if unknown else f'read at {pull.get("read_at")}'}"
         code = NOT_READ_YET if unknown else None
         return {**answer(repo, number, None, pull), "status_error": code, "state_line": line}
+
+
+def name_unknown(shown: Iterable[dict[str, Any]]) -> None:
+    """Name in the command's answer (`refusals.not_read`, step `pull_state`) each repository of the items `shown`
+    (`repo`, `org_id` where known, and the state fields) with a pull request whose state is `unknown`, once and with
+    its `status_error` as the reason."""
+    named: set[tuple[object, str]] = set()
+    for item in shown:
+        org, repo = item.get("org_id"), str(item["repo"]).lower()
+        if item["pull"] is None or item["pull"]["state"] != UNKNOWN or (org, repo) in named:
+            continue
+        named.add((org, repo))
+        where = {"repo": repo} if org is None else {"repo": repo, "org_id": org}
+        refusals.not_read("pull_state", PlatformError("pr_state_unavailable", reason=item["status_error"]), **where)
 
 
 def outside(name: str, number: int) -> dict[str, Any]:
