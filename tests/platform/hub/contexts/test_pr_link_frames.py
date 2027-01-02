@@ -580,11 +580,11 @@ def test_a_task_that_takes_part_reaches_an_ended_link_with_an_obligation(
     other, main = checkpoints.outbox.session()
     ops = Ops(checkpoints.outbox, fleet)
     if by == "person":
-        assert involved.ask(ops, other)[0] == 201
+        assert involved.ask(ops, other, tag=TAG)[0] == 201
     else:
         read = involved.done(ops, main, "github.get_pull_request")
         linkstates.ASKED.take()
-        assert involved.involve(ops, main, read, "read") == (200, {"replayed": False})
+        assert involved.involve(ops, main, read, "read", tag=TAG) == (200, {"replayed": False})
     assert looked(0) == [(1, TAG)]
     assert looked(0) == []
 
