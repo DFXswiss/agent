@@ -150,6 +150,8 @@ MODEL_BASES = ("develop",)
 equal): there the hub's facts, which name no model, never close an obligation (module docstring, "State")."""
 LOOKBACK = timedelta(days=1)
 """How far back the job looks for a merge the hub recorded (`hub.core_pull_change` `merged`)."""
+LOOKED = 100
+"""How many core pull requests the job looks at together (`moves`), each such look in a short transaction of its own."""
 LOCK_KEY = 1153_0001
 """The advisory lock of the job (`pg_advisory_xact_lock`): one hub process sweeps at a time."""
 
@@ -294,6 +296,11 @@ _BY_LINKS = (
 """The obligations of a set of links, their own (`merge_obligation (wg_id, epoch, tag)`) or attached in the link's
 workgroup (the index `merge_obligation_step_link`, then the obligation's primary key): index lookups per link instead
 of a test of every obligation of the workgroup (ADR-1191)."""
+_BY_PULLS = (
+    "o.id IN (SELECT x.id FROM unnest(%b::uuid[], %b::int[]) AS k(repo_id, number) CROSS JOIN LATERAL"
+    " (SELECT m.id FROM hub.merge_obligation m WHERE m.repo_id = k.repo_id AND m.number = k.number OFFSET 0) x)"
+)
+"""The obligations of a set of core pull requests: one index lookup per pull request."""
 _STEPS = (
     "SELECT obligation_id, seq, kind, source, review1, review2, epoch, tag, number, at FROM hub.merge_obligation_step"
     " WHERE obligation_id = ANY(%s) ORDER BY obligation_id, seq"
@@ -424,6 +431,18 @@ def find_pull(connection: Connection, pull: Pull) -> Obligation | None:
     """The obligation of a core pull request, None without one."""
     rows = connection.execute(_OBLIGATION.format(where="o.repo_id = %s AND o.number = %s"), pull).fetchall()
     return next(iter(_built_all(connection, rows)), None)
+
+
+def _find_pulls(connection: Connection, pulls: Sequence[Pull]) -> dict[Pull, Obligation]:
+    """`find_pull` of several core pull requests, those without an obligation left out: two statements for all of them
+    (ADR-1191), none without a pull request."""
+    found: dict[Pull, Obligation] = {}
+    if pulls:
+        columns = ([pull[0] for pull in pulls], [pull[1] for pull in pulls])
+        rows = connection.execute(_OBLIGATION.format(where=_BY_PULLS), columns).fetchall()
+        for built in _built_all(connection, rows):
+            found.setdefault(cast(Pull, built.pull), built)  # the oldest first, as `find_pull` takes it
+    return found
 
 
 def of_tasks(connection: Connection, task_ids: Collection[UUID]) -> dict[UUID, list[Obligation]]:
@@ -1002,14 +1021,28 @@ def core_facts(row: Sequence[Any]) -> Facts:
     return Facts(review1, review2)
 
 
-_CORE_PULL = (
-    "SELECT p.state, p.base, p.release, p.merged_at, p.review1_count, p.review1_result, p.review1_on_head,"
+_CORE_COLUMNS = (
+    "p.state, p.base, p.release, p.merged_at, p.review1_count, p.review1_result, p.review1_on_head,"
     " p.review2_count, p.review2_result, p.review2_on_head, p.written_by <> 'delivery' AND p.read_at >= p.merged_at,"
-    f" {ROWS_ONLY} FROM hub.core_pull p WHERE p.repo_id = %s AND p.number = %s"
+    f" {ROWS_ONLY}"
 )
+_CORE_PULL = f"SELECT {_CORE_COLUMNS} FROM hub.core_pull p WHERE p.repo_id = %s AND p.number = %s"
 """The row of a core pull request; its column before the last says whether its review counts are known at the merge
 (module docstring, "The hub"): the reader or the reconciliation of ADR-1137 wrote the row at or after the merge. The
 last one says whether it is a pull request of result rows alone (`ROWS_ONLY`)."""
+_CORE_PULLS = (
+    f"SELECT k.n, {_CORE_COLUMNS} FROM unnest(%b::uuid[], %b::int[]) WITH ORDINALITY AS k(repo_id, number, n)"
+    " CROSS JOIN LATERAL (SELECT c.* FROM hub.core_pull c WHERE c.repo_id = k.repo_id AND c.number = k.number"
+    " OFFSET 0) p"
+)
+"""`_CORE_PULL` of several core pull requests, each with its position (from 1): one lookup of the key per pull request
+in one statement (ADR-1191)."""
+
+
+def _counts(row: Sequence[Any]) -> bool:
+    """Whether the core pull request of a row `_CORE_PULL` is a merge whose reviews the hub judges: into a base with
+    A38 reviews, no release, its review counts known at the merge."""
+    return row[0] == "merged" and not row[2] and row[1] in REVIEWED_BASES and bool(row[10])
 
 
 def _hub_facts(connection: Connection, pull: Pull, row: Sequence[Any]) -> Facts:
@@ -1026,13 +1059,19 @@ _RESPONSIBLE = (
 )
 """The responsible task of a core pull request (ADR-1137 section 6): the newest link of role `created`, else the
 newest link."""
+_ANSWERED = (
+    "SELECT k.n FROM unnest(%b::uuid[], %b::int[]) WITH ORDINALITY AS k(repo_id, number, n)"
+    " WHERE EXISTS (SELECT 1 FROM hub.core_pull_task l JOIN hub.task t ON t.id = l.task_id"
+    " WHERE l.repo_id = k.repo_id AND l.number = k.number)"
+)
+"""The positions (from 1) of the core pull requests that have a responsible task (`_RESPONSIBLE`)."""
 
 
 def observe_core(connection: Connection, pull: Pull, now: datetime) -> Obligation | None:
     """The hub's facts of a merged core pull request (module docstring, "The hub"): the obligation it opened or that
     the pull request has, None when it has none. Locks the task."""
     row = connection.execute(_CORE_PULL, pull).fetchone()
-    if row is None or row[0] != "merged" or row[2] or row[1] not in REVIEWED_BASES or not row[10]:
+    if row is None or not _counts(row):
         return None
     facts = _hub_facts(connection, pull, row)
     found = find_pull(connection, pull)
@@ -1279,23 +1318,38 @@ def due(connection: Connection, now: datetime) -> list[Pull]:
     return sorted((cast(UUID, row[0]), int(row[1])) for row in rows)
 
 
-def moves(connection: Connection, pull: Pull) -> tuple[bool, Obligation | None]:
-    """Whether `sweep_pull` would write something for the pull request, and its obligation as it stands: the reads of
-    `observe_core` and `settle` without any lock (ADR-4716 section 7). Most of the due pull requests did not move since
-    the last pass, and each of them took the global audit lock before. The answer is a look, not the decision:
-    `sweep_pull` reads everything again under the locks."""
-    row = connection.execute(_CORE_PULL, pull).fetchone()
-    if row is None or row[0] != "merged" or row[2] or row[1] not in REVIEWED_BASES or not row[10]:
-        return False, None
-    facts = _hub_facts(connection, pull, row)
-    found = find_pull(connection, pull)
-    if found is None:
-        return facts.decisive and connection.execute(_RESPONSIBLE, pull).fetchone() is not None, None
-    if not found.met and facts != found.hub:
-        return True, found
-    owed = of_task(connection, found.task_id)
-    fixes = _fixes_sent(connection, owed)()
-    return any(not each.met and (each.id in fixes or each.state == MET) for each in owed), found
+def moves(connection: Connection, pulls: Sequence[Pull]) -> dict[Pull, tuple[bool, Obligation | None]]:
+    """Whether `sweep_pull` would write something for each of the pull requests, and its obligation as it stands: the
+    reads of `observe_core` and `settle` without any lock (ADR-4716 section 7). Most of the due pull requests did not
+    move since the last pass, and each of them took the global audit lock before. The answer is a look, not the
+    decision: `sweep_pull` reads everything again under the locks. At most nine statements, however many pull requests
+    there are (ADR-1191)."""
+    from agent_hub.coordinator import carry  # noqa: PLC0415 - the coordinator imports the tasks area
+
+    answers: dict[Pull, tuple[bool, Obligation | None]] = dict.fromkeys(pulls, (False, None))
+    columns = ([pull[0] for pull in pulls], [pull[1] for pull in pulls])
+    read = connection.execute(_CORE_PULLS, columns).fetchall()
+    rows = {pulls[int(row[0]) - 1]: row[1:] for row in read if _counts(row[1:])}
+    facts = {pull: core_facts(row[4:10]) for pull, row in rows.items()}
+    wanting = [pull for pull, seen in facts.items() if {seen.review1, seen.review2} & set(carry.UNCOVERED)]
+    runs = carry.carried_runs_of(connection, wanting)
+    for pull, seen in facts.items():
+        counted = Facts(*carry.covered_by(runs.get(pull, frozenset()), seen.review1, seen.review2))
+        facts[pull] = unowed(counted) if rows[pull][11] else counted
+    found = _find_pulls(connection, list(facts))
+    unopened = [pull for pull, seen in facts.items() if pull not in found and seen.decisive]
+    if unopened:
+        answered = ([pull[0] for pull in unopened], [pull[1] for pull in unopened])
+        for (position,) in connection.execute(_ANSWERED, answered).fetchall():
+            answers[unopened[int(position) - 1]] = (True, None)
+    owed = of_tasks(connection, {obligation.task_id for obligation in found.values()})
+    fixes = _fixes_sent(connection, [each for listed in owed.values() for each in listed])()
+    for pull, obligation in found.items():
+        writes = (not obligation.met and facts[pull] != obligation.hub) or any(
+            not each.met and (each.id in fixes or each.state == MET) for each in owed[obligation.task_id]
+        )
+        answers[pull] = (writes, obligation)
+    return answers
 
 
 def sweep_pull(connection: Connection, pull: Pull, now: datetime) -> tuple[Obligation | None, bool]:
@@ -1311,11 +1365,11 @@ def sweep_pull(connection: Connection, pull: Pull, now: datetime) -> tuple[Oblig
 
 
 def sweep_job(context: Any) -> int:
-    """One pass of the job `pulls.merge_obligations` (`agent_hub.pulls.jobs`; module docstring, "The hub"): each due
-    core pull request in a transaction of its own, so a pass holds one task's lock at a time; the number of open
-    obligations of the core pull requests it looked at. One that would write nothing takes no lock (`moves`), and a
-    step waits for a lock only for a moment and comes first in the next pass otherwise (`SWEEP`,
-    `agent_hub.jobs.turns`). One that opened or moved on begins the pass of the links' stored states after its commit
+    """One pass of the job `pulls.merge_obligations` (`agent_hub.pulls.jobs`; module docstring, "The hub"): the number
+    of open obligations of the core pull requests it looked at. It looks at `LOOKED` due ones together, and one that
+    would write nothing takes no lock (`moves`). Every other one is a step in a transaction of its own, so a pass holds
+    one task's lock at a time; a step waits for a lock only for a moment and comes first in the next pass otherwise
+    (`SWEEP`, `agent_hub.jobs.turns`). One that opened or moved on begins the pass of the links' stored states after its commit
     (`agent_hub.contexts.linkstates.wake`): their lists and figures show it."""
     from agent_hub.contexts import linkstates  # noqa: PLC0415 - the job imports this module
 
@@ -1323,13 +1377,14 @@ def sweep_job(context: Any) -> int:
         pulls = due(connection, context.clock())
     still = 0
     moved: list[Pull] = []
-    for pull in pulls:
+    for start in range(0, len(pulls), LOOKED):
         with transaction(context.pool) as connection:
-            writes, found = moves(connection, pull)
-        if writes:
-            moved.append(pull)
-        else:
-            still += found is not None and found.state in OPEN_STATES
+            looks = moves(connection, pulls[start : start + LOOKED])
+        for pull, (writes, found) in looks.items():
+            if writes:
+                moved.append(pull)
+            else:
+                still += found is not None and found.state in OPEN_STATES
     with SWEEP.round() as pass_:
         for pull in pass_.turns(moved):
             found, stepped = None, False
