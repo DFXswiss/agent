@@ -2586,3 +2586,37 @@ def test_the_log_configuration_enables_the_timing_lines() -> None:
     settings = cli.log_config()
     assert settings["loggers"][timing.LOGGER] == {"handlers": ["default"], "level": "INFO", "propagate": False}
     assert settings["handlers"]["default"]["stream"] == "ext://sys.stderr"
+
+
+def test_a_statement_waits_for_no_other_thread_and_every_one_is_counted() -> None:
+    """Statements of several threads are all in the next copy, also those nobody added yet, and a thread that keeps the
+    figures busy holds none of them up."""
+    found, shape = timing.Timings(), timing.Shape("a" * 12, "SELECT 1")
+    each = timing.FOLD_EVERY + 7
+    threads = [
+        threading.Thread(target=lambda: [found.statement("job a", shape, 0.25, 0.5) for _ in range(each)])
+        for _ in range(4)
+    ]
+    with found._folding, found._lock:
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(30)
+        assert not any(thread.is_alive() for thread in threads)
+    found.statement("job a", shape, 1.0, 0.5)
+    [kept] = found.snapshot().statements
+    assert (kept.owner, kept.shape, kept.count, kept.over) == ("job a", shape, 4 * each + 1, 1)
+    assert (kept.seconds, kept.largest, kept.limit) == (pytest.approx(each + 1.0), 1.0, 0.5)
+
+
+def test_the_waiting_statements_are_added_by_one_of_their_threads() -> None:
+    """The queue never grows past `FOLD_EVERY` while a thread can add it, and the longest statement of the next file is
+    the longest since the last copy, whether it was added before or after that copy's write."""
+    found, shape = timing.Timings(), timing.Shape("b" * 12, "SELECT 2")
+    for _ in range(3 * timing.FOLD_EVERY + 1):
+        found.statement("job b", shape, 0.125)
+    assert len(found._ended) == 1
+    assert found.snapshot(interval=True).statements[0].largest == 0.125
+    found.statement("job b", shape, 0.0625)
+    found.written()
+    assert found.snapshot().statements[0].largest == 0.0625

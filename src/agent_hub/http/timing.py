@@ -70,6 +70,7 @@ import os
 import re
 import threading
 import time
+from collections import deque
 from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextvars import ContextVar, Token
@@ -332,14 +333,25 @@ class Snapshot:
     failures: int
 
 
+FOLD_EVERY = 256
+"""How many statements wait in the queue of `Timings.statement` until one of their threads adds them to the figures."""
+
+
 class Timings:
-    """The figures of one hub process (module docstring)."""
+    """The figures of one hub process (module docstring). A statement is left in a queue and added later with the
+    others (`_fold`), so no thread waits for another one after its statement: with one lock for every statement, a
+    thread that lost the interpreter while it held that lock kept all others waiting, also one that held the lock of the
+    audit chain. Whoever reads the figures adds the waiting statements first."""
 
     def __init__(self, max_statements: int = MAX_STATEMENT_KEYS) -> None:
         self._lock = threading.Lock()
         self._max_statements = max_statements
         self._routes: dict[tuple[str, str, str], _Route] = {}
         self._statements: dict[tuple[str, Shape], _Statement] = {}
+        """Read and changed only under `_folding`, which is taken before `_lock`."""
+        self._folding = threading.Lock()
+        self._ended: deque[tuple[str, Shape, float, float]] = deque()
+        """The statements not added yet: owner, shape, seconds, limit. Any thread appends, only `_fold` takes."""
         self.failures = 0
         self._reported = False
 
@@ -358,9 +370,21 @@ class Timings:
             found.recent = max(found.recent, seconds)
 
     def statement(self, owner: str, shape: Shape, seconds: float, limit: float = maximum.DEFAULT_SECONDS) -> None:
-        """Add one statement of the shape under the owner (`OVERFLOW` once `max_statements` pairs are kept), judged by
-        `limit`, which is the same for every statement of an owner."""
-        with self._lock:
+        """Count one statement of the shape under the owner, judged by `limit`, which is the same for every statement of
+        an owner. It waits for no other thread: the one that finds `FOLD_EVERY` statements adds them, unless another one
+        is at it."""
+        self._ended.append((owner, shape, seconds, limit))
+        if len(self._ended) >= FOLD_EVERY and self._folding.acquire(blocking=False):
+            try:
+                self._fold()
+            finally:
+                self._folding.release()
+
+    def _fold(self) -> None:
+        """Add the statements that wait now to the figures of their shape and owner (`OVERFLOW` once `max_statements`
+        pairs are kept). The caller holds `_folding`."""
+        for _ in range(len(self._ended)):
+            owner, shape, seconds, limit = self._ended.popleft()
             found = self._statements.get((owner, shape))
             if found is None:
                 key = (owner, shape) if len(self._statements) < self._max_statements else (owner, OVERFLOW)
@@ -384,7 +408,8 @@ class Timings:
         longest duration since that copy (`recent`), so a request or statement that ended between the copy and the end
         of the write is in the next file, whatever its length. The job calls this only after a successful write; after a
         failed one the maximum keeps everything since the last successful write, the larger of both."""
-        with self._lock:
+        with self._folding, self._lock:
+            self._fold()
             for found in self._routes.values():
                 found.largest = found.recent
             for kept in self._statements.values():
@@ -393,9 +418,10 @@ class Timings:
     def snapshot(self, *, interval: bool = False) -> Snapshot:
         """An immutable copy of the figures; with `interval` (the textfile job, before it writes) the longest duration
         since this copy starts anew (`recent`, see `written`). Only the copy of the counters and, with `interval`, the
-        reset of `recent` hold the lock; the sorting and the running totals of the buckets are computed after it is
+        reset of `recent` hold the locks; the sorting and the running totals of the buckets are computed after it is
         released."""
-        with self._lock:
+        with self._folding, self._lock:
+            self._fold()
             kept_routes = [
                 (key, tuple(found.buckets), found.count, found.over, found.seconds, found.largest, found.limit)
                 for key, found in self._routes.items()
