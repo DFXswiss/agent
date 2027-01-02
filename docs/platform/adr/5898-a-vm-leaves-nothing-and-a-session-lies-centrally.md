@@ -156,7 +156,7 @@ They keep binding every change until a rules pull request of its own changes the
 - How the Git mirror takes git data that is not on GitHub.
   Today it only reads from GitHub ([ADR-4717](4717-a-git-mirror-in-the-local-network-serves-reads.md), [E-93](../KONZEPT.md#e-93) point 12), and whether it is switched on is not decided.
 - Where the central store lies and which bounds it has.
-  An open pull request records the rule that large data stays outside the database; this record follows whatever is decided there.
+  Pull request #5855 records the rule that large data stays outside the database; this record follows whatever is decided there.
 - How often the synchronization runs, and therefore how much a failing device can cost at most.
 - Whether files a command can rebuild (installed dependencies, build output) are synchronized or only named as rebuildable.
 - Whether a kept work VM keeps only its disk or also its running processes.
@@ -165,11 +165,15 @@ They keep binding every change until a rules pull request of its own changes the
 - How the central store is sealed; until decided otherwise it follows the rules of a checkpoint, sealed for the workgroup of the task.
 - How the stored disk of a kept work VM is kept free of files git already holds, such as a checked-out repository, so that nothing is stored twice.
   It is decided before step 5 is built.
+- What becomes of a credential a session itself put on the disk of a work VM, such as a released vault item or a login, when that VM is kept and stored.
+  The platform puts none there (section 4), and this point is decided before step 5 is built.
 
 ## Consequences
 
-- A device can be emptied or replaced at any time without a loss, because nothing lies only on it.
-- A full device no longer blocks its own clean-up: nothing has to move before something may go.
+- A device can be emptied or replaced without a loss once the last synchronization of its sessions is complete and the transfer of every kept work VM on it is confirmed.
+  What a device that fails before that can cost is what changed since the last completed synchronization.
+- A full device no longer blocks its own clean-up: a test VM and a work VM that was not ordered kept go without anything being moved first.
+  Only a kept work VM waits for its confirmed transfer (section 4).
 - The end of an agent no longer depends on the agent having pushed.
 - The central store grows with the work of the sessions and with every kept VM, and the software does not delete from it of its own accord.
   Its size has to be measured and shown from step 4 on.
