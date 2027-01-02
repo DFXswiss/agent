@@ -2876,7 +2876,7 @@ def test_an_installation_github_ended_is_no_writer_any_more(ops: Ops, core_org: 
     asks = len(asked)
     job(ops, GitHub(), scope)
     assert len(asked) == asks
-    answers[0] = True
+    answers[0], ended[0] = True, None  # the renewal that verifies it again takes the word back
     assert told() == (both, [], both)
 
 
