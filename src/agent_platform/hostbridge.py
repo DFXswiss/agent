@@ -1029,8 +1029,7 @@ def _on(account: Account, args: Any, context: Context) -> dict[str, Any]:
         guest_op("bridge.serve", {"enabled": True}, HOSTED_WAIT)
     except GuestRefused as refused:
         hostgate.off_marker(home).touch(mode=0o600)
-        with contextlib.suppress(PlatformError):
-            switch(account, False)
+        switch(account, False)  # a switch the hub does not take back is this command's failure as well
         raise PlatformError("bridge_unavailable", reason=refused.code) from None
     return {**view, "serving": True}
 

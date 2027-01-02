@@ -23,7 +23,6 @@ order is taken at all.
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import os
 from collections.abc import Mapping
@@ -130,21 +129,16 @@ def apply(account: Account, order: Mapping[str, Any], now: datetime) -> bool:
     """Set what a verified order names, within the laptop's own bounds; False for an order that names nothing valid."""
     home, agent, action = account.home, str(order["agent"]), order.get("action")
     minutes = order.get("minutes", hostgate.MAX_PERMISSION_MINUTES)
-    task = order.get("task")
-    try:
-        if type(minutes) is not int:
-            return False
-        if action == "confirm" and order.get("state") in {"on", "off"}:
-            hostgate.agent_confirm(home, agent, order["state"] == "off", minutes, now)
-        elif action == "allow" and is_uuid7(task):
-            hostgate.permit(home, str(task), str(order.get("category")), minutes, now, agent)
-        elif action == "revoke" and (task is None or is_uuid7(task)):
-            hostgate.revoke(home, None if task is None else str(task))
-        else:
-            return False
-    except PlatformError as error:
-        if error.code != "invalid_argument":
-            raise
+    task, category = order.get("task"), order.get("category")
+    if type(minutes) is not int or not 1 <= minutes <= hostgate.MAX_PERMISSION_MINUTES:
+        return False
+    if action == "confirm" and order.get("state") in {"on", "off"}:
+        hostgate.agent_confirm(home, agent, order["state"] == "off", minutes, now)
+    elif action == "allow" and is_uuid7(task) and category in hostgate.CATEGORIES.values():
+        hostgate.permit(home, str(task), str(category), minutes, now, agent)
+    elif action == "revoke" and (task is None or is_uuid7(task)):
+        hostgate.revoke(home, None if task is None else str(task))
+    else:
         return False
     return True
 
@@ -173,6 +167,5 @@ def receive(account: Account, found: Mapping[str, Any], now: datetime) -> frozen
             order = verified(message, keys, account.user_id, now)
             # an order handed over again is applied once; only a verified one is recorded
             if order is not None and hostgate.first_hand_over(home, str(order["id"]), now):
-                with contextlib.suppress(PlatformError):
-                    apply(account, order, now)
+                apply(account, order, now)
     return frozenset({account.agent_id, *keys})

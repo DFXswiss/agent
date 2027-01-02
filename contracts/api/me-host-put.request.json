@@ -9,6 +9,11 @@
       "type": "boolean"
     },
     "gate": {
+      "$ref": "#/$defs/gate"
+    }
+  },
+  "$defs": {
+    "gate": {
       "type": "object",
       "properties": {
         "order": {
