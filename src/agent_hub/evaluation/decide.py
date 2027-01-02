@@ -134,8 +134,8 @@ takes the time from the first known age it answers to its end, the admission wit
 alone; when views aged during it, the next one runs beside the step, on a thread and a connection of its own
 (`_beside`). The step is then no longer than the greater of the two, so the bound above stays, and what an event named
 is decided however many views age. Such a name is asked for again after the look that goes ahead alone, so it waits for
-the step or look that runs and one look more; behind other names for these and the one step they went ahead of, and
-after `outdated` for the step back too.
+the step or look that runs and one look more; behind other names for these and the one step they went ahead of. After
+`outdated` it waits for the look at every view, the step back and, when a view aged meanwhile, a second look.
 Besides, a running pass looks every `LOOK_SECONDS` before a decision, whatever it knows.
 
 **After a failure** the bound does not hold, but nothing waits for the cycle: while the last look failed, the next one
@@ -1228,16 +1228,19 @@ class _Snapshot:
     @property
     def walks(self) -> bool:
         """Whether every view is to be looked at again after `outdated`: in a running pass `SPACING_SECONDS` after the
-        last such look at the earliest, so a stream of events costs no look each, and not while it is `held`."""
+        last such look at the earliest, so a stream of events costs no look each, and not while it is `held`, except
+        with the batch, which looks at every view anyway."""
         spaced = self.at is _At.SWEEP or self.now >= self.began + SPACING_SECONDS
-        return self.outdated and spaced and not self.held
+        return self.outdated and (self.batch or (spaced and not self.held))
 
     @property
     def rests_until(self) -> float:
-        """When the next pass begins: with the next age, the batch or the read, `SPACING_SECONDS` after the last look at
-        the earliest, or `_retry` after one that failed."""
+        """When the next pass begins: with the next age, the batch, the read or what `outdated` left for a pass,
+        `SPACING_SECONDS` after the last look at the earliest, or `_retry` after one that failed. A look before a
+        decision marks views but does not step back, so it leaves `outdated` to that pass."""
         spaced_at = self.looked_at + max(SPACING_SECONDS, _retry(self.failed))
-        return max(spaced_at, min(self.batch_at, self.read_at, self.first))
+        walks_at = self.began + SPACING_SECONDS if self.outdated else float("inf")
+        return max(spaced_at, min(self.batch_at, self.read_at, self.first, walks_at))
 
 
 def _next(seen: _Snapshot) -> _Next:
