@@ -3,7 +3,9 @@
     ["object_id", "uuid"],
     ["chunk_index", "integer"],
     ["ct", "bytea"],
-    ["sha256", "bytea"]
+    ["sha256", "bytea"],
+    ["size", "integer"],
+    ["place", "text"]
   ],
   "primary_key": ["object_id", "chunk_index"],
   "archive_indexes": [
