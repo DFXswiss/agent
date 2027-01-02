@@ -195,6 +195,7 @@ def left_out(pairs: Iterable[tuple[UUID, UUID]]) -> dict[str, list[UUID]]:
     found = list(pairs)
     return {"left_orgs": [org for org, _user in found], "left_users": [user for _org, user in found]}
 
+
 _NOT_VALID = "(l.computed_at IS NULL OR l.failed_at IS NOT NULL OR l.joined_seq IS DISTINCT FROM m.joined_seq)"
 """A pair without a row that stands (module docstring, "Who reads it"): it has none, a computation of it failed since,
 or its row was computed for another membership."""
