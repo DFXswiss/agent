@@ -354,6 +354,52 @@ def test_an_organization_that_fails_or_is_held_waits_and_the_others_are_told(
     assert kinds(desk, scene.admin, "support.people") == told
 
 
+def test_a_timed_pass_logs_what_no_wake_announced_as_a_defect(
+    desk: Desk, roots: Roots, world: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The process that stored a change ended between its commit and its wake: whichever pass finds the row tells it and
+    logs the lost event, once. What a wake announced, and what an earlier pass left, is none."""
+    person = world.user()
+    roots.support(person)
+    assert release(desk, desk.scene.admin, "read", [person]).status_code == 200
+
+    def stored() -> str:
+        """A committed change without a wake; the log line of its loss."""
+        with desk.hub.pool.connection() as connection, connection.transaction():
+            assert people.note(connection, [], [person.id], desk.hub.clock())
+        ((due,),) = desk.rows("SELECT id FROM hub.support_people_due")
+        return jobs.LOST % (due, 1)
+
+    def passed() -> tuple[int, list[str]]:
+        """The organizations a pass told, and the lost events it logged."""
+        caplog.clear()
+        told = tell_people(desk)
+        return told, [line for line in caplog.messages if "a defect of the event path" in line]
+
+    monkeypatch.setattr(jobs, "PASSES", jobs.Passes(wakes=runner.wakes(people.JOB)))
+    line = stored()
+    assert passed() == (1, [line])
+    assert passed() == (0, [])
+    stored()
+    runner.wake(people.JOB)
+    assert passed() == (1, [])
+    # the first pass of the next process
+    monkeypatch.setattr(runner, "_WAKES", {})
+    monkeypatch.setattr(jobs, "PASSES", jobs.Passes())
+    line = stored()
+    assert passed() == (1, [line])
+
+    def broken(*_args: Any) -> None:
+        raise RuntimeError("the organization cannot be told")
+
+    line = stored()
+    with monkeypatch.context() as failing:
+        failing.setattr(people, "append_audits", broken)
+        assert passed() == (0, [line])
+        assert passed() == (0, [])
+    assert passed() == (1, [])
+
+
 def test_rights_of_a_support_person(desk: Desk, roots: Roots, world: Any) -> None:
     person = world.user()
     roots.support(person)

@@ -224,6 +224,7 @@ Until the pull request that opens it lands, the code still behaves as described 
 - **When a change of the roster is told** (amendment of 2027-01-02, [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)): the platform-log append that gives or takes the role changes the person's access in its own transaction, as before, and stores one row in `support_people_due` that names the organizations with an active release.
   The job `support.tell_people`, woken by the append after its commit (its interval of 5 seconds is only the safety net), tells one organization per transaction: it adds the owed rotations of §3 to `org.rotation_pending`, writes the audit rows `support.people` and the notifications, and takes the organization off the row.
   So each organization is told once, also after a crash, and one that fails holds up no other.
+  What a pass finds without a wake, also the first pass of a hub process, it tells and logs as a defect of the event path; what an earlier pass left is logged only once.
   What is owed is derived from the roster and the stored wraps when the job comes, and every org append derives it as well.
   An organization sees the state where it did: `rotation_pending` of `GET /v1/orgs/{org}`, its audit and its admins' notifications.
   Before, the append did this for every organization itself, so its time grew with their number.
@@ -250,7 +251,8 @@ Until the pull request that opens it lands, the code still behaves as described 
   verify under the latest bound certification.
 - **Concurrency at the hub.**
   A batch reads the roster after locking the org row; a platform-log append that ends a
-  role marks the orgs with a release under their row locks in sorted order.
+  role locks no org row.
+  The job `support.tell_people` comes after that append's commit and adds what is owed under the row lock of one org per transaction, so it also sees the wraps of a batch that still read the roster from before.
   A first release given concurrently with a
   role end in another org may still store wraps to the leaving person; the hub refuses the person's reads at once and
   `owed` lists the workgroup at that org's next append.
