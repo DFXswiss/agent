@@ -114,8 +114,8 @@ def test_a_hub_of_a_smaller_bound_cuts_only_the_last_tokens(monkeypatch: pytest.
     assert {features.PROGRAM_RENEWAL, features.RENEWAL_FRESHNESS} <= set(kept)
     # cut by a hub of 48 since `browser.operate` (ADR-5285) and `log.agent_access` (ADR-4880) both sort before it
     assert (features.PROGRAM_PERSONAL in kept) is (bound > 48)
-    # cut by a hub of 48, since `hold.files` (ADR-4767) and `log.agent_access` (ADR-4880) sort before it also by one of
-    # 52, and since `log.agent_chain` (ADR-5003) does also by one of 56
+    # `log.agent_chain` (ADR-5003) sorts before it as `hold.files` (ADR-4767) and `log.agent_access` (ADR-4880) do:
+    # a hub of 56 or less cuts it
     assert (features.PROGRAM_SESSIONS in kept) is (bound > 56)
     assert features.parse_features(",".join(FULL[:bound])) == tuple(sorted(FULL[:bound]))
 

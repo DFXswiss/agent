@@ -931,10 +931,10 @@ def revoke_unfit(
     """Revoke (`session_ended`) every confirmed or active session orchestrator of the organization `org` or on one of
     the devices `decertified` whose session no longer fits (`UNFIT`), in the caller's transaction (a log append,
     decertifications); the `(user, agent)` pairs revoked now. None fits on a device whose certification ended, also
-    when a later entry of the same batch certified the device again. Its reads do not grow with the orchestrators: one
-    statement locks them and the next reads the facts of their sessions (ADR-1191); each unfit one ends with the agents
-    it confirmed (ADR-5003, `store.revoke_tree`). The audit lock comes before their rows (`agents.fullaccess`, Locks),
-    so the caller locks the rows of an organization first."""
+    when a later entry of the same batch certified the device again. Its statements do not grow with the orchestrators:
+    one locks them, the next reads the facts of their sessions, and `store.revoke_trees` revokes the unfit ones with
+    the agents they confirmed (ADR-1191, ADR-5003). The audit lock comes before their rows (`agents.fullaccess`,
+    Locks), so the caller locks the rows of an organization first."""
     on = None if decertified is None else uuid_array(decertified)
     connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
     rows = connection.execute(
@@ -946,11 +946,8 @@ def revoke_unfit(
     found = _facts_of(connection, [session_id for _agent, _user, session_id in rows])
     if decertified is not None:
         found = {session_id: replace(each, platform=False) for session_id, each in found.items()}
-    revoked = []
-    for agent_id, user, session_id in rows:
-        if reason(found[session_id]) in UNFIT:
-            revoked += _revoke(connection, user, agent_id, now)
-    return revoked
+    unfit = [(user, agent_id) for agent_id, user, session_id in rows if reason(found[session_id]) in UNFIT]
+    return store.revoke_trees(connection, unfit, now, reason="session_ended")
 
 
 def session_hints(connection: Connection, agent_ids: list[UUID]) -> list[tuple[UUID, UUID]]:

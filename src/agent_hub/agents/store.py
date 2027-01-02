@@ -1017,6 +1017,26 @@ def revoke_tree(
     return ending
 
 
+def revoke_trees(
+    connection: Connection, agents: Sequence[tuple[UUID, UUID]], now: datetime, *, reason: str
+) -> list[tuple[UUID, UUID]]:
+    """`revoke_tree` for many `(user, agent)` pairs at once, whose rows the caller holds locked and not revoked behind
+    the audit lock (`orchestrator.revoke_unfit`): they end for `reason`, and every agent confirmed below one of them
+    ends as `revoked` (ADR-5003). One statement locks the agents below, so the statements do not grow with the pairs
+    (ADR-1191). The pairs revoked now, the given ones first."""
+    if not agents:
+        return []
+    rows = connection.execute(
+        f"SELECT a.user_id, a.id FROM hub.agent a WHERE a.id IN ({lineage.BELOW_EACH})"
+        " AND a.id <> ALL(%(agents)s::uuid[]) AND a.state <> 'revoked' ORDER BY a.id FOR UPDATE OF a",
+        {"agents": uuid_array(agent_id for _user, agent_id in agents)},
+    ).fetchall()
+    below = [(row[0], row[1]) for row in rows]
+    revoke_locked(connection, agents, now, reason=reason)
+    revoke_locked(connection, below, now, reason="revoked")
+    return [*agents, *below]
+
+
 def revoke_locked(connection: Connection, agents: Sequence[tuple[UUID, UUID]], now: datetime, *, reason: str) -> None:
     """Revoke the `(user, agent)` pairs, whose rows the caller holds locked and not revoked, for `reason`
     (`REVOKED_REASONS`), with one audit row each in their order: three statements and one append however many they are

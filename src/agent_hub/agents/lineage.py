@@ -49,6 +49,14 @@ BELOW = (
     " SELECT id FROM down"
 )
 """The agent `agent` and every agent it confirmed, and those confirmed, and so on."""
+BELOW_EACH = (
+    "WITH RECURSIVE down (id, user_id) AS ("
+    "SELECT a.id, a.user_id FROM hub.agent a WHERE a.id = ANY(%(agents)s::uuid[])"
+    " UNION SELECT a.id, a.user_id FROM hub.agent a JOIN down ON a.confirmed_by = down.id"
+    " AND a.user_id = down.user_id)"
+    " SELECT id FROM down"
+)
+"""`BELOW` for each of the agents `agents` at once, among the agents of the same user (ADR-1191)."""
 
 
 def public(kem_pub: bytes, sig_pub: bytes) -> dict[str, str]:

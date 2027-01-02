@@ -28,8 +28,8 @@ _CLOSE_STAGES = (
 
 def void(connection: psycopg.Connection[Any], agents: Sequence[UUID], now: datetime) -> int:
     """End every challenge and every proven act of the agents nobody acted on yet, and every key bundle they staged, in
-    the transaction of their revocation, which holds the agents' rows; two statements however many they are (ADR-1191).
-    The number of proofs ended."""
+    the transaction of their revocation, which holds the agents' rows; two statements however many they are
+    (ADR-1191). The number of proofs ended."""
     ids = uuid_array(agents)
     connection.execute(_CLOSE_STAGES, (now, ids))
     return len(connection.execute(_VOID, (now, ids)).fetchall())

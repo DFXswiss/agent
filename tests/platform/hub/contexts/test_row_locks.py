@@ -1211,6 +1211,7 @@ AGENT_WRITES: dict[tuple[str, str], tuple[int, str]] = {
     ("agents/store.py", "install"): (1, OWN),
     ("agents/store.py", "claim"): (4, OWN),
     ("agents/store.py", "revoke_tree"): (1, OWN),
+    ("agents/store.py", "revoke_trees"): (1, CALLERS),
     ("agents/store.py", "revoke_locked"): (1, CALLERS),
     ("agents/store.py", "revoke_all"): (1, OWN),
     ("agents/store.py", "clear_expired_handovers"): (1, CALLERS),
