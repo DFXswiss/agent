@@ -13,7 +13,16 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from agent_hub.dfx_app.provider import RepositoryFacts
 from agent_hub.dfx_app.tokens import HubTokens
 from agent_hub.github_budgets import hub_meter
-from tests.platform.hub.dfx_app.support import Bindings, GitHub, iso, provider
+from tests.platform.hub.dfx_app.support import (
+    ACCOUNT_ID,
+    FULL,
+    INSTALLATION,
+    Bindings,
+    GitHub,
+    installation_of,
+    iso,
+    provider,
+)
 
 
 @pytest.fixture(scope="module")
@@ -132,6 +141,30 @@ def test_a_refused_or_missing_provider_reads_nothing(key: rsa.RSAPrivateKey) -> 
     assert unbound.installed_repositories() is None
     assert github.calls == []
     assert HubTokens(lambda: None).installed() is None
+
+
+@pytest.mark.parametrize(
+    ("granted", "writes"),
+    [
+        ({}, True),
+        ({"pull_requests": "read"}, False),
+        ({"contents": "read"}, False),
+        ({"pull_requests": None}, False),
+        ({"workflows": None, "checks": "read"}, True),
+    ],
+)
+def test_the_answer_says_whether_the_installation_may_write_what_it_reaches(
+    key: rsa.RSAPrivateKey, granted: dict[str, str | None], writes: bool
+) -> None:
+    """Review 2 of #4995: an installation lists its repositories whatever its account granted, so the right to write
+    contents and pull requests comes from its verification, with the answer that names them."""
+    permissions = {name: level for name, level in {**FULL, **granted}.items() if level is not None}
+    github = GitHub(
+        installation=installation_of(INSTALLATION, "DFXswiss", ACCOUNT_ID, permissions), selected=frozenset({"agent"})
+    )
+    answer = provider(github, key).reach_answer()
+    assert answer is not None
+    assert {name: fact.writes for name, fact in answer.facts.items()} == {"dfxswiss/agent": writes}
 
 
 def test_the_facts_of_the_reached_repositories_come_with_the_same_answer(key: rsa.RSAPrivateKey) -> None:

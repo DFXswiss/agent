@@ -345,7 +345,9 @@ class Pusher:
         self.starts_ahead = False
         # the starts that wait until the hub took their `vm_ready` (ADR-2928)
         # the starts whose later steps go ahead of the outbox as well
-        self.starts = Starts(states=self._session_states, begun=self._starts_left, send=self.steps_ahead, line=self.line)
+        self.starts = Starts(
+            states=self._session_states, begun=self._starts_left, send=self.steps_ahead, line=self.line
+        )
         self.confirmations = Confirmations(
             lambda: client.request("GET", STATE_TARGET), ahead=self.start_ahead, begun=self.starts.follow
         )

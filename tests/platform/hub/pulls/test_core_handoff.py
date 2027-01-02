@@ -2827,6 +2827,19 @@ def test_a_push_and_a_deletion_of_every_branch_say_whether_it_is_there(writer: C
     assert set(places()) == {"work", "develop"}
 
 
+def test_the_deletion_of_every_branch_an_operation_can_write_is_kept(writer: Connection) -> None:
+    """Review 2 of #4995: an operation counts the characters of a name, and so does its place. A name that is longer
+    or that the database cannot hold is left out, and the delivery is taken all the same."""
+    listed(writer)
+    longest = "\u00e4" * handoff.BRANCH_MAX
+    for name in (longest, longest + "x", "a\x00b"):
+        for after, pushed in ((NEW_HEAD, 5000), ("0" * 40, 5100)):
+            payload = gh.push(double(), f"refs/heads/{name}", HEAD, after, 1000)
+            hand(writer, "push", {**payload, "repository": {**payload["repository"], "pushed_at": pushed}})
+    assert writer.execute("SELECT name, present FROM hub.core_branch_place").fetchall() == [(longest, False)]
+    assert failures(writer) == []
+
+
 @pytest.mark.parametrize("timed", [True, False], ids=["in the same second", "without GitHub's time"])
 def test_a_deletion_delivered_late_does_not_erase_a_branch_made_again(writer: Connection, timed: bool) -> None:
     """Review 2 of #4995: the branch was deleted and made again at once, and its deletion is delivered last. Nothing
