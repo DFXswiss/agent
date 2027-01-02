@@ -1986,7 +1986,8 @@ A step names a file by its plain name: `--file` says which files it may read and
 
 A password never passes through you: `vault add --kind login --name <name> --generate --url https://example.com` makes one and prints only its `item_id`, and `browser type --item <item_id>` types it, only on the site of that `url`.
 `--field username` types another field of the item.
-A field that takes fewer characters than the value has is left empty and the step fails: make the item with a shorter `--length`.
+A field that keeps only a part of the value is left empty and the step fails: make the item with a shorter `--length`.
+A field that writes the whole value in another way, for example in capitals or without its spaces, keeps it.
 A browser takes either `evaluate` or vault items, whichever comes first; for the other one run `browser close` and `browser open`.
 
 When the page shows a check for humans, the answer has `human_check` and `human_note`.

@@ -88,6 +88,8 @@ SEEN: dict[tuple[str, str], str] = {
     ): "mac_booking",
     ("model_credentials/store.py", _SUFFIX): "central_credential",
     ("orgs/logs.py", 'suffix = " FOR UPDATE" if lock else " FOR SHARE" if share else ""'): "org",
+    # ADR-096 section 5: the organizations a step of `support.tell_people` tells together (`org_rows`)
+    ("orgs/logs.py", 'suffix = " FOR UPDATE SKIP LOCKED" if lock_free else ""'): "org",
     ("requests/store.py", _SUFFIX): "device_request",
     ("vault/store.py", _SUFFIX): "vault_item",
     (

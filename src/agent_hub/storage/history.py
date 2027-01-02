@@ -1036,7 +1036,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "covered_pull": (
             Kept(ORG, ("id",), bumped=("responsible_task", "changed_at", "read_at", "asked_at", "due_at")),
         ),
-        "core_check": (Kept(ORG, ("id",), bumped=("read_at",)),),
+        # `counted_at`, `known_at` and `paired_at`: 20270102084700_core_check_counted_at
+        "core_check": (Kept(ORG, ("id",), bumped=("read_at", "counted_at", "known_at", "paired_at")),),
         "core_review": (Kept(ORG, ("id",), bumped=("read_at",)),),
         # the to-dos of a task (docs/platform/pull-request-records.md, 20261223134000_pull_records): done, dropped and
         # opened again by `agent_hub.records.store`, never deleted; `pull_record` and `pull_finding` are append-only
@@ -1122,6 +1123,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the newest move of a branch (ADR-3826, 20261231205000_core_base_move): a count and its time, which no earlier
         # one explains
         "core_base_move": (Kept(ORG, ("repo_id", "name"), bumped=("moved", "moved_at")),),
+        # the check results the pull readers still wait for (ADR-4716, 20270102084109_core_pull_awaited): what a
+        # reader goes on from after a restart, which an answer of GitHub settles; no earlier one explains anything
+        "core_pull_awaited": (Kept(ORG, ("repo_id", "number"), bumped=("head_sha", "runs", "unordered", "at")),),
         # the stages of a merged core pull request (TASK-GLANCE, 20261214173809_core_pull_stages): the job
         # `glance.stages` overwrites the current row; a re-check that changes only its time and the branch head it saw
         # keeps nothing; `core_pull_revert` is append-only
