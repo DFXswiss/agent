@@ -205,6 +205,8 @@ The first of these that holds keeps the task open and is the reason of its recor
   The guest then refuses the export, and names in the refusal whether git holds the workspace, so an empty or clean workspace lets the task close.
   A later request of the same rest that brings no answer, for example because the VM is gone, takes none away; one that was dropped without any answer is made again every hour while the session is idle or suspended and its VM exists.
   A session that ended is never asked again by a time of the device, only for an event: a push of its commits or the end of a terminal, while its VM runs.
+  Asking ended sessions by the same schedule was not chosen: a device adds no retry of its own ([ADR-820](820-a-device-decides-nothing.md)).
+  One that is or was the main orchestrator is never asked.
 - The runner itself can end a main session in the middle of its turn: its guest does not answer any more, or it is stopped while its VM does not run.
   Maybe no record of the guest ever follows, so the runner marks the rest itself (`contexts.store.turn_cut`) in the transaction that ends the session.
   Nothing is known of its workspace, so the session is `files_unknown` at once, until its guest still reports the end and answers, or a person closes the task.
@@ -241,6 +243,20 @@ The first of these that holds keeps the task open and is the reason of its recor
   The runner keeps the executable files of the commit a directory stands on and sends them with the export.
   Where the modes cannot be compared - a guest without `CONTEXT-TREE-MODES`, a directory imported without git's modes, or a commit recorded before the runner kept them - equal contents prove nothing, and the rest is `unknown` (`files_unknown`).
   This holds for the checkpoint and for the refused export alike, and only for the rest: a switch of the VM is not held by unknown modes.
+  The modes go as one bit per path (`CONTEXT-MODE-BITS`), since the paths by name could take a large repository over the limit of the request, and then nothing of it was counted.
+  When the bits do not fit the names are tried, which are shorter for few executable files.
+  Known modes that fit in no form the guest takes leave the workspace uncounted (`files_unsaved`), which also holds the switch of the VM: without the modes a changed execute bit would count as saved, and the switch would delete the only copy.
+  A `git` stored before the update may rest on contents alone, so the update ends each one: the device reports `unknown` at once, behind every report that still waits, and then checks the workspace again while its VM exists.
+  The queued correction triggers that check, not a time: the runner orders nothing by a schedule of its own.
+  The old answer of a session that ended before the update is not checked again: the session may have been the main orchestrator, which is never checkpointed.
+  It stays `files_unknown` until a person closes its task, or until its VM is deleted once a later main session took over.
+  A checkpoint still due for such a session stays due where the verified log of its organization says that it is not private, since only a private organization has an orchestrator: otherwise the next session of the task would lose the conversation.
+  It also stays due on a device of an organization itself, where no session can be the orchestrator, and for a session without a mark that ended after the runner began to keep the lasting mark.
+  The order of the transactions in the runner's store decides that, not a stored time, because the clock of a device can be set back; the data model lists every kind of session (`runner.orchestrator_session`).
+  A session whose row was written again since the mark came proves no order and keeps its due checkpoint too.
+  Everywhere else it ends; the next session continues from the newest one taken before and from the messages of the task.
+  A checkpoint taken before the update still goes up, and when the hub dropped its interrupted upload the cached archive is sent again as a new object, without an export.
+  The runner marks a session that is the orchestrator for good (`runner.orchestrator_session`), and the update marks those that may have been one, so every other session still gets the last checkpoint its end asks for.
   Once the VM is deleted nothing is left to compare, and a checkpoint that was `git` answers for the rest.
 - Git holds a commit only while a branch names it: GitHub keeps one without a branch for a while only.
   A rest on a commit that was made with `github.commit` and never pushed is unsaved (`files_unsaved`), although every file equals that commit.
@@ -320,7 +336,7 @@ For every row a person can close the task at once, and the close by the hub foll
 | `files_unsaved` | every later close | a push, or the removal of the files, in a next turn; no limit |
 | `files_unsaved`, `files_unknown` or `terminal_open` of an earlier main session | every close of the hub | its device, a push of its commits by the task, or the deletion of its VM; no limit |
 | `files_unknown`, the report is on its way | every later close | the device, after the checkpoint of the turn's end |
-| `files_unknown`, a dropped checkpoint | every later close | the device, every hour until the session ends; then a next turn, or a person; no limit |
+| `files_unknown`, a dropped checkpoint | every later close | the device, every hour while the session is idle or suspended and the VM exists; after its end an event, a next turn or a person; no limit |
 | `files_unknown`, a live subagent | every later close | `subagent.stop`, the end of its parent or the runtime limit; a subagent at rest without a limit has none |
 | `files_unknown`, the device cannot say (the cases are below the table) | every later close | the next turn on an updated device; no limit |
 | An open to-do | every rule | the task, woken for it at most twice for one input of a person; then `pulls_unfinished` shows it to people, no limit |

@@ -1,6 +1,7 @@
 -- 20270102005317_rest_commits: a commit no branch names is unsaved work of a session at rest
 -- requires: 20270101120500_terminal_attaches
 -- requires: 20270101173843_git_tree_executable
+-- requires: 20270101234653_rest_modes_proof
 --
 -- ADR-4681 section 8. The runner before recorded every checkout as pushed, also one of a commit by its ID that the
 -- session had made and never pushed (`agent_runner.contexts.gittree.record_checkout`). Those rows are corrected: no
@@ -23,11 +24,13 @@ UPDATE runner.context_session c SET turn_ended = true, workspace_state = NULL, c
   FROM runner.session s
   WHERE s.id = c.session_id AND s.depth = 0 AND s.state IN ('stopped', 'failed') AND NOT c.turn_ended;
 -- Each resting session that did not end and whose VM still has files is checked again before its next report, as after a
--- terminal (`20270101120500_terminal_attaches`), and each of the others is reported again.
+-- terminal (`20270101120500_terminal_attaches`), and each of the others is reported again. One whose answer
+-- 20270101234653_rest_modes_proof took back (`recheck`) is left to it: its check, which looks at the commits as well,
+-- must come behind the report that corrects the answer.
 UPDATE runner.context_session SET rest_reported = NULL WHERE turn_ended;
 UPDATE runner.context_session c SET terminal_open = true
   FROM runner.session s JOIN runner.vm v ON v.id = s.vm_id
-  WHERE s.id = c.session_id AND c.turn_ended AND v.state <> 'deleted'
+  WHERE s.id = c.session_id AND c.turn_ended AND NOT c.recheck AND v.state <> 'deleted'
     AND (c.due_at IS NOT NULL OR s.state NOT IN ('stopped', 'failed'));
 -- One that ended is not asked, whether its VM runs or not, unless its checkpoint was due already. It may have been the
 -- main orchestrator, which is never checkpointed (05-runner.md section 17.6), and with the row of `runner.orchestrator`
