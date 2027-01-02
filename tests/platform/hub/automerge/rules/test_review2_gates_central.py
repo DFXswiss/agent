@@ -207,7 +207,7 @@ def pin_problems() -> list[str]:
 
 @cache
 def _readings() -> frozenset[str]:
-    """The modules the scan of the runner and the guest finds, once for the tests of this file: no test changes a source."""
+    """The modules the scan of the runner and the guest finds, once for this file: no test changes a source."""
     return frozenset(minimum.reading(minimum._modules()))
 
 

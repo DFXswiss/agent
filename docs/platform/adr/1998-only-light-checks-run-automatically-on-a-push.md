@@ -21,6 +21,7 @@ Amended by [ADR-4554](4554-no-workflow-runs-a-heavy-suite.md) (2026-12-30): `pla
   The default CI budget of 10 runner-minutes in total per push or pull request update stays and is held by the measured running time of all automatic jobs (`tests/platform/test_ci_budget.py`).
   Changed by [ADR-2775](2775-caches-of-the-light-checks-and-the-budget-of-the-event.md): the part `platform tests` of `platform-pr-check` runs the static checks of `platform-static` with its one setup and its job `check` posts their status, `static` ends within seconds, the light jobs cache their Python environment and mypy's results, and `check` warns when the whole event nears the budget.
   Changed by the amendment of 2027-01-02 (below): the platform consistency tests run in two jobs of their own beside `platform tests`.
+  Changed by the second amendment of 2027-01-02 (below): the parts repeat less work, and no check changes.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -458,3 +459,32 @@ This corrects a fact of the amendment of 2026-12-24 on the push run of `check`; 
 - A matrix job: refused for the same reason as in the amendment of 2026-12-24, its names `check (...)` and a skipped entry would not show which part it is.
 - One job for all consistency tests: on the slowest runner it takes about seven minutes with its setup, which leaves too little room to its net.
 - One job that prepares the environment for the others: they would wait for it, and the cache already hands the environment on.
+
+## Amendment of 2027-01-02: the parts repeat less work
+
+### Context
+
+- A run of `platform-pr-check` must end within 3 minutes, from its start to its end.
+- Before the split into four parts a pull request run took 5.1 minutes on average, a push to `develop` 4.1 and a push to `staging` 5.5.
+- Test runs tr-d630f5bca3ca and tr-46573ac28d32 measured the parts on four cores.
+  The check of the subscription kinds took 31 s and the two lists of the release gate 23 s, both on one of the four cores.
+  The consistency tests took 146 s, and each full collection of garbage in a test walked every loaded test file again.
+
+### Decision
+
+1. `scripts/subscription_kinds.py` and `scripts/list_checks.py` share their scan among as many processes as the runner has cores.
+   The output stays the same, also when one of the processes breaks.
+2. A test run without the plugin of `tests/platform/heap.py` freezes the heap once, when every test file is loaded.
+3. Tests that worked out the same value again for each case work it out once per file.
+4. ESLint and Prettier read the changed files of the web client ([ADR-2546](2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md)).
+5. Every listed test and every check stays, and no limit and no figure of the budget changes.
+
+### Consequences
+
+- On four cores the lists take 11 s instead of 23 s, and the consistency tests 128 s instead of 146 s with decision 2 alone.
+- The times on GitHub's runners are not measured yet, and a runner at the slow end takes about twice as long as another one.
+
+### Alternatives
+
+- More jobs for the consistency tests: each costs a setup of about 31 s, for which the budget of the event has no room.
+- A cache of the scan of the subscription kinds: a wrong hit would hide a finding, and the scan follows constants through all files.
