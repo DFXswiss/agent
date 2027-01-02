@@ -10,7 +10,7 @@ organization and a notification to its admins.
 Lock order of that transaction: the row of `support_people_due`, the organizations, the audit lock. An append waits for
 no stored row of that table. It may hold several organizations, taken in any order, so a transaction that tells several
 waits for none of them: one that is held stays on the row and is told alone. So the two never wait for each other in a
-circle."""
+circle. The membership logs are verified before an organization is locked, so nobody waits for that."""
 
 from __future__ import annotations
 
@@ -115,6 +115,9 @@ def tell(connection: Connection, root: bytes, due: UUID, org_ids: Sequence[UUID]
     if found is None or not found[4]:
         return None
     joined, left, at, count, named = found
+    # before an organization is locked: a log this process does not keep yet (after a start) takes long to verify
+    unlocked = org_logs.org_rows(connection, named)
+    org_logs.verified_logs(connection, unlocked, org_logs.platform_state(connection, root))
     if len(named) == 1:
         alone = org_logs.org_row(connection, named[0], lock=True)
         orgs, told = [] if alone is None else [alone], named
@@ -125,7 +128,7 @@ def tell(connection: Connection, root: bytes, due: UUID, org_ids: Sequence[UUID]
     if not orgs:  # all held, or a release row without its org (a damaged table): nothing to rotate, nobody to tell
         return Told(told, [])
     platform = org_logs.platform_state(connection, root)
-    logs = org_logs.verified_logs(connection, orgs, platform)
+    logs = org_logs.verified_logs(connection, orgs, platform)  # kept by now, unless an append came in between
     _owe(connection, orgs, store.owed_of(connection, [logs[org.id].state for org in orgs], store.roster(platform)))
     changes = [("joined", str(user)) for user in joined] + [("left", str(user)) for user in left]
     notices = notify.people_notices(connection, told, changes, at)

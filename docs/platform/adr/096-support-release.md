@@ -223,6 +223,7 @@ Until the pull request that opens it lands, the code still behaves as described 
   Before, one call that was the first access of 1,000 released workgroups wrote their 3,000 notifications itself and took up to 157 ms.
 - **When a change of the roster is told** (amendment of 2027-01-02, [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)): the platform-log append that gives or takes the role changes the person's access in its own transaction, as before, and stores one row in `support_people_due` that names the organizations with an active release.
   The job `support.tell_people`, woken by the append after its commit (its interval of 5 seconds is only the safety net), tells up to 50 organizations per transaction: it adds the owed rotations of §3 to `org.rotation_pending`, writes the audit rows `support.people` and the notifications, and takes the organizations off the row.
+  It verifies the membership logs before it locks an organization, so no append waits for that.
   So 1,000 organizations are told within a second, each once, also after a crash.
   A step that fails is halved down to the organization that fails, which waits for the next pass; one whose row another transaction holds is left out of the step and told alone right after it.
   Each wake names its row: a row without one of its own is told all the same and logged once as a defect of the event path, also in the first pass of a hub process and when the event of another row arrives meanwhile.

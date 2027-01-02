@@ -14,7 +14,7 @@ from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.ids import is_uuid7
 from agent_hub.jobs import runner
 from agent_hub.monitor import routes as monitor_routes
-from agent_hub.orgs import rights
+from agent_hub.orgs import logs, rights
 from agent_hub.support import jobs, notify, people, projections, store
 from agent_hub.support import routes as support_routes
 from tests.platform.hub.milestones.support import Board
@@ -314,22 +314,48 @@ def test_the_organizations_of_a_step_are_told_together(roots: Roots, world: Worl
     assert dict(world.rows("SELECT id::text, rotation_pending FROM hub.org")) == owed
 
 
-def test_an_organization_that_is_held_is_told_alone_after_the_others(
+def test_the_logs_are_verified_before_an_organization_is_locked(
     roots: Roots, world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A step waits for no organization another transaction holds, so it and an append that takes several never wait for
-    each other in a circle."""
+    """After a start of the hub, which keeps no log yet: nobody waits for the verification of a whole step."""
     person = world.user()
     roots.support(person)
     drafts = released_orgs(world, 3, [person])
     roots.leave(person)
-    first, held, last = (uuid.UUID(draft.id) for draft in drafts)
+    logs.ORG_LOGS.clear()
+    verify, verified = logs.verify_log, []
+
+    def watched(*given: Any, **options: Any) -> Any:
+        with world.hub.pool.connection() as other, other.transaction():
+            other.execute("SELECT 1 FROM hub.org FOR UPDATE NOWAIT")
+        verified.append(given)
+        return verify(*given, **options)
+
+    monkeypatch.setattr(logs, "verify_log", watched)
+    assert jobs.tell_people(world.hub.app.state.hub) == 3
+    assert len(verified) == 3
+    assert told_orgs(world) == [draft.id for draft in drafts]
+
+
+@pytest.mark.parametrize("places", [(1,), (0, 1, 2)], ids=["one", "all"])
+def test_an_organization_that_is_held_is_told_alone_after_the_others(
+    roots: Roots, world: World, monkeypatch: pytest.MonkeyPatch, places: tuple[int, ...]
+) -> None:
+    """A step waits for no organization another transaction holds, so it and an append that takes several never wait for
+    each other in a circle. With all of them held it takes none off the row."""
+    person = world.user()
+    roots.support(person)
+    drafts = released_orgs(world, 3, [person])
+    roots.leave(person)
+    orgs = [uuid.UUID(draft.id) for draft in drafts]
+    held, free = [orgs[place] for place in places], [org for n, org in enumerate(orgs) if n not in places]
     tell, asked = people.tell, []
     other = world.hub.pool.getconn()
-    other.execute("SELECT 1 FROM hub.org WHERE id = %s FOR UPDATE", (held,))
+    other.execute("SELECT 1 FROM hub.org WHERE id = ANY(%s) FOR UPDATE", (held,))
 
     def watched(connection: Any, root: bytes, due: uuid.UUID, step: list[uuid.UUID]) -> Any:
-        if len(step) == 1:
+        if step == held[:1]:  # the first one told alone: the step before it left every held one on the row
+            assert connection.execute("SELECT org_ids FROM hub.support_people_due").fetchall() == [(held,)]
             other.rollback()
         answer = tell(connection, root, due, step)
         asked.append((step, None if answer is None else answer.orgs))
@@ -341,7 +367,7 @@ def test_an_organization_that_is_held_is_told_alone_after_the_others(
     finally:
         other.rollback()
         world.hub.pool.putconn(other)
-    assert asked == [([first, held, last], [first, last]), ([held], [held])]
+    assert asked == [(orgs, free), *(([org], [org]) for org in held)]
     assert told_orgs(world) == [draft.id for draft in drafts]
 
 

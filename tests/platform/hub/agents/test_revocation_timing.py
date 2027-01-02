@@ -2,7 +2,7 @@
 maximum, on a real PostgreSQL, and their statements do not grow with the agents.
 
 - `DELETE /v1/me/agents`, asked by one of `AGENTS` active agents of the user: each of them is revoked, with an audit row
-  and a notification to the user;
+  and a notification to the user; `DELETE /v1/me/agents/{agent_id}` revokes one of as many;
 - `POST /v1/orgs/{org}/log` with the `accept` of a second user in a private organization in which `AGENTS` main sessions
   each have an orchestrator: each of them is revoked, since the organization is no longer the owner's alone.
 
@@ -115,6 +115,22 @@ def test_every_agent_of_a_user_is_revoked_within_the_maximum(
     answer = agents[-1].client(hub).delete("/v1/me/agents")
     assert (answer.status_code, answer.json()) == (200, {"revoked": AGENTS})
     assert figures(caplog, "DELETE", "/v1/me/agents")[0] < maximum.DEFAULT_SECONDS
+
+
+@pytest.mark.timing
+def test_one_of_many_agents_is_revoked_within_the_maximum(
+    hub: HubHarness, migrated_db: HubDatabase, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger=timing.LOGGER)
+    user = uuid7(hub.clock())
+    agents = [stored_agent(hub, user) for _ in range(AGENTS)]
+    quiet(migrated_db, *SEEDED)
+    client = agents[-1].client(hub)
+    for agent in agents[:2]:  # the first call of a process imports and plans
+        assert client.delete(f"/v1/me/agents/{agent.agent_id}").json() == {}
+        took = figures(caplog, "DELETE", "/v1/me/agents/{agent_id}")[0]
+    assert took < maximum.DEFAULT_SECONDS
+    assert rows(hub, "SELECT count(*) FROM hub.agent WHERE state = 'revoked'") == [(2,)]
 
 
 @pytest.mark.timing
