@@ -9,16 +9,20 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import psycopg
 import pytest
 
-from agent_hub.automerge import hubdecide, hubfacts
+from agent_hub.automerge import hubdecide, hubfacts, signals, unlinked
+from agent_hub.automerge import store as automerge_store
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db.pool import transaction
 from agent_hub.jobs import runner
+from agent_hub.operations import readying
 from agent_hub.prflow import store
-from agent_hub.pulls.told import TOLD
+from agent_hub.pulls.told import JOB, TOLD
 from tests.platform.hub.automerge import support
 from tests.platform.hub.automerge.test_hubfacts_lifecycle import HEAD, Scene, built
 from tests.platform.hub.automerge.test_hubfacts_told import changed, fresh_memory, lane, told_scene
@@ -35,20 +39,23 @@ def red_built() -> hubfacts.Built:
     return built({**built().facts, "draft": True, "checks": "failure"})
 
 
-def order(scene: Scene, *, head: str = HEAD, mode: str = "hub", age: timedelta = timedelta(0)) -> None:
-    """A Ready recorded for a head, `age` ago, that did not run yet."""
-    scene.desk.execute(
-        "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
-        " VALUES (%s, %s, %s, %s, %s, 'ready', %s, %s, '{\"origin\": \"auto_merge\"}', %s)",
-        uuid7(),
-        str(scene.repo.org_id),
-        str(scene.repo.id),
-        support.NUMBER,
-        head,
-        KEY,
-        mode,
-        scene.desk.hub.clock() - age,
-    )
+INTENT = (
+    "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
+    " VALUES (%s, %s, %s, %s, %s, 'ready', %s, %s, '{\"origin\": \"auto_merge\"}', %s)"
+)
+
+
+def order(
+    scene: Scene, *, head: str = HEAD, mode: str = "hub", age: timedelta = timedelta(0), within: Any = None
+) -> None:
+    """A Ready recorded for a head, `age` ago, that did not run yet; `within`: the connection whose transaction
+    records it."""
+    org, repo, at = str(scene.repo.org_id), str(scene.repo.id), scene.desk.hub.clock() - age
+    values = (uuid7(), org, repo, support.NUMBER, head, KEY, mode, at)
+    if within is None:
+        scene.desk.execute(INTENT, *values)
+    else:
+        within.execute(INTENT, values)
 
 
 def ran(scene: Scene, outcome: str = "done") -> None:
@@ -63,13 +70,19 @@ def ran(scene: Scene, outcome: str = "done") -> None:
 
 
 @pytest.fixture
-def red(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> Scene:
-    """A reviewed draft with a failed check whose kept facts say so, and a change after them."""
+def assessed(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> Scene:
+    """A reviewed draft with a failed check whose kept facts say so."""
     scene = told_scene(checkpoints, monkeypatch)
     _row(scene, support.NUMBER, **RED_DRAFT)
     assert lane(scene, red_built()) == 1  # a head without facts
-    changed(scene, title="Another title")
     return scene
+
+
+@pytest.fixture
+def red(assessed: Scene) -> Scene:
+    """The same draft with a change after its facts."""
+    changed(assessed, title="Another title")
+    return assessed
 
 
 @pytest.fixture
@@ -81,6 +94,7 @@ def woken(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         return True
 
     monkeypatch.setattr(hubfacts, "wake", wake)
+    monkeypatch.setattr(hubdecide, "wake", wake)
     return found
 
 
@@ -131,6 +145,100 @@ def test_an_order_recorded_while_the_facts_are_built_begins_after_them(
     monkeypatch.setattr(hubfacts, "build", build)
     assert builder(scene, red_built()) == 1
     assert woken.count(hubdecide.READY_JOB) == 1
+
+
+def overtaken(scene: Scene, connection: Any) -> None:
+    """The order recorded in an open transaction, while an event says a change after the facts it was decided on: the
+    job `pulls.ready` sees no order, leaves the red draft to the reader and forgets the event."""
+    key = (scene.repo.id, support.NUMBER)
+    order(scene, within=connection)
+    changed(scene, title="Changed before the commit")
+    TOLD.tell([key])
+    assert lane(scene) == 0
+    assert TOLD.known() == {}
+
+
+def by_link(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hub's own decision of a link (`hubdecide._decide_links`)."""
+
+    def decide(connection: Any, *_args: Any) -> list[str]:
+        overtaken(scene, connection)
+        return [automerge_store.READIED]
+
+    monkeypatch.setattr(hubdecide, "_decide_one", decide)
+    pull, now = (scene.repo.id, support.NUMBER), scene.desk.hub.clock()
+    read: Any = SimpleNamespace(taken=[pull], found=[(("wg", 1, "tag"), now, pull)])
+    hubdecide._decide_links(scene.desk.hub.pool, read, now, pulls=None, patient=False, changed=set())
+
+
+def by_no_link(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hub's decision of a pull request without a link (`unlinked.decide`)."""
+
+    def decide(connection: Any, repo: Any, number: int, *_args: Any, readied: list[Any], **_named: Any) -> Any:
+        overtaken(scene, connection)
+        readied.append((repo, number))
+        return False, None
+
+    monkeypatch.setattr(unlinked, "_decide_one", decide)
+    assert unlinked.decide(scene.desk.hub.pool, scene.desk.hub.clock(), [(scene.repo.id, support.NUMBER)]) == 0
+
+
+def by_report(scene: Scene, _monkeypatch: pytest.MonkeyPatch) -> None:
+    """A device's report (`contexts.routes`)."""
+    with transaction(scene.desk.hub.pool) as connection:
+        overtaken(scene, connection)
+    events = [automerge_store.READIED]
+    hubdecide.wake_writers(events, [((scene.repo.id, support.NUMBER), events)])
+
+
+def by_session(scene: Scene, _monkeypatch: pytest.MonkeyPatch) -> None:
+    """A session's Ready (`operations.register`): the signal of its effects, whose subscriber begins the jobs."""
+    with transaction(scene.desk.hub.pool) as connection:
+        overtaken(scene, connection)
+    [begin] = signals.SUBSCRIBERS[readying.ORDERED]
+    begin(readying.ORDERED, {"repo_id": scene.repo.id, "number": support.NUMBER})
+
+
+@pytest.mark.parametrize("path", [by_link, by_no_link, by_report, by_session])
+def test_a_change_between_the_assessment_and_the_commit_of_the_order_waits_for_no_timer(
+    assessed: Scene, monkeypatch: pytest.MonkeyPatch, woken: list[str], path: Any
+) -> None:
+    """Review 2 of #5550 at 9da51514: the event of the change was used up before the order could be seen, and the commit
+    woke only the job that writes the Ready, which deferred on the old facts. The commit begins the builder as well and
+    names the pull request again, so a pass that runs already takes it too; what it keeps begins the writer again."""
+    woken.clear()
+    path(assessed, monkeypatch)
+    assert woken == [JOB, hubdecide.READY_JOB]
+    assert set(TOLD.known()) == {(assessed.repo.id, support.NUMBER)}
+    woken.clear()
+    assert lane(assessed, red_built()) == 1
+    assert woken.count(hubdecide.READY_JOB) == 1
+    assert lane(assessed) == 0
+
+
+def test_an_order_without_a_change_begins_both_jobs_and_builds_nothing(assessed: Scene, woken: list[str]) -> None:
+    """KONZEPT E-93: the order makes no facts due."""
+    woken.clear()
+    order(assessed)
+    hubdecide.begin_ready([(assessed.repo.id, support.NUMBER)])
+    assert woken == [JOB, hubdecide.READY_JOB]
+    assert lane(assessed) == 0
+    assert TOLD.known() == {}
+    hubdecide.begin_ready([])
+    assert woken == [JOB, hubdecide.READY_JOB]
+
+
+@pytest.mark.parametrize("missing", [JOB, hubdecide.READY_JOB])
+def test_an_order_whose_event_no_loop_takes_is_logged_as_lost_with_its_pull_request(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, missing: str
+) -> None:
+    """KONZEPT E-105 point 6, for each of the two jobs."""
+    repo = uuid7()
+    monkeypatch.setattr(hubdecide, "wake", lambda job: job != missing)
+    with caplog.at_level(logging.WARNING, logger="agent_hub.automerge"):
+        hubdecide.begin_ready([(repo, 7)])
+    said = f"event lost: the ordered Ready of {repo}#7 began no pass of {missing} and waits for its timer"
+    assert [record.getMessage() for record in caplog.records] == [said]
 
 
 @pytest.mark.parametrize("builder", [lane, read_pass], ids=["pulls.ready", "reader"])

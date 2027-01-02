@@ -341,11 +341,19 @@ def _hand_over(connection: Connection, row: tuple[Any, ...], number: int, now: d
 
 
 def _decide_one(
-    connection: Connection, repo_id: UUID, number: int, now: datetime, *, causes: Causes, audited: list[Told]
+    connection: Connection,
+    repo_id: UUID,
+    number: int,
+    now: datetime,
+    *,
+    causes: Causes,
+    audited: list[Told],
+    readied: list[tuple[UUID, int]],
 ) -> tuple[bool, datetime | None]:
     """Decide one pull request (module docstring), inside the caller's transaction: whether it was handed to the
     merge executor, and the build of the facts it was decided on (None when nothing was decided). `causes`: what the
-    pass read of the workgroups so far (`_cause`); `audited` gets the reason it audited (`_told`)."""
+    pass read of the workgroups so far (`_cause`); `audited` gets the reason it audited (`_told`), `readied` the pull
+    request when its Ready was ordered: the caller begins it after the commit (`hubdecide.begin_ready`)."""
     from agent_hub.operations import readying  # noqa: PLC0415 - `operations` reaches this module through its imports
 
     try_audit_lock(connection)
@@ -391,6 +399,8 @@ def _decide_one(
             outcome = readying.ordered(
                 connection, repo_id, number, str(head), head_key=decided.head_key, now=now, paced=True
             )
+            if outcome == readying.RECORDED:
+                readied.append((repo_id, number))
             # no further Ready of the head follows by itself: the audit names why, and that a person goes on
             missing = readying.PERSON_GOES_ON.get(outcome, missing)
         _told(connection, row, number, missing, now, causes=causes, audited=audited)
@@ -454,16 +464,20 @@ def decide(pool: Any, now: datetime, pulls: list[tuple[UUID, int]], seen: list[t
     while another transaction holds the audit lock (`AuditHeld`). `seen` gets each pull request the pass went through,
     decided or not (`hubdecide._advance`)."""
     from agent_hub.audit.chain import AuditHeld  # noqa: PLC0415 - kept beside its one use
+    from agent_hub.automerge import hubdecide  # noqa: PLC0415 - it imports this module
     from agent_hub.db.pool import transaction  # noqa: PLC0415 - the hub's pool helper, as `hubdecide`
 
     handed = 0
     causes: Causes = {}
     for repo_id, number in list(dict.fromkeys(pulls))[:PER_PASS]:
         told: list[Told] = []
+        readied: list[tuple[UUID, int]] = []
         generation = _generation()  # before the read: a write after it is never lost (`_leave`)
         try:
             with transaction(pool) as connection:
-                ordered, built = _decide_one(connection, repo_id, number, now, causes=causes, audited=told)
+                ordered, built = _decide_one(
+                    connection, repo_id, number, now, causes=causes, audited=told, readied=readied
+                )
         except (AuditHeld, psycopg.errors.LockNotAvailable):
             break  # the next sweep decides it and the rest of this pass
         except Exception:  # one pull request never stops the pass
@@ -472,6 +486,7 @@ def decide(pool: Any, now: datetime, pulls: list[tuple[UUID, int]], seen: list[t
                 seen.append((repo_id, number))
             continue
         _remember(told)  # committed: the audit rows of `told` are kept
+        hubdecide.begin_ready(readied)  # committed as well: its facts and its write begin at once
         if seen is not None:
             seen.append((repo_id, number))
         handed += ordered
