@@ -296,7 +296,8 @@ def _take(context: Any, org: UUID, item: Due) -> Taken:
         return Taken(aside=IDENTITY)
     with transaction(context.pool) as connection:
         asked = {"before": item.before, "org": org, "name": item.name, "number": item.number}
-        held = bool(connection.execute(HELD, asked).fetchone()[0])
+        row = connection.execute(HELD, asked).fetchone()
+    held = row is None or bool(row[0])  # in doubt the `off` holds
     wrote = item.waits or (item.ties and not held)
     if wrote:
         with transaction(context.pool) as connection:
