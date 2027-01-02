@@ -99,7 +99,8 @@ write to the repository the fork belongs to. The hub keeps the head as proof of 
 (`agent_hub.automerge.heads`); a head without that proof, and every head on top of it, gets no merge owner's exemption.
 
 Answers: accepted -> `done`; a transport failure, `not_found` (the hub has not seen the operation's end yet, or an
-older hub without the endpoint), `unavailable` or `rate_limited` -> retried with backoff (5 s doubling, at most an
+older hub without the endpoint), `unavailable` or `rate_limited`, and `id_conflict` for a creation registered as adopted
+before (a hub that does not change the role of a row yet) -> retried with backoff (5 s doubling, at most an
 hour), as long as it takes - never given up for a state of the hub, like `prlinks`; a workgroup without a key ->
 retried the same way; any other refusal (the item's own) -> `refused` (log line).
 """
@@ -111,6 +112,7 @@ import hashlib
 import re
 import time
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any, cast
 from uuid import UUID
@@ -403,6 +405,7 @@ async def register(env: ContextEnv, touch: Touch, core: Core) -> str:
     """`done`, `retry`, `skipped` or `refused`; `core` the hub's answer of `core_repos` (required: no default)."""
     if touch.type in UNMOVED and touch.result.get("up_to_date") is True:
         return await _state(env, touch, "skipped", "pr_involvement_skipped reason=up_to_date")
+    touch = await _current(env, touch)
     found = await target(env, touch, core)
     if isinstance(found, str):
         return await _state(env, touch, "skipped", f"pr_involvement_skipped reason={found}")
@@ -412,6 +415,15 @@ async def register(env: ContextEnv, touch: Touch, core: Core) -> str:
             return await _state(env, touch, "skipped", "pr_involvement_skipped reason=no_pull_request")
         return await _retry(env, touch, "no_pull_request", waiting=True)
     return await _post(env, touch, (repo, number), role, core)
+
+
+async def _current(env: ContextEnv, touch: Touch) -> Touch:
+    """The operation with the role the store names now: one the round read as an adoption and that was decided to be its
+    session's creation since is the creation from here on (`_decided`). A later decision makes it due again."""
+    async with env.sessions.transaction() as conn:
+        if not await _decided(conn, touch):
+            return touch
+    return replace(touch, result={key: value for key, value in touch.result.items() if key != "existing"})
 
 
 def _sealed(touch: Touch, key: tuple[int, bytes], pull: tuple[str, int], role: str) -> dict[str, Any]:
@@ -427,7 +439,7 @@ def _sealed(touch: Touch, key: tuple[int, bytes], pull: tuple[str, int], role: s
         origin=f"device:{touch.session_id}",
         repo=repo,
         number=number,
-        adopted=role == "adopted",  # the link the hub makes of the row takes its body (`register` there, `LINKING`)
+        adopted=role == "adopted",  # no reader of the body takes the session for the creator
     )
     return {
         "session_id": touch.session_id,
@@ -528,39 +540,64 @@ async def _post(env: ContextEnv, touch: Touch, pull: tuple[str, int], role: str,
     except HubTransportError as failed:
         return await _retry(env, touch, failed.describe())
     except HubRefusal as refused:
-        if refused.code in RETRY_CODES:
+        # a hub from before the change of role (`_raise` of `agent_hub.contexts.involvement`) refuses the creation an
+        # adoption turned out to be as another role of its row: asked again until the hub is updated
+        older = role == "created" and refused.code == "id_conflict"
+        if older or refused.code in RETRY_CODES:
             return await _retry(env, touch, f"code={refused.code}")
         return await _state(env, touch, "refused", f"pr_involvement_refused code={refused.code}")
     return await _registered(env, touch, role)
 
 
+async def _decided(conn: Any, touch: Touch) -> bool:
+    """Whether the operation this round read as an adoption was decided to be its session's creation since
+    (`operations.creations`): whatever became of the registration, it is due again at once as the creation it is."""
+    found = touch.type == "github.create_pull_request" and touch.result.get("existing") is True
+    return found and not await store.still_adopted(conn, touch.operation_id)
+
+
 async def _registered(env: ContextEnv, touch: Touch, role: str) -> str:
     """The hub has the row: done, unless the adoption it was sent as was decided to be the creation meanwhile
-    (`operations.creations`); then it is due again at once as the creation it is."""
+    (`_decided`). A creation's link the hub refused while an adoption of another task held it is due again: the hub gave
+    the session that link with this row, and the outcomes name it by the epoch and tag of its own registration."""
+    linked = False
     async with env.sessions.transaction() as conn:
-        again = role == "adopted" and not await store.still_adopted(conn, touch.operation_id)
+        again = await _decided(conn, touch)
         await store.involvement_state(conn, touch.operation_id, "pending" if again else "done", waited=again)
+        if role == "created":
+            linked = await store.link_again(conn, touch.operation_id)
     env.line(f"pr_involvement_registered role={role} operation_id={touch.operation_id}")
     if again:
         env.involved.set()
+    if linked:
+        env.wake.set()
     return "done"
 
 
 async def _state(env: ContextEnv, touch: Touch, state: str, line: str) -> str:
     async with env.sessions.transaction() as conn:
-        await store.involvement_state(conn, touch.operation_id, state)
+        again = await _decided(conn, touch)
+        await store.involvement_state(conn, touch.operation_id, "pending" if again else state, waited=again)
+    if again:
+        env.involved.set()
     env.line(f"{line} operation_id={touch.operation_id}")
     return state
 
 
 async def _retry(env: ContextEnv, touch: Touch, why: str, *, waiting: bool = False) -> str:
     """Due again after the backoff: a failure of the hub as long as it lasts, the wait for a pull request (`waiting`)
-    until `RESOLVE_WINDOW` ends (`register`). Each keeps its own count, which paces its own backoff."""
+    until `RESOLVE_WINDOW` ends (`register`). Each keeps its own count, which paces its own backoff. Due at once where
+    the adoption was decided to be the creation meanwhile (`_decided`)."""
     delay = retry_delay(touch.waits if waiting else touch.attempts)
     next_at = env.now() + timedelta(seconds=delay)
     async with env.sessions.transaction() as conn:
-        await store.involvement_state(conn, touch.operation_id, "pending", next_at=next_at, waited=waiting)
-    if not waiting and delay <= SOON_S:  # the hub may only miss the operation's end, which is on its way (`outbox`)
+        again = await _decided(conn, touch)
+        await store.involvement_state(
+            conn, touch.operation_id, "pending", next_at=None if again else next_at, waited=waiting
+        )
+    if again:
+        env.involved.set()
+    elif not waiting and delay <= SOON_S:  # the hub may only miss the operation's end, which is on its way (`outbox`)
         asyncio.get_running_loop().call_later(delay, env.involved.set)
     env.line(f"pr_involvement_retry operation_id={touch.operation_id} {why}")
     return "retry"
@@ -572,8 +609,10 @@ async def round(env: ContextEnv) -> int:
     list is read again only when a row is due again - no schedule of its own."""
     async with env.sessions.transaction() as conn:
         # first, whichever round runs first after a restart: what is decided goes out as the creation it is
-        await creations.settle(conn)
+        decided = await creations.settle(conn)
         work = await store.involvement_work(conn, env.now())
+    if decided:
+        env.wake.set()  # this round tells who took part, the other one the links
     if not work:
         return 0
     core = await core_repos(env)
@@ -582,4 +621,5 @@ async def round(env: ContextEnv) -> int:
             await _retry(env, touch, f"core_repos {core}")
         else:
             await register(env, touch, core)
+    env.involved.set()  # more may be due than one round takes; what failed waits for its own time, so this ends
     return len(work)

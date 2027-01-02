@@ -101,6 +101,7 @@ What exists and what this concept builds on:
   [Pull request records](../pull-request-records.md#the-hub-acts-outside-the-core-repositories) say how its links are found and which `off` a person's `inherit` takes back there.
   The setting row keeps its link's core pull request (`repo_id`, `number`, migration `20261222193551_pr_link_auto_merge_pull`), kept current by the database at every new task link, so the check is one index probe of the pull request.
   A link that only its watch row and its task tie to the pull request keeps none there; the check finds its setting through the watch row (index `pr_link_watch_pull`, migration `20270101174000_pr_link_watch_pull`), so its `off` and its conditions hold as well, and a person's `inherit` or `on` takes that `off` back.
+  A link the hub's records tie to no pull request and whose name says this one holds it too (#5367, `agent_hub.merging.requests.off_at`); a tie goes before a name, so a link tied to another pull request is that one's.
 - **Workgroup switch:** a workgroup setting `auto_merge_enabled` stops every auto-merge of the workgroup at once; task
   and pull request settings stay as they are.
 - The setting is a record of the platform, not a GitHub label: anyone with triage rights sets a label, also the
@@ -644,6 +645,25 @@ Then the hub orders the merge at once, with the head and the method in the attem
    The answer tells the task (`tell`): `merged` at its head, each refusal with its code, `stopped` after three refusals, and the reason that holds a head whose reviews are clean (a red check, the gate's red verdict, the migration status, a conflict, a review requesting changes, the text, the merge criteria, a protected path, no merge method).
    While a check of the head still runs and none failed (`checks_running`, `red_checks` and `workflow_red` false), the gate holds the head, so `checks` and the gate's verdict are `failure` although nothing is red: neither is told then.
    A required workflow that ended red counts as failed also without a red check of its own (`workflow_red`), and facts of a build that does not say so are told.
+   So does a check that ended skipped or neutral without being a documented skip: `checks` stays `failure` there whatever the running checks bring.
+   Lists of checks or workflow runs that did not read are no failure, but nobody knows whether a check is red there.
+   While nothing that did read is a failure (the fact `checks_unread`), `checks` or the gate's verdict is told under a reason of its own, `checks_unread`: the hub could not read everything, the merge stays held, the hub reads again by itself, and the session looks at the checks and repairs a red one.
+   It is a reason of the notice alone; the link goes on showing `checks` or `guard`.
+   It is told once per head for both, and not after `checks` or `guard` was told for that head; it has a key of its own in `told_key`, so a failure found later at the same head is still told once.
+   This gives at most one notice more per head than without it.
+   Like every notice it is handed to an idle session as a prompt and starts a turn of the model.
+   A runner that did not announce `notice.checks_unread` has no text for it and is told `checks` or `guard`, and a failure found later once more.
+   A failure that did read is told at once as what it is: a check of the head or of the merge commit alone, also while the statuses of that commit did not read, a light check of the head that failed while the runs of the merge commit did not read, a failed judgement of the database change notice, or a row the pull request may not ignore.
+   The gate's verdict stays `guard` where its own text names a reason no check explains (`guard_refused`): a head several open pull requests share, a conflict, changed CI workflows, or a base or source the policy does not allow.
+   The hub's mirror of the check runs does not hold that text, and a verdict it answers is told as `checks_unread`.
+   These proofs are for the notice alone: an incomplete list counts as unread for the merge, the facts key and every kept result.
+   Own check runs of the platform whose newer green status may not have read are no proof.
+   A check that ended skipped or neutral counts there as well, unless it is not required and the lifecycle ignores workflows whose runs did not read: nobody knows then whether it is one of them.
+   A failed read of the gate, of its verdict, of the migrations or of an ignored row sets no `checks_unread` and is told like a failure.
+   A skipped check of a workflow the base deleted may count as failed while the workflow runs did not read.
+   Facts kept by a build before `checks_unread` are judged without it.
+   This changes only the notice, no merge condition.
+   No time bounds the silence of a running check: while it never ends, the task is told nothing of `checks` and the gate's verdict.
    A check that fails is told at once, also while others run, and a head still held when nothing runs any more is told as well.
    The device writes that notice and hands it to the link's live session as a notice of the platform; this builds the notice that §10 point 8 listed as open.
 8. **Ready.**
@@ -1103,19 +1123,21 @@ A plain forward push voids nothing: it only adds ancestors.
 Nothing is derived from earlier rows, and only the clocks of the hub's processes are compared, with their allowed difference added ("The time source").
 Reads are ordered by when they began, not by when GitHub answered: a read of a repository that began before the read its row holds (`hub.core_repo.read_at`) writes neither the row nor its default branch, nor the read's error, and the reconciliation it belongs to does not end (`store.superseded`, ADR-4716 section 4; follow-up of #4731 and #4777).
 A read of a pull request that began before the hub handed a delivery of it over writes nothing, and the reader reads it again instead of counting it as reconciled (`store.Written.refused`): a reconciliation's read is queued again as `reconcile`, any other read as `pull_request`.
-A listed branch is not ordered by a time but by what the hub knew of it before it asked GitHub (`store.tips`: its head, the head of the newest delivered push, the chain of the pushes, how many pushes the hub took for it, `delivered_pushes`, and since when it is listed, `listed_at`).
-Of these the count alone shows a push to a listed branch that leaves the head and the chain as they were: a push forced back that was never delivered, then the delivered plain push forward to the kept head again, or a second delivery of the same push (follow-up of #4838).
-A listed branch that what the hub knew has no entry for was not listed at that moment and may have been listed again and pushed since, so it counts as changed; only a write that was given nothing the hub knew before (`known` None) compares nothing.
-A push to a branch while it is unlisted leaves no trace in its row, so one unlisted and listed again since counts as changed as well, by `listed_at`, and so does one that is unlisted when the answer is written, by `unlisted_at` (follow-up of #5265).
-The read of a pull request compares its base in the same way, with the time the base was unlisted (`store.Seen`), so its merge state is not written as current after a base was unlisted and listed again, or listed and unlisted again, while GitHub was asked (follow-up of #5195).
-While a hub of the version before the count runs beside this one (a rolling start), a push that leaves the head and the chain as they were is missed when that hub takes the delivery or writes the answer: the row then names the earlier head, as before the count (follow-up of #5025).
-It names the branch's head again with the first read of the branch that began after the last write of that hub and that nothing overtakes.
-A reconciliation that began before a write of that hub that changed the row is refused and not marked, so the next one follows (follow-up of #5195).
-Where that hub takes only such a push, it leaves the row as it was: a reconciliation that began before writes the earlier head and is marked, and the next one reads the branch as it is (follow-up of #5265).
+A listed branch is not ordered by a time but by the number of its newest move, which only goes up (`agent_hub.pulls.moves`, ADR-3826, fourth amendment, point 1).
+When it moved between the read's request and the write - a delivered push, also a forced one back to an earlier head, or another read's head - and the answer names another head than the row or no branch, the row keeps its head: the branch is read again, the blob IDs of its lists that the same answer named are not kept, and the reconciliation is not marked (`store.BranchWritten.older`).
+A check of the head is no move and changes only `hub.core_branch.read_at`, so continuous checks refuse no reconciliation, also after a push whose delivery is late or lost (Review 2 of #4838).
+A push is numbered whether the hub lists the branch or not, and also while the repository itself is not listed (`handoff._move_unlisted`).
+So a base that was unlisted, pushed and listed again, or listed, pushed and unlisted again, while GitHub was asked counts as moved without a comparison of when it was listed (follow-up of #5195).
+A branch that is unlisted when the answer is written takes no older head either once it was pushed: that push has its number too (follow-up of #5265).
+Listing or unlisting alone moves no branch and gives no number: without a push in between the answer is still the one of the branch's head, and it is written, also to a branch that is unlisted by then.
+A push to an unlisted branch that got no number, because its delivery was lost or a hub of the version before took it, is not seen at that write: the branch is listed again with the head of the answer, and the first reconciliation after that reads it as it is.
+Until then no row could name the pushed head, whether the answer was written or not, so no time of the list is compared for it.
+A branch listed again always gets a later `listed_at` than before, also where the clocks of the hub's processes show the same time or an earlier one, so no listing looks like the one before (follow-up of #5321).
+While a hub of the version before the numbers runs beside this one (a rolling start), what it writes has no number, so an answer under way is not refused for it.
+A reconciliation that GitHub answered with the branch's present head then writes that head over the older one that hub stored, and is marked.
+One that GitHub answered before a push that hub took sets the head back, and a pull request read before that push keeps its older merge state as current.
+The first reconciliation that began after the last write of that hub puts both right: it finds the branch at another head, which is a move, or the merge state different from GitHub's list, and reads the pull requests again.
 Nothing holds the older hub back: it stops with the start that replaces it, and a fence for that minute would need a rule in the database that outlives it.
-When one of the five changed until the write - a delivered push, also a forced one back to an earlier head, or another read's head -, or the branch is unlisted by then, and the answer names another head than the row or no branch, the row keeps its head.
-Then the branch is read again, the blob IDs of its lists that the same answer named are not kept, and the reconciliation is not marked (`store.BranchWritten.older`).
-A check of the head changes none of the five, only `hub.core_branch.read_at`, so continuous checks refuse no reconciliation, also after a push whose delivery is late or lost (Review 2 of #4838).
 An answer that names the stored head writes as before, its checks under their own order, and the row keeps the newer time.
 A read that began at the same time as the stored one still writes, so equal facts stay a write without a change.
 This leaves a gap (to-do 221): reads that began at the same time, or in processes whose clocks differ, are not ordered, and of two such reads the later write stands.

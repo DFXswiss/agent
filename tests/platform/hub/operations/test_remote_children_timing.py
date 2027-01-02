@@ -608,6 +608,8 @@ def test_the_statements_of_a_replaced_start_read_by_keys(seeded: tuple[Ops, str]
         "remote.HANDED_SQL": (remote.HANDED_SQL, (recent,)),
         # of every device state with a suspended child (ADR-093 addendum PR-4761)
         "resting.RESTING_SQL": (resting.RESTING_SQL, ([session],)),
+        # of the same device states (ADR-093 addendum PR-5503)
+        "resting.JOBS_BELOW_SQL": (resting.JOBS_BELOW_SQL, ([session],)),
     }
     with hub_pool.connection() as connection:
         for name, (sql, params) in statements.items():

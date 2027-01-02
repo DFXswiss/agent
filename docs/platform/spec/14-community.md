@@ -73,10 +73,8 @@ Every table but the derived `community_reader` is in the backup (`agent_hub.back
   `wrap` and `wrap_sig`, which the hub sets to NULL and never keeps), a mute and its unmute (`muted_at`, `muted_by`)
   and a removed moderator are kept in `hub.row_history` with selection kind `hub` (`02-data-model.md` §2.10), so every
   export carries them; `community_epoch`, `community_wrap` and `community_reject` are never deleted or changed.
-  The
-  erasure of the header, ciphertext and signature of a deleted message ([ADR-069](../adr/069-community-chat.md) §5) is
-  a recorded exception until the owner decides ([KONZEPT, Offene Abweichungen](../KONZEPT.md#d-offen)); the message
-  row with author, times and who deleted it stays.
+  The erasure of the header, ciphertext and signature of a deleted message ([ADR-069](../adr/069-community-chat.md) §5) is triggered by a person and therefore no breach of E-66 (supplement of 2027-01-01).
+  The message row with author, times and who deleted it stays.
 - Rollback of the hub to a release before the community: the migration is forward-only like every hub migration;
   the runbook step is `DROP TABLE hub.community_message, hub.community_request, hub.community_reject,
   hub.community_wrap, hub.community_member, hub.community_moderator, hub.community_epoch; DELETE FROM

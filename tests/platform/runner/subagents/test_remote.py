@@ -756,7 +756,7 @@ def test_an_end_whose_ping_id_could_not_be_kept_is_told_by_the_next_tick(
         turn = (turns.ping_id(child, request), True)
         assert [(ping.ping_id, ping.wake) for ping in calls] == [turn]
 
-        broken = "UPDATE runner.no_such_table SET end_ping = %s WHERE session_id = %s"
+        broken = "UPDATE runner.no_such_table SET end_ping = %s, end_release = %s WHERE session_id = %s"
         monkeypatch.setattr(remote, "_KEEP_END", broken)  # the store does not take the write
         state(found, remote_children=[listed(child, parent, "stopped")])
         await found.controller.remote.reconcile(desired.desired)
@@ -778,6 +778,132 @@ def test_an_end_whose_ping_id_could_not_be_kept_is_told_by_the_next_tick(
         assert child not in found.controller.remote.closing
         await found.controller.remote.tick()
         assert len(calls) == 2  # once
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("kept_by", ["this runner", "a runner before the release was kept"])
+@pytest.mark.parametrize("told_as", ["a release", "its last turn"])
+def test_a_told_end_is_sent_as_kept_when_an_instruction_was_handed_over_since(
+    rig: Rig, told_as: str, kept_by: str
+) -> None:
+    """Review of #5244: the end was told and its ID kept. An instruction of the child is marked as handed over after
+    that, so a daemon started since computes the IDs of the end from that instruction. It sends the kept ID all the
+    same, as a release or not as it was kept: the parent drops the repeat, and no second ping of the end wakes it.
+    Review 2 of #5338: an end a runner kept without its release (`end_release` NULL) is a release by its kept ID, which
+    is made of the instruction of then, not of the one handed over since."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        desired = found.ops.kit.session_env
+        calls: list[Any] = []
+
+        async def refuse(_context: Any, _ping: Any) -> None:
+            raise RuntimeError("the guest does not answer")
+
+        # the ping of the last turn is stored (the end is a release then), or it failed (the end has its ID)
+        found.controller.notify = storing(env, calls) if told_as == "a release" else refuse
+        state(found, remote_children=[listed(child, parent)])
+        await found.controller.remote.reconcile(desired.desired)
+        await events.mark(child, request)
+        await events.output(child, "The change looks good.", "msg_a")
+        await events.end(child, request)
+        await settle_remote(found)
+        state(found, remote_children=[listed(child, parent, "idle")])
+        await found.controller.remote.reconcile(desired.desired)
+        calls.clear()
+        found.controller.notify = storing(env, calls)
+        state(found, remote_children=[listed(child, parent, "stopped")])
+        await found.controller.remote.reconcile(desired.desired)
+        await settle_remote(found)
+        if told_as == "a release":
+            end = (turns.released_ping_id(child, request), False)
+        else:
+            end = (turns.ping_id(child, request), True)
+        assert [(ping.ping_id, ping.wake) for ping in calls] == [end]
+        assert await env.rows(
+            "SELECT end_ping::text, end_release FROM runner.remote_child WHERE session_id = %s", child
+        ) == [(end[0], told_as == "a release")]
+        if kept_by != "this runner":
+            await sql(env, "UPDATE runner.remote_child SET end_release = NULL WHERE session_id = %s", child)
+
+        later = uuid7()
+        await sql(
+            env,
+            "INSERT INTO runner.subagent_instruction (operation_id, child_session_id, parent_session_id, created_at,"
+            " delivered_at) SELECT %s, child_session_id, parent_session_id, created_at + interval '1 second',"
+            " created_at + interval '1 second' FROM runner.subagent_instruction WHERE operation_id = %s",
+            later,
+            request,
+        )
+        found.controller.remote = remote.Remote(found.controller)  # the restart
+        await settle_remote(found)
+        assert found.controller.remote.closing == {}  # the end was taken up, with the later instruction
+        assert [(ping.ping_id, ping.wake) for ping in calls] == [end, end]
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("listed_ping", ["after the turn's end", "before it"])
+def test_an_end_after_a_last_turn_the_hubs_listed_ping_told_has_a_ping_of_its_own_after_a_restart(
+    rig: Rig, listed_ping: str
+) -> None:
+    """Review 1 of #5218: the hub listed the end of the last turn before this device handled it, so its ping, stored
+    with the hub's ID as its own, told that turn and no row has the turn's ID (`pings.same_end.told`). A daemon started
+    since reads that ping as the turn's: the end under the turn's ID would be dropped in the same way, so it has the ID
+    of a release. A listed ping stored before the turn's end told an earlier end: the turn's ping failed, nothing told
+    the turn, and the end keeps the turn's ID and wakes the parent."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        desired = found.ops.kit.session_env
+        hub_ping = uuid7()
+
+        async def by_the_hub(_context: Any, ping: Any) -> None:
+            await sql(
+                env,
+                "INSERT INTO runner.ping (id, session_id, kind, ref, hub_id, created_at) SELECT %s, %s, %s, %s, %s,"
+                " ended_at + %s::interval FROM runner.subagent_instruction WHERE operation_id = %s",
+                hub_ping,
+                ping.parent_session_id,
+                ping.kind,
+                ping.child_session_id,
+                hub_ping,
+                "0 seconds" if listed_ping == "after the turn's end" else "-1 seconds",
+                request,
+            )
+            if listed_ping == "before it":
+                raise RuntimeError("the guest does not answer")
+            # else: the listed ping told this end, and no second one is stored
+
+        found.controller.notify = by_the_hub
+        state(found, remote_children=[listed(child, parent)])
+        await found.controller.remote.reconcile(desired.desired)
+        await events.mark(child, request)
+        await events.output(child, "The change looks good.", "msg_a")
+        await events.end(child, request)
+        await settle_remote(found)
+        state(found, remote_children=[listed(child, parent, "idle")])
+        await found.controller.remote.reconcile(desired.desired)
+        assert await env.rows("SELECT id::text FROM runner.ping WHERE session_id = %s", parent) == [(hub_ping,)]
+
+        calls: list[Any] = []
+        found.controller.notify = storing(env, calls)
+        found.controller.remote = remote.Remote(found.controller)  # the restart: the memory of the told turn is gone
+        state(found, remote_children=[listed(child, parent, "stopped")])
+        await found.controller.remote.reconcile(desired.desired)
+        await settle_remote(found)
+        if listed_ping == "after the turn's end":
+            end = (turns.released_ping_id(child, request), False)
+        else:
+            end = (turns.ping_id(child, request), True)
+        assert [(ping.ping_id, ping.wake) for ping in calls] == [end]
+        await found.controller.remote.tick()
+        assert len(calls) == 1  # once
 
     run(rig, body)
 
@@ -2941,6 +3067,48 @@ def test_the_device_of_a_placed_child_reports_whether_a_job_runs_for_it(rig: Rig
         hub_lists(True, uuid7())
         await remote_.report_jobs()
         assert await reported() == [True, False, False]
+
+    run(rig, body)
+
+
+def test_the_device_of_a_placed_child_reports_the_jobs_of_the_sessions_below_it(rig: Rig) -> None:
+    """ADR-093 addendum PR-5503: a child of the placed child runs beside it, so the hub gets no report of its own; its
+    job is reported with the placed child. A job of a session that is not below it is not."""
+
+    async def body(env: Any) -> None:
+        from agent_runner.workvm import service as workvm_service  # noqa: PLC0415
+        from agent_runner.workvm.manager import WorkVms  # noqa: PLC0415
+
+        found = await setup(env)
+        _events, child, _request = await placed_here(found)
+        grand, great, apart = uuid7(), uuid7(), uuid7()
+        for sid, parent, depth in ((grand, child, 2), (great, grand, 3), (apart, uuid7(), 2)):
+            await sql(
+                env,
+                "INSERT INTO runner.session (id, task_id, org_id, wg_id, vm_id, parent_id, depth, state, created_at)"
+                " SELECT %s, task_id, org_id, wg_id, vm_id, %s, %s, 'suspended', now() FROM runner.session"
+                " WHERE id = %s",
+                sid,
+                parent,
+                depth,
+                child,
+            )
+        vms = object.__new__(WorkVms)
+        workvm_service.install(env.context, vms)
+
+        async def reported(job_of: str | None, *, listed: bool) -> list[bool]:
+            """What the device reports in all, after `job_of` runs a job and the hub lists the child."""
+            identity = SimpleNamespace(session_id=job_of)
+            vms.runs = {} if job_of is None else {"job-1": SimpleNamespace(identity=identity)}  # type: ignore[dict-item]
+            entry = {"session_id": child, "parent_elsewhere": True, **({"jobs": True} if listed else {})}
+            state(found, sessions=[entry])
+            await found.controller.remote.report_jobs()
+            return [bool(b["jobs"]) for kind, b in await found.ops.outbox() if "jobs" in b]
+
+        assert await reported(apart, listed=False) == []
+        assert await reported(great, listed=False) == [True]
+        assert await reported(grand, listed=True) == [True]
+        assert await reported(None, listed=True) == [True, False]
 
     run(rig, body)
 

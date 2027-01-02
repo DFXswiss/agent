@@ -16,7 +16,7 @@ from agent_hub.db import kept
 from agent_hub.device import state
 from agent_hub.device.routes import STATE_SNAPSHOT
 from agent_hub.http import timing
-from agent_hub.notifications import pings
+from agent_hub.notifications import device_state, pings
 from tests.platform.hub.conftest import HubDatabase, HubHarness
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.device.test_state_plans import _executed
@@ -45,6 +45,26 @@ def _write(hub: HubHarness, statement: str, *values: Any) -> None:
         connection.execute(statement, values)
 
 
+def _v7(text: str) -> str:
+    """The SQL of a UUID of version 7 made from an SQL text."""
+    return f"overlay(overlay(md5({text}) placing '7' from 13) placing '8' from 17)::uuid"
+
+
+_WRITTEN_ID, _WRITTEN_REF = _v7("'ping-' || named.ref"), _v7("named.ref")
+
+
+def _as_written(hub: HubHarness) -> dict[str, str]:
+    """Give the pings of `_waiting` IDs as the hub writes them, for a test that reads the route: a ping and its ref are
+    UUIDs of version 7 there (`contracts/api/device-state.response.json`), while `_waiting` names each ping by its ref.
+    The new ref of each name."""
+    with hub.pool.connection() as connection, connection.transaction():
+        rows = connection.execute(
+            f"UPDATE hub.session_ping p SET id = {_WRITTEN_ID}, ref = {_WRITTEN_REF}::text"
+            " FROM hub.session_ping named WHERE named.id = p.id RETURNING named.ref, p.ref"
+        ).fetchall()
+    return {str(name): str(ref) for name, ref in rows}
+
+
 def _ref_of(board: Board, ping: UUID) -> str:
     return str(board.rows("SELECT ref FROM hub.session_ping WHERE id = %s", ping)[0][0])
 
@@ -59,20 +79,22 @@ def test_no_change_of_the_other_pings_hides_one_for_ever(
     for name, age in (("first", 9000), ("other", 8000), ("awaited", 7000), ("last", 6000)):
         _waiting(hub, session, name, 1, age=age)
     _waiting(hub, session, "newer", 6)
+    refs = _as_written(hub)
+    other, awaited = refs["other-1"], refs["awaited-1"]
     monkeypatch.setattr(pings, "STATE_LIMIT", PAGE)
     client = Fleet(board.scene.world).client(board.scene.device)
     device, distance = UUID(board.scene.device.id), 30
     found: list[int] = []
     for read in range(2 * _two_rounds(4, 30) // distance):
         for away in (None, hub.clock()):
-            _write(hub, "UPDATE hub.session_ping SET delivered_at = %s WHERE ref = 'other-1'", away)
+            _write(hub, "UPDATE hub.session_ping SET delivered_at = %s WHERE ref = %s", away, other)
             with hub.pool.connection() as connection:
                 shown = {item["ref"] for item in pings.undelivered(connection, device, hub.clock())}
-            if "awaited-1" not in shown:
+            if awaited not in shown:
                 break
         answer = client.get(ROUTE)
         assert answer.status_code == 200, answer.text
-        if "awaited-1" in {item["ref"] for item in answer.json()["pings"]}:
+        if awaited in {item["ref"] for item in answer.json()["pings"]}:
             found.append(read * distance)
         hub.clock.advance(distance)
     bound = _two_rounds(4, distance)
@@ -218,6 +240,49 @@ def test_two_reads_at_once_move_on_one_turn(board: Board, hub: HubHarness, monke
         assert (None if end is None else _ref_of(board, end)) == (None if shown == "wake-6" else shown)
 
 
+@pytest.mark.parametrize("first", [True, False])
+def test_a_read_never_waits_for_a_hub_that_stores_the_turn(
+    board: Board, hub: HubHarness, monkeypatch: pytest.MonkeyPatch, *, first: bool
+) -> None:
+    """Another hub stores a turn of the same device and has not committed yet, its first one or the next: the request
+    answers while that transaction is open, and the turn is stored by the next read. Red before: the request waited for
+    the other transaction, however long it took. Here it would wait for ever; the bound of its statements ends it."""
+    _waiting(hub, _session(board.scene, state="idle")[1], "wake", 20)
+    _as_written(hub)
+    monkeypatch.setattr(pings, "STATE_LIMIT", PAGE)
+    client, device = Fleet(board.scene.world).client(board.scene.device), board.scene.device.id
+    if not first:
+        assert client.get(ROUTE).status_code == 200
+        hub.clock.advance(2 * pings.TURN_SECONDS)
+    before = _stored(board)
+    assert (before is None) == first
+    kept_by, refused = pings.keep_turn, list[BaseException]()
+
+    def bounded(connection: psycopg.Connection[Any], device_id: UUID, turn: pings.Turn) -> None:
+        connection.execute("SET LOCAL statement_timeout = '400ms'")
+        try:
+            kept_by(connection, device_id, turn)
+        except psycopg.Error as error:
+            refused.append(error)
+            raise
+
+    monkeypatch.setattr(device_state, "keep_turn", bounded)
+    with hub.pool.connection() as other, other.transaction(force_rollback=True):
+        other.execute(
+            "INSERT INTO hub.device_ping_turn (device_id, round_at, turn_ends_at) VALUES (%s, %s, %s)"
+            " ON CONFLICT (device_id) DO UPDATE SET turn_ends_at = EXCLUDED.turn_ends_at",
+            (device, hub.clock(), hub.clock() + timedelta(days=1)),
+        )
+        answer = client.get(ROUTE)
+    assert answer.status_code == 200, answer.text
+    assert len(answer.json()["pings"]) == PAGE
+    assert refused == []
+    assert _stored(board) == before
+    again = client.get(ROUTE)
+    assert again.json()["pings"] == answer.json()["pings"]
+    assert _stored(board) not in (None, before)
+
+
 @pytest.mark.parametrize("longer", [0, 1])
 def test_the_first_turn_of_a_round_lasts_twice_as_long_by_chance(
     board: Board, hub: HubHarness, monkeypatch: pytest.MonkeyPatch, longer: int
@@ -298,6 +363,7 @@ def test_the_route_stores_the_turn_and_runs_the_selection_once(
 ) -> None:
     """Each request runs the statement once, also none that only counts its rows; the turn is stored when it changes."""
     _waiting(hub, _session(board.scene, state="idle")[1], "wake", 20)
+    _as_written(hub)
     monkeypatch.setattr(pings, "STATE_LIMIT", PAGE)
     client = Fleet(board.scene.world).client(board.scene.device)
 
@@ -454,6 +520,7 @@ def test_a_turn_that_cannot_be_stored_keeps_no_state_from_the_device(
     """The database refuses the row of the turn: the fault is logged and the device gets its state with the page. The
     next read that can store it does so."""
     _waiting(hub, _session(board.scene, state="idle")[1], "wake", 20)
+    _as_written(hub)
     monkeypatch.setattr(pings, "STATE_LIMIT", PAGE)
     client = Fleet(board.scene.world).client(board.scene.device)
     fault = f"what the state of device {board.scene.device.id} has to store was not stored"

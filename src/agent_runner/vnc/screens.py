@@ -34,8 +34,34 @@ class Offer:
 
 
 class Screens:
+    """`start` and `stop` carry out the VNC server's commands of one screen one after the other, and the clean-up of a
+    connection ends only its own server: a newer request for the same screen replaces a running one at once
+    (`requests.service`), so the former one's `stop` may come while the new server starts or after it did."""
+
     def __init__(self) -> None:
         self.offers: dict[tuple[str, str], Offer] = {}
+        self.turns: dict[tuple[str, str], asyncio.Lock] = {}
+        self.newest: dict[tuple[str, str], Offer] = {}
+        """Per screen the offer whose server was started last, until that server was stopped."""
+
+    async def start(self, offer: Offer, password: str) -> None:
+        """Start the server of `offer` for `password` (`ScreenError` when it does not start)."""
+        key = (offer.kind, offer.target)
+        async with self.turns.setdefault(key, asyncio.Lock()):
+            self.newest[key] = offer
+            await offer.screen.start(password)
+
+    async def stop(self, offer: Offer) -> None:
+        """Stop the server of `offer`, unless a newer offer of the same screen replaced it."""
+        key = (offer.kind, offer.target)
+        turn = self.turns.setdefault(key, asyncio.Lock())
+        async with turn:
+            if self.newest.get(key) is offer:
+                del self.newest[key]
+                with contextlib.suppress(Exception):
+                    await offer.screen.stop()
+        if not turn.locked() and not getattr(turn, "_waiters", None) and key not in self.newest:
+            self.turns.pop(key, None)
 
     def offer(self, kind: str, target: str, owner: str, screen: Screen) -> Offer:
         """Offer `screen` of `owner` under `(kind, target)`; a former offer of the same target ends."""

@@ -9,7 +9,8 @@
 //
 // `call` and `stream` start the daemon as the transient unit `workvm-browser` when the socket does not answer and wait
 // for it (at most 15 s). The answer of `call` is {ok, error, notice, url, title, tab, tabs, snapshot, masked, result,
-// file}: text, no picture of the page (ADR-085 amendment of 2026-12-12; the live picture is `stream`); only a request
+// file, human_check}: `human_check` is `page` or `widget` while the active page shows a check for humans (nothing here
+// answers one), else null. Text, no picture of the page (ADR-085 amendment of 2026-12-12; the live picture is `stream`); only a request
 // with `picture: true` - the check for humans of a login sandbox, whose picture the hub relays and never stores
 // (ADR-100 amendment) - adds `image` {width, height, jpeg}. A failed action is ok:false with error, never a crash, and
 // the answer always shows the current page.
@@ -23,7 +24,8 @@
 //
 // Test overrides (never set in the image; sudo resets the environment): WORKVM_BROWSER_DIR (state directory),
 // WORKVM_BROWSER_SOCKET (socket path), WORKVM_BROWSER_START=direct (start the daemon as a child process instead of
-// through systemd-run), WORKVM_BROWSER_DISPLAY=none (headless even with Xvfb).
+// through systemd-run), WORKVM_BROWSER_DISPLAY=none (headless even with Xvfb), WORKVM_BROWSER_LOOPBACK=1 (a vault
+// secret may go to http on 127.0.0.1).
 'use strict';
 const childProcess = require('child_process');
 const crypto = require('crypto');
@@ -38,6 +40,7 @@ if (!process.env.PLAYWRIGHT_BROWSERS_PATH && fs.existsSync(BROWSERS)) process.en
 const DIR = process.env.WORKVM_BROWSER_DIR || '/var/lib/workvm-browser';
 const SOCKET = process.env.WORKVM_BROWSER_SOCKET || '/run/workvm-browser.sock';
 const DIRECT_START = process.env.WORKVM_BROWSER_START === 'direct';
+const LOOPBACK = process.env.WORKVM_BROWSER_LOOPBACK === '1';
 const UNIT = 'workvm-browser';
 const VIEWPORT = { width: 1280, height: 800 };
 // The X screen holds the whole window: the viewport plus the browser's own bars (tabs, address line). With a screen of
@@ -286,6 +289,202 @@ function buildSnapshot(prefix) {
   return lines.join('\n');
 }
 
+// ---- secrets of the vault (ADR-5285) ------------------------------------------------------------------------------
+//
+// The daemon draws an X25519 key at its start and names its public half (`browser_key`). The person's tool seals
+// {url, value} to it (HPKE base mode, X25519, HKDF-SHA256, AES-256-GCM: `agent_runner.crypto.hpke`), so nothing
+// between that tool and this process reads the value.
+
+const SECRET_INFO = Buffer.from('agent.dfx.swiss/v1/browser-secret\0');
+const SECRET_LIMIT = 4096;
+const MASK = '••••';
+const SPKI_X25519 = Buffer.from('302a300506032b656e032100', 'hex');
+const KEM_SUITE = Buffer.from('4b454d0020', 'hex');
+const HPKE_SUITE = Buffer.from('48504b45002000010002', 'hex');
+
+const hmac = (key, ...parts) => crypto.createHmac('sha256', key).update(Buffer.concat(parts)).digest();
+
+function labeledExtract(suite, salt, label, ikm) {
+  return hmac(salt.length ? salt : Buffer.alloc(32), Buffer.from('HPKE-v1'), suite, Buffer.from(label), ikm);
+}
+
+// every length used here is at most one block of SHA-256
+function labeledExpand(suite, prk, label, info, length) {
+  const size = Buffer.from([0, length]);
+  const first = Buffer.from([1]);
+  return hmac(prk, size, Buffer.from('HPKE-v1'), suite, Buffer.from(label), info, first).subarray(0, length);
+}
+
+function hpkeOpen(pair, info, sealed) {
+  if (sealed.length < 48) throw new Error('short');
+  const none = Buffer.alloc(0);
+  const enc = sealed.subarray(0, 32);
+  const sender = crypto.createPublicKey({ key: Buffer.concat([SPKI_X25519, enc]), format: 'der', type: 'spki' });
+  const dh = crypto.diffieHellman({ privateKey: pair.privateKey, publicKey: sender });
+  const eae = labeledExtract(KEM_SUITE, none, 'eae_prk', dh);
+  const shared = labeledExpand(KEM_SUITE, eae, 'shared_secret', Buffer.concat([enc, pair.raw]), 32);
+  const context = Buffer.concat([
+    Buffer.from([0]),
+    labeledExtract(HPKE_SUITE, none, 'psk_id_hash', none),
+    labeledExtract(HPKE_SUITE, none, 'info_hash', info),
+  ]);
+  const secret = labeledExtract(HPKE_SUITE, shared, 'secret', none);
+  const key = labeledExpand(HPKE_SUITE, secret, 'key', context, 32);
+  const nonce = labeledExpand(HPKE_SUITE, secret, 'base_nonce', context, 12);
+  const opener = crypto.createDecipheriv('aes-256-gcm', key, nonce);
+  opener.setAuthTag(sealed.subarray(sealed.length - 16));
+  return Buffer.concat([opener.update(sealed.subarray(32, sealed.length - 16)), opener.final()]);
+}
+
+function newKeyPair() {
+  const pair = crypto.generateKeyPairSync('x25519');
+  const der = pair.publicKey.export({ format: 'der', type: 'spki' });
+  return { privateKey: pair.privateKey, raw: der.subarray(der.length - 32) };
+}
+
+// {origin, value} of a sealed secret {url, value}; one error for every failure, which never names what was inside. The
+// origin is the browser's own reading of the address.
+function openSecret(pair, sealed) {
+  try {
+    const found = JSON.parse(hpkeOpen(pair, SECRET_INFO, Buffer.from(String(sealed), 'base64url')).toString('utf8'));
+    const { origin } = new URL(found.url);
+    const valid =
+      (origin.startsWith('https://') || (LOOPBACK && origin.startsWith('http://127.0.0.1:'))) &&
+      typeof found.value === 'string' &&
+      found.value.length > 0 &&
+      found.value.length <= SECRET_LIMIT;
+    if (valid) return { origin, value: found.value };
+  } catch (error) {
+    // falls through to the one error
+  }
+  throw new Error('The secret was not sealed for this browser (it was started again): run the command once more.');
+}
+
+// the value in the address of a form of a page in a Western character set (windows-1252): one byte per character
+function legacyForm(value) {
+  const upper = '\u20ac\u0081\u201a\u0192\u201e\u2026\u2020\u2021\u02c6\u2030\u0160\u2039\u0152\u008d\u017d\u008f' +
+    '\u0090\u2018\u2019\u201c\u201d\u2022\u2013\u2014\u02dc\u2122\u0161\u203a\u0153\u009d\u017e\u0178';
+  return Array.from(value, (char) => {
+    const code = char.codePointAt(0);
+    if (code < 0x80) return new URLSearchParams({ v: char }).toString().slice(2);
+    const byte = upper.includes(char) ? 0x80 + upper.indexOf(char) : code;
+    return byte <= 0xff ? `%${byte.toString(16).toUpperCase()}` : `%26%23${code}%3B`;
+  }).join('');
+}
+
+// every form a page or an answer may carry the value in, the longest first; of a value with characters beyond ASCII
+// also its parts between them, since a page may write those characters in any character set
+function secretForms(value) {
+  const parts = value.split(/[^\x00-\x7f]+/).filter((part) => part !== value && part.length >= 4);
+  const quoted = (text) => JSON.stringify(text).slice(1, -1);
+  const html = (text) =>
+    text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  // as it is, with the spaces a page folds and with the `+` a form writes for them; each also inside JSON and HTML
+  const plain = [value, value.replace(/\s+/g, ' ').trim(), value.replace(/ /g, '+')];
+  const url = encodeURIComponent(value);
+  const base64 = Buffer.from(value, 'utf8').toString('base64');
+  const forms = [
+    ...plain.flatMap((text) => [text, quoted(text), quoted(quoted(text)), html(text), quoted(html(text))]),
+    url,
+    url.replace(/%20/g, '+'),
+    new URLSearchParams({ v: value }).toString().slice(2),
+    encodeURI(value),
+    base64,
+    base64.replace(/=+$/, ''),
+    Buffer.from(value, 'utf8').toString('base64url'),
+    legacyForm(value),
+    ...parts.flatMap(secretForms),
+  ];
+  return [...new Set(forms.filter(Boolean))].sort((a, b) => b.length - a.length);
+}
+
+// `text` without any form of the secrets, also one that a length limit cut off (before `…` or at the end)
+function maskSecrets(value, forms) {
+  let result = value;
+  for (const form of forms) {
+    result = result.split(form).join(MASK);
+    const least = Math.min(4, form.length);
+    for (let end = result.length, next; end >= 0; end = next) {
+      for (let size = Math.min(form.length - 1, end); size >= least; size -= 1) {
+        if (result.slice(end - size, end) === form.slice(0, size)) {
+          result = result.slice(0, end - size) + MASK + result.slice(end);
+          break;
+        }
+      }
+      next = end === 0 ? -1 : Math.max(result.lastIndexOf('…', end - 1), result.lastIndexOf('[…', end - 1));
+    }
+  }
+  return result;
+}
+
+// What a browser was used for, as files beside its profile: what a site keeps in the profile outlives every page and
+// this process. `expression`: `browser_evaluate` ran. `secret`: a vault secret was typed.
+function marked(name) {
+  return fs.existsSync(path.join(DIR, `used-${name}`));
+}
+
+function mark(name) {
+  fs.writeFileSync(path.join(DIR, `used-${name}`), '', { mode: 0o600 });
+}
+
+// this process knows no secret a former one typed and could not mask it: the profile goes, and the browser starts anew
+function forget() {
+  if (!marked('secret')) return;
+  for (const name of ['profile', 'used-secret', 'used-expression']) fs.rmSync(path.join(DIR, name), { recursive: true, force: true });
+}
+
+// a text as it is compared with a picture: without spaces and breaks, and in one case
+function asShown(value) {
+  return value.replace(/[\s\u00ad\u200b]+/g, '').toUpperCase();
+}
+
+// the text a picture of a page shows, from `DOMSnapshot.captureSnapshot` with the style `-webkit-text-security`: what
+// is laid out, in shadow roots too (a covered text stands as dots), and the fields that are not covered
+function shownText({ documents, strings }) {
+  const at = (index) => strings[index] || '';
+  const texts = [];
+  for (const { nodes, layout } of documents) {
+    texts.push(asShown(layout.text.map(at).join('')));
+    const values = new Map();
+    for (const { index, value } of [nodes.inputValue, nodes.textValue]) index.forEach((node, i) => values.set(node, at(value[i])));
+    layout.nodeIndex.forEach((node, i) => {
+      if (values.has(node) && at(layout.styles[i][0]) === 'none') texts.push(asShown(values.get(node)));
+    });
+    nodes.nodeName.forEach((name, node) => {
+      if (at(name) === '#text' && at(nodes.nodeName[nodes.parentIndex[node]]) === 'OPTION') texts.push(asShown(at(nodes.nodeValue[node])));
+      const attributes = nodes.attributes[node] || [];
+      for (let i = 0; i < attributes.length; i += 2) {
+        if (['placeholder', 'alt', 'label'].includes(at(attributes[i]))) texts.push(asShown(at(attributes[i + 1])));
+      }
+    });
+  }
+  return texts.join('\n');
+}
+
+// ---- a check for humans (runs inside the page; the rules of `agent_runner.login.pages.CLASSIFY`) ------------------
+
+function findHumanCheck() {
+  const shown = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+  const titles = /just a moment|sicherheitsüberprüfung|verify you are human|attention required/i;
+  const heading = Array.from(document.querySelectorAll('h1, h2')).find(shown);
+  if (titles.test(document.title) || (heading && titles.test(heading.innerText || ''))) return 'page';
+  if (Array.from(document.querySelectorAll('#challenge-form, #challenge-stage')).some(shown)) return 'page';
+  const selector =
+    'iframe[src*="challenges.cloudflare.com"], iframe[src*="hcaptcha.com"], iframe[src*="recaptcha"], ' +
+    '.cf-turnstile, .g-recaptcha, .h-captcha';
+  const answers =
+    'input[name="cf-turnstile-response"], textarea[name="g-recaptcha-response"], textarea[name="h-captcha-response"]';
+  for (const el of Array.from(document.querySelectorAll(selector)).filter(shown)) {
+    const box = el.getBoundingClientRect();
+    if (box.width < 16 || box.height < 16 || el.closest('.grecaptcha-badge')) continue;
+    const host = el.closest('.cf-turnstile, .g-recaptcha, .h-captcha') || el.parentElement;
+    const own = host && host !== document.body && host !== document.documentElement;
+    if (own && Array.from(host.querySelectorAll(answers)).some((field) => field.value)) continue;
+    return 'widget';
+  }
+  return null;
+}
+
 // ---- JPEG size ----------------------------------------------------------------------------------------------------
 
 function jpegSize(buffer) {
@@ -323,6 +522,8 @@ class Browser {
     this.internal = 0;
     this.frames = new WeakMap();
     this.queue = Promise.resolve();
+    this.pair = newKeyPair();
+    this.secrets = []; // the forms of every vault secret typed so far, in this process only
     for (const page of context.pages()) this.adopt(page, false);
     context.on('page', (page) => this.adopt(page, this.internal === 0));
   }
@@ -349,13 +550,102 @@ class Browser {
   answerDialog(dialog) {
     const kind = dialog.type();
     const verb = this.dialog.action === 'dismiss' ? 'dismissed' : 'accepted';
-    this.note(`The ${kind} dialog ${JSON.stringify(text(dialog.message(), 300))} was ${verb}.`);
+    const said = text(maskSecrets(dialog.message(), this.secrets), 300); // masked before the limit cuts it
+    this.note(`The ${kind} dialog ${JSON.stringify(said)} was ${verb}.`);
     const done = this.dialog.action === 'dismiss' ? dialog.dismiss() : dialog.accept(this.dialog.text);
     done.catch(() => {});
   }
 
   note(value) {
     this.notices.push(value);
+  }
+
+  // the answer without a vault secret in any text
+  hide(answer) {
+    if (!this.secrets.length) return answer;
+    const mask = (value) => (typeof value === 'string' ? maskSecrets(value, this.secrets) : value);
+    for (const name of ['error', 'notice', 'url', 'title', 'snapshot', 'result']) answer[name] = mask(answer[name]);
+    answer.tabs = answer.tabs.map((tab) => ({ ...tab, url: mask(tab.url), title: mask(tab.title) }));
+    if (answer.file) answer.file = { ...answer.file, name: mask(answer.file.name) };
+    return answer;
+  }
+
+  // whether a picture of the page would show a vault secret, or cannot be checked for one
+  async showsSecret(page) {
+    if (!this.secrets.length) return false;
+    const forms = this.secrets.map(asShown).filter(Boolean);
+    for (const frame of page.frames()) {
+      let session = null;
+      try {
+        session = await this.context.newCDPSession(frame === page.mainFrame() ? page : frame);
+        const seen = shownText(await session.send('DOMSnapshot.captureSnapshot', { computedStyles: ['-webkit-text-security'] }));
+        if (forms.some((form) => seen.includes(form))) return true;
+      } catch (error) {
+        // a frame without a session of its own is part of its parent's picture, which was read
+        const read = frame !== page.mainFrame() && (frame.isDetached() || String(error).includes('separate CDP session'));
+        if (!read) return true;
+      } finally {
+        if (session) session.detach().catch(() => {});
+      }
+    }
+    return false;
+  }
+
+  // the field a text typed at `element` goes into, as `fill` finds it: a label stands for its field
+  async textField(element) {
+    const found = await element.evaluateHandle((el) => {
+      const field = el.matches('input, textarea') || el.isContentEditable ? el : (el.closest('label') || {}).control;
+      if (!field || !(field.matches('input, textarea') || field.isContentEditable)) return null;
+      let host = field; // what is edited as a whole
+      while (host.isContentEditable && host.parentElement && host.parentElement.isContentEditable) host = host.parentElement;
+      return host;
+    });
+    const field = found.asElement();
+    if (!field) throw new Error('The target is no field a vault secret can be typed into: name the input itself.');
+    return field;
+  }
+
+  async typeSecret(args, answer) {
+    answer.masked = true;
+    const secret = openSecret(this.pair, args.secret);
+    const separate = () => {
+      if (marked('expression')) {
+        throw new Error(
+          'browser_evaluate ran in this browser, so no secret of the vault is typed in it: close the browser and open it again.',
+        );
+      }
+    };
+    separate();
+    const field = await this.textField(await (await this.target(args.target)).elementHandle({ timeout: ACTION_MS }));
+    const frame = await field.ownerFrame();
+    let origin = '';
+    try {
+      origin = new URL(frame.url()).origin;
+    } catch (error) {
+      origin = '';
+    }
+    if (origin !== secret.origin) {
+      throw new Error(`The field belongs to ${origin || 'a page without an address'}, not to the vault item's ${secret.origin}.`);
+    }
+    for (const form of secretForms(secret.value)) if (!this.secrets.includes(form)) this.secrets.push(form);
+    this.secrets.sort((a, b) => b.length - a.length);
+    // covered before the value is in it, whatever type the page gives the field later
+    await field.evaluate((el) => el.style.setProperty('-webkit-text-security', 'disc', 'important'));
+    separate(); // again with the mark, since a call that ran out of time may still run
+    mark('secret');
+    await field.fill(secret.value, { timeout: ACTION_MS }); // bound to this document: a page that moved on gets nothing
+    if (args.submit) {
+      await field.press('Enter', { timeout: ACTION_MS });
+      await this.settle(await this.page());
+    }
+  }
+
+  async humanCheck(page, ms) {
+    try {
+      return await within(page.mainFrame().evaluate(findHumanCheck), ms);
+    } catch (error) {
+      return null;
+    }
   }
 
   pages() {
@@ -436,10 +726,11 @@ class Browser {
         }
       }
     }
+    answer.human_check = page ? await this.humanCheck(page, Math.min(1000, left())) : null;
     const notice = this.notices.join(' ');
     answer.notice = notice ? text(notice, NOTICE_LIMIT) : null;
     this.notices = [];
-    return answer;
+    return this.hide(answer);
   }
 
   async title(page, ms) {
@@ -500,6 +791,7 @@ class Browser {
   }
 
   async image(page) {
+    if (await this.showsSecret(page)) return null;
     const session = await this.context.newCDPSession(page);
     try {
       const metrics = await session.send('Page.getLayoutMetrics');
@@ -611,7 +903,13 @@ const TOOLS = {
     await (await this.target(args.target)).hover({ timeout: ACTION_MS });
   },
 
+  // the public key a vault secret is sealed to; asked by the runner for the person's tool, no tool of a session
+  async browser_key(args, answer) {
+    answer.result = this.pair.raw.toString('base64url');
+  },
+
   async browser_type(args, answer) {
+    if (args.secret !== undefined) return this.typeSecret(args, answer);
     const locator = await this.target(args.target);
     const value = typeof args.text === 'string' ? args.text : '';
     answer.masked = await locator.evaluate(
@@ -686,9 +984,16 @@ const TOOLS = {
   async browser_evaluate(args, answer) {
     if (typeof args.expression !== 'string' || !args.expression) throw new Error('expression is required.');
     const page = await this.page();
+    if (marked('secret')) {
+      throw new Error(
+        'A secret of the vault was typed in this browser, so no browser_evaluate runs in it: close the browser and open it again.',
+      );
+    }
+    mark('expression');
     const value = await page.evaluate(args.expression);
     let json = JSON.stringify(value);
     if (json === undefined) json = 'null';
+    json = maskSecrets(json, this.secrets); // before the limit cuts it
     answer.result = json.length > RESULT_LIMIT ? json.slice(0, RESULT_LIMIT - TRUNCATED.length) + TRUNCATED : json;
   },
 
@@ -779,11 +1084,23 @@ const TOOLS = {
 
   async browser_screenshot(args, answer) {
     const page = await this.page();
+    const check = async () => {
+      if (await this.showsSecret(page)) {
+        throw new Error('The page shows a secret of the vault or could not be checked for one: no screenshot is taken.');
+      }
+    };
+    await check();
     const dir = path.join(DIR, 'screenshots');
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const name = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}.png`;
     const file = path.join(dir, name);
     await page.screenshot({ path: file, fullPage: args.full_page === true, type: 'png', timeout: ACTION_MS });
+    try {
+      await check(); // the page may have changed meanwhile
+    } catch (error) {
+      fs.rmSync(file, { force: true });
+      throw error;
+    }
     answer.file = { path: file, name, bytes: fs.statSync(file).size };
   },
 };
@@ -808,6 +1125,7 @@ async function save(download) {
 // A screencast sends a frame only when the page paints; a page at rest may send none. So a picture of the page is
 // sent at once when the stream starts or the active tab changes, and again after KEYFRAME_MS without any frame.
 const KEYFRAME_MS = 10000;
+const SECRET_KEYFRAME_MS = 1000;
 
 async function stream(browser, socket, options) {
   const interval = 1000 / options.fps;
@@ -828,7 +1146,7 @@ async function stream(browser, socket, options) {
   };
   const keyframe = async (page) => {
     const cdp = session;
-    if (!cdp) return;
+    if (!cdp || (await browser.showsSecret(page))) return;
     const scale = Math.min(1, options.width / VIEWPORT.width);
     const shot = await cdp
       .send('Page.captureScreenshot', {
@@ -837,7 +1155,8 @@ async function stream(browser, socket, options) {
         clip: { x: 0, y: 0, width: VIEWPORT.width, height: VIEWPORT.height, scale },
       })
       .catch(() => null);
-    if (shot && shot.data && cdp === session && page === current) emit(Buffer.from(shot.data, 'base64'));
+    if (!shot || !shot.data || (await browser.showsSecret(page))) return; // the page may have changed meanwhile
+    if (cdp === session && page === current) emit(Buffer.from(shot.data, 'base64'));
   };
   const detach = async () => {
     if (!session) return;
@@ -853,7 +1172,8 @@ async function stream(browser, socket, options) {
     session = cdp;
     cdp.on('Page.screencastFrame', (frame) => {
       cdp.send('Page.screencastFrameAck', { sessionId: frame.sessionId }).catch(() => {});
-      if (cdp !== session || Date.now() - last < interval) return;
+      // once a vault secret was typed every frame is a checked keyframe
+      if (cdp !== session || browser.secrets.length || Date.now() - last < interval) return;
       emit(Buffer.from(frame.data, 'base64'));
     });
     await cdp.send('Page.startScreencast', {
@@ -874,7 +1194,7 @@ async function stream(browser, socket, options) {
     while (!closed) {
       const page = await browser.page();
       if (page !== current) await attach(page).catch(() => detach());
-      else if (Date.now() - last >= KEYFRAME_MS) await keyframe(page);
+      else if (Date.now() - last >= (browser.secrets.length ? SECRET_KEYFRAME_MS : KEYFRAME_MS)) await keyframe(page);
       closed = await Promise.race([ended.then(() => true), sleep(250).then(() => false)]);
     }
   } finally {
@@ -943,6 +1263,7 @@ async function serve() {
   }
   const { chromium } = loadPlaywright();
   process.on('unhandledRejection', (error) => process.stderr.write(`workvm-browser: ${message(error)}\n`));
+  forget();
   for (const sub of ['profile', 'downloads', 'screenshots']) fs.mkdirSync(path.join(DIR, sub), { recursive: true, mode: 0o700 });
   fs.chmodSync(DIR, 0o700);
   const screen = await startDisplay();
@@ -1148,6 +1469,8 @@ async function main(argv) {
   process.stderr.write('usage: workvm-browser serve|call|stream FPS QUALITY WIDTH|selftest\n');
   process.exit(2);
 }
+
+module.exports = { maskSecrets, newKeyPair, openSecret, secretForms };
 
 if (require.main === module) {
   main(process.argv.slice(2)).catch((error) => {

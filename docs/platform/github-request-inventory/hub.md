@@ -342,7 +342,7 @@ Notes:
    A page one that fails with them is asked once more without them, so a reconciliation sends at most one page more.
    Per listed branch it asks `oid` and `statusCheckRollup{state contexts}`.
    Per pull it asks `number title isDraft state createdAt updatedAt baseRefName headRefName headRefOid mergeable reviewDecision author labels comments.totalCount statusCheckRollup.state`.
-6. `Pull` adds `baseRefOid merged mergedAt closedAt changedFiles mergedBy`, `allComments{databaseId createdAt body author}` and the head's `contexts`.
+6. `Pull` adds `baseRefOid merged mergedAt closedAt changedFiles fullDatabaseId mergedBy`, `allComments{databaseId createdAt body author}` and the head's `contexts`.
    A context is a `CheckRun` with its suite, app and workflow name, or a `StatusContext`.
 7. A pull is due (`hubfacts._DUE`) when it is open in a coordinated repository and named by an open task link not set `off`, by a coordinator task or by a live merge request, or when a measuring run wrote it (`_MEASURED`, #4486), or, while `records_decide` is on, when its current head has a review record (`_RECORDED`, #2501).
    Since #3586 the open release pull request `staging` -> `main` of DFXswiss/agent is due without any of these (`_RELEASE`), with the rank of a live merge request.
@@ -358,7 +358,8 @@ Notes:
    Amended on 2026-12-24 (follow-up of #2576): with the client of the one App of DFX Agent, whose requests are synchronous, one build reads at a time (`hubfacts.at_once`), and each call of `build_due` starts new builds for at most `PASS_S` 30 s.
    The code-bearing answers fixed by their own SHAs - the commits and comparisons of two SHAs (H-35, H-37, H-38, H-41, H-48, H-51) - are kept across passes without any patch (`hubfacts.SETTLED`).
    They are counted reads without an ETag; a rebuild of a head that did not move now sends none of them.
-   The two comparisons of H-54 name the base branch, not a SHA, so no answer of them is kept and every build of a conflicting coordinator pull sends both.
+   The two comparisons of H-54 name the base branch, not a SHA, so no answer of them is kept, and every build of a coordinator pull that GitHub reports as conflicting sends both while the switch `coordinator_base_merge` is on.
+   A rebuild of a head that did not move thus sends none of the kept reads again, but still the reads of H-54 and GitHub's own file list where the comparison of the files did not read or did not fit (below).
    Amended on 2026-12-26 (#3054): the files of a pull (H-16, H-33, H-46) come from the comparison of its base's and its head's SHA, read once per pair and then kept as paths, states, SHAs and counts, without any code (`hubfacts.AppRead._pull_files`).
    GitHub's own list is read as before, one counted read per page of 100 entries and rebuild (three for 300 entries).
    It is read for a fork and for `COMPARE_FILES` 300 counted files or more, where no comparison is asked for the files (since #4289 exactly 300 as well).
@@ -518,6 +519,7 @@ Notes:
 | `PATIENCE`, `TRIED_FOR`, `PAGE` | `cicontrol/checkruns.py` | 1 h, 1 h, 100 | H-125 (ADR-4550) |
 | `SETTLED` | `ghmirror/cireports.py` | 2 min, and the mirror proves it: before a creation without an answer goes out again | H-125 (ADR-4550, #4670) |
 | `MERGEABLE_DELAYS` | `pulls/reader.py` | 2, 4, 8, 16, 30 s, then 30 s | Re-read of a pull while `mergeable` is `UNKNOWN` |
+| `OVERTAKEN_READS` | `pulls/reader.py` | 3 | Answers one read of a pull asks for at once while its base moves under each of them (#4884) |
 | `TAKE` | `pulls/reader.py` | 100 | Queue keys read per pass |
 | `DEFAULT_MIN_INTERVAL`, `DEFAULT_BOUND` | `pulls/queue.py` | 3.0 s, 10,000 | Minimum gap between two reads of one key; queue size |
 | `CHECK_EVERY` | `pulls/handoff.py` | 30.0 s | Throttle of check-event reads per pull |
@@ -575,7 +577,7 @@ Each event with its handler in `pulls/handoff.py`, what it writes from the paylo
 
 - **`pull_request`, every action** (`_pull_request`):
   - Written: number, title, author, draft, labels, state (`merged`), base, head, head SHA, merger and the four times.
-  - Written: `mergeable_current` false on a new head or base, the CI from `hub.core_check` and the title's task link.
+  - Written: `mergeable_current` false on a new head or base or a reopen (#4884), the CI from `hub.core_check` and the title's task link.
   - Queued: the pull, reason `pull_request`.
 - **`pull_request_review`, `pull_request_review_comment`** (`_review`):
   - Written: nothing.
@@ -594,7 +596,7 @@ Each event with its handler in `pulls/handoff.py`, what it writes from the paylo
   - Queued: the branch, reason `push`.
 - **`push` to any branch** (`_push`):
   - Written: `mergeable_current` false on the open pulls into it, since #4601 also where the hub does not list the branch.
-    There every push moves their `changed_at` too, in every repository (#4721).
+  - Written: the number of the branch's newest move, `hub.core_base_move`, also while the repository is not listed (#4884).
   - Queued: every open pull into it (reason `base_moved`) and every open pull with that head branch (reason `push`).
 - **`issues`** (`_issues`):
   - Written: nothing.
@@ -611,7 +613,7 @@ What each queued read fetches:
 - For `check` the read fetches the contexts again to get the workflow name of each run (`checkSuite.workflowRun.workflow.name`).
   The hand-off says it cannot write that name for suites ("a gap of ADR-1137, kept on purpose").
 - For `base_moved` and `mergeable` the read exists only for `mergeable`, retried by `MERGEABLE_DELAYS` while GitHub answers `UNKNOWN`.
-  Since #4721 it is retried likewise where the base moved while the answer was on its way, and after the first read of a pull into a base the hub does not list (`store.Seen`).
+  Where the base moved while the answer was on its way, the read asks again at once, up to `OVERTAKEN_READS` answers in all, and then queues the pull without a delay (#4884, `Reader.read_pull`).
 - A `repo` or `branch` key runs H-10, a full reconciliation of the repository (`Reader._read`): every page of its open pulls.
   For an `issues` event that is only to get `issues.totalCount`.
   For a push to a listed branch that is only to get the branch's head and contexts.
@@ -637,6 +639,7 @@ At most `CONCURRENT` 4 builds read at once, so at most 4 of their requests are i
 Amended on 2026-12-24 (follow-up of #2576): B is at most `hubfacts.at_once` × 3,600 divided by the seconds of one build, 4 with the reader App's client and 1 with the client of the one App of DFX Agent.
 A rebuild of a head that did not move sends none of the commit and comparison reads of note 7 again, only the files of its pull, one counted read per rebuild.
 Amended on 2026-12-26 (#3054): also the files of its pull are no longer read again, and a rebuild of a draft while its checks run reads none of the lists of its head (note 7).
+Amended on 2027-01-01 (Review 2 of #5132): this holds for the reads that `hubfacts.SETTLED` keeps, not for the two comparisons of H-54, which every build of a conflicting coordinator pull sends while `coordinator_base_merge` is on, nor for GitHub's own file list of a fork or of a pull whose comparison does not read or does not fit (note 7), which every rebuild reads again.
 
 ### Formulas
 

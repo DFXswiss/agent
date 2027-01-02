@@ -79,6 +79,8 @@ Each item is a known difference between the two sides at `develop` d5b9c6c; it s
 - G8 (added on 2026-12-27), [ADR-2925](2925-notes-about-a-pull-request-stay-on-the-platform.md): the hosted orchestrator writes a note about a pull request with `pull.note`, while a locally connected agent has no command and no route for it, because a note belongs to a session and its task.
   A local agent reads the notes through the Agent API and reaches the responsible task with `agent-platform task prompt`.
   Target: a note of a person's agent without a session, written by the same rules and shown on the same page.
+- G9 (added on 2027-01-01), [ADR-5285](5285-a-persons-agent-operates-a-sandbox-browser.md) (`relay.OPERATE_COMMANDS`): a locally connected agent operates a sandbox browser with `agent-platform browser`, while the agent tool of the hosted orchestrator refuses these commands, because the relay of a session carries no live connection.
+  Target: the relay carries the tunnel of such a conversation, and both sides use the same commands.
 
 ### 5. Implementation status (2026-12-19)
 
@@ -92,7 +94,7 @@ Each item is a known difference between the two sides at `develop` d5b9c6c; it s
 - Merge controls: the hub already decided the merge requests, grants, managers and the freeze for the hosted orchestrator as for its user (ADR-1528), while the agent tool in a session refused them; the tool now leaves them to the hub, which still refuses an agent acting as a session.
 - G1: closed behind the feature switch `step_confirmation` of `src/agent_hub/features.json` (below).
 - G4: closed: section 11a of `11-agent-access.md` and the rows `telegram-unlink` and `telegram-disconnect` of `agent-parity.md` describe the built code.
-- Open: the rest of G1 named below (`recovery new`, `vnc`, the commands of the organization's KAS login and the subscription options `--vnc`, `--click`, `--from-kas`), G2 (narrowed by the staged file transport: a path of the hosted orchestrator's workspace and outputs as files of it, section 4), G5, G7 and, since 2026-12-27, G8.
+- Open: the rest of G1 named below (`recovery new`, `vnc`, the commands of the organization's KAS login and the subscription options `--vnc`, `--click`, `--from-kas`), G2 (narrowed by the staged file transport: a path of the hosted orchestrator's workspace and outputs as files of it, section 4), G5, G7, since 2026-12-27 G8 and since 2027-01-01 G9.
 
 #### Decision of 2026-12-19 on G1
 

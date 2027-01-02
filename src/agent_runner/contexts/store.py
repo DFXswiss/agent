@@ -780,12 +780,13 @@ finding C of the review of #4532): a repository made anew under the same name nu
 so name and number alone take a new pull request for the session's own old one."""
 OWN_CREATION = (
     "EXISTS (SELECT 1 FROM runner.operation p WHERE p.type = 'github.create_pull_request' AND p.state = 'succeeded'"
-    " AND p.session_id = o.session_id AND (p.result->'existing') IS DISTINCT FROM 'true'::jsonb"
+    " AND p.id <> o.id AND p.session_id = o.session_id AND (p.result->'existing') IS DISTINCT FROM 'true'::jsonb"
     " AND jsonb_typeof(p.params->'repo') = 'string' AND lower(p.params->>'repo') = lower(o.params->>'repo')"
     f" AND jsonb_typeof(p.result->'number') = 'number' AND p.result->'number' = o.result->'number' AND {SAME_PULL})"
 )
-"""The session of the operation `o` created that pull request itself (a succeeded `github.create_pull_request`
-without `existing` of the same name and number that names no other immutable ID, `SAME_PULL`); migration
+"""The session of the operation `o` created that pull request itself with another operation (a succeeded
+`github.create_pull_request` without `existing` of the same name and number that names no other immutable ID,
+`SAME_PULL`; never `o` itself, which `operations.creations.settle` may have made the creation since); migration
 `0070_adopted_pr_links` holds the text of its time, without `SAME_PULL`."""
 ADOPTED = "(o.result->'existing') IS NOT DISTINCT FROM 'true'::jsonb"
 
@@ -813,7 +814,9 @@ async def settle_own_adoptions(conn: AsyncConnection[Any]) -> int:
 ADOPTED_WAIT_S = LINK_WAIT_S
 """How long after its operation an adopted pull request is registered at the earliest: the creating session of the
 same task, maybe on another device, registers its link first (a few seconds after its operation, later after a hub
-outage), so the hub keeps the creation's row and the adoption only finds it there (`prlinks._stored_adopted`). The
+outage), so the hub keeps the creation's row and the adoption only finds it there (`prlinks._stored_adopted`). The task
+waits for nothing: the hub links an adoption with its involvement row, sent at once, until the creator's row comes
+(`agent_hub.contexts.involvement`); this registration confirms the link and its epoch and tag on the device. The
 bound of a late link (`ci.bounds.LINK_WAIT_S`, spec 16 section 18.6), which the controller waits as well."""
 
 
@@ -856,6 +859,16 @@ async def pr_link_state(
         " tag = COALESCE(EXCLUDED.tag, runner.context_pr_link.tag)",
         (operation_id, state, 1 if state == "pending" else 0, next_at, epoch, tag),
     )
+
+
+async def link_again(conn: AsyncConnection[Any], operation_id: str) -> bool:
+    """Make a refused registration due once more (`involvement._registered`); whether there was one."""
+    cursor = await conn.execute(
+        "UPDATE runner.context_pr_link SET state = 'pending', next_at = NULL, updated_at = now()"
+        " WHERE operation_id = %s AND state = 'refused'",
+        (operation_id,),
+    )
+    return cursor.rowcount > 0
 
 
 # -- who took part in a pull request (ADR-650) ---------------------------------------------------------------------

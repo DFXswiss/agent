@@ -69,7 +69,8 @@ STOP_ERRORS = frozenset(
 )
 """The error class of a turn Claude Code ended with ``StopFailure`` (``session.state idle`` ``stop_error``, FIX-02;
 ``hook_addons.idle`` in the API process, ``control_routes.control`` in the control process); a class Claude Code
-names that is not listed is ``unknown``."""
+names that is not listed is ``unknown``. A failed turn of the second program is named with the same classes
+(``codex_stdio.stop_error``)."""
 PLATFORM_PREFIX = "mcp__platform__"
 PLATFORM_TOOLS = frozenset(
     {

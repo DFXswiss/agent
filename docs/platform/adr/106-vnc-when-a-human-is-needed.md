@@ -241,13 +241,18 @@ Until the pull request that opens it lands, the code still behaves as described 
   It never writes a content: no picture, no key, no pointer position, no clipboard text, and it begins after the handshake, so neither the password nor its answer.
   Where the length of a message is not certain, for example of a picture on its way while the viewer changes the size of a pixel, or of any picture after a viewer's message it does not know, it reads no further in that direction and notes only the size and time of each chunk, so no byte of a picture can appear as a type or a length.
   It is an option of the command only; without it nothing is recorded.
-  The file is always a new one of the mode 0600, whatever the umask, put at its path in one step.
-  An earlier file is replaced only when its user may write it, and stays as it was when that fails; a link, a folder or a device is refused.
+  The file is always a new one of the mode 0600, whatever the umask, and has one name only.
+  An earlier file is replaced in one step and only when its user may write it, and stays as it was when that fails; a link, a folder or a device is refused.
   What another program puts in the place of an earlier file between that look and the replacement is replaced with it.
-  Where nothing stood, the name is taken only while it is free, so a file, a link or a pipe that appears there meanwhile stays and the command is refused; this needs a file system with hard links.
+  Where nothing stood, the name is taken only while it is free, so a file, a link or a pipe that appears there meanwhile stays and the command is refused.
 - **Not built: a viewer that connects again to the same port.**
   A request, its key and its password serve one connection (section 3b), and the hub and the device end the tunnel with it; a second viewer would need a new message between the tool and the device and a one-time password that is valid twice.
   The command run again gives a new screen with a new password.
+
+### 4d. The same tunnel for the steps of an agent (amendment of 2027-01-01)
+- [ADR-5285](5285-a-persons-agent-operates-a-sandbox-browser.md) uses the tunnel of section 3 for `browser.operate` as well, and opens the screen with `browser handover`.
+- Both ends try a tunnel the hub did not take again, each time signed anew; `agent-platform vnc` then asks for the screen once more and names the hub's status and the device's word when it still fails.
+- A server that does not start is `screen_gone`, `screen_unreachable` or `screen_not_started`.
 
 ### 5. Audit (metadata only)
 - `device_request.*` as for every device request (kind `vnc.open`).

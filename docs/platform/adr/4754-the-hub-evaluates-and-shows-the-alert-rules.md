@@ -79,7 +79,10 @@ Status: Accepted (2026-12-31), on the order to give the platform an operations v
     The end of a kept period is never before its begin: a trigger of the history rows of this table takes the later of the two (migration `20270101172500_alert_period_end`).
     A hub process of the release before begins a firing period by its own clock, and that can be a little too early for the loss by its stored times; in the first pass of a new release over its rows such a period can be split once into two.
     No device and no alert is lost by it, and nobody is told twice, since the hub sends none.
+    If that first pass comes before the loss is due by its stored times, the alert is pending and off the operations page until it is due, once per device.
+    This happens when the loss by its stored times begins later than the release before assumed, for example after a clock was set back or after a new loss that release did not see, and it lasts until ten minutes after that begin.
     If PostgreSQL's own clock is set back, the passes stand at the newest stored time until it has caught up: an alert that fires goes on, a pending one fires later, and after 150 s by the hub's clock the evaluation counts as unknown.
+    If the hub's clock, which stamps the loss, is set back by more than ten minutes, a device lost after that can fire at once, because the time of the pass does not go back with it.
     The operations page asks the age of an evaluation only to know whether it is too old: one dated after the clock of its process is fresh and counts as made now.
     So with PostgreSQL's clock ahead it notices a stopped evaluation that much later.
     After a stop of the hub for ten minutes or longer the first pass shows every device that is not back yet as firing at once: it was lost that long.

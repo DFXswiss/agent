@@ -325,6 +325,7 @@ def same(found: World) -> None:
         checks.ROWS,
         checks.RUNNING,
         checks.WORKFLOW_RED,
+        checks.UNREAD,
         checks.LIFECYCLE_OPEN,
         checks.IGNORED,
         hubfacts.GITHUB_MERGE,

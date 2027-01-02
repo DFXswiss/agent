@@ -85,7 +85,10 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
   A renewal an older runner stores without naming it as one keeps the time of the login too, because the hub cannot tell it from such a write; then a reading or an answered request shows that the login works.
   It shows that also when the `blocked` limit was made for an earlier version with the same login (`agent_hub.models.limits._SAME_LOGIN`).
   Where the limit ended with such a write, or stayed under the key of a former owner, its row is never changed again: the newest reading the hub keeps of the record shows it, when it is readable and from after the stop (`agent_hub.models.refused_login._read_at`).
-  A reading shows nothing while any block of the login is confirmed or one is later than the reading (`agent_hub.models.limits.doubted`).
+  The time of a reading is never taken as later than the time the hub received it (`shown_at` of `hub.quota_snapshot` and `hub.subscription_quota`), because the clock of a device may run fast and date a reading from before the refusal after it.
+  Of a reading the hub kept before it kept that time it is not known, so that one shows nothing; the next one does.
+  No fact shows that a login works while any block of the login is confirmed or one is later than the fact: a reading, the end of a block by a reading or an answered request, or the write of the login (`agent_hub.models.limits.doubted`).
+  So a session whose refusal a reading ended is not continued once a newer session confirmed that the provider refuses the login, also after a transfer that took both blocks along as ended ones.
   A block is confirmed by the time of the login and not by the version, for an own subscription and for one of an organization alike, so a write that keeps the login changes nothing of it.
   Once one is confirmed, no reading and no answered request ends a later block of that login either (`agent_hub.models.limits._CONFIRMED`).
   Every block belongs to one record, and only the blocks of a record prove something of its login (`agent_hub.models.limits.OF_RECORD`).
@@ -110,10 +113,12 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
   A change stays noted until the first page of a circle that began after it was looked at without a failure.
 - The hub continues such a session 330 seconds after the stop at the earliest, because the runner tries a renewed login itself within 300 seconds.
 - The person who can renew the login gets one notification `subscription.attention` with the cause `provider_refused`, however many tasks wait for it: the owner of the subscription, or the admins of the organization that owns it.
-- The notification goes out when the hub counts the access as `blocked`, or with the first look of the job 330 seconds after the stop when the login is still the refused one.
+- The notification goes out when the hub counts the refused record as `blocked`, or with the first look of the job 330 seconds after the stop when the login is still the refused one.
+  A block of the record that took its place under the key of its former owner says nothing of it (`agent_hub.models.limits.blocks_record`).
 - None is written while one was written since the login became usable last: since it was stored, or since a reading or an answered request showed that it works.
   Such a reading also closes the notice of a person who transferred the subscription since, because only its new owner can renew it.
 - Once the login works again its unread notification is marked read, after every change of an access and with the job.
+  It stays open while a later refusal puts in doubt that the login works.
   An open page hears it at once: the same frame that brought the notification comes again with `read_at`, after the commit, and the page takes it out of its count.
   A later refusal of that login gives one new notification, and an unread one of the former login does not hold it back.
 - An access without a subscription record, such as an API key, gives one notification per workgroup to the owner of the task.

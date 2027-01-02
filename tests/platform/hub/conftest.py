@@ -3,8 +3,8 @@
 Every database test gets its own database `t_hub_<hex>` on the server of AGENT_HUB_TEST_POSTGRES (a superuser
 connection string of a throwaway PostgreSQL >= 16), owned by a fresh owner role, with a fresh writer role; both are
 dropped at the end. A missing variable fails the test, it never skips (pattern of the legacy tests/conftest.py). A
-migrated database (`migrated_db`) is a copy of a template that `run_migrate` migrated once per test process, handed to
-the test's roles (`copy_template`).
+migrated database (`migrated_db`) is a copy of a template that `run_migrate` migrated once per test process, with the
+owner and writer roles of that template (`template_copy`).
 The app, key and client fixtures (HUB-02) follow the database fixtures.
 """
 
@@ -120,7 +120,8 @@ def admin_params() -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class HubDatabase:
-    """A fresh database of one test with its own owner and writer roles."""
+    """A fresh database of one test with its owner and writer roles: its own (`own_database`) or those of the process's
+    shared template (`template_copy`)."""
 
     admin_params: dict[str, Any] = field(repr=False)
     name: str
@@ -437,6 +438,8 @@ class MigratedTemplate:
     grants: sql.SQL
     """The writer's privileges on the template's objects as one script of GRANT statements whose grantee is the
     placeholder `{writer}` (`writer_grants`)."""
+    database: HubDatabase
+    """The template's own database with the passwords of its roles (`template_copy`)."""
 
 
 # The privileges of a writer on the objects of the database, one row per privilege: the privilege (a column privilege
@@ -524,17 +527,21 @@ def make_template(params: dict[str, Any]) -> tuple[HubDatabase, MigratedTemplate
         with psycopg.connect(**params, autocommit=True) as admin:
             drop_database(admin, database.name, (database.writer_role, database.owner_role))
         raise
-    return database, MigratedTemplate(database.name, database.owner_role, database.writer_role, grants)
+    return database, MigratedTemplate(database.name, database.owner_role, database.writer_role, grants, database)
 
 
 _TEMPLATES: dict[str, MigratedTemplate] = {}
 
 
-def migrated_template(params: dict[str, Any]) -> MigratedTemplate:
+def migrated_template(params: dict[str, Any], *, shared: bool = False) -> MigratedTemplate:
     """The migrated template of this test process on the server of `params` (each xdist worker has its own, so no
     other session reads it while it is copied), made on first use and dropped when the process ends. A function, not
-    a fixture: the conftests that reuse `migrated_db` by importing it need nothing more."""
-    key = json.dumps(params, sort_keys=True, default=str)
+    a fixture: the conftests that reuse `migrated_db` by importing it need nothing more.
+
+    `shared` names the template whose roles its copies keep (`template_copy`), a second one beside the template of
+    `copy_template`: REASSIGN OWNED and DROP OWNED also reach the databases of a role on the whole server, so a
+    `copy_template` from the shared one would take every living copy from its owner and its writer."""
+    key = json.dumps([params, shared], sort_keys=True, default=str)
     found = _TEMPLATES.get(key)
     if found is None:
         database, found = make_template(params)
@@ -582,6 +589,37 @@ def copy_template(database: HubDatabase, template: MigratedTemplate) -> None:
         admin.execute(script)  # one round trip, one transaction
 
 
+@contextmanager
+def template_copy() -> Iterator[HubDatabase]:
+    """A database of its own that is a copy of the process's migrated template, with the template's two roles: its
+    objects and privileges are theirs already, so nothing is handed over (`copy_template` does that for other roles,
+    which cost as much as the copy itself). Dropped at the end over a connection of its own, also when making it failed
+    or the server's answer was lost; only a database whose name was taken already is another's and stays. The roles
+    stay for the next test of the process, so a test that changes a role puts it back."""
+    template = migrated_template(admin_params(), shared=True)
+    database = dataclasses.replace(template.database, name=f"t_hub_{secrets.token_hex(6)}")
+    name, owner, writer = map(sql.Identifier, (database.name, database.owner_role, database.writer_role))
+    taken = False
+    try:
+        with psycopg.connect(**database.admin_params, autocommit=True) as admin:
+            make = sql.SQL("CREATE DATABASE {} TEMPLATE {} OWNER {}")
+            try:
+                admin.execute(make.format(name, sql.Identifier(template.name), owner))
+            except psycopg.errors.DuplicateDatabase:
+                taken = True
+                raise
+            admin.execute(
+                sql.SQL("REVOKE ALL ON DATABASE {0} FROM PUBLIC; GRANT CONNECT ON DATABASE {0} TO {1}").format(
+                    name, writer
+                )
+            )
+        yield database
+    finally:
+        if not taken:
+            with psycopg.connect(**database.admin_params, autocommit=True) as admin:
+                drop_database(admin, database.name, ())
+
+
 def forget_access_decisions() -> None:
     """Empty what the process keeps of the rows of one database between two passes: the parts of the open access
     decisions and the rows a lock left over (`agent_hub.models.pending`), and the positions, the pause after a failed
@@ -605,11 +643,10 @@ def forget_access_decisions() -> None:
 
 @pytest.fixture
 def migrated_db() -> Iterator[HubDatabase]:
-    """A database as `hub_db` with every migration applied: a copy of the process's migrated template (applying the
+    """A migrated database of the test's own: a copy of the process's migrated template (`template_copy`; applying the
     migrations for each test cost about 0.3 s of every hub test). What the process keeps of the rows of a database
     lives no longer than the database (`forget_access_decisions`)."""
-    with own_database(empty=False) as database:
-        copy_template(database, migrated_template(database.admin_params))
+    with template_copy() as database:
         forget_access_decisions()
         yield database
         forget_access_decisions()
