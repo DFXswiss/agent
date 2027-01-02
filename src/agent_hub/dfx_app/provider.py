@@ -14,7 +14,8 @@ the merge writer, the coordination writes and the approval check - takes its tok
   `dfx_app.json` (ID and slug) and `GET /app/installations/{id}` that installation of that App, on exactly the chosen
   account (by its ID) of type Organization, not suspended. Its granted permissions are kept. A verification
   older than `VERIFY_SECONDS` is stale and is renewed before the next token; any mismatch drops every kept token and
-  refuses every operation until a verification passes again (`refusal`).
+  refuses every operation until a verification passes again (`refusal`). So does an answer that lacks one of these facts
+  or has it out of its form (`identity_unclear`): it confirms nothing, but names no other App or installation either.
 - **Scope** (`RoleView.client`): an operation of `dfx_app.json`, only for the role it belongs to; only for the
   provider's organization (`cross_tenant` for any other); only for a repository of the installation's account or of a
   further installation's (`repo_outside_account`), and only for one the account's owners selected for the installation -
@@ -298,7 +299,8 @@ class DfxAppError(Exception):
     `named_at` is the time GitHub's answer itself names (`Retry-After`, or the reset with no points
     left), None when `reset_at` is the client's own hold of an answer that names none.
     `unsent`: the request the caller asked for provably never left the hub - the rate guard held it, its token could
-    not be had, or no connection was made; False says nothing (a timeout may come after GitHub took the request)."""
+    not be had, or no connection was made; False says nothing (a timeout may come after GitHub took the request).
+    `read_on` is when the hub began to read what the refusal rests on (epoch seconds), None when it read it for this."""
 
     def __init__(
         self,
@@ -309,8 +311,10 @@ class DfxAppError(Exception):
         named_at: float | None = None,
         message: str | None = None,
         unsent: bool = False,
+        read_on: float | None = None,
     ) -> None:
         super().__init__(code if status is None else f"{code} ({status})")
+        self.read_on = read_on
         self.unsent = unsent
         self.code = code
         self.status = status
@@ -533,6 +537,33 @@ def _account(value: object) -> Account | None:
     if _LOGIN_RE.fullmatch(login) is None:
         return None
     return Account(account_id, login)
+
+
+def _other(value: object, wanted: object) -> bool:
+    """Whether GitHub names another value than `wanted`; a missing one or one of another type names none."""
+    return type(value) is type(wanted) and value != wanted
+
+
+def _shown(
+    found: Mapping[str, Any], installation_id: int, app_id: int, account_id: int
+) -> tuple[Account, dict[str, str]] | str:
+    """The account and the permissions of the answer of `GET /app/installations/{id}`; the code of its refusal when it
+    names another installation, App or account (`installation_mismatch`), or else lacks a fact (`identity_unclear`)."""
+    value = found.get("account")
+    named = value if isinstance(value, dict) else {}
+    facts = (
+        (found.get("id"), installation_id),
+        (found.get("app_id"), app_id),
+        (found.get("target_type"), "Organization"),
+        (named.get("type"), "Organization"),
+        (named.get("id"), account_id),
+    )
+    if any(_other(said, wanted) for said, wanted in facts):
+        return "installation_mismatch"
+    account, permissions = _account(value), found.get("permissions")
+    if account is None or not isinstance(permissions, dict) or any(said != wanted for said, wanted in facts):
+        return "identity_unclear"
+    return account, {str(k): str(v) for k, v in permissions.items()}
 
 
 def _reading(headers: httpx.Headers, now: float) -> tuple[int, float] | None:
@@ -954,28 +985,23 @@ class DfxAppProvider:
                 raise self._refuse("unauthorized", status)
             if status != 200 or not isinstance(app, dict):
                 raise DfxAppError("unavailable" if status >= 500 else "invalid_answer", status)
-            if app.get("id") != identity.app_id or app.get("slug") != identity.slug:
-                raise self._refuse("identity_mismatch", status)
+            facts = ((app.get("id"), identity.app_id), (app.get("slug"), identity.slug))
+            if any(said != wanted for said, wanted in facts):
+                other = any(_other(said, wanted) for said, wanted in facts)
+                raise self._refuse("identity_mismatch" if other else "identity_unclear", status)
             asked = self._clock()  # the verification's time: before GitHub is asked for the permissions (`Verified.at`)
             status, found = self._app_get(f"/app/installations/{self._app.installation_id}")
             if status == 404:
                 raise self._refuse("installation_missing", status)
             if status != 200 or not isinstance(found, dict):
                 raise DfxAppError("unavailable" if status >= 500 else "invalid_answer", status)
-            account = _account(found.get("account"))
-            permissions = found.get("permissions")
-            if (
-                found.get("id") != self._app.installation_id
-                or found.get("app_id") != identity.app_id
-                or account is None
-                or account.id != bound.account_id
-                or found.get("target_type") != "Organization"
-                or not isinstance(permissions, dict)
-            ):
-                raise self._refuse("installation_mismatch", status)
+            shown = _shown(found, self._app.installation_id, identity.app_id, bound.account_id)
+            if isinstance(shown, str):
+                raise self._refuse(shown, status)
             if found.get("suspended_at") is not None:
                 raise self._refuse("installation_suspended", status)
-            verified = Verified(asked, {str(k): str(v) for k, v in permissions.items()})
+            account, permissions = shown
+            verified = Verified(asked, permissions)
             self._account, self._verified, self._refusal = account, verified, None
             self._drop_withdrawn(self._app.installation_id, verified.permissions)
             return verified
@@ -1052,13 +1078,13 @@ class DfxAppProvider:
         return found.installation_id, found.account.login
 
     def _grant(self, operation: Operation, canonical: str, tenant: str) -> TokenKey:
-        permissions = self._fresh().permissions
+        verified: Verified | Further = self._fresh()
         installation_id, _login = self._installation_on(canonical.partition("/")[0])
         if installation_id != self._app.installation_id:
-            permissions = self._current_further(installation_id).permissions
+            verified = self._current_further(installation_id)
         for permission, level in operation.permissions.items():
-            if LEVELS.get(permissions.get(permission, ""), 0) < LEVELS[level]:
-                raise DfxAppError("permission_missing", message=permission)
+            if LEVELS.get(verified.permissions.get(permission, ""), 0) < LEVELS[level]:
+                raise DfxAppError("permission_missing", message=permission, read_on=verified.at)
         key = TokenKey(
             self._app.app_id,
             operation.role,

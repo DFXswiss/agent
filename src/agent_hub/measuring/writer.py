@@ -39,11 +39,13 @@ read, is no longer in the list there, does not fit there, or came back without a
 
 
 class NotWritten(Exception):
-    """The commit or the pull request was not written; `code` says which step failed and how."""
+    """The commit or the pull request was not written; `code` says which step failed and how, and `read_on` when the hub
+    began to read what that rests on (epoch seconds; None: at the failure itself)."""
 
-    def __init__(self, code: str) -> None:
+    def __init__(self, code: str, read_on: float | None = None) -> None:
         super().__init__(code)
         self.code = code
+        self.read_on = read_on
 
 
 class Client(Protocol):
@@ -238,19 +240,13 @@ class Access(Coordination):
 
     def client(self, org: str, name: str, role: str, operation: str) -> Client:
         """The client of the operation for the repository; `NotWritten` while the hub may not reach it for `org`."""
-        if self._source() is None:
+        provider = self._source()
+        if provider is None:
             raise NotWritten(shared.refusal())
         if not self.known():
             raise NotWritten("scope_unknown")
         if not self.permits(org, name):
             raise NotWritten("not_permitted")
-        return self._opened(org, name, role, operation)
-
-    def _opened(self, org: str, name: str, role: str, operation: str) -> Client:
-        """The same for a caller that asked the scope itself."""
-        provider = self._source()
-        if provider is None:
-            raise NotWritten(shared.refusal())
         try:
             return provider.role(role).client(operation, name, tenant=org)
         except DfxAppError as error:

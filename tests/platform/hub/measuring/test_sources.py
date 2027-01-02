@@ -227,6 +227,7 @@ WAITS = (
     *("source_http_500", "source_http_503", "rate_limited", "throttled", "timeout", "unreachable", "unavailable"),
     *("invalid_answer", "unauthorized", "forbidden", "refused", "token_refused", "scope_mismatch", "scope_unknown"),
     *("unverified", "binding_unavailable", "repo_outside_account", "not_configured", "a_code_of_tomorrow"),
+    "identity_unclear",
 )
 
 
@@ -434,6 +435,109 @@ def test_a_link_that_comes_later_is_given_and_the_run_goes_on(
     assert end(scene, device, job, rows=[line(UNIT)])
     running(scene)  # the VM that enters the results
     assert kept(scene, run)[1:] == (None, None, None)
+
+
+def asked_after(scene: Moves, monkeypatch: pytest.MonkeyPatch, reader: SourceReader) -> tuple[UUID, VM]:
+    """A run and its VM, which asks for its source a second after what the hub has read so far."""
+    monkeypatch.setattr(sources, "SOURCE", [SimpleNamespace(link=lambda _commit: reader.link(COMMIT))])
+    run = run_of(scene, vm(4, UNIT))
+    found = running(scene)
+    later(scene, timedelta(seconds=1))
+    ask(scene, *found)
+    return run, found
+
+
+@pytest.mark.parametrize("granted", [True, False])
+def test_a_repository_is_refused_for_good_only_by_an_answer_from_after_the_vm_asked(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, key: rsa.RSAPrivateKey, granted: bool
+) -> None:
+    """GitHub's answer on the installation is kept for some minutes: the repository may be added to it since."""
+    reached = [frozenset({"dfxswiss/other"})]
+
+    def wall() -> float:
+        return float(scene.now().timestamp())
+
+    scope = github_access.Scope(app.TENANT, reach=lambda: (reached[0], False), clock=wall, wall=wall)
+    scope.refresh_installed()
+    read_list(scope, NAME)
+    github = app.GitHub(answers={("GET", TARBALL): (302, b"", {"location": LINK})})
+    run, device = asked_after(scene, monkeypatch, reader_of(github, key, scope))
+    read_list(scope, NAME)  # the organization's list is read on every pass, GitHub's answer is the old one
+    scope.refresh_installed()
+    assert fetched(scene) == 0
+    assert ask(scene, *device)["state"] == "waiting"
+    assert kept(scene, run) == ("measuring", None, None, None)
+    reached[0] = frozenset({NAME}) if granted else reached[0]
+    later(scene, timedelta(seconds=github_access.INSTALLED_SECONDS))
+    assert timedelta(seconds=github_access.INSTALLED_SECONDS) < sources.GIVE_UP
+    scope.refresh_installed()
+    read_list(scope, NAME)
+    assert fetched(scene) == int(granted)
+    assert ask(scene, *device)["state"] == ("ready" if granted else "gone")
+    assert kept(scene, run)[3] == (None if granted else "not_permitted")
+
+
+@pytest.mark.parametrize("granted", [True, False])
+def test_a_permission_is_missing_for_good_only_by_a_verification_from_after_the_vm_asked(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, key: rsa.RSAPrivateKey, granted: bool
+) -> None:
+    github = app.GitHub(answers={("GET", TARBALL): (302, b"", {"location": LINK})})
+    github.clock[0] = scene.now().timestamp()
+    del github.installation["permissions"]["contents"]
+    held = app.provider(github, key)
+    held.verify()
+    scope = scope_of(NAME)
+    read_list(scope, NAME)
+    run, device = asked_after(scene, monkeypatch, SourceReader(source=lambda: held, scope=lambda: scope))
+    assert fetched(scene) == 0
+    assert kept(scene, run) == ("measuring", None, None, None)
+    if granted:
+        github.installation["permissions"]["contents"] = "read"
+    github.clock[0] = scene.now().timestamp() + 1
+    held.verify()  # the job `dfx_app.verify`
+    assert fetched(scene) == int(granted)
+    assert ask(scene, *device)["state"] == ("ready" if granted else "gone")
+    assert kept(scene, run)[3] == (None if granted else "permission_missing")
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        ({"account": {"login": "DFXswiss", "type": "Organization"}}, None),
+        ({"permissions": None}, None),
+        ({"app_id": 1}, "installation_mismatch"),
+    ],
+)
+def test_an_answer_about_the_installation_that_lacks_a_fact_ends_no_run(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, key: rsa.RSAPrivateKey, change: dict[str, Any], code: str | None
+) -> None:
+    github = app.GitHub(answers={("GET", TARBALL): (302, b"", {"location": LINK})})
+    whole = dict(github.installation)
+    github.installation.update(change)
+    run, device = asked_after(scene, monkeypatch, reader_of(github, key))
+    assert fetched(scene) == 0
+    assert kept(scene, run)[3] == code
+    github.installation.update(whole)
+    assert fetched(scene) == int(code is None)
+    assert ask(scene, *device)["state"] == ("ready" if code is None else "gone")
+
+
+def test_the_provider_is_looked_up_once_for_a_link(key: rsa.RSAPrivateKey) -> None:
+    """A job of the hub puts it in place, so it may come right after the look."""
+    held = app.provider(app.GitHub(answers={("GET", TARBALL): (302, b"", {"location": LINK})}), key)
+    unlisted = scope_of(NAME)
+    read_list(unlisted, "dfxswiss/other")
+    looks = [held, held, None]
+    with pytest.raises(NotWritten, match="not_configured"):
+        SourceReader(source=looks.pop, scope=lambda: unlisted).link(COMMIT)
+    assert looks == [held, held]
+    with pytest.raises(NotWritten, match="not_permitted"):
+        SourceReader(source=looks.pop, scope=lambda: unlisted).link(COMMIT)
+    assert looks == [held]
+    looks = [held, None]
+    public = SourceReader(source=looks.pop, scope=lambda: unlisted).link(Commit(app.TENANT, CORE, None, HEAD))
+    assert public == sources.PUBLIC.format(repo=CORE, head=HEAD)
+    assert looks == [held]
 
 
 def test_a_repository_is_refused_only_by_lists_that_were_read(key: rsa.RSAPrivateKey) -> None:

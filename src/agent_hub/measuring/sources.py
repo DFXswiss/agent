@@ -35,6 +35,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub import signals
 from agent_hub.db.pool import transaction
+from agent_hub.dfx_app import shared
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.measuring import rules, store
 from agent_hub.measuring.writer import Access, NotWritten
@@ -73,19 +74,24 @@ LASTING = frozenset(
 - `identity_mismatch`, `installation_mismatch`: the hub's setting names another App or installation than that choice;
 - `installation_missing`, `installation_suspended`: the owners of the account removed or suspended it.
 
+`not_permitted` and `permission_missing` rest on what the hub read at GitHub some minutes ago, which may be over, as
+after a repository was added to the installation or renamed. They end a run only when that was read after a VM of it
+asked for its source (`_lacking`); until then the VM waits, and the hub reads both again within `GIVE_UP`.
+
 Every other code counts as one that may pass, also an unknown one, so it never ends a run. Out on purpose:
 
 - 302 and 307 are temporary by their meaning, and a 302 with no address or one the hub does not trust (`source_refused`)
   may be followed by a good one;
 - 403: GitHub also answers it to a limit of requests it does not mark as one; `forbidden`, the same for a token;
-- `scope_mismatch`, `token_refused`, `invalid_answer`: an answer of GitHub out of its form, which nobody decided;
+- `scope_mismatch`, `token_refused`, `invalid_answer`, `identity_unclear`: an answer of GitHub out of its form, which
+  nobody decided;
 - `unauthorized`: also a clock that is off for a moment;
 - `repo_outside_account`, `scope_unknown`: what the installations reach may not be read completely yet."""
 WAITING, READY, GONE = "waiting", "ready", "gone"
 _WANTED = (
     "SELECT s.job_id, s.placement, j.org_id::text, m.head, r.full_name, r.alias,"
     " CASE WHEN j.kind = %s THEN '{}' ELSE m.beside END, CASE WHEN j.kind = %s THEN '{}' ELSE m.beside_heads END,"
-    " m.repo_id FROM hub.measuring_source s"
+    " m.repo_id, s.asked_at FROM hub.measuring_source s"
     " JOIN hub.measuring_job j ON j.id = s.job_id AND j.attempts = s.placement AND j.state = 'placed'"
     " JOIN hub.measuring_run m ON m.id = j.run_id JOIN hub.core_repo r ON r.id = m.repo_id"
     " WHERE s.wanted ORDER BY s.asked_at, s.job_id"
@@ -111,13 +117,14 @@ class Commit:
 @dataclass(frozen=True)
 class Wanted:
     """A placed VM that waits for its source: the measured commit and those beside it. `repos` are the IDs of their
-    repositories in this order."""
+    repositories in this order; `asked_at` is when its device asked for it."""
 
     job_id: UUID
     placement: int
     commit: Commit
     beside: tuple[Commit, ...]
     repos: tuple[UUID, ...]
+    asked_at: datetime
 
 
 def ask(connection: Connection, placement: store.Placement, claim: UUID, now: datetime) -> dict[str, Any]:
@@ -151,11 +158,13 @@ class SourceReader(Access):
         """`NotWritten` (its `code`) or `DfxAppError` when there is none."""
         if commit.name is None:
             raise NotWritten("repository_unknown")
-        if self._source() is None and commit.alias is None:
-            return PUBLIC.format(repo=commit.name, head=commit.head)
-        if self._source() is not None:
-            self._allow(commit.org, commit.name)
-        client = self._opened(commit.org, commit.name, ROLE, OPERATION)
+        provider = self._source()  # once: a job puts it in place after the start of the hub
+        if provider is None:
+            if commit.alias is None:
+                return PUBLIC.format(repo=commit.name, head=commit.head)
+            raise NotWritten(shared.refusal())
+        self._allow(commit.org, commit.name)
+        client = provider.role(ROLE).client(OPERATION, commit.name, tenant=commit.org)
         answer = client.request("GET", f"/repos/{commit.name}/tarball/{commit.head}")
         if answer.status != 302:
             raise NotWritten(f"source_http_{answer.status}")
@@ -165,17 +174,17 @@ class SourceReader(Access):
         return location
 
     def _allow(self, org: str, name: str) -> None:
-        """`not_permitted` when the scope refuses the repository, `scope_unknown` while it does not decide on it: before
-        GitHub's answer, while that may lack the account, and before the organization's list was read, which is empty
-        until then (an organization with a run lists a repository). One look at the scope answers it all (`Scope.seen`),
-        as another thread may put a new answer in place between two."""
+        """`not_permitted` when the scope refuses the repository, with the time of the lists it rests on, which are up
+        to `github_access.INSTALLED_SECONDS` old; `scope_unknown` while it does not decide on it: before both lists were
+        read, and while GitHub's may lack the account. One look at the scope answers it all (`Scope.seen`), as another
+        thread may put a new answer in place between two."""
         found = self._scope()
         seen = None if found is None else found.seen()
-        allowed = None if seen is None or not seen.listed else seen.permission(org, name)
-        if allowed is None:
+        allowed = None if seen is None or seen.read_on is None else seen.permission(org, name)
+        if seen is None or allowed is None:
             raise NotWritten("scope_unknown")
         if not allowed:
-            raise NotWritten("not_permitted")
+            raise NotWritten("not_permitted", seen.read_on)
 
 
 SOURCE: list[Any] = [SourceReader()]
@@ -198,6 +207,7 @@ def _wanted(connection: Connection) -> list[Wanted]:
             Commit(row[2], row[4], row[5], row[3]),
             tuple(Commit(row[2], *names[ident], head) for ident, head in zip(row[6], row[7], strict=True)),
             (row[8], *row[6]),
+            row[9],
         )
         for row in rows
     ]
@@ -216,10 +226,10 @@ def _end_old(connection: Connection, now: datetime) -> None:
 @dataclass
 class _Known:
     """What GitHub said of the commits of a pass, which asks once per commit, also after a failure: the link of each, or
-    the code of its failure."""
+    its failure."""
 
     links: dict[Commit, str] = field(default_factory=dict)
-    failed: dict[Commit, str] = field(default_factory=dict)
+    failed: dict[Commit, NotWritten | DfxAppError] = field(default_factory=dict)
 
 
 def _links(wanted: Wanted, known: _Known) -> list[dict[str, Any]] | None:
@@ -230,7 +240,7 @@ def _links(wanted: Wanted, known: _Known) -> list[dict[str, Any]] | None:
         try:
             known.links[commit] = SOURCE[0].link(commit)
         except (NotWritten, DfxAppError) as error:
-            known.failed[commit] = error.code
+            known.failed[commit] = error
             LOG.warning("measuring.source job=%s not_fetched=%s", wanted.job_id, error.code)
     if any(commit in known.failed for commit in (wanted.commit, *wanted.beside)):
         return None
@@ -239,11 +249,14 @@ def _links(wanted: Wanted, known: _Known) -> list[dict[str, Any]] | None:
 
 
 def _lacking(wanted: Wanted, known: _Known) -> tuple[UUID, str] | None:
-    """The first repository of a VM whose source fails for good, and why; None when each may still come."""
+    """The first repository of a VM whose source fails for good, and why; None when each may still come, also when the
+    failure rests on what the hub read before the VM asked (`LASTING`)."""
     for repo, commit in zip(wanted.repos, (wanted.commit, *wanted.beside), strict=True):
-        why = known.failed.get(commit)
-        if why in LASTING:
-            return repo, why
+        error = known.failed.get(commit)
+        if error is None or error.code not in LASTING:
+            continue
+        if error.read_on is None or error.read_on >= wanted.asked_at.timestamp():
+            return repo, error.code
     return None
 
 

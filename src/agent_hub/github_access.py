@@ -253,6 +253,8 @@ class _Answer:
     """When GitHub last answered which repositories the installation reaches (None: never)."""
     failed_at: float | None = None
     """When the last read failed (None: the last read answered); the next is due after `INSTALLED_RETRY_SECONDS`."""
+    began_on: float | None = None
+    """The wall time at which the ask of that answer began (None: never)."""
     answered_on: float | None = None
     failed_on: float | None = None
     answers: int = 0
@@ -274,6 +276,9 @@ class Seen:
     installed: frozenset[str]
     partial: bool
     known: bool
+    read_on: float | None = None
+    """The wall time from which both hold, the organization's list and GitHub's answer: when the older of the two reads
+    began; None before both were read."""
 
     def decides(self, repo: str) -> bool:
         """Whether GitHub's answer decides on `repo` (`owner/name`, any case): `known`, and not while that answer may
@@ -340,6 +345,9 @@ class Scope:
         self._clock = clock
         self._wall = wall
         self._listed: frozenset[str] = frozenset()
+        self._listed_on: float | None = None
+        """The wall time at which the read of `_listed` began (None: never read): put in place after it and looked at
+        before it (`seen`), so a list is never taken for a newer one."""
         self._answer = _Answer()
         self._lock = threading.Lock()
         """Held only while an ask takes its number or its result is published, never during a request to GitHub."""
@@ -370,14 +378,19 @@ class Scope:
 
     def refresh(self, connection: Any) -> frozenset[str]:
         """Read what the organization lists (`AUTHORIZED`, one keyed statement); the scope after it."""
+        began = self._wall()
         rows = connection.execute(AUTHORIZED, (self.org_id,)).fetchall()
         self._listed = frozenset(str(row[0]) for row in rows)
+        self._listed_on = began
         return self.repos
 
     def seen(self) -> Seen:
         """The scope at this moment, for a decision that asks it more than one question; from memory only."""
-        answer = self._answer
-        return Seen(self.org_id, self._listed, answer.installed, answer.partial, answer.installed_at is not None)
+        answer, listed_on = self._answer, self._listed_on
+        listed = self._listed
+        read_on = None if listed_on is None or answer.began_on is None else min(listed_on, answer.began_on)
+        known = answer.installed_at is not None
+        return Seen(self.org_id, listed, answer.installed, answer.partial, known, read_on)
 
     def facts(self) -> Mapping[str, Any]:
         """What GitHub's answer said of each reached repository beside its name (`InstalledRepositories.answer`), from
@@ -417,12 +430,12 @@ class Scope:
         place together (`_publish`), and a result that is dropped or failed changes neither. The scope after it."""
         now = self._clock()
         if (self._source is not None or self._reach is not None) and self._due(now):
-            asked = self._number()
+            asked, began = self._number(), self._wall()
             found = self._ask()
             if found is None:
                 self._publish(asked, now, None)
             else:
-                self._publish(asked, now, (found[0], found[1]), facts=found[2])
+                self._publish(asked, now, (found[0], found[1]), facts=found[2], began=began)
         return self.repos
 
     def _number(self) -> int:
@@ -438,12 +451,13 @@ class Scope:
         found: tuple[frozenset[str], bool] | None,
         *,
         facts: Mapping[str, Any] | None = None,
+        began: float | None = None,
     ) -> None:
-        """Put the result of ask number `asked`, begun at `now`, in place of the last one (None: a failed ask, which
-        keeps GitHub's last answer); a result that comes after the one of a later ask is dropped. `facts` are what the
-        same answer said of each repository beside its name: they take their place in the same assignment as the names,
-        under the same check of the ask's number, so a dropped or failed result changes neither. None is an answer that
-        says none, which keeps the facts there are."""
+        """Put the result of ask number `asked`, begun at `now` (`began` by the wall clock, None: just now), in place of
+        the last one (None: a failed ask, which keeps GitHub's last answer); a result that comes after the one of a
+        later ask is dropped. `facts` are what the same answer said of each repository beside its name: they take their
+        place in the same assignment as the names, under the same check of the ask's number, so a dropped or failed
+        result changes neither. None is an answer that says none, which keeps the facts there are."""
         wall = self._wall()
         with self._lock:
             last = self._answer
@@ -456,6 +470,7 @@ class Scope:
                 installed=found[0],
                 partial=found[1],
                 installed_at=now,
+                began_on=wall if began is None else began,
                 answered_on=wall,
                 answers=last.answers + 1,
                 failures=last.failures,

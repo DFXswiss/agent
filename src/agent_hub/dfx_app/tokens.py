@@ -22,8 +22,8 @@ The integration contract of the merge executor's writer (`agent_hub.merging.gith
   the kept one, so the next `token` exchanges a new one for the same scope; another organization drops nothing.
 - Every refusal is the contract's own `merging.policy.TokenUnavailable` with the provider's code (`not_configured`,
   `cross_tenant`, `org_not_bound`, `installation_unbound`, `installation_ambiguous`, `identity_mismatch`,
-  `installation_mismatch`, `installation_suspended`, `repo_outside_account`, `repo_outside_scope`, `forbidden`,
-  `not_granted`, `permission_missing`, `scope_refused`,
+  `identity_unclear`, `installation_mismatch`, `installation_suspended`, `repo_outside_account`, `repo_outside_scope`,
+  `forbidden`, `not_granted`, `permission_missing`, `scope_refused`,
   `throttled`, `rate_limited`, `unreachable`, ...), never a token or a key, so the writer turns it into its
   `WriterError("token_<code>")` and the executor records the request as unwritten.
 - The writer sends its requests with its own client, so the provider's rate guard holds and observes only the mints
