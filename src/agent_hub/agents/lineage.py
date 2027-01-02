@@ -7,8 +7,8 @@ each agent's certificate is the signature of the one before it, the first one's 
 from its rows, never from a request.
 
 Rows are never deleted once they have a generation, so the chain of a revoked agent stays readable: what it wrote stays
-verifiable, while `proven` lets no agent act once one of its chain is revoked. A revocation ends every agent below in
-the same transaction (`agent_hub.agents.store.revoke_tree`), so `proven` is the second barrier.
+verifiable, while `active` lets no agent act once one of its chain is revoked. A revocation ends every agent below in
+the same transaction (`agent_hub.agents.store.revoke_tree`), so `active` is the second barrier.
 """
 
 from __future__ import annotations
