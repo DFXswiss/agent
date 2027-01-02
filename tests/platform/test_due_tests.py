@@ -127,13 +127,18 @@ def test_a_red_run_is_entered_red_and_the_others_still_run(
         ("group", {ONE: "pass", GROUP: "fail"}),
         ("generated", {ONE: "fail", GROUP: "pass"}),
         ("longer", {ONE: "fail", GROUP: "pass"}),
+        ("case", {ONE: "pass", GROUP: "fail"}),
+        ("sibling", {ONE: "fail", GROUP: "pass"}),
+        ("sibling class", {ONE: "fail", GROUP: "pass"}),
     ],
 )
 def test_each_test_of_a_shared_file_runs_in_one_run(
     repository: Repository, workers: str, red: str, result: dict[str, str]
 ) -> None:
-    """`GROUP` names a class of the file and `ONE` has the rest: also a test that only a call makes, which no list of
-    the source knows, and a class whose name begins like the other run's."""
+    """`GROUP` names a class and a test of the file and `ONE` has the rest: also a test that only a call makes, which no
+    list of the source knows, a class whose name begins like the other run's, and a test or class whose name holds `::`
+    and so reads like a child of the other run's."""
+    repository.definition["runs"][1]["paths"].append("tests/test_a.py::test_named")
     commands = repository.definition["kinds"][0]["commands"]
     repository.definition["kinds"][0]["commands"] = [
         command.replace("-m pytest ", f"-m pytest {workers}") for command in commands
@@ -142,6 +147,10 @@ def test_each_test_of_a_shared_file_runs_in_one_run(
     source = TESTS.replace("test_two(self): ...", f"test_two(self): assert {red != 'group'}")
     source += f"class TestGroupOfOthers:\n    def test_three(self): assert {red != 'longer'}\n"
     source += f"def made():\n    assert {red != 'generated'}\nglobals()['test_generated'] = made\n"
+    source += f"@pytest.mark.parametrize('value', ['a::b'])\ndef test_named(value): assert {red != 'case'}\n"
+    source += f"def beside():\n    assert {red != 'sibling'}\nglobals()['test_named::extra'] = beside\n"
+    source += f"def inside(self):\n    assert {red != 'sibling class'}\n"
+    source += "globals()['TestGroup::extra'] = type('Extra', (), {'test_inside': inside})\n"
     repository.write("tests/test_a.py", source)
     assert call(repository, "run", ONE, GROUP) == 1
     assert {name: run.result for name, run in rows(repository).items()} == result
