@@ -1367,6 +1367,49 @@ def test_a_first_save_counts_what_a_pass_of_any_hub_worked_out(
     ]
 
 
+def test_a_first_save_counts_its_repositories_run_by_run_within_the_rows_of_one_settlement(
+    desk: Desk,
+    seed: Seed,
+    published: publish.MemoryPublisher,
+    saved: list[tuple[str, float]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review 2 of #5545: a settlement flips at most `shown.FIRST_ROWS` rows to counted from the passes' note, in whole
+    repositories in the order of the setting and at least one, and tells the page at once; the organization is noted
+    again and the job woken without a pause, and its next run counts the rest. So no run rewrites every row of a first
+    save of many rows before the page hears of it (CONTRIBUTING E-105)."""
+    monkeypatch.setattr(pulls_shown, "FIRST_ROWS", 1)
+    app = seed.repo("example-org/app", read_at=seed.now, reconciled_at=seed.now)
+    docs = seed.repo("example-org/docs", read_at=seed.now, reconciled_at=seed.now)
+    seed.pull(app, 1)
+    seed.pull(app, 2)
+    seed.pull(docs, 1)
+    count(desk)  # a pass before any setting notes both repositories as worked out
+    hub, org = desk.hub.app.state.hub, UUID(str(desk.scene.org))
+    put(desk, ["example-org/app", "example-org/docs"], counted=False)
+    assert saved[-1] == WAKE
+    woken, before = len(saved), len(frames(published))
+    assert nextstore.settle_saved(hub) == 1  # app alone: its two rows already go beyond one, and it is the first
+    assert len(frames(published)) == before + 1
+    assert saved[woken:] == [WAKE]  # at once, not after `nextstore.PAUSE_SECONDS`
+    assert plain(get(desk, counts_path(desk))) == {
+        "repos": [{"repo": "example-org/app", "open": 2}, {"repo": "example-org/docs", "open": None}],
+        "total": 2,
+        "uncounted": 1,
+    }
+    assert nextstore.SAVED.take() == [org]
+    nextstore.SAVED.put([org])  # as the wake runs it
+    assert nextstore.settle_saved(hub) == 1
+    assert len(frames(published)) == before + 2
+    assert saved[woken:] == [WAKE]  # no further wake: nothing is left
+    assert nextstore.SAVED.take() == []
+    assert plain(get(desk, counts_path(desk))) == {
+        "repos": [{"repo": "example-org/app", "open": 2}, {"repo": "example-org/docs", "open": 1}],
+        "total": 3,
+        "uncounted": 0,
+    }
+
+
 NOTED = "SELECT repo_id::text FROM hub.core_repo_worked WHERE org_id = %s ORDER BY repo_id"
 
 
@@ -1678,9 +1721,9 @@ def test_a_save_during_a_running_pass_settles_between_two_of_its_pages(
     stop, met, pages, yielded = threading.Event(), threading.Event(), [0], [0]
     settle = pulls_shown.settle
 
-    def settling(connection: Any, org_id: UUID, now: datetime, *, worked: Any) -> bool:
+    def settling(connection: Any, org_id: UUID, now: datetime, *, worked: Any, left: Any = None) -> bool:
         assert met.wait(timeout=10)  # holds the lock until the pass met it, so neither order depends on a time
-        return settle(connection, org_id, now, worked=worked)
+        return settle(connection, org_id, now, worked=worked, left=left)
 
     monkeypatch.setattr(pulls_shown, "WAIT_MS", QUEUE_MS)
     monkeypatch.setattr(pulls_shown, "settle", settling)

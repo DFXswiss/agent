@@ -713,7 +713,7 @@ WORKED: LiteralString = (
 listing (`now`) and the digest of what it listed of each (`listed`, `digest`); a time only moves forward, and its digest
 with it, so two hubs' passes never take one back."""
 PROVEN: LiteralString = (
-    "SELECT w.repo_id, w.worked_at FROM hub.core_repo_worked w JOIN (SELECT p.repo_id,"
+    "SELECT w.repo_id, w.worked_at, o.open FROM hub.core_repo_worked w JOIN (SELECT p.repo_id, count(*) AS open,"
     " pg_catalog.sha256(pg_catalog.convert_to(string_agg(p.id::text, ',' ORDER BY p.id), 'UTF8')) AS listed,"
     " bool_and(s.pull_id IS NOT NULL AND s.changed_at IS NOT DISTINCT FROM coalesce(p.changed_at, p.read_at))"
     " AS present FROM hub.core_pull p LEFT JOIN hub.core_pull_shown s ON s.pull_id = p.id"
@@ -726,10 +726,36 @@ request the pass did not list - one opened or reopened since, also one whose rea
 stored after it - keeps its repository to the next pass, whatever the clocks of its reader and of the pass say (Review 2
 of #5163, Review 1 of #5337); so does one the pass listed that was closed since. A listed one whose facts changed since
 keeps it too until a row of its present facts is stored, by the next pass or by `nextstore.store_now`, and a row stored
-again of unchanged facts, such as a new age or next step, keeps it proven. Each with the time of that pass's listing.
+again of unchanged facts, such as a new age or next step, keeps it proven. Each with the time of that pass's listing
+and the number of its open pull requests, the rows its count flips (`FIRST_ROWS`).
 One read of the open pull requests of `repos` (the partial index `core_pull_open_number`) gives both, the digest as
 `digest` makes it of a listing, and whether each has a row of its present facts (Review 2 of #5337: the first save
 at the volume is measured whole)."""
+
+
+FIRST_ROWS = 5000
+"""The most rows one settlement between two passes flips to counted from `PROVEN`, in whole repositories and at least
+one: a first save of a setting of many rows counts its repositories in the order of the setting over several runs of
+the job `coordinator.saved_settings`, each told to the page as it is done, so no run rewrites every row before the
+page hears of it (CONTRIBUTING E-105, Review 2 of #5545). A repository counts in one step for all of its rows, and
+until the last one counts the page names those still without a count (`uncounted`), as after any partial settlement."""
+
+
+def _within(found: Sequence[Sequence[Any]], order: Sequence[UUID | None], left: list[UUID]) -> dict[UUID, datetime]:
+    """Of the proven repositories `found` (`PROVEN`), those of `order` - the repositories of the setting in order -
+    whose rows together stay within `FIRST_ROWS`, the first one always; each later one goes to `left`, in order."""
+    sizes = {row[0]: (row[1], row[2]) for row in found}
+    taken: dict[UUID, datetime] = {}
+    rows, full = 0, False
+    for repo in dict.fromkeys(one for one in order if one is not None and one in sizes):
+        at, size = sizes[repo]
+        full = full or bool(taken and rows + size > FIRST_ROWS)
+        if full:
+            left.append(repo)
+            continue
+        taken[repo] = at
+        rows += size
+    return taken
 
 
 def digest(pulls: Iterable[UUID]) -> bytes:
@@ -984,7 +1010,14 @@ def _flip(connection: Connection, statement: LiteralString, asked: Mapping[str, 
         after = max(row[0] for row in rows)
 
 
-def settle(connection: Connection, org_id: UUID, now: datetime, *, worked: Collection[UUID]) -> bool:
+def settle(
+    connection: Connection,
+    org_id: UUID,
+    now: datetime,
+    *,
+    worked: Collection[UUID],
+    left: list[UUID] | None = None,
+) -> bool:
     """Store which repositories of the setting have a current count, which rows count, and the figures; True when any of
     it changed. `worked` are the pull requests of the core repositories this pass worked out and stored. Empty between
     two passes - after a save of the setting (`agent_hub.coordinator.nextstore.settle_saved`) or a `repository`
@@ -996,6 +1029,9 @@ def settle(connection: Connection, org_id: UUID, now: datetime, *, worked: Colle
     of its present facts (`PROVEN`, `worked_out`), with the time of that pass's listing as `worked_at`: so the first
     save of a setting, whose row holds no count yet, shows the counts at once (Review 1 of #5163). Only those ask
     `PROVEN`: a save that keeps every count, such as a new order, reads and flips nothing more (Review 1 of #5337).
+    With `left` (the settlement after a save) at most `FIRST_ROWS` rows flip so, in whole repositories in the order of
+    the setting; the proven ones after them keep no count here and go to `left`, for the caller's next settlement
+    (Review 2 of #5545).
 
     A repository gets a current count only here, with a current read and every open pull request of it in `worked` - of
     a covered one, which a pass works out only when it is due, with a row of its present facts and none later than
@@ -1027,7 +1063,11 @@ def settle(connection: Connection, org_id: UUID, now: datetime, *, worked: Colle
     # count in the stored row - at the first save or a repository added - since every other keeps its own (below)
     wanting = sorted(repo for repo in behind if not _kept(kept.get(_text(repo), {}), since))
     if not done and wanting:
-        proven = dict(connection.execute(PROVEN, {"repos": wanting, "since": since}).fetchall())
+        found = connection.execute(PROVEN, {"repos": wanting, "since": since}).fetchall()
+        if left is None:
+            proven = {row[0]: row[1] for row in found}
+        else:  # at most `FIRST_ROWS` rows flip in this settlement, the rest in the caller's next one
+            proven = _within(found, [one.repo for one in present], left)
     behind |= {row[0] for row in connection.execute(BEHIND, asked).fetchall()}
     repos: list[dict[str, Any]] = []
     whole: list[UUID] = []

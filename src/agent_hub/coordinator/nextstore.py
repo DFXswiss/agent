@@ -412,15 +412,23 @@ def settle_saved(context: Any) -> int:
     pass of `JOB` on any hub gives it between two of its pages. One still held then is noted again and the job woken
     after `PAUSE_SECONDS`, since the holder may have read its snapshot before the save; this ends when the holder's
     transaction does. A lost connection notes every organization not settled yet again for the next pass; any other
-    failure is logged and leaves the organization to the next pass of `JOB`. The number of organizations whose figures
-    changed."""
+    failure is logged and leaves the organization to the next pass of `JOB`.
+
+    A settlement flips at most `shown.FIRST_ROWS` rows to counted from the passes' note, in whole repositories in the
+    order of the setting, and is told at once; an organization with proven repositories beyond them is noted again and
+    the job woken at once, so a first save of many rows shows its repositories' counts run by run, each within one
+    second, and none waits for a rewrite of every row (Review 2 of #5545); until the last one counts the page names
+    the repositories still without a count. The number of organizations whose figures changed."""
     changed, orgs = 0, SAVED.take()
+    more: list[UUID] = []
     for wait_ms in (0, shown.WAIT_MS):
         held: list[UUID] = []
         for index, org in enumerate(orgs):
+            left: list[UUID] = []
 
-            def work(connection: Connection, org: UUID = org) -> bool:
-                return shown.settle(connection, org, context.clock(), worked=())
+            def work(connection: Connection, org: UUID = org, left: list[UUID] = left) -> bool:
+                left.clear()
+                return shown.settle(connection, org, context.clock(), worked=(), left=left)
 
             try:
                 moved = _written(context, [org], work, wait_ms=wait_ms, again=False)
@@ -436,9 +444,16 @@ def settle_saved(context: Any) -> int:
             if moved:
                 changed += 1
                 frames.counted([org])
+            if left:  # proven repositories beyond `shown.FIRST_ROWS`: the next run counts them
+                more.append(org)
         orgs = held
+    if more:
+        SAVED.put(more)
     if orgs:
         SAVED.put(orgs)
+    if more:
+        wake(SAVED_JOB)  # at once: nothing holds the organization, its page waits for the rest of its counts
+    elif orgs:
         wake(SAVED_JOB, after=PAUSE_SECONDS)
     return changed
 
