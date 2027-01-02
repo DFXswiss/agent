@@ -52,7 +52,11 @@ The agent's own identity (ADR-082 sections 1, 2 and 9.1): the agent is a sub-pri
   `gen` >= 1 the hub counts per user. Every verifier checks it under the user's signing key from its verified log.
   `v` is 2 (`CERT_VERSION`, ADR-432) for every certificate issued now: in a membership log it is valid only in an
   entry that adds its agent `alongside`. `v: 1` (`CERT_VERSION_REPLACING`) is the form of ADR-082, still valid in
-  both forms of the entry so that existing logs verify unchanged; the hub accepts only `v: 2` for a new pairing.
+  both forms of the entry so that existing logs verify unchanged; the hub accepts no `v: 1` for a new pairing.
+- `cert_access`: a certificate of `v: 3` (`CERT_VERSION_ACCESS`) also names the kind of access its user gave the agent,
+  `canonical({"access", "agent", "gen", "pub", "user", "v": 3})` with `access` one of `ACCESS` (`full`: the agent may
+  do everything its user may; `session`: an agent made from a session keeps the limits of a session). An older
+  certificate names no kind (None): it stays valid and proves none.
 - `seal_user`/`open_user`: the agent's anchor, the user's **public** identity keys and the certificate sealed like the
   identity (`k` from `r`, AES-GCM inner with AAD = info, HPKE outer), `info = P || "agent-user\0" ||
   canonical({"agent", "user"})`, plaintext exactly `canonical({"cert", "kem", "sig"})` (`header_invalid` otherwise).
@@ -65,6 +69,15 @@ The main orchestrator on platform hardware (ADR-082 sections 6 and 9.8, 11-agent
   the task owner's identity over the sealed handover `ct` (b64u); the runner checks it under the owner's key from its
   verified log before it passes the handover into the VM.
 
+An act an agent proves with its own key (ADR-4880):
+
+- `act_text`: `P || "agent-act\\0" || canonical({"act", "agent", "challenge", "content", "expires", "person", "target",
+  "v"})`, signed by an agent with full access where its person makes a gesture. `challenge` is the hub's, for one use;
+  `content` is the SHA-256 of what the act does exactly.
+- `act_target`: `<org>/<name>`, the target of an act that belongs to an organization. The statement has no field of
+  its own for the organization: whoever asks for such an act and whoever verifies it builds the target with this, so
+  the signature names the organization and holds in no other one.
+
 The hub uses only `verify_pop`, `verify_text`, `verify_cert`, `claim_hash` and the format checks; sealing and opening
 belong to the browser and the agent tool (this module is the reference for the vectors).
 """
@@ -73,6 +86,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import re
 import unicodedata
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -109,12 +123,26 @@ LABEL_AGENT_ACCOUNT = b"agent-account\x00"
 LABEL_AGENT_RECOVER = b"agent-recover\x00"
 LABEL_AGENT_CERT = b"agent-cert\x00"
 LABEL_AGENT_USER = b"agent-user\x00"
+LABEL_AGENT_ACT = b"agent-act\x00"
 LABEL_ORCHESTRATOR_KEY = b"orchestrator-key\x00"
 LABEL_ORCHESTRATOR_HANDOVER = b"orchestrator-handover\x00"
 CERT_VERSION = 2
 CERT_VERSION_REPLACING = 1
 CERT_VERSIONS = (CERT_VERSION, CERT_VERSION_REPLACING)
+"""The forms of the certificate that name no kind of access."""
+CERT_VERSION_ACCESS = 3
+ACCESS_FULL = "full"
+ACCESS_SESSION = "session"
+ACCESS = (ACCESS_FULL, ACCESS_SESSION)
+"""The kinds of access a certificate of `CERT_VERSION_ACCESS` names."""
 MAX_GEN = 2**31 - 1
+ACT_VERSION = 1
+"""The version inside the statement of an act an agent proves with its own key (`act_text`, ADR-4880)."""
+CONTENT_BYTES = 32
+_ACT_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
+_ACT_TARGET = re.compile(r"[!-~]{1,256}")
+_ACT_TARGET_NAME = re.compile(r"[!-~]{1,219}")
+"""What follows the organization in `act_target`: a target without the 36 characters of the ID and the slash."""
 SIGNATURE_BYTES = 64
 _PUB_KEYS = frozenset({"kem", "sig"})
 _USER_KEYS = frozenset({"cert", "kem", "sig"})
@@ -428,12 +456,19 @@ def public_keys(pub: object) -> dict[str, str]:
     return _public(b64u_decode(value["kem"], RAW_KEY_BYTES), b64u_decode(value["sig"], RAW_KEY_BYTES))
 
 
-def cert_text(agent_id: str, pub: object, user_id: str, gen: object, version: int = CERT_VERSION) -> bytes:
+def cert_text(  # noqa: PLR0917 - the fields of one certificate
+    agent_id: str, pub: object, user_id: str, gen: object, version: int = CERT_VERSION, access: object = None
+) -> bytes:
     """The text of the delegation certificate of `version` (`header_invalid` for malformed IDs, keys or generation
-    or an unknown version)."""
-    if version not in CERT_VERSIONS:
+    or an unknown version). `access` is the kind `CERT_VERSION_ACCESS` names: required there, refused in every other
+    version (`header_invalid`)."""
+    if version == CERT_VERSION_ACCESS:
+        if access not in ACCESS:
+            fail("header_invalid")
+    elif version not in CERT_VERSIONS or access is not None:
         fail("header_invalid")
     certified = {
+        **({} if access is None else {"access": access}),
         "agent": fields.uuid(agent_id),
         "gen": require_int(gen, 1, MAX_GEN),
         "pub": public_keys(pub),
@@ -444,10 +479,34 @@ def cert_text(agent_id: str, pub: object, user_id: str, gen: object, version: in
 
 
 def sign_cert(
-    user_sig: Ed25519PrivateKey, agent_id: str, pub: object, user_id: str, gen: object, *, version: int = CERT_VERSION
+    user_sig: Ed25519PrivateKey,
+    agent_id: str,
+    pub: object,
+    user_id: str,
+    gen: object,
+    *,
+    version: int = CERT_VERSION,
+    access: object = None,
 ) -> str:
     """The user's b64u signature over `cert_text` (made by the user's client at the confirmation)."""
-    return b64u_encode(ed25519_sign(user_sig, cert_text(agent_id, pub, user_id, gen, version)))
+    return b64u_encode(ed25519_sign(user_sig, cert_text(agent_id, pub, user_id, gen, version, access)))
+
+
+def cert_access(
+    user_sig_pub: bytes, cert: object, *, agent_id: str, pub: object, user_id: str, gen: object
+) -> str | None:
+    """The kind of access `cert` proves: one of `ACCESS` for the user's signature over that kind, None for the user's
+    signature over an older form, which names none (`signature_invalid` for neither, `header_invalid` for malformed
+    fields or a malformed signature). The kind is read from what the user signed, never from a statement beside it."""
+    texts = [(access, cert_text(agent_id, pub, user_id, gen, CERT_VERSION_ACCESS, access)) for access in ACCESS]
+    for access, text in texts:
+        try:
+            ed25519_verify_b64u(user_sig_pub, cert, text)
+        except CryptoError:
+            continue
+        return access
+    verify_cert(user_sig_pub, cert, agent_id=agent_id, pub=pub, user_id=user_id, gen=gen)
+    return None
 
 
 def cert_version(
@@ -548,3 +607,35 @@ def orchestrator_handover_text(ct: object, pairing_id: object, session_id: objec
         "session": fields.uuid(session_id),
     }
     return P + LABEL_ORCHESTRATOR_HANDOVER + canonical(signed)
+
+
+def act_text(
+    *, act: object, agent_id: object, challenge: bytes, content: bytes, expires: object, person: object, target: object
+) -> bytes:
+    """The statement an agent with full access signs with its own key where a person makes a gesture (ADR-4880): the
+    act, its target, the SHA-256 of what it does exactly, the person, the agent, the hub's challenge and its end
+    (`header_invalid` for a malformed field)."""
+    if not isinstance(act, str) or _ACT_NAME.fullmatch(act) is None:
+        fail("header_invalid")
+    if not isinstance(target, str) or _ACT_TARGET.fullmatch(target) is None:
+        fail("header_invalid")
+    signed = {
+        "act": act,
+        "agent": fields.uuid(agent_id),
+        "challenge": b64u_encode(require_bytes(challenge, CHALLENGE_BYTES)),
+        "content": b64u_encode(require_bytes(content, CONTENT_BYTES)),
+        "expires": fields.time(expires),
+        "person": fields.uuid(person),
+        "target": target,
+        "v": ACT_VERSION,
+    }
+    return P + LABEL_AGENT_ACT + canonical(signed)
+
+
+def act_target(org: object, name: object) -> str:
+    """The target `<org>/<name>` of an act that belongs to the organization `org` (`header_invalid` for a malformed
+    part). `act_text` has no field for the organization, so the target carries it: the one who asks for the act and the
+    one who verifies it both build the target here, the verifier from the organization it decides for."""
+    if not isinstance(name, str) or _ACT_TARGET_NAME.fullmatch(name) is None:
+        fail("header_invalid")
+    return f"{fields.uuid(org)}/{name}"

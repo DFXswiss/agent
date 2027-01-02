@@ -12,6 +12,8 @@ inside the provider family it is bound to.
 Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-73): §2 to §5 - the hub keeps the limits, walks the order, chooses the subscription and decides moves, pauses and waits; the runner reports facts and carries the hub's order out.
 The cost classes and the crossing rule of §1 stay.
 Amended by [ADR-538](538-a-runner-is-only-hardware.md) section 5a (2026-12-27, pull request #3401): §2, §3 and §6 - a token file is no subscription any more; the operator pool consists of further subscriptions with `use: pool`, and what the text below says of files is history.
+Amended by [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (2027-01-02, rule [E-109](../KONZEPT.md#e-109)): §4: the model pause no longer suspends a session.
+The session is ended with its final archive, and the hub orders the continuation once an access is usable (step 9 of ADR-5806).
 
 - [KONZEPT](../KONZEPT.md): [§4 Punkt 4](../KONZEPT.md#k-4-b4), [§6 Punkt 2](../KONZEPT.md#k-6-b2), [Idee 45](../KONZEPT.md#k-idee-45), [Idee 46](../KONZEPT.md#k-idee-46), [E-02](../KONZEPT.md#e-02), [E-04](../KONZEPT.md#e-04), [E-05](../KONZEPT.md#e-05), [E-07](../KONZEPT.md#e-07), [E-11](../KONZEPT.md#e-11), [E-19](../KONZEPT.md#e-19), [A4](../KONZEPT.md#a-4)
 - Deviates from DESIGN.md: no
@@ -200,6 +202,8 @@ Reconcile step `model_fallback` (after `billing`, on every desired state and eve
    (§3) and the session receives one fixed sentence as its continuation prompt (§5).
 3. **Nothing allowed** – the session is suspended with the reason `model_quota_exhausted`, `wait_until` and
    `dfx_choice` (§3) in its transition; a prompt that arrives meanwhile stays pending (as for credit).
+   (Amended 2027-01-02 by [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md), rule [E-109](../KONZEPT.md#e-109):) "the session is suspended with the reason `model_quota_exhausted`" and the pause and resume of point 2 are replaced for the target design.
+   The session is ended with its final archive and the same reason, and the hub orders the continuation, which starts a successor from the archive.
    (Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md), 2026-12-14:) the same wait also holds a main session while its access is usable, when the urgency rule holds it on the organization's subscriptions; it ends when the hub releases the hold.
    The pause ends by
    itself when its `until` is reached, when an access becomes available earlier (a quota poll releases it, a file is

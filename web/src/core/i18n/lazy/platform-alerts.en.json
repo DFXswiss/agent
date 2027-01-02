@@ -79,6 +79,7 @@
   "rule.agent-runner-reads-slow": "Agent session platform calls answered late",
   "rule.agent-runner-github-identity-foreign": "Agent GitHub step named another person's GitHub account",
   "rule.agent-runner-outbox-rejected": "Agent runner outbox items refused by the hub",
+  "rule.agent-runner-outbox-backlog": "Agent runner outbox waits for the hub",
   "rule.agent-runner-subscription-unmeasurable": "Agent subscription not measurable",
   "rule.agent-runner-workvm-unresponsive": "Agent work VM does not answer",
   "rule.agent-runner-vm-memory": "Agent VM short of memory inside",

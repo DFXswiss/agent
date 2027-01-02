@@ -956,7 +956,7 @@ def test_a_pool_of_one_connection_is_enough_to_send(world: World, migrated_db: H
 def test_a_count_the_database_refuses_leaves_the_end_of_the_last_try_to_be_written(
     world: World, context: Any, frames: Heard, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def refused(connection: Any, _person: UUID) -> Any:
+    def refused(connection: Any, _people: Any) -> Any:
         return connection.execute("SELECT 1 / 0")
 
     member(world, "admin")
@@ -964,7 +964,7 @@ def test_a_count_the_database_refuses_leaves_the_end_of_the_last_try_to_be_writt
     broken(world, "b", "a")
     world.writer.execute("UPDATE hub.core_branch_notice SET attempts = 4, tried_at = %s", (world.clock(),))
     world.clock.advance(60)
-    monkeypatch.setattr(push_store, "counted", refused)
+    monkeypatch.setattr(push_store, "counted_of", refused)
     notices.deliver(context.pool, world.clock)
     assert (states(world), sent(frames)) == ([("red", "failed", 5)], [])
 
