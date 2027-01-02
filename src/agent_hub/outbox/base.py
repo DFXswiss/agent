@@ -101,6 +101,19 @@ class TurnFirst(Exception):
     back, and the push gives both back and goes on with that part in its turn (`agent_hub.outbox.copies`)."""
 
 
+@dataclass
+class Owed:
+    """A task whose derivation applied session transitions of a part left for later (`PushContext.owed`): the one state
+    all of them reported, and what each of them has to send (`agent_hub.sessions.taskstate.settle_all`, `recorded`).
+    `turn`: the session whose turn ended with the last of them, None once anything of the task followed it, another
+    transition or a step of an operation: only the derivation right after the end of its turn books a task without the
+    device's proof (`turns_ended`, ADR-4681 section 8)."""
+
+    state: str
+    effects: list[Effects] = field(default_factory=list)
+    turn: UUID | None = None
+
+
 class PartsSpent(Exception):
     """A push that has run its parts with events or the audit lock (`agent_hub.outbox.process.PARTS`) met a part that
     is not quiet after all (`process(..., spent=True)`): it holds an event or an item that may take the audit lock, or
@@ -200,6 +213,14 @@ class PushContext:
     turn: bool = True
     """Whether the part may wait for the audit lock: its push has its turn (`agent_hub.audit.turns`). One without takes
     the lock only without waiting (`before_refusal`)."""
+    settling: bool = False
+    """Whether the caller settles the tasks the session transitions of the part leave (`ItemContext.owes`); without it
+    each transition derives its task itself (`agent_hub.outbox.ahead`)."""
+    tasks: dict[UUID, UUID] = field(default_factory=dict)
+    """The task of each session of the pushing device that a transition of the part names, by session
+    (`agent_hub.outbox.handlers_session.prepare`): a session never changes its task."""
+    owed: dict[UUID, Owed] = field(default_factory=dict)
+    """The tasks the applied transitions of the part left to be derived (`agent_hub.outbox.process`, rule 3b)."""
     spent: bool = False
     """Whether the push has run its parts with events or the audit lock (`agent_hub.outbox.process.PARTS`): this part
     is stored only if it stays quiet, so where it would take the audit lock it ends instead (`PartsSpent`)."""
@@ -324,6 +345,9 @@ class ItemContext:
     settles: list[UUID] = field(default_factory=list)
     """The tasks whose state and attention record follow a reported operation step of the item: settled once for all
     items of the part, after the last one (`agent_hub.outbox.process`, rule 3b); a refused item's are dropped."""
+    owes: tuple[UUID, str, UUID | None] | None = None
+    """The task the item's session transition left to be derived, with the reported state and the session when its turn
+    ended with it (`PushContext.owed`); a refused item's is dropped with it."""
     taken: bool = False
     """The hub took what the item reports before, in another push: the step of a start that came ahead of the queue
     (`agent_hub.outbox.ahead`). It changed nothing now."""
