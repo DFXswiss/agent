@@ -497,6 +497,122 @@ def test_the_writes_of_a_pull_requests_links_answer_within_the_maximum(
     assert not over, over
 
 
+READS = 300
+"""Involvement rows of role `read` every pull request of `openings` has under the tag a request names."""
+
+
+@pytest.fixture
+def openings(checkpoints: Checkpoints, migrated_db: HubDatabase, fleet: Fleet, marked: str) -> Writes:
+    """On top of `marked`, before the test's call as marked fixture setup: pull requests with a link under each of
+    `EPOCHS` keys, all held by one session that did not create it and marked with the oldest, and `READS` reads; each
+    such session's row has its task link, an adoption's with GitHub's ID. `early`: another session brought its base in
+    (the first half of the calls) or adopted it, and the hub has no row of the calling one; `take`: the same with the
+    row that says the calling session created it; `own`: the calling session adopted it itself, by the operation it
+    registers again as its creation."""
+    ops = Ops(checkpoints.outbox, fleet)
+    scene, desk = checkpoints.scene, checkpoints.outbox.desk
+    found = Writes(ops, {case: [Call(*ops.session(), next(NUMBERS)) for _ in range(CALLS)] for case in OPENINGS})
+    model, _answer = ops.decide(found.cases["own"][0].session, "github.create_pull_request")
+    ops.finish(model)
+    links: list[tuple[Any, ...]] = []
+    rows: list[tuple[Any, ...]] = []
+    for case, calls in found.cases.items():
+        for index, call in enumerate(calls):
+            call.operation = str(uuid7())
+            task, session = (call.task, call.session) if case == "own" else ops.session()
+            role = "resolved_conflicts" if case != "own" and index < CALLS // 2 else "adopted"
+            for epoch in range(1, EPOCHS + 1):
+                mark = (None, None) if epoch == 1 else (1, pull_tag(1, call.number))
+                age = (EPOCHS - epoch + 1) * 3600
+                links.append((epoch, pull_tag(epoch, call.number), task, session, None, age, *mark))
+            rows.append((call.operation, 1, pull_tag(1, call.number), task, session, role))
+            newest = pull_tag(EPOCHS, call.number)
+            if case == "take":
+                rows.append((str(uuid7()), EPOCHS, newest, call.task, call.session, "created"))
+            rows.extend((str(uuid7()), EPOCHS, newest, task, session, "read") for _ in range(READS))
+    with statement_budget.fixture_setup("openings"):
+        desk.execute(
+            "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) SELECT 'wg', %s, e, %s"
+            " FROM generate_series(2, %s) e",
+            scene.wg,
+            checkpoints.outbox.hub.clock(),
+            EPOCHS,
+        )
+        desk.execute(_ROWS, scene.wg, BODY, checkpoints.outbox.hub.clock(), *map(list, zip(*links, strict=True)))
+        desk.execute(
+            "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+            " SELECT i, %s, e, t, k, s, r, %s, %s, %s"
+            " FROM unnest(%s::uuid[], %s::int[], %s::text[], %s::uuid[], %s::uuid[], %s::text[])"
+            " AS u(i, e, t, k, s, r)",
+            scene.wg,
+            BODY,
+            *[checkpoints.outbox.hub.clock()] * 2,
+            *map(list, zip(*rows, strict=True)),
+        )
+        desk.execute(
+            "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds)"
+            " VALUES (gen_random_uuid(), %s, 'invented-org/openings', %s, 'ok', 60)",
+            scene.org,
+            checkpoints.outbox.hub.clock(),
+        )
+        desk.execute(
+            "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role,"
+            " source, at, pull_id) SELECT i.id, r.org_id, r.id, 1, i.task_id, i.session_id, i.id, i.role, 'operation',"
+            " i.at, CASE WHEN i.role = 'adopted' THEN 7001 END FROM hub.pr_involvement i, hub.core_repo r"
+            " WHERE i.id = ANY(%s::uuid[]) AND r.full_name = 'invented-org/openings'",
+            [call.operation for calls in found.cases.values() for call in calls],
+        )
+        desk.execute(
+            "INSERT INTO hub.operation SELECT (jsonb_populate_record(NULL::hub.operation, to_jsonb(o)"
+            " || jsonb_build_object('id', u.id, 'session_id', u.session, 'task_id', u.task))).*"
+            " FROM hub.operation o, unnest(%s::uuid[], %s::uuid[], %s::uuid[]) AS u(id, session, task) WHERE o.id = %s",
+            [call.operation for call in found.cases["own"]],
+            [call.session for call in found.cases["own"]],
+            [call.task for call in found.cases["own"]],
+            model,
+        )
+    changed = ("hub.pr_link", "hub.pr_involvement", "hub.scope_epoch", "hub.operation", "hub.session")
+    quiet(migrated_db, *changed, "hub.core_pull_task")
+    return found
+
+
+OPENINGS = ("early", "take", "own")
+"""The cases of `openings`."""
+
+
+@pytest.mark.timing
+def test_the_links_an_adoption_holds_answer_within_the_maximum(checkpoints: Checkpoints, openings: Writes) -> None:
+    """ADR-1191 section 6, contracts/changes/PR-LINK-CREATOR.md and PR-LINK-OPENED-AS.md: a link of a session whose row
+    has not come yet, the link that takes another session's over, the row that makes the session's own adoption its
+    creation, and the device's read of such a link, each on the largest group of links one request names. Every call
+    and every statement counts."""
+    sender = Sender(checkpoints, openings)
+    over: list[str] = []
+    for name, method, ready in (
+        ("POST /v1/device/pr-links before the creator's row, 404", "POST", sender.early),
+        ("GET /v1/device/pr-links/{wg}/{epoch}/{tag} of an adoption", "GET", sender.read),
+        ("POST /v1/device/pr-links takes an adoption's link over", "POST", sender.take),
+        ("POST /v1/device/pr-involvement, the own adoption is the creation", "POST", sender.own),
+    ):
+        with recorded() as figures:
+            took = every(ready)
+        longest = slowest(figures, method)
+        report(name, took)
+        print(f"{name}: slowest statement {longest.largest * 1000:.1f} ms ({longest.shape.text!r})")
+        if took[-1] > BUDGET_MS or longest.largest * 1000 > BUDGET_MS:
+            over.append(f"{name}: a call up to {took[-1]:.1f} ms, a statement {longest.largest * 1000:.1f} ms")
+    holders = checkpoints.outbox.desk.rows(
+        "SELECT l.session_id::text FROM hub.pr_link l JOIN unnest(%s::text[]) WITH ORDINALITY u(tag, n) USING (tag)"
+        " WHERE l.wg_id = %s AND l.epoch = %s ORDER BY u.n",
+        [pull_tag(EPOCHS, openings.cases[case][0].number) for case in OPENINGS],
+        checkpoints.scene.wg,
+        EPOCHS,
+    )
+    creators = [openings.cases[case][0].session for case in OPENINGS]
+    assert [row[0] == creator for row, creator in zip(holders, creators, strict=True)] == [False, True, True]
+    assert not over, over
+
+
 def slowest(figures: timing.Timings, method: str) -> timing.StatementFigures:
     """The statement with the longest single run of the requests of `method` in the hub's figures."""
     statements = [kept for kept in figures.snapshot().statements if kept.owner.startswith(f"{method} ")]
@@ -556,7 +672,8 @@ class Sender:
         self.device = writes.ops.fleet.client(writes.ops.device)
         self.holding = writes.ops.fleet.client(writes.ops.device)  # the holder's own client, in its own thread
         self.browser = checkpoints.scene.writer.browser
-        self.path = f"/v1/workgroups/{checkpoints.scene.wg}/pr-links"
+        self.wg = checkpoints.scene.wg
+        self.path = f"/v1/workgroups/{self.wg}/pr-links"
         self.next = {case: iter(calls).__next__ for case, calls in writes.cases.items()}
         self.last: dict[str, Call] = {}
 
@@ -577,13 +694,40 @@ class Sender:
 
         return send
 
-    def _involve(self, call: Call, *, replayed: bool) -> Send:
+    def early(self) -> Send:
+        self.last["early"] = call = self.next["early"]()
+        body: dict[str, Any] = {"session_id": call.session, "epoch": EPOCHS, "tag": pull_tag(EPOCHS, call.number)}
+        body |= {"sealed": BODY, "aliases": places(range(1, EPOCHS), call.number)}
+
+        def send() -> None:
+            response = self.device.post("/v1/device/pr-links", json=body, extensions=NOT_CONTRACT)
+            assert (response.status_code, response.json()) == (404, {"error": "not_found"})
+
+        return send
+
+    def read(self) -> Send:
+        tag = pull_tag(EPOCHS, self.last["early"].number)
+        path = f"/v1/device/pr-links/{self.wg}/{EPOCHS}/{tag}"
+
+        def send() -> None:
+            response = self.device.get(path, extensions=NOT_CONTRACT)
+            assert (response.status_code, response.json()["opened_as"]) == (200, "adopted"), response.text
+
+        return send
+
+    def take(self) -> Send:
+        return self._link(self.next["take"](), aliases=True, replayed=False)
+
+    def own(self) -> Send:
+        return self._involve(self.next["own"](), replayed=False, role="created")
+
+    def _involve(self, call: Call, *, replayed: bool, role: str = "resolved_conflicts") -> Send:
         body = {
             "session_id": call.session,
             "operation_id": call.operation,
             "epoch": EPOCHS,
             "tag": pull_tag(EPOCHS, call.number),
-            "role": "resolved_conflicts",
+            "role": role,
             "sealed": BODY,
             "aliases": places(range(1, EPOCHS), call.number),
         }

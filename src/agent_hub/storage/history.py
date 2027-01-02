@@ -874,6 +874,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the person's step confirmations (ADR-1750 gap G1, 20261219174500_step_confirmation): decided and used,
         # never deleted
         "step_confirmation": (Kept(_user(), ("id",)),),
+        # the agent's own proofs (ADR-4880, 20261231210000_agent_proof): signed, acted on or voided, never deleted
+        "agent_proof": (Kept(_user(), ("id",)),),
         # the orchestrators of a user (20261226100731_orchestrator_claim_and_leads): the claim, the leads and the
         # watched tasks end or change their holder, never deleted; the renewal of a claim alone keeps nothing
         "orchestrator_claim": (Kept(_user(), ("user_id",), bumped=("expires_at",)),),
@@ -1114,6 +1116,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the newest move of a branch (ADR-3826, 20261231205000_core_base_move): a count and its time, which no earlier
         # one explains
         "core_base_move": (Kept(ORG, ("repo_id", "name"), bumped=("moved", "moved_at")),),
+        # the check results the pull readers still wait for (ADR-4716, 20270102084109_core_pull_awaited): what a
+        # reader goes on from after a restart, which an answer of GitHub settles; no earlier one explains anything
+        "core_pull_awaited": (Kept(ORG, ("repo_id", "number"), bumped=("head_sha", "runs", "unordered", "at")),),
         # the stages of a merged core pull request (TASK-GLANCE, 20261214173809_core_pull_stages): the job
         # `glance.stages` overwrites the current row; a re-check that changes only its time and the branch head it saw
         # keeps nothing; `core_pull_revert` is append-only
@@ -1389,6 +1394,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " told; each access stays in support_access, what was told in notification (ADR-096 section 5, migration"
             " 20261227101518_support_access_due)",
         ),
+        "support_people_due": (
+            "3c",
+            "the organizations still to be told that a person joined or left support: the job support.tell_people takes"
+            " off what it told; the change stays in platform_entry, what was told in audit and notification (ADR-096"
+            " section 5, migration 20270102014000_support_people_due)",
+        ),
         "task_count_job": (
             "3c",
             "the one row of the job tasks.counts: its watermark and failures (20261223094944_task_counts_kept)",
@@ -1505,6 +1516,25 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the marks of the totals a change moved, removed by the job workgroups.list_totals with its count; the"
             " changes are in their own tables (20261229204500_list_totals)",
+        ),
+        "attention_org_total": (
+            "3c",
+            "the open tasks of each person per organization and situation, counted from task_attention, org_member and"
+            " wg_access by the job attention.organizations (20270102011540_attention_org_total)",
+        ),
+        "attention_org_due": (
+            "3c",
+            "the marks of the numbers a change moved, removed by the job attention.organizations with its count; the"
+            " changes are in their own tables (20270102011540_attention_org_total)",
+        ),
+        "pr_task_part": (
+            "3c",
+            "the tasks that took part in a pull request with their newest time, written by the triggers of"
+            " pr_involvement and pr_link from the two (20270102011538_pr_task_part)",
+        ),
+        "pr_part_total": (
+            "3c",
+            "the number of these tasks per pull request, written by the same triggers (20270102011538_pr_task_part)",
         ),
         "release_total": (
             "3c",

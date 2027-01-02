@@ -344,6 +344,28 @@ def test_a_moved_head_a_new_policy_and_a_failed_assessment_stop_the_merge(checkp
     assert writer.calls == []
 
 
+def test_a_request_pinned_to_the_previous_revision_of_the_rules_is_refused(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Revision 10 of the assessment's rules (`merge_engine.ENGINE`: a head of result rows alone without a review record
+    has no unknown count of merge blockers) is another policy version than revision 9, so a request pinned before it
+    is refused instead of merged under the changed rules."""
+    with monkeypatch.context() as earlier:
+        earlier.setattr(merge_engine, "ENGINE", "9")
+        previous = merge_engine._version()
+    assert merge_engine.ENGINE == "10"
+    assert previous != merge_engine.VERSION
+    assert merge_engine._version() == merge_engine.VERSION
+    engine, writer = Engine(version_now=previous), Writer()
+    ident = queued(checkpoints, 4310, engine)
+    [(pinned,)] = checkpoints.outbox.desk.rows("SELECT policy_version FROM hub.merge_request WHERE id = %s", ident)
+    assert pinned == previous
+    engine.version_now = merge_engine.VERSION
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:2] == ("refused", "policy_changed")
+    assert writer.calls == []
+
+
 @pytest.mark.parametrize(
     ("refused", "reason"),
     [
@@ -1251,32 +1273,35 @@ def test_another_head_ends_no_doubt_of_a_write_that_kept_no_time(checkpoints: Ch
     assert len(writer.calls) == 1
 
 
-@pytest.mark.parametrize("changed", [False, True], ids=["untouched", "changed before its claim"])
+@pytest.mark.parametrize("before", ["untouched", "changed", "tried"])
 def test_a_later_head_ends_a_request_the_hub_stopped_with_before_its_first_send(
-    checkpoints: Checkpoints, changed: bool
+    checkpoints: Checkpoints, before: str
 ) -> None:
     """Follow-up of #5562: the executor stops after the claim and before any send, the lease runs out, and another head
     is pushed. No write of the request can have merged the pinned head, so it ends `refused` with `stale_head` at once
     and holds the new head back no more. Red before: it kept no time of a write, as one an older hub wrote, and waited
-    for the facts. One that changed before its first claim may be such a request and still waits."""
+    for the facts. One that changed before its first claim may be such a request and still waits, and so does one in
+    place of a tried request, which begins with an attempt and no other change (`requests._TRIED`)."""
     engine, writer = Engine(), Writer()
     ident = queued(checkpoints, 106, engine)
     desk, clock = checkpoints.outbox.desk, checkpoints.outbox.hub.clock
     clock.advance(10)
-    if changed:
+    if before == "changed":
         desk.execute("UPDATE hub.merge_request SET updated_at = %s WHERE id = %s", clock(), ident)
+    if before == "tried":
+        desk.execute(requests._TRIED, ident)
     with checkpoints.outbox.hub.pool.connection() as connection, connection.transaction():
         row = connection.execute(f"SELECT {requests.COLUMNS} FROM hub.merge_request WHERE id = %s", (ident,)).fetchone()
         executor._running(connection, cast(Any, row), clock())
     [(created, written)] = desk.rows("SELECT created_at, written_at FROM hub.merge_request WHERE id = %s", ident)
-    assert written == (None if changed else created)
+    assert written == (created if before == "untouched" else None)
     clock.advance(executor.LEASE_SECONDS + 1)
     set_pull(checkpoints, 106, head_sha="d" * 40, updated_at=clock())
     run(checkpoints, engine, writer)
-    if changed:
-        assert state(checkpoints, ident) == ("queued", executor.MERGE_UNCONFIRMED, 1, None)
-    else:
+    if before == "untouched":
         assert state(checkpoints, ident) == ("refused", "stale_head", 1, None)
+    else:
+        assert state(checkpoints, ident) == ("queued", executor.MERGE_UNCONFIRMED, 1 + (before == "tried"), None)
     assert writer.calls == []
 
 
