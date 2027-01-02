@@ -32,7 +32,7 @@ FOLLOW_SIGNAL = "records.outside_worked"
 """The signal of a change inside another transaction that wakes that job after the commit (`records.signals`)."""
 TAKEOVER_JOB = "records.takeover"
 """The job that hands the open pull requests of a repository that became a core repository over (`records.takeover`)."""
-MOVED: LiteralString ="SELECT DISTINCT org_id FROM hub.pull_record_pull WHERE hold_moved_at = transaction_timestamp()"
+MOVED: LiteralString = "SELECT DISTINCT org_id FROM hub.pull_record_pull WHERE hold_moved_at = transaction_timestamp()"
 """The organizations of the rows whose hold this transaction changed (one range of `pull_record_pull_hold_moved`)."""
 WOKEN: list[float] = []
 """When the first `wake` came that the job has not seen yet (`monotonic`), nothing without one (`first_wake`)."""
