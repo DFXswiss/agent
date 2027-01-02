@@ -346,11 +346,61 @@ def test_the_guest_reads_what_it_read_before_and_a_screen_what_it_shows() -> Non
 
 
 def test_of_the_completed_items_the_guest_reads_only_a_shortening() -> None:
-    shortened = line(method="item/completed", params={"item": {"type": "contextCompaction", "id": "one"}})
-    unread: list[Any] = [{"item": {"type": "agentMessage"}}, {"item": "contextCompaction"}, {}, []]
-    others = [line(method="item/completed", params=params) for params in unread]
-    other = line(method="thread/other", params={"item": {"type": "contextCompaction"}})
-    assert drained(Tap(Pipe([b"".join(others) + other + shortened]))) == shortened
+    """And only the end of one that began, once, without what the program adds to it."""
+    params = {"threadId": THREAD, "turnId": "turn-1", "item": {"type": "contextCompaction", "id": "one"}}
+    begun = line(method="item/started", params=params)
+    shortened = line(method="item/completed", params=params)
+    unread: list[Any] = [
+        {"item": {"type": "agentMessage"}},
+        {"item": "contextCompaction"},
+        {},
+        [],
+        {"item": params["item"]},
+        {**params, "turnId": "turn-2"},
+        {**params, "threadId": "x" * 257},
+    ]
+    others = [line(method="item/completed", params=found) for found in unread]
+    other = line(method="thread/other", params=params)
+    more = line(method="item/completed", params={**params, "more": "x" * 999})
+    said = [shortened, begun, *others, other, more, shortened]
+    tap, screen = Tap(Pipe([b"".join(said)])), Seen()
+    tap.join(screen)  # type: ignore[arg-type]
+    assert drained(tap) == begun + shortened
+    assert screen.sent == [json.loads(text) for text in said]
+
+
+def test_the_end_of_a_shortening_never_holds_the_program_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Exactly at the bound of what waits for the guest the program goes on, as without the end; and of the ends nobody
+    reads only so many are kept."""
+    monkeypatch.setattr(codex_terminal, "MAX_COMPACTIONS", 2)
+    monkeypatch.setattr(codex_terminal, "POLL_SECONDS", 0.01)
+
+    def about(event: str, number: int) -> bytes:
+        item = {"type": "contextCompaction", "id": f"item-{number}"}
+        return line(method=f"item/{event}", params={"threadId": THREAD, "turnId": "turn-1", "item": item})
+
+    first = line(id=1, result={})
+    pairs = [(about("started", number), about("completed", number)) for number in range(4)]
+    last = line(method="turn/completed", params={})
+    counted = len(b"".join(begun for begun, _ in pairs)) + len(first)
+    monkeypatch.setattr(codex_terminal, "MAX_GUEST_PENDING", counted)
+    gone = threading.Event()
+
+    class Open(Pipe):
+        def read(self, size: int, timeout: float) -> bytes:
+            if not self.said and not gone.wait(0.01):
+                raise TimeoutError
+            return super().read(size, timeout)
+
+    tap, screen = Tap(Open([first + b"".join(b"".join(pair) for pair in pairs) + last])), Seen()
+    tap.join(screen)  # type: ignore[arg-type]
+    assert tap.read(1, 5) == first[:1]  # the guest reads nothing more for now
+    wait_for(lambda: len(screen.sent) == 9)  # all of it was read from the program
+    assert tap._ends_waiting == 2
+    gone.set()
+    expected = [first[1:], *pairs[0], *pairs[1], pairs[2][0], pairs[3][0], last]
+    assert drained(tap) == b"".join(expected)
+    assert (tap._waiting, tap._ends_waiting) == (0, 0)
 
 
 def test_a_client_gets_the_answer_to_its_question_under_its_own_id() -> None:

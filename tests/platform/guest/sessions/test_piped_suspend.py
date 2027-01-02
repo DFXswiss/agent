@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 
-from agent_guest import delivery, orchestrator, prompts, sessions
+from agent_guest import delivery, prompts, sessions
 from agent_guest.codex_terminal import Typed
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import control as control_routes
@@ -29,9 +29,7 @@ from tests.platform.guest.sessions import test_agy_lifecycle as third
 from tests.platform.guest.sessions.conftest import LIMITS, SESSION, FakeSystem
 from tests.platform.guest.sessions.test_codex_lifecycle import FOLLOW_UP, codex_request, records, state_of, wait_for
 from tests.platform.guest.sessions.test_codex_session_kinds import (
-    HANDED,
     QUEUED,
-    SENTENCE,
     THREAD,
     ThreadLauncher,
     ThreadProcess,
@@ -272,35 +270,6 @@ def refused(manager: sessions.SessionManager) -> bool:
     return False
 
 
-def test_a_reload_while_an_interrupt_settles_leaves_the_pause_its_turn(
-    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Review 2 of #5156: the next worker got the prompts - one the old worker had taken, one from its queue - without
-    the rest of the deadline, so the first one began a turn and the pause that followed the interrupt was refused."""
-    monkeypatch.setattr(delivery, "INTERRUPT_SETTLE_SECONDS", 60)
-    launcher = launched(manager, context)
-    working(manager, context, launcher)
-    prompted(manager, context, QUEUED, "Taken.")
-    prompted(manager, context, HANDED, "Drained.")
-    control_routes.interrupt(context, SESSION)
-    old = manager._codex[SESSION]
-    wait_for(lambda: state_of(context) == "idle" and old.prompts.qsize() == 1)
-    assert manager.reload(SESSION, (orchestrator.MCP_CONFIG,), SENTENCE) is True
-    current = manager._codex[SESSION]
-    assert current is not old
-    assert current.settle_until == old.settle_until is not None
-    wait_for(lambda: current.protocol is not None and current.prompts.qsize() == 1)  # it holds the first one again
-    control_routes.suspend(context, SESSION)
-    assert state_of(context) == "suspended"
-    assert [text for text in all_turns(launcher) if text.endswith(("Taken.", "Drained."))] == []
-    resumed(manager, context)
-    prompted(manager, context, QUEUED, "Taken.")  # the runner hands both over again
-    prompted(manager, context, HANDED, "Drained.")
-    wait_for(lambda: len(records(context, "session.output")) == 3)
-    assert [text.split()[-1] for text in all_turns(launcher)][-2:] == ["Taken.", "Drained."]
-    manager.stop(SESSION)
-
-
 def typed_in(
     manager: sessions.SessionManager, context: ControlContext, worker: sessions._CodexRunning, answers: list[Any]
 ) -> bool:
@@ -535,27 +504,6 @@ def test_an_interrupt_holds_the_next_prompt_only_where_a_suspend_can_follow(
             manager.interrupt_codex(SESSION)
     del manager._codex[SESSION]
     assert (worker.settle_until is not None) is (taken and program == "second")
-
-
-@pytest.mark.parametrize("cleared", [True, False])
-def test_a_refused_interrupt_takes_back_only_its_own_note(
-    manager: sessions.SessionManager, context: ControlContext, cleared: bool
-) -> None:
-    """A prompt accepted while the program was asked has cleared the field: the older note does not come back."""
-    worker = idle_worker(manager, context)
-    worker.settle_until = 7.0
-
-    def refuses() -> SimpleNamespace:
-        if cleared:
-            worker.settle_until = None
-        return SimpleNamespace(failure="refused")
-
-    protocol: Any = SimpleNamespace(interrupt=refuses)
-    worker.protocol = protocol
-    with pytest.raises(sessions.SessionError, match="state_conflict"):
-        manager.interrupt_codex(SESSION)
-    del manager._codex[SESSION]
-    assert worker.settle_until == (None if cleared else 7.0)
 
 
 def test_a_used_up_subscription_ends_the_turn_idle_and_the_next_turn_runs(

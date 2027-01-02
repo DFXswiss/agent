@@ -177,6 +177,9 @@ Changed 2027-01-02 by section 1b: the second agent program has a window of its o
 - Each shortening is journaled as `PreCompact` and, once finished, `PostCompact`: the typed one by the guest, one inside a turn from the program's item `contextCompaction` (`item/started`, `item/completed`).
   The source is the schema the pinned 0.166.0 writes with `app-server generate-json-schema`.
   One that failed or was interrupted has no `PostCompact`, so the hub does not take the conversation for one that fits again.
+- The end of a shortening is a notification the guest did not read before, so it uses up no limit of a turn: neither the number of messages (`MAX_MESSAGES`) nor the bytes that may wait for the guest (`MAX_GUEST_PENDING`), and the time the guest needs to note it is not the turn's.
+  The program gets no way around a limit by it: only the end of the shortening that began last is exempt, once, and its beginning counts.
+  At most 256 ends wait for the guest and at most 256 shortenings of one turn are journaled (`MAX_COMPACTIONS`); what goes beyond is left out without an error.
 
 ### 2. A failing hook path ends the session visibly
 - The decision hooks are `UserPromptSubmit`, `PreToolUse`, `Stop` and `StopFailure`.

@@ -43,7 +43,15 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from agent_guest.codex_stdio import COMPACTION_ITEM, MAX_LINE, READ_CHUNK, StdioTransport
+from agent_guest.codex_stdio import (
+    COMPACTION_ITEM,
+    MAX_COMPACTIONS,
+    MAX_LINE,
+    READ_CHUNK,
+    Compaction,
+    CompactionEnds,
+    StdioTransport,
+)
 
 MAX_CLIENT_LINE = 16 * 1024 * 1024
 MAX_TYPED = 256 * 1024
@@ -68,8 +76,8 @@ GUEST_METHODS = frozenset(
         "turn/completed",
     }
 )
-"""The notifications ``CodexStdioSession`` reads, with the end of a shortening (``_for_guest``); every other one is only
-for a screen."""
+"""The notifications ``CodexStdioSession`` reads, with the end of a shortening (``_compaction_end``); every other one is
+only for a screen."""
 WEBSOCKET_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 REFUSED_CODE = -32601
 INVALID_CODE = -32600
@@ -151,11 +159,12 @@ def _encode(message: Mapping[str, Any]) -> bytes:
     return json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "replace")
 
 
-def _for_guest(method: str, params: object) -> bool:
-    """Whether the guest's protocol reads the notification. Of the completed items only a shortening is for it: every
-    other one would only count against the messages it reads in a turn (``codex_stdio.MAX_MESSAGES``)."""
-    item = params.get("item") if method == "item/completed" and isinstance(params, dict) else None
-    return method in GUEST_METHODS or (isinstance(item, dict) and item.get("type") == COMPACTION_ITEM)
+def _compaction_end(ended: Compaction) -> bytes:
+    """The line that tells the guest's protocol the end of a shortening: only its IDs, so nothing else the program
+    writes there can break a bound or the form of a line of the guest."""
+    item = {"type": COMPACTION_ITEM, "id": ended.item_id}
+    params = {"threadId": ended.thread_id, "turnId": ended.turn_id, "item": item}
+    return _encode({"method": "item/completed", "params": params}) + b"\n"
 
 
 def _told_earlier(answer: dict[str, Any]) -> dict[str, Any]:
@@ -345,8 +354,12 @@ class Tap:
     """The pump's: the line the program has begun, as far as it is kept."""
     _long: str = field(default="", init=False)
     """The pump's: where the rest of a begun line past its bound goes, ``guest`` or ``skipped``."""
-    _chunks: deque[bytes] = field(default_factory=deque, init=False)
+    _chunks: deque[tuple[bytes, bool]] = field(default_factory=deque, init=False)
+    """What waits for the guest, each with whether ``MAX_GUEST_PENDING`` counts it: not the end of a shortening."""
     _waiting: int = field(default=0, init=False)
+    _ends: CompactionEnds = field(default_factory=CompactionEnds, init=False)
+    _ends_waiting: int = field(default=0, init=False)
+    """The ends of shortenings in ``_chunks``, at most ``MAX_COMPACTIONS``; one more is left out (``_end_to_guest``)."""
     _ended: Exception | None = field(default=None, init=False)
     _eof: bool = field(default=False, init=False)
     _closed: bool = field(default=False, init=False)
@@ -375,11 +388,14 @@ class Tap:
                 if left <= 0:
                     raise TimeoutError
                 self._ready.wait(left)
-            chunk = self._chunks.popleft()
+            chunk, counted = self._chunks.popleft()
             if len(chunk) > size:
-                self._chunks.appendleft(chunk[size:])
+                self._chunks.appendleft((chunk[size:], counted))
                 chunk = chunk[:size]
-            self._waiting -= len(chunk)
+            elif not counted:
+                self._ends_waiting -= 1
+            if counted:
+                self._waiting -= len(chunk)
             self._ready.notify_all()
             return chunk
 
@@ -448,9 +464,18 @@ class Tap:
         with self._ready:
             while self._waiting > MAX_GUEST_PENDING and not self._closed:
                 self._ready.wait(POLL_SECONDS)
-            self._chunks.append(data)
+            self._chunks.append((data, True))
             self._waiting += len(data)
             self._ready.notify_all()
+
+    def _end_to_guest(self, ended: Compaction) -> None:
+        """Hand on the end of a shortening. Only the guest's note of it needs it, so it takes no room of a message the
+        guest waits for and never holds the program up; past ``MAX_COMPACTIONS`` unread ones it is left out."""
+        with self._ready:
+            if self._ends_waiting < MAX_COMPACTIONS:
+                self._chunks.append((_compaction_end(ended), False))
+                self._ends_waiting += 1
+                self._ready.notify_all()
 
     @staticmethod
     def _owner_of(buffer: bytearray) -> str | None:
@@ -485,7 +510,10 @@ class Tap:
         if isinstance(method, str) and "id" in message:
             self._to_guest(line + b"\n")  # an approval or another request of the program: the guest alone answers
         elif isinstance(method, str):
-            if _for_guest(method, message.get("params")):
+            ended = self._ends.ended(message)
+            if ended is not None:
+                self._end_to_guest(ended)
+            elif method in GUEST_METHODS:
                 self._to_guest(line + b"\n")
             for client in list(self.clients):
                 client.send(line)

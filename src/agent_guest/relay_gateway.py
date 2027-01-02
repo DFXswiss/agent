@@ -293,9 +293,10 @@ def _note(meter: ResponsesMeter, kind: str) -> None:
 
 def _fields(raw: bytes) -> dict[str, Any] | None:
     """The fields of a request body, read as the wire reads it (``wires.Wire.request``, ``routing.parse_json``): None
-    for one that is no JSON object or repeats a field at any depth, which the wire refused already."""
+    for one that is no JSON object or repeats a field at any depth, which the wire refused already. The wire waited its
+    turn for a large one; here the request holds a model-request slot, so it waits for no other one."""
     try:
-        data = parse_json(raw)
+        data = parse_json(raw, gated=False)
     except ValueError:
         return None
     return data if isinstance(data, dict) else None

@@ -7,6 +7,7 @@ Real workers over the scripted program of ``test_codex_terminal.py``; no executa
 from __future__ import annotations
 
 import json
+import sqlite3
 import time
 from collections.abc import Callable
 from typing import Any
@@ -253,6 +254,23 @@ def test_a_typed_shortening_the_program_announces_as_well_leaves_one_pair(window
     turn_of(window, ended("completed", "own-1"))
     wait_for(lambda: state_of(window.context) == "idle")
     assert compactions(window.context) == ["PreCompact", "PostCompact"]
+
+
+def test_a_journal_that_takes_no_note_ends_neither_the_shortening_nor_the_turn(
+    window: Running,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def busy(*_record: object) -> int:
+        raise sqlite3.OperationalError("database is locked")
+
+    append = window.context.journal.append
+    monkeypatch.setattr(window.context.journal, "append", busy)
+    window.program.compacts = [{"result": {}}, started(), ended("completed")]
+    typed(window)
+    turn_of(window, item("started", "one", "own-1"), item("completed", "one", "own-1"), ended("completed", "own-1"))
+    wait_for(lambda: state_of(window.context) == "idle")
+    monkeypatch.setattr(window.context.journal, "append", append)
+    assert compactions(window.context) == []
 
 
 def test_rules_that_cannot_be_noted_end_neither_the_shortening_nor_the_turn(

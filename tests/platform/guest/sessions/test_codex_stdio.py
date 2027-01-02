@@ -26,6 +26,7 @@ from agent_guest.codex_stdio import (
     ProtocolFailure,
     ThreadConfig,
 )
+from agent_guest.codex_terminal import Tap
 from agent_guest.policy import STOP_ERRORS, Policy
 
 THREAD = "thread-1"
@@ -483,6 +484,73 @@ def test_only_the_asked_for_shortening_may_ask_the_model_and_only_while_it_runs(
     transport.items.append(completed(THREAD, TURN_2))
     assert session.turn("prompt-1", "next").failure is None
     assert seen[3:] == [False] * 4
+    assert told == [False, True]
+
+
+def shortened(event: str, number: int = 0, **more: Any) -> bytes:
+    item = {"id": f"item-{number}", "type": codex.COMPACTION_ITEM}
+    params = {"threadId": THREAD, "turnId": TURN_1, "item": item, **more}
+    return encoded({"method": f"item/{event}", "params": params})
+
+
+def shortening_turn(messages: list[bytes], *, tapped: bool, **changes: Any) -> tuple[FailureCode | None, list[bool]]:
+    """How a turn with ``messages`` ended and what the guest noted; ``tapped``: behind the terminal's ``Tap``, as every
+    session of the platform runs."""
+    told: list[bool] = []
+    transport = FakeTransport([*opening(), response(3, {"turn": {"id": TURN_1}}), *messages], blocking=True)
+    found: Any = Tap(transport) if tapped else transport
+    session = opened(found, **{"on_compaction": told.append, **changes})
+    result = session.turn("prompt-1", "next")
+    session.teardown()
+    return code(result.failure), told
+
+
+@pytest.mark.parametrize("tapped", [True, False])
+@pytest.mark.parametrize("count", [1, 3])
+def test_the_end_of_a_shortening_is_no_message_of_the_turns_limit(
+    monkeypatch: pytest.MonkeyPatch, count: int, tapped: bool
+) -> None:
+    """The last message a turn may have is its end, with any number of shortenings; one message more is too many."""
+    messages = [shortened(event, number) for number in range(count) for event in ("started", "completed")]
+    monkeypatch.setattr(codex, "MAX_MESSAGES", count + 1)
+    assert shortening_turn([*messages, completed(THREAD, TURN_1)], tapped=tapped) == (None, [False, True] * count)
+    other = encoded({"method": "item/updated", "params": {}})
+    failure, told = shortening_turn([*messages, other, completed(THREAD, TURN_1)], tapped=tapped)
+    assert (failure, told) == (FailureCode.MESSAGE_LIMIT, [False, True] * count)
+
+
+def test_no_program_sends_without_a_limit_with_shortenings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each end that is not counted has a beginning that is; an end without one counts like every other message."""
+    monkeypatch.setattr(codex, "MAX_MESSAGES", 4)
+    begun = [shortened("started", number) for number in range(5)]
+    assert shortening_turn(begun, tapped=True)[0] == FailureCode.MESSAGE_LIMIT
+    assert shortening_turn([shortened("completed")] * 4, tapped=False) == (FailureCode.MESSAGE_LIMIT, [])
+
+
+def test_only_so_many_shortenings_of_a_turn_are_noted(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(codex, "MAX_COMPACTIONS", 2)
+    messages = [shortened(event, number) for number in range(4) for event in ("started", "completed")]
+    assert shortening_turn([*messages, completed(THREAD, TURN_1)], tapped=False) == (None, [False, True] * 2)
+
+
+def test_what_the_program_adds_to_the_end_of_a_shortening_breaks_no_turn() -> None:
+    """Half a character, which the guest takes in no line of its own."""
+    end = shortened("completed", more="@").replace(b"@", b"\xed\xa0\x80")
+    messages = [shortened("started"), end, completed(THREAD, TURN_1)]
+    assert shortening_turn(messages, tapped=True) == (None, [False, True])
+
+
+def test_the_time_the_guest_takes_to_note_a_shortening_is_not_the_turns() -> None:
+    now = [0.0]
+    told: list[bool] = []
+
+    def slow(done: bool) -> None:
+        told.append(done)
+        now[0] += 5.0
+
+    messages = [shortened("started"), shortened("completed"), completed(THREAD, TURN_1)]
+    changes: dict[str, Any] = {"on_compaction": slow, "clock": lambda: now[0], "turn_timeout": 1.0}
+    assert shortening_turn(messages, tapped=False, **changes)[0] is None
     assert told == [False, True]
 
 

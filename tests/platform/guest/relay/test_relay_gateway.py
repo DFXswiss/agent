@@ -26,7 +26,7 @@ from typing import Any, Self
 
 import pytest
 
-from agent_guest import relay_gateway, responses_usage
+from agent_guest import relay_gateway, responses_usage, routing
 from agent_guest.api_routes import model as model_routes
 from agent_guest.apisock import ApiSockError, AuthLimited
 from agent_guest.gateway import Gateway, append_record, attempted
@@ -1587,6 +1587,22 @@ def test_the_gate_takes_a_body_with_a_repeated_field_for_an_acting_one() -> None
         assert relay_gateway._acts(raw)
         assert not relay_gateway._summary(raw)
         assert not relay_gateway._offers_tools(raw)
+
+
+def test_a_large_request_that_holds_a_slot_waits_for_no_other_ones_reading() -> None:
+    """The gate reads the body while the request holds a model-request slot (`_acts`, `_offers_tools`)."""
+    big = json.dumps({**ACTING, "input": "x" * (routing.LARGE_JSON + 1)}).encode()
+    held = [routing._large_parses.acquire(blocking=False) for _ in range(routing.LARGE_PARSES)]
+    found: list[bool] = []
+    reading = threading.Thread(target=lambda: found.append(relay_gateway._acts(big)), daemon=True)
+    try:
+        assert all(held)
+        reading.start()
+        reading.join(5)
+        assert found == [True]
+    finally:
+        for _ in held:
+            routing._large_parses.release()
 
 
 def test_what_is_the_programs_request_for_a_summary() -> None:

@@ -74,6 +74,9 @@ begins and ``item/completed`` with the same item ID when the conversation is sho
 ``ContextCompactionThreadItem`` in ``v2/ItemStartedNotification.json`` and ``v2/ItemCompletedNotification.json`` of the
 schema the pinned 0.166.0 writes with ``app-server generate-json-schema``, which marks ``thread/compacted`` as
 deprecated. Run against a stand-in provider, that version announced no end of one that failed or was interrupted."""
+MAX_COMPACTIONS = 256
+"""The shortenings of one turn ``on_compaction`` is told of, and the ends of shortenings that wait for the guest at once
+(``codex_terminal.Tap``): a bound of memory and of the journal. What goes beyond it is left out without an error."""
 COMPACTION_SECONDS = 600.0
 """How long after its start a shortening may ask the model (``CodexStdioSession.shortening``): as long as the gateway
 waits for one answer (``relay_gateway.READ_TIMEOUT``)."""
@@ -89,6 +92,45 @@ _MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}")
 def prompt_size(text: str) -> int:
     """The bytes ``text`` takes in a line to the program, escapes included."""
     return len(json.dumps(text, ensure_ascii=False).encode("utf-8", "surrogatepass"))
+
+
+@dataclass(frozen=True)
+class Compaction:
+    """A shortening the program announces as an item of a turn."""
+
+    thread_id: str
+    turn_id: str
+    item_id: str
+
+    @classmethod
+    def of(cls, params: object) -> Compaction | None:
+        """The shortening a notification is about; None for every other item."""
+        item = params.get("item") if isinstance(params, dict) else None
+        if not isinstance(params, dict) or not isinstance(item, dict) or item.get("type") != COMPACTION_ITEM:
+            return None
+        ids = (params.get("threadId"), params.get("turnId"), item.get("id"))
+        found = [value for value in ids if isinstance(value, str) and _PROTOCOL_ID_RE.fullmatch(value)]
+        return cls(*found) if len(found) == len(ids) else None
+
+
+@dataclass
+class CompactionEnds:
+    """Tells the end of an announced shortening from every other message. It is charged to no limit of a turn's
+    messages, bytes or time, and that gives the program no way around one: each belongs to one beginning, which is
+    charged."""
+
+    _begun: Compaction | None = None
+
+    def ended(self, message: Mapping[str, Any]) -> Compaction | None:
+        """The shortening ``message`` ends, if it is the one that began last; every message is shown once, in order."""
+        method = message.get("method")
+        if "id" in message or method not in ("item/started", "item/completed"):
+            return None
+        found = Compaction.of(message.get("params"))
+        if found is None or (method == "item/completed" and found != self._begun):
+            return None
+        self._begun = found if method == "item/started" else None
+        return None if method == "item/started" else found
 
 
 class FailureCode(StrEnum):
@@ -270,8 +312,12 @@ class _ActiveTurn:
     asks_until: float | None = None
     """Until when this exchange may ask the model for the shorter conversation (``CodexStdioSession.shortening``); None
     for a turn, and from the first interrupt on."""
-    compaction: str | None = None
-    """The item of a shortening the program began inside this turn and has not completed (``_note_compaction``)."""
+    compaction: Compaction | None = None
+    """The shortening the program began inside this turn and has not completed (``_note_compaction``)."""
+    compactions: int = 0
+    """The shortenings of this turn ``on_compaction`` was told of, at most ``MAX_COMPACTIONS``."""
+    telling: float = 0.0
+    """Seconds ``on_compaction`` took in this turn: they are not the program's and move its deadline."""
 
 
 @dataclass
@@ -302,6 +348,7 @@ class CodexStdioSession:
     _call_lock: threading.Lock = field(default_factory=threading.Lock, init=False)
     _write_lock: threading.Lock = field(default_factory=threading.Lock, init=False)
     _buffer: bytearray = field(default_factory=bytearray, init=False)
+    _ends: CompactionEnds = field(default_factory=CompactionEnds, init=False)
     _next_request_id: int = field(default=1, init=False)
     _thread_id: str | None = field(default=None, init=False)
     _opened: OpenResult | None = field(default=None, init=False)
@@ -679,7 +726,8 @@ class CodexStdioSession:
                             failure = ProtocolFailure(FailureCode.CALLBACK_FAILED)
                             return self._finish_turn(active, failure, truncated=truncated, terminal=True)
                 continue
-            self._note_compaction(active, method, params)
+            if method == "item/started":
+                self._note_compaction(active, Compaction.of(params), done=False)
             if method == "turn/completed":
                 if not self._matches(params, active):
                     continue
@@ -703,20 +751,23 @@ class CodexStdioSession:
         failure = ProtocolFailure(FailureCode.MESSAGE_LIMIT)
         return self._finish_turn(active, failure, truncated=truncated, terminal=True)
 
-    def _note_compaction(self, active: _ActiveTurn, method: object, params: object) -> None:
-        """Tell ``on_compaction`` when the notification is a shortening inside a turn, each beginning and each end
-        once: an end counts only for the one that began last, so one that failed has none."""
-        if active.asked or self.on_compaction is None or method not in ("item/started", "item/completed"):
+    def _note_compaction(self, active: _ActiveTurn | None, found: Compaction | None, *, done: bool) -> None:
+        """Tell ``on_compaction`` of a shortening inside the turn ``active``, each beginning and each end once: an end
+        counts only for the one that began last, so one that failed has none."""
+        if active is None or active.asked or self.on_compaction is None or found is None:
             return
-        item = params.get("item") if isinstance(params, dict) and self._matches(params, active) else None
-        item_id = item.get("id") if isinstance(item, dict) and item.get("type") == COMPACTION_ITEM else None
-        if not isinstance(item_id, str):
+        if (found.thread_id, found.turn_id) != (active.thread_id, active.turn_id):
             return
-        done = method == "item/completed"
-        if (active.compaction == item_id) is not done:
+        if (active.compaction == found) is not done:
             return  # begun already, or the end of one that is not the last
-        active.compaction = None if done else item_id
+        if not done:
+            if active.compactions >= MAX_COMPACTIONS:
+                return
+            active.compactions += 1
+        active.compaction = None if done else found
+        began = self.clock()
         self.on_compaction(done)
+        active.telling += self.clock() - began
 
     def _finish_turn(
         self,
@@ -781,6 +832,9 @@ class CodexStdioSession:
         return ProtocolFailure(FailureCode.MESSAGE_LIMIT)
 
     def _read_message(self, deadline: float) -> dict[str, Any] | ProtocolFailure:  # noqa: PLR0911, PLR0912
+        """The next message. The end of a shortening is noted here and never returned, so no count of messages has it
+        (``CompactionEnds``)."""
+        active = self._active
         while True:
             newline = self._buffer.find(b"\n")
             if newline >= 0:
@@ -800,10 +854,14 @@ class CodexStdioSession:
                     return ProtocolFailure(FailureCode.INVALID_MESSAGE)
                 if not isinstance(value, dict):
                     return ProtocolFailure(FailureCode.INVALID_MESSAGE)
+                ended = self._ends.ended(value)
+                if ended is not None:
+                    self._note_compaction(active, ended, done=True)
+                    continue
                 return value
             if len(self._buffer) > MAX_LINE:
                 return ProtocolFailure(FailureCode.LINE_TOO_LARGE)
-            remaining = deadline - self.clock()
+            remaining = deadline + (0.0 if active is None else active.telling) - self.clock()
             if remaining <= 0:
                 return ProtocolFailure(FailureCode.TIMEOUT)
             try:

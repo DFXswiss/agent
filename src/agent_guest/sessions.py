@@ -156,6 +156,7 @@ import queue
 import re
 import secrets
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -1680,9 +1681,10 @@ class SessionManager:
         """A shortening of the second program's conversation begins or, ``done``, made it shorter: journaled as the
         first program's hooks do it, which the second has not. The hub then leaves a session alone whose last turn was
         refused as too long (``agent_hub.sessions.overflow``), and a conversation on old rules gets the current ones
-        again (``compacted``). One that failed or was interrupted has only its beginning. Nothing here ends the turn."""
+        again (``compacted``). One that failed or was interrupted has only its beginning. Nothing here ends the turn,
+        also no journal that is full or busy just then."""
         body = {"event": "PostCompact" if done else "PreCompact", "decision": "none"}
-        with contextlib.suppress(JournalError):
+        with contextlib.suppress(JournalError, sqlite3.Error):
             self.context.journal.append("session.hook", body, session_id)
         if done:
             try:
@@ -2014,8 +2016,7 @@ class SessionManager:
     def interrupt_codex(self, session_id: str) -> None:
         """End the running turn of a piped program. The worker of one that can be suspended (``suspend_piped``) then
         holds the next registered prompt for a moment (``_settle``), noted before the program is asked because the turn
-        may end at once; the third program's goes on at once, as no suspend can follow. A refused interrupt takes back
-        only its own note: a prompt accepted or a turn ended meanwhile has decided it anew."""
+        may end at once; the third program's goes on at once, as no suspend can follow."""
         with self._lock:
             running = self._codex.get(session_id)
             if running is None or running.protocol is None:
@@ -2023,11 +2024,9 @@ class SessionManager:
             protocol, before = running.protocol, running.settle_until
             if self.agent_kind(session_id) in PANE_RUNTIMES:
                 running.settle_until = self._settled_at()
-            noted = running.settle_until
         if protocol.interrupt().failure is not None:
             with self._lock:
-                if running.settle_until == noted:
-                    running.settle_until = before
+                running.settle_until = before
             raise SessionError("state_conflict")
 
     def suspend_piped(self, session_id: str) -> None:
@@ -2166,11 +2165,10 @@ class SessionManager:
         server); the first prompt carries the notice with ``sentence``. Like the first program's: a new token, the
         state stays (nothing journaled), ``agent_ended`` and ``agent_starting`` are emitted. ``False`` when the session
         is neither idle nor waits for its first prompt (``waits_fresh``), has no thread yet, is being stopped or its
-        worker is unknown. A deadline after an ``interrupt`` (``settle_until``) goes on with the next worker, which
-        holds the prompts that waited (``_launch_next``). What a person typed and no turn has yet is refused in the
-        terminal, which closes. A thread that has had no turn has no rollout, and the program refuses to resume it (a
-        moved orchestrator, whose prompt the runner holds until the import): the new unit then starts a new thread,
-        whose ID replaces the old one (``_codex_thread``)."""
+        worker is unknown. What a person typed and no turn has yet is refused in the terminal, which closes. A thread
+        that has had no turn has no rollout, and the program refuses to resume it (a moved orchestrator, whose prompt
+        the runner holds until the import): the new unit then starts a new thread, whose ID replaces the old one
+        (``_codex_thread``)."""
         with self._lock:
             session = self.context.state.session(session_id)
             running = self._codex.get(session_id)
@@ -2258,8 +2256,6 @@ class SessionManager:
             handed, replaced.handed = list(replaced.handed), []
             current = self._codex[session_id]
             current.interrupted = interrupted
-            # the rest of it: a pause may still follow the interrupt and comes before these prompts (`suspend_piped`)
-            current.settle_until = replaced.settle_until
             for waiting in handed:
                 current.queued.add(waiting[0])
                 current.prompts.put(waiting)
