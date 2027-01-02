@@ -38,7 +38,7 @@ The database therefore grows; section 6 says how to size the disk.
   - Where: `storage-cleanup --apply --class terminal` (section 3), `hub.prune_terminal`
   - What is kept: nothing: a recorded exception to E-66 until the owner decides between E-46 and E-66
 - Data: Hook and read records of a session (`session.hook`, `platform.read`)
-  - Bound of the live table: 14 days after the hub stored them ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md))
+  - Bound of the live table: 14 days after the hub stored them ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)); no new `platform.read` is stored, and the runner sends of the hooks only refusals, faults, turn ends and accepted prompts
   - Where: job `storage.event_retention` (every minute, at most 2,000 events a pass, only events the audit job counted), `hub.prune_expired_events`
   - What is kept: the counts in `event_pruned`, and in the audit `hook.denied` (a tool call refused before it ran: tool and rule number, not the reason text) and `read.session.<tool>`
 - Data: Commands and states of work VMs (`workvm.run`, `workvm.state`)

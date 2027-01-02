@@ -70,6 +70,7 @@ test('@E2E-34 @R-10.5 @R-10.8 @R-P.5 @needs-vm with the hooks failing, managed s
       ['Bash', true],
     ]);
     const hooks = await taskBodies(page, orchestrator, onboarded, task, 'session.hook');
+    // a hook that failed carries a reason, so it reaches an event although it decided nothing (ADR-3022)
     expect(hooks.filter((body) => body.event === 'PreToolUse').length).toBeGreaterThan(0);
     expect(hooks.filter((body) => body.decision !== 'none')).toEqual([]);
     expect(await auditRows(orchestrator, task, 'hook.denied')).toEqual([]);

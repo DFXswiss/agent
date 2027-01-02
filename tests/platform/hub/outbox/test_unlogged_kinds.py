@@ -1,5 +1,6 @@
-"""U-HUB-outbox-unlogged (ADR-3022, `agent_hub.outbox.process` rule 3a): work VMs are not logged. A runner from before
-that rule still pushes `workvm.run` and `workvm.state`; the hub acknowledges them and keeps nothing but the receipt."""
+"""U-HUB-outbox-unlogged (ADR-3022, `agent_hub.outbox.process` rule 3a): work VMs are not logged, and a read of a
+session is audited as `read.session.<tool>` alone. A runner still pushes `platform.read`, one from before the rule
+also `workvm.run` and `workvm.state`; the hub acknowledges them and keeps nothing but the receipt."""
 
 from __future__ import annotations
 
@@ -16,7 +17,8 @@ AUDITED = ("event.append", "event.append_batch", "outbox.rejected")
 
 
 def _event(outbox: Outbox, session: str, kind: str) -> Json:
-    return outbox.scene.session_event(outbox.device, session, kind)
+    ref = session if kind == "platform.read" else ""
+    return outbox.scene.session_event(outbox.device, session, kind, ref=ref)
 
 
 def _stored(outbox: Outbox) -> list[tuple[str, int]]:
@@ -29,8 +31,8 @@ def _audited(outbox: Outbox) -> int:
     return int(outbox.desk.rows("SELECT count(*) FROM hub.audit WHERE action = ANY(%s)", list(AUDITED))[0][0])
 
 
-def test_the_kinds_are_those_of_a_work_vm() -> None:
-    assert KINDS == ["workvm.run", "workvm.state"]
+def test_the_kinds_are_those_of_a_work_vm_and_the_reads() -> None:
+    assert KINDS == ["platform.read", "workvm.run", "workvm.state"]
 
 
 @pytest.mark.parametrize("kind", KINDS)

@@ -5,8 +5,8 @@
 // its task, messages and task whiteboard are refused `not_found` and `list_workgroups` names it with `my_access` null -
 // although the owner, the org's only member and an admin, may read every workgroup and the device serves that one
 // (the task ran there). The refusals are audited `denied` with that workgroup. Every read is audited at the
-// hub (`read.session.<tool>`, naming the workgroup read) and written as an encrypted `platform.read` event of the task
-// (tool, arguments, result count). Runs on T1.
+// hub (`read.session.<tool>`, naming the workgroup read); the hub stores no `platform.read` event beside it (ADR-3022).
+// Runs on T1.
 import { readFileSync } from 'node:fs';
 import { expect, test } from '../fixtures/test.ts';
 import { expectNoPlaintext } from '../fixtures/guest.ts';
@@ -233,13 +233,13 @@ test('@E2E-19 @R-8.7 @R-8.8 @R-8.9 @R-P.5 @needs-vm the session reads its own wo
   for (const index of [14, 15, 16])
     expect(value(index)).toEqual({ error: 'not_found', message: 'There is no such task you can read.' });
 
-  // Every read is audited and written as a platform.read event of the task (03-api.md section 8), get_notifications
-  // too: the guest answers it from the session's own pings and journals the read (platform.read, KOR-07).
+  // Every read is audited (03-api.md section 8), get_notifications too: the guest answers it from the session's own
+  // pings and journals the read (KOR-07). The hub stores no `platform.read` event beside the audit (ADR-3022).
   const audit = await orchestrator.hubQuery<{
     action: string;
     result: string;
     session_id: string;
-    detail: { read_wg_id?: string | null; triggered_by?: string | null };
+    detail: { result_count: number; read_wg_id?: string | null; triggered_by?: string | null };
   }>(
     `SELECT action, result, session_id, detail FROM hub.audit WHERE task_id = '${uuid(task)}' AND action LIKE 'read.session.%' ORDER BY seq`,
   );
@@ -255,17 +255,16 @@ test('@E2E-19 @R-8.7 @R-8.8 @R-8.9 @R-P.5 @needs-vm the session reads its own wo
     ['read.session.get_task_messages', 'denied', research, own!.owner_id],
     ['read.session.get_whiteboard', 'denied', research, own!.owner_id],
   ]);
-  const events = await taskBodies(page, orchestrator, onboarded, task, 'platform.read');
-  expect(events.map((body) => body.tool).sort()).toEqual([...READS].sort());
-  expect(audit.find((row) => row.action === 'read.session.get_notifications')?.result).toBe('ok');
-  expect(events.find((body) => body.tool === 'get_notifications')).toEqual({
-    tool: 'get_notifications',
-    arguments: {},
-    result_count: 0,
+  expect(await taskBodies(page, orchestrator, onboarded, task, 'platform.read')).toEqual([]);
+  expect(audit.find((row) => row.action === 'read.session.get_notifications')).toMatchObject({
+    result: 'ok',
+    detail: { result_count: 0 },
   });
   const tools = await taskBodies(page, orchestrator, onboarded, task, 'session.tool');
   expect(tools.filter((tool) => tool.name === 'mcp__platform__get_notifications')).toHaveLength(1);
-  expect(events.find((body) => body.tool === 'list_members')).toMatchObject({ result_count: expect.any(Number) });
+  expect(audit.find((row) => row.action === 'read.session.list_members')?.detail.result_count).toEqual(
+    expect.any(Number),
+  );
   expect(
     await orchestrator.hubQuery(
       `SELECT seq FROM hub.audit WHERE task_id = '${uuid(foreign)}' AND session_id = '${uuid(session!.id)}'`,

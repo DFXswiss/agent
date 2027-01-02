@@ -51,6 +51,14 @@ It also amends [ADR-080](080-test-runs-as-operations.md), [ADR-325](325-dedicate
    The reason text of a refusal and every other hook record are gone after the 14 days.
    The job `storage.event_retention` removes older ones every minute, only once the audit job counted them, and books them in `hub.event_pruned`, so a restore still proves that nothing else is missing.
    There is no placeholder.
+   Amendment of 2027-01-01: the hub stores no new `platform.read` and the runner sends no routine hook record any more.
+   - The hub acknowledges a `platform.read` a runner sends and keeps nothing of it, as it does with the records of a work VM.
+     It was a second record of a read the audit holds as `read.session.<tool>`, and it shows in no view.
+     It also named the arguments of the read, which the audit does not hold; most of them stay in the `session.tool` event of the call, the page and the filter of the checks of `get_task` do not.
+   - The runner turns a `session.hook` record into an event only when it says something: a refusal (`deny`, `block`), a record with a reason such as a fault, the end of a turn (`Stop`, `StopFailure`) and an accepted prompt (`UserPromptSubmit`).
+     The summary of the allowed tool calls and every other hook without a refusal is not sent, so the full view no longer shows them; the tool calls themselves are `session.tool` events.
+     The body of a hook record is encrypted, so the hub cannot tell a routine one from a refusal: this part needs the update of the runner, and an older runner's records go after 14 days as before.
+   - The audit `hook.denied`, the facts of a compaction (`session.context_fact`) and the hook counters of the monitoring stay: they come from the guest's own records.
 4. **The rules stand in the database.**
    Each removal has one function with the owner's rights, and the append-only guard lets a row go only through it and only when the rule names the row (migration `20261226200100_bounded_retention`).
    Each statement removes a small fixed number of rows, so it stays within the bound of [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md).

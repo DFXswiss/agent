@@ -113,10 +113,11 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    (`ItemContext.unwritten`). A device whose queue is late reports many steps of sessions the hub ended meanwhile, and
    each of them ran its part twice under the lock the whole hub waits for. The rows such an item locked stay locked to
    the part's commit, as those of an item that is taken.
-3a. **Kinds that are no longer kept.** A new `event` item of a kind of `UNLOGGED_KINDS` (work VMs are not logged,
-   ADR-3022) is acknowledged `ok` with its receipt and leaves nothing else: it is neither checked nor stored, no
-   handler runs, no scope head is taken for it and it ends no part. A runner from before that rule still sends such
-   items; refusing them would write an audit row each and keep the push from rule 2a.
+3a. **Kinds that are no longer kept.** A new `event` item of a kind of `UNLOGGED_KINDS` (work VMs are not logged and
+   the audit holds every read of a session, ADR-3022) is acknowledged `ok` with its receipt and leaves nothing else:
+   it is neither checked nor stored, no handler runs, no scope head is taken for it and it ends no part. Every runner
+   sends `platform.read`, one from before that rule also the others; refusing them would write an audit row each and
+   keep the push from rule 2a.
 3b. **Tasks once.** The tasks of the operation steps and of the session transitions the part applied, and of the waiting
    prompts it withdrew or the guest refused (ADR-4783), are settled after its last item, each once and all together
    (`ItemContext.settles` and `PushContext.owed`, `agent_hub.sessions.taskstate.settle_all`): behind the audit lock
@@ -590,8 +591,9 @@ Candidates = list[tuple[int, dict[str, Any]]]
 """The parsed `event` items of a part, each with its `origin_seq`, in request order."""
 
 
-UNLOGGED_KINDS = frozenset({"workvm.run", "workvm.state"})
-"""The event kinds a push may still carry but the hub no longer keeps (rule 3a, ADR-3022). Their stored events stay and
+UNLOGGED_KINDS = frozenset({"platform.read", "workvm.run", "workvm.state"})
+"""The event kinds a push may still carry but the hub no longer keeps (rule 3a, ADR-3022): the records of a work VM, and
+`platform.read`, a second record of a read the audit holds as `read.session.<tool>`. Their stored events stay and
 stay readable, so the kinds stay in the kind matrix (`agent_hub.log.events`)."""
 
 

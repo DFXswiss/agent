@@ -10370,6 +10370,7 @@ Events written before 2026-12-12 keep their content (E-66); the contracts accept
   - Body: journal bodies (§7.2); `session.status` = `{state,reason,details?}` for errors and states, or `{state:"waiting",waiting_for,operation_id,operation_type,repo?,for_user?,until}` while the runner holds an operation of the session for the task owner (§9, KOR-25, HOT-14, ADR-636):
     `waiting_for` `github_connection` (the owner has no usable GitHub connection) or `github_access` (the owner's connection does not reach the repository, KOR-65: with `next {action, owner, url?}`, the one step, `url` built by the runner from its configured GitHub web URL); `for_user` = the task owner (05-runner.md §12 step 3; an older runner named the person who gave the instruction);
     `repo` is left out for types without one; `until` = receipt + 15 min; only platform-checked values, never text of the session; or `{state:"skills",outcome,origin,repo,ref,manifest,sha,skills,error}`: the organization's skill set of one start of the session (ADR-433 §5), loaded with the commit it was pinned to and the names of the skills, or failed with its `skill_error`
+    of `session.hook` the runner sends only refusals, records with a reason, turn ends (`Stop`, `StopFailure`) and accepted prompts (`UserPromptSubmit`) (ADR-3022 point 3)
 - Kind: `operation.params`
   - Body: `{operation_id,type,params,idempotency_key?}`; `params` in the stored form ("Stored forms" above)
 - Kind: `operation.result`
@@ -10377,6 +10378,7 @@ Events written before 2026-12-12 keep their content (E-66); the contracts accept
     `result` in the stored form ("Stored forms" above)
 - Kind: `platform.read`
   - Body: `{tool,arguments,result_count}`
+    The hub acknowledges it and stores nothing of it: the audit holds the read as `read.session.<tool>` ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) point 3)
 - Kind: `ci.check`
   - Body: `{repo,number,sha,check,state,reason,check_id,job_id,queued_at,started_at,ended_at,duration_ms,exit_code,summary,log}`: one state of one check of a pull request head on the platform's own CI, written by the CI area of the device that runs it whenever the state changes (`held` waiting for Review 1, `queued`, `running`, `passed`, `failed`, `timed_out`, `cancelled`, `error`, `superseded`;
     `reason` a closed code or null; `log` the log reference of the ended check, `{bytes, kept: "nowhere"}`: the complete output goes with the check's VM, the hub stores no full log - ADR-080, addendum of 2026-12-12; an event written before names `{object_id, bytes, stored_bytes, truncated}`, the encrypted log of `04-crypto.md` §4.12 with its `ref` the `job_id`);

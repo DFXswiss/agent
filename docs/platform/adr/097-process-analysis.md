@@ -157,8 +157,8 @@ view, and a figure that is not of a workgroup cannot be bound to the read scope.
   Nothing is cut silently: an unknown error code becomes null, dropped or cut groups set
   `truncated`.
 - **Audit.**
-  Every call is a `read.session.<tool>` audit row with `read_wg_id` and `triggered_by` and a `platform.read`
-  event (03-api.md §8), the refusals included; the hub writes its read log `read.device.workgroup.<resource>` for each
+  Every call is a `read.session.<tool>` audit row with `read_wg_id` and `triggered_by`
+  (03-api.md §8), the refusals included (no `platform.read` event beside it since 2027-01-01, ADR-3022); the hub writes its read log `read.device.workgroup.<resource>` for each
   device route.
   So the read log names who read what and on whose instruction.
   Update (ADR-063 §3 addendum,

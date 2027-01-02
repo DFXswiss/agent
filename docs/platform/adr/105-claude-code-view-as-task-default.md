@@ -136,7 +136,8 @@ Decision:
   Claude Code, rendered by the web client; no terminal emulator, no stored screen, no pictures.
 - One source: the tab and the chat render the same timeline (`selectTimeline`).
   The tab is the full view: it also
-  shows every hook decision and the summaries of the routine hook calls, which the chat leaves out (only `deny`).
+  shows every stored hook record, which the chat leaves out (only `deny`).
+  Since 2027-01-01 the runner stores no routine hook and no summary of them (ADR-3022), so the tab no longer shows these.
 - Live and usable: new events appear as they arrive; the one input at the bottom sends a signed prompt, as the chat
   does (the text message of a local session's starter, `session.input` of
   [ADR-308](308-local-agent-desktop-launcher.md), is gone with the local session, [ADR-484](484-cloud-task-window.md)).
