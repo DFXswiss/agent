@@ -343,7 +343,7 @@ chosen by the workflow author and are therefore **no security boundary**.
 Every class has its own runner
 group (with repository and workflow policies), its own scale set and its own VM pool; classes share no labels and no
 writable cache.
-"VM pool" means separate warm VMs and slot accounts per class; the devices below them are the one
+"VM pool" means separate VMs and slot accounts per class, each VM made on demand and none kept in reserve ([ADR-5856](../adr/5856-no-warm-vm-pool.md)); the devices below them are the one
 shared pool of [E-35](../KONZEPT.md#e-35) and [E-36](../KONZEPT.md#e-36) (§6.6).
 
 - Class: **U** untrusted
@@ -410,7 +410,7 @@ shared pool of [E-35](../KONZEPT.md#e-35) and [E-36](../KONZEPT.md#e-36) (§6.6)
   - Task: Holds the key of the app "DFX Agent" (§17.9); signs app JWTs; the key never enters a VM or the hub
 - Component: VM manager
   - Runs on: Pool device (runner area of `agent-runner`, reusing the work VM machinery)
-  - Task: Pool, APFS clone, slot account, pf anchor, start, handover, teardown, sweep (`13-work-vm.md` §6, §7)
+  - Task: APFS clone, slot account, pf anchor, start, handover, teardown, sweep (`13-work-vm.md` §6, §7)
 - Component: Admission
   - Runs on: Pool device, one per device for all workload kinds
   - Task: CPU, RAM, disk and macOS VM budget of the device (§6.6); no VM of any kind starts without it
@@ -435,7 +435,7 @@ shared pool of [E-35](../KONZEPT.md#e-35) and [E-36](../KONZEPT.md#e-36) (§6.6)
  │      │ 1 job assigned (class X)                                        │ │
  │      ▼                                                                 │ │
  │ admission: capacity was reserved before the job was taken (§6.6)        │ │
- │ VM manager: 2 take pool VM / APFS clone of the CI image                 │ │
+ │ VM manager: 2 APFS clone of the CI image                                │ │
  │             3 start in slot account, pf anchor fail-closed              │ │
  │             4 wait for boot, SSH over vsock                             │ │
  │             5 JIT config on stdin → run.sh (never argv, never cloud-init)│ │
@@ -449,10 +449,7 @@ shared pool of [E-35](../KONZEPT.md#e-35) and [E-36](../KONZEPT.md#e-36) (§6.6)
  └─────────────────────────────────────────────────────────────────────────┘
 ```
 
-- Pool: at most **one** warm, unassigned clone of a current CI image per device in total, not one per class, like
-  the work VM pool (`13-work-vm.md` §7); it is taken for the class it was cloned for and refilled for the class the
-  controller expects next.
-  Its RAM counts in the device admission (§6.6) and it gives way first.
+- On demand: a CI VM is cloned for its job, and a device keeps no clone of a CI image in reserve ([ADR-5856](../adr/5856-no-warm-vm-pool.md)).
   A VM never serves
   two jobs.
 - Handover: the JIT configuration goes after boot over vsock SSH on stdin, never in argv or cloud-init; the work
@@ -465,7 +462,7 @@ shared pool of [E-35](../KONZEPT.md#e-35) and [E-36](../KONZEPT.md#e-36) (§6.6)
   (`13-work-vm.md` §12.2); a failed deletion stays `deleting` and is retried by the sweep every minute
   (`13-work-vm.md` §7).
   CI VMs use their own name prefix, and the sweep also removes the GitHub runner registration.
-- Reusable: APFS clone, warm pool, FIFO, deletion in `finally` (`13-work-vm.md` §7, §12.2).
+- Reusable: APFS clone, FIFO, deletion in `finally` (`13-work-vm.md` §7, §12.2).
   Slot accounts and pf
   (`13-work-vm.md` §6) are reusable only with the changes of §9.3 (accounts and their pf/wrapper/sudoers entries per
   job instead of a fixed installed set).
@@ -566,13 +563,13 @@ beste ergebnis wenn wir denen den vorrang geben die noch nicht viele plätze hab
 
 - Resource: RAM
   - Budget of a device: Physical RAM − the host's base need (4 GiB measured, or `MEMORY_RESERVE_MIB`; 05 §1.3.1)
-  - Counted per VM: Configured memory plus the VM's host share (its Lima helper, about 0.2 GiB), from `starting` until the VM is stopped or deleted; warm pool entries count
+  - Counted per VM: Configured memory plus the VM's host share (its Lima helper, about 0.2 GiB), from `starting` until the VM is stopped or deleted
 - Resource: CPU
   - Budget of a device: Enough cores really idle (Release 44, 05-runner.md §3.8): the host's reserve of about 1–2 cores for macOS, the runner and the VMs' I/O (or what `CPU_LOAD_MAX_PERCENT` leaves) and 1 core for a session's start, above the 1 core the CI VM's boot takes
   - Counted per VM: Configured vCPUs
 - Resource: Disk
   - Budget of a device: the measured free disk the hub allocates once with its reservations (no volume quota since #1855) − reserve for image generations
-  - Counted per VM: Allocated disk or profile size, plus the pool entry reserve (`13-work-vm.md` §7)
+  - Counted per VM: Allocated disk or profile size (`13-work-vm.md` §7)
 - Resource: macOS VMs
   - Budget of a device: 2 (§8.4)
   - Counted per VM: 1 per macOS VM of any purpose; Linux VMs of any kind 0 [APPLE-FORUM]
@@ -613,10 +610,10 @@ all start.
    is admitted: RAM after the host reserve, CPU, disk, at most 2 macOS VMs per Mac.
 2. A session refused for lack of capacity keeps its place (its age) while the hub places its next attempt, at most a
    short hold; if it fits on another device, the hub may place it there.
-3. What may give way, in this order: the warm pool entry of CI, other warm pool entries, idle agent VMs under the
+3. What may give way: idle agent VMs under the
    existing idle rule ([05 §3.7](05-runner.md#37-work-vm-slots-adr-059-addendum-4)): stopped, disk kept, started
    again on demand.
-   Whether CI demand may trigger the last step: D-22.
+   Whether CI demand may trigger that step: D-22.
 4. A request that does not fit **waits; the budget is not exceeded**.
    A CI check that does not fit on its controller's device goes to an eligible device of its workgroup with room (ML-20, §18.1a); it waits only while no such device has room (or while the switch `ci_check_anywhere` is off).
    CI jobs wait at GitHub (at most 24 h, §3.1): the controller takes a job only for capacity it has reserved, because an untaken job is queued again after 60 s (§3.1).
@@ -634,9 +631,8 @@ all start.
   a kind with many active instances always goes after one with few.
 - One wide workflow (matrix) counts as many jobs and as many active instances.
 
-**Pool.**
-At most one warm VM per device in total (§6.2), not one per kind or class.
-A device keeps it only while the hub's switch `warm_vm_pool` is on ([ADR-1824](../adr/1824-vms-only-on-demand-the-warm-reserve-behind-a-switch.md)); otherwise every VM is created on demand.
+**No reserve.**
+Every VM is created on demand, of whatever kind or class ([ADR-5856](../adr/5856-no-warm-vm-pool.md)).
 
 **Visible.**
 `agent-runner status` (`runner.status.admission kind= active= waiting=`) and the metrics
@@ -700,7 +696,7 @@ A VM size is the number of CPU cores N, sold in packages of one core with its RA
 The sizes, the RAM and disk of each and the old size names have one source, the package catalogue
 `contracts/vm/packages.json`; the runner reads it through `src/agent_runner/vm_size.py`, and neither the CI code nor
 this section repeats its numbers.
-The same sizes hold for every VM of the platform: session, work, test, browser, subagent and warm-pool VMs and the CI
+The same sizes hold for every VM of the platform: session, work, test, browser and subagent VMs and the CI
 runs for GitHub.
 Every check of `.agent/ci.json` names its `cpus` (section 18.1), a size of the table of the class of the device that
 runs it (class M6: 1, 2, 4, 8, 12; class M5: 1, 2, 4, 8, 16).
@@ -1099,7 +1095,7 @@ The concept of macOS VMs for iOS release builds on any runner device, which take
 - Separation between agent VMs and CI VMs on one device:
   - Slot accounts, Lima homes and pf rules are separate per workload kind and, within CI, per class; an account is
     never reused across them.
-  - Nothing writable is shared: no cache, volume, package proxy store, Docker layer store or warm VM (§9.5).
+  - Nothing writable is shared: no cache, volume, package proxy store, Docker layer store or VM (§9.5).
     CI images
     and the work image are separate images; a clone shares blocks only with its own read-only image.
   - Side channels (shared CPU caches, memory bandwidth, timing of disk and network) remain between VMs of one host.
@@ -1220,7 +1216,7 @@ The concrete assignment to the fleet is kept in the operator's internal infrastr
 - Resource: RAM
   - Requirement: Host reserve (default 32 GiB, [ADR-009](../adr/009-vm-start-under-ten-seconds.md)) plus the agent VMs plus the CI sizes of §7.2 (the package catalogue); RAM figures are no CI capacity: the RAM slots are for both workloads together (budgets per device: [OPS])
 - Resource: Disk
-  - Requirement: Golden, work and CI images with two generations each, warm-pool clones of both workloads, Docker layers per running VM; 50 GiB reserve per pool entry and disk admission against the measured free disk, which the hub alone allocates (`13-work-vm.md` §7, `contracts/changes/DISK-MEASURED.md`); the work volume without a quota since #1855 (`13-work-vm.md` §6.1)
+  - Requirement: Golden, work and CI images with two generations each, Docker layers per running VM; disk admission against the measured free disk, which the hub alone allocates (`13-work-vm.md` §7, `contracts/changes/DISK-MEASURED.md`); the work volume without a quota since #1855 (`13-work-vm.md` §6.1)
 - Resource: Isolation
   - Requirement: Work boundary installed (`13-work-vm.md` §6), CI slot accounts apart from the work slots; for class U the interface boundary of gate U is recommended (§9.3; open, D-7, D-20)
 - Resource: Enrollment

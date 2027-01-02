@@ -26,7 +26,7 @@ build by hand on a platform device makes that device's record wrong: remove the 
    `agent-runner doctor` must be
    green except `golden` (Lima ≥ 2.3, `vz`, store, hub).
 2. `agent-runner image build` (optionally `--claude-version <V>`: must equal the pin, else the build refuses).
-   The golden has the session-VM pool's size, the hub's `decisions.vm_size` (ADR-820), which the daemon keeps in the
+   The golden has the size of the hub's `decisions.vm_size` (ADR-820), which the daemon keeps in the
    home after its first device state; on a device that has not received one yet the build refuses with
    `decision_missing decisions` before anything starts.
    The
@@ -162,10 +162,8 @@ A VM without paused sessions gets no successor (`vm.golden_retired`, ADR-093 add
 and the workgroup's next session start makes its VM.
 A VM whose guest
 is below the runner's minimum (0.3.0) gets no new session once the new golden is ready.
-Pool VMs of the old golden are
-deleted and refilled.
 Watch `agent-runner status` (`runner.status.golden`: VMs per golden; `runner.status.goldens
-vms_unsupported=0`), the device dashboard (pool refilled, VM probe green) and the alert `agent-runner-vm-probe-failed`.
+vms_unsupported=0`), the device dashboard (VM probe green) and the alert `agent-runner-vm-probe-failed`.
 A VM that keeps its old golden says why on the workgroup screen (holds); `agent-platform wg vm-switch` moves one by
 hand.
 

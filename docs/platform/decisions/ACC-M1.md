@@ -1,5 +1,7 @@
 # Decisions of ACC-M1 (acceptance of milestone 1)
 
+Amended by [ADR-5856](../adr/5856-no-warm-vm-pool.md) (2027-01-02): there is no warm pool, so the estimate and the refill that decision 3 names no longer exist.
+
 1. **`agent-hub audit verify` as an operator command.**
    `07-testing.md` §2.1 requires every E2E run to end with "hub
    audit chain verifies"; the orchestrator calls `agent-hub audit verify`, but no package owned that command (HUB-16

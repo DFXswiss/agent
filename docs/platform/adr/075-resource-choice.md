@@ -6,6 +6,7 @@ Amended by [ADR-1284](1284-the-least-strained-device-first.md) (2026-12-15): the
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the size of a session VM the slots are counted from (`VM_CPUS`, `VM_MEMORY_MIB`) is the hub's `vm_size`, sent in the device state's `decisions`.
 Amended by [ADR-2431](2431-multi-session-routes-place-after-the-answer.md) (2026-12-24, ADR-1191): §6: a change of a task's placement (`PUT /v1/tasks/{task}/placement`) stores the choice and answers; the scheduler's worker re-places the waiting sessions of the workgroup right after the answer, by the same rule, and the job `scheduler.reschedule` within 15 s when the worker did not.
 Amended by [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md) and DFXswiss/agent#3088 (2026-12-27, `contracts/changes/VM-SLOTS.md`): `vm_slots_total`, `vm_slots_free`, `sessions_per_vm` and `vms_max` left the heartbeat; the hub drops those of an older runner and bounds no VM's room by them.
+Amended by [ADR-5856](5856-no-warm-vm-pool.md) (2027-01-02): no device has a ready pool VM, so a new VM is always cloned for the workgroup, and `pool_ready` decides nothing.
 
 - [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3), [§5](../KONZEPT.md#k-5), [§8](../KONZEPT.md#k-8)
 - Deviates from DESIGN.md: no

@@ -667,13 +667,9 @@ ADRs exist in both repositories and are cited by number only.
   - As built: A new `ready` golden retires all others at once (no new clones); `image retire` deletes one only when no non-deleted VM references it (`golden_in_use`) and never the current one (`golden_current`) (agent: `src/agent_runner/vm/golden.py:524,782`).
   - Source: agent: decisions/VM-01.md #19
   - Handling: deviation
-- §: §3.2 (pool fill)
-  - As built: Order is reversed: `GET /v1/health` until `unassigned` first, then the sandbox self-test (it needs port 7700) (agent: `src/agent_runner/vm/pool.py:340-345`).
-  - Source: agent: decisions/VM-02.md #3
-  - Handling: as built
 - §: §3.4 (no slot)
-  - As built: If the device has no room for the VM a pool VM is deleted first, then the LRU idle VM of another workgroup is stopped, else `capacity_exhausted` (agent: `src/agent_runner/vm/lifecycle.py:264-286`).
-  - Source: agent: decisions/VM-02.md #11
+  - As built: If the device has no room for the VM the LRU idle VM of another workgroup is stopped, else `capacity_exhausted` (agent: `src/agent_runner/vm/lifecycle.py:264-286`).
+  - Source: agent: decisions/VM-02.md #11; ADR-5856
   - Handling: as built
 - §: §3.5 (lifecycle)
   - As built: An archived workgroup keeps its keys (stays readable); stopped orgs (rollback/fork) keep VM and keys; `cred` keys are deleted only on revocation;
@@ -709,8 +705,8 @@ ADRs exist in both repositories and are cited by number only.
   - Source: agent: decisions/GST-01.md #9
   - Handling: as built
 - §: §4.5 (self-test failure)
-  - As built: The self-test runs as a Lima provisioning unit; a failure or missing result deletes the instance (pool fill) or fails the build; there is no setter for guest health `broken` (agent: `src/agent_runner/vm/pool.py:15-16,64,347`).
-  - Source: agent: decisions/VM-02.md #2
+  - As built: The self-test runs as a Lima provisioning unit; a failure or missing result fails the build; there is no setter for guest health `broken`.
+  - Source: agent: decisions/VM-02.md #2; ADR-5856
   - Handling: as built
 - §: §4.6 item 2, §5.3 rule 4 (path resolution)
   - As built: Paths are resolved by an own per-component resolver like realpath (≤ 40 links; any error ⇒ unresolvable ⇒ deny); the lexical form, `resolve(path)` and `resolve(lexical(path))` must all lie inside (agent: `src/agent_guest/policy.py:20-22`).

@@ -79,9 +79,9 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | Risk | moves | removed | stays | total |
 |---|---|---|---|---|
 | high | 139 | 16 | 4 | 159 |
-| medium | 193 | 29 | 14 | 236 |
-| low | 95 | 24 | 95 | 214 |
-| total | 427 | 69 | 113 | 609 |
+| medium | 191 | 31 | 14 | 236 |
+| low | 94 | 25 | 95 | 214 |
+| total | 424 | 72 | 113 | 609 |
 
 609 items in 1101 modules; 574 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
@@ -142,6 +142,7 @@ On 2027-01-02 two names the guard's lists had held as deciding nothing got the s
 No item and no module line was added, and the figures were counted again from the summary and the module table, which held two module lines more than the counts above said, one of them without an item: 609 items, 1096 module lines, of which 570 name no item.
 On 2027-01-02 the module lines of `src/agent_runner/jsontext.py` and `src/agent_runner/workvm/browser_rules.py`, which #5582 had added to the detail files alone, were added; neither names an item.
 The figures were counted again, with module lines no count above included: 609 items, 1101 module lines, of which 574 name no item.
+On 2027-01-02 #5856 (ADR-5856) removed the warm VM pools from the device: MI-05, VM-21 and WV-16 became "removed", and no item was added.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -1141,7 +1142,7 @@ covers that.
   - Verdict: moves
   - Kind: choose, schedule
   - Where: `src/agent_runner/workvm/capacity.py` `reclaim` (37), `RECLAIM` (44)
-  - Decides: that a workgroup VM that needs memory gets it at once from the warm pool and the idle work VMs, which are stopped for it.
+  - Decides: that a workgroup VM that needs memory gets it at once from the idle work VMs, which are stopped for it.
   - Package: WP-03
 - ID: RV-03
   - Risk: high
@@ -1276,7 +1277,7 @@ covers that.
   - Verdict: moves
   - Kind: choose, rank, fallback
   - Where: `src/agent_runner/vm/lifecycle.py` `VmManager._make_room` (1446), `_give_room` (1388); `src/agent_runner/vm/capacity.py` `lru_victim` (358); `src/agent_runner/vm/records.py` `usage` (248)
-  - Decides: the order pool VM, then idle work VMs, then the least recently used idle VM of another workgroup, and which VM is that victim.
+  - Decides: the order idle work VMs, then the least recently used idle VM of another workgroup, and which VM is that victim.
   - Package: WP-01
 - ID: VM-08
   - Risk: high
@@ -1320,7 +1321,7 @@ covers that.
   - Verdict: moves
   - Kind: local-state, policy-check
   - Where: `src/agent_runner/vm/pool.py` `VmEnv.guest_params` (317), `VmEnv.operator_root_stale` (342), `Pool.purge` (657), `Pool.take` (744)
-  - Decides: whether the runner account has root in every guest (`AGENT_RUNNER_GUEST_OPERATOR_ROOT`, default on for platform devices and off for own devices), and that a pool VM booted with the other value is deleted.
+  - Decides: whether the runner account has root in every guest (`AGENT_RUNNER_GUEST_OPERATOR_ROOT`, default on for platform devices and off for own devices).
   - Package: WP-01
 - ID: VM-30
   - Risk: high
@@ -2404,9 +2405,10 @@ covers that.
   - Package: WP-00
 - ID: MI-05
   - Risk: medium
-  - Verdict: moves
+  - Verdict: removed
   - Kind: choose, schedule, local-state
-  - Where: `src/agent_runner/config.py` `POOL_SIZE` (39), `Config.pool_size` (365), `_INTEGERS` `WORKVM_POOL_SIZE` (154), `TEST_POOL_EMPTY` (407-409); used in `vm/pool.py` (189-202, 635, 655), `vm/lifecycle.py` (1608), `workvm/service.py` (711), `workvm/manager.py` (333, 1873-1982), `lifecycle.py` (120)
+  - Where: removed on 2027-01-02 by #5856 (ADR-5856) with the warm pools; was: `src/agent_runner/config.py` `POOL_SIZE` (39), `Config.pool_size` (365), `_INTEGERS` `WORKVM_POOL_SIZE` (154), `TEST_POOL_EMPTY` (407-409);
+    used in `vm/pool.py` (189-202, 635, 655), `vm/lifecycle.py` (1608), `workvm/service.py` (711), `workvm/manager.py` (333, 1873-1982), `lifecycle.py` (120)
   - Decides: How many ready session VMs (fixed 1) and ready work VMs (0-16, default 1) the device keeps prepared without an order.
   - Package: WP-00
 - ID: MI-08
@@ -2854,9 +2856,9 @@ covers that.
   - Package: WP-01
 - ID: VM-21
   - Risk: medium
-  - Verdict: moves
+  - Verdict: removed
   - Kind: schedule, threshold, measure-decide
-  - Where: `src/agent_runner/vm/pool.py` `Pool.missing` (630), `Pool.refill` (666), `Pool.purge` (647); `src/agent_runner/vm/lifecycle.py` `VmManager.refill` (1604)
+  - Where: removed on 2027-01-02 by #5856 (ADR-5856) with the warm pool; was: `src/agent_runner/vm/pool.py` `Pool.missing` (630), `Pool.refill` (666), `Pool.purge` (647); `src/agent_runner/vm/lifecycle.py` `VmManager.refill` (1604)
   - Decides: that every device keeps one warm VM (0 with `TEST_POOL_EMPTY`), fills at most two at once, only on idle CPU and into room nobody waits for, and deletes pool VMs of another golden or size.
   - Package: WP-01
 - ID: VM-24
@@ -2980,7 +2982,7 @@ covers that.
   - Verdict: moves
   - Kind: estimate, measure-decide
   - Where: `src/agent_runner/workvm/capacity.py` `usage` (21); `manager.py` `WorkVms.idle` (2485)
-  - Decides: which VMs count as giving their room back at once (pool entries; VMs idle for `WORKVM_IDLE_SECONDS` or without a working session, jobs not asked).
+  - Decides: which VMs count as giving their room back at once (VMs idle for `WORKVM_IDLE_SECONDS` or without a working session, jobs not asked).
   - Package: WP-LOAD
 - ID: WV-23
   - Risk: medium
@@ -3995,7 +3997,7 @@ covers that.
   - Verdict: moves
   - Kind: schedule, local-state, measure-decide
   - Where: `src/agent_runner/vm/on_demand.py` `OnDemand.want` (61), `OnDemand.clean_pass` (69); `src/agent_runner/vm/demand.py` `mark` (23); `src/agent_runner/vm/tasks.py` `build_manager` (132-135), `start_build` (139)
-  - Decides: by the device kind `org` and a marker file whether a golden is built at all, when the build starts, and that pool VMs and goldens nobody asked for are deleted.
+  - Decides: by the device kind `org` and a marker file whether a golden is built at all, when the build starts, and that goldens nobody asked for are deleted.
   - Package: WP-02
 - ID: VM-36
   - Risk: low
@@ -4020,9 +4022,9 @@ covers that.
   - Package: WP-04
 - ID: WV-16
   - Risk: low
-  - Verdict: moves
+  - Verdict: removed
   - Kind: schedule, estimate, threshold, fallback
-  - Where: `src/agent_runner/workvm/manager.py` `WorkVms.pool_pass` (1939), `WorkVms._from_pool` (1859)
+  - Where: removed on 2027-01-02 by #5856 (ADR-5856) with the warm pool; was: `src/agent_runner/workvm/manager.py` `WorkVms.pool_pass` (1939), `WorkVms._from_pool` (1859)
   - Decides: how many speculative standard VMs are kept booted, that none is started while a request waits or into the RAM of the last free standard VM, and that an unhealthy entry falls back to a cold clone.
   - Package: WP-03
 - ID: WV-31
@@ -4687,7 +4689,7 @@ covers that.
   - Verdict: stays
   - Kind: local-state, policy-check
   - Where: `src/agent_runner/vm/lifecycle.py` `VmManager.reconcile` (1739), `ensure_vm` (484)
-  - Decides: rows without instance become `deleted`, half-made and non-running pool VMs and unknown `arp-` instances are deleted; a session start that waits 60 s for it fails.
+  - Decides: rows without instance become `deleted`, half-made VMs, the reserve VMs of an earlier runner (ADR-5856) and unknown `arp-` instances are deleted; a session start that waits 60 s for it fails.
   - Package: -
 - ID: VM-35
   - Risk: low
@@ -4764,7 +4766,7 @@ covers that.
   - Verdict: stays
   - Kind: measure-decide, threshold
   - Where: `src/agent_runner/workvm/service.py` `Boundary` (347), `boundary_status` (323); `manager.py` `WorkVms.guard_pass` (2947); `firewall.py` `check` (601); `manager.py` `FLUSH_SECONDS`, `LOCK_SECONDS` (#3112), `HELD_SECONDS`, `STORE_SECONDS`, `END_AGAIN_SECONDS` (#3224)
-  - Decides: ends every VM at once when the host filter does not hold - a session's VM stays stopped with its disk and starts again once it holds, every other VM and pool entry is deleted -, and bears a missing watcher alone for 180 s.
+  - Decides: ends every VM at once when the host filter does not hold - a session's VM stays stopped with its disk and starts again once it holds, every other VM is deleted -, and bears a missing watcher alone for 180 s.
     A VM that ran gets at most 5 s (`FLUSH_SECONDS`) to write its page cache to its disk before its processes end, and the guard waits 1 s at a time (`LOCK_SECONDS`) for the VM's lock.
     It waits at most 30 s in all (`HELD_SECONDS`) for the lock of a VM it ended already, and at most 2 s (`STORE_SECONDS`) for an answer of the store before it goes on without it.
     An answer that comes later still counts, for 30 s, and it tries an end or a listing Lima refused again every 5 s (`END_AGAIN_SECONDS`).

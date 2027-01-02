@@ -226,7 +226,7 @@
 - where: `src/agent_runner/workvm/capacity.py` `usage` (21); `manager.py` `WorkVms.idle` (2485)
 - names: `agent_runner.workvm.capacity:usage`, `agent_runner.workvm.capacity:USAGE`, `agent_runner.workvm.manager:WorkVms.idle`
 - kind: estimate, measure-decide
-- decides: which VMs count as giving their room back at once (pool entries; VMs idle for `WORKVM_IDLE_SECONDS` or without a working session, jobs not asked).
+- decides: which VMs count as giving their room back at once (VMs idle for `WORKVM_IDLE_SECONDS` or without a working session, jobs not asked).
 - inputs: local rows, last use, the idle setting.
 - hub knows today: only the summed result, which its scheduler uses for placement.
 - two devices differ: a device with a short idle time looks roomier, so the hub places more on it and running VMs get stopped.
@@ -252,8 +252,8 @@
 - since #2959 (2026-12-26): `WorkVms.give_back_pass` deletes the stopped VM of a suspended session earlier when it held nothing unsaved (`agent_runner.workvm.unsaved`) and the session's checkpoint is complete; the device decides it, because only it sees the content of the VM, and it only shortens the hub's keep time.
 
 ### WV-16  Warm pool
-- where: `src/agent_runner/workvm/manager.py` `WorkVms.pool_pass` (1939), `WorkVms._from_pool` (1859)
-- names: `agent_runner.workvm.manager:WorkVms.pool_pass`, `agent_runner.workvm.manager:WorkVms._from_pool`, `agent_runner.workvm.manager:POOL_HEALTH_TIMEOUT`, `agent_runner.workvm.manager:Settings.pool_size`, `agent_runner.config:Config.workvm_pool_size`
+- where: removed on 2027-01-02 by #5856 (ADR-5856) with the warm pool; was: `src/agent_runner/workvm/manager.py` `WorkVms.pool_pass` (1939), `WorkVms._from_pool` (1859)
+- names: none since #5856
 - kind: schedule, estimate, threshold, fallback
 - decides: how many speculative standard VMs are kept booted, that none is started while a request waits or into the RAM of the last free standard VM, and that an unhealthy entry falls back to a cold clone.
 - since ADR-1085 (2026-12-14, rule E-84): a pool work VM has 4 cores (the former `standard`), and a request takes it only when it names 4 cores; any other request gets a fresh clone.
@@ -261,8 +261,8 @@
 - hub knows today: `pool_ready` in the capacity report.
 - since ADR-1824 (2026-12-19): the hub decides whether the device keeps a warm work VM at all; its `warm_pool` of the device state keeps no entry while the switch `warm_vm_pool` is off.
 - two devices differ: start times and free RAM differ per device setting.
-- verdict: moves
-- why: the pool target is a demand forecast and belongs to the hub (sent in the desired state); the health check before hand-over stays.
+- verdict: removed
+- why: the warm pool is gone (ADR-5856): every work VM is cloned on demand.
 - adr538: none
 - risk: low
 - since WP-00 (2026-12-21, #1966): the hub sends `decisions.pool.workvm`; `WORKVM_POOL_SIZE` is not read.
@@ -311,7 +311,7 @@
 - names: `agent_runner.workvm.service:Boundary`, `agent_runner.workvm.service:BOUNDARY_TTL`, `agent_runner.workvm.service:WATCHER_GRACE`, `agent_runner.workvm.service:WATCHER_RECHECK`, `agent_runner.workvm.manager:WorkVms.guard_pass`, `agent_runner.workvm.manager:FLUSH_SECONDS`, `agent_runner.workvm.manager:HELD_SECONDS`, `agent_runner.workvm.manager:LOCK_SECONDS`,
   `agent_runner.workvm.manager:STORE_SECONDS`, `agent_runner.workvm.manager:END_AGAIN_SECONDS`, `agent_runner.workvm.firewall:check`, `agent_runner.workvm.firewall:LISTING_READS`, `agent_runner.workvm.firewall:STATE_FRESH_SECONDS`
 - kind: measure-decide, threshold
-- decides: ends every VM at once when the host filter does not hold - a session's VM stays stopped with its disk and starts again once it holds, every other VM and pool entry is deleted -, and bears a missing watcher alone for 180 s.
+- decides: ends every VM at once when the host filter does not hold - a session's VM stays stopped with its disk and starts again once it holds, every other VM is deleted -, and bears a missing watcher alone for 180 s.
 - inputs: `pfctl` reads, the watcher's state file.
 - hub knows today: the audit alarm only.
 - two devices differ: versions with another grace keep VMs for a different time behind a filter without a watcher.

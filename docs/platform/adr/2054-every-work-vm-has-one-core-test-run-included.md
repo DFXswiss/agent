@@ -2,6 +2,7 @@
 
 Status: Proposed (2026-12-22), corrected on 2026-12-24 (section "Correction of 2026-12-24"); the owner's decision of 2026-12-22 behind the switch `work_vm_one_core_all`; amends [ADR-1836](1836-ordinary-work-vms-have-one-core-test-vms-count-apart.md) and [ADR-1085](1085-vm-sizes-are-cpu-packages.md).
 Amended by [ADR-2944](2944-session-rules-are-a-core-with-a-reference-on-demand.md) (contract change `HARNESS-CORE`): a guest with it gets no context line `Work VM size: ...`; its rules point to the topic `work-vm`, which names the one core, and an older guest still gets the line.
+Amended by [ADR-5856](5856-no-warm-vm-pool.md) (2027-01-02): decision 5, the paragraph "Warm pool" no longer applies, because no device keeps a work VM in reserve.
 
 - [KONZEPT](../KONZEPT.md): [E-97](../KONZEPT.md#e-97), [E-84](../KONZEPT.md#e-84), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-89](../KONZEPT.md#e-89)
 - Deviates from DESIGN.md: no

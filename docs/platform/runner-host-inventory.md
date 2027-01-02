@@ -468,11 +468,11 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
     - Its threshold: the room it measures (`diskfit.Figures.room_mib`, `agent_runner/vm/diskfit.py:143`: of each volume the free space less its reserve less the VMs it is starting, the smallest) below `START_GIB` of 16 GiB (`manager.py:3359`)
     - The hub refuses a start instead by its own judgement: the measured free space less the reserve less what it granted since that measurement, against that start's charge (above); the two can differ, for a grant the device has not started yet or one the hub still counts after the device's VM exists
     - At most one eligible VM goes per pass, and none when the figures are not known or the volume of the slot homes is away (`manager.py:3355-3376`)
-    - Its order: a ready pool entry, else a ready warm session VM (`claim_agent_pool`), else the oldest stopped work VM (`_drop_one_stopped`, one without unsaved work first)
+    - It takes the oldest stopped work VM (`_drop_one_stopped`, one without unsaved work first)
     - A work VM nobody uses is stopped by `idle_pass`, which runs before `space_pass` in each round of the same loop (`agent_runner/workvm/tasks.py:96` and `:101`), so `space_pass` can delete it in the same round as well as in a later one
     - Who stops it: `idle_pass` after `decisions.idle.workvm_s` without use; `pause` at once for a suspended session without a running job (`workvm/session_state.py`)
     - A VM of an ended session is deleted at once (`WorkVms.session_ended`)
-    - Verified in the code and by `tests/platform/runner/workvm/test_disk_figures.py` (`test_a_short_disk_gives_unused_vms_back_one_per_pass`): the three kinds go one per pass while the room is short, and a running work VM in use stays
+    - Verified in the code and by `tests/platform/runner/workvm/test_disk_figures.py` (`test_a_short_disk_gives_unused_vms_back_one_per_pass`): they go one per pass while the room is short, and a running work VM in use stays
     - What keeps its disk, by design and not defect a: the running work VM of a working session within `decisions.idle.workvm_s` (600 s as hub migration `20261221211500_device_decision` seeds it), and one with a running job
     - Why: a session between two tool calls keeps its services, containers and background processes (HOT-32, `WorkVms.give_way`), and running work is never ended (ADR-2928 point 9); ending such a VM earlier would need a decision of the owner against both
     - Not verified: any effect in production

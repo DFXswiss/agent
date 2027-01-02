@@ -312,7 +312,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
 - Metric: `agent_runner_device_outbox_held` / `agent_runner_device_outbox_held_scopes` (items and scopes waiting in the scope queues of the outbox, outside the backlog; KOR-08, KOR-10)
   - Type: gauge
   - Labels: –
-- Metric: `agent_runner_device_vm_memory_budget_bytes` / `_used_bytes` / `agent_runner_device_pool_ready`
+- Metric: `agent_runner_device_vm_memory_budget_bytes` / `_used_bytes`
   - Type: gauge
   - Labels: –
 - Metric: `agent_runner_device_capacity_low`
@@ -557,7 +557,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   `agent_runner.procmem`, alert `agent-runner-memory-high`, restart above 4 GiB through the check of itself)
   - Type: gauge
   - Labels: –
-- Metric: `agent_runner_workvm_slots` (work VM slots: `held` by a work VM that is not stopped or a pool entry, `free`; only on a device with work VMs; ADR-059 addendum 4, 05-runner.md §3.7)
+- Metric: `agent_runner_workvm_slots` (work VM slots: `held` by a work VM that is not stopped, `free`; only on a device with work VMs; ADR-059 addendum 4, 05-runner.md §3.7)
   - Type: gauge
   - Labels: `state`
 - Metric: `agent_runner_workvm_requests_waiting` (requests waiting for a work VM slot) / `agent_runner_workvm_stopped` (stopped work VMs: disk kept, no slot held)
@@ -615,8 +615,8 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
 - Metric: `agent_runner_device_reads_slow_total` (platform calls of sessions - reads, work VM and browser calls, operation requests, relays - taken by the runner or answered more than 30 s after the session made them; log line `runner.alert read_slow`, audit `runner.alert` once per session in 10 min, Grafana rule `agent-runner-reads-slow`; HOT-46)
   - Type: counter
   - Labels: –
-- Metric: `agent_runner_workvm_starts_total`, `agent_runner_workvm_cold_starts_total` (work VMs started, and of those cloned on demand instead of taken from the warm pool), `agent_runner_workvm_start_queue_seconds_total` / `_clone_seconds_total` / `_boot_seconds_total` / `_ready_seconds_total` (summed seconds of each phase of those starts: capacity queue, clone, boot, ready check;
-  the `rate` of a phase over the `rate` of the starts is its mean; log line `runner.workvm start_phases` per start; `13-work-vm.md` §7), `agent_runner_workvm_start_failures_total` (work VM starts that failed in Lima or the ready check: new, stopped and pool VMs; HOT-42)
+- Metric: `agent_runner_workvm_starts_total`, `agent_runner_workvm_cold_starts_total` (work VMs started, and of those cloned, which is every one), `agent_runner_workvm_start_queue_seconds_total` / `_clone_seconds_total` / `_boot_seconds_total` / `_ready_seconds_total` (summed seconds of each phase of those starts: capacity queue, clone, boot, ready check;
+  the `rate` of a phase over the `rate` of the starts is its mean; log line `runner.workvm start_phases` per start; `13-work-vm.md` §7), `agent_runner_workvm_start_failures_total` (work VM starts that failed in Lima or the ready check: new and stopped VMs; HOT-42)
   - Type: counter
   - Labels: –
 - Metric: `agent_runner_device_loop_stalls_total` (stalls of the runner's event loop above one second, one per `runner.alert loop_stalled` line of the task `loop-watch`; alert `agent-runner-loop-stalls`)
@@ -1364,7 +1364,7 @@ withstand its amount of data.
 
 The monitoring of an org shows only its own VMs and sessions; a shared platform device thus shows a fraction of what
 runs on it (one Mac Studio ran 21 VMs while an org's view showed 6: the rest were agent VMs of other members' private
-orgs, the reserve VM and 13 work VMs).
+orgs, a reserve VM of that time and 13 work VMs).
 Platform admins – the platform role `operator` or `inviter` of the platform log
 (`platform:admin`, `03-api.md` §3) – read the whole platform with `GET /v1/platform/fleet` (`03-api.md` §4.11; every
 read in the audit, `read.platform.fleet`):
@@ -1377,8 +1377,8 @@ read in the audit, `read.platform.fleet`):
   certificate names, is in no list and no total (the owner's words of 2026-12-21: "in der geräteliste hat eine vm
   nichts verloren");
 - per device the work it carries now (`active`): the occupying sessions of its active agent VMs and its active VMs, where a VM is active only with a fresh sample, neither set aside nor stopping or stopped, and an occupying session (agent VM) or the state `running` (work or CI VM);
-  a pool, stopped, set-aside or stale VM is inventory only, and the `summary` counts the same over the whole platform (`active_vms`, `active_sessions`) beside the paused devices (`paused`);
-- per device every VM: workgroup VMs (`agent`) and reserve VMs (`pool`) from the `vm` rows the device reports, with
+  a stopped, set-aside or stale VM is inventory only, and the `summary` counts the same over the whole platform (`active_vms`, `active_sessions`) beside the paused devices (`paused`);
+- per device every VM: workgroup VMs (`agent`) from the `vm` rows the device reports, with
   their size; work VMs (`work`, KOR-29) from their samples within 15 min, which a runner sends for every work VM that
   is not deleted (a stopped one with its sizes only, so stopped work VMs are listed; an ended session is kept in an
   org's overview only by a starting or running work VM) and which carry the vCPUs (`cpus`); a work VM whose newest
@@ -1659,7 +1659,7 @@ A sample counts for these rules while it is fresh; a device without one has no v
 
 - `device_only`: the value stands only in the textfile of the runner; the hub is not told of it.
 - `device_similar`: the hub holds a figure with another meaning.
-  The capacity of a heartbeat counts the free memory with the warm VMs of the pool, the rule does not; the state of a VM's sample is no answer of its probe.
+  The state of a VM's sample is no answer of its probe.
 - `device_first_only`: the audit row `runner.task_wiped` names the first failure of a wipe only, and none says that it is over.
 - `device_sync_stopped`: a runner whose sync stopped sends the hub nothing, also not that it stopped.
 - `ci_controller`: only the textfile of the CI controller has the value.

@@ -62,7 +62,7 @@ Devices are named by role: **runner device**, **second device**, **hub device**.
 Unit/integration suites are referenced as `U-<COMP>-<area>`: U-HUB-{auth, passkeys, invites, log, wraps,
 events, tasks, scheduler, operations, credentials, requests, whiteboards, notifications, stream, device-api,
 monitoring, audit, migrate, schema, rights, config, hygiene, legacy-untouched}; U-RUN-{config, identity,
-crypto, store, outbox, inbox, ws, vm, pool, golden, guestlink, sessions, prompts, operations, github,
+crypto, store, outbox, inbox, ws, vm, golden, guestlink, sessions, prompts, operations, github,
 credentials, model, quota, login, metrics, service, skills, hygiene, legacy-untouched}; U-GST-{mcp, hooks, policy,
 gateway, journal, control, sessions, recorder, transcript, pings, sandbox}; U-DBL-{model, github, mail,
 login}; U-WEB-{crypto, log, sync, stream, ui-*}.
@@ -113,14 +113,14 @@ and the agent tool.
   - Asserted outcomes: `device_assign` signed by the user, verified against compiled root key; wraps for device; task runs there Decertification: operator appends `device_decertify`; hub refuses the device (`key_revoked`), sets `rotation_pending`; the admin browser performs `device_unassign` + rotate batch automatically; the device cannot decrypt events of the new epoch.
     Entitlement: a non-private org gets `platform_access_denied` on `device_assign` until the operator appends `org_platform_access`.
 - ID: E2E-06
-  - Name: First task under 10 s (warm pool)
+  - Name: First task under 10 s (VM cloned on demand)
   - Topology: both
   - Steps (summary): New private org; prompt "What is 2+2?" (model double scenario)
   - Asserted outcomes: Countdown shown; transitions in order; answer in chat; `first_working_at − created_at < 10 s`; `agent_kind = claude-code`
 - ID: E2E-07
   - Name: Countdown with delays
   - Topology: T1
-  - Steps (summary): (a) pool empty → clone path; (b) runner stopped → `device_offline`; (c) runner restarted
+  - Steps (summary): (a) no VM of the workgroup yet → clone path; (b) runner stopped → `device_offline`; (c) runner restarted
   - Asserted outcomes: Countdown reaches 0 and switches to real status (step + elapsed); reason texts shown; task proceeds after reconnect
 - ID: E2E-08
   - Name: Every request is a task
@@ -281,7 +281,7 @@ and the agent tool.
   - Topology: T1
   - Steps (summary): Two devices (second runner instance with its own home on the runner device) assigned to one wg; a second wg with first one of them, then both; a device whose RAM for VMs is taken away while the wg's VM is stopped there
   - Asserted outcomes: Scheduler order of 03 §4.6.2 (ADR-1452, ADR-819): the device is one the order allows by the database as it stood at the placement - the fewest work units, then the lowest stored load score (`hub.device.load_score`), both devices on a full tie (they take turns by `hub.placement_turn`);
-    only assigned devices are candidates; the estimate follows the wg's VM on the chosen device (running 2500 ms, stopped 6500 ms, a pool VM 3000 ms);
+    only assigned devices are candidates; the estimate follows the wg's VM on the chosen device (running 2500 ms, stopped 6500 ms, a new VM 8000 ms);
     a device where a running VM of the wg and the session's program has room goes before that order (ADR-3028); a device without RAM for a VM takes no session, with the wg's stopped VM as well: the task waits with `capacity_exhausted` and starts there once the RAM is free
 - ID: E2E-39
   - Name: Existing user joins a further org
@@ -340,7 +340,7 @@ and the agent tool.
 - ID: E2E-52
   - Name: First turn with the platform tools (HOT-09)
   - Topology: T1
-  - Steps (summary): First prompt of a new task on a warm-pool VM; the model double requires the platform tools in the first request and calls `get_context` and `task.set_title` in that turn
+  - Steps (summary): First prompt of a new task on a newly cloned VM; the model double requires the platform tools in the first request and calls `get_context` and `task.set_title` in that turn
   - Asserted outcomes: the double's script runs through (no mismatch); the first conversation request lists `mcp__platform__*`; the operation exists; the answer is in the chat; `first_working_at − created_at < 10 s`
 - ID: E2E-53
   - Name: A session's agent acts with the task's access, whoever instructs it (ADR-636, KONZEPT E-72)
@@ -418,7 +418,7 @@ and the agent tool.
 - ID: E2E-62
   - Name: Test runs as platform operations (KOR-43, ADR-080)
   - Topology: T1
-  - Steps (summary): Runner with work VMs in self mode (no fixed number of VMs, warm pool of two); the session runs one command in its work VM (implicit start), runs the tests with `test.run` (red, printing more than 1 MiB), fixes the code, runs them again (green) and opens a draft pull request; the user sees the red run's card; the task is closed
+  - Steps (summary): Runner with work VMs in self mode (no fixed number of VMs); the session runs one command in its work VM (implicit start), runs the tests with `test.run` (red, printing more than 1 MiB), fixes the code, runs them again (green) and opens a draft pull request; the user sees the red run's card; the task is closed
   - Asserted outcomes: Operation results `failed` (exit code 1, a log reference over 1 MiB, kept nowhere) then `passed` (exit code 0), each in its own run VM deleted with `run_ended` right after its run; the hub holds no object of kind `log` or `workspace` of the task (ADR-080 and ADR-631, addenda of 2026-12-12); `test.run` events and chat cards for both runs;
     the red card says "Full log not kept by the hub" without a viewer; the work VM started implicitly by the runner's record, and no `workvm.state` event is stored (ADR-3022);
     after closing the task the work VM is `deleted` with `task_closed`; run VM start times in the artefacts; no plaintext at the hub.
@@ -517,11 +517,11 @@ and the agent tool.
 ### 2.2 Performance tests (PERF)
 
 - ID: PERF-01
-  - Name: Time to working, warm pool
+  - Name: Time to working, VM cloned on demand
   - Pass criterion: 20 first tasks in new orgs, runner device: p95 `first_working_at − created_at` < 10 s, max < 10 s; plus 10 runs "new workgroup in an existing org" with the same bounds
 - ID: PERF-02
-  - Name: Time to working, clone fallback
-  - Pass criterion: pool held empty (the suite holds it empty with the hub's decision `pool.session` 0 of the runner device, ADR-820), 10 runs: max < 10 s and p95 < 10 s
+  - Name: Time to working, clone fallback – retired
+  - Pass criterion: Gone with the warm pool ([ADR-5856](../adr/5856-no-warm-vm-pool.md)): every run of PERF-01 clones its VM
 - ID: PERF-03
   - Name: Event latency
   - Pass criterion: runner outbox write → browser frame, 1000 events: p95 < 300 ms (T1 and T2).
@@ -852,13 +852,11 @@ advance fake clocks, read the hub DB for zero-knowledge checks).
   of the test database – contains only test data, scanned for secrets before archiving), runner and guest logs.
 - Golden image for tests is built once per run from `images/golden.yaml` and cached by version string; a
   cache hit skips the build.
-  The warm pool is filled before timing-sensitive tests.
 
-### 5.3 Acceptance test "< 10 s" (PERF-01, PERF-02, part of E2E-06)
+### 5.3 Acceptance test "< 10 s" (PERF-01, part of E2E-06)
 
 Measured value: `session.first_working_at − task.created_at` from the hub database (hub clock both ends).
-Preconditions: runner device idle apart from the test, golden image present, pool filled to the configured size
-(PERF-01) or forced empty (PERF-02), new organization per run (first task of a new org/workgroup).
+Preconditions: runner device idle apart from the test, golden image present, new organization per run (first task of a new org/workgroup).
 Pass: every
 run < 10 s and p95 < 10 s; results with the per-transition breakdown (`session_transition`) are written to
 `artifacts/perf-time-to-working.csv`.
@@ -1131,4 +1129,4 @@ The selection of `scripts/affected_tests.py` (the tests of the changed packages 
 - Double: Volume data set (`scripts/hub_test_volume.py`, KOR-35)
   - Capabilities: The data set of the volume gate (§3.1) through the device double: `POST`/`GET /volume/seed` (background seeding, once per hub), `POST /volume/invite` (an admin invitation with a real package), `POST /volume/joined` (notifications, platform role `inviter`), `POST /volume/live` (live load of the live sessions, announced like the outbox).
 - Double: Fault switches
-  - Capabilities: Orchestrator control routes: cut/restore hub ↔ runner, hub ↔ browser, runner ↔ GitHub double; force guest hooks to HTTP 500; empty the warm pool; stop/start runner; advance fake clocks.
+  - Capabilities: Orchestrator control routes: cut/restore hub ↔ runner, hub ↔ browser, runner ↔ GitHub double; force guest hooks to HTTP 500; stop/start runner; advance fake clocks.

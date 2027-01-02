@@ -310,8 +310,8 @@ A requirement is done only when all listed tests pass in the hermetic suite (and
   - Ref: [§3 b6](../KONZEPT.md#k-3-b6)
   - Requirement: First task in a new org/workgroup: VM and session ready in < 10 s.
   - Decision / interpretation: Measured as `first_working_at − task.created_at` (hub clock).
-    Golden image + warm pool + clone fallback.
-    ADR-009.
+    Golden image + clone on demand.
+    ADR-009, ADR-5856.
   - Comp: RUN, HUB
   - Spec: 03 §4.6.1, 07 §5.3
   - Tests: E2E-06, PERF-01, PERF-02 ; PERF-01 includes 10 runs "new workgroup in an existing org"
@@ -1034,8 +1034,8 @@ A requirement is done only when all listed tests pass in the hermetic suite (and
   - Tests: ATK-01..ATK-40, E2E-10
 - ID: R-14.3
   - Ref: [§13.3](../KONZEPT.md#k-13-3)
-  - Decision: VM start < 10 s via golden image + warm pool, clone fallback.
-  - ADR: ADR-009
+  - Decision: VM start < 10 s via golden image, cloned on demand.
+  - ADR: ADR-009, ADR-5856
   - Comp: RUN
   - Spec: 05
   - Tests: PERF-01, PERF-02
@@ -1781,7 +1781,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     In class M6 the 12-core size is to get all the RAM of the device's VM budget instead of 24 GiB (a Mac mini M6: 28 GiB today) and occupy a whole device, at the same price of 12 packages and 15 GiB disk per core: decided, not built - until the follow-up it gets 24 GiB beside other VMs, and the public route states 24 GiB; class M5 has no 12-core size.
     Every package brings 15 GiB disk free of charge; the disk follows from the cores, is never chosen on its own, has no own price and is not overbooked on a device of class M6.
     Every request for a VM states the number of cores N, the only size input; RAM and everything else follow, and a request without cores, with a number of cores that is not offered or with RAM or disk that does not belong to the size is refused without rounding, fallback or default.
-    Session, work, test, browser, subagent and pool VMs and CI runs for GitHub are treated identically.
+    Session, work, test, browser and subagent VMs and CI runs for GitHub are treated identically.
     The price is 0.072 USD per package and hour held, calculated so that one device and its electricity for a year equal the income of a year at 25 % utilisation after a 10 % referral; overbooking is not ordered yet.
     How the referral is paid is rule E-85 (pull request #1104), and how a whole Mac mini is booked is rule E-86 (pull request #1106).
     A dedicated Mac (a whole Mac mini) costs per hour exactly what a VM of 12 packages costs (12 × 0.072 = 0.864 USD), derived from the package price, never a second number.

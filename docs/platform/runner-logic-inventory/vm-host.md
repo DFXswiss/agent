@@ -136,7 +136,7 @@
 - where: `src/agent_runner/vm/lifecycle.py` `VmManager._make_room` (1446), `_give_room` (1388); `src/agent_runner/vm/capacity.py` `lru_victim` (358); `src/agent_runner/vm/records.py` `usage` (248)
 - names: `agent_runner.vm.lifecycle:VmManager._make_room`, `agent_runner.vm.lifecycle:VmManager._give_room`, `agent_runner.vm.capacity:lru_victim`, `agent_runner.vm.records:usage`, `agent_runner.vm.tasks:reclaim_of`
 - kind: choose, rank, fallback
-- decides: the order pool VM, then idle work VMs, then the least recently used idle VM of another workgroup, and which VM is that victim.
+- decides: the order idle work VMs, then the least recently used idle VM of another workgroup, and which VM is that victim.
 - inputs: local `last_used`, session states of the local store, `VM_IDLE_SECONDS`, area providers in registry order.
 - hub knows today: the outcome (`vm_state stopped`).
 - two devices differ: another idle time or clock stops another workgroup's VM; that workgroup pays a restart at its next prompt.
@@ -251,7 +251,7 @@
 - why: the hub sends the size with each VM order (it knows price list and demand); the device only reports what its hardware can hold.
 - since ADR-1085 (2026-12-14, rule E-84): the hub sends the cores of a new session VM with each placement (`vm_cpus`, the workgroup's `session_vm_cpus`, 4 for every existing workgroup), and RAM and disk follow from the cores and the class of the device (`vm_class`, D15).
   The device keeps only `VM_POOL_CPUS` (default 4) for the session pool and the golden image; `VM_CPUS` and `VM_MEMORY_MIB` are translated into it when they form a size of a class table, otherwise the pool has 4 cores with the warning `runner.config_size_replaced`, and `VM_DISK_GIB` is retired and ignored.
-  A VM of another size still takes no new session and is replaced or stopped once empty; a pool VM is taken only for a request of the same cores (D6).
+  A VM of another size still takes no new session and is replaced or stopped once empty (D6).
 - adr538: none
 - risk: high
 - since WP-00 (2026-12-21, #1966): the hub sends `decisions.vm_size` `{cpus, memory_mib, disk_gib}`; `VM_POOL_CPUS`, `VM_CPUS` and `VM_MEMORY_MIB` are not read.
@@ -286,7 +286,7 @@
 - where: `src/agent_runner/vm/pool.py` `VmEnv.guest_params` (317), `VmEnv.operator_root_stale` (342), `Pool.purge` (657), `Pool.take` (744)
 - names: `agent_runner.vm.pool:VmSettings.operator_root`, `agent_runner.vm.pool:VmEnv.guest_params`, `agent_runner.vm.pool:VmEnv.operator_root_stale`, `agent_runner.vm.pool:operator_root_params`, `agent_runner.vm.pool:operator_root_booted`
 - kind: local-state, policy-check
-- decides: whether the runner account has root in every guest (`AGENT_RUNNER_GUEST_OPERATOR_ROOT`, default on for platform devices and off for own devices), and that a pool VM booted with the other value is deleted.
+- decides: whether the runner account has root in every guest (`AGENT_RUNNER_GUEST_OPERATOR_ROOT`, default on for platform devices and off for own devices).
 - inputs: device configuration, the instance's `lima.yaml`.
 - hub knows today: nothing found in `src/agent_hub`.
 - two devices differ: the same session runs in a VM with or without operator root depending on the device: a rights difference.
@@ -337,16 +337,16 @@
 - risk: low
 
 ### VM-21  Warm pool size and refill rule
-- where: `src/agent_runner/vm/pool.py` `Pool.missing` (630), `Pool.refill` (666), `Pool.purge` (647); `src/agent_runner/vm/lifecycle.py` `VmManager.refill` (1604)
-- names: `agent_runner.config:POOL_SIZE`, `agent_runner.vm.pool:MAX_PARALLEL_FILLS`, `agent_runner.vm.pool:Pool.missing`, `agent_runner.vm.pool:Pool.refill`, `agent_runner.vm.pool:Pool.purge`, `agent_runner.vm.lifecycle:VmManager.refill`
+- where: removed on 2027-01-02 by #5856 (ADR-5856) with the warm pool; was: `src/agent_runner/vm/pool.py` `Pool.missing` (630), `Pool.refill` (666), `Pool.purge` (647); `src/agent_runner/vm/lifecycle.py` `VmManager.refill` (1604)
+- names: none since #5856
 - kind: schedule, threshold, measure-decide
 - decides: that every device keeps one warm VM (0 with `TEST_POOL_EMPTY`), fills at most two at once, only on idle CPU and into room nobody waits for, and deletes pool VMs of another golden or size.
 - inputs: constant `POOL_SIZE`, CPU verdict, capacity, admission queue.
 - hub knows today: the outcome (`pool_ready`).
 - since ADR-1824 (2026-12-19): the hub decides whether the device keeps a warm VM at all; its `warm_pool` of the device state keeps none while the switch `warm_vm_pool` is off.
 - two devices differ: a large and a small device hold the same one warm VM; demand known to the hub plays no part.
-- verdict: moves
-- why: the hub sends the wanted pool size per device; the device fills it.
+- verdict: removed
+- why: the warm pool is gone (ADR-5856): a session's VM is cloned on demand.
 - adr538: none
 - risk: medium
 - since WP-00 (2026-12-21, #1966): the hub sends `decisions.pool.session`; `POOL_SIZE` and `TEST_POOL_EMPTY` are gone from the device.
@@ -438,7 +438,7 @@
 - where: `src/agent_runner/vm/lifecycle.py` `VmManager.reconcile` (1739), `ensure_vm` (484)
 - names: `agent_runner.vm.lifecycle:VmManager.reconcile`, `agent_runner.vm.lifecycle:RECONCILE_WAIT_S`
 - kind: local-state, policy-check
-- decides: rows without instance become `deleted`, half-made and non-running pool VMs and unknown `arp-` instances are deleted; a session start that waits 60 s for it fails.
+- decides: rows without instance become `deleted`, half-made VMs, the reserve VMs of an earlier runner (ADR-5856) and unknown `arp-` instances are deleted; a session start that waits 60 s for it fails.
 - inputs: `limactl list`, `runner.vm`.
 - hub knows today: the outcome (`vm_state`).
 - two devices differ: nothing; it aligns records with facts.
@@ -478,7 +478,7 @@
 - where: `src/agent_runner/vm/on_demand.py` `OnDemand.want` (61), `OnDemand.clean_pass` (69); `src/agent_runner/vm/demand.py` `mark` (23); `src/agent_runner/vm/tasks.py` `build_manager` (132-135), `start_build` (139)
 - names: `agent_runner.vm.on_demand:OnDemand.want`, `agent_runner.vm.on_demand:OnDemand.clean_pass`, `agent_runner.vm.on_demand:OnDemand.is_wanted`, `agent_runner.vm.demand:MARKER`, `agent_runner.vm.demand:wanted`, `agent_runner.vm.demand:mark`, `agent_runner.vm.tasks:start_build`, `agent_runner.vm.lifecycle:VmManager._want_golden`
 - kind: schedule, local-state, measure-decide
-- decides: by the device kind `org` and a marker file whether a golden is built at all, when the build starts, and that pool VMs and goldens nobody asked for are deleted.
+- decides: by the device kind `org` and a marker file whether a golden is built at all, when the build starts, and that goldens nobody asked for are deleted.
 - inputs: identity kind, file `<home>/golden-wanted`, counts of local sessions and VMs.
 - hub knows today: nothing of the marker; it sees room reported or not (VM-04).
 - two devices differ: only devices of an organization; a lost marker deletes a golden that is wanted.

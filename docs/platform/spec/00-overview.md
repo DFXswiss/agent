@@ -71,7 +71,7 @@ fixture or commit names internal host names, IP addresses or secrets.
  │  core/: crypto, log verify,  │                     │  - device identity (Ed25519 + X25519)            │
  │   sync, protocol             │  HTTPS (signed)     │  - scope keys, membership-log verification       │
  │  ui/: screens                │◄──── SSE ──────────►│  - outbox (gapless) ⇄ hub, inbox cursors         │
- │ Passkey + PRF → identity     │                     │  - scheduler side: VM pool / clone / restart     │
+ │ Passkey + PRF → identity     │                     │  - scheduler side: VM clone / restart            │
  └──────────────┬───────────────┘                     │  - operation executor (GitHub REST, subagents)   │
                 │ signed requests                     │  - credential vault (decrypt in memory only)     │
                 ▼                                     │  - metrics sampler → hub + textfile collector    │
@@ -262,8 +262,8 @@ A third exception ([ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) D-2)
   - Reason: Boot speed, no package manager in the hot path, small audit surface; Spike B prototype is stdlib.
     X25519 and HPKE are not in the standard library.
 - Topic: VMs
-  - Decision: Lima ≥ 2.3, `vmType: vz`, Ubuntu 24.04 arm64, golden image + warm pool
-  - Reason: Spike A: 0.1 s pool assignment, ≤ 6.0 s clone fallback.
+  - Decision: Lima ≥ 2.3, `vmType: vz`, Ubuntu 24.04 arm64, golden image, every VM cloned on demand ([ADR-5856](../adr/5856-no-warm-vm-pool.md))
+  - Reason: Spike A: a clone starts in ≤ 6.0 s.
 - Topic: Session sandbox
   - Decision: per-session UID, transient systemd unit with hardening, Landlock launcher (Python, stdlib `ctypes`), noexec mounts, nftables per UID, Claude Code managed settings + `--restricted` + HTTP hooks
   - Reason: Spike B: each layer alone stopped all 27 scripted and 42 model-driven attacks.
@@ -445,7 +445,7 @@ the new platform starts empty; the legacy Team Record remains readable from its 
    file) → the same identity bundle with one slot for that method → accept or genesis.
 2. **First task** (`03-api.md` §4.6, `05-runner.md` §6, `06-web.md` §4): prompt → browser encrypts, ensures a
    device is assigned to the workgroup (auto-assigns a platform device for private organizations) → hub
-   creates task + session, picks the device, sends a hint → runner assigns a pool VM, starts the sandboxed
+   creates task + session, picks the device, sends a hint → runner clones and assigns a VM, starts the sandboxed
    Claude Code, delivers the prompt → status transitions stream to the countdown → answers stream to chat.
    Target: `session.working` ≤ 10 s after the hub accepted the task.
 3. **Operation** (`03-api.md` §8–9): session calls `request_operation` → guest checks syntax → runner checks
@@ -487,8 +487,6 @@ the new platform starts empty; the legacy Team Record remains readable from its 
   - Meaning: `agent-guest` inside a VM.
 - Term: Golden image
   - Meaning: Stopped, versioned Lima VM used as clone source.
-- Term: Warm pool
-  - Meaning: Running neutral clones of the golden image without workgroup data.
 - Term: Membership log
   - Meaning: Per-organization signed, hash-chained, append-only log of membership, rights, device assignments and key epochs.
 - Term: Platform log

@@ -4,6 +4,7 @@ Status: Accepted (2026-12-14; rule E-84 of the owner, the details decided by the
 Amends ADR-390, ADR-364, ADR-080, ADR-062, ADR-085, ADR-817, ADR-1010, ADR-059, ADR-538 and ADR-820 where they state a VM size as a rule (section "Amended decisions").
 Amended by [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md) (2026-12-26, the owner's decision of intern#800, V1 and V2): D3 and D15: no class forbids overbooking the disk by the nominal size; what is really free decides on every class alike.
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): D6 and D7: the cores of the session-VM pool and the golden, and the largest work VM, are the hub's `vm_size` and `workvm.max_size`; the device translates no former size setting any more - the device state's `decisions`, which the hub stores per device; the device holds no default of its own.
+Amended by [ADR-5856](5856-no-warm-vm-pool.md) (2027-01-02): D6: there is no warm pool, so every request gets a VM cloned for it in the size it names; the hub's `vm_size` stays for the golden and for a VM no placement gave a size.
 
 - [KONZEPT](../KONZEPT.md): [E-84](../KONZEPT.md#e-84), [E-79](../KONZEPT.md#e-79), [E-78](../KONZEPT.md#e-78), [E-15](../KONZEPT.md#e-15), [Idee 46](../KONZEPT.md#k-idee-46), [A25](../KONZEPT.md#a-25)
 - Deviates from DESIGN.md: no

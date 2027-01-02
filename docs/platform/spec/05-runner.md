@@ -170,7 +170,7 @@ Nothing of this section is extended on macOS; fixes until its package are allowe
   When the daemon fails after it decided to end,
   its exit watchdog stays armed.
   The passes of the tasks `workvm`, `workvm_guard`, `workvm_health`, `workvm_disk`, `workvm_placed`, `workvm_untaken`,
-  `vm-pool` and `vm-idle` catch a failure per VM, pool entry and instance (`runner.workvm step_failed`) and per pass
+  `vm-pool` and `vm-idle` catch a failure per VM and instance (`runner.workvm step_failed`) and per pass
   (`pass_failed`); the first failure of a pass raises `runner.alert pass_failing` once, also one of the whole device
   such as `errno=EMFILE`.
   A deletion that `workvm_untaken` runs beside its pass counts for every round after its failure until that VM is gone.
@@ -187,7 +187,7 @@ Nothing of this section is extended on macOS; fixes until its package are allowe
 - Command: `agent-runner run [--account-shared]`
   - Purpose: foreground daemon (development, tests, launchd target); `--account-shared` (written by an own device's plist) says the account is the Mac owner's, so the owner's own session counts in the daemon's process limit (`rlimits.bound_runner`)
 - Command: `agent-runner status [--json]`
-  - Purpose: identity, hub connection, outbox backlog, VMs (per VM `cordoned=no|cordon|replace|cordon,replace`: closed for new sessions, §3.3), sessions, pool, capacity;
+  - Purpose: identity, hub connection, outbox backlog, VMs (per VM `cordoned=no|cordon|replace|cordon,replace`: closed for new sessions, §3.3), sessions, capacity;
     per golden version `runner.status.golden` (guest version, state, VMs, `supported` against the runner's minimum guest stand, role `current`/`previous`/`unused`/`kept`, bytes of its instance) and the sum `runner.status.goldens` (count, bytes, unused, unused bytes, `min_guest`, `vms_unsupported`; HOT-38, §3.9)
 - Command: `agent-runner doctor`
   - Purpose: checks: Lima ≥ 2.3, vz available, golden ready, Landlock ABI in golden (from build record), PostgreSQL, the daemon's store connections (`store_connections`: ok `free`, warn `saturated` when every connection of its pool is busy, warn `outbox_lock_waits` when 4 or more wait for the outbox lock - its key only, no other advisory lock; value `busy=<n>/<size>,lock_waits=<n>`;
@@ -212,11 +212,8 @@ Nothing of this section is extended on macOS; fixes until its package are allowe
     `build_mib` is the whole disk `agent-runner image build` gives its VM (`vm/golden.py`, `BUILD_DISK_GIB`): the row of one core of the size table, so the check has no figure of its own.
 - Command: `agent-runner image build [--claude-version V]` / `image list` / `image retire VERSION`
   - Purpose: §3.1
-- Command: `agent-runner pool status`
-  - Purpose: pool VMs and refill state
-  - Since ADR-1824: also the state of the hub's switch `warm_vm_pool` the daemon applied last (`warm=on|off|unknown|unreadable`; `refill=off` while it is off or unreadable, `held` while it is unknown)
 - Command: `agent-runner vm replace VM_ID`
-  - Purpose: replace one workgroup VM on purpose: stores a request (`runner.vm_replace_request`) that the daemon carries out with the steps of §3.6 (idle sessions paused, final checkpoints, stop, delete) – never while a session on it works; answers `working`/`paused`; refused `vm_not_replaceable` for an unknown, deleted, pool or task VM (HOT-38, §3.5);
+  - Purpose: replace one workgroup VM on purpose: stores a request (`runner.vm_replace_request`) that the daemon carries out with the steps of §3.6 (idle sessions paused, final checkpoints, stop, delete) – never while a session on it works; answers `working`/`paused`; refused `vm_not_replaceable` for an unknown, deleted or task VM (HOT-38, §3.5);
     paused sessions get a fresh VM of the newest golden, left stopped until a resume; a VM without them gets none (`vm.golden_retired`), and the workgroup's next session start makes its VM;
     from the request until it is carried out or ends the VM is closed for new sessions like `vm cordon`
 - Command: `agent-runner vm cordon VM_ID` / `agent-runner vm uncordon VM_ID`
@@ -262,10 +259,9 @@ CPU and disk.
 
 > The device's former settings of sizes, times, pools and limits are the hub's decisions since ADR-820 (rule E-76,
 > work package WP-00): the device state's `decisions` (03-api.md §6.1, `agent_runner.decisions`) - `vm_size` (the
-> session-VM pool and the golden, formerly `VM_POOL_CPUS`), `idle` (`SESSION_IDLE_SECONDS`, `VM_IDLE_SECONDS`,
+> golden and a session VM no placement gave a size, formerly `VM_POOL_CPUS`), `idle` (`SESSION_IDLE_SECONDS`, `VM_IDLE_SECONDS`,
 > `WORKVM_IDLE_SECONDS`, `WORKVM_KEEP_STOPPED_SECONDS`, `BROWSER_IDLE_SECONDS`, `MAC_IDLE_SECONDS`,
-> `MAC_LOST_SECONDS`), `queue` (`WORKVM_QUEUE_SECONDS`, `MAC_QUEUE_SECONDS`), `pool` (`POOL_SIZE`,
-> `WORKVM_POOL_SIZE`, `TEST_POOL_EMPTY`), `workvm.max_size` (`WORKVM_MAX_CPUS`), `context` (`CONTEXT_INTERVAL_SECONDS`,
+> `MAC_LOST_SECONDS`), `queue` (`WORKVM_QUEUE_SECONDS`, `MAC_QUEUE_SECONDS`), `workvm.max_size` (`WORKVM_MAX_CPUS`), `context` (`CONTEXT_INTERVAL_SECONDS`,
 > `CONTEXT_WORKSPACE_MIB`, `CONTEXT_TRANSCRIPT_MIB`, `CONTEXT_WAIT_SECONDS`), `log_max_mib`, `browser`
 > (`BROWSER_LIVE_MAX_KBPS`, `BROWSER_SEARCH_URL`) and `guest_operator_root` (`GUEST_OPERATOR_ROOT`).
 > The hub stores
@@ -302,7 +298,7 @@ CPU and disk.
   - Notes: a running workgroup VM takes one more session only while its own free resources last, measured before every placement: its 1-minute load per vCPU is at most this (10–100) and its free RAM is enough (§3.3.1, `vm.room`)
 - Name: `CPU_LOAD_MAX_PERCENT`
   - Default: empty = about 1–2 cores stay free
-  - Notes: the busy share of the cores up to which the device admission (§3.8) starts a work, browser, test or CI VM: the rest of the cores is the host's reserve, which such a VM leaves idle (with 1 core more for a session's start); the VM of a session the hub placed passes no CPU check (ADR-819 §8), the warm pool is refilled while 1 core is idle;
+  - Notes: the busy share of the cores up to which the device admission (§3.8) starts a work, browser, test or CI VM: the rest of the cores is the host's reserve, which such a VM leaves idle (with 1 core more for a session's start); the VM of a session the hub placed passes no CPU check (ADR-819 §8);
     a work VM waiting in the queue is held back by it only while another start boots (§3.7: the starts go one after the other at the host's pace).
     Empty leaves an eighth of the cores, at least 1, at most 2, for macOS, the runner and the VMs' input and output (`vm.capacity.host_cpu_ratio`, at least half the cores admitted); a number (10–400) replaces the rule, 100 and above keep no reserve
 - Name: `TEXTFILE_DIR`
@@ -456,7 +452,7 @@ There is no count of VM slots (ADR-364): admission follows the memory the host r
   name (`finally: del <name>`), and the operations pipeline keeps a copy of an executor's failure without its
   traceback; the same file checks both.
 - Each VM's host share is counted by the device admission when the VM is admitted (§3.8): workgroup VMs (in the
-  capacity, in flight and in a refused session's hold), work, browser and test VMs and pool entries
+  capacity, in flight and in a refused session's hold), work, browser and test VMs
   (`vm.capacity.vm_footprint_mib`).
 - The store's PostgreSQL runs with PostgreSQL's own defaults (`initdb`: `shared_buffers` 128 MB, `max_connections`
   100, `work_mem` 4 MB) except `max_connections`, which the daemon raises to what its pools need (HOT-42,
@@ -986,9 +982,10 @@ point 9), or a subagent whose refused turn is still continued: then it waits wit
   is `building`; the lock is only probed).
   `image retire` deletes one at once (HOT-38).
 
-### 3.2 Warm pool and assignment
+### 3.2 Clone on demand and assignment
 
-- Pool VMs: running clones of the ready golden without workgroup data or credentials.
+- No VM is made before a session needs it ([ADR-5856](../adr/5856-no-warm-vm-pool.md)): a device keeps, refills and pre-starts no reserve.
+- Session VMs: clones of the ready golden, without workgroup data or credentials until they are assigned.
   Lima name `arp-<8 hex>`,
   `vm_id` `vm-<8 hex>` (independent random values; mapping in `runner.vm`).
   Clone: `limactl clone -y <golden>
@@ -998,37 +995,23 @@ point 9), or a subagent whose refused turn is still continued: then it waits wit
   `$AGENT_RUNNER_HOME/vm/<vm_id>.token` 0600; the param is removed from the instance config after first use; the same
   start and every restart of the VM also set `.param.AGENT_GUEST_OPERATOR_ROOT="on|off"` (§3.1) when the instance's
   `lima.yaml` declares that parameter - Lima refuses to start an instance with a parameter its template does not use,
-  so a VM of an older golden starts as before; the value is no secret and stays in `lima.yaml`; a pool VM whose
-  `lima.yaml` holds another value than the device's setting now - or a value that cannot be read - is never
-  assigned (the hot path deletes it and goes on) and is deleted at the next refill like one of another size, so a
-  device switched off never hands out a warm VM that booted with the operator's root; a start whose `lima.yaml`
+  so a VM of an older golden starts as before; the value is no secret and stays in `lima.yaml`; a start whose `lima.yaml`
   cannot be read (`vm_config_unreadable`) or whose instance lookup fails fails instead of going ahead without the
   parameter, while an instance that no longer exists is still reported by the start itself (HOT-38))
-  → sandbox self-test §4.5 (pool fill only) → `GET /v1/health` until `state:"unassigned"` (poll 100 ms,
-  timeout 30 s).
-- Assignment (hot path): pick a pool VM → `POST /v1/assign {vm_id, org_id, wg_id}` → `runner.vm` row
+  → `GET /v1/health` until `state:"unassigned"` (poll 100 ms, timeout 30 s).
+- Assignment (hot path): the clone is healthy → `POST /v1/assign {vm_id, org_id, wg_id}` → `runner.vm` row
   `assigning` → `running`; outbox `vm_state`.
-  Measured target 0.1 s (Spike A: 0.09–0.13 s).
-- Pool size: exactly **1** ready pool VM on every device - platform devices and own devices, existing and new ones.
-  The size is fixed in the code (`agent_runner.config.POOL_SIZE`), not a setting (§1.3; ADR-009 addendum of
-  2026-11-26).
-- Switch ([ADR-1824](../adr/1824-vms-only-on-demand-the-warm-reserve-behind-a-switch.md)): the pool keeps its VM only while the hub's device state names `warm_pool` true (the switch `warm_vm_pool` of `src/agent_hub/features.json`).
-  False, and a device state without the field, means no warm VM: no refill, no hand-out, the ready pool VM is deleted at the next refill, and a session's VM is cloned on demand.
-  Before the first device state after a start the pool is held: nothing is cloned and nothing deleted.
-  Log line `runner.vm.warm_pool state=on|off|unknown`, once per change.
-  A value that is no boolean is kept off and logged visibly as `state=unreadable cause=decision_missing` (ADR-820 §5).
-- Refill: asynchronous after every assignment and every 60 s, back up to 1 pool VM, only while capacity allows (§3.4).
-  A refill clone never delays a hot-path request.
-  The pool follows `decisions.vm_size.cpus` (§3.3.2): a pool VM of another size is never assigned and is deleted at the next refill (it is free by definition), then replaced at the pool's size.
-  A placement takes a pool VM only when its `vm_cpus` are the pool's; another size is cloned fresh.
-- Fallback when the pool is empty: clone + start on the hot path (Spike A: 4.3–6.0 s incl. load with 100 VMs).
+- Clone + start on the hot path takes 4.3–6.0 s, incl. load with 100 VMs (Spike A).
   Restart of a stopped workgroup VM: `limactl start` (Spike A: 4.1–5.9 s).
   Cold boot from the cloud image is
   never in the hot path.
+- Clean-up at the start: the daemon deletes the reserve VMs an earlier runner left, which are session VMs in the state `pool` and entries of the former work VM pool, and frees their disk.
+  Goldens, work VM bases and every assigned VM stay.
 
 ### 3.3 VM states and failure handling
 
-`pool` → `assigning` → `running` → (`stopping` → `stopped` → `running` via restart) → `deleted`.
+`assigning` → `running` → (`stopping` → `stopped` → `running` via restart) → `deleted`.
+The former state `pool` is still read in a stored row, whose VM the start deletes (§3.2); no VM enters it any more.
 - While the daemon stops, no clone is started or retried; clone, start and delete of one instance run under a
   per-instance lock (KOR-03).
 - Clone or start failure: delete the half-created instance (`limactl delete -f`), retry once with a new name;
@@ -1041,7 +1024,7 @@ point 9), or a subagent whose refused turn is still continued: then it waits wit
   with its instance and disk for the analysis and is never chosen again (no preference, no restart, no golden switch
   that would delete it).
   The request that hit the failure goes on with the next step of the order below, so the
-  session starts on another VM of the workgroup or on a new one (pool, else clone; logged and counted as a placement
+  session starts on another VM of the workgroup or on a new one (a clone; logged and counted as a placement
   `new_vm`, §3.3.1).
   Paused sessions of the
   VM move with their next prompt and continue from their checkpoints (§6.3, ADR-072).
@@ -1104,7 +1087,7 @@ point 9), or a subagent whose refused turn is still continued: then it waits wit
   VM of an older size whose sessions may move by the rule of §3.6: a new VM of the current size replaces it
   (`vm.size_replaced`);
   one whose sessions may not move is left for them (their preference restarts it); (5) a new VM of the current size
-  from the pool, else a clone, when there is room for it (§3.4) – without a ready golden yet (a device just added still
+  as a clone, when there is room for it (§3.4) – without a ready golden yet (a device just added still
   builds it) `capacity_exhausted` (`golden`), not `vm_start_failed` (KOR-67); (6) else the session fails
   `capacity_exhausted`.
   A VM closed for new sessions by an operator (`agent-runner vm cordon`, or a requested
@@ -1118,8 +1101,7 @@ point 9), or a subagent whose refused turn is still continued: then it waits wit
   with their result (`<vm_id>:full|disk|unmeasured|size|golden|cordoned|busy|program`, a preferred VM left without room or closed
   included), `cordoned=` when the chosen VM is closed for new sessions (a session tied to it, or a resume's last
   resort) or a resume refused with `vm_full` waits for a closed VM, and the reason `preferred`, `room`
-  (room measured on a running VM), `restart`, `replaced`, `new_vm` (pool or clone; the start's `start_step path=`
-  names which), `moved` (HOT-48: the session left the full or closed preferred VM `from=`; `via=` names the step that found the
+  (room measured on a running VM), `restart`, `replaced`, `new_vm` (a clone), `moved` (HOT-48: the session left the full or closed preferred VM `from=`; `via=` names the step that found the
   new one: `preferred`, `room`, `restart`, `replaced`, `new_vm`) or `refused`; each measurement also as
   `runner.vm.session_room vm_id= fits=yes|no|unknown …`.
   No session is placed on a VM without room (ADR-364
@@ -1345,7 +1327,7 @@ measured resources allow.
 
 **A VM is sized in CPU cores by the table of its device's class** (ADR-1085, `contracts/vm/packages.json`, `agent_runner.vm_size`): class M6 offers 1, 2, 4, 8 and 12 cores, class M5 1, 2, 4, 8 and 16; each row names the RAM and the disk of that size.
 The hub owns the size of a workgroup's VMs: its workgroup field `session_vm_cpus`, sent with every session of the device state as `vm_cpus` (required; an entry without it or with no size of any class fails the list, `sessions.desired`), and with the registration answer of a child as `child_vm_cpus` (to a runner that announced `vm.cpus`).
-A new VM of a placement - clone or replacement - has N = `vm_cpus` cores with the RAM and disk of that row of the device's class (a size the class lacks is refused `vm_start_failed` `vm_size_invalid`); a pool VM has the device's `decisions.vm_size.cpus` and is taken only by a placement of that size.
+A new VM of a placement - clone or replacement - has N = `vm_cpus` cores with the RAM and disk of that row of the device's class (a size the class lacks is refused `vm_start_failed` `vm_size_invalid`).
 A session whose size the hub named nowhere (not listed, no `child_vm_cpus`) gets only its own or its parent's VM and no new VM (`vm_start_failed` `vm_size_invalid`, logged `vm.placement`).
 A new VM made without a placement (the golden switch, the rebuild of a lost VM) keeps the cores of the VM it replaces when the device's class offers them, else it gets the device's `decisions.vm_size.cpus` (`VmManager._kept_cpus`: a VM of a size the class no longer offers, for example 12 cores after the class became M5).
 More need than one VM holds means more VMs, through the room check (§3.3.1) and the device admission (§3.8).
@@ -1354,8 +1336,7 @@ A running VM never changes its size and no running session is ended for a new si
 When the workgroup's `session_vm_cpus` changes:
 
 - a running VM of another size keeps its sessions and the preferences of resumes and main sessions (not of a new subagent, ADR-075 addendum 9), takes no new task (`passed_over=…:size`) and stops by the idle rule like any other;
-- a stopped VM of another size is replaced by a new VM of the placement's size when its sessions may move (§3.6 rule), else kept for them;
-- pool VMs of another size than `decisions.vm_size.cpus` take no session and are deleted at the next refill (`vm.pool_resized`), then refilled at the pool's size (§3.2).
+- a stopped VM of another size is replaced by a new VM of the placement's size when its sessions may move (§3.6 rule), else kept for them.
 
 This follows the golden switch (ADR-093, §3.6): the old VM keeps what runs on it, new work goes to the new VM.
 
@@ -1386,21 +1367,20 @@ purgeable + wired + compressor pages; the file cache is free memory the OS gives
     room         = real room                             (with a reading; no count bounds it, ADR-2928)
     room         = min(real room, promise room)          (without a reading the promise is the real use)
 
-A VM settles while it boots, for the `START_S` (30 s) a booting VM holds its core in (§3.8) - a clone or restart, a warm pool VM added or handed to a session,
-a work, browser, test or CI VM started, resumed or handed over from its warm pool (`Admission.settling_mib`) - and a
-work VM pool entry while it boots: its guest has not touched its memory yet, so it counts with its whole memory and
+A VM settles while it boots, for the `START_S` (30 s) a booting VM holds its core in (§3.8) - a clone or restart,
+a work, browser, test or CI VM started or resumed (`Admission.settling_mib`): its guest has not touched its memory yet, so it counts with its whole memory and
 host share beside the reading, as long as the VM still holds its memory (deleted or stopped, it counts no more).
 No number of VMs decides (ADR-2928): `max_vms` (MEMORY_OVERCOMMIT × RAM in VMs of 2 GiB with their host share) only
 sizes the daemon's open files and processes (`files.need`).
-The free RAM the hub judges by (`memory_free_mib`, `memory_measured_free_mib`) counts the warm VMs nobody uses yet as free: a start takes one of them or they are given back for it.
 A new VM fits when its memory plus host share fits into the room; what idle work VMs yield (§3.7) counts for a
-workgroup VM, not for the warm pool's refill - with a reading by their configured size, at most the real use, and once
+workgroup VM - with a reading by their configured size, at most the real use, and once
 they gave way the workgroup VM's start reads the room again and is refused with `memory` when it is still short.
 Stopped VMs hold nothing (RAM is returned on stop; Spike A
 high-water-mark finding).
 Reported in every heartbeat (`capacity`, `02-data-model.md` §2.1) with true values:
-`vm_memory_budget_mib` the RAM above the reserve, `vm_memory_used_mib` the real use and `pool_ready` the warm VMs that are ready.
-It names no number of VMs the device could hold (`contracts/changes/VM-SLOTS.md`).
+`vm_memory_budget_mib` the RAM above the reserve and `vm_memory_used_mib` the real use.
+It names no number of VMs the device could hold (`contracts/changes/VM-SLOTS.md`) and no reserve VMs (`contracts/changes/ADR-5856.md`).
+Only the signed capacity of an enrolment and a certification still carries `pool_ready`, always 0, so that every stored entry keeps verifying.
 **Disk (#1855, `contracts/changes/DISK-MEASURED.md`, ADR-1085 addendum of 2026-12-19 to D3):** the device measures and the hub decides (rule E-76), the same on every class: no host reserve, no class exception and no quota of the device's own.
 The runner reports per volume the free space of the APFS container of the VM storage (the one of `$LIMA_HOME`, which the volume of the work VM slot homes shares); what the host holds (macOS, the images, the store) is already out of it.
 The room of a new VM is that free space less a reserve and less the VMs being made since the measurement ([ADR-2928](../adr/2928-a-device-takes-work-by-what-its-disk-really-holds.md), `vm.diskfit.Figures.room_mib`):
@@ -1408,28 +1388,28 @@ The room of a new VM is that free space less a reserve and less the VMs being ma
     room = free space of the container − reserve − VMs being started      reserve = a tenth of the container, at least 20 GiB
 
 A VM being started is charged what a start is expected to take: its nominal disk, at most 16 GiB (`diskfit.start_gib`).
-That is every clone and pool VM in flight, every restart until it ended (`Pool.disk_reserved`), and every VM whose row still says that it is being made (`workvm.records.disk_starting`).
+That is every clone in flight, every restart until it ended, and every VM whose row still says that it is being made (`workvm.records.disk_starting`).
 The hub and the runner compute this room with the same formula and the same constants (`agent_hub.scheduler.diskroom`; a test compares them), so the runner's last check refuses nothing the hub's figures allow.
 What the disks may still grow to (`disk_container_growth_mib`, `disk_work_growth_mib`, still reported) and how many VMs there are decide nothing.
 The reserve takes what running VMs write further, and a disk that runs short gives space back before the reserve is used up.
-While the room holds no further start of 16 GiB, the pass `space_pass` of the task `workvm` gives one unused VM back per round (a warm work VM, a warm workgroup VM, then the oldest stopped work VM; `runner.workvm space_given_back`), and no warm VM is filled until two starts fit.
+While the room holds no further start of 16 GiB, the pass `space_pass` of the task `workvm` gives the oldest stopped work VM back, one per round (`runner.workvm space_given_back`).
 Running work is never ended for space.
-A clone or a restart that does not fit is refused `capacity_exhausted` with the reason `disk` (`vm.slot_refused ... disk_room_mib= need_mib=`), the warm pool fills only what the room holds, and a work VM waits (`disk`, §3.8).
+A clone or a restart that does not fit is refused `capacity_exhausted` with the reason `disk` (`vm.slot_refused ... disk_room_mib= need_mib=`), and a work VM waits (`disk`, §3.8).
 The resume of a stopped work VM is not checked: its data lies there already.
 A session needing a
 new VM goes through the device admission (§3.8), which checks no CPU for it: the disk first, then the room - when only idle work VMs hold
-it, they give way (`RECLAIM`, §3.7); else a pool VM is given up, idle work VMs are stopped, or the least recently used
+it, they give way (`RECLAIM`, §3.7); else idle work VMs are stopped, or the least recently used
 idle VM of another workgroup (no running or suspended session younger than `decisions.idle.vm_s`) is stopped; else the
 request fails with `capacity_exhausted` and the reason `memory` (the hub then
 re-schedules: a new main session of the task, `03-api.md` §4.6.2, ADR-049; the refused session ID is never started
 again).
 A device without a ready golden and without a VM (a new one that
-still builds its first golden, ADR-074 amendment KOR-67) reports no free RAM (`memory_free_mib` and `memory_measured_free_mib` 0) and
-`pool_ready = 0`, so the hub places nothing on it until the golden is ready.
+still builds its first golden, ADR-074 amendment KOR-67) reports no free RAM (`memory_free_mib` and `memory_measured_free_mib` 0),
+so the hub places nothing on it until the golden is ready.
 
 **Own devices build on demand** (rule of HOT-50: a VM when one is needed; `agent_runner/vm/on_demand.py`).
 An own
-device (kind `org`) builds no golden and keeps no warm VM until a VM session needs one: it may never get one.
+device (kind `org`) builds no golden until a VM session needs one: it may never get one.
 Its
 maintenance run builds and renews the golden only while the marker
 `<runner home>/golden-wanted` exists (else the golden state `on_demand`); the runner writes the marker when a session
@@ -1437,10 +1417,8 @@ needs a new VM and no golden is ready (`capacity_exhausted` `golden` as above) a
 once.
 Until then the device reports its real room, so the hub may place the VM session that is the demand; while the
 demand waits for the build it reports no room like every device without a golden.
-The pool fills only from a ready
-golden, so the first VM session brings the warm VM of the ADR-009 addendum with it.
 After the update an own device
-without the marker on which no VM session ever ran removes its pool VMs and goldens (`vm.on_demand_removed`); one where
+without the marker on which no VM session ever ran removes its goldens (`vm.on_demand_removed`); one where
 a VM session ran gets the marker and keeps its golden.
 Platform devices are unchanged.
 
@@ -1520,7 +1498,6 @@ stops being fresh after 30 seconds; such a device takes no new session until it 
   `suspended` session whose VM is gone, continues the original conversation from the task's newest context
   checkpoint (§6.6, ADR-072); only when no checkpoint can be restored does its harness say to read the history with
   `get_task_messages` (reported emergency path, `03-api.md` §4.6.3).
-- Pool VMs of a retired golden are deleted and refilled.
 - Startup reconciliation: `limactl list --json` vs `runner.vm`; unknown `arp-*` instances are deleted (one Lima
   refuses to delete is logged, `vm.unknown_delete_failed`, and reconciliation continues; the empty directory of an
   interrupted clone is removed); known instances missing in Lima are marked `deleted`.
@@ -1529,7 +1506,7 @@ stops being fresh after 30 seconds; such a device takes no new session until it 
   are handled by the session area (`vm_lost`: a suspended session and one being resumed are left alone, a working
   or idle main session becomes `suspended` with reason `vm_lost`, a session still starting and a child that was
   not resting fail `guest_unreachable`), the row is deleted (`vm.instance_missing`) and the pool task makes a fresh VM
-  of the newest golden for the workgroup unless it has a shared VM again (`rebuild_pass`, pool or clone, never by
+  of the newest golden for the workgroup unless it has a shared VM again (`rebuild_pass`, a clone, never by
   stopping another workgroup's VM; recorded in `runner.golden_switch`).
   A lost VM on which no session waits to continue gets no new VM either (`vm.rebuild_unneeded`).
   A choice that met the missing instance (a
@@ -1673,7 +1650,7 @@ a claim on the VM (`vm/claims.py`; a session start waits for it at most 30 s, §
    nothing (`vm.golden_stop_strays`) and ends with the stop (ADR-093 addendum of 2026-12-04);
 4. a VM without a paused session to carry over is deleted without a successor (`vm_state` `deleted` without
    `replaced_by`, `vm.golden_retired`); the workgroup's next session start makes a VM of the newest golden (§3.3 step 5).
-   Otherwise a pool VM of the newest golden, else a clone (no other workgroup's VM is stopped for it), is assigned,
+   Otherwise a clone of the newest golden (no other workgroup's VM is stopped for it) is assigned,
    `runner.golden_switch` records it, and it is stopped again unless a session lives on it; then the old VM is deleted
    (`vm_state` `deleted` with `replaced_by`).
    So a switch never leaves more running VMs, or more disk and memory promised to running VMs, than it found.
@@ -1711,7 +1688,7 @@ counts only while its VM is needed, and **the free resources, not a fixed number
 - **Slot accounts** (`workvm.accounts.slot_count`): as many work VMs of one core as the device's admission could ever admit
   (`(RAM - reserve) x MEMORY_OVERCOMMIT / (2048 + host share)`, at least 1, at most 250 - the port range of the
   accounts and the store's checks, migration `0067_workvm_slot_range`) - isolation units, not a number of what may run:
-  they never limit before the resources do; when every account is held while the host has room, a ready pool entry or
+  they never limit before the resources do; when every account is held while the host has room,
   the least recently used idle VM gives its account back at once (`_free_a_slot`, stopped `idle`, disk kept; owner,
   2026-12-03).
   `agent-runner workvm install` creates
@@ -1719,25 +1696,24 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   (checked at the first use, once per daemon).
   The former `WORKVM_SLOTS` and `WORKVM_MAX_PER_TASK`/`_OWNER`/`_ORG` are
   gone (§1.3).
-- **Admission** (`WorkVms._fits`, for every new or restarted work VM, browser VM, test run VM and the work VM pool): the
+- **Admission** (`WorkVms._fits`, for every new or restarted work VM, browser VM and test run VM): the
   device admission (§3.8) as kind `work`: the VM's RAM fits into the RAM above the reserve that the workgroup VMs
   (also those being started) and the work VMs leave, less what waiting requests of a kind with fewer active instances
   (or of the same count and older) need, enough cores are idle (§3.8: the host's reserve and 1 core for a session's
   start above the 1 core the VM's boot takes) - for a request waiting in the queue the CPU holds it back only while
-  another start boots (`Demand.booting`: on a busy host the starts go one after the other at its pace; the pool
-  refill, a look and a CI VM keep the hard bound) -, its disk fits by the device's measured figures (`_disk_fits`,
+  another start boots (`Demand.booting`: on a busy host the starts go one after the other at its pace; a
+  look and a CI VM keep the hard bound) -, its disk fits by the device's measured figures (`_disk_fits`,
   #1855; no quota), and a slot account is free or an idle VM gives one back.
   Otherwise the request waits in the queue (below).
   A workgroup VM reserves its
-  slot under the device's lock and gives room back (Lima stops, pool deletions, idle work VMs) outside it, under its
+  slot under the device's lock and gives room back (Lima stops, idle work VMs) outside it, under its
   own `room_lock`: no work VM start waits for another VM's stop.
-- **Idle and speculative VMs give way**: the running task and session work VMs and the work VM pool are reported as yielding
+- **Idle VMs give way**: the running task and session work VMs are reported as yielding
   (`Usage.yielding_vms`/`yielding_mib`, `workvm/capacity.py:USAGE`): they take no room of a workgroup VM (`memory_free_mib` of
   the capacity report counts what they give back as free; `work_vms_running` still counts them).
   A workgroup VM start (§3.4
-  `_free_slot`) whose slot is free only because of them asks the areas' `RECLAIM` for the RAM of a pool VM (`decisions.vm_size.cpus`)
-  (`vm.slot_from_work_vms released_mib=`): `WorkVms.give_way` drops ready work VM pool entries (not while the volume of
-  the slot homes is away: they stay then, 13-work-vm.md §6.1, HOT-25), then stops idle work
+  `_free_slot`) whose slot is free only because of them asks the areas' `RECLAIM` for the RAM of the new VM
+  (`vm.slot_from_work_vms released_mib=`): `WorkVms.give_way` stops idle work
   VMs (no job and no call in progress, and either not used for `decisions.idle.workvm_s` or without a working session
   that may use it - its own session for a session VM, any session of the task for a task VM, `suspended` and final
   ones do not count; `workvm.state` `stopped`, reason `idle`, disk kept), least recently used first (`runner.workvm
@@ -1746,15 +1722,13 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   calls keeps its VM with its services and background processes; a VM with a job or a call in progress keeps running -
   the stop checks both again under the VM's lock and backs off, and a call counts before it reads the VM's state - and
   the session waits for room or is placed again by the hub.
-  The workgroup pool refill
-  uses only free RAM nobody holds or waits for (`Capacity.room_now_mib` less the waiting requests' RAM).
   Run and browser VMs are not yielding.
   Today a work VM never runs
   on another device than its session (ADR-059 decision 11): an open deviation, never a rule, since the owner's sharpening of [E-78](../KONZEPT.md#e-78) point 6 of 2026-12-22, ended by ML-18 to ML-20 of [runner-host-inventory.md](../runner-host-inventory.md); a request that does not fit waits; the hub places new
   sessions on the eligible device with the lowest reported load score (ADR-819 §4) - the reported capacity only says
   whether a device has room for the session at all.
 
-- **Held** by a work VM in `starting`, `running`, `stopping` or `deleting` and by a warm pool entry
+- **Held** by a work VM in `starting`, `running`, `stopping` or `deleting`
   (`workvm.records.SLOT_STATES`; unique index `workvm_slot_held`, migration `0042_workvm_slots`).
   A `stopped` VM keeps
   its disk in its slot's Lima home and holds neither the slot nor RAM.
@@ -1769,7 +1743,7 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   Run and browser VMs
   belong to their owner (13 §12, §13) and are not stopped here.
   The idle pass, the browser idle pass, the slot pass,
-  the sweep, the pressure pass, the pool refill and the credit stop are held while the volume of the slot homes is
+  the sweep, the pressure pass and the credit stop are held while the volume of the slot homes is
   away (13 §6.1, HOT-25).
   The exception is a VM the hub placed on another device (ML-18, 13 §8), which has no disk on that volume: the credit stop and the browser idle pass still end it.
   A VM whose job list cannot be read is stopped only after a fresh look finds the volume in
@@ -1780,12 +1754,11 @@ counts only while its VM is needed, and **the free resources, not a fixed number
 - **Stopped VMs**: the next tool call or `workvm.request` of the session starts it again with its disk (`created`
   again, `created:false`).
   It starts only in its own slot (its disk is in that slot's Lima home; the host filter opens
-  only that slot's port for it): it waits in the queue until that slot is free and its RAM fits; a ready pool entry in
-  that slot gives the slot back.
+  only that slot's port for it): it waits in the queue until that slot is free and its RAM fits.
   Before the queue it waits for the volume of the slot homes as a new start does (a
   `workvm.request` up to 90 s, a tool call not) and the VM stays stopped: a `workvm.request` is answered
   `workvm_unavailable` with the volume's sentence, a tool call the tool error `unavailable` with "The stopped work VM
-  could not start yet: " and that sentence; no pool entry gives its slot back while the volume is away (13 §6.1).
+  could not start yet: " and that sentence (13 §6.1).
   A VM
   that does not start is deleted (`failed`) and the call obtains a new one - one whose instance Lima did not find only
   when a fresh look finds the volume in place and its slot listed again lacks it, and one whose start failed otherwise
@@ -1838,10 +1811,10 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   A request that got its VM no longer holds the ones behind it while it boots - its `starting` row already holds its
   slot, RAM and disk (HOT-42: before, work VMs started one after another, 5-6 minutes in the queue with 310 GiB free).
   Every slot, RAM or place in the queue that becomes free
-  (a deletion, a stop, a pool entry dropped, a request leaving) wakes the waiting requests at once; the 2 s poll stays.
+  (a deletion, a stop, a request leaving) wakes the waiting requests at once; the 2 s poll stays.
   The waiting requests are mirrored in `runner.workvm_wait` (ticket, order, own slot of a stopped VM, since) for the
   status; the mirror is display only.
-  Every grant from the queue - a new VM, a pool entry, a stopped VM started again -
+  Every grant from the queue - a new VM, a stopped VM started again -
   writes its time to `runner.sync_state` key `workvm_granted` (`records.granted`, best effort), which the doctor's
   `workvm_queue` reports with `stuck` (`granted_s`) for the runner release's preflight (ADR-953 decision 2).
   A request
@@ -1895,7 +1868,7 @@ counts only while its VM is needed, and **the free resources, not a fixed number
     Log `runner.workvm slot_released workvm_id= state= cause=instance_missing|start_interrupted|not_running|sessions_ended`
     and `slot_settled`.
 - **Sweep** (task `workvm`, every minute after the slot pass; held while the volume of the slot homes is away): rows
-  left `deleting` are deleted again, and own `wvm-` instances without a row or pool entry go as orphans.
+  left `deleting` are deleted again, and own `wvm-` instances without a row go as orphans.
   The rows go
   after one fresh look at the volume per pass, taken before the first row and outside its lock; once a look found the
   volume away since the pass began, the row and the rest of the pass are held (`deletion_held step=sweep ...
@@ -1936,17 +1909,15 @@ use it up to 100 %.
   Within a kind its own queue keeps the order (work VMs FIFO on a runner without a hub, else the hub's order, §3.7); CI requests carry a group
   (organisation, class) and the same rule holds between the groups.
 - **One transaction**: the workgroup VM area and the work VM area take the same lock (`Admission.lock`;
-  `Pool.slot_lock` and `WorkVms.slot_lock` are this lock) from the check to the row that holds the capacity.
+  `WorkVms.slot_lock` is this lock) from the check to the row that holds the capacity.
   RAM of
-  workgroup VMs being started or filled into the pool counts while they start (`Admission.pending`); the warm pool of
-  workgroup VMs fills only room no waiting request needs.
+  workgroup VMs being started counts while they start (`Admission.pending`).
 - **Checks** (`Admission.judge`, reasons `cpu`, `memory`, `disk`, `macos`, `turn`): the **CPU by the cores really
   idle** - `top -l 2 -n 0 -s 1`, the idle share of the second sample times the cores, one measurement for 5 s shared by
   every check (without `top`: the cores less the 1-minute load) -, less 1 core for every VM admitted in the last 30 s
-  (it boots; a warm pool clone as well, and a second clone of one refill round only when the CPU still admits it), so
+  (it boots), so
   waiting requests are admitted one by one with the effect of the ones just started.
-  The warm pool of workgroup VMs
-  (speculative starts) needs 1 idle core of that; a work, browser, test or CI VM needs it above the host's
+  A work, browser, test or CI VM needs 1 idle core of that above the host's
   reserve (about 1–2 cores, or what `CPU_LOAD_MAX_PERCENT` leaves, §1.3) and 1 more core for the start of a session:
   when the CPU is short, work VMs wait first.
   **The VM of a session the hub placed passes no CPU check** (ADR-819 §8,
@@ -1962,8 +1933,7 @@ use it up to 100 %.
   2026-12-15); the disk it needs is free; at most **2 macOS VMs per Mac** (`MACOS_VMS_MAX`, Apple's
   licence, 16 §8.4) - the only fixed number; then the turn (above).
 - **Running work is never ended** to make room.
-  What gives way: warm pool entries (they stay while the volume of the
-  slot homes is away, 13 §6.1, HOT-25), then idle work VMs (§3.7: no job
+  What gives way: idle work VMs (§3.7: no job
   or call in progress, and unused for `decisions.idle.workvm_s` or without a working session; stopped with their disk,
   started again on demand) - for a workgroup VM, for a work VM request whose RAM is short before it waits, and every
   minute while the host's really free memory is below its reserve (`WorkVms.pressure_pass`, ADR-364).
@@ -2012,8 +1982,7 @@ use it up to 100 %.
   task and counted one session however many were refused): each refused session keeps its own age and newest reason,
   `started` ends only its own hold, and the report marks it as a hold (`hold`: the hub places the session's next
   attempt, here or on another device, unless the session was placed here meanwhile).
-  The RAM kept for waiting requests (`Admission.reserving`: `ahead_mib` and the
-  warm pool's `Pool.missing`) counts of the holds of a kind only the oldest - one VM's RAM, as the one hold per kind
+  The RAM kept for waiting requests (`Admission.reserving`: `ahead_mib`) counts of the holds of a kind only the oldest - one VM's RAM, as the one hold per kind
   did before - because a refused session's next attempt often starts on another device.
 
 ### 3.9 Minimum guest stand, clean-up, figures (HOT-38, ADR-093 addendum HOT-38)
@@ -2041,7 +2010,7 @@ use it up to 100 %.
 A session listed with `vm_dedicated: true` (its workgroup is a test workgroup, `03-api.md` §6.1) asks
 `ensure_vm(dedicated=<task>)`: a VM of `prefer` made for the same task (its parent's for a subagent - the child start
 of §13 carries the mark from the parent's VM -, its own for a resume) whose guest is supported, else a fresh VM of the
-newest golden (pool or clone, through the device admission of §3.8 like every workgroup VM; no room check, the VM is
+newest golden (a clone, through the device admission of §3.8 like every workgroup VM; no room check, the VM is
 the task's alone) recorded for the task (`runner.vm.dedicated_task_id`).
 No other session ever chooses it (the steps of
 §3.3 leave it out), the golden switch leaves it alone, and the pool task deletes it (`dedicated_pass`, with the final
@@ -2246,7 +2215,7 @@ every file or there is none, else `workspace_unsaved`; none when it could not be
 
 ### 4.5 Sandbox self-test
 
-`agent_guest.sandbox.selftest` runs at golden build, when a pool VM is filled (before it is marked ready) and when the
+`agent_guest.sandbox.selftest` runs at golden build and when the
 guest version changes – never on the hot path: starts a probe (Python; the outer launcher layer additionally
 allows executing the interpreter, the probe then applies the session's own ruleset as a second layer, so its
 effective rights equal a session's – Landlock layers can only restrict) in an identical unit and asserts: `/bin/sh`, `git`,
@@ -2549,8 +2518,8 @@ until a cause is fixed; while it holds, a waiting start is logged (`start_queued
 
 - Step: 1
   - State pushed (`session_transition`): `vm_assigning`
-  - Action: ensure VM (same order as `03-api.md` §4.6.2 / ADR-009): running VM of the wg → none; stopped VM of the wg → restart (unless the golden replacement of §3.5 applies: delete it, then continue); pool → assign; else clone
-  - Budget: pool 0.1 s / restart ≤ 6 s / clone ≤ 6 s
+  - Action: ensure VM (same order as `03-api.md` §4.6.2 / ADR-009): running VM of the wg → none; stopped VM of the wg → restart (unless the golden replacement of §3.5 applies: delete it, then continue); else clone
+  - Budget: restart ≤ 6 s / clone ≤ 6 s
 - Step: 2
   - State pushed (`session_transition`): `vm_ready`
   - Action: guest health assigned to this wg; the start goes on once the hub took this state (`start.confirmed`, `sync/confirm.py`, ADR-2928): a session the hub ended meanwhile ends here and no program of it ever ran.
@@ -2582,7 +2551,7 @@ until a cause is fixed; while it holds, a waiting start is logged (`start_queued
   - Action: UserPromptSubmit accepted (`prompt_accepted`)
   - Budget: ≤ 0.5 s
 
-Warm-pool path total target ≤ 3 s; clone path ≤ 8.5 s; both under the 10 s requirement (`03-api.md` §4.6.1).
+Clone path total target ≤ 8.5 s, under the 10 s requirement (`03-api.md` §4.6.1).
 Each transition carries the device timestamp; the hub stores its receive time.
 
 **Boot key of the guest** ([ADR-538](../adr/538-a-runner-is-only-hardware.md) §3 and §4, step P3).
@@ -4608,8 +4577,7 @@ device.
 There is no setting of the role (ADR-820 §3: the root names the executor, the hub sends the certificate, the
 device only checks it).
 While it acts, by the desired state of the last reconcile (`central.role.current`): the
-heartbeat's `capacity` is all zeros (`vm.heartbeat.NO_CAPACITY`) and the warm pool is empty (`VmEnv.pool_size` 0, its
-pool VMs are deleted), so no session is placed on it; the work VMs of scope `login` stay (the login VMs of its own
+heartbeat's `capacity` is all zeros (`vm.heartbeat.NO_CAPACITY`), so no session is placed on it; the work VMs of scope `login` stay (the login VMs of its own
 logins, `LOGIN_SANDBOX=vm`); `doctor` `hardware_only` answers ok `central_executor` by the same check of the signed
 device state and the stored platform log.
 Every runner of this release announces the features `central.requests` and
@@ -5311,7 +5279,7 @@ Same PTY start; instead of step 3 the runner drives the provider's pages itself:
   else the mailbox's own.
   A login keeps the record's `mailbox` (with name, note and use).
 - **Sandbox** (`LOGIN_SANDBOX`): every login its own browser – a login VM (`WorkVms.obtain_login`, scope `login`:
-  warm pool and capacity queue, no organization or owner limit, not billed, deleted with the login `login_ended`)
+  capacity queue, no organization or owner limit, not billed, deleted with the login `login_ended`)
   driven through `workvm-browser call`, or with `process` a headless Chromium process with its own profile below the
   login's working directory.
   Without a sandbox: `no_sandbox`.
@@ -7311,8 +7279,7 @@ An own Mac becomes an org device through one signed, versioned package (`agent_r
 
 Settings of an own device's runner (plist `EnvironmentVariables`): `AGENT_RUNNER_HOME=~/.local/share/dfx-agent-runner`,
 `HOME=<the owner's home>` (so `limactl` run with exactly this environment finds `~/.lima`), the
-manifest's `HUB_URL` and `PLATFORM_ROOT_KEY`, no `MEMORY_RESERVE_MIB` (§1.3.1) and no pool setting (the warm pool is 1
-like on every device, §3.2), `GOLDEN_TEMPLATE` of the
+manifest's `HUB_URL` and `PLATFORM_ROOT_KEY`, no `MEMORY_RESERVE_MIB` (§1.3.1), `GOLDEN_TEMPLATE` of the
 payload, `LOGIN_AUTOMATION=off`, `VM_PREFIX=dfx-` (`TEST_MODE=1` only for a test build whose hub is loopback HTTP).
 No `GUEST_OPERATOR_ROOT`: an own device is an org device, so the hub's `guest_operator_root` is false for it (§1.3,
 ADR-465 addendum); the package offers no way to change a setting, and an update writes the plist again.

@@ -206,8 +206,8 @@ Home: `~/.local/share/agent-runner` (0700).
    removes the rule, the wrapper and the binary.
 
    The daemon **starts at once** (`RunAtLoad`), so install the service only after step 1: a daemon that is not
-   enrolled keeps running with any formally valid root key, ends only its hub tasks (`not_enrolled`) and fills the
-   VM pool.
+   enrolled keeps running with any formally valid root key, ends only its hub tasks (`not_enrolled`) and creates
+   no VM.
    To prepare a device before its enrollment, stop and disable the daemon right after the install
    (`sudo launchctl bootout system/swiss.dfx.agent-runner`, `sudo launchctl disable system/swiss.dfx.agent-runner`;
    the disable survives a restart); after the enrollment `sudo launchctl enable system/swiss.dfx.agent-runner` and
@@ -215,7 +215,7 @@ Home: `~/.local/share/agent-runner` (0700).
 3. Build the golden image ([golden-image-release.md](golden-image-release.md)) once the daemon received its first
    device state: the golden has the hub's `decisions.vm_size` (ADR-820), which the daemon keeps in its home
    (`decisions.json`) after its first device state of the active device; before it `agent-runner image build` refuses
-   with `decision_missing decisions` and builds nothing, and `agent-runner pool status` names the missing decision.
+   with `decision_missing decisions` and builds nothing.
    Until the golden is ready the hub places no VM on the device (`doctor`: `golden`).
 4. Check as the runner account, with the runner's settings and the `PATH` of step 2 (Lima and PostgreSQL are
    looked up there; the `login_cli` and `hardware_only` checks read the `PATH`, `hardware_only` also the settings,
@@ -302,8 +302,7 @@ of the device, including the sessions of other members of the organisations the 
 while in use (ADR-465 section 6).
 Session users never get sudo, either way.
 
-The value reaches each VM at its next boot: a new VM at once, the warm pool VM before it is handed out (it is
-replaced), a running workgroup VM after it was stopped and started again (idle stop, the hub's `idle.vm_s`).
+The value reaches each VM at its next boot: a new VM at once, a running workgroup VM after it was stopped and started again (idle stop, the hub's `idle.vm_s`).
 Only VMs of a
 golden built with the addendum read it (its `images/golden.yaml` declares the parameter `AGENT_GUEST_OPERATOR_ROOT`); a
 VM of an older golden keeps the rule it was built with until the device switches it to a new golden

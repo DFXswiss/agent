@@ -103,5 +103,5 @@ Line numbers refer to ceded4c, except those in modules the pull request of the A
 - GA-43 (removed, WP-28), GB-45 (moves, WP-28): a fork's conflict was confirmed by the keeper's merge of the current base tip until the keeper left with ADR-1316 P9a; `dirty` with `mergeable` null is no conflict.
 - GU-22 (moves): a subagent is never told to open the draft (`draftpr.subagent`).
 - GB-25 (moves, WP-27): `brief` is the default of `github.get_pull_request`.
-- WV-22 (stays): a stopped work VM whose start failed, and a pool entry or stopped VM that would make room, are not deleted while the volume of the slot homes is away (`WorkVms.instance_held`, `_resume_held`, `_stopped_again`, `NOT_RESUMED`); the device refuses with `workvm_unavailable` instead.
+- WV-22 (stays): a stopped work VM whose start failed, and a stopped VM that would make room, are not deleted while the volume of the slot homes is away (`WorkVms.instance_held`, `_resume_held`, `_stopped_again`, `NOT_RESUMED`); the device refuses with `workvm_unavailable` instead.
 - `agent_runner.github.quota:Meter.fallback` and `ResponseCache.fallback` only count reads for the meter and decide nothing (`format` in `not-decisions.json`); the constants of `sync/http.py` (#815) are deadlines, probes and the rebuild of the hub connection (`transport`).

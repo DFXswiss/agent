@@ -88,7 +88,7 @@ The operator's secrets stay in their files on the runner devices, and no central
 **The hub host's settings, once the hold ends** (pull request #1860; nothing here is done before then):
 
 - The runner admits a Linux host only on aarch64 and only with `LOGIN_SANDBOX=container`; any other Linux setting answers `unsupported_os`, and macOS refuses `container`.
-- With it the host runs no VM of any kind, whatever the hub or a central certificate says: its Lima answers every call as missing, it keeps no warm VM, reports no VM capacity and no VM, has no work VMs and announces none of `ci.central_build`, `ci.placed_check`, `ci.measuring` and `ci.hub_check`.
+- With it the host runs no VM of any kind, whatever the hub or a central certificate says: its Lima answers every call as missing, it reports no VM capacity and no VM, has no work VMs and announces none of `ci.central_build`, `ci.placed_check`, `ci.measuring` and `ci.hub_check`.
 - It refuses the settings of VMs and of the operator's secret files (`config.CONTAINER_HOST_REFUSED`: `GOLDEN_TEMPLATE`, `WORKVM_TEMPLATE`, `WORKVM_SLOTS_SELF`, `MAC_MDM_COMMAND`, the `OPERATOR_*` settings, `OPENROUTER_KEY_FILE` and `OPENROUTER_MANAGEMENT_KEY_FILE`).
 - The service account: a dedicated account (for example `agentrun`) that is not root and in no group of `config.PRIVILEGED_GROUPS` (`root`, `sudo`, `wheel`, `admin`, `docker`, `lxd`, `incus-admin`, `libvirt`, `disk`, `shadow`), with no sudo rule and no access to the host's rootful Docker socket.
   Its rootless Docker engine, as root once: `apt-get install uidmap dbus-user-session` plus Docker's rootless extras, a range in `/etc/subuid` and `/etc/subgid` for the account, `loginctl enable-linger <account>`, and the cgroup controllers `cpu`, `memory` and `pids` delegated to user services (a drop-in `Delegate=cpu cpuset io memory pids` for `user@.service`), so the container's bounds apply.
@@ -159,7 +159,7 @@ Check: `SELECT device_id, seq FROM hub.central_certificate WHERE device_id = '<d
 From this moment, once the executor's runner is connected:
 
 - with its next reconcile the executor confirms the certificate itself (root signature, its own certification in its
-  verified platform log with its own keys): from then on it reports no VM capacity and keeps no warm session VM, so the
+  verified platform log with its own keys): from then on it reports no VM capacity, so the
   hub places no new session on it; `agent-runner doctor` on the host answers `hardware_only` ok `central_executor`
   (the credential functions belong here), and `login_cli` must be ok;
 - the hub prefers it for the device requests that need a credential (`GET /v1/me/devices?purpose=`): new subscription

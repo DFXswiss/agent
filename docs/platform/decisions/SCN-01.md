@@ -2,6 +2,7 @@
 
 This package changed both former repositories `agent` and `agent-core`, which were unified into `agent` (INF-06).
 Both notes follow unchanged, their headings one level lower: first the note of the former `agent` repository, then the note of the former `agent-core` repository.
+Amended by [ADR-5856](../adr/5856-no-warm-vm-pool.md) (2027-01-02): there is no warm pool, so what the notes say about filling, draining and waiting for it is a record of its time.
 
 ## SCN-01 – decisions in the agent repository (integration fixes found by the M1 full-chain scenarios)
 

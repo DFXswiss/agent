@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-11-30)
 Amended 2026-12-26 by [ADR-796](796-calm-pages.md#amendment-2026-12-26-explanations-stand-behind-the-i-symbol): the explanation of the checkbox (section 2) stands behind the i symbol.
+Amended by [ADR-5856](5856-no-warm-vm-pool.md) (2027-01-02): the VM of a task is always a clone of the newest golden, never a pool VM.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-04](../KONZEPT.md#e-04), [E-25](../KONZEPT.md#e-25), [E-26](../KONZEPT.md#e-26)
 - Deviates from DESIGN.md: no

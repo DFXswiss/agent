@@ -157,7 +157,7 @@ tunnel hostname of its own and no address on the hub device's network.
   - Production value: a directory owned by the runner account; root links it into node_exporter's textfile directory (§6 S10)
 - Setting (`AGENT_RUNNER_*`): `VM_*`, `MEMORY_RESERVE_MIB`
   - Production value: sized for the device ([05 §3](spec/05-runner.md#3-vm-management-adr-009)); defaults are a safe start; `MEMORY_RESERVE_MIB` empty = the host's measured base need of 4 GiB, each VM adds about 0.2 GiB (05 §1.3.1); no fixed number of sessions or VMs - the free resources decide (ADR-075 addendum 2; a `SESSIONS_PER_VM` or `MAX_VMS` left over is ignored);
-    the warm pool is fixed at 1 and has no setting (remove a left-over `POOL_SIZE`, it is ignored)
+    a left-over `POOL_SIZE` is ignored as well: remove it
 - Setting (`AGENT_RUNNER_*`): `TEST_MODE`
   - Production value: `0` (doctor warns otherwise)
 
