@@ -171,8 +171,8 @@ def register(tree: Tree) -> None:
         "release-rules",
         _command,
         "release one pull request that changes rules documents, as an admin of the organization its repository belongs"
-        " to or of the repository on GitHub, at exactly its head; only on your user's explicit order for exactly this pull"
-        " request",
+        " to or of the repository on GitHub, at exactly its head; only on your user's explicit order for exactly this"
+        " pull request",
         writes=True,
         example="agent-platform pr release-rules --repo <owner>/<name> --pr <n>",
         words="regeln regeldokumente freigeben freigabe rules documents release contributing review agents admin",
