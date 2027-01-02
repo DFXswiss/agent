@@ -202,7 +202,7 @@ They read the session's own organization; for a session of P they also read the 
   Only when P holds none or none of them is usable, it reads the organizations X (`ADMIN_ORGS` without a device) and their records (one `ADMIN_RECORDS`).
   Only records the hub's verdict verifies count, those of P asked once and those of all organizations X once (`review_child._verified`).
   The records of one organization are judged together (`review2_fallback.judged`), one organization after the other up to the first with a usable one, before an API key or the base model.
-  Figures: `test_the_second_programs_decision_of_the_private_organization_answers_within_100_ms` of the timing test below, 3 organizations X each holding a record, one-core work VM, one run under the `timing` job's command on 2026-12-23.
+  Figures: `test_the_second_programs_decision_of_the_private_organization_answers_within_the_maximum` of the timing test below, 3 organizations X each holding a record, one-core work VM, one run under the `timing` job's command on 2026-12-23.
   The release is real, no stub: the session's device holds each X's key, so the decision reads `released_owners` itself (no relay takes part).
   Each of 20 calls of `access.decide` is timed around the hub's function and held to 100 ms; on the merge e2c0a48 (develop d1ad0a5 into 57d87ad): P's session 1.2 to 4.8 ms, a session of an X 3.7 to 6.1 ms; P's model picker 7.5 to 12.7 ms by the hub's measure of each request ([V7](../hub-call-inventory/V7.md)).
   The earlier figures were taken while a relay opened the record (2.1 to 7.6 ms after ac0e68a; 6.3 ms on 6bad653 with the relay's reads replaced by constants) and are superseded; the CI timing job's verdict is outstanding like the others.
