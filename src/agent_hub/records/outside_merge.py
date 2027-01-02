@@ -7,10 +7,11 @@ This module adds no condition of its own: the rule and the conditions of the cor
 the one merge executor carries it out.
 
 1. **The facts** (`build_due`, at the end of each pass of the reader `pulls.read`, after `outside_read.read_due`): a row
-   whose last read names it open, no draft, its checks `success` and GitHub able to merge its head, with no open merge
+   whose last read names it open, no draft, its checks `success` - or none, where GitHub can show none
+   (`outside_ci.STANDS`) - and GitHub able to merge its head, with no open merge
    blocker and a Review 1 and a Review 2 record of its head without one (`BUILD_DUE`, one range of
-   `pull_record_pull_merge_due`), gets the facts of auto-merge of its head from the builder of the core repositories
-   (`hubfacts.build` with `merge_inputs.with_inputs`, rows H-14 to H-56 and note 16 of
+   `pull_record_pull_merge_finished`), gets the facts of auto-merge of its head from the builder of the core
+   repositories (`hubfacts.build` with `merge_inputs.with_inputs`, rows H-14 to H-56 and note 16 of
    docs/platform/github-request-inventory/hub.md) over the reader's client of the outside read, which shares the
    reader's rate guard. At most `PER_PASS` rows per pass and
    `HOUR_MAX` in any hour are built (`BUILDS`), a row never built first, then the oldest build; a row the installation
@@ -38,9 +39,18 @@ the one merge executor carries it out.
    `hub_self_merge`) - and with the merge blockers of the head's records; `engine.passes` and `engine.failing` read the
    verdict as for a core pull request. A head without any check run or status fails the rule `checks` and is named
    `no_checks` (`NO_CHECKS`): nothing is green without a check, so the hub asks for its merge only once checks of
-   it passed, and until then only a person merges it. A head whose read names no check gets no build (`BUILD_DUE` asks
-   for green ones), so the read itself holds it with that reason once nothing else is missing, and takes the hold back
-   when a check appears (`unchecked`, `UNCHECKED`). Where a review record is what was missing, the job
+   it passed, and until then only a person merges it. Only where GitHub says that it can show none for the head
+   (`agent_hub.records.outside_ci`: Actions is off, or no workflow runs for the pull request) do the two clean review
+   records of exactly that head stand in for the checks (`_stands`; ADR-695, addendum of 2027-01-02), and where Actions
+   is off for the guard as well, which is a workflow. That verdict is the build's own (`_with_ci`): each build of such
+   a head asks GitHub anew and keeps the answer among its facts, so it is never older than the build, and one that did
+   not read holds the head. The records replace nothing else: where the build's lists may lack an entry, name a check,
+   or a required workflow is open, red or did not read, the verdict of the build on the checks stays.
+   Such a draft has nobody who lifts it, since its session waits for checks: the hub marks it ready, or
+   holds it with the reason (`_lift`). Where GitHub did not say it, the head waits and is named `ci_unread`
+   (`outside_ready.CI_UNREAD`). Any other head whose read
+   names no check gets no build, so the read itself holds it with that reason once nothing else is missing, and takes
+   the hold back when a check appears (`unchecked`, `UNCHECKED`). Where a review record is what was missing, the job
    `records.outside_follow`, which every record wakes after its commit, holds it right then, and ends the hold after a
    record with a merge blocker or a start of the light checks (`finished_later`). A check GitHub's webhook names at such
    a head ends it at once as well (`outside_checks`, `appeared`).
@@ -74,8 +84,9 @@ the one merge executor carries it out.
 
 **Whose pull request** (the owner's decision of 2026-12-26, `agent_hub.automerge.admins`): the hub asks for the merge
 only of a pull request an admin's task created (`admins.OUTSIDE`); every other one is kept `held:not_admin` for a
-person, since no merge order reaches outside the core repositories. Such a pull request leaves draft only by the Ready
-check H3e on a session's request (`agent_hub.records.outside_ready`), never by the hub's own decision. A pull request of
+person, since no merge order reaches outside the core repositories. Such a pull request leaves draft by the Ready
+check H3e on a session's request (`agent_hub.records.outside_ready`), and by the hub's own decision only where GitHub
+can show no check for its head (`_lift`, under the same check). A pull request of
 a person whose pull requests the hub merges at once (the owner's decision of 2026-12-28, `owners.OUTSIDE`, fact
 `from_owner`) is no longer held for a protected path or as `not_admin`; a fork still is (`LEFT_TO_A_PERSON`, decision D3
 of ADR-695).
@@ -90,6 +101,8 @@ and `OWN_BRANCH_HELD` where it does neither, with `HELD`, itself again, `ROW` an
 job `records.outside_follow` sends for a row that was locked then;
 `FINISHED_LATER` per 20 rows and pass of the job `records.outside_follow`, with those of a new hold or `CHECKED` per row
 it finds, and `HELD`, `APPEARED`, `UNCHECKED` and `CHECKED`, or `CHECK_TOLD`, per row a delivery named a check of;
+`UNCHECKED`, `outside_ready.HELD`, `ROW` and `outside.LISTED` per draft `_lift` judges, twice where it changes
+something, with `outside_ready.MARK`, `outside_ready.DUE_NOW`, `CHECKED` or those of a new hold;
 `BUILD_DUE` per pass of the reader, `PREVIOUS` and `KEEP` per row and, for a build, `HELD`,
 `REQUESTED` of an asked head, `outside.LISTED`, `ROW` and `HOLD`; `CANDIDATES`, `HELD`, `outside.LISTED`,
 `ROW`, the statements of `requests.enqueue_automatic`, and `ASKED` or `HOLD` per pass of the job;
@@ -119,7 +132,9 @@ from agent_hub.audit.chain import AuditRow, append_audit, wait_audit_lock
 from agent_hub.automerge import admins, holds, hubfacts, owners
 from agent_hub.automerge import store as automerge
 from agent_hub.automerge.conditions import CHECKS, Conditions, Facts
+from agent_hub.automerge.rules import checks
 from agent_hub.automerge.rules.read import is_holding
+from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.jobs import Job, next_pass
@@ -132,7 +147,15 @@ from agent_hub.mergepolicy.profile import Profile
 from agent_hub.merging import is_release, requests
 from agent_hub.merging.policy import FACTS_PENDING, Assessment, Pinned
 from agent_hub.pulls.github_app import GitHubAppError
-from agent_hub.records import outside, outside_checks, outside_follow, outside_hold, outside_read, outside_ready
+from agent_hub.records import (
+    outside,
+    outside_checks,
+    outside_ci,
+    outside_follow,
+    outside_hold,
+    outside_read,
+    outside_ready,
+)
 
 LOG = logging.getLogger("agent_hub.records")
 PER_PASS = 1
@@ -207,9 +230,9 @@ LIVE: LiteralString = (
 """The newest merge request of the row's head waits, runs or merged it; false once it ended without the merge (one probe
 of `merge_request_newest`)."""
 BUILD_DUE: LiteralString = (
-    "SELECT p.id, p.repo, p.number, p.head_sha, p.org_id FROM hub.pull_record_pull p"
+    "SELECT p.id, p.repo, p.number, p.head_sha, p.org_id, p.facts FROM hub.pull_record_pull p"
     " WHERE p.org_id = %(org)s AND p.state = 'open' AND (p.facts ->> 'draft') = 'false'"
-    " AND (p.facts ->> 'checks') = 'success' AND (p.facts ->> 'mergeable') = 'clean'"
+    " AND ((p.facts ->> 'checks') = 'success' OR " + outside_ci.STANDS + ") AND (p.facts ->> 'mergeable') = 'clean'"
     " AND (p.facts ->> 'head_sha') = p.head_sha AND p.open_blockers = 0"
     " AND (p.merge_built_at IS NULL OR p.merge_built_at < p.updated_at"
     " OR (p.merge_built_at < %(stale)s AND COALESCE(p.merge_failure, '') <> 'held:opt_out'"
@@ -229,11 +252,12 @@ BUILD_DUE: LiteralString = (
     " ORDER BY p.merge_built_at NULLS FIRST, p.id LIMIT %(limit)s"
 )
 """The rows of one organization due for a build (module docstring, step 1), a row never built first, then the oldest
-build: one range of `pull_record_pull_merge_due` (made anew on `merge_built_at` by migration
-`20261224160514_pull_record_pull_merge_built`), each record by its unique index (`outside.BLOCKERS_1`). A build of the
-row's head that is held for good (`HELD_FOR_GOOD`: a release base, a merge only a person gives, a pair of branches off
-the profile's path, a head asked before or rules documents alone), or whose head is asked and not held while its request
-lives (`LIVE`), is not rebuilt for its age, only once the row changed (the review findings of #2558 and #2665).
+build: one range of `pull_record_pull_merge_finished` (migration `20270102010000_pull_record_pull_no_ci`, which holds
+the heads GitHub can show no check for as well, `outside_ci.STANDS`), each record by its unique index
+(`outside.BLOCKERS_1`). A build of the row's head that is held for good (`HELD_FOR_GOOD`: a release base, a merge only a
+person gives, a pair of branches off the profile's path, a head asked before or rules documents alone), or
+whose head is asked and not held while its request lives (`LIVE`), is not rebuilt for its age, only once
+the row changed (the review findings of #2558 and #2665).
 One held for an earlier pull request (`held:earlier_open`) is rebuilt for its age once that one is no longer open
 (`holds.OUTSIDE`), one held for a person (`held:waits_for`) once a person ended the wait (`agent_hub.personwaits`), one
 held for a link set `off` (`held:opt_out`) never while that hold stands - its end is no build's work
@@ -269,39 +293,59 @@ _BLOCKED: LiteralString = (
     " OR COALESCE(" + outside.BLOCKERS_2 + ", 0) > 0)"
 )
 """A review record of the row's head names an open merge blocker, whatever the hub read of GitHub."""
-_UNCHECKED: LiteralString = (
-    "CASE WHEN COALESCE(p.state = 'open' AND (p.facts ->> 'draft') = 'false'"
-    " AND (p.facts ->> 'checks') = 'none' AND (p.facts ->> 'mergeable') = 'clean'"
+_CI_UNREAD: LiteralString = (
+    "((p.facts ->> 'checks') = 'none' AND starts_with(COALESCE(p.facts ->> 'no_ci', ''), 'unread:'))"
+)
+"""The head has no check, and GitHub did not say whether it can show one (`outside_ci.UNREAD`)."""
+_LACKS_A_CHECK: LiteralString = (
+    "(p.state = 'open' AND (p.facts ->> 'checks') = 'none' AND (p.facts ->> 'mergeable') = 'clean'"
     " AND (p.facts ->> 'head_sha') = p.head_sha AND (p.facts ->> 'base_ref') IS NOT NULL AND p.open_blockers = 0"
     " AND p.merge_asked IS DISTINCT FROM p.head_sha"
-    " AND " + outside.BLOCKERS_1 + " = 0 AND " + outside.BLOCKERS_2 + " = 0 AND NOT " + _STARTED + ", false)"
-    " THEN CASE WHEN COALESCE(p.merge_failure = 'held:no_checks' AND p.merge_head = p.head_sha"
+    " AND " + outside.BLOCKERS_1 + " = 0 AND " + outside.BLOCKERS_2 + " = 0 AND NOT " + _STARTED + ")"
+)
+"""The head lacks nothing but a check and, where it is one, the end of the draft."""
+_UNCHECKED: LiteralString = (
+    "CASE WHEN COALESCE(" + _LACKS_A_CHECK + " AND (p.facts ->> 'draft') = 'true' AND " + outside_ci.STANDS + ", false)"
+    " THEN 'ready' WHEN COALESCE(" + _LACKS_A_CHECK + " AND NOT COALESCE(" + outside_ci.STANDS + ", false)"
+    " AND ((p.facts ->> 'draft') = 'false' OR " + _CI_UNREAD + "), false)"
+    " THEN CASE WHEN COALESCE(p.merge_failure = CASE WHEN " + _CI_UNREAD + " THEN 'held:ci_unread'"
+    " ELSE 'held:no_checks' END AND p.merge_head = p.head_sha"
     " AND p.merge_base = (p.facts ->> 'base_ref'), false) THEN NULL ELSE 'hold' END"
-    " WHEN p.merge_failure = 'held:no_checks' AND p.merge_facts = '{}'::jsonb AND (COALESCE("
-    "(p.facts ->> 'draft') = 'true' OR (p.facts ->> 'checks') IN ('pending', 'success', 'failure')"
+    " WHEN starts_with(p.merge_failure, 'held:') AND p.merge_facts = '{}'::jsonb AND (COALESCE("
+    "((p.facts ->> 'draft') = 'true' AND NOT COALESCE(" + outside_ci.STANDS + " OR " + _CI_UNREAD + ", false))"
+    " OR (p.facts ->> 'checks') IN ('pending', 'success', 'failure')"
     " OR ((p.facts ->> 'checks') = 'none' AND (p.facts ->> 'mergeable') <> 'unknown'), false)"
     " OR " + _STARTED + " OR " + _BLOCKED + ") THEN 'end' END"
 )
 UNCHECKED: LiteralString = "SELECT " + _UNCHECKED + " FROM hub.pull_record_pull p WHERE p.id = %s"
-"""What the hub knows of a row that gets no build because GitHub names no check at its head (module docstring, step 2),
-by its primary key: `hold` while everything else `BUILD_DUE` asks is there and the row does not say so yet, `end` when
-such a hold (`BARE`) is no longer true, else null. A check or a draft the read names ends it whatever else the read
-cannot tell, and so do a start of the light checks since the read (`_STARTED`) and a merge blocker (`_BLOCKED`), also
-after a read that failed. Otherwise a read that failed or cannot tell the checks or the mergeability changes nothing, so
-a hold does not come and go while GitHub computes them."""
+"""What the hub knows of a row that gets no build because GitHub names no check at its head or because it is a draft
+(module docstring, step 2), by its primary key:
+
+- `ready`: a draft that lacks nothing but its end, for which GitHub can show no check (`outside_ci.STANDS`): the hub
+  marks it ready or holds it with the reason (`_lift`);
+- `hold`: everything else `BUILD_DUE` asks is there, a check may still come or GitHub did not say whether one can, and
+  the row does not say so yet; a draft only in the second case, since the first one is the session's to lift;
+- `end`: a hold without a build (`BARE`) is no longer true; else null.
+
+A check, or a draft no such hold stands on, ends it whatever else the read cannot tell, and so do a start of the light
+checks since the read (`_STARTED`) and a merge blocker (`_BLOCKED`), also after a read that failed. Otherwise a read
+that failed or cannot tell the checks or the mergeability changes nothing, so a hold does not come and go while GitHub
+computes them."""
 FINISHED_LATER: LiteralString = (
-    "SELECT f.id, f.later FROM ((SELECT p.id, p.updated_at > p.read_at AS later FROM hub.pull_record_pull p"
-    " WHERE p.org_id = %(org)s AND p.id > %(after)s AND p.state = 'open' AND (p.facts ->> 'draft') = 'false'"
-    " AND (p.facts ->> 'checks') = 'none' AND (p.facts ->> 'mergeable') = 'clean' AND " + _UNCHECKED + " = 'hold'"
-    " ORDER BY p.id LIMIT %(limit)s) UNION ALL (SELECT p.id, p.updated_at > p.read_at FROM hub.pull_record_pull p"
-    " WHERE p.org_id = %(org)s AND p.id > %(after)s AND p.state = 'open' AND p.merge_failure = 'held:no_checks'"
+    "SELECT f.id, f.later, f.word FROM ((SELECT p.id, p.updated_at > p.read_at AS later, " + _UNCHECKED + " AS word"
+    " FROM hub.pull_record_pull p WHERE p.org_id = %(org)s AND p.id > %(after)s AND p.state = 'open'"
+    " AND (p.facts ->> 'checks') = 'none' AND (p.facts ->> 'mergeable') = 'clean'"
+    " AND " + _UNCHECKED + " IN ('hold', 'ready')"
+    " ORDER BY p.id LIMIT %(limit)s) UNION ALL (SELECT p.id, p.updated_at > p.read_at, 'end'"
+    " FROM hub.pull_record_pull p WHERE p.org_id = %(org)s AND p.id > %(after)s AND p.state = 'open'"
+    " AND p.merge_facts = '{}'::jsonb"
     " AND " + _UNCHECKED + " = 'end' ORDER BY p.id LIMIT %(limit)s)) f ORDER BY f.id LIMIT %(limit)s"
 )
-"""The rows of one organization whose hold `no_checks` an event after their last read changes (`UNCHECKED`), after the
-ID `after`: one that lacks nothing else now and does not say so yet, or one held so for which that is no longer the
-reason. The second column says whether the row changed after its last read. One range each of
-`pull_record_pull_no_checks` (migration `20270101183500_pull_record_pull_no_checks`) and of
-`pull_record_pull_no_checks_held` (migration `20270101213000_pull_record_pull_no_checks_held`)."""
+"""The rows of one organization without a build an event after their last read may change (`UNCHECKED`, the third
+column), after the ID `after`: one that lacks nothing else now and does not say so yet, a draft the hub may lift, or one
+held so for which that is no longer the reason. The second column says whether the row changed after its last read. One
+range each of `pull_record_pull_unchecked` and of `pull_record_pull_bare` (migration
+`20270102010000_pull_record_pull_no_ci`)."""
 APPEARED: LiteralString = (
     "UPDATE hub.pull_record_pull SET facts = jsonb_set(facts, '{checks}', '\"pending\"'), updated_at = %(now)s"
     " WHERE id = %(id)s AND head_sha = %(head)s AND (facts ->> 'head_sha') = %(head)s AND (facts ->> 'checks') = 'none'"
@@ -313,7 +357,8 @@ BARE: LiteralString = (
     "UPDATE hub.pull_record_pull SET merge_head = head_sha, merge_base = facts ->> 'base_ref',"
     " merge_facts = '{}', merge_failure = NULL, merge_built_at = %(now)s WHERE id = %(id)s"
 )
-"""The head and the base of the newest read in place of a build, with no facts: what the hold `no_checks` stands on."""
+"""The head and the base of the newest read in place of a build, with no facts: what a hold without a build stands on
+(`no_checks`, `ci_unread`, and every hold of a draft the hub would lift, `_lift`)."""
 CHECKED: LiteralString = (
     "UPDATE hub.pull_record_pull SET merge_head = NULL, merge_base = NULL, merge_facts = NULL, merge_failure = NULL,"
     " merge_built_at = NULL WHERE id = %s"
@@ -322,17 +367,19 @@ CHECKED: LiteralString = (
 CHECK_TOLD: LiteralString = (
     "UPDATE hub.pull_record_pull SET merge_head = NULL, merge_base = NULL, merge_facts = NULL, merge_failure = NULL,"
     " merge_built_at = NULL, updated_at = %(now)s WHERE id = %(id)s AND head_sha = %(head)s AND merge_head = %(head)s"
-    " AND merge_failure = 'held:no_checks' AND merge_facts = '{}'::jsonb"
+    " AND starts_with(merge_failure, 'held:') AND merge_facts = '{}'::jsonb"
 )
-"""The same end by a check a delivery named (`outside_checks`) where the newest read cannot say that the head has none:
-it failed or could not tell, so `APPEARED` has nothing to write. The change makes the row due for the next read."""
+"""The same end, of any hold without a build (`BARE`), by a check a delivery named (`outside_checks`) where the newest
+read cannot say that the head has none: it failed or could not tell, so `APPEARED` has nothing to write. The change
+makes the row due for the next read."""
 OWN_BRANCH_HELD: LiteralString = (
-    "SELECT org_id, repo, number, hold FROM hub.pull_record_pull WHERE id = %s AND hold = 'held:no_checks'"
+    "SELECT org_id, repo, number, hold FROM hub.pull_record_pull WHERE id = %s"
+    " AND hold IN ('held:no_checks', 'held:ci_unread')"
     " AND merge_facts = '{}'::jsonb AND merge_by = 'person' AND facts @> '{\"own_branch\": true}'::jsonb"
 )
-"""A row whose hold `no_checks` stays with a person although the newest read tells that its head is a branch of the
-repository itself (`outside_read.OWN_BRANCH`), by its primary key: the hold may have been judged on a read that took it
-for a fork's (`_judged_own`). It locks nothing: asked before the row is held (`HELD`), and again after."""
+"""A row whose hold `no_checks` or `ci_unread` stays with a person although the newest read tells that its head is a
+branch of the repository itself (`outside_read.OWN_BRANCH`), by its primary key: the hold may have been judged on a read
+that took it for a fork's (`_judged_own`). It locks nothing: asked before the row is held (`HELD`), and again after."""
 OWN: outside_checks.Told[UUID] = outside_checks.Told()
 """Such rows another transaction held when the reader came to them, which the job `records.outside_follow` judges once
 they are free (`own_branches`), in the hub process alone: nothing in the row says that its judgement is due. A process
@@ -396,10 +443,10 @@ def _off(row: Any) -> bool:
 CANDIDATES: LiteralString = (
     "SELECT id FROM hub.pull_record_pull WHERE merge_head IS NOT NULL AND merge_failure IS NULL AND state = 'open'"
     " AND merge_built_at >= %(fresh)s AND merge_head = head_sha AND merge_asked IS DISTINCT FROM head_sha"
-    " ORDER BY merge_built_at, id LIMIT %(limit)s"
+    " AND merge_facts <> '{}'::jsonb ORDER BY merge_built_at, id LIMIT %(limit)s"
 )
 """The rows with a build of their head not asked yet (module docstring, step 3), the oldest build first: one range of
-`pull_record_pull_merge_ready`."""
+`pull_record_pull_merge_ready`. A hold without a build (`BARE`) that a setting or a role ended leaves no build."""
 HELD: LiteralString = (
     "SELECT id, org_id, wg_id, repo, number, head_sha, merge_base, merge_head, merge_asked, merge_failure, task_id"
     " FROM hub.pull_record_pull WHERE id = %s FOR NO KEY UPDATE SKIP LOCKED"
@@ -467,6 +514,15 @@ def _word(blockers: object) -> str:
     return "clean" if blockers == 0 else "defects"
 
 
+def _stands(read: Mapping[str, Any], kept: Mapping[str, Any], head: object) -> bool:
+    """The review records of `head` stand in for its checks: the hub's newest read of it says that GitHub can show none,
+    and so does the build `kept` by its own read (`outside_ci.stands` of both, `_with_ci`), whose lists read whole and
+    name none (`checks.UNSEEN`). The build's `checks` is exactly `none` then: what a required workflow makes of it
+    (`pending`, `failure`) is a verdict of its own and stays."""
+    agreed = outside_ci.stands(read) and outside_ci.stands(kept)
+    return agreed and read.get("head_sha") == head and kept.get(checks.UNSEEN) is True
+
+
 def facts_of(row: Any, now: datetime, repo: str | None = None) -> Facts | None:
     """The `Facts` of the row's build (module docstring, step 2) of `repo` (None where the caller names none); None
     while it has no build of its current head without a failure, younger than `hubfacts.MAX_AGE_S` and after the row's
@@ -480,11 +536,18 @@ def facts_of(row: Any, now: datetime, repo: str | None = None) -> Facts | None:
         return None
     if not hubfacts.evidenced(kept, repo):
         return None
-    found = hubfacts.facts_of(hubfacts.Kept(UUID(str(row[8])), int(row[9]), str(head), dict(kept), False), conditions())
+    facts = {name: value for name, value in kept.items() if name != outside_ci.KEY}  # no fact of the core builder
+    found = hubfacts.facts_of(hubfacts.Kept(UUID(str(row[8])), int(row[9]), str(head), facts, False), conditions())
     read = row[10] if isinstance(row[10], Mapping) else {}
     # the records stand in for the guard only in a repository without it: no trusted `.github/pr-guard.json` on its
     # default branch (`guard_file` false); one with the file, or whose file does not read, waits for its guard
-    guarded = found.guard == "missing" and found.guard_source != "approval" and read.get("guard_file") is False
+    # where Actions is off the guard, a workflow as well, never reports: there the records stand in for it too
+    off = kept.get(outside_ci.KEY) == outside_ci.ACTIONS_OFF
+    without = _stands(read, kept, head)
+    unguarded = read.get("guard_file") is False or (without and off)
+    guarded = found.guard == "missing" and found.guard_source != "approval" and unguarded
+    if without:
+        found = dataclasses.replace(found, checks="success")
     return dataclasses.replace(
         found,
         open=found.open is True and state == "open",
@@ -533,13 +596,18 @@ def inputs_of(row: Any, repo: str, now: datetime) -> merge_assess.Inputs:
 
 
 def judged(row: Any, repo: str, now: datetime) -> tuple[merge_contract.Assessment, tuple[str, ...]]:
-    """The assessment of the row of `repo` and its failing rules in its order, `checks` named `NO_CHECKS` for a head
-    without any check (module docstring, step 2)."""
+    """The assessment of the row of `repo` and its failing rules in its order, `checks` named `NO_CHECKS` or `CI_UNREAD`
+    for a head without any check (module docstring, step 2), by the read, or by the build's own verdict where the read
+    says that GitHub can show none. Any other failing `checks` comes from a check or a required workflow of the build
+    and keeps its name."""
     found = merge_assess.assess(inputs_of(row, repo, now))
     read = row[10] if isinstance(row[10], Mapping) else {}
     facts = facts_of(row, now, repo)
-    none = read.get("checks") == "none" or (facts is not None and facts.checks == "none")
-    codes = tuple(NO_CHECKS if code == "checks" and none else code for code in merge_engine.failing(found))
+    kept = row[4] if isinstance(row[4], Mapping) else {}
+    shown = read.get("checks") == "none" and not outside_ci.stands(read)
+    name = outside_ready.no_checks(read if shown else kept)
+    none = shown or (facts is not None and facts.checks == "none")
+    codes = tuple(name if code == "checks" and none else code for code in merge_engine.failing(found))
     return found, codes
 
 
@@ -699,6 +767,19 @@ async def _build(read: Any, row: Any, now: datetime) -> tuple[hubfacts.Built | N
     return built, None
 
 
+async def _with_ci(app: Any, row: Any, built: hubfacts.Built, now: datetime) -> hubfacts.Built:
+    """`built` with the build's own verdict whether GitHub can show a check for its head (`outside_ci.KEY`), where the
+    row's read `BUILD_DUE` named says that it can show none: asked after the lists of checks and never taken from an
+    earlier read (`fresh`), so a setting changed since counts with this build. A rate limit is raised, and no build is
+    kept."""
+    read = row[5] if isinstance(row[5], Mapping) else {}
+    if not outside_ci.stands(read):
+        return built
+    asked = {**read, "head_sha": built.head_sha, "base_ref": built.base_ref}
+    found = await outside_ci.verdict(app, str(row[1]), asked, now, fresh=True)
+    return dataclasses.replace(built, facts={**built.facts, outside_ci.KEY: found})
+
+
 def keep_params(row: Any, built: hubfacts.Built | None, failure: str | None, now: datetime) -> dict[str, Any]:
     """The parameters of `KEEP` for one row `BUILD_DUE` named and its build."""
     return {
@@ -731,6 +812,8 @@ async def build_due(context: Any, app: Any, scope: Any, budget: outside_read.Bud
         if _in_scope(scope, row):  # a row out of scope reads nothing of GitHub, so it spends none of the budget
             budget.spend(now)
             built, failure = await _build(read, row, now)
+            if built is not None:
+                built = await _with_ci(app, row, built, now)
         with outside_hold.announced(context.pool) as connection:
             if built is not None:  # its judgement may audit a hold: the audit lock comes before the row (`_one`)
                 wait_audit_lock(connection)
@@ -792,7 +875,8 @@ def unchecked(context: Any, row_id: Any) -> None:
     that hold back (`UNCHECKED`), without a call of GitHub and without a build. Nothing under the switches of `sweep`; a
     failure is logged and left to the next read. It waits for no row another transaction holds, so it holds up no later
     read (ADR-4525 section 2): the job `records.outside_follow` is woken and looks again until the row is free, for the
-    hold and its end in the row itself (`finished_later`), for its own branch by the ID in `OWN` (`own_branches`)."""
+    hold and its end in the row itself (`finished_later`), for its own branch by the ID in `OWN` (`own_branches`). A
+    draft for whose head GitHub can show no check is lifted or held here as well (`_lift`)."""
     if not outside_read.acting_in(context) or not merge_inputs.enabled(context.config.features):
         return
     try:
@@ -806,6 +890,8 @@ def unchecked(context: Any, row_id: Any) -> None:
         return
     if found == "hold":
         found = _unchecked(context, row_id)
+    elif found == "ready":
+        found = _lift(context, row_id)
     elif found is None and _judged_own(context, row_id) == "locked":
         OWN.add([row_id])
         found = "locked"
@@ -814,9 +900,9 @@ def unchecked(context: Any, row_id: Any) -> None:
 
 
 def _judged_own(context: Any, row_id: Any, *, follow: bool = True) -> str | None:
-    """Judge again who can merge a head held `no_checks` once the read tells its own branch (`OWN_BRANCH_HELD`), and
-    write and announce it only where the answer changed (`follow` as of `outside_hold.announced`). The reason stays, so
-    nothing is audited and nobody waits for the audit lock. `locked` while another transaction holds such a row and
+    """Judge again who can merge a head held for a missing check once the read tells its own branch (`OWN_BRANCH_HELD`),
+    and write and announce it only where the answer changed (`follow` as of `outside_hold.announced`). The reason stays,
+    so nothing is audited and nobody waits for the audit lock. `locked` while another transaction holds such a row and
     `failed` after a failure, which is logged, as of `_unchecked`; else None."""
     try:
         with outside_hold.announced(context.pool, follow=follow) as connection:
@@ -874,16 +960,128 @@ def _unchecked(
             if found == "end":
                 connection.execute(CHECKED, (row_id,))
             elif found == "hold":
-                now = context.clock()
-                connection.execute(BARE, {"id": row_id, "now": now})
-                row = connection.execute(HELD, (row_id,)).fetchone()
-                _hold(connection, row, NO_CHECKS, now, before[9] if before[7] == before[5] else None)
+                read = connection.execute(ROW, (before[1], before[3], before[4])).fetchone()[10]
+                _bare(connection, before, outside_ready.no_checks(read), context.clock())
             if found is None:
                 return None
             written([row_id])
             return str(found)
     except Exception:
         LOG.exception("records.outside_merge unchecked row=%s failed", row_id)
+        return "failed"
+
+
+def _bare(connection: Any, before: Any, reason: str, now: datetime) -> None:
+    """Hold the row `before` (`HELD`) with `reason` without a build (`BARE`)."""
+    connection.execute(BARE, {"id": before[0], "now": now})
+    row = connection.execute(HELD, (before[0],)).fetchone()
+    _hold(connection, row, reason, now, before[9] if before[7] == before[5] else None)
+
+
+READY_AGAIN = ("stale", "expired")
+"""The outcomes of a Ready that was never written (`outside_write`): once its reason is gone, the hub marks it again."""
+READY_ENDED = "ready_ended"
+"""The hold of a draft whose Ready at this head ended, although GitHub still shows a draft: the hub tries it once per
+head, so a person marks it ready. The page names a refused one `ready_refused` instead (`outside_hold`)."""
+
+
+def _lift_refusal(connection: Any, kept: outside_ready.Kept, row: Any, scope: Any) -> str | None:
+    """Why the hub does not lift the draft `kept` (`row` of `ROW`) by itself, by its newest read and its records: what
+    its Ready on a session's request asks (`outside_ready.reason`), then, once nothing else is open, what leaves the
+    merge to a person - the base, a fork, an `off` of a link, no admin's and no owner's pull request."""
+    if not outside_ready.reached(scope, kept.org_id, kept.repo):
+        return outside_read.OUT_OF_SCOPE
+    if outside.listed(connection, kept.org_id, kept.repo) is not None:
+        return outside_read.OUT_OF_SCOPE
+    read = kept.facts or {}
+    # judged as of the read, so its age says nothing here: an old one is read again before the hub acts (`_lift_step`)
+    as_of = kept.read_at or datetime.min
+    found = outside_ready.reason(kept, head_sha=kept.head_sha, task=kept.task_id, own=None, now=as_of)
+    if found is not None:
+        return found
+    base = str(read.get("base_ref"))
+    fork = read.get("head_ref") is None and read.get(outside_read.OWN_BRANCH) is not True
+    left = (
+        ("release_base", released(base)),
+        ("base_not_allowed", base not in hubfacts.DEFAULT_BASES),
+        ("fork", fork),
+        (OPT_OUT, _off(row)),
+        ("not_admin", row[ADMIN] is not True and not _owned(row)),
+    )
+    return next((reason for reason, holds_it in left if holds_it), None)
+
+
+def _lift_step(connection: Any, row_id: Any, scope: Any, now: datetime) -> tuple[str, str] | None:
+    """What `_lift` does with the row now: (`hold`, its reason), (`end`, "") of a hold that is over, (`ready`, "") to
+    mark it, (`locked`, "") while another transaction holds it; None when nothing changes. A read too old to act on is
+    asked for again (`outside_ready.DUE_NOW`), and the next one decides."""
+    if connection.execute(UNCHECKED, (row_id,)).fetchone() != ("ready",):
+        return None
+    found = connection.execute(outside_ready.HELD, (row_id,)).fetchone()
+    if found is None:
+        return "locked", ""
+    kept = outside_ready.kept_of(found)
+    row = connection.execute(ROW, (kept.org_id, kept.repo, kept.number)).fetchone()
+    same = row[4] == {} and row[2] == kept.head_sha and row[3] == (kept.facts or {}).get("base_ref")
+    before = row[5] if same else None
+    outcome = kept.ready_outcome or ""
+    reason: str | None = None
+    settled = False
+    if kept.ready_head == kept.head_sha and outcome not in READY_AGAIN:
+        # on its way, or ended after the last read, which may be older than the Ready it wrote
+        unseen = kept.read_at is None or kept.read_at < row[7]
+        settled = not outcome or outcome in outside_ready.IN_FLIGHT or unseen
+        reason = None if settled else READY_ENDED
+    else:
+        reason = _lift_refusal(connection, kept, row, scope)
+    if reason is not None:
+        return None if before == HELD_PREFIX + reason else ("hold", reason)
+    if before is not None:
+        return "end", ""
+    if not settled and outside_ready.fresh(kept, now) is not None:
+        return "ready", ""
+    if not settled:
+        outside_ready.due_now(connection, kept, outside_ready.FACTS_UNAVAILABLE, now)
+    return None
+
+
+def _lift(
+    context: Any, row_id: Any, *, follow: bool = True, change: outside_follow.Change = outside_follow.unnamed
+) -> str | None:
+    """Mark a finished draft ready for whose head GitHub can show no check (`outside_ready.mark`; the hub's writer
+    writes it, `outside_write`), or hold it with the reason, so none waits unnoticed: nobody else lifts it, since its
+    session waits for checks that never come. The same outcomes as `_unchecked`, and `ready`. Most passes change
+    nothing, so the first look takes no audit lock."""
+    scope = github_access.scope_for(context.config)
+    if scope is None:
+        return None
+    try:
+        now = context.clock()
+        with transaction(context.pool) as connection:
+            step = _lift_step(connection, row_id, scope, now)
+        if step is None or step[0] == "locked":
+            return None if step is None else "locked"
+        with change() as written, outside_hold.announced(context.pool, follow=follow) as connection:
+            wait_audit_lock(connection)  # before the row (`_one`)
+            before = connection.execute(HELD, (row_id,)).fetchone()
+            step = None if before is None else _lift_step(connection, row_id, scope, now)
+            if before is None or step is None:
+                return "locked" if before is None else None
+            word, reason = step
+            if word == "hold":
+                _bare(connection, before, reason, now)
+            elif word == "end":
+                connection.execute(CHECKED, (row_id,))
+                outside_hold.wake()  # nothing holds it any more: the next pass marks it
+            else:
+                kept = outside_ready.kept_of(connection.execute(outside_ready.HELD, (row_id,)).fetchone())
+                operation = UUID(uuid7(int(now.timestamp() * 1000)))
+                outside_ready.mark(connection, kept, head=kept.head_sha, operation=operation, actor=None, now=now)
+                LOG.info("records.outside_merge ready repo=%s number=%d", kept.repo, kept.number)
+            written([row_id])
+            return word
+    except Exception:  # one row's failure never stops the others
+        LOG.exception("records.outside_merge lift row=%s failed", row_id)
         return "failed"
 
 
@@ -907,9 +1105,10 @@ def finished_later(context: Any, org: UUID, finds: _Finds) -> Finished:
     while True:
         with transaction(context.pool) as connection:
             rows = connection.execute(FINISHED_LATER, {"org": org, "after": after, "limit": LIMIT}).fetchall()
-        for row_id, later in rows:
+        for row_id, later, word in rows:
             change = finds.change if later else outside_follow.unnamed
-            outcome = outcomes[row_id] = _unchecked(context, row_id, follow=False, change=change)
+            write = _lift if word == "ready" else _unchecked
+            outcome = outcomes[row_id] = write(context, row_id, follow=False, change=change)
             if later and outcome in ("locked", "failed"):
                 finds.unwritten([row_id])
         if len(rows) < LIMIT:
@@ -1268,6 +1467,9 @@ def follow(context: Any) -> int:
         again = judge_again(context.pool, org)
         done = outside_follow.settle(context.pool, org, finds.change)
         finds.unwritten(done.left)
+        if done.ended:  # a draft whose last hold ended with a setting or a role is marked ready now
+            # it looks at every such row again, so what it left is what is open; `settle` named its rows already
+            finished = finished_later(context, org, _Finds(timed=False))
         locked = finished.locked | checks.locked | own.locked | done.left
         failed = finished.failed | checks.failed | own.failed
         left = failed | locked

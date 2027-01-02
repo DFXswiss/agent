@@ -17,8 +17,8 @@ partial index `pull_record_pull_changed`) - and that read is older than `READ_SE
 (`WRITE`): `READ_SECONDS` while the row is busy - a Ready or a start of the light checks waits for it, a merge waits for
 it (a build of its head without a hold younger than `RECENT_SECONDS`, so a base changed on GitHub is seen within a
 minute, #2598), or its head, its records or the facts the hub read changed within `RECENT_SECONDS` -,
-`PENDING_SECONDS` while the checks of its head are
-pending, else `QUIET_SECONDS`. So an open pull request nobody works on is read twice an hour, not sixty times. A
+`PENDING_SECONDS` while the checks of its head are pending or it waits for an earlier pull request only GitHub answers
+for, else `QUIET_SECONDS`. So an open pull request nobody works on is read twice an hour, not sixty times. A
 refusal of Ready that the read decides makes the row due at once (`outside_ready.DUE_NOW`, never sooner than
 `READ_SECONDS` after its last read), so a session that asks on a quiet row waits a minute, not half an hour.
 
@@ -47,11 +47,22 @@ read), which tells a repository with the A38 guard from one without (`agent_hub.
 pull request its merge commit (`merge_commit`, where GitHub names one in form), which a merge request that waits for
 the hub's facts ends `merged` with (`agent_hub.merging.executor._OUTSIDE_MERGED_KNOWN`): the read of a merge tells the
 merge executor after its commit (`agent_hub.pulls.told.announce`, KONZEPT E-105). A refusal of GitHub other
-than a rate limit and an answer without the pull request write the row's read time with no facts, so such a row never
-holds the others up. A repository outside the installation and one the organization lists are not read:
-the row's state becomes `OUT_OF_SCOPE` with no facts, which `DUE` takes again only every `QUIET_SECONDS` or once the row
+than a rate limit, an answer without the pull request, one GitHub gives only in part (`issues`) and one whose reading
+fails in any other way write the row's read time with no facts, so such a row never holds the others up.
+A repository outside the installation and one the organization lists are not read: the row's state becomes
+`OUT_OF_SCOPE` with no facts, which `DUE` takes again only every `QUIET_SECONDS` or once the row
 changes (a new head), so such a row is not picked up every `READ_SECONDS`. A rate limit ends the pass as the reader's
 own reads do (`GitHubAppError` with `throttled` or `rate_limited`), and the row stays due.
+
+**Further reads.** Two facts of an open pull request need more than that query, over the same client, rate guard and
+pass: where its head has no check, whether GitHub can show one at all (`outside_ci.KEY`: at most one GraphQL query and
+two REST reads, kept for five minutes per head, branch and base), and where its text names an earlier pull request
+no row of the hub answers for, whether that one is open (`holds.AFTER_UNMERGED`, `outside_order`: one query per
+repository named). While such a one is open the next read is `PENDING_SECONDS` away.
+
+**At once.** GitHub's delivery that a pull request was closed or reopened begins a pass that reads its own row and those
+that wait for it before every other due row, whenever their next read is due (`outside_ended`, `TOLD`, KONZEPT E-105).
+Each such read counts in the hour's budget and in `PER_PASS`; one they have no room for stays told.
 
 A Ready the writer carried out without GitHub naming the head it marked (`outside_write`, outcome `UNCONFIRMED`) is
 compared once on the first read that started after that outcome: `WRITE` turns it into `COMPARE` with the facts of
@@ -86,6 +97,7 @@ from datetime import datetime, timedelta
 from typing import Any, LiteralString
 from uuid import UUID
 
+import psycopg
 from psycopg.types.json import Jsonb
 
 from agent_hub.automerge import holds
@@ -96,7 +108,7 @@ from agent_hub.merging.policy import OUTSIDE
 from agent_hub.pulls import told
 from agent_hub.pulls.github_app import GitHubAppError
 from agent_hub.pulls.graphql import GUARD_FILE
-from agent_hub.records import outside, outside_hold
+from agent_hub.records import outside, outside_ci, outside_ended, outside_hold, outside_order
 
 LOG = logging.getLogger("agent_hub.records")
 READ_SECONDS = 60.0
@@ -190,7 +202,8 @@ WRITE: LiteralString = (
     " read_due_at = CASE WHEN COALESCE(%(state)s, state) IN ('closed', 'out_of_scope') THEN"
     " CASE WHEN " + _SETTLED + " THEN 'infinity'::timestamptz ELSE %(now)s + %(slow)s::interval END"
     " WHEN " + _BUSY + " THEN %(now)s + %(fast)s::interval"
-    " WHEN %(facts)s::jsonb ->> 'checks' = 'pending' THEN %(now)s + %(pending)s::interval"
+    " WHEN %(facts)s::jsonb ->> 'checks' = 'pending' OR %(facts)s::jsonb ->> 'after_unmerged' = 'true'"
+    " THEN %(now)s + %(pending)s::interval"
     " ELSE %(now)s + %(slow)s::interval END,"
     " ready_outcome = CASE WHEN ready_outcome = 'unconfirmed' AND ready_operation = %(asked)s"
     " AND %(facts)s::jsonb IS NOT NULL THEN 'compare' ELSE ready_outcome END,"
@@ -206,6 +219,13 @@ registration of the platform stays behind no longer than the next read. A Ready 
 (`asked`, its operation as `DUE` named it) becomes `COMPARE` when the read named facts. A start of the light checks sent
 after this read began counts as sent at its end: the read cannot tell the checks it brings
 (`outside_merge._STARTED`)."""
+
+
+TOLD: LiteralString = (
+    "SELECT id, repo, number, ready_operation, ready_outcome FROM hub.pull_record_pull WHERE id = ANY(%(ids)s::uuid[])"
+    " AND org_id = %(org)s AND state IS DISTINCT FROM 'merged' ORDER BY id"
+)
+"""The rows a delivery told (`outside_ended.TOLD`) as `DUE` names its own, by the primary key."""
 
 
 class Budget:
@@ -270,21 +290,28 @@ def _get(value: object, key: str) -> Any:
 
 def _checks(pull: Mapping[str, Any], head: str) -> str:
     """The state of the checks of exactly `head` (`statusCheckRollup` of the newest commit): `none` when GitHub names
-    no rollup there - no check run and no status at the head, which is never green (`outside_ready`, `no_checks`) -
-    and `unknown` when the newest commit is not the head or the state is out of form."""
+    no rollup there - no check run and no status at the head, which is never green (`outside_ready`, `no_checks`;
+    whether GitHub can show one at all is a fact of its own, `outside_ci`) - and `unknown` when the newest
+    commit is not the head, the answer leaves the rollup out or the state is out of form."""
     nodes = _get(pull.get("commits"), "nodes")
     commit = _get(nodes[-1], "commit") if isinstance(nodes, list) and nodes else None
-    if _get(commit, "oid") != head:
+    if not isinstance(commit, Mapping) or commit.get("oid") != head:
         return "unknown"
-    rollup = _get(commit, "statusCheckRollup")
+    if "statusCheckRollup" not in commit:  # left out, unlike a null GitHub names
+        return "unknown"
+    rollup = commit["statusCheckRollup"]
     if rollup is None:
         return "none"
     return _CHECKS.get(str(_get(rollup, "state")), "unknown")
 
 
-def _lifecycle(guard: object) -> Mapping[str, Any] | None:
+def _lifecycle(repository: object) -> Mapping[str, Any] | None:
     """The `lifecycle` of the trusted `.github/pr-guard.json` of the default branch: empty without the file or without
-    the key, None when the file does not read (cut, not JSON, not an object)."""
+    the key, None when the file does not read (left out of the answer, cut, not JSON, not an object, or with a
+    `lifecycle` that is none)."""
+    if not isinstance(repository, Mapping) or "guard" not in repository:
+        return None
+    guard = repository["guard"]
     if guard is None:
         return {}
     text = _get(guard, "text")
@@ -292,12 +319,12 @@ def _lifecycle(guard: object) -> Mapping[str, Any] | None:
         return None
     try:
         found = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     if not isinstance(found, Mapping):
         return None
-    lifecycle = found.get("lifecycle")
-    return lifecycle if isinstance(lifecycle, Mapping) else {}
+    lifecycle = found.get("lifecycle", {})
+    return lifecycle if isinstance(lifecycle, Mapping) else None
 
 
 def _head_ref(pull: Mapping[str, Any]) -> str | None:
@@ -348,7 +375,7 @@ def facts_of(data: Mapping[str, Any], repo: str, number: int) -> tuple[str | Non
     formed = isinstance(node, str) and _NODE_ID.fullmatch(node) is not None and isinstance(draft, bool)
     if not formed or not isinstance(head, str) or _SHA.fullmatch(head) is None:
         return state, None
-    lifecycle = _lifecycle(_get(repository, "guard"))
+    lifecycle = _lifecycle(repository)
     return state, {
         "node_id": node,
         "head_sha": head,
@@ -360,6 +387,7 @@ def facts_of(data: Mapping[str, Any], repo: str, number: int) -> tuple[str | Non
         "head_ref": _head_ref(pull),
         **_own_branch(pull),
         "light_workflows": _light(lifecycle),
+        **_light_unread(lifecycle),
         "default_branch": _branch(_get(_get(repository, "defaultBranchRef"), "name")),
         "base_ref": _branch(pull.get("baseRefName")),
         "guard_file": None if lifecycle is None else _get(repository, "guard") is not None,
@@ -394,16 +422,44 @@ def _branch(name: object) -> str | None:
 
 def _light(lifecycle: Mapping[str, Any] | None) -> list[str]:
     """The paths of `lifecycle.light_workflows` as the trusted file names them, at most `LIGHT_MAX`; none when it names
-    none, does not read or names more."""
+    none, does not read or names more. One with a character no column keeps (NUL) is left out as one too long is."""
     found = None if lifecycle is None else lifecycle.get("light_workflows")
     if not isinstance(found, list) or len(found) > LIGHT_MAX:
         return []
-    return [path for path in found if isinstance(path, str) and len(path) <= LIGHT_PATH_MAX]
+    return [path for path in found if isinstance(path, str) and len(path) <= LIGHT_PATH_MAX and path.isprintable()]
 
 
-async def _read(client: Any, scope: Any, repo: str, number: int) -> tuple[str | None, dict[str, Any] | None]:
+def _light_unread(lifecycle: Mapping[str, Any] | None) -> dict[str, bool]:
+    """`outside_ci.LIGHT_UNREAD` where the trusted file names light workflows `_light` does not keep, so that list is
+    not all of them; nothing otherwise, so the facts of every other pull request stay as they were."""
+    if lifecycle is None or "light_workflows" not in lifecycle or lifecycle["light_workflows"] == _light(lifecycle):
+        return {}
+    return {outside_ci.LIGHT_UNREAD: True}
+
+
+async def _beside(
+    context: Any, client: Any, pull: tuple[UUID, str, int], data: Mapping[str, Any], facts: dict[str, Any]
+) -> dict[str, Any]:
+    """The facts an open pull request `pull` (organization, repository, number) needs further reads for
+    (module docstring, "Further reads"): whether GitHub can show a check for a head that has none, and
+    whether an earlier pull request its text names is open where no row of the hub says it."""
+    org, repo, number = pull
+    found: dict[str, Any] = {}
+    if facts["checks"] == "none":
+        found[outside_ci.KEY] = await outside_ci.verdict(client, repo, facts, context.clock())
+    body = _get(_get(_get(data, "repository"), "pullRequest"), "body")
+    waits = await outside_order.unmerged(context.pool, client, org, (repo, number), body)
+    if waits:
+        found |= {holds.AFTER_UNMERGED: True, holds.AFTER_ASKED: waits}
+    return found
+
+
+async def _read(
+    context: Any, client: Any, scope: Any, repo: str, number: int
+) -> tuple[str | None, dict[str, Any] | None]:
     """The state and facts of one row (module docstring): (`OUT_OF_SCOPE`, None) for a repository the hub does not read
-    here, (None, None) for a refusal other than a rate limit, which ends the pass (`HOLDING`)."""
+    here, (None, None) for a refusal other than a rate limit, which ends the pass (`HOLDING`), and for an answer GitHub
+    gives only in part: a field it could not read is null there as well, and no such null may say that nothing is."""
     if not scope.reaches(repo) or scope.lists(scope.org_id, repo):
         return OUT_OF_SCOPE, None
     owner, _, name = repo.partition("/")
@@ -415,16 +471,28 @@ async def _read(client: Any, scope: Any, repo: str, number: int) -> tuple[str | 
             raise
         LOG.warning("records.outside_read repo=%s number=%d failed: %s", repo, number, error.code)
         return None, None
-    return facts_of(answer.data, repo, number)
+    if answer.issues:
+        kinds = ",".join(sorted({str(issue.type) for issue in answer.issues}))
+        LOG.warning("records.outside_read repo=%s number=%d read in part: %s", repo, number, kinds)
+        return None, None
+    state, facts = facts_of(answer.data, repo, number)
+    if state == "open" and facts is not None:
+        org = UUID(str(scope.org_id))
+        facts |= await _beside(context, client, (org, repo, number), answer.data, facts)
+    return state, facts
 
 
-def _due(context: Any, scope: Any, now: datetime, limit: int) -> list[Any]:
-    """The rows `DUE` names, at most `limit`."""
+def _due(context: Any, scope: Any, now: datetime, limit: int, told_rows: list[UUID]) -> tuple[list[Any], set[UUID]]:
+    """The rows to read, at most `limit`: those of `told_rows` (`TOLD`) first, then those `DUE` names; and every told
+    row there is to read."""
     busy = now - timedelta(seconds=READ_SECONDS)
     recent = now - timedelta(seconds=RECENT_SECONDS)
     params = {"org": UUID(str(scope.org_id)), "now": now, "busy": busy, "recent": recent, "limit": limit}
     with transaction(context.pool) as connection:
-        return list(connection.execute(DUE, params).fetchall())
+        first = connection.execute(TOLD, {"ids": told_rows, "org": params["org"]}).fetchall() if told_rows else []
+        found = connection.execute(DUE, params).fetchall() if len(first) < limit else []
+    ids = {row[0] for row in first}
+    return [*first, *(row for row in found if row[0] not in ids)][:limit], ids
 
 
 def readable(pull: outside.Held, now: datetime) -> bool:
@@ -469,22 +537,37 @@ async def read_due(
     switches are off, without a client, before GitHub named the installation's repositories (`Scope.known`) or while
     the hour's budget is spent. A read that shows a merge is announced after its commit: a merge request may wait for
     it. `after` gets the context and the ID of each row once its read is committed
-    (`agent_hub.records.outside_merge.unchecked`, which imports this module)."""
+    (`agent_hub.records.outside_merge.unchecked`, which imports this module). A row a delivery told (`outside_ended`)
+    stays told until its read is committed, also when the pass ends before."""
     if client is None or scope is None or not acting_in(context) or not scope.known:
         return 0
     now = context.clock()
     limit = min(PER_PASS, budget.room(now))
     if limit == 0:
         return 0
-    rows = _due(context, scope, now, limit)
-    for row in rows:
-        budget.spend(now)
-        began = context.clock()
-        state, facts = await _read(client, scope, str(row[1]), int(row[2]))
-        with outside_hold.announced(context.pool) as connection:
-            connection.execute(WRITE, write_params(row, state, facts, context.clock(), began=began))
-        if state == "merged":
-            told.announce(())
-        if after is not None:
-            after(context, row[0])
+    ended = outside_ended.TOLD.take()
+    left = set(ended)
+    try:
+        rows, left = _due(context, scope, now, limit, ended)
+        for row in rows:
+            budget.spend(now)
+            began = context.clock()
+            try:
+                state, facts = await _read(context, client, scope, str(row[1]), int(row[2]))
+            except (GitHubAppError, psycopg.Error):  # a rate limit or the database: the pass ends, the row stays due
+                raise
+            except Exception:  # one row's failure ends no pass and keeps no row first in line
+                LOG.exception("records.outside_read repo=%s number=%d failed", row[1], row[2])
+                state, facts = None, None
+            with outside_hold.announced(context.pool) as connection:
+                connection.execute(WRITE, write_params(row, state, facts, context.clock(), began=began))
+            if state == "merged":
+                told.announce(())
+            if state in ("merged", "closed") or row[0] in left:
+                outside_hold.wake()  # it may be the one another waits for, or wait no more
+            left.discard(row[0])
+            if after is not None:
+                after(context, row[0])
+    finally:
+        outside_ended.TOLD.add(left)
     return len(rows)

@@ -59,7 +59,9 @@ clean is `pull_unread`. The hub merges it once it asked for it (`merge_asked`), 
 holds for a person names the person's merge (`OUTSIDE_PERSON`), any other hold `pull_held`. A request that ended without
 the merge leaves it to a person, unless the build is held or the request was refused for what a person waits for as well
 (`OPEN_TO_A_PERSON`). The hold and the request count only for the base GitHub names now, and an earlier pull request
-that is open again holds it at once, whatever the hold says (`agent_hub.automerge.holds.OUTSIDE`).
+that is open again holds it at once, whatever the hold says (`agent_hub.automerge.holds.OUTSIDE`). Where GitHub can show
+no check for the head (`agent_hub.records.outside_ci`), clean reviews stand in for them, and the hub itself ends the
+draft: such a pull request lacks neither, and its hold names what it waits for.
 
 A push to the base makes GitHub compute the merge state again and the hub decide again, although nothing of the pull
 request changed. A record that says `merge` therefore keeps it instead of `pull_undecided` (`_settled`) while the row
@@ -300,20 +302,24 @@ def _outside_merge(pull: Outside) -> str:
 
 def lack_outside(pull: Outside) -> str:
     """`lack` of a pull request outside the core repositories (module docstring)."""
+    from agent_hub.records import outside_ci  # noqa: PLC0415 - the records area reaches this package
+
     facts = pull.facts
     state = facts or {}
     checks, reviews = state.get("checks"), (pull.review1, pull.review2)
+    # where GitHub can show no check, clean reviews stand in for them and the hub lifts the draft itself
+    stands = outside_ci.stands(state) and reviews == (CLEAN, CLEAN)
     rules = (
         # GitHub has another head than the reviews
         (UNREAD, facts is not None and state.get("head_sha") != pull.head),
-        ("pull_draft", state.get("draft") is True),
+        ("pull_draft", state.get("draft") is True and not stands),
         ("pull_conflict", state.get("mergeable") == "conflict"),
         ("pull_checks_red", checks == "failure"),
         ("pull_review_defects", DEFECTS in reviews),
         ("pull_review_missing", reviews != (CLEAN, CLEAN)),
         (UNREAD, facts is None),
         ("pull_checks_running", checks == "pending"),
-        ("pull_checks_missing", checks != "success"),
+        ("pull_checks_missing", checks != "success" and not stands),
         ("pull_person", pull.waits),
         (UNDECIDED, state.get("mergeable") != "clean"),
     )

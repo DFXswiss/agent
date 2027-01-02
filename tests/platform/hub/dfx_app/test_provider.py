@@ -773,6 +773,30 @@ def test_a_write_outside_the_operations_paths_is_refused(
     assert not github.requests()
 
 
+@pytest.mark.parametrize(
+    ("method", "path", "params"),
+    [
+        ("GET", "/repos/DFXswiss/agent", None),
+        ("GET", "/repos/DFXswiss/agent/actions/permissions/access", None),
+        ("GET", "/repos/DFXswiss/agent/keys", None),
+        ("GET", "/repos/DFXswiss/agent/actions/permissions", {"page": 2}),
+        ("PUT", "/repos/DFXswiss/agent/actions/permissions", None),
+    ],
+)
+def test_the_settings_operation_reads_exactly_whether_actions_is_on(
+    made: DfxAppProvider, github: GitHub, method: str, path: str, params: dict[str, int] | None
+) -> None:
+    """Its token holds administration at read, so no other path of it is ever sent."""
+    client = made.role("reader").client("actions.settings", "DFXswiss/agent", tenant=TENANT)
+    with pytest.raises(DfxAppError) as raised:
+        client.request(method, path, params=params)
+    assert raised.value.code == "path_refused"
+    assert not github.requests()
+    client.request("GET", "/repos/DFXswiss/agent/actions/permissions")
+    assert [call.path for call in github.requests()] == ["/repos/DFXswiss/agent/actions/permissions"]
+    assert github.mints()[-1].body["permissions"] == {"metadata": "read", "administration": "read"}
+
+
 def test_a_get_may_be_conditional_and_a_comparison_is_no_path_step(made: DfxAppProvider, github: GitHub) -> None:
     client = made.role("reader").client("pulls.read", "DFXswiss/agent", tenant=TENANT)
     path = "/repos/DFXswiss/agent/compare/a...b"
@@ -1261,12 +1285,13 @@ def test_every_operation_works_on_every_selected_repository_with_the_narrow_toke
     for name, operation in operations.items():
         authorization = _merge(repo) if operation.protected else None
         client = made.role(operation.role).client(name, repo, tenant=TENANT, authorization=authorization)
-        client.request("GET", f"/repos/{repo}/pulls/7")
+        path = "actions/permissions" if name == identity_file.SETTINGS else "pulls/7"  # its one path (`READS`)
+        client.request("GET", f"/repos/{repo}/{path}")
         key = (operation.role, tuple(sorted(operation.permissions.items())))
         used.setdefault(key, set()).add(github.requests()[-1].authorization)
         other = next(other for other in REPOS if other != repo)
         with pytest.raises(DfxAppError):
-            client.request("GET", f"/repos/{other}/pulls/7")
+            client.request("GET", f"/repos/{other}/{path}")
     mints = github.mints()
     assert len(mints) == len(used)
     assert all(mint.body["repositories"] == [repo.split("/")[1]] for mint in mints)

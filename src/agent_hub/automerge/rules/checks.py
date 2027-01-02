@@ -355,6 +355,19 @@ fact tells such a head from one that nothing will turn green (`agent_hub.coordin
 `agent_hub.automerge.store._told`)."""
 
 
+UNSEEN = "checks_unseen"
+"""The kept fact that GitHub's lists of the head and its merge commit read whole and name no check run and no status at
+all (`unseen`); absent otherwise, also where a list may lack an entry. It speaks of these lists alone, never of a
+required workflow, which `checks` judges for itself (`pending` while it has no run, `failure` where its runs did not
+read), so it replaces no verdict. Only a pull request outside the core repositories reads it, beside `checks` `none`
+(`agent_hub.records.outside_merge._stands`)."""
+
+
+def unseen(runs: list[dict[str, Any]], statuses: list[dict[str, Any]]) -> dict[str, bool]:
+    """`UNSEEN` where neither list names a check; nothing else."""
+    return {} if judged(runs) or statuses else {UNSEEN: True}
+
+
 def checks_with_rows(state: str, rows: str) -> str:
     """The `checks` fact with the check of the rows of the heavy runs: a red one is red, and one whose runs are open or
     that nobody judged keeps a head from `success`."""

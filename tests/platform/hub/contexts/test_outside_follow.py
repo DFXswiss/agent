@@ -801,24 +801,29 @@ def test_a_start_sent_before_the_read_holds_back_no_hold_after_another_change(
     assert (shown(ops), frames_sent) == (("no_checks", "hub"), [])
 
 
+UNREAD = {**UNCHECKED, "no_ci": "unread:failed"}
+"""Such a read that does not say either whether GitHub can show a check of the head (`outside_ci`)."""
+
+
+@pytest.mark.parametrize(("facts", "reason"), [(UNCHECKED, "no_checks"), (UNREAD, "ci_unread")])
 def test_a_hold_judged_as_a_forks_is_judged_again_once_the_read_tells_the_own_branch(
-    ops: Ops, job: Follower, frames_sent: list[str]
+    ops: Ops, job: Follower, frames_sent: list[str], facts: dict[str, Any], reason: str
 ) -> None:
     """Review 2 of #5393: a hold from before the hub told such a branch from a fork's stayed with a person for good."""
     kept(ops)
-    read(ops, {**UNCHECKED, "head_ref": None})
+    read(ops, {**facts, "head_ref": None})
     job()
-    assert shown(ops) == ("no_checks", "person")
+    assert shown(ops) == (reason, "person")
     [(row,)] = ops.desk.rows("SELECT id FROM hub.pull_record_pull")
     outside_merge.unchecked(context(ops, ON), row)
-    assert shown(ops) == ("no_checks", "person")  # as a fork's
-    read(ops, {**UNCHECKED, "head_ref": None, "own_branch": True})
+    assert shown(ops) == (reason, "person")  # as a fork's
+    read(ops, {**facts, "head_ref": None, "own_branch": True})
     frames_sent.clear()
     outside_merge.unchecked(context(ops, ON), row)
-    assert (shown(ops), frames_sent) == (("no_checks", "hub"), [str(ops.desk.org)])
+    assert (shown(ops), frames_sent) == ((reason, "hub"), [str(ops.desk.org)])
     outside_merge.unchecked(context(ops, ON), row)
     assert frames_sent == [str(ops.desk.org)]
-    assert holds_audited(ops) == [("no_checks", "person")]  # the reason is the same one
+    assert holds_audited(ops) == [(reason, "person")]  # the reason is the same one
 
 
 def test_the_own_branch_reaches_a_row_another_transaction_held(ops: Ops, job: Follower, frames_sent: list[str]) -> None:
@@ -1039,18 +1044,29 @@ def test_the_first_check_a_delivery_names_ends_the_hold_at_once(
 
 
 @pytest.mark.usefixtures("reached")
-@pytest.mark.parametrize("facts", [None, {**UNCHECKED, "checks": "unknown"}], ids=["a failed read", "unknown checks"])
+@pytest.mark.parametrize(
+    "case",
+    [
+        (UNCHECKED, None, ("no_checks", "hub")),
+        (UNCHECKED, {**UNCHECKED, "checks": "unknown"}, ("no_checks", "hub")),
+        (UNREAD, None, ("ci_unread", "hub")),
+        (UNREAD, {**UNCHECKED, "checks": "unknown"}, ("ci_unread", "hub")),
+        ({**UNCHECKED, "no_ci": "no_workflow", "draft": True, "base_ref": "main"}, None, ("release_base", "person")),
+    ],
+    ids=["a failed read", "unknown checks", "unread, a failed read", "unread, unknown checks", "a draft"],
+)
 def test_a_check_a_delivery_names_ends_the_hold_also_after_a_read_that_cannot_tell(
-    ops: Ops, job: Follower, frames_sent: list[str], facts: dict[str, Any] | None
+    ops: Ops, job: Follower, frames_sent: list[str], case: tuple[dict[str, Any], dict[str, Any] | None, tuple[str, str]]
 ) -> None:
     """Review 2 of #5393 (KONZEPT E-105): such a read keeps the hold, and the delivery found no row by its facts, so
-    only the next read ended it."""
+    only the next read ended it. That holds for every hold without a build, whichever reason it names."""
+    first, facts, hold = case
     kept(ops)
-    read(ops, UNCHECKED)
+    read(ops, first)
     job()
     read(ops, facts)
     job()
-    assert shown(ops) == ("no_checks", "hub")
+    assert shown(ops) == hold
     frames_sent.clear()
     ops.hub.clock.advance(1)
     assert len(delivered(ops, "check_run", run_of(HEAD)).checked) == 1

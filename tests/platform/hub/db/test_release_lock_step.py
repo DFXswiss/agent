@@ -48,6 +48,7 @@ PENDING = frozenset(
         "core_branch_place_characters",
         "release_total",
         "pull_record_pull_no_checks_held",
+        "pull_record_pull_no_ci",
         "merge_request_written_at",
         "pull_overview_unsettled",
         "core_branch_place_bounds",

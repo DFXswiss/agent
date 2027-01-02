@@ -26,10 +26,11 @@ EVENTS = frozenset({"check_run", "status"})
 NAMED: LiteralString = (
     "SELECT id, head_sha FROM hub.pull_record_pull WHERE org_id = ANY(%(orgs)s) AND repo = %(repo)s"
     " AND head_sha = %(head)s AND state = 'open' AND ((facts ->> 'checks') = 'none'"
-    " OR (merge_failure = 'held:no_checks' AND merge_facts = '{}'::jsonb)) ORDER BY id"
+    " OR (starts_with(merge_failure, 'held:') AND merge_facts = '{}'::jsonb)) ORDER BY id"
 )
-"""The open pull requests of a repository at a head for which the hub's last read names no check, or which is held for
-that although the last read failed or could not tell (one range of `pull_record_pull_head` per organization)."""
+"""The open pull requests of a repository at a head for which the hub's last read names no check, or which is held
+without a build (`outside_merge.BARE`), so for want of a check, although the last read failed or could not tell (one
+range of `pull_record_pull_head` per organization)."""
 
 Row = tuple[UUID, str]
 """A row of `hub.pull_record_pull` and the head the check is of."""

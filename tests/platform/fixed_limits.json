@@ -1898,12 +1898,21 @@
   "src/agent_hub/records/notes.py": {
    "TOTAL_MAX": "answer"
   },
+  "src/agent_hub/records/outside_ci.py": {
+   "MEMO_MAX": "rate",
+   "PATTERNS_MAX": "answer",
+   "PATTERN_MAX": "size",
+   "TEXT_MAX": "size"
+  },
   "src/agent_hub/records/outside_light.py": {
    "LIMIT": "page"
   },
   "src/agent_hub/records/outside_merge.py": {
    "HOUR_MAX": "rate",
    "LIMIT": "page"
+  },
+  "src/agent_hub/records/outside_order.py": {
+   "REPOS_MAX": "answer"
   },
   "src/agent_hub/records/outside_read.py": {
    "EVENTS_MAX": "answer",

@@ -9692,7 +9692,9 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     behind the switch `pull_records_outside_hub` a pull request outside the core repositories with a row of
     `hub.pull_record_pull` is decided from that row, its review records and the hub's own read instead of
     `not_coordinated` (`agent_hub.records.outside_ready`, reasons also `guard_sets_ready`, `merge_blockers`,
-    `no_checks` - a head without any check run or status, never green, so a person marks Ready and merges -,
+    `no_checks` - a head without any check run or status although a workflow runs for it, never green, so a person marks
+    Ready and merges -, `ci_unread` - a head without one while the hub could not read whether GitHub can show any; it reads
+    that again and marks Ready itself (ADR-695, addendum of 2027-01-02) -,
     `checks_not_green`, `conflict`, `mergeability_unknown`), only while the hub's installation acts for the row's
     organization and reaches its repository (else `not_coordinated`), and an accepted one marks the row, which the job
     `records.outside_write` carries out;

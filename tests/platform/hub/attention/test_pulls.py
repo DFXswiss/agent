@@ -164,6 +164,21 @@ def _outside(**fields: Any) -> dict[str, Any]:
         (_outside(review2=None), "pull_review_missing"),
         (_outside(facts={**CLEAR, "checks": "pending"}), "pull_checks_running"),
         (_outside(facts={**CLEAR, "checks": "none"}), "pull_checks_missing"),
+        # GitHub can show no check: clean reviews stand in for them and the hub ends the draft, or it is held
+        (_outside(facts={**CLEAR, "checks": "none", "no_ci": "actions_off"}), "pull_undecided"),
+        (_outside(facts={**CLEAR, "checks": "none", "no_ci": "no_workflow", "draft": True}), "pull_undecided"),
+        (_outside(facts={**CLEAR, "checks": "none", "no_ci": "applies", "draft": True}), "pull_draft"),
+        (_outside(facts={**CLEAR, "checks": "none", "no_ci": "unread:failed"}), "pull_checks_missing"),
+        (
+            _outside(facts={**CLEAR, "checks": "none", "no_ci": "actions_off", "draft": True}, review2=None),
+            "pull_draft",
+        ),
+        (
+            _outside(
+                facts={**CLEAR, "checks": "none", "no_ci": "actions_off", "draft": True}, hold="held:guard_sets_ready"
+            ),
+            "pull_held",
+        ),
         (_outside(facts=CLEAR, waits=True), "pull_person"),
         (_outside(facts={**CLEAR, "mergeable": "unknown"}), "pull_undecided"),
         # who merges it

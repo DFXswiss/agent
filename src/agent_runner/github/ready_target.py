@@ -167,8 +167,14 @@ REFUSED_SENTENCES: Mapping[str, str] = {
     ),
     "merge_blockers": "Records of this head name open merge blockers: fix them in the pull request first.",
     "no_checks": (
-        "This repository runs no checks on this head, which never counts as green, so the hub neither marks it ready"
-        " nor merges it: say in your answer that it is not merged for this reason; ask nobody."
+        "GitHub shows no check at this head although a workflow runs for it, which never counts as green, so the hub"
+        " neither marks it ready nor merges it until its checks are green; where no check appears, say in your answer"
+        " that it is not merged for this reason; ask nobody."
+    ),
+    "ci_unread": (
+        "This head has no checks, and the hub could not read at GitHub whether the repository can show any, so it waits"
+        " and the hub reads it again; once GitHub says that it can show none, the hub marks the pull request ready"
+        " itself. Wait for nobody: finish the rest of your work."
     ),
     "checks_not_green": "The checks of this head are not green yet; the pull request stays a draft until they are.",
     "conflict": "GitHub cannot merge this pull request into its base: resolve the conflict first.",

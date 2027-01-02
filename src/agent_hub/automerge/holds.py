@@ -5,10 +5,11 @@
   open (`after_pulls`). The forms are `#N first` and `after #N`, each also with several numbers (`after #1, #2 and #3`)
   and with the repository or the address of the pull request in front of the number (`after agent#N`) or the word itself
   (`after PR #N`); `not after`, `never after`, `does not come after`, `not necessarily after`, `before or after`,
-  `before/after` and `not #N first` name no order. The answer may go on in the lines below its item. The own number and
-  a pull request of another repository hold nothing, an answer that starts with `none` names no order, and a comment is
-  never read, nor is inline code inside an answer (`rules.text.visible`); an answer that is inline code as a whole is
-  read without its backticks (`rules.text`).
+  `before/after` and `not #N first` name no order. The answer may go on in the lines below its item. The own number
+  holds nothing, nor does a pull request of another repository in a core repository (below); an answer that starts with
+  `none`
+  names no order, and a comment is never read, nor is inline code inside an answer (`rules.text.visible`); an answer
+  that is inline code as a whole is read without its backticks (`rules.text`).
 - `no_change_yet`: the head adds nothing to its base, so there is nothing to review and nothing to merge, whatever the
   reviews and the checks of the head say. It holds while the reader counted no changed file of exactly the head
   (`agent_hub.pulls.unchanged`), or the build of the facts found none (`agent_hub.automerge.hubfacts.build`); a new head
@@ -17,9 +18,11 @@
 **Until when.** The first two are read from the hub's own rows in the statement that decides (`FACTS`,
 `OUTSIDE`), never from a stored verdict, so a hold ends by itself: once a person ended the wait, and once the
 named pull request is no longer open. A named pull request that was closed without a merge holds nothing either, since
-it may never be merged; reopened, it holds again. A number the hub keeps no pull request of holds nothing. Two open pull
-requests that name each other, or a longer ring, hold all of them until one text changes: which one comes first is for
-their texts to say, so no merge passes the hold. While the hub leads them, the newest one that can finish gets the job
+it may never be merged; reopened, it holds again. A number the hub keeps no pull request of holds nothing in a core
+repository. Outside them the hub's read asks GitHub for it, and for one of another repository (`AFTER_UNMERGED`,
+addendum of 2027-01-02), and it holds while it is open there or its state does not read. Two open pull requests that
+name each other, or a longer ring, hold all of them until one text changes: which one comes first is for their texts to
+say, so no merge passes the hold. While the hub leads them, the newest one that can finish gets the job
 to correct its text (`agent_hub.coordinator.finish.in_ring`).
 
 **From where.** The wait is the row of the pull request in `hub.pull_person_wait`. The numbers are the kept fact
@@ -42,6 +45,12 @@ MERGE_ORDER = "Merge order"
 """The line of the section `Depends on` that names earlier pull requests (.github/PULL_REQUEST_TEMPLATE.md)."""
 AFTER_PULLS = "after_pulls"
 """The kept fact with the numbers of the earlier pull requests the text names (`after_pulls`)."""
+AFTER_UNMERGED = "after_unmerged"
+"""The fact of a read outside the core repositories that an earlier pull request without a row of the hub, or of another
+repository, is open at GitHub or does not read (`agent_hub.records.outside_order`); absent otherwise."""
+AFTER_ASKED = "after_asked"
+"""The fact beside `AFTER_UNMERGED` with the pull requests that read asked GitHub for, each `owner/name#number` in lower
+case: whose end makes the row due at once (`agent_hub.records.outside_ended`)."""
 WAITS_FOR, EARLIER_OPEN = "waits_for", "earlier_open"
 NO_CHANGE_YET = unchanged.NO_CHANGE_YET
 NAMES = (WAITS_FOR, EARLIER_OPEN, NO_CHANGE_YET)
@@ -83,16 +92,35 @@ def _linked(link: re.Match[str]) -> str:
     return address if _NUMBER.fullmatch(words) and _URL.fullmatch(address) else words
 
 
-def after_pulls(body: object, repo: str, number: int) -> list[int]:
-    """The numbers of the earlier pull requests of `repo` the text of the pull request `number` names (module
-    docstring), sorted, at most `NUMBERS_MAX`; none without the line."""
+def _refs(body: object) -> list[tuple[str, int]]:
+    """The earlier pull requests the text names, each as the repository in front of its number (empty without one) and
+    the number; none without the line."""
     answer = text.answer_of(body, text.DEPENDS_ON, MERGE_ORDER, wrapped=True) if isinstance(body, str) else None
     if answer is None or _NONE.match(answer):
         return []
     line = _URL.sub(r"\1#\2", _LINK.sub(_linked, answer[:ANSWER_MAX]))
     found = [m["row"] for m in _ORDER.finditer(line) if m["after"] or (m["first"] and not m["no"])]
-    numbers = {int(ref) for names in found for named, ref in _NAMED.findall(names) if _here(named, repo)}
+    return [(named, int(ref)) for names in found for named, ref in _NAMED.findall(names)]
+
+
+def after_pulls(body: object, repo: str, number: int) -> list[int]:
+    """The numbers of the earlier pull requests of `repo` the text of the pull request `number` names (module
+    docstring), sorted, at most `NUMBERS_MAX`; none without the line."""
+    numbers = {ref for named, ref in _refs(body) if _here(named, repo)}
     return sorted(numbers - {number, 0})[:NUMBERS_MAX]
+
+
+def named_first(body: object, repo: str, number: int) -> dict[str, list[int]]:
+    """Every earlier pull request the text of `repo#number` names, by repository (`owner/name` in lower case; a name
+    without an owner is one of the owner of `repo`), for a read that asks GitHub for their state
+    (`agent_hub.records.outside_order`): those of `repo` as `after_pulls` names them, and those of the others."""
+    found: dict[str, set[int]] = {}
+    for named, ref in _refs(body):
+        if not _here(named, repo) and ref:
+            full = named if "/" in named else f"{repo.partition('/')[0]}/{named}"
+            found.setdefault(full.lower(), set()).add(ref)
+    own = after_pulls(body, repo, number)
+    return {**({repo: own} if own else {}), **{name: sorted(refs)[:NUMBERS_MAX] for name, refs in found.items()}}
 
 
 NAMED: LiteralString = (
@@ -135,12 +163,14 @@ unique key `(repo_id, number)`, at most `NUMBERS_MAX`, the count of changed file
 the probes of `owners.CORE`, the setting two probes of primary keys, and the notice one probe of the few rules of the
 notice and their repositories, read once per statement (`mergerules.owes_notice`)."""
 OUTSIDE: LiteralString = (
-    "(CASE WHEN jsonb_typeof(p.facts -> 'after_pulls') = 'array' THEN EXISTS (SELECT 1 FROM"
+    "(COALESCE((p.facts ->> 'after_unmerged') = 'true', false)"
+    " OR CASE WHEN jsonb_typeof(p.facts -> 'after_pulls') = 'array' THEN EXISTS (SELECT 1 FROM"
     " jsonb_array_elements_text(p.facts -> 'after_pulls') n JOIN hub.pull_record_pull e ON e.org_id = p.org_id"
     " AND e.repo = p.repo AND e.number = n::integer WHERE e.state = 'open') ELSE false END)"
 )
 """`earlier_open` of a pull request outside the core repositories (`p` its row of `hub.pull_record_pull`), each number
-one probe of `pull_record_pull_key`: there the hub knows only the pull requests with a row of their own."""
+one probe of `pull_record_pull_key`: the hub's rows answer for the pull requests they keep, the newest read of GitHub
+for every other one (`AFTER_UNMERGED`)."""
 
 
 def held(facts: Mapping[str, Any]) -> tuple[bool, bool, bool]:

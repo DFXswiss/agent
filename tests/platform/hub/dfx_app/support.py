@@ -63,8 +63,10 @@ FULL = {
     "actions": "write",
     "workflows": "write",
     "issues": "write",
+    "administration": "read",
 }
-"""The repository permissions of App 6080269 as its public record names them."""
+"""The repository permissions of App 6080269 as its public record names them, with administration at read, which the
+organization accepts for `actions.settings`."""
 HEAD = "a" * 40
 
 

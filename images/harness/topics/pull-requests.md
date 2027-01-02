@@ -34,6 +34,9 @@ cause of a red one or enter a result row (the run, the cause, the repair and the
 - Read the entry of `github.comment` before you write a title, a text or a comment: it holds their form
   and the rule on names of AI, which holds for commit messages and labels as well.
   A refusal names each broken rule.
+- When another pull request has to be merged before yours, write `after #12` into the line `Merge order` of
+  `Depends on / conflicts with`: the hub holds yours by that line alone and reads no sentence elsewhere in the text.
+  One of another repository (`after example-org/example-repo#12`) holds nothing in a core repository.
 
 ## A fork
 

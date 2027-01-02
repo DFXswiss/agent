@@ -34,3 +34,7 @@ class ScopedReaderApp(ReaderApp):
     async def rest(self, path: str, params: Mapping[str, str | int] | None = None, *, keep: bool = True) -> RestAnswer:
         self._scoped(repo_of_path(path))
         return await super().rest(path, params, keep=keep)
+
+    async def actions_enabled(self, repo: str) -> bool:
+        self._scoped(repo)
+        return await super().actions_enabled(repo)

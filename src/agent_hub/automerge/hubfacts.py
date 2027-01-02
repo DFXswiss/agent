@@ -1704,14 +1704,16 @@ def _still_known(repo: str, runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 async def check_lists(
-    read: Any, repo: str, sha: str, cut: set[str] | None = None, *, known: list[dict[str, Any]] | None = None
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]] | None:
+    read: Any, repo: str, sha: str, cut: set[str] | None = None, *, known: list[dict[str, Any]] | None = None,
+    uncounted: set[str] | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]] | None:  # fmt: skip
     """The check runs (with their check suite) and statuses of a commit as `merge.checks_of(suites=True)` reads them,
     with the hub's own rows beside them after a loss (`_rows_beside`); None when they read only in part or not at all
     (`automerge._lists`). Of the check runs a CI controller of the platform reports the newest of each name alone
     (`_newest_reported`). A cut list of check runs (`Cut`) is noted in `cut` where the caller asks for it. `known` gets
     the check runs that read while the statuses did not (`_still_known`), for the notice to the task alone: the lists
-    are None all the same."""
+    are None all the same. `uncounted` gets the commit whose combined status names no count of its statuses, so an empty
+    list does not prove that there is none (`checks.UNSEEN`)."""
     path = f"/repos/{repo}/commits/{sha}"
     runs: list[dict[str, Any]] = []
     try:
@@ -1728,6 +1730,8 @@ async def check_lists(
             known += _still_known(repo, runs)
         return None
     total = combined.get("total_count")
+    if uncounted is not None and not _is_count(total):
+        uncounted.add(sha)
     unseen = isinstance(total, int) and not isinstance(total, bool) and total > len(statuses)
     if len(runs) > CHECK_PAGES * PAGE or len(statuses) > CHECK_PAGES * PAGE or unseen:
         if known is not None:
@@ -2733,18 +2737,19 @@ async def _check_facts(
     `leftovers.KEY`, the heavy checks of the base, where there are any (`_heavy`),
     `checks.WORKFLOW_RED`, whether something really ended red, where the lists of checks read, `checks.UNREAD` while
     lists or workflow runs did not read and nothing that did is red (`_part_red` where one commit's lists alone read),
-    and `checks.RUNNING` while a check has no result; with `triage`
+    `checks.RUNNING` while a check has no result and `checks.UNSEEN` where the lists name no check at all; with `triage`
     (module docstring, "Triage") also `triage`, the view of the red checks the coordinator and the planner decide on
     (`agent_hub.coordinator.checks.triage`), when the lists of the head and the merge commit read."""
     merge_sha = pull.get("merge_commit_sha")
     other = merge_sha if isinstance(merge_sha, str) and SHA_RE.fullmatch(merge_sha) else head
     # `cut`: the lists of check runs and workflow runs GitHub named more entries of than it gave (`Cut`); the other two:
     # the check runs of a commit and the workflow runs of the head that read while the rest of their list did not
-    cut, known, known_runs = set[str](), list[dict[str, Any]](), list[dict[str, Any]]()
-    listed = await check_lists(read, repo, head, cut, known=known)
+    # `uncounted`: the commits whose statuses GitHub named without their number
+    cut, uncounted, known, known_runs = set[str](), set[str](), list[dict[str, Any]](), list[dict[str, Any]]()
+    listed = await check_lists(read, repo, head, cut, known=known, uncounted=uncounted)
     heavy = await _heavy(read, repo, tip, pull, listed)
     head_lists, aggregate = await judged_lists(read, repo, head, definition, listed, heavy=heavy)
-    merged = ([], []) if other == head else await check_lists(read, repo, other, cut, known=known)
+    merged = ([], []) if other == head else await check_lists(read, repo, other, cut, known=known, uncounted=uncounted)
     merge_lists = _without_hub_status(merged)
     both = (
         None
@@ -2852,6 +2857,8 @@ async def _check_facts(
         # named for the release page (ADR-1821 section 12)
         **({} if still_open is None else {checks.LIFECYCLE_OPEN: still_open}),
         **alone,
+        # an empty list that may lack an entry does not say that there is no check
+        **({} if both is None or cut or uncounted else checks.unseen(*both)),
         **(
             checks.ignored_checks(left.named, left.deleted, runs=both[0], statuses=both[1], verdicts=verdicts)
             if both is not None and _github_merge(repo, base_ref, pull)
@@ -5795,6 +5802,7 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
         checks.LIGHT_ALONE,
         checks.ROWS,
         checks.RUNNING,
+        checks.UNSEEN,
         checks.WORKFLOW_RED,
         checks.UNREAD,
         checks.REFUSED,

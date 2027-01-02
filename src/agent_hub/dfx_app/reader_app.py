@@ -9,6 +9,8 @@ checks, statuses, actions and issues at read, nothing else. Issues at read is fo
 issues (`issues(states: OPEN) { totalCount }`, ADR-1137 section 3): without it GitHub refuses that field of a private
 repository (`FORBIDDEN`), which nulls the whole `repository` and leaves the repository `forbidden` with no facts; a
 public repository's issues are readable without it, so only private repositories showed the refusal.
+One read alone goes through another operation: whether Actions is on in a repository (`actions_enabled`,
+`actions.settings`), since GitHub asks the permission administration at read for it and no other read may hold that.
 
 - The repository of a read is named by the read itself: a GraphQL query by its variables `owner` and `name` (every
   query of the reader has them), a REST read by its path `/repos/{owner}/{name}/...`. A read without one or of a
@@ -57,6 +59,7 @@ from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, ClassVar, TypeVar
 
+from agent_hub.dfx_app.identity import SETTINGS
 from agent_hub.dfx_app.provider import Answer, DfxAppError, DfxAppProvider, RoleView
 from agent_hub.github_budgets.hub_meter import GRAPHQL
 from agent_hub.pulls import etag_figures
@@ -161,9 +164,22 @@ class ReaderApp(GitHubApp):
     async def token(self) -> str:
         raise GitHubAppError("forbidden", message="dfx_app token_refused")  # no raw token leaves the provider
 
-    async def _call(self, repo: str, use: Callable[[Any], _T]) -> _T:
+    async def actions_enabled(self, repo: str) -> bool:
+        """Whether GitHub Actions is on in `repo`, by GitHub's own word (`enabled` of
+        `GET /repos/{owner}/{name}/actions/permissions`): the one read of the operation `SETTINGS`
+        (ADR-1759 section 3, amended on 2027-01-02)."""
+        path = f"/repos/{repo}/actions/permissions"
+        answer = await self._call(repo, lambda client: client.request("GET", path), operation=SETTINGS)
+        if answer.status != 200:
+            raise self._refused(answer)
+        enabled = answer.data.get("enabled") if isinstance(answer.data, dict) else None
+        if not isinstance(enabled, bool):
+            raise GitHubAppError("invalid_answer", answer.status)
+        return enabled
+
+    async def _call(self, repo: str, use: Callable[[Any], _T], *, operation: str = OPERATION) -> _T:
         def run() -> _T:
-            client = self._view.client(OPERATION, repo, tenant=self._provider.tenant)
+            client = self._view.client(operation, repo, tenant=self._provider.tenant)
             return use(client)
 
         try:
@@ -299,7 +315,10 @@ class HeadReaderApp(ReaderApp):
             raise GitHubAppError("forbidden", message="dfx_app path_refused")
         return await super().rest(path, None, keep=keep)
 
-    async def _call(self, repo: str, use: Callable[[Any], _T]) -> _T:
+    async def actions_enabled(self, repo: str) -> bool:
+        raise GitHubAppError("forbidden", message="dfx_app path_refused")
+
+    async def _call(self, repo: str, use: Callable[[Any], _T], *, operation: str = OPERATION) -> _T:
         def run() -> _T:
             client = self._provider.head_client(repo, tenant=self._provider.tenant)
             return use(client)

@@ -59,7 +59,8 @@ the merge writer, the coordination writes and the approval check - takes its tok
   verifications run anyway, and `_fresh` asks only when the job's verification has not passed for `VERIFY_SECONDS`.
 - **No raw token leaves the provider**: a caller gets a `ScopedClient`, which sends requests with the token but has no
   attribute, repr or error that holds it. The client sends only below `/repos/<owner>/<name>/` of its repository
-  (`cross_repo` otherwise), sends a write only to the paths of its operation (`WRITES`; a ref update through
+  (`cross_repo` otherwise), reads with `actions.settings` only `actions/permissions` (`READS`, `path_refused`
+  otherwise), sends a write only to the paths of its operation (`WRITES`; a ref update through
   `/git/refs` only by `measuring.results`, to its one branch and with the bodies of `results.Seen`; it finishes what an
   earlier client began only as the hub's own record names it, asked again before each of its two writes and for the
   repository of its token's key, `ScopedClient.recover`, `recovery_refused`), refuses a
@@ -242,6 +243,9 @@ WRITES: Mapping[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
 }
 """The only write paths (below `/repos/<owner>/<name>/`) each operation may send; an operation not named writes
 nothing. `tests/platform/hub/dfx_app/test_identity_file.py` keeps this table and `dfx_app.json` in step."""
+READS: Mapping[str, re.Pattern[str]] = {"actions.settings": re.compile(r"actions/permissions")}
+"""The operations that read only one path (below `/repos/<owner>/<name>/`), without a parameter: the token of
+`actions.settings` could read every setting of the repository, and the hub asks for none but whether Actions is on."""
 TEXT_ONLY = frozenset({"pull.text"})
 """The operations whose write carries exactly the one field `body` (`ScopedClient._check_write`, `body_refused`)."""
 CHECKED = frozenset({"pull.base"})
@@ -2089,6 +2093,9 @@ class ScopedClient:
                 raise DfxAppError("body_refused")
         elif method != "GET":
             self._check_write(method, rest, json)
+        only = READS.get(self.operation.name)
+        if only is not None and (params or only.fullmatch(rest) is None):
+            raise DfxAppError("path_refused")
         answer = self._sent(
             method,
             path,

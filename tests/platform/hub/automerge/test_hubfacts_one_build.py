@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from agent_hub.automerge import hubfacts
+from agent_hub.automerge.rules import checks as check_rules
 from agent_hub.pulls.github_app import RestAnswer
 from agent_hub.records import outside_merge
 from tests.platform.hub.automerge import test_hubfacts_device_parity as parity
@@ -105,6 +106,33 @@ def test_the_builds_outside_the_core_list_share_none_either() -> None:
     (first, no_failure), (second, none_either) = asyncio.run(both())
     assert (no_failure, none_either) == (None, None)
     assert (first.facts["light_missing"], second.facts["light_missing"]) == (True, False)
+
+
+@pytest.mark.parametrize(
+    ("change", "unseen"),
+    [
+        ({}, True),
+        ({"check-runs": {"check_runs": [], "total_count": 1}}, False),
+        ({"check-runs": {"check_runs": []}}, False),
+        ({"status": {"statuses": []}}, False),
+        ({"status": {"statuses": [], "total_count": 1}}, False),
+    ],
+    ids=["whole", "a-run-missing", "runs-uncounted", "statuses-uncounted", "a-status-missing"],
+)
+def test_only_lists_that_read_whole_say_that_a_head_has_no_check(change: dict[str, Any], unseen: bool) -> None:
+    """`checks.UNSEEN`, and what it does not say: the required workflow without a run stays `pending`."""
+    world = shared_world()
+    whole = {"check-runs": {"check_runs": [], "total_count": 0}, "status": {"statuses": [], "total_count": 0}}
+    for commit in (HEAD, parity.MERGE):
+        for name, answer in {**whole, **change}.items():
+            world.answers[f"/repos/{REPO}/commits/{commit}/{name}"] = answer
+    world.answers[RUNS] = {"workflow_runs": [], "total_count": 0}
+    read: Any = hubfacts.AppRead(GitHub(world), lambda: parity.NOW)  # type: ignore[arg-type]
+    found, failure = asyncio.run(outside_merge._build(read, (None, STORED, NUMBER), parity.NOW))
+    assert failure is None
+    assert found is not None
+    assert found.facts.get(check_rules.UNSEEN, False) is unseen
+    assert found.facts["checks"] in ("pending", "failure")
 
 
 @pytest.mark.parametrize(

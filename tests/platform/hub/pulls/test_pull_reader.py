@@ -2973,7 +2973,7 @@ def test_the_job_makes_one_reader_from_the_configuration(
     [job] = [job for job in check_jobs(concat_sequences(JOBS)) if job.name == "pulls.read"]
     assert job is jobs.JOBS[1]
     assert (job.interval_seconds, job.initial_delay_seconds, job.at_start) == (1.0, 1.0, False)
-    assert job.run is reader.read_pulls
+    assert (job.run, job.wakeable) == (reader.read_pulls, True)
 
 
 def test_a_repository_listing_only_main_counts_from_its_first_pass(scene: Scene) -> None:

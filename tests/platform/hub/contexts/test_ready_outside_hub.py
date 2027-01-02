@@ -647,7 +647,7 @@ class Reader:
     async def graphql(self, query: str, variables: dict[str, Any]) -> SimpleNamespace:
         assert query == outside_read.QUERY
         self.asked.append(variables)
-        return SimpleNamespace(data=self.data)
+        return SimpleNamespace(data=self.data, issues=())
 
 
 ANSWER: dict[str, Any] = {

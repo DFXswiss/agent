@@ -106,6 +106,9 @@ class GitHub:
                 if not listed and not path.endswith(("/comments", "/timeline", "/actions/runs", "/check-runs")):
                     raise
                 data = self.world.items(path, params, None)
+                key_of = {"check-runs": "check_runs", "runs": "workflow_runs"}.get(path.rpartition("/")[2])
+                if key_of is not None:  # GitHub names the number of these, and a list without it may lack an entry
+                    data = {key_of: data, "total_count": len(data)}
         except parity.Missing:
             self.counted.append(path)
             raise GitHubAppError("not_found", 404) from None
@@ -534,10 +537,10 @@ def reader(github: GitHub, cache: KeptAnswers | None = None) -> hubfacts.AppRead
     return hubfacts.AppRead(github, lambda: parity.NOW, settled=cache)  # type: ignore[arg-type]
 
 
-def ask(read: hubfacts.AppRead, *paths: str) -> list[Any]:
+def ask(read: hubfacts.AppRead, *paths: str, key: str | None = None) -> list[Any]:
     async def run() -> list[Any]:
         await read.get(f"/repos/{STORED}/pulls/{NUMBER}")
-        return [await read.items(path, max_pages=30) for path in paths]
+        return [await read.items(path, key=key, max_pages=30) for path in paths]
 
     return asyncio.run(run())
 
@@ -553,7 +556,7 @@ def test_the_rows_answer_only_while_github_names_the_same_draft(answer: dict[str
     read = reader(github)
     token = hubfacts.HELD.set(held())
     try:
-        ask(read, RUNS_AT)
+        ask(read, RUNS_AT, key="check_runs")
     finally:
         hubfacts.HELD.reset(token)
     assert (read.held, len(github.spent())) == ((1, 1) if from_rows else (0, 2))

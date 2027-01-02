@@ -11,8 +11,11 @@ the hub's own key comes from (`agent_hub.config`, `AGENT_HUB_DFX_APP_*`).
 
 `load` refuses every form error and every breach of the least-privilege rules (`IdentityInvalid`):
 
-- a permission outside `PERMISSIONS` (no administration, members, secrets, variables or organization permission ever),
-  a level other than `read` or `write`, and an operation without `metadata: read`;
+- a permission outside `PERMISSIONS` (no members, secrets, variables or organization permission ever), a level other
+  than `read` or `write`, and an operation without `metadata: read`;
+- `administration` outside the one operation `actions.settings` (`SETTINGS`) of the role `reader`, which holds it at
+  read and nothing else (`SETTINGS_PERMISSIONS`) and sends no GraphQL: it reads whether GitHub Actions is on in a
+  repository and the provider sends it nowhere else (`provider.READS`; ADR-1759 section 3, amended on 2027-01-02);
 - a reader that writes;
 - `checks: write` outside the role `approval`, but for the two operations `run.display` (`DISPLAY`) and `ci.checks`
   (`CI_CHECKS`) of the role `coordinator`, which hold nothing else (`DISPLAY_PERMISSIONS`) and send no GraphQL: no other
@@ -44,10 +47,14 @@ MAX_FILE_BYTES = 64 * 1024
 ROLES = ("reader", "writer", "coordinator", "approval")
 LEVELS = {"read": 1, "write": 2}
 PERMISSIONS = frozenset(
-    {"metadata", "contents", "pull_requests", "checks", "statuses", "actions", "workflows", "issues"}
+    {"metadata", "contents", "pull_requests", "checks", "statuses", "actions", "workflows", "issues", "administration"}
 )
-"""The repository permissions an operation may ask for; every other one (administration, members, secrets, variables,
-environments, hooks and every organization permission) is refused."""
+"""The repository permissions an operation may ask for; every other one (members, secrets, variables, environments,
+hooks and every organization permission) is refused, and `administration` for every operation but `SETTINGS`."""
+ADMINISTRATION = "administration"
+SETTINGS = "actions.settings"
+"""The one operation that holds `administration`, at read: whether GitHub Actions is on in a repository."""
+SETTINGS_PERMISSIONS: Mapping[str, str] = MappingProxyType({"administration": "read", "metadata": "read"})
 WRITER_WRITES = frozenset({"contents", "pull_requests", "workflows"})
 APPROVAL_ONLY = "checks"
 """The permission whose `write` only the role `approval` and the operations `CHECK_WRITERS` hold (module docstring)."""
@@ -141,6 +148,9 @@ def _operation(name: str, value: object) -> Operation:
     protected = bool(found.get("protected", False))
     if role == "reader" and writes:
         raise IdentityInvalid(f"{where}: a reader never writes")
+    settings = role == "reader" and not found.get("graphql", False) and permissions == SETTINGS_PERMISSIONS
+    if (name == SETTINGS or ADMINISTRATION in permissions) and not (name == SETTINGS and settings):
+        raise IdentityInvalid(f"{where}: only the reader's {SETTINGS} holds administration, at read and alone")
     decision = CHECK_WRITERS.get(name)
     alone = role == "coordinator" and not found.get("graphql", False) and permissions == DISPLAY_PERMISSIONS
     if decision is not None and not alone:
