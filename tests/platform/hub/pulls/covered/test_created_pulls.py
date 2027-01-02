@@ -4,6 +4,8 @@ reaches and in one GitHub refuses; how the ones from before are taken in, how on
 
 from __future__ import annotations
 
+import threading
+import time
 from contextlib import nullcontext
 from datetime import timedelta
 from types import SimpleNamespace
@@ -263,6 +265,29 @@ def test_an_installation_without_a_reader_is_told_from_no_installation(scene: Sc
     assert scene.failure(FREE) == ("not_installed", None, None)
 
 
+def test_a_hub_without_an_organization_of_its_own_reads_for_each_and_names_no_missing_reader(scene: Scene) -> None:
+    """Review 1 of #5442 (to-do 01a2d3de-5295-7a40-b2d1-6bd1d660d9cc): one pass of the job in a process that reads
+    with no installation of one organization (`github_access.scope_of` answers none). A repository an installation of
+    any organization reaches is covered then, and the pass says of no repository that its organization's reader is
+    missing (`created.READERLESS` is not asked). A hub of the first organization says it of the same row afterwards."""
+    world = scene.world
+    made(world, FREE, 21, "b")
+    made(world, NONE, 31, "c")
+    world.writer.execute("UPDATE hub.pr_link_pull SET org_id = %s WHERE number IN (21, 31)", (OTHER_ORG,))
+    world.reach(FREE, org=OTHER_ORG)
+    installed(world, OTHER_ORG)
+    own, world.scope = world.scope, None
+    assert take(world) == 2
+    assert (scene.failure(FREE), scene.failure(NONE)) == (("covered", None, None), ("not_installed", None, None))
+    assert take(world) == 0
+    world.scope = own
+    take(world)
+    assert (scene.failure(FREE), scene.failure(NONE)) == (
+        ("covered", None, None),
+        ("not_installed", None, "not_configured"),
+    )
+
+
 def test_a_release_pull_request_without_a_link_is_kept(scene: Scene) -> None:
     """The CI controller of a device opened it, in a repository without an owner webhook: its registration keeps it at
     once, and nothing else names it."""
@@ -277,12 +302,82 @@ def test_a_release_pull_request_without_a_link_is_kept(scene: Scene) -> None:
     assert world.pull(21, STATE) == READY
 
 
-def kept_by_a_request(world: World, number: int) -> bool:
-    """The registration of a release pull request of `FREE`, on a connection of its own as a request has it. It waits
+def kept_by_a_request(world: World, number: int, name: str = FREE) -> bool:
+    """The registration of a release pull request of `name`, on a connection of its own as a request has it. It waits
     at most two seconds for a lock, so a test of a request that waits fails and does not hang."""
     with world.pool.connection() as request, request.transaction():
         request.execute("SET LOCAL lock_timeout = '2s'")
-        return created.keep(request, UUID(ORG), (FREE, number), HEAD, now=world.clock(), home=ORG)
+        return created.keep(request, UUID(ORG), (name, number), HEAD, now=world.clock(), home=ORG)
+
+
+NEW = "second-org/new"
+"""A repository of a covered owner the hub has no row of."""
+
+
+def test_the_registration_waits_for_no_pass_that_adds_the_row_of_its_repository(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5442 (to-do 01a2d40d-5ea0-71b7-a2e6-7aef4a94a589): the job `pulls.covered_repos` added the row of
+    a new name in the transaction in which it holds and writes the rows of the other repositories. A row that is added
+    and not committed makes every other writer of the name wait, so the registration of a release pull request in that
+    repository waited for the whole pass. The pass adds the rows of new names in transactions of their own before it
+    takes a row. Two real connections: the pass is stopped while it holds the row it changes, and the request is
+    answered. Red before: the request waited for the pass, here until its lock timeout."""
+    world, look = scene.world, repos._others
+    (quiet_id,) = world.one("SELECT github_id FROM hub.covered_repo WHERE full_name = %s", QUIET)
+    world.facts = {QUIET: fact(github_id=quiet_id, archived=True, asked_at=world.clock.advance(1))}
+    world.reach(NAME, QUIET, FREE, NEW)  # an installation reaches a repository the hub has no row of
+    stopped, resume = threading.Event(), threading.Event()
+
+    def stopping(*given: Any) -> Any:
+        found = look(*given)
+        stopped.set()
+        assert resume.wait(30)
+        return found
+
+    monkeypatch.setattr(repos, "_others", stopping)
+    thread = threading.Thread(target=world.pass_)
+    thread.start()
+    try:
+        assert stopped.wait(30)
+        assert kept_by_a_request(world, 5, NEW)
+    finally:
+        resume.set()
+        thread.join(30)
+    monkeypatch.setattr(repos, "_others", look)
+    assert not thread.is_alive()
+    assert world.pull(5, "platform, state, head_sha") == (True, "open", HEAD)
+    assert (world.states()[NEW], world.states()[QUIET]) == ("covered", "archived")
+
+
+def test_the_registration_waits_for_no_batch_that_adds_the_row_of_its_repository(scene: Scene) -> None:
+    """The same to-do, for the other job: a batch of the job `pulls.covered_created` added the row of a new repository
+    and took the rows of the others in one transaction, so it could wait for a holder of a later name with the new row
+    not committed, and the registration of a release pull request in the new repository waited for both. The batch
+    adds the rows of new repositories in a transaction of its own first. Three real connections: a writer holds the
+    row of the later name, the batch is seen waiting for it in the database's list of the locks, and the request is
+    answered. Red before: the request waited for the batch, here until its lock timeout."""
+    world = scene.world
+    assert NONE < NAME
+    made(world, NONE, 31, "b")  # in a repository the hub has no row of
+    made(world, NAME, 11, "c")  # and in one whose row another writer holds
+    waits = "SELECT count(*) FROM pg_catalog.pg_locks WHERE NOT granted"
+    thread = threading.Thread(target=take, args=(world,))
+    try:
+        with world.writer.transaction():
+            store.hold(world.writer, world.repo(NAME))  # a write transaction of the reader, still open
+            thread.start()
+            ends = time.monotonic() + 30
+            while world.one(waits) == (0,):  # the batch has not reached the held row yet
+                assert time.monotonic() < ends, "the batch never waited for the held row"
+                assert thread.is_alive()
+            assert kept_by_a_request(world, 32, NONE)
+    finally:
+        if thread.ident is not None:  # the hold ended above, so the batch goes on
+            thread.join(30)
+    assert not thread.is_alive()
+    assert kept(world) == [11, 31, 32]
+    assert world.states()[NONE] == "not_installed"
 
 
 def test_the_registration_of_a_release_pull_request_waits_for_no_holder_of_its_repository(scene: Scene) -> None:

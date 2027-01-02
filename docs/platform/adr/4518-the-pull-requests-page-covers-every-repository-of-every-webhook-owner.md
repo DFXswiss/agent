@@ -101,7 +101,11 @@ The event is GitHub's `repository` delivery with the action `archived` or `unarc
   The reader holds it before it looks at a pull request (`hold` in `src/agent_hub/pulls/covered/store.py`), with the lock an update takes, which waits for no insert of a pull request.
   The job `pulls.covered_repos` writes the rows of the repositories before it ends the pull requests of a name another repository took (`settle`), and the job `pulls.covered_created` retires a repository in a transaction of its own.
   Before it writes a row of a repository, the job `pulls.covered_repos` takes every such row it goes on to write, in the order of the names (`HELD` in `src/agent_hub/pulls/covered/repos.py`), as a batch of the job `pulls.covered_created` takes the rows of its repositories.
-  These are the rows the set changes, the rows whose `only_created` is to follow the webhooks, and the rows of new names, which have no row to hold and are added by the same statement at their place among the names.
+  These are the rows the set changes and the rows whose `only_created` is to follow the webhooks.
+  The order of the names is that of their bytes (`COLLATE "C"`), in which the program sorts the names of a chunk, whatever collation the database has.
+  A statement of these jobs that writes the rows of several repositories takes them in that order first and writes the ones it holds (`DELETED` in `src/agent_hub/pulls/covered/repos.py`, `RETIRED`, `REVIVED` and `READERLESS` in `src/agent_hub/pulls/covered/created.py`).
+  Neither job adds the row of a new name in a transaction that takes other rows: each adds such rows first, in a transaction that does nothing after it (`add` in `src/agent_hub/pulls/covered/repos.py`, `_step` in `src/agent_hub/pulls/covered/created.py`).
+  A row that is added and not committed makes every other writer of the same name wait for the end of that transaction, so the registration of a release pull request in a new repository would wait for a whole pass otherwise.
   No later statement of the pass writes a row of a repository outside them: the statement that lets `only_created` follow the webhooks writes among these rows alone (`FLAG` in `src/agent_hub/pulls/covered/created.py`).
   A row whose `only_created` another writer changed after the pass read it is none of them and follows the webhooks with the next pass, a minute later.
   So two of them never wait for each other's rows.
@@ -129,6 +133,8 @@ The event is GitHub's `repository` delivery with the action `archived` or `unarc
   The write is therefore bound to the repository the read answered of, by the time the row keeps of the name and by GitHub's ID (`KEEP_PULL` in `src/agent_hub/pulls/covered/created.py`): under a row that is of another repository by then it writes nothing, unless the registration is newer than the time the name was taken.
   A registration of the very instant the name was taken, which the times tell from neither repository, is decided by that comparison.
   The job `pulls.covered_created` holds the rows of its repositories from before that write to its commit; a request holds none and waits for none, and compares as its statement reads the row.
+  That is the limit of the request path: a writer that gives the name away while the request's transaction is still open does not see the request's row and does not end it.
+  The row then stays under the name as one the platform created, and no later pass ends it for that reason.
   The time of a registration is `head_at`, or `registered_at` while a session's read alone names the head and `head_at` is 1970 (`src/agent_hub/records/outside.py`).
   A registration the platform made in the new repository before the hub learned its ID is older than that time and is not taken in, since the hub cannot tell it from one of the repository before.
 - The reader asks whether a closed pull request the platform created is open again with the turn of the ended row, read without a write (`claim_ended`).

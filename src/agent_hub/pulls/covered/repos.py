@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any, LiteralString, cast
@@ -220,15 +220,21 @@ CURSOR: LiteralString = (
 SEEN: LiteralString = (
     "INSERT INTO hub.covered_repo AS c (id, org_id, full_name, github_id, state, due_at, first_seen_at)"
     " SELECT v.id, %(org)s, v.name, v.github_id, v.state, %(now)s, %(now)s"
-    " FROM jsonb_to_recordset(%(rows)s) AS v(id uuid, name text, github_id bigint, state text) ORDER BY v.name"
+    " FROM jsonb_to_recordset(%(rows)s) AS v(id uuid, name text, github_id bigint, state text)"
+    ' ORDER BY v.name COLLATE "C"'
     " ON CONFLICT ON CONSTRAINT covered_repo_name DO UPDATE SET state = EXCLUDED.state,"
     " github_id = coalesce(EXCLUDED.github_id, c.github_id) WHERE c.state IN ('retired', 'not_installed')"
 )
 DELETED: LiteralString = (
-    "UPDATE hub.covered_repo c SET state = 'retired', read_at = GREATEST(c.read_at, v.at)"
-    " FROM jsonb_to_recordset(%(rows)s) AS v(name text, at timestamptz)"
-    " WHERE c.org_id = %(org)s AND c.full_name = v.name AND c.state <> 'retired'"
+    "WITH held AS MATERIALIZED (SELECT c.id, v.at FROM hub.covered_repo c"
+    " JOIN jsonb_to_recordset(%(rows)s) AS v(name text, at timestamptz) ON v.name = c.full_name"
+    " WHERE c.org_id = %(org)s AND c.state <> 'retired'"
+    ' ORDER BY c.full_name COLLATE "C" FOR NO KEY UPDATE OF c)'
+    " UPDATE hub.covered_repo u SET state = 'retired', read_at = GREATEST(u.read_at, held.at) FROM held"
+    " WHERE u.id = held.id"
 )
+"""The repositories GitHub deleted are retired. The statement takes their rows first, in the order of the names, and
+writes the ones it holds (`created.RETIRED` says why): an update alone takes the rows as it finds them."""
 
 
 def note(connection: Any, cover: Cover, now: datetime) -> bool:
@@ -341,28 +347,33 @@ _WRITTEN: LiteralString = (
     " due_at, first_seen_at, archive_told_at) SELECT v.id, %(org)s, v.full_name, v.github_id, v.private, v.archived,"
     " v.default_branch, v.state, %(now)s, %(now)s, v.told_at FROM jsonb_to_recordset(%(rows)s) AS v(id uuid,"
     " full_name text, github_id bigint, private boolean, archived boolean, default_branch text, state text,"
-    " told_at timestamptz) ORDER BY v.full_name"
+    ' told_at timestamptz) ORDER BY v.full_name COLLATE "C"'
 )
-"""The rows of `_written` as new rows of the organization, in the order of their names."""
+"""The rows of `_written` as new rows of the organization, in the order of their names: that of their bytes, in which
+the program sorts the names of a chunk (`created.KEEP_REPO`)."""
+ADDED: LiteralString = _WRITTEN + " ON CONFLICT ON CONSTRAINT covered_repo_name DO NOTHING RETURNING c.full_name"
+"""Add the rows of names the hub has no row of, as the pass decided them; the names it added. It takes no lock of a
+row that exists, and its transaction does nothing after it (`add`)."""
 HELD: LiteralString = (
-    _WRITTEN + " ON CONFLICT ON CONSTRAINT covered_repo_name DO UPDATE SET state = c.state WHERE false"
-    " RETURNING c.full_name"
+    "SELECT c.full_name FROM hub.covered_repo c WHERE c.org_id = %s AND c.full_name = ANY(%s)"
+    ' ORDER BY c.full_name COLLATE "C" FOR NO KEY UPDATE'
 )
-"""Take the rows of these names, each held until the pass's transaction ends, and add the row of a name that has none;
-the names it added. One statement goes through the names in their order and takes each row as it comes to it: the row
-of a name that has one is locked and left as it is (the update that would follow is never made), with the lock an
-update of the row takes, and the row of a new name is written as the pass decided it.
+"""Take the rows of these names, in their order, each held until the pass's transaction ends, with the lock an update
+of the row takes.
 
 The lock holds against every other writer of the row, and not against the insert of a pull request, which only needs
 the row to stay (`store.HOLD`), so no delivery and no registration of a pull request waits for this pass.
 
-These are all the rows the pass goes on to write: the ones the set changes (`KEEP`), new names among them, and the
-ones whose `only_created` follows the webhooks (`created.FLAG`). A batch of the job `pulls.covered_created` takes the
-rows of its repositories in the order of their names too (`created.KEEP_REPO`), and a new name it adds as well. So the
-pass and such a batch never wait for each other: whichever comes to the first name they share second waits there,
-holding no row of a later name. A pass that took existing rows first and added the new names afterwards, or wrote a
-row it had not taken, could hold a later name and wait for an earlier one, which such a batch held while it waited for
-the later one."""
+These are all the rows the pass goes on to write: the ones the set changes (`KEEP`) and the ones whose `only_created`
+follows the webhooks (`created.FLAG`). A batch of the job `pulls.covered_created` takes the rows of its repositories
+in the order of their names too (`created.KEEP_REPO`). So the pass and such a batch never wait for each other:
+whichever comes to the first name they share second waits there, holding no row of a later name.
+
+Every one of these rows exists: the pass adds the rows of new names before, each chunk in a transaction that does
+nothing else (`add`), and a row of a repository is never removed. A row that is added and not committed makes every
+other writer of that name wait for the end of the transaction, also the registration of a release pull request
+(`created.KEEP_NEW_REPO`), which must wait for no pass. Were it added here, that request would wait for all this pass
+writes, and for every row this pass waits for."""
 KEEP: LiteralString = (
     _WRITTEN + " ON CONFLICT ON CONSTRAINT covered_repo_name DO UPDATE SET github_id = EXCLUDED.github_id,"
     " private = EXCLUDED.private, archived = EXCLUDED.archived, default_branch = EXCLUDED.default_branch,"
@@ -519,19 +530,54 @@ def _others_read(stored: Mapping[str, Row], found: Collection[Row]) -> dict[str,
 
 KEPT_IDS: LiteralString = (
     "SELECT c.full_name, c.github_id FROM hub.covered_repo c WHERE c.org_id = %s AND c.full_name = ANY(%s)"
-    " ORDER BY c.full_name FOR NO KEY UPDATE"
+    ' ORDER BY c.full_name COLLATE "C" FOR NO KEY UPDATE'
 )
 """GitHub's IDs the rows of these names keep now. The pass holds each of them already (`HELD`, `_hold`), so this
 statement waits for nothing and takes no row the pass did not have; it names the lock it reads under."""
 
 
-def _hold(connection: Any, org_id: UUID, rows: Collection[Mapping[str, Any]], now: datetime) -> set[str]:
-    """Take every row the pass goes on to write, `rows` in the order of their names (`_written`), before it writes one
-    of them (`HELD`), `WRITE` rows a statement; the names whose row it added, written as the pass decided them."""
-    wanted, added = list(rows), set[str]()
+def _hold(connection: Any, org_id: UUID, names: Collection[str]) -> None:
+    """Take every row the pass goes on to write, in the order of the names, before it writes one of them (`HELD`),
+    `WRITE` rows a statement."""
+    wanted = sorted(names)
     for start in range(0, len(wanted), WRITE):
-        values = {"org": org_id, "now": now, "rows": Jsonb(wanted[start : start + WRITE])}
-        added.update(str(row[0]) for row in connection.execute(HELD, values).fetchall())
+        connection.execute(HELD, (org_id, wanted[start : start + WRITE]))
+
+
+def _decided(stored: Mapping[str, Row], cover: Cover, facts: Mapping[str, Any]) -> tuple[dict[str, str], list[Row]]:
+    """What a pass decides from the rows it read: the repositories GitHub renamed (`_moved`), and every known or
+    wanted repository as its row is to be, by name."""
+    moved = _moved(stored, cover, facts)
+    cover = replace(cover, created=cover.created | frozenset(moved.values()))
+    reach = cover.reach
+    wanted = {name for name in reach.repos if owner_of(name) in cover.owners and name not in cover.listed}
+    wanted |= {*moved.values()}
+    known = {name: _with(stored.get(name, Row(name)), facts.get(name)) for name in {*stored, *wanted}}
+    ids = _reached_ids(known, cover)
+    return moved, [replace(row, state=_state(row, cover, ids)) for _name, row in sorted(known.items())]
+
+
+def unknown(connection: Any, cover: Cover, facts: Mapping[str, Any], now: datetime) -> list[dict[str, Any]]:
+    """The rows of the repositories the hub has no row of yet, as this pass decides them, in the order of their names
+    (`add`). Another hub at work: none."""
+    org_id = cover.reach.org_id
+    if not connection.execute(LOCK, (org_id,)).fetchone()[0]:
+        return []
+    stored = _rows(connection, org_id)
+    _moved_names, found = _decided(stored, cover, facts)
+    return [_written(row, now) for row in found if row.full_name not in stored]
+
+
+def add(pool: Any, org_id: UUID, rows: Sequence[Mapping[str, Any]], now: datetime) -> int:
+    """Add the rows of new names (`unknown`), `WRITE` rows a transaction that does nothing else (`ADDED`); how many it
+    added. So a row that is added and not committed yet is so for the time of one statement, which takes no lock of a
+    row that exists: whoever writes the same name meanwhile, a request too, waits for that statement and not for a
+    pass (`HELD`)."""
+    added = 0
+    for start in range(0, len(rows), WRITE):
+        with transaction(pool) as connection:
+            values = {"org": org_id, "now": now, "rows": Jsonb(rows[start : start + WRITE])}
+            added += len(connection.execute(ADDED, values).fetchall())
     return added
 
 
@@ -563,40 +609,39 @@ def settle(connection: Any, cover: Cover, facts: Mapping[str, Any], now: datetim
     another repository took (`store.OTHER`) and those of a renamed one (`created.settle_moved`).
 
     Before the first of these writes the pass takes every row of a repository it goes on to write, in the order of the
-    names (`_hold`): the rows the set changes, the rows of new names, which it adds there, and the rows whose
-    `only_created` is to follow the webhooks (`created.flagged`). No later statement of the pass writes a row of a
-    repository outside them. A row whose `only_created` another writer changed since the pass read it is none of them
-    and follows the webhooks with the next pass."""
+    names (`_hold`): the rows the set changes and the rows whose `only_created` is to follow the webhooks
+    (`created.flagged`). No later statement of the pass writes a row of a repository outside them. A row whose
+    `only_created` another writer changed since the pass read it is none of them and follows the webhooks with the next
+    pass.
+
+    It writes rows that exist and adds none: the rows of new names were added before, in transactions of their own
+    (`unknown`, `add`, `HELD`). A name that still has no row, because another hub was at work then, is left to the next
+    pass."""
     reach = cover.reach
     if not connection.execute(LOCK, (reach.org_id,)).fetchone()[0]:
         return 0
     stored = _rows(connection, reach.org_id)
-    moved = _moved(stored, cover, facts)
-    cover = replace(cover, created=cover.created | frozenset(moved.values()))
-    wanted = {name for name in reach.repos if owner_of(name) in cover.owners and name not in cover.listed}
-    wanted |= {*moved.values()}
-    known = {name: _with(stored.get(name, Row(name)), facts.get(name)) for name in {*stored, *wanted}}
-    ids = _reached_ids(known, cover)
-    found = [replace(row, state=_state(row, cover, ids)) for _name, row in sorted(known.items())]
-    differing = {row.full_name for row in found if stored.get(row.full_name) != row}
-    taken = [  # by name, as `found` is
-        row
+    moved, decided_rows = _decided(stored, cover, facts)
+    found = [row for row in decided_rows if row.full_name in stored]
+    differing = {row.full_name for row in found if stored[row.full_name] != row}
+    taken = [
+        row.full_name
         for row in found
         if row.full_name in differing
         or (row.state != RETIRED and created.flagged(row.only_created, row.full_name, cover.active))
     ]
-    added = _hold(connection, reach.org_id, [_written(row, now) for row in taken], now)
+    _hold(connection, reach.org_id, taken)
     others, left = _others(connection, reach.org_id, _others_read(stored, found))
     decided = [row for row in found if row.full_name in differing and row.full_name not in left]
-    changed = [_written(row, now) for row in decided if row.full_name not in added]  # an added row is written already
-    kept = set(added)
+    changed = [_written(row, now) for row in decided]  # by name, as `found` is
+    kept = set[str]()
     for start in range(0, len(changed), WRITE):
         rows = Jsonb(changed[start : start + WRITE])
         wrote = connection.execute(KEEP, {"org": reach.org_id, "now": now, "rows": rows}).fetchall()
         kept.update(str(row[0]) for row in wrote)
     # after the write: a row a delivery wrote meanwhile was left to it, so its event was not lost
     _corrected(stored, [row for row in found if row.full_name in kept])
-    created.settle(connection, reach.org_id, cover.active, [row.full_name for row in taken], now)
+    created.settle(connection, reach.org_id, cover.active, taken, now)
     store.write_other(connection, reach.org_id, sorted(others & kept), now)
     created.settle_moved(connection, reach.org_id, moved, now)
     return len(decided)
@@ -644,6 +689,10 @@ def run_job(context: Any) -> int:
             core_ids = frozenset(int(ident) for _name, ident in core if ident is not None)
             platform, read = created.names(connection, reach.org_id), home in (None, str(reach.org_id))
             cover = Cover(reach, frozenset(active), owners, listed, core_ids, platform, read)
+            new = unknown(connection, cover, facts, now)
+        # the rows of new names first, in transactions of their own: the pass that holds rows adds none (`HELD`)
+        changed += add(context.pool, reach.org_id, new, now)
+        with transaction(context.pool) as connection:
             changed += settle(connection, cover, facts, now)
         for _batch in range(BATCHES):
             with transaction(context.pool) as connection:
