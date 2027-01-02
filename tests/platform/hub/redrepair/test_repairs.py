@@ -19,7 +19,7 @@ from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.crypto.ids import uuid7
 from agent_hub.measuring.rules import MOVED
 from agent_hub.pulls.redbranch import rules
-from agent_hub.redrepair import jobs, store
+from agent_hub.redrepair import jobs, orders, store
 from agent_hub.redrepair import signals as repair_signals
 from agent_hub.sessions.prompts import REPAIR_REASON
 from agent_hub.workflowruns import jobs as sending
@@ -709,6 +709,46 @@ def test_the_start_of_the_session_takes_the_named_wait_back_without_the_timer(re
     red.reports(session, "idle")
     red.tell()
     assert red.wakes() == before + 1  # no repair names a wait any more
+
+
+def test_a_session_that_starts_before_the_wait_is_stored_gets_its_wake(
+    red: Red, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The step read the starting session, which then became ready and was looked at, and only after that the step stored
+    the wait: no event follows, so the job looks once more after the commit."""
+    red.task(12, state="closed")
+    red.broken(12)
+    assert red.pass_() == {"ordered": 1}
+    session = red.started(red.orders()[0][2], "agent_starting")
+    real = orders.starting
+
+    def ready_meanwhile(connection: Any, order: Any, now: Any) -> bool:
+        found = real(connection, order, now)
+        assert found
+        red.reports(session, "prompt_delivering")
+        red.tell()
+        return found
+
+    before = red.wakes()
+    with monkeypatch.context() as patched:
+        patched.setattr(orders, "starting", ready_meanwhile)
+        assert red.pass_(OVER_TEN) == {"ordered": 1}
+    assert (red.repair(), red.wakes()) == (("ordered", "waits_for_start", 1), before)
+    red.tell()
+    assert red.wakes() == before + 1
+    assert red.pass_() == {"ordered": 1}
+    assert red.repair() == FAILED_CHECK
+
+
+def test_a_wait_that_goes_on_wakes_nothing(red: Red) -> None:
+    red.task(12, state="closed")
+    red.broken(12)
+    assert red.pass_() == {"ordered": 1}
+    red.started(red.orders()[0][2], "agent_starting")
+    assert red.pass_(OVER_TEN) == {"ordered": 1}
+    before = red.wakes()
+    red.tell()
+    assert red.wakes() == before
 
 
 def test_a_repair_whose_pull_request_closed_without_a_merge_goes_to_the_same_task_again(red: Red) -> None:

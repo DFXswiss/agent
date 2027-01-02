@@ -8,15 +8,19 @@ import secrets
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
+from agent_hub import redrepair
+from agent_hub.crypto.ids import uuid7
+from agent_hub.jobs import runner
 from agent_hub.notices import repair as notices
 from agent_hub.notices.routes import NOTICE_HINT
-from agent_hub.redrepair import settings
+from agent_hub.redrepair import orders, settings
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.contexts.support import NOT_CONTRACT
-from tests.platform.hub.redrepair.support import OVER_HOUR, REPO, Red
+from tests.platform.hub.redrepair.support import OVER_HOUR, OVER_TEN, REPO, Red
 from tests.platform.hub.tasks.support import audit_rows
 
 
@@ -76,6 +80,35 @@ def test_the_device_is_told_when_a_working_task_ends_its_turn(red: Red, publishe
     red.reports(session, "idle")
     assert _told(red, published) == [str(red.ops.device.id)]
     assert [notice["session_id"] for notice in red.notices()] == [session]
+
+
+@pytest.mark.parametrize("query", ["takers", "waited"])
+def test_a_pass_that_fails_keeps_its_hints_and_its_tasks(
+    red: Red, published: MemoryPublisher, monkeypatch: pytest.MonkeyPatch, query: str
+) -> None:
+    """The devices are told before the repairs are looked at, and a failed read leaves its tasks to the next pass, which
+    the job is woken for; a session that becomes able to take a message meanwhile does not wait for that."""
+    task = _ordered(red)
+    session = red.started(task, "agent_starting")
+    assert red.pass_(OVER_TEN) == {"ordered": 1}
+    red.reports(session, "prompt_delivering")
+    published.clear()
+    before, sweeps = runner.wakes(redrepair.TELL_JOB), red.wakes()
+
+    def fails(*_args: Any) -> Any:
+        raise psycopg.OperationalError("the read failed")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(orders, query, fails)
+        with pytest.raises(psycopg.OperationalError):
+            red.tell()
+    hints = [str(item.audience.id) for item in published.items() if item.frame == NOTICE_HINT]
+    assert hints == ([] if query == "takers" else [str(red.ops.device.id)])
+    assert (runner.wakes(redrepair.TELL_JOB), red.wakes()) == (before + 1, sweeps)
+    redrepair.free(UUID(uuid7()))
+    assert runner.wakes(redrepair.TELL_JOB) == before + 2
+    assert _told(red, published) == [str(red.ops.device.id)]
+    assert red.wakes() == sweeps + 1
 
 
 def test_another_session_or_device_gets_and_reports_nothing(red: Red) -> None:

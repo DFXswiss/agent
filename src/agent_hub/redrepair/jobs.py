@@ -15,7 +15,9 @@ in a pass that follows soon (`agent_hub.jobs.turns`). What goes to a device or a
 
 An order can come before its session takes one: the session still starts, or it works. The job `redrepair.tell` runs
 when a session becomes able to (`agent_hub.redrepair.signals`) and tells the device of each such task a message waits
-for. Where the repair names the wait for that start as its reason, it wakes the sweep, which takes the reason back.
+for. Where the repair names the wait for that start as its reason although it is over, it wakes the sweep, which takes
+the reason back. It looks once more after the commit that names the wait, because the session may start between the read
+of its state and that commit. A pass that fails leaves its tasks to the next one, which follows soon.
 """
 
 from __future__ import annotations
@@ -113,6 +115,8 @@ def _decide(context: Any, cause: UUID, repo: UUID, now: datetime, wait_ms: int) 
     if step.device is not None:
         effects.hint(step.device, NOTICE_HINT, {})
     effects.flush()
+    if step.waits is not None:  # the session may have started after the step read it and before the commit
+        redrepair.free(step.waits)
     return step
 
 
@@ -129,14 +133,20 @@ def tell(context: Any) -> int:
     tasks = redrepair.freed()
     if not tasks:
         return 0
-    with transaction(context.pool) as connection:
-        devices, waited = orders.takers(connection, tasks), orders.waited(connection, tasks)
+    try:
+        with transaction(context.pool) as connection:
+            devices = orders.takers(connection, tasks)
+        effects = Effects()
+        for device in devices:
+            effects.hint(device, NOTICE_HINT, {})
+        effects.flush()
+        with transaction(context.pool) as connection:  # after the hints, which wait for nothing of it
+            waited = orders.waited(connection, tasks)
+    except Exception:
+        redrepair.keep(tasks)
+        raise
     if waited:
         redrepair.announce()
-    effects = Effects()
-    for device in devices:
-        effects.hint(device, NOTICE_HINT, {})
-    effects.flush()
     return len(devices)
 
 
