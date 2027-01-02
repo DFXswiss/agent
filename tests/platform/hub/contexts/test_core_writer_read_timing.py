@@ -144,7 +144,7 @@ def filled(
 
 
 @pytest.mark.timing
-def test_the_account_that_writes_and_each_statement_stay_below_100_ms(
+def test_the_account_that_writes_and_each_statement_stay_below_the_maximum(
     ops: Ops,  # noqa: F811
     filled: tuple[str, str],
     monkeypatch: pytest.MonkeyPatch,

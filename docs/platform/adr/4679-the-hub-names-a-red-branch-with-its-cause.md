@@ -35,6 +35,8 @@ The orders for open pull requests start from pull requests alone, and the note a
    That holds for a cause `rows` as well, whose first and last good commit stay as they are then.
    A branch another transaction holds is not waited for: the job takes its repository again after 1, 2, 4, 8 and 16 seconds, and then with the sweep.
    Such a branch stands for itself alone: what the sweep finds meanwhile on another branch of the repository is logged as ever.
+   The same holds for a wrong `blocked`: it is logged unless every branch that began or ceased to block the repository since the last look explains itself (#5785).
+   What a pass between two sweeps finds, woken by such a retry or by a known time, is logged in the same way, because no later sweep finds it again.
    A change of the listed branches also goes to the organization's pages with its commit, whatever the verdict on them was.
    That change and the one of `blocked` send their message in the transaction itself, so a hub that stops right after the commit loses neither.
    Where the answer of the commit that changes `blocked` is lost, a verdict of the same pass is sent once more, because nobody knows whether the first message went out.

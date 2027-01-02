@@ -13,17 +13,22 @@ the hub's order `restore` -> the new guest takes the state -> the runner reports
 from __future__ import annotations
 
 import dataclasses
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 
+from agent_runner.contexts.cache import Cache
+from agent_runner.contexts.env import ContextEnv
+from agent_runner.contexts.env import install as install_contexts
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.orchestrator import moves, reconcile, store, vm_retire
 from agent_runner.orchestrator.env import install
 from agent_runner.orgs.keys import store_scope_key
 from agent_runner.sessions import records
+from agent_runner.sync.http import HubTransportError
 from agent_runner.vm.extensions import MISSING, Retire, RetireHook
 from tests.platform.runner.orchestrator.kit import OTHER, OTHER_VM, OWNER, VM, Kit, run
 
@@ -452,6 +457,47 @@ def test_a_takeover_survives_a_new_session_that_does_not_run_yet_and_a_failing_g
         assert await moves.restore_ordered(k.env, new, pairing) == "restored"
         assert _claims(k)[-1] == ("claimed", True, "restored")
         assert (await _row(k, new)).state == "handed_over"
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("case", ["registered", "registration unknown", "taken over", "takeover failed"])
+def test_a_session_that_becomes_the_orchestrator_is_reported_at_once(store_dsn: str, tmp_path: Path, case: str) -> None:
+    """Red before: the pairing changed what the device proves of the session's files, but nothing started the round that
+    reports it, so the hub kept the older answer until the next poll of the export loop."""
+
+    from agent_runner.orchestrator import work  # noqa: PLC0415
+
+    async def body(k: Kit) -> None:
+        await k.add_vm()
+        await _ck(k)
+        contexts = ContextEnv(
+            sessions=k.env.sessions,
+            hub=cast(Any, k.hub),
+            signing_key=k.env.signing_key,
+            cache=Cache(tmp_path / "contexts"),
+            scratch=tmp_path,
+        )
+        k.env.sessions.context = SimpleNamespace()
+        install_contexts(k.env.sessions.context, contexts)
+        if case in ("registered", "registration unknown"):
+            sid = await k.add_session()
+            if case == "registration unknown":
+                k.hub.fail[work.REGISTER] = HubTransportError("hub_unreachable")
+            outcome = await work.run_item(k.env, work.Item(sid, "keys", None))
+            assert outcome.startswith("registered" if case == "registered" else "register_unknown")
+        else:
+            old = await _claimed(k)
+            assert await moves.step(k.env) == ["saved"]
+            await _ended(k, old)
+            sid = await k.add_session(2)
+            assert not contexts.wake.is_set()
+            if case == "takeover failed":
+                k.guest.fail["import"] = GuestUnreachable("orchestrator")
+            expected = "restored" if case == "taken over" else "restore_failed"
+            assert await moves.restore_ordered(k.env, sid, k.guest.pairing_id) == expected
+        assert sid in await _marked(k)
+        assert contexts.wake.is_set()
 
     run(store_dsn, body)
 

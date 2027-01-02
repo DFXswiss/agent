@@ -8,4 +8,12 @@
 | [Release gate](../.github/workflows/platform-release-gate.yml) (release PR into main only) | – | – | – | 0.9 min |
 | Total | 6.1 min | 5.5 min | 8.1 min | ≥ 3.4 min |
 
-Starts nothing by itself: `platform-heavy-results-check.yml`, `agent-core-dev.yaml`, `agent-core-prd.yaml`, `ci-cancel.yml`, `ci-cancel-nothing.yml`, `ci-cancel-platform-static.yml`, `ci-cancel-platform-pr-check.yml`, `agent/static`.
+Starts nothing by itself:
+[platform-heavy-results-check.yml](../.github/workflows/platform-heavy-results-check.yml),
+[agent-core-dev.yaml](../.github/workflows/agent-core-dev.yaml),
+[agent-core-prd.yaml](../.github/workflows/agent-core-prd.yaml),
+[ci-cancel.yml](../.github/workflows/ci-cancel.yml),
+[ci-cancel-nothing.yml](../.github/workflows/ci-cancel-nothing.yml),
+[ci-cancel-platform-static.yml](../.github/workflows/ci-cancel-platform-static.yml),
+[ci-cancel-platform-pr-check.yml](../.github/workflows/ci-cancel-platform-pr-check.yml),
+[agent/static](../.agent/ci.json).

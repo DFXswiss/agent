@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -36,10 +37,62 @@ def repo_ci() -> dict[str, Any]:
     return ci
 
 
+HELD = (
+    ".github/workflows/",
+    ".agent/ci.json",
+    "docs/ci-workflow",
+    "scripts/ci_workflow_table.py",
+    "tests/platform/ci_workflows.py",
+    "tests/platform/test_ci_workflows.py",
+)
+"""The files that are compared here, by the start of their path, and those that compare them."""
+
+
+def changed_paths(root: Path = ROOT) -> set[str]:
+    """The files the checkout changes against develop, a renamed one with both of its paths; empty on develop itself
+    and without its history."""
+    fork = (ci_workflow_table.git(root, "merge-base", "origin/develop", "HEAD") or "").strip()
+    names = ci_workflow_table.git(root, "diff", "--name-only", "--no-renames", "-z", fork) if fork else None
+    return {name for name in (names or "").split("\0") if name}
+
+
+def own(errors: list[str], paths: set[str]) -> list[str]:
+    """The errors a change answers for: none when it changes files and none of those held, because develop has them
+    already (ADR-3816, point 10). On develop itself, where nothing is changed, every error counts."""
+    return [] if paths and not any(path.startswith(HELD) for path in paths) else errors
+
+
+def test_an_error_develop_already_has_holds_no_unrelated_change() -> None:
+    assert own(["wrong"], {"src/x.py"}) == []
+    assert own(["wrong"], set()) == ["wrong"]
+    for path in (".github/workflows/x.yml", "docs/ci-workflows.md", "docs/ci-workflow-runs.json", ".agent/ci.json"):
+        assert own(["wrong"], {"src/x.py", path}) == ["wrong"]
+
+
+def test_a_workflow_file_moved_away_counts_as_changed(tmp_path: Path) -> None:
+    def git(*args: str) -> None:
+        who = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+        subprocess.run(["git", "-C", str(tmp_path), *who, *args], check=True)
+
+    (tmp_path / ".github" / "workflows").mkdir(parents=True)
+    (tmp_path / "archive").mkdir()
+    (tmp_path / ".github" / "workflows" / "x.yml").write_text("on: push\njobs: {}\n")
+    git("init", "-q", "-b", "develop")
+    git("config", "diff.renames", "true")
+    git("add", ".")
+    git("commit", "-q", "-m", "Base.")
+    git("update-ref", "refs/remotes/origin/develop", "HEAD")
+    assert changed_paths(tmp_path) == set()
+    git("mv", ".github/workflows/x.yml", "archive/x.yml")
+    git("commit", "-q", "-m", "Move.")
+    assert changed_paths(tmp_path) == {".github/workflows/x.yml", "archive/x.yml"}
+    assert own(["wrong"], changed_paths(tmp_path)) == ["wrong"]
+
+
 def test_the_records_match_every_workflow_file_of_the_repository() -> None:
     files = repo_files()
     assert files
-    assert cw.check_records(files, ci=repo_ci()) == []
+    assert own(cw.check_records(files, ci=repo_ci()), changed_paths()) == []
     # without .agent/ci.json the platform checks cannot be confirmed
     has(cw.check_records(files), ".agent/ci.json is needed to check PLATFORM_CHECKS")
     assert all(len(entry["digest"]) == 16 for entry in cw.WORKFLOWS.values())
@@ -48,14 +101,39 @@ def test_the_records_match_every_workflow_file_of_the_repository() -> None:
 
 
 def test_the_table_has_a_time_exactly_where_a_workflow_starts_by_itself() -> None:
-    record = json.loads((ROOT / ci_workflow_table.RECORD).read_text(encoding="utf-8"))
-    assert ci_workflow_table.errors_of(ROOT, record) == []
-    assert record["release"] == {head: base for base, head in cw.RELEASE_HEADS.items()}
+    errors, record = ci_workflow_table.problems(ROOT)
+    if record:
+        errors += start_differences(record)
+    assert own(errors, changed_paths()) == []
+
+
+def start_differences(record: dict[str, Any]) -> list[str]:
+    """Where the filled cells of the table differ from the recorded starts."""
     starts = {**cw.WORKFLOWS, **cw.PLATFORM_CHECKS}
-    for row in record["rows"]:
-        for file in row["files"]:
-            assert set(row["cells"]) == cw.columns_of(starts[file]), file
-    assert {file for file, cells in starts.items() if not cw.columns_of(cells)} == set(record["others"])
+    wanted = {file: cw.columns_of(cells) for file, cells in starts.items()}
+    shown = {file: set(row["cells"]) for row in record["rows"] for file in row["files"]}
+    shown |= {file: set() for file in record["others"]}
+    errors = [f"{file}: other cells than its starts" for file in wanted | shown if wanted.get(file) != shown.get(file)]
+    if record["release"] != {head: base for base, head in cw.RELEASE_HEADS.items()}:
+        errors.append("another release path")
+    return errors
+
+
+def test_a_cell_without_a_start_and_a_start_without_a_cell_differ() -> None:
+    starts = {file: cw.columns_of(cells) for file, cells in {**cw.WORKFLOWS, **cw.PLATFORM_CHECKS}.items()}
+    record: dict[str, Any] = {
+        "release": {head: base for base, head in cw.RELEASE_HEADS.items()},
+        "rows": [{"files": [file], "cells": dict.fromkeys(found)} for file, found in starts.items() if found],
+        "others": [file for file, found in starts.items() if not found],
+    }
+    assert start_differences(record) == []
+    assert start_differences({**record, "release": {}}) == ["another release path"]
+    gate = next(row for row in record["rows"] if row["files"] == ["platform-release-gate.yml"])
+    wrong = {**gate, "cells": {"develop": {}}}
+    rows = [wrong if row is gate else row for row in record["rows"]]
+    assert start_differences({**record, "rows": rows}) == ["platform-release-gate.yml: other cells than its starts"]
+    fewer = {**record, "others": [file for file in record["others"] if file != "ci-cancel.yml"]}
+    assert start_differences(fewer) == ["ci-cancel.yml: other cells than its starts"]
 
 
 def test_the_columns_of_a_workflow_follow_from_its_starts() -> None:
@@ -364,7 +442,8 @@ def test_a_canceller_that_starts_to_work_fails() -> None:
     working = {**FILES, "nothing.yml": {"on": {"workflow_call": None}, "jobs": {"n": {"if": True}}}}
     errors = check(working)
     has(errors, "nothing.yml: triggers")
-    has(errors, 'cancel-a.yml main: the YAML gives "push"')
+    has(errors, 'cancel-a.yml main: the YAML gives "PR + push"')  # closing a pull request starts it too
+    has(errors, 'cancel-b.yml develop: the YAML gives "PR"')
 
 
 def gate_with(script: str) -> dict[str, Any]:
@@ -465,7 +544,9 @@ def test_a_pull_request_trigger_that_starts_no_work_gives_no_label() -> None:
     jobs: dict[str, Any] = {"a": {}}
     assert labels("x.yml", {"on": {"pull_request_target": None}, "jobs": jobs}, "main") == {"PR"}
     for types in (["closed"], "closed"):
-        assert labels("x.yml", {"on": {"pull_request": {"types": types}}, "jobs": jobs}, "main") == set()
+        closed = {"pull_request": {"types": types}}
+        assert labels("x.yml", {"on": closed, "jobs": jobs}, "main") == {"PR"}
+        assert labels("x.yml", {"on": closed, "jobs": {"a": {"if": False}}}, "main") == set()
     opened = {"on": {"pull_request": {"types": ["opened", "closed"]}}, "jobs": jobs}
     assert labels("x.yml", opened, "main") == {"PR"}
     push_only = {"on": {"pull_request": None, "push": None}, "jobs": {"a": {"if": "github.event_name == 'push'"}}}
@@ -672,9 +753,6 @@ def test_is_manual_only_is_canceller_and_other_repository_read_the_yaml() -> Non
     assert not cw.other_repository({"jobs": {"a": {"if": f"github.repository == '{cw.REPOSITORY}'"}}})
     assert not cw.other_repository({"jobs": {}})
     assert not cw.other_repository(FILES["build.yml"])
-
-
-# the cells of a light check while the controller serves the repository with its one release rule develop>staging
 
 
 def test_a_missing_or_extra_platform_check_fails() -> None:

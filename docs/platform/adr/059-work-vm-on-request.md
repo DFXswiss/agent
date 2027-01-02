@@ -16,6 +16,8 @@ Corrected by [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-
 The boundary of the VMs without slot accounts is its open decision O-2020-2.
 Corrected by the owner's sharpening of [E-78](../KONZEPT.md#e-78) point 6 of 2026-12-22 ("es muss vollständig egal sein auf welchem gerät die vm läuft", ADR-2020 D-2020-14): decision 11 ("work VMs are local to the device of the requesting session") and addendum 4 point 9 ("A work VM still runs on the device of its session") are today's state, an open deviation, never a rule.
 Packages ML-18 to ML-20 of [runner-host-inventory.md](../runner-host-inventory.md) end it; the workspace crosses devices as ADR-2020 D-2020-13 says.
+Amended by [ADR-5898](5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) (2027-01-02, rule [E-112](../KONZEPT.md#e-112)) for the target design: a work VM that has done its work is deleted completely, and the idle stop with a kept disk of addendum 4 falls away; only a work VM its session expressly ordered kept stays, stored centrally and not on a device.
+This decision describes the built state until steps 3, 5 and 6 of ADR-5898 are merged.
 
 - [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3), [§9](../KONZEPT.md#k-9), [§10](../KONZEPT.md#k-10), [§11](../KONZEPT.md#k-11), [Idee 27](../KONZEPT.md#k-idee-27), [Idee 28](../KONZEPT.md#k-idee-28), [Idee 44](../KONZEPT.md#k-idee-44), [Idee 46](../KONZEPT.md#k-idee-46)
 - Deviates from DESIGN.md: no

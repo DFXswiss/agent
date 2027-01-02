@@ -18,6 +18,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.billing import binding, credit
 from agent_hub.capacity import room, starts
+from agent_hub.failover import watchdog
 from agent_hub.models import moves
 from agent_hub.operations import placement
 from agent_hub.scheduler import delivery, health, jobs, load
@@ -29,7 +30,13 @@ from agent_hub.storage.jobs import TEXTFILE_INTERVAL_SECONDS
 from agent_hub.workplace import store as workplace
 from tests.platform.hub.billing.support import price_list
 from tests.platform.hub.device.support import org_device_scene
-from tests.platform.hub.failover.test_watchdog import child_of, order_waits, placed_on, waiting_with_a_prompt
+from tests.platform.hub.failover.test_watchdog import (
+    child_of,
+    heartbeat_names,
+    order_waits,
+    placed_on,
+    waiting_with_a_prompt,
+)
 from tests.platform.hub.orgs.support import Actor, World, new_id
 from tests.platform.hub.scheduler import test_symmetric as symmetric
 from tests.platform.hub.scheduler.test_core import NOW, A, B, C, dev
@@ -920,6 +927,159 @@ def test_the_job_finds_a_device_whose_reports_run_behind(two: Desk, caplog: pyte
     two.transition(first, "sandbox_ready", device=device)
     assert jobs.measure_delivery(context) == 0
     assert delivery.STATE.behind(two.hub.clock()) == {}
+
+
+def sampled(desk: Desk, device: Actor, at: datetime) -> None:
+    """The newest sample of the device that came through its outbox was taken at `at`."""
+    desk.execute(
+        "INSERT INTO hub.device_vm_queue (device_id, ts, counts, entries) VALUES (%s, %s, '{}', '[]')"
+        " ON CONFLICT (device_id) DO UPDATE SET ts = EXCLUDED.ts",
+        device.id,
+        at,
+    )
+
+
+def reported(desk: Desk, *states: str) -> tuple[str, Actor]:
+    """A session whose device reported `states` in time and, half a minute later, a sample; its ID and device."""
+    _task, session = desk.started()
+    device: Actor = placed_on(desk, session)
+    desk.walk(session, *states, device=device)
+    pass_time(desk, 30)
+    sampled(desk, device, desk.hub.clock())
+    return session, device
+
+
+@pytest.mark.parametrize("states", [(), ("vm_assigning", "vm_ready")], ids=["requested", "vm_ready"])
+def test_the_job_finds_a_connected_device_whose_reports_stopped(
+    two: Desk, caplog: pytest.LogCaptureFixture, states: tuple[str, ...]
+) -> None:
+    """The device reported in time and then its outbox stood still, while its heartbeat names the session further on:
+    more than `BEHIND_SECONDS` after the first such heartbeat a new session goes to the other device, and it still does
+    once no report is fresh any more (`watchdog.LAG_FRESH_SECONDS`). The missing report ends it."""
+    context = two.hub.app.state.hub
+    session, device = reported(two, *states)
+    other = two.scene.other_device if device.id == two.scene.device.id else two.scene.device
+    heartbeat_names(two, session, "sandbox_ready")
+    assert jobs.measure_delivery(context) == 0
+    pass_time(two, delivery.BEHIND_SECONDS)
+    heartbeat_names(two, session, "working")  # the time counts from the first heartbeat, not from the newest
+    assert jobs.measure_delivery(context) == 0
+    pass_time(two, 1)
+    assert jobs.measure_delivery(context) == 1
+    assert delivery.STATE.behind(two.hub.clock()) == {device.id: delivery.BEHIND_SECONDS + 1.0}
+    pass_time(two, watchdog.LAG_FRESH_SECONDS)
+    heartbeat_names(two, session, "working")
+    assert jobs.measure_delivery(context) == 1
+    late = float(watchdog.LAG_FRESH_SECONDS + delivery.BEHIND_SECONDS + 1)
+    assert delivery.STATE.behind(two.hub.clock()) == {device.id: late}
+    caplog.set_level(logging.INFO)
+    _task, new = two.started()
+    reschedule(context, [UUID(two.wg)])
+    assert two.session(new)["device_id"] == other.id
+    assert f"{device.id}:behind({late:.0f}s)" in caplog.text
+    two.transition(session, "working", device=device)
+    assert jobs.measure_delivery(context) == 0
+    assert delivery.STATE.unheard() == {}
+
+
+def test_a_device_that_has_nothing_to_report_is_not_delayed(two: Desk) -> None:
+    """No report for longer than one counts: the heartbeat names the session as the hub reads it, so none is missing."""
+    context = two.hub.app.state.hub
+    session, _device = reported(two, *READY, "working", "idle")
+    for _ in range(3):
+        pass_time(two, watchdog.LAG_FRESH_SECONDS)
+        heartbeat_names(two, session, "idle")
+        assert jobs.measure_delivery(context) == 0
+        assert delivery.STATE.unheard() == {}
+    assert delivery.STATE.behind(two.hub.clock()) == {}
+
+
+@pytest.mark.parametrize("sample", ["later", "none"])
+def test_a_report_the_hub_refused_is_no_delay(two: Desk, sample: str) -> None:
+    """The hub keeps a state the session no longer has, and nothing waits in the outbox: a sample taken later came
+    through it. Without any sample the hub cannot tell, and the device does not count as delayed."""
+    context = two.hub.app.state.hub
+    session, device = reported(two, "vm_assigning")
+    heartbeat_names(two, session, "working")
+    jobs.measure_delivery(context)
+    pass_time(two, delivery.BEHIND_SECONDS + 1)
+    heartbeat_names(two, session, "working")
+    assert jobs.measure_delivery(context) == 1
+    if sample == "later":
+        sampled(two, device, two.hub.clock())
+    else:
+        two.execute("DELETE FROM hub.device_vm_queue")
+    assert jobs.measure_delivery(context) == 0
+
+
+def unheard(desk: Desk) -> dict[str, watchdog.Unheard]:
+    with desk.hub.pool.connection() as connection:
+        return watchdog.unheard(connection, load.online_after(desk.hub.clock(), 30), {})
+
+
+def test_which_heartbeats_prove_a_missing_report(two: Desk) -> None:
+    """A state the hub read before the frame came and not one it set itself; a frame that crossed the report proves
+    nothing, and neither does a device that is gone."""
+    session, device = reported(two, "vm_assigning")
+    heartbeat_names(two, session, "vm_ready")
+    [found] = unheard(two).values()
+    assert (found.device, found.first, found.waits) == (device.id, two.hub.clock(), True)
+    two.hub.clock.advance(31)
+    assert unheard(two) == {}  # not connected
+    online(two)
+    assert list(unheard(two)) == [session]
+    two.transition(session, "vm_ready", device=device)
+    two.hub.clock.advance(watchdog.ON_TIME_SECONDS)
+    heartbeat_names(two, session, "vm_assigning")
+    assert unheard(two) == {}
+    two.hub.clock.advance(1)
+    heartbeat_names(two, session, "sandbox_ready")
+    assert list(unheard(two)) == [session]
+    two.transition(session, "stopping", device=device)
+    pass_time(two, 20)
+    heartbeat_names(two, session, "working")
+    assert unheard(two) == {}
+
+
+def test_a_state_the_hub_set_itself_misses_no_report(two: Desk) -> None:
+    session, _device = reported(two, "vm_assigning")
+    two.execute(
+        "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at)"
+        " SELECT session_id, max(seq) + 1, 'vm_ready', %s, %s FROM hub.session_transition"
+        " WHERE session_id = %s GROUP BY session_id",
+        two.hub.clock(),
+        two.hub.clock(),
+        session,
+    )
+    two.execute("UPDATE hub.session SET state = 'vm_ready' WHERE id = %s", session)
+    pass_time(two, 20)
+    heartbeat_names(two, session, "working")
+    assert unheard(two) == {}
+
+
+def test_a_turn_that_ended_again_unheard_is_a_missing_report(two: Desk) -> None:
+    """The heartbeat names the session waiting again, as the hub reads it, but it worked since the hub's last report."""
+    session, device = reported(two, *READY, "working", "idle")
+    worked = two.hub.clock()
+    two.execute(
+        "UPDATE hub.device_presence SET worked_at = jsonb_build_object(%s::text, %s::float8) WHERE device_id = %s",
+        session,
+        worked.timestamp(),
+        device.id,
+    )
+    pass_time(two, 60)
+    heartbeat_names(two, session, "idle")
+    found = unheard(two)
+    assert {name: owed.first for name, owed in found.items()} == {session: worked}
+    assert watchdog.unheard_lags(found, two.hub.clock()) == {device.id: timedelta(seconds=60)}
+
+
+def test_a_missing_report_counts_up_to_the_cap_of_every_delay() -> None:
+    first = NOW - timedelta(hours=5)
+    owed = watchdog.Unheard(A, first, first, first)
+    assert watchdog.unheard_lags({"one": owed}, NOW) == {A: timedelta(seconds=watchdog.LAG_CAP_SECONDS)}
+    passed = replace(owed, passed=first + timedelta(seconds=watchdog.ON_TIME_SECONDS + 1))
+    assert watchdog.unheard_lags({"one": passed}, NOW) == {}
 
 
 def test_the_job_is_registered() -> None:
