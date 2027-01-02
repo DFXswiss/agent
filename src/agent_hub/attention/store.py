@@ -459,7 +459,7 @@ def _credit_counts(row: tuple[Any, ...], *, held: bool) -> bool:
 def _asks_pulls(row: tuple[Any, ...]) -> bool:
     """Whether the record of an `_INPUTS` row asks what the task's open pull requests lack: of an idle task (rule 6),
     and of a failed one whose wakes are used up, which says so only while an agent has the next step (`_read`)."""
-    return bool(row[19]) and (row[0] == "idle" or (row[0] == "failed" and row[25] is not None))
+    return bool(row[19]) and (row[0] == "idle" or (row[0] == "failed" and row[24] is not None))
 
 
 def _held(connection: Connection, main_ids: Sequence[UUID | None]) -> Callable[[], set[UUID]]:
