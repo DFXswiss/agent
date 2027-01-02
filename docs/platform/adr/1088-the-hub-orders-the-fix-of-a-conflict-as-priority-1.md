@@ -145,7 +145,7 @@ On every decision (`agent_hub.autofix.store.decide(connection, pull)`, called by
      a commit of the base makes no new order, and it neither ends nor renews the open one, because `github.merge_base` merges the newest base tip anyway;
      the unique index `pr_fix_once (pull_id, head_sha, base_sha) WHERE cleared_at IS NULL AND state <> 'blocked'` guards against a concurrent decision (a blocked row is no order and holds no key);
      an order that ends (`outdated`, `superseded`) before it was handed was never sent and is cleared with its end (`store.end` sets `cleared_at`), so it uses up nothing;
-   - no session of the responsible task was told of this conflict by the conflict watch of its device (ADR-608 section 7) or by the guard of open pull requests (ADR-1517) in the last hour (`store._told_otherwise`);
+   - no session of the responsible task was told of this conflict by the conflict watch of its device (ADR-608 section 7) or by the guard of open pull requests (ADR-1517) in the last hour (`store._told_otherwise`), where what the watch told of an earlier head is none of this conflict;
      an order no device got yet ends `outdated` then, so a notice and an order never both reach a session for one conflict;
    - for a conflict that came back on the same head after a clean read, the newest order a session took was ordered at least `SAME_HEAD_S` (3600 s) ago, its turn ended (the order's turn of section 8) and the task waits for no person's answer (no open `human.question` or `human.approval` of the task, decision 4).
    A conflict that stays although its order reached the session is told again by the guard of open pull requests alone (ADR-1517 section 14), never by a second order.

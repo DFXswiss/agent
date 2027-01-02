@@ -145,6 +145,7 @@ merge finds none (a rename on both sides, which it does not detect; a
 single round of disagreement is GitHub's older base and stays `checking`): such a conflict is told without its file
 list.
 Where the base moves between the rounds, the third round on the same head confirms it (`MOVING_READS`, 2027-01-02), so a base that never stands still keeps no conflict from being told.
+A round in between that finds GitHub still computing the merge state counts as no report and forgets none; only a clean read and another head begin the count anew.
 It is told:
 
 - **idle, suspended**: by the keeper in the same tick (its candidates now include the assigned links: cause 1), as
@@ -349,6 +350,12 @@ On 2027-01-02 between 02:30 and 08:08 UTC one session was woken 487 times.
    The device keeps one row per conflict in `runner.branch_keeper`, and the hub keeps the key it was told of.
    Both survive a restart, and no decision rests on memory.
    The row keeps the base tip it was first read on, because its prompt ID and its text name that tip.
+   - **What was told counts only for its head** (`told_head`).
+     The report names the head the device read (`pull.head_sha`), once the assignment says `pull_heads`, and the hub keeps that head with the time.
+     Until the next report arrives after a push, the watch row still says told of the head before, and a report may arrive after that push.
+     Neither holds back the guard, auto-fix or the watch at the new head, and neither counts as its prompt.
+     A row or a report without a head counts for the present one, as before; the hub stores the head itself from then on, also for a runner that names none.
+     Only the clock of the task goes on: a reminder is one prompt of the task, so the guard's next one still comes an hour later.
 4. **Notice and order.**
    A session gets either the notice of this decision or the hub's order of ADR-1088 for one conflict, never both.
    The device hands both under the same advisory lock of the conflict's row, and the row names the prompt of the order (`order_prompt_id`), so whichever comes second is not handed.
@@ -367,6 +374,7 @@ On 2027-01-02 between 02:30 and 08:08 UTC one session was woken 487 times.
    - A clean read counts from the link's report before it, on the hub (`clean_at`) and from the start of its round on the device (`Memory.round_at`).
      A device reports a link once per round, so the report before is older than the assignment the clean read came from, and an order made since that assignment stays the prompt of its conflict.
      This needs no field of the report and holds for an older runner.
+     An order that takes the row an earlier round wrote counts from its hand-over, so the clean read of a round that began before it ends neither.
    - What remains: the guard orders its notice in the same round in which the device hands the watch's own one, and the session gets both.
      The device cannot see it, because that notice reaches it as text without the pull request and the head, and asking the hub before each hand-over is not worth it: the guard orders only ten minutes after a conflict nobody was told of.
 5. **A conflict that stands still.**
@@ -376,6 +384,9 @@ On 2027-01-02 between 02:30 and 08:08 UTC one session was woken 487 times.
      The device hands one prompt and reports `reminded` once the session's agent took it, which starts the time anew and is counted in the link's row.
      Until then the session gets no second reminder.
      `reminded` is the time `remind` named, and the hub counts it only while that is still the time of the last prompt, so a report that arrives twice counts once.
+     An item whose reminder is not the kept one any more - repeated, or after a clean read or a newer conflict - is older than what the hub stores of the link, so nothing of it is stored; the device's next round reports the link anew.
+     What a reminder named stays in the rows of its conflicts on the device (`reminder_prompt_id`, `reminder_at`) until the hub answered that item.
+     So a restart or a lost report repeats the report and never the prompt, also when the hub names other conflicts by then.
      A reminder goes only to a resting session: the device reads the session's state again at the hand-over, and one that began to work meanwhile gets none in this round and none is counted.
      The device holds no interval and decides nothing about it ([KONZEPT E-76](../KONZEPT.md#e-76), [E-88](../KONZEPT.md#e-88)).
    - These reminders end where the guard's wakes end, by the same rule and the same numbers (`openpulls.wakes.used_up`): two on one head and six over all heads.
@@ -384,8 +395,9 @@ On 2027-01-02 between 02:30 and 08:08 UTC one session was woken 487 times.
    - The report that reads the conflict still standing then writes the limit and the attention record in its one transaction, so the record's event follows the commit ([KONZEPT E-105](../KONZEPT.md#e-105)).
      A report that ends such a conflict takes the record back the same way.
      The limit does not come with the last reminder itself: the session has just received it and needs the interval to act on it, as with the guard.
-     One report derives at most 20 such records (`SHOWN_PER_REPORT`), and the next report goes on.
+     A report derives every record it changes, however many: the items of a report (at most 100, `ITEMS_MAX`) bound them, and the heaviest such report is measured.
      The job `contexts.pr_watch_untold` is only the safety net for a device that reports nothing.
+     It records the limit of a task and derives its attention record in one transaction, so a hub that stops in between leaves neither and the next pass finds the conflict again.
    - A reminder no session takes is not counted, so the limit would never come.
      Two hours after the last prompt (`UNTAKEN_AFTER`) the hub records it in the same place and the task is shown the same way, if its newest main session rests, nobody stopped it and no turn of the task ran for an hour.
      A resume without a turn is no work, because one that fails is tried again in every round.
@@ -408,6 +420,7 @@ On 2027-01-02 between 02:30 and 08:08 UTC one session was woken 487 times.
    Where the base moved since and the row lies on another device, neither matches, and that conflict is told once more.
    A conflict told by such a runner outside the core repositories gets no reminder, so it is shown to a person after two hours at rest.
    A runner sends `reminded` only for a link that carried `remind`, so an older hub never gets the field.
+   It names the head of a pull request only to a hub that says `pull_heads`, since an older one refuses the field.
 
 ## Worst-case delay
 

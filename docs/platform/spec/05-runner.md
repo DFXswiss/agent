@@ -5605,13 +5605,13 @@ An older runner keeps its keeper; its rows in `runner.branch_keeper` of another 
 **The central conflict watch** (`github.watch`, ADR-608) runs first in each tick.
 `GET /v1/device/pr-watch` names every link of an open task whose newest main session is on this device, whatever opened or linked the pull request and in whatever state that session is; the device opens each with the workgroup key.
 A link the hub's reader does not cover is read at GitHub: the pull request's merge state (GitHub's `mergeable`) and, for a conflict, its base tip.
-GitHub's `mergeable` false only starts the check: GitHub keeps `mergeable` of an older base tip until it recomputed, so a new conflict counts once GitHub reported it in two rounds in a row on the same base tip and head, or in three in a row on one head while the base moves (`watch._confirmed`, `MOVING_READS`).
+GitHub's `mergeable` false only starts the check: GitHub keeps `mergeable` of an older base tip until it recomputed, so a new conflict counts once GitHub reported it in two rounds in a row on the same base tip and head, or in three on one head while the base moves, where a round that finds GitHub still computing neither counts nor forgets the others (`watch._confirmed`, `MOVING_READS`).
 Until then, and for `mergeable` null with the `mergeable_state` `dirty` of an earlier computation, the link is `checking` and nothing is told (c92f3ca0).
 The device merges nothing to confirm or describe a conflict.
 A pull request a task opened from its identity's fork and moved into the repository before (a succeeded `github.create_branch` of the task in the repository at the pull request's head commit, `watch.moved`) is `checking` and told no more.
 A conflict is the pull request on one head until it is read `clean` (ADR-608 §7); it has one `conflict` row in `runner.branch_keeper` without a file list and one prompt, and a new tip of the base makes neither.
 A new conflict is a head without a row, once the agent took the prompt of the head before or the hub kept that head as told, or a conflict that comes back after a clean read, which ended the rows of the pull request (`stale`); so a restart of the daemon tells nothing twice.
-A clean read counts from the start of its round, so the row of an order handed since stays (`watch._clean`).
+A clean read counts from the start of its round, so the row of an order handed since stays, also one that stood before the order took it (`watch._clean`, `watch.claim_order`).
 The hub's order and the watch's notice claim the same row (`order_prompt_id`), so a session gets one of them, never both (`github.autofix`).
 A clean read only the hub kept counts for the order as it does for the notice, so after a restart an order for a conflict that returned on the same head is handed (`watch.claim_order`).
 An item with `guarded` is a conflict the hub's own prompt tells (its guard or its coordinator mode): the round hands and seals nothing for it and reports `handed`.
@@ -5619,6 +5619,7 @@ A conflict the hub keeps as told under the key of a runner before 2027-01-02, wh
 An item with `remind` names a conflict the hub orders told again: the round hands the session one prompt for all of them, and the next round after the session's agent took it reports each `reminded` with the time its `remind` named; the device holds no interval and no count of its own.
 The session's state is read again under its lock right before the hand-over: one that began to work meanwhile gets no reminder in this round, and none is reported.
 While that prompt waits the session gets no other reminder; untaken for 600 s it is handed again (`watch.remind`).
+What the prompt named stays in the conflicts' rows (`reminder_prompt_id`) until the hub's answer names the item, so a restart or a lost report repeats the report and no prompt; a conflict on another head than the named one is not reported `reminded`.
 The prompt is the hub's `remind_text`; the device only puts the names of the pull requests at its place `{pulls}`, and hands nothing when the text is missing or has not exactly one such place.
 The notice (`watch._notice`, sender line `PLATFORM_BRANCH`) names the pull request, its branch, the base and the base tip, and asks for a signed merge commit into the pull request's branch (also the branch in a fork) with `github.merge_base`, which names the conflicting files;
 it names no files, no fork and no migration note, and depends only on what its prompt ID binds, so one prompt ID carries one text.
@@ -5626,7 +5627,7 @@ Every live session is told by the watch itself: an idle or suspended one at once
 for a `failed` or `stopped` session the notice is sealed (04-crypto.md §4.11b) with the person of its last turn and sent to the hub, which starts a new main session of the open task where ADR-608 §3 allows it.
 The states go back with `POST /v1/device/pr-watch`; notices the hub relays for a live session of this device are handed over the same way, under the row's prompt ID with the row's text.
 **The state from the hub's reader** (ADR-1316 P3, 2026-12-21): a link of the core organization of a repository the assignment's `core_repos` lists is covered by the hub's reader of ADR-1137.
-Its report names the pull request in the clear (`pull {repo, number}`);
+Its report names the pull request in the clear (`pull {repo, number}`, with the head of the hub's state as `head_sha` while the assignment says `pull_heads`, so what a session was told counts only for that head);
 once the hub's own records tie that pull request to the link's task (`hub.core_pull_task`), its item carries the hub's state of the link (`pull`) - `merged`, `closed`, `checking` while GitHub's merge state is not computed for the current head and base, else `conflict` or `clean` for exactly that head and base tip, derived by the hub from its reader's row -,
 which the watch reports as it is, with no read of the pull request for its state, no base tip read and no batch query for its state.
 A `conflict` of such a link needs no confirmation and no read at all: it is told on exactly the head and base tip the hub names (ADR-1316 P9a).
