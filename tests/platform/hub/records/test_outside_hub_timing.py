@@ -398,7 +398,7 @@ MERGE_SEED = (
     "UPDATE hub.pull_record_pull SET facts = facts || jsonb_build_object('draft', false, 'head_sha', head_sha),"
     " merge_head = CASE WHEN number %% 2 = 0 THEN head_sha END,"
     " merge_base = CASE WHEN number %% 2 = 0 THEN 'develop' END,"
-    " merge_facts = CASE WHEN number %% 2 = 0 THEN '{}'::jsonb END,"
+    " merge_facts = CASE WHEN number %% 2 = 0 THEN '{\"draft\": false}'::jsonb END,"
     " merge_built_at = CASE WHEN number %% 2 = 0 THEN %(now)s - make_interval(secs => number %% 300) END"
     f" WHERE org_id = %(org)s AND state = 'open' AND number %% {MERGE_EVERY} = 0"
 )
