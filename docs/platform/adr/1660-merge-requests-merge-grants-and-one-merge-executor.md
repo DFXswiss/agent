@@ -380,6 +380,9 @@ What existed before this decision:
   The check right before every send locks the request first, then asks what the write rests on, and keeps that time last in the same transaction, committed before the send (`executor._proof`; follow-up of #5402).
   So whatever it waits for, a connection or the request's row, it waits for before it asks.
   A request whose write kept no time, as one a hub before the column wrote, ends no doubt by a later head: it waits for the proof or the end of its wait.
+  Since the follow-up of #5562 the first claim of a request nothing changed since its creation sets `written_at` to that creation (`executor._UNTOUCHED`).
+  So a request the executor stopped with before its first send counts from its creation, and a later head ends it at once.
+  The comment of the migration `20270101221700_merge_request_written_at` still says that every request without a time counts from its creation; this note holds instead.
   A push in the seconds around the write therefore leaves the request waiting for the proof, for at most its 10 minutes.
   Any other row leaves the request waiting for the proof or the end of its wait, as before note 21.
   Before, only an entry gone from the merge queue without an earlier attempt ended so; every other request held the new head back for up to ten minutes.

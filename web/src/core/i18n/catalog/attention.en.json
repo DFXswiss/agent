@@ -87,6 +87,7 @@
   "reason.host": "Waiting for your own computer",
   "reason.subagent": "Waiting for a helper that waits itself",
   "reason.device": "Waiting for its computer to take the work",
+  "reason.repair_place": "Waiting for a free place: only a few repairs run at the same time",
   "reason.device_silent": "Its computer does not answer",
   "reason.test_unreported": "Its computer does not report whether the test runs",
   "reason.subagents": "Helpers are working",
