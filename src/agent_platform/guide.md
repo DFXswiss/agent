@@ -1510,11 +1510,12 @@ No extra step of a person is needed because the one who asks is an agent: the hu
 
 **Rules documents** (ADR-4767): every file in a repository's top-level directory `rules/` and its root files `CONTRIBUTING.md`, `REVIEW.md` and `AGENTS.md`.
 A pull request changes them alone or not at all: one that mixes them with other files is never merged by the hub (`rules_mixed`); split it.
-One that changes only them waits (`rules_release`) until an admin of that repository on GitHub releases exactly it at exactly its head.
+One that changes only them waits (`rules_release`) until an admin of that repository releases exactly it at exactly its head.
+An admin is here who is an admin, on the platform, of the organization the repository belongs to (its own GitHub installation reaches it), without any GitHub account, or whose connected GitHub account is an admin of the repository.
 `pr release-rules` passes that release on for your user, whose right the hub checks itself; run it only when your user explicitly releases this one pull request, never on a standing order, a merge order or a release of another pull request or task.
 Show your user what it changes first, and name the head they saw with `--head`; a later push, also one that only takes the base in, needs a new release.
 For this head it also lifts `not_admin` and `not_eligible`, as a merge order does, and nothing else: the hub merges the pull request once its reviews, checks and every other condition hold.
-The answer is `released`, or `blocked` with the reason (`right_missing`: GitHub does not name your user an admin there; `stale_head`: the head moved).
+The answer is `released`, or `blocked` with the reason (`account_unknown` or `right_missing`: your user is no such admin; `stale_head`: the head moved).
 An agent acting as a session is refused (`mode_needs_instruction`).
 
 ```
@@ -2958,6 +2959,8 @@ agent-platform release keys                                      # your approval
 agent-platform release request --wg <wg_id> --pull <n>           # the release's newest proposal, checked, and the hub's approvals
 agent-platform release overview --wg <wg_id> --pull <n>          # what the release brings, its open checks, the one reason that locks it and whether you may except them
 agent-platform release rollout --wg <wg_id> --pull <n>           # the ordered release's rollout steps as the target signed them
+agent-platform release reviews --pull <n>                        # the release review and the security review of the release pull request: state, can_start, the workgroups a start goes to; --repo <owner>/<name>, --org <org_id>
+agent-platform release review-start --pull <n> --type release_review   # start that review (or security_review) as a task with the fixed order; --wg <wg_id>, --head <sha>
 agent-platform deploy targets --wg=<wg>                          # deploy targets: fingerprints, reader line, people to ask
 agent-platform deploy target-add --wg=<wg> --label=<label> --repository=<owner/name> --target=<gate target> --device-sig="<ssh-ed25519 line>" --device-kem=<b64u> --check
 agent-platform deploy target-ask --wg=<wg> --id=<target> --ask=<person>   # or --nobody; at the version read

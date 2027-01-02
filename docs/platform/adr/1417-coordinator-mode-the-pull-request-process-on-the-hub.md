@@ -584,6 +584,7 @@ Everything below holds only where the hub leads: since 2026-12-28 for the tasks 
   When the responsible task changes, the new one goes on from the state the one before kept for the same head (addendum "The way back").
 - **A light run that only its time limit ended is started once more** by the flow of [ADR-1661](1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md); the machine waits `RERUN_WAIT` for it before it orders a fix.
   Amended on 2026-12-31 (#4696): so is one that a proven failure of a runner or of GitHub ended ([ADR-1467](1467-coordinator-triage-of-red-checks.md) section 2).
+  Amended on 2027-01-01: when some of those runs pass and the others are still red, that is the same wait with its first begin (`State.limited`).
 - **The wait for the checks has one deadline per head** (added on 2026-12-31, #4696).
   `CHECKS_WAIT` counts from the first time the head waited for its checks, not anew with every return to the step (`State.checks_since`).
   - Where nothing makes the checks green by itself, the job `ask` comes after `LIGHT_WAIT` (15 minutes) and not after 6 hours: they are held (`checks_held`), or light checks the hub owes have no run.
@@ -873,7 +874,7 @@ Every task the hub had enrolled stayed in the mode, where the machine repeated n
   Once that task leaves the mode or is closed too, the guard answers for the pull request again, and an order it still owes is told then.
   A responsible task that was never in the mode gets the guard's normal times then.
 - **The responsible task changes.**
-  The new driving task takes over the newest state another task keeps for the same repository, number and head (`store._taken_over`, `machine.handed_over`).
+  The new driving task takes over the newest state another task keeps for the same repository, number and head (`store._taken_from`, `machine.handed_over`).
   The newest is the one whose last decision is the latest (`at`), the task's own included.
   So a task that drove the pull request before, for example one opened again, goes on from what another task did since, and from its own state when nobody did anything.
   Rounds, judgements, writes and a delivered review stay, so no review of the head is ordered a second time.

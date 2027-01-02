@@ -80,6 +80,11 @@ export interface Constraints {
   readonly outcome: Outcome;
   readonly place: Place;
   readonly busy: boolean;
+  /** The `scope_seq` of the newest settings here when they are known to be another person's, else null: the hub takes
+   *  their merge rules only from that person and their connected agent, so this page offers no publication of them
+   *  while they are the hub's newest too. A later event at the hub may be this person's own: the page offers the
+   *  publication then, which fetches that event first. */
+  readonly foreign: number | null;
   readonly read: () => Promise<void>;
   readonly publish: () => Promise<void>;
   /** Runs a save; a signal that arrives meanwhile is read after it. */
@@ -89,8 +94,15 @@ export interface Constraints {
 }
 
 /** The merge rules of `wg` at the hub (module comment); `latest`: the signed order of the newest settings here, null
- *  while they are not loaded yet; `writer`: whether this person may publish merge rules. */
-export function useConstraints(org: string, wg: string, latest: string | null, writer = false): Constraints {
+ *  while they are not loaded yet; `writer`: whether this person may publish merge rules; `foreign`: the `scope_seq` of
+ *  the newest settings here when they are known to be another person's (`Constraints.foreign`). */
+export function useConstraints(
+  org: string,
+  wg: string,
+  latest: string | null,
+  writer = false,
+  foreign: number | null = null,
+): Constraints {
   const { app } = useAppEnv();
   const answered = useRef<unknown>(null); // the hub's last answer, compared once the settings are loaded
   const [kept, setKept] = useState<Kept>({ kind: 'loading' });
@@ -191,7 +203,7 @@ export function useConstraints(org: string, wg: string, latest: string | null, w
     await take(own, false); // the form itself says that the settings are saved
   };
 
-  return { wg, kept, outcome, place, busy, read, publish, during, settled };
+  return { wg, kept, outcome, place, busy, foreign, read, publish, during, settled };
 }
 
 export function ConstraintsNotice({
@@ -204,7 +216,7 @@ export function ConstraintsNotice({
   readonly writer: boolean;
 }) {
   const { t, error } = useI18n();
-  const { wg, kept, outcome, place, busy, read, publish } = constraints;
+  const { wg, kept, outcome, place, busy, foreign, read, publish } = constraints;
   if (place !== at) return null;
   const state = kept.kind === 'known' ? kept.state : null;
   if (outcome?.kind === 'published' && state === 'current') {
@@ -232,7 +244,11 @@ export function ConstraintsNotice({
         ? t('wg-settings.constraints.state-unknown')
         : null;
   if (failure === null && warned === null && unread === null) return null;
-  const publishable = writer && (byState ? unpublished : !NEEDS_SAVE.has(failure) && state !== 'disputed');
+  // somebody else's settings are published by a new save of this person alone, as the text beside says; they are the
+  // ones in question unless the hub is known to hold a later event as the newest
+  const theirs = foreign !== null && !(kept.kind === 'known' && kept.newestSeq > foreign);
+  const own = writer && !theirs;
+  const publishable = own && (byState ? unpublished : !NEEDS_SAVE.has(failure) && state !== 'disputed');
   return (
     <div
       role="alert"

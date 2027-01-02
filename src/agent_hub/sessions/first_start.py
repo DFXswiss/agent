@@ -30,7 +30,8 @@ Every find is a defect of the path that should have started the child, so each w
 and the path: `first_start.recovered` once it is started, `first_start.held` when a lock was not free and
 `first_start.failed` with the class of the error. Before it starts them, each pass measures how long the oldest of them,
 and the oldest main session the scheduler's worker has not judged, was without a decision, for the alarm
-(`agent_hub.sessions.start_figures`). A child it started is named with the wait it had then.
+(`agent_hub.sessions.start_figures`). A child it started is named with its whole wait until the order was committed, the
+wait for the locks of its start included (#5348).
 """
 
 from __future__ import annotations
@@ -118,37 +119,41 @@ def run(context: Any) -> int:
                 continue
             except AuditHeld:
                 held = True
-        _held(child, path, (now - since).total_seconds())
+        _held(context, child, path, since)
     REFUSALS.count = REFUSALS.count + 1 if held else 0
     return started
 
 
-def _held(child: UUID, path: str, age: float) -> None:
+def _held(context: Any, child: UUID, path: str, since: datetime) -> None:
+    age = (context.clock() - since).total_seconds()
     LOG.warning("first_start.held session=%s age_seconds=%.1f path=%s", child, age, path)
 
 
 def _start(context: Any, child: UUID, path: str, since: datetime) -> bool:
     """Start one child in its own transaction; whether this pass did it. Only `AuditHeld` leaves this function: any
-    other failure is logged, and the next pass tries again."""
-    now, effects = context.clock(), Effects()
-    age = (now - since).total_seconds()
+    other failure is logged, and the next pass tries again. The child waits until its order is committed, so its age is
+    read then: the wait for the locks, which may take seconds (`WAITS_MS`), is a part of it."""
+    effects = Effects()
     try:
         with transaction(context.pool) as connection:
             brief_audit_lock(connection, REFUSALS.wait_ms())
             turns.bound(connection, BRIEF_WAIT_MS)  # the locks after it
-            started = child_retry.begin(connection, child, now, effects)
+            started = child_retry.begin(connection, child, context.clock(), effects)
+        decided = context.clock()
         effects.flush()
     except AuditHeld:
         raise
     except psycopg.errors.LockNotAvailable:
-        _held(child, path, age)
+        _held(context, child, path, since)
         return False
     except Exception as error:
+        age = (context.clock() - since).total_seconds()
         LOG.error(
             "first_start.failed session=%s age_seconds=%.1f path=%s error=%s", child, age, path, type(error).__name__
         )
         return False
     if started:
-        start_figures.STATE.decided(start_figures.ORDER, since, now)
+        start_figures.STATE.decided(start_figures.ORDER, since, decided)
+        age = (decided - since).total_seconds()
         LOG.warning("first_start.recovered session=%s age_seconds=%.1f path=%s", child, age, path)
     return started

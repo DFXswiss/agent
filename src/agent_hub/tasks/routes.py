@@ -60,6 +60,7 @@ from agent_hub.agents.identity import actor
 from agent_hub.agents.store import acting_user
 from agent_hub.attention.derive import OVERVIEW, SITUATIONS, WORK_STATES
 from agent_hub.attention.read import readable_workgroups
+from agent_hub.audit import turns
 from agent_hub.auth.fields import ModelId
 from agent_hub.consumption import figures
 from agent_hub.contexts import linkstates
@@ -1136,7 +1137,8 @@ async def post_pr_outcomes(context: Context, principal: ActiveDevice, body: Outc
         )
         for index, item in enumerate(body.items)
     ]
-    return await asyncio.to_thread(_outcomes, context, device_id(principal), items)
+    device = device_id(principal)
+    return await turns.WRITERS.run(lambda: _outcomes(context, device, items))  # it takes the audit lock
 
 
 @router.get("/v1/tasks/{task}/queue", auth="browser", right="task:read", read_resource="task.queue")

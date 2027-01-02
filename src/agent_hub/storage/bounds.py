@@ -467,6 +467,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "one row per model the catalog ever named: its name (20261229060700_model_name)",
         ),
+        "org_model_list": (
+            "latest",
+            "one row per organization and person who ever was its member: the newest model list the person may choose"
+            " from there (ADR-5092, 20270101113202_org_model_list)",
+        ),
         "task_figure": (
             "latest",
             "one row per task: the figures a task list is ordered by (ADR-477, 20261229023000_task_figures)",
@@ -508,6 +513,16 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "retention",
             "one per change that moves a stored total; the job workgroups.list_totals counts and deletes them every 2 s"
             " (KONZEPT E-101, 20261229204500_list_totals)",
+        ),
+        "release_total": (
+            "latest",
+            "one row per person and release pull request an organization of the person keeps: its newest totals"
+            " (KONZEPT E-101, 20270101203000_release_total)",
+        ),
+        "release_total_due": (
+            "retention",
+            "one per change that moves a stored total of a release; the job release.totals counts and deletes them"
+            " right after its commit (KONZEPT E-101, 20270101203000_release_total)",
         ),
         "session_figure_delta": (
             "retention",
