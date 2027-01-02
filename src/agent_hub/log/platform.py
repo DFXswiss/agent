@@ -37,7 +37,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, fields, replace
-from types import MappingProxyType
 from typing import Any, cast
 
 from agent_hub.crypto import enroll
@@ -247,9 +246,8 @@ class VerifiedPlatformLog:
         return self.states[-1]
 
 
-def _enrollment(body: Mapping[str, object]) -> dict[str, object]:
-    """The signed enrollment a `device_certify` repeats, as the device sent it."""
-    return {
+def _enrollment_valid(body: Mapping[str, object], pk_inv: str) -> bool:
+    signed = {
         "device_id": body["device"],
         "kind": "platform",
         "invite_id": body["invite_id"],
@@ -261,17 +259,11 @@ def _enrollment(body: Mapping[str, object]) -> dict[str, object]:
         "enroll_sig": body["enroll_sig"],
         "inv_sig": body["inv_sig"],
     }
-
-
-def _enrollment_valid(signed: dict[str, object], pk_inv: str) -> bool:
     try:
         enroll.verify_enrollment(signed, b64u_decode(pk_inv))
     except CryptoError:
         return False
     return True
-
-
-NONE_ENROLLED: Mapping[str, object] = MappingProxyType({})
 
 
 class _Own[K, V](dict[K, V]):
@@ -313,14 +305,13 @@ def _invite(state: PlatformState, body: dict[str, object], seq: int) -> Platform
     return replace(state, invites=_put(state.invites, invite_id, invite), user_invites=user_invites)
 
 
-def _certify(state: PlatformState, body: dict[str, object], seq: int, enrolled: Mapping[str, object]) -> PlatformState:
+def _certify(state: PlatformState, body: dict[str, object], seq: int) -> PlatformState:
     found = state.invites.get(cast(str, body["invite_id"]))
     if found is None or found.kind != "device":
         fail("invite_not_in_log")
     if found.certified_seq is not None:
         fail("invite_consumed")
-    signed = _enrollment(body)
-    if enrolled.get(found.invite_id) != signed and not _enrollment_valid(signed, found.pk_inv):
+    if not _enrollment_valid(body, found.pk_inv):
         fail("log_accept")
     device = cast(str, body["device"])
     if state.status(device) == CERTIFIED or device in state.users:
@@ -394,6 +385,7 @@ def _user_decertify(state: PlatformState, body: dict[str, object], seq: int) -> 
 _TRANSITIONS: dict[str, Callable[[PlatformState, dict[str, object], int], PlatformState]] = {
     "device_invite": _invite,
     "user_invite": _invite,
+    "device_certify": _certify,
     "device_decertify": _decertify,
     "role_grant": _role,
     "role_revoke": _role,
@@ -427,24 +419,17 @@ class AppliedEntry:
 
 
 def apply_batch(
-    state: PlatformState | None,
-    entries: Sequence[object],
-    root: str,
-    enrolled: Mapping[str, object] = NONE_ENROLLED,
+    state: PlatformState | None, entries: Sequence[object], root: str
 ) -> tuple[PlatformState | None, list[AppliedEntry], CryptoError | None]:
     """`apply_platform` for the entries of one append up to the first one it refuses: the state after them, they
     themselves, and that refusal (None when all are accepted). The mappings of `state` are copied once for the batch
-    and not once per entry, which took longer the longer the log was (ADR-1191).
-
-    `enrolled` names per invitation the signed enrollment whose two signatures the caller verified before, under that
-    invitation's key: a `device_certify` that repeats exactly this one needs no second check of them, any other is
-    checked here."""
+    and not once per entry, which took longer the longer the log was (ADR-1191)."""
     now = None if state is None else _with_mappings(state, _Own)
     accepted: list[AppliedEntry] = []
     refused: CryptoError | None = None
     for index, entry in enumerate(entries):
         try:
-            after, text = _applied(now, entry, root, enrolled, first_of_append=index == 0)
+            after, text = _applied(now, entry, root, first_of_append=index == 0)
         except CryptoError as error:
             refused = error
             break
@@ -454,12 +439,7 @@ def apply_batch(
 
 
 def _applied(
-    state: PlatformState | None,
-    entry: object,
-    root: str,
-    enrolled: Mapping[str, object] = NONE_ENROLLED,
-    *,
-    first_of_append: bool,
+    state: PlatformState | None, entry: object, root: str, *, first_of_append: bool
 ) -> tuple[PlatformState, bytes]:
     """The state after one more entry and the entry's canonical text. Every check comes before the first change."""
     body, body_text = platform_body(entry)
@@ -480,8 +460,7 @@ def _applied(
     if state is None:
         return PlatformState(root=root, seq=0, head=head), text
     kind = cast(str, body["type"])
-    after = _certify(state, body, seq, enrolled) if kind == "device_certify" else _TRANSITIONS[kind](state, body, seq)
-    return replace(after, seq=seq, head=head), text
+    return replace(_TRANSITIONS[kind](state, body, seq), seq=seq, head=head), text
 
 
 def append_platform(log: VerifiedPlatformLog | None, entries: Sequence[object], root: str) -> VerifiedPlatformLog:

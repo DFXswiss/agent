@@ -23,6 +23,7 @@
 - `src/agent_runner/workvm/op_prechecks.py` | WV-39
 - `src/agent_runner/workvm/reconcile.py` | WV-17, WV-24
 - `src/agent_runner/workvm/records.py` | WV-05, WV-28
+- `src/agent_runner/workvm/requests.py` | VM-54
 - `src/agent_runner/workvm/resources.py` | WV-03
 - `src/agent_runner/workvm/runkeep.py` | none - keeps the sealed files of a test run while its operation is open (WV-23 decides)
 - `src/agent_runner/workvm/service.py` | WV-02, WV-10, WV-17, WV-18, WV-20, WV-22, WV-27, WV-28, WV-29, WV-49
@@ -362,6 +363,7 @@
 - names: `agent_runner.workvm.manager:WorkVms.session_ended`, `agent_runner.workvm.manager:WorkVms.pause`, `agent_runner.workvm.manager:WorkVms._needed`, `agent_runner.workvm.manager:WorkVms._release_unneeded`, `agent_runner.workvm.session_state:observe`, `agent_runner.workvm.records:active_sessions`
 - kind: policy-check, choose
 - decides: on a final or suspended state the guest journals, deletes the session VM, deletes the task VM "when no other session of the task is active on this device", stops VMs of a paused session unless a job runs, cancels its test runs and closes its browser; the slot pass deletes VMs whose local sessions all ended.
+  After an end for a move of the workgroup VM the task VM stays while a job runs in it (SE-66).
 - inputs: the guest's `session.state` record, the local `runner.session` rows, the last desired state for the reason.
 - hub knows today: the authoritative session and task states (`hub.session`) and it sends `task_closed`; it does not order these deletions.
 - two devices differ: the device sees only its own sessions of a task, and a stale local row keeps or deletes a task VM the hub's view would not.

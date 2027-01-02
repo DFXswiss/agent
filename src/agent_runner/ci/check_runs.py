@@ -10,7 +10,8 @@ commits (`Book.standing`). It is one file in the controller's spool (`FILE`), be
 (mode 0600) after every change and also before a creation is sent (`Place.asked`), so a creation whose answer never came
 is known by its ID to the hub, which alone decides whether it is sent again (`ci.reports`, KONZEPT E-76). While the file
 cannot be written no check run is created: after a restart nobody would know of it, and it would be sent a second time
-without the hub's word. What changes or ends a check run that stands goes out all the same. A file that
+without the hub's word. What changes or ends a check run that stands goes out all the same. The book is bounded
+(`Book.kept`): one full of places that still need the hub or GitHub takes no new name (`Book.place`). A file that
 is missing or does not read is an empty book: what stands on the open heads is then taken from the hub's record of
 GitHub, once per commit (`Book.standing`). This module calls nothing; `ci.github` does."""
 
@@ -125,6 +126,12 @@ class Place:
         return not self.open and not self.older and self.unsure is None
 
     @property
+    def idle(self) -> bool:
+        """The place may make room for a new one while its commit is followed: nothing is left to do, and no answer of
+        the hub is awaited before the name is written again."""
+        return self.settled and self.asked is None and self.refused is None and not self.owed
+
+    @property
     def known(self) -> int:
         """The newest run of the name the place knows, 0 for none."""
         return max((number for number in (self.run, *self.older) if number is not None), default=0)
@@ -212,7 +219,9 @@ class Book:
     """None: kept in memory only."""
     log: Callable[[str], None] | None = None
     kept: int = 10_000
-    """At most this many places; the oldest one with nothing left to do goes first."""
+    """At most this many places; for a new one the oldest that may go does (`Place.idle`)."""
+    full: bool = False
+    """The last new name found no room (`place`)."""
     places: dict[Key, Place] = field(default_factory=dict)
     standing: dict[Commit, dict[str, Word]] = field(default_factory=dict)
     """Commit -> the newest commit status of the App per context there, for a repository that reports check runs only:
@@ -248,25 +257,33 @@ class Book:
             book.standing[(entry[0], entry[1])] = {name: word for name, word in read.items() if word is not None}
         return book
 
-    def place(self, key: Key) -> Place:
-        """The place of `key`, made when it is not known; the newest place asked for goes last."""
-        place = self.places.pop(key, None) or Place()
+    def place(self, key: Key) -> Place | None:
+        """The place of `key`, made when it is not known; the newest place asked for goes last. None where it is not
+        known and the book is full of places that may not go (`Place.idle`): one of them forgotten would be written
+        again without the hub's word, so the new name waits until one is done or its commit is followed no more
+        (`forget`). That is logged once until there is room again."""
+        place = self.places.pop(key, None)
+        if place is None:
+            over = len(self.places) + 1 - self.kept
+            if over > 0:
+                for other in [other for other, found in self.places.items() if found.idle][:over]:
+                    del self.places[other]
+            full, self.full = self.full, len(self.places) >= self.kept
+            if self.full:
+                if not full and self.log is not None:
+                    self.log(f"ci.check_runs_full places={len(self.places)}")
+                return None
+            place = Place()
         self.places[key] = place
-        if len(self.places) > self.kept:
-            done = [
-                other
-                for other, found in self.places.items()
-                if found.settled and found.asked is None and not found.owed and other != key
-            ]
-            for other in done[: len(self.places) - self.kept]:
-                del self.places[other]
         return place
 
     def of(self, repo: str) -> list[tuple[Key, Place]]:
         return [(key, place) for key, place in self.places.items() if key[0] == repo]
 
     def forget(self, repo: str, shas: set[str]) -> None:
-        """Drop what is known of commits of `repo` that are not in `shas` and have nothing left to do."""
+        """Drop what is known of commits of `repo` that are not in `shas` and have nothing left to do. A refused report
+        goes as well: `shas` holds every commit a report still waits for, so nobody makes this one again, and the
+        refused places stay bounded by the commits that are followed."""
         for key, place in self.of(repo):
             if key[1] not in shas and place.settled:
                 del self.places[key]
