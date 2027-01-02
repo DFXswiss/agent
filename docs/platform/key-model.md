@@ -1527,6 +1527,19 @@ bearing on keys).
     No new key, no new key holder.
   - Status: none
   - Section: –
+- Concept: [E-112](KONZEPT.md#e-112)
+  - Bearing on the key model: A VM leaves nothing on its device, and the context, history and local files of an agent session and a kept work VM lie in a central store ([ADR-5898](adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md)): a rule on what is stored where, not on keys.
+    The rule is not built yet; until decided otherwise the central store follows the rules of a checkpoint and is sealed for the workgroup of the task.
+    How the central store and a kept work VM are sealed is an open point of ADR-5898.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-113](KONZEPT.md#e-113)
+  - Bearing on the key model: A runner device manages its Lima VMs and nothing inside them ([ADR-5880](adr/5880-a-runner-device-manages-lima-vms-and-nothing-inside-them.md)): a rule on who names the VM of a session and on what a device may refuse, not on keys.
+    The checks that protect a device against a dishonest hub stay as they are.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
 - Concept: [A1](KONZEPT.md#a-1)
   - Bearing on the key model: Subagents have the parent's rights and no keys.
   - Status: carried

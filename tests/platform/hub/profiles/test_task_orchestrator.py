@@ -288,13 +288,16 @@ APPLIED = {
 }
 """What the hub decides a device applies to the orchestrator session beyond its types (rule E-76, ADR-1012 section
 2): runner and guest apply it without knowing the profile's name."""
+DEVELOPMENT = {**BUILTIN["development"].as_json(), "children_at_hub": True}
+"""`development` as such a device gets it: the hub checks the reviewer it orders (`model.orders_reviews`)."""
 
 
 def test_the_hub_decides_what_the_orchestrator_session_withholds(ops: Ops) -> None:
     """Second review of #1012 (rule E-76): to a device that announced `profile.tools` the device state and the
     registration's `child_profile` carry the withheld tools, the brief and `children_at_hub` for the orchestrator main
-    session only - never for one of its children, also not for a child started with a profile; an older device gets
-    the profile without them, which its parser would refuse."""
+    session only - never for one of its children, also not for a child started with a profile, whose
+    `development` carries `children_at_hub` alone (it orders reviews); an older device gets the profile without them,
+    which its parser would refuse."""
     _task, session = _orchestrating(ops)
     ops.desk.execute(
         "UPDATE hub.device SET features = %s WHERE id = %s",
@@ -304,15 +307,15 @@ def test_the_hub_decides_what_the_orchestrator_session_withholds(ops: Ops) -> No
     plain = _child(ops, session)
     assert plain["child_profile"] is None
     developer = _child(ops, session, "development")
-    assert developer["child_profile"] == BUILTIN["development"].as_json()  # nothing withheld from the child
+    assert developer["child_profile"] == DEVELOPMENT  # nothing withheld from the child
     grandchild = _child(ops, developer["child_session_id"], "read_only")
     assert grandchild["child_profile"] == BUILTIN["read_only"].as_json()
     section = ops.fleet.client(ops.device).get("/v1/device/state").json()["agent_profiles"]
     assert section["sessions"][session] == {**BUILTIN[TASK_ORCHESTRATOR].as_json(), **APPLIED}
     assert section["sessions"][plain["child_session_id"]] is None
-    assert section["sessions"][developer["child_session_id"]] == BUILTIN["development"].as_json()
+    assert section["sessions"][developer["child_session_id"]] == DEVELOPMENT
     assert section["workgroups"][ops.desk.wg][TASK_ORCHESTRATOR] == {**BUILTIN[TASK_ORCHESTRATOR].as_json(), **APPLIED}
-    assert section["workgroups"][ops.desk.wg]["development"] == BUILTIN["development"].as_json()
+    assert section["workgroups"][ops.desk.wg]["development"] == DEVELOPMENT
     # a session task's main session gets nothing beyond its types
     _other, ordinary = ops.session()
     listed = ops.fleet.client(ops.device).get("/v1/device/state").json()["agent_profiles"]["sessions"]
@@ -322,15 +325,18 @@ def test_the_hub_decides_what_the_orchestrator_session_withholds(ops: Ops) -> No
     older = ops.fleet.client(ops.device).get("/v1/device/state").json()["agent_profiles"]
     assert older["sessions"][session] == BUILTIN[TASK_ORCHESTRATOR].as_json()
     assert older["workgroups"][ops.desk.wg][TASK_ORCHESTRATOR] == BUILTIN[TASK_ORCHESTRATOR].as_json()
+    assert older["workgroups"][ops.desk.wg]["development"] == BUILTIN["development"].as_json()
 
 
 def test_only_the_computed_profile_carries_what_a_device_applies(ops: Ops) -> None:
-    """`model.applied` gives the fields to `task_orchestrator` alone, and `device_json` adds them only for a device that
-    announced `profile.tools`."""
+    """`model.applied` gives the fields to `task_orchestrator` alone - a profile that orders reviews gets
+    `children_at_hub`, so the runner leaves its reviewer to the hub -, and `device_json` adds them only for a device
+    that announced `profile.tools`."""
     assert model.applied(BUILTIN[TASK_ORCHESTRATOR]).as_json() == APPLIED
     for name, profile in BUILTIN.items():
         if name != TASK_ORCHESTRATOR:
-            assert model.applied(profile).as_json() == {}, name
+            marked = {"children_at_hub": True} if name == "development" else {}
+            assert model.applied(profile).as_json() == marked, name
     with ops.hub.pool.connection() as connection:
         found = store.effective(connection, _orchestrating(ops)[1])
     assert found is not None

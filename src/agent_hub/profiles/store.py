@@ -9,9 +9,10 @@
 - **Effective profile** of a session: the intersection of the task's snapshot and every snapshot along the session's
   chain of parents (itself included): the operation types all of them allow and the narrowest reach, named after the
   innermost snapshot. A restriction set on the task or on any ancestor therefore applies at once to every session
-  below it, also to children started before it was set; no session ever has more than an ancestor. Without any
-  snapshot: None, every right (A1, E-11). The one exception (ADR-1012 section 2): the main session of a task whose
-  handling is `orchestrator` also has the built-in `task_orchestrator`, computed from the task's handling and never
+  below it, also to children started before it was set; no session ever has more than an ancestor, except a reviewer,
+  who may give the verdict below a profile that may open or change a pull request (`model.narrowed`). Without any
+  snapshot: None, every right (A1, E-11). Computed beside the snapshots (ADR-1012 section 2): the main session of a
+  task whose handling is `orchestrator` also has the built-in `task_orchestrator`, from the task's handling and never
   stored, so it holds for that session alone - the children it starts write code with the rights of the task.
 """
 
@@ -36,13 +37,13 @@ from agent_hub.profiles.model import (
     BUILTIN,
     NAME_RE,
     ORCHESTRATOR,
-    REACHES,
     SCOPE_BUILTIN,
     SCOPE_ORG,
     SCOPE_WG,
     TASK_ORCHESTRATOR,
     Profile,
     from_json,
+    narrowed,
 )
 
 Connection = psycopg.Connection[Any]
@@ -58,13 +59,12 @@ class Definition:
 
 
 def intersect(profiles: Iterable[Profile]) -> Profile | None:
-    """The intersection of `profiles` (innermost first), None for none."""
-    found = list(profiles)
-    if not found:
-        return None
-    operations = frozenset.intersection(*(item.operations for item in found))
-    reads = REACHES[min(REACHES.index(item.reads) for item in found)]
-    return Profile(found[0].name, operations, reads)
+    """The intersection of `profiles` (innermost first), None for none; each one narrows what the ones above it leave
+    (`model.narrowed`), so a reviewer keeps the verdict only below a profile that orders reviews."""
+    found: Profile | None = None
+    for own in reversed(list(profiles)):
+        found = narrowed(own, found)
+    return found
 
 
 def definitions(connection: Connection, org_id: UUID | str, wg_id: UUID | str) -> dict[str, Definition]:
