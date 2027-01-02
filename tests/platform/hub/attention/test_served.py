@@ -123,6 +123,7 @@ BY_RECORD = {
     "pending/quota_wait": "paused",
     "pending/urgency_hold": "paused",
     "pending/device": "waits",
+    "pending/repair_place": "waits",  # ADR-5456: a repair task the hub starts once one of the few places is free
     "unknown/device_silent": "unknown",
     "unknown/test_unreported": "unknown",
     "done/idle": "result",

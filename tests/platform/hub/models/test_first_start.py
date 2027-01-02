@@ -348,6 +348,8 @@ def test_a_registration_its_repetition_and_the_net_start_the_child_once(  # noqa
     [child] = {str(answer["child_session_id"]) for answer in answers}
     assert sorted(answer.get("replayed", False) for answer in answers) == [False, not joins]
     assert answers[0]["child_access"] == answers[1]["child_access"] is not None
+    if joins:  # the one answer, whole
+        assert answers[0] == answers[1]
     assert passes == [1]
     late = ops.register(body).json()
     assert (late["replayed"], late["child_session_id"]) == (True, child)
@@ -386,6 +388,40 @@ def test_the_net_waits_longer_after_each_pass_that_did_not_get_the_lock(
     assert first_start.REFUSALS.wait_ms() == 80
     for child in children:
         _started_once(keys, published, child)
+
+
+def test_a_start_that_finds_the_row_of_its_task_held_changes_nothing_and_the_next_pass_starts_it(  # noqa: PLR0917
+    keys: Keys,
+    parent: tuple[str, Any],
+    migrated_db: HubDatabase,
+    published: publish.MemoryPublisher,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The audit lock is free, but another transaction holds the row of the child's task, which the start locks after
+    it (`child_retry.begin`). The start waits for it only briefly and is rolled back whole: the row of the queue stays
+    open, the child has no decision, no order and no hint, and it is named as held with the wait it has by then. It is
+    no refusal of the audit lock, so the next pass waits for that no longer. Once the row is free, a pass starts the
+    child, once."""
+    child = _lost(keys, parent, monkeypatch, queued=True)
+    [(task,)] = keys.rows("SELECT task_id FROM hub.session WHERE id = %s", child)
+    keys.hub.clock.advance(4)
+    with caplog.at_level(logging.WARNING, logger=first_start.LOG.name):
+        with migrated_db.admin() as holder, holder.transaction():
+            holder.execute("SELECT 1 FROM hub.task WHERE id = %s FOR NO KEY UPDATE", (task,))
+            assert first_start.run(keys.hub) == 0
+            assert _lines(caplog) == [f"first_start.held session={child} age_seconds=4.0 path=queue"]
+            assert open_count(keys) == 1
+            assert keys.rows("SELECT 1 FROM hub.session_access WHERE session_id = %s", child) == []
+        assert first_start.REFUSALS.wait_ms() == 80
+        assert _hinted(keys, published, child) == 0
+        assert child not in _starts(keys)
+        caplog.clear()
+        assert first_start.run(keys.hub) == 1
+    assert _lines(caplog) == [f"first_start.recovered session={child} age_seconds=4.0 path=queue"]
+    assert open_count(keys) == 0
+    assert first_start.run(keys.hub) == 0
+    _started_once(keys, published, child)
 
 
 def test_a_wait_for_the_lock_that_takes_a_start_over_the_alarm_is_counted(  # noqa: PLR0917 - the fixtures

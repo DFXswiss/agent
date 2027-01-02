@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "the store keeps the hub's position of a conflict nothing proves (outbox_unproven), and no new item gets a number up to it: an older runner does not know that range and gives a new item a number inside it, which the hub may answer as replayed without charging it, and it cannot push across the free numbers"}

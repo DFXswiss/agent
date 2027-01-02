@@ -40,14 +40,25 @@ ANSWERED_S = 20
 """Ends a test whose request waits for a lock the test holds: no bound of the request's time."""
 
 
-def held(scene: Moves, *named: str, device: Actor | None = None) -> list[str]:
-    """The placements the source's list ended."""
+def listing(scene: Moves, *named: str, device: Actor | None = None) -> dict[str, Any]:
+    """The answer to the source's list."""
     response = scene.fleet.client(device or scene.short).post(CANCEL, json={"held": list(named)})
     assert response.status_code == 200, response.text
-    answer = response.json()
-    assert list(answer) == ["ended"]
-    ended: list[str] = answer["ended"]
+    answer: dict[str, Any] = response.json()
+    assert list(answer) == ["ended", "standing"]
+    return answer
+
+
+def held(scene: Moves, *named: str, device: Actor | None = None) -> list[str]:
+    """The placements the source's list ended."""
+    ended: list[str] = listing(scene, *named, device=device)["ended"]
     return ended
+
+
+def standing(scene: Moves, *named: str, device: Actor | None = None) -> dict[str, tuple[str, str | None]]:
+    """How the named placements stand by the answer to the list: state and reason."""
+    found = listing(scene, *named, device=device)["standing"]
+    return {item["placement_id"]: (item["placement_state"], item["reason"]) for item in found}
 
 
 def later(scene: Moves, seconds: float = INTERVAL_S) -> None:

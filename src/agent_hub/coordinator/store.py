@@ -89,7 +89,9 @@ present head the newest by its time counts (`_taken_from`).
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
+import math
 import re
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -103,7 +105,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub import personwaits
-from agent_hub.audit.chain import append_audits
+from agent_hub.audit.chain import AuditRow, AuditRowInvalid, append_audits, validate_row
 from agent_hub.autofix import store as autofix
 from agent_hub.automerge import check_details, hubfacts, ignores, mergerules, reads, review_columns, visual_carry
 from agent_hub.automerge.rules import checks
@@ -774,7 +776,7 @@ def leading(connection: Connection, pull_id: UUID) -> bool:
     setting says since: a conflict the machine ordered on this very head while the hub led
     (`machine.conflict_ordered_led`), so switching the setting off never brings a second order of it. Every other
     conflict of a workgroup whose setting is off, and every one of a task whose mode is off or that the hub never led,
-    stays auto-fix's, as before."""
+    stays auto-fix's, as before - but for a job a session still works on (`still_fixing`)."""
     row = connection.execute(_LEADING, (pull_id,)).fetchone()
     if row is None:
         return False
@@ -788,6 +790,75 @@ def leading(connection: Connection, pull_id: UUID) -> bool:
     if any(machine.conflict_ordered(state) for state in kept):
         return True
     return not idle and not any(machine.asks_on(state) for state in kept)
+
+
+_LEFT_CONFLICTS = (
+    "SELECT s.state FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+    " CROSS JOIN LATERAL (SELECT tm.driver_state FROM (SELECT DISTINCT ct.task_id FROM hub.core_pull_task ct"
+    " WHERE ct.repo_id = p.repo_id AND ct.number = p.number) l JOIN hub.task lt ON lt.id = l.task_id"
+    f" JOIN hub.task_mode tm ON tm.task_id = l.task_id AND tm.mode = '{MODE}'"
+    " WHERE tm.state = 'off' OR lt.state = 'closed' OFFSET 0) tm"
+    " CROSS JOIN LATERAL (SELECT CASE WHEN tm.driver_state ->> 'repo' = r.full_name"
+    f" AND tm.driver_state ->> 'number' = p.number::text THEN tm.driver_state - '{OTHERS}'"
+    f" ELSE tm.driver_state -> '{OTHERS}' -> (r.full_name || '#' || p.number) END AS state) s"
+    " WHERE p.id = %s AND s.state -> 'order' ->> 'head' = p.head_sha"
+    f" AND s.state -> 'order' ->> 'kind' = '{machine.CONFLICT}' AND s.state -> 'order' ->> 'delivered_at' IS NOT NULL"
+)
+"""The states with a delivered conflict job for exactly the present head of the pull request that tasks out of the
+machine (mode off, or closed) keep (`still_fixing`), by the index `core_pull_task_pull` and the key of the mode. `OFFSET
+0` keeps the planner from unpacking the driver state of a task that is still in the machine."""
+_ON_CONFLICT = (
+    "SELECT s.state, GREATEST(s.wait_until, s.github_wait_until, s.retry_wait_until),"
+    " (SELECT max(t.at) FROM hub.session_transition t WHERE t.session_id = s.id),"
+    " EXISTS (SELECT 1 " + autofix._TURN_ENDS.format(session="s.id", handed="%(given)s") + "),"
+    " EXISTS (SELECT 1 FROM hub.operation o WHERE o.task_id = s.task_id"
+    " AND (o.state = ANY(%(pending)s) OR o.finished_at > %(settled)s))"
+    " OR EXISTS (SELECT 1 FROM hub.session c WHERE c.task_id = s.task_id AND c.depth > 0 AND c.state <> ALL(%(quiet)s))"
+    " FROM hub.session s WHERE s.id = %(session)s"
+)
+"""What the session of a delivered conflict job does (`_on_conflict`): its state, until when it waits, its newest state
+change, whether the job's turn ended, and whether an operation or a subagent of its task runs or an operation just
+ended; by the keys of the session and the indexes `operation_task` and `session_task`."""
+
+
+def still_fixing(connection: Connection, pull_id: UUID, now: datetime) -> bool:
+    """Whether a session may still work on a conflict job of the pull request's present head that the machine gave it
+    before the mode of its task went off or the task was closed (ADR-1417 addendum "The way back"): auto-fix then orders
+    no second fix beside it (`agent_hub.autofix.store._led`). A job no session got counts for nothing."""
+    kept = [failing.readable(row[0]) for row in connection.execute(_LEFT_CONFLICTS, (pull_id,)).fetchall()]
+    orders = [state.order for state in kept if state is not None and state.order is not None]
+    return any(_on_conflict(connection, order, now) for order in orders)
+
+
+def _on_conflict(connection: Connection, order: machine.Order, now: datetime) -> bool:
+    """Whether the session of the delivered conflict job may still work on it. Never once the session ended, and never
+    `machine.CHECKS_WAIT` after the delivery. While its turn, an operation or a subagent runs, or it waits for a known
+    time, it may; so it may for `DELIVERY_BOUND` after an operation ended, within which the hub reads the head a push
+    wrote. Else it may not once the job's turn ended, and where the hub saw no such turn only within the machine's own
+    bound for a job nobody works on (`machine.again_at`)."""
+    from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - as `newest_main`
+    from agent_hub.sessions.prompts import PLATFORM_TURN  # noqa: PLC0415 - as `delivered`
+
+    began = order.delivered_at
+    if began is None or order.session_id is None or now >= began + machine.CHECKS_WAIT:
+        return False
+    asked = {
+        "session": order.session_id,
+        "given": max(order.at, began - timedelta(seconds=autofix.TURN_SKEW_S)),
+        "ended": ["idle"],  # a suspended session goes on with its turn, so only the bound ends it
+        "reason": PLATFORM_TURN,
+        "skew": 0,
+        "pending": list(openpulls.PENDING_OPERATIONS),
+        "settled": max(began, now - DELIVERY_BOUND),
+        "quiet": list(QUIET),
+    }
+    row = connection.execute(_ON_CONFLICT, asked).fetchone()
+    if row is None or row[0] in openpulls.ENDED:
+        return False
+    state, waits, changed, ended, busy = row
+    if state not in TURN_ENDED or busy or (waits is not None and waits > now):
+        return True
+    return not ended and now < machine.again_at(began, order.rested, (changed,))
 
 
 WRITING_ROLES = ("created", "adopted", "pushed", "rebased", "resolved_conflicts")
@@ -2529,10 +2600,55 @@ Kept = dict[str, dict[str, Any]]
 
 def _others_of(stored: dict[str, Any]) -> tuple[Kept, Kept, Kept]:
     """The driver state's `others`, taken out of `stored`: all of them, the machine's other pull requests by `key_of`,
-    and the hand-backs by `hand_key` (the addendum "The hand-back")."""
-    found = {key: value for key, value in (stored.pop(OTHERS, None) or {}).items() if isinstance(value, dict)}
+    and the hand-backs by `hand_key` (the addendum "The hand-back"). `others` that are no object hold none."""
+    others_kept = stored.pop(OTHERS, None)
+    entries = others_kept if isinstance(others_kept, dict) else {}
+    found = {key: value for key, value in entries.items() if isinstance(value, dict)}
     handed = {key: value for key, value in found.items() if key.startswith(HANDED)}
     return found, {key: value for key, value in found.items() if key not in handed}, handed
+
+
+def stored_of(text: str) -> dict[str, Any]:
+    """The driver state from its JSON `text` in the database (an object by the check of `hub.task_mode`), for a switch
+    of the mode. A number of `jsonb` may have more digits than Python reads, which would fail the whole state, or be a
+    fraction Python reads as infinity, which the database refuses when the state is kept again: each is None here, and
+    so is what lies deeper than `_DEEPEST`, so it costs at most the state it is in."""
+    return cast(dict[str, Any], json.loads(_shallow(text), parse_int=_integer, parse_float=_fraction))
+
+
+_DEEPEST = 50
+"""How many objects and arrays of a driver state may lie in each other: the hub writes fewer than ten, `jsonb` takes
+thousands, and Python fails on those with a `RecursionError` for the whole state."""
+_STRING_OR_BRACKET = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"|[\[\]{}]')
+
+
+def _shallow(text: str) -> str:
+    """The JSON `text` with null for each object and array that lies deeper than `_DEEPEST`."""
+    parts: list[str] = []
+    depth = begun = 0
+    for found in _STRING_OR_BRACKET.finditer(text):
+        sign = found[0]
+        if sign in ("{", "["):
+            depth += 1
+            if depth == _DEEPEST + 1:
+                parts += [text[begun : found.start()], "null"]
+        elif sign in ("}", "]"):
+            if depth == _DEEPEST + 1:
+                begun = found.end()
+            depth -= 1
+    return "".join([*parts, text[begun:]])
+
+
+def _integer(text: str) -> int | None:
+    try:
+        return int(text)
+    except ValueError:  # more digits than `sys.get_int_max_str_digits`
+        return None
+
+
+def _fraction(text: str) -> float | None:
+    found = float(text)
+    return found if math.isfinite(found) else None
 
 
 def resumed(stored: dict[str, Any], now: datetime) -> dict[str, Any]:
@@ -2540,15 +2656,23 @@ def resumed(stored: dict[str, Any], now: datetime) -> dict[str, Any]:
     the mode itself (`agent_hub.modes.store.switch_on`): what it knows of each pull request stays, so a review that
     still runs is not ordered a second time, and only a job no session got yet is withdrawn (`machine.handed_over`,
     `same`). Each state keeps its time (`_kept_at`), so one another task drove further meanwhile is still the newer one
-    (`_taken_from`). The hand-backs stay as they are, and so does a state the machine cannot read, which stops no other
-    one and not the mode; the failures are counted anew (`failing`)."""
+    (`_taken_from`). The hand-backs stay as they are, and so does a state the machine cannot read; one it cannot go on
+    from (a count that is no number reads, and fails where a round is taken back) loses only its job no session got.
+    Neither stops another one or the mode; the failures are counted anew (`failing`)."""
 
     def again(value: dict[str, Any]) -> dict[str, Any]:
         state = failing.readable(value)
         if state is None:
             return value
-        after = machine.handed_over(state, now, same=True)
-        return value if after == state else {**after.json(now), "at": _kept_at(value)}
+        try:
+            after = machine.handed_over(state, now, same=True)
+            return value if after == state else {**after.json(now), "at": _kept_at(value)}
+        except Exception as failed:  # whatever is wrong with it, as `failing.readable`; nothing here asks the database
+            LOG.warning("coordinator kept state not gone on from: %s", type(failed).__name__)  # its text names values
+        if state.order is None or state.order.delivered_at is not None:
+            return value
+        # no session may get the job of before (`agent_hub.notices.coordinator.listed`): the head is observed again
+        return {**value, "step": machine.OBSERVE, "order": None, "wait_reason": None}
 
     own = {key: value for key, value in stored.items() if key != FAILED}
     others_kept, pulls, _handed_backs = _others_of(own)
@@ -2556,44 +2680,84 @@ def resumed(stored: dict[str, Any], now: datetime) -> dict[str, Any]:
     return {**(again(own) if own else own), **({OTHERS: kept} if kept else {})}
 
 
-def _kept_pulls(stored: dict[str, Any]) -> list[tuple[dict[str, int], machine.State]]:
+def _auditable(task: TaskRow, details: Sequence[dict[str, Any]], now: datetime) -> list[AuditRow]:
+    """The hub's rows `task.mode_driver` of a switch of the mode with the `details` that kept states gave. The state is
+    JSON that `machine.State.of` takes as it is stored, and a row the audit refuses undoes the whole switch: so the
+    audit's own check (`validate_row`) judges each row here, and one it refuses is logged and left out alone. Nothing
+    else of the append is caught."""
+    found: list[AuditRow] = []
+    for detail in details:
+        row = audit_row(HUB, "task.mode_driver", task, now, detail=detail)
+        try:
+            validate_row(row)
+        except AuditRowInvalid as refused:  # its text names the field, never the value
+            LOG.warning("coordinator task=%s kept state without its audit row: %s", task.id, refused)
+            continue
+        found.append(row)
+    return found
+
+
+def _nameable(task: TaskRow, state: machine.State, now: datetime) -> bool:
+    """Whether the kept `state` names its pull request: its head and number as the audit takes them (`_auditable`), also
+    the number of the task's newest one, which its rows leave out, and a repository that is a text where there is one,
+    since the three are compared with the open pull requests (`went_on`)."""
+    repo: object = state.repo
+    named = {"mode": MODE, "step": machine.OBSERVE, "head": state.head, "number": state.number}
+    return isinstance(repo, str | None) and bool(_auditable(task, [named], now))
+
+
+def _kept_pulls(task: TaskRow, stored: dict[str, Any], now: datetime) -> list[tuple[dict[str, int], machine.State]]:
     """The pull requests the machine drives by the driver state `stored`, each with the `extra` of its audit rows
     (`_rows`): the number of every one but the task's newest, as the contract of the rows has it. Left out are a task
-    without facts (`start`), a closed one, the hand-backs and a state the machine cannot read, which stops no mode."""
+    without facts (`start`), a closed one, the hand-backs, a state the machine cannot read and one that names no pull
+    request (`_nameable`): none of them stops the switch of the mode, and the others keep their rows."""
     own = {key: value for key, value in stored.items() if key != FAILED}
     _all, pulls, _handed_backs = _others_of(own)
-    kept = [(False, failing.readable(own)), *((True, failing.readable(pulls[key])) for key in sorted(pulls))]
-    return [
-        ({"number": state.number} if beside else {}, state)
-        for beside, state in kept
-        if state is not None and state.head and state.number and state.step not in (machine.START, machine.CLOSED)
+    found: list[tuple[dict[str, int], machine.State]] = []
+    for beside, value in [(False, own), *((True, pulls[key]) for key in sorted(pulls))]:
+        state = failing.readable(value)
+        if state is None or state.step in (machine.START, machine.CLOSED) or not _nameable(task, state, now):
+            continue
+        found.append(({"number": cast(int, state.number)} if beside else {}, state))
+    return found
+
+
+def end_rows(task: TaskRow, stored: dict[str, Any], now: datetime) -> list[AuditRow]:
+    """The hub's own rows of the end of the mode, whoever ended it (`agent_hub.modes.store.switch_off`, which appends
+    them with its own row): one for each pull request the hub kept, with the step `observe` and the head, without a job
+    or a reason. So whoever reads the rows alone (`figures`) sees that its job is withdrawn and that nobody names a
+    reason of a wait from now on."""
+    ends = [
+        {"mode": MODE, "step": machine.OBSERVE, "head": state.head, **extra}
+        for extra, state in _kept_pulls(task, stored, now)
     ]
+    return _auditable(task, ends, now)
 
 
-def _append(connection: Connection, task: TaskRow, rows: list[dict[str, Any]], now: datetime) -> None:
-    if rows:
-        append_audits(connection, [audit_row(HUB, "task.mode_driver", task, now, detail=detail) for detail in rows])
-
-
-def hub_ended(connection: Connection, task: TaskRow, stored: dict[str, Any] | None, now: datetime) -> None:
-    """The hub ended the mode itself (`agent_hub.modes.store.switch_off`): one row for each pull request it kept, with
-    the step `observe` and the head, without a job or a reason. So whoever reads the rows alone (`figures`) sees that
-    its job is withdrawn and that nobody names a reason of a wait from now on."""
-    kept = _kept_pulls(stored or {})
-    rows: list[dict[str, Any]] = [
-        {"mode": MODE, "step": machine.OBSERVE, "head": state.head, **extra} for extra, state in kept
-    ]
-    _append(connection, task, rows, now)
+_OPEN_HEADS = (
+    "SELECT DISTINCT r.full_name, p.number, p.head_sha FROM hub.core_pull_task ct"
+    " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
+    " WHERE ct.task_id = %s AND p.state = 'open' AND r.full_name IS NOT NULL"
+)
+"""The open pull requests of the task with their present heads (`went_on`), by the index `core_pull_task_task`."""
 
 
 def went_on(connection: Connection, task: TaskRow, stored: dict[str, Any], now: datetime) -> None:
     """The machine goes on from the state `stored` (`resumed`): the reason of each wait that stands is named again after
-    the rows of `hub_ended`, since a decision writes a reason only when it changes (`_rows`)."""
-    rows: list[dict[str, Any]] = []
-    for extra, state in _kept_pulls(stored):
+    the rows of `end_rows`, since a decision writes a reason only when it changes (`_rows`). A pull request that ended
+    or got a new head while the mode was off waits for something else now: the next decision names it. A reason the
+    audit refuses, for example one of a newer hub after its rollback, is left out (`_auditable`)."""
+    named: list[tuple[tuple[str | None, int | None, str | None], list[AuditRow]]] = []
+    for extra, state in _kept_pulls(task, stored, now):
         unnamed = replace(state, wait_reason=None, wait_code=None, wait_read=())
-        rows += _rows(unnamed, state, extra=extra, started=False)[0]
-    _append(connection, task, rows, now)
+        reasons = _auditable(task, _rows(unnamed, state, extra=extra, started=False)[0], now)
+        if reasons:
+            named.append(((state.repo, state.number, state.head), reasons))
+    if named:
+        stands = {tuple(row) for row in connection.execute(_OPEN_HEADS, (task.id,)).fetchall()}
+        rows = [row for key, reasons in named if key in stands for row in reasons]
+        if rows:
+            append_audits(connection, rows)
 
 
 def _kept_at(value: Mapping[str, Any]) -> str:
@@ -3090,6 +3254,8 @@ def step(
     others_after = _others_after(decisions + ended + held, stored_others, raw, now, failures=failures)
     own = next((item for item in decisions if item.key is None), None)
     _still_unread(failures, others_after if own is not None else {**others_after, name: base})
+    # and one to take over, which another task keeps, when this pass failed for its pull request in another way
+    _still_unread(failures, {key: value for key, value in elsewhere.items() if key in failures.found})
     moved = swapped or (own is not None and (own.anew or own.taken or own.after != own.before))
     if not moved and others_after == stored_others and failures.found == failures.kept:
         return None

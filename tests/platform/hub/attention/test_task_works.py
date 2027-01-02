@@ -23,7 +23,7 @@ from agent_hub.notifications import signals as notification_signals
 from agent_hub.operations import jobs as operation_jobs
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, lock_task, refresh_task
-from agent_hub.sessions.work import RETRY_STARTS, STOP_REPORT_WAIT, WAITS_MAX
+from agent_hub.sessions.work import RETIRED_SQL, RETRY_STARTS, STOP_REPORT_WAIT, WAITS_MAX
 from agent_hub.stream import presence
 from agent_hub.tasks import completion
 from tests.platform.hub.attention.support import Situation
@@ -417,7 +417,9 @@ def test_the_record_names_the_wait_that_decides_with_its_time(situation: Situati
 
 
 def test_a_held_subagent_behind_many_waits_is_not_counted_as_active(situation: Situation) -> None:
-    """The counter reads what the derivation stored of each session, not the bounded list of waits."""
+    """The counter reads what the derivation stored of each session, not the bounded list of waits. That list always
+    holds the oldest wait of each cause, so the held subagent is left out of it only behind an older wait of its own
+    cause: another subagent waits for the model quota longer."""
     task, _session, child = _helped(situation)
     situation.step(child, "idle")
     record = situation.record(task)
@@ -427,27 +429,37 @@ def test_a_held_subagent_behind_many_waits_is_not_counted_as_active(situation: S
     record = situation.record(task)
     assert record is not None
     assert record.subagents_active == 1
-    second = _second_helper(situation, task)
-    _many_waits(situation, second, 30)
+    older, newer = (_another_helper(situation, task, name) for name in ("older", "newer"))
+    _hold(situation, older)
+    _many_waits(situation, newer, 30)
     situation.hub.clock.advance(60)
-    now = situation.hub.clock()
-    situation.desk.execute(
-        "UPDATE hub.session SET wait_until = %s, wait_at = %s WHERE id = %s", now + timedelta(hours=1), now, second
-    )
-    # a cause no other wait has is always listed: an older wait of the same cause takes the place of the newer one
+    _hold(situation, newer)
     _derive(situation, task)
+    ((waits,),) = situation.desk.rows("SELECT waits FROM hub.task WHERE id = %s", task)
+    assert [wait["cause"] for wait in waits] == ["quota_wait"] + ["mail"] * (WAITS_MAX - 1)
+    assert waits[0]["session_id"] == older  # the wait of the newer one is not in the list
     record = situation.record(task)
     assert record is not None
-    assert (record.kind, record.subagents_total, record.subagents_active) == (("working", "subagents"), 2, 1)
-    ((meaning,),) = situation.desk.rows("SELECT meaning ->> 'cause' FROM hub.session WHERE id = %s", second)
-    assert meaning == "quota_wait"
+    assert (record.kind, record.subagents_total, record.subagents_active) == (("working", "subagents"), 3, 1)
+    for held in (older, newer):
+        assert situation.desk.rows("SELECT meaning ->> 'cause' FROM hub.session WHERE id = %s", held) == [
+            ("quota_wait",)
+        ]
 
 
-def _second_helper(situation: Situation, task: str) -> str:
+def _hold(situation: Situation, session: str) -> None:
+    """The model requests of the session are held from now on for an hour."""
+    now = situation.hub.clock()
+    situation.desk.execute(
+        "UPDATE hub.session SET wait_until = %s, wait_at = %s WHERE id = %s", now + timedelta(hours=1), now, session
+    )
+
+
+def _another_helper(situation: Situation, task: str, name: str) -> str:
     """Another subagent of the task's main session, whose turn runs."""
     ((session,),) = situation.desk.rows("SELECT id::text FROM hub.session WHERE task_id = %s AND depth = 0", task)
     situation.hub.clock.advance(1)
-    operation, answer = situation.ops.decide(session, "subagent.request", dedupe="second")
+    operation, answer = situation.ops.decide(session, "subagent.request", dedupe=name)
     child: str = answer["child_session_id"]
     situation.scene.sessions[child] = (task, situation.desk.wg)
     situation.ops.finish(operation)
@@ -473,6 +485,31 @@ def test_the_comparison_finds_the_wait_of_a_resting_task_no_hub_derived(situatio
     assert operation_jobs.settle_lagging(context) == 0
 
 
+def test_the_comparison_counts_and_logs_a_held_session_only_once_its_meaning_is_written(
+    situation: Situation, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The comparison runs while another transaction still holds the session whose meaning is all that is outdated: it
+    changes nothing of the task, so it neither counts nor logs it. The comparison after that transaction does both."""
+    task, _session, child = _helped(situation)
+    meaning = "SELECT meaning ->> 'kind' FROM hub.session WHERE id = %s"
+    context = situation.hub.app.state.hub
+    with caplog.at_level(logging.WARNING, logger="agent_hub.operations"):
+        with situation.hub.pool.connection() as holder, holder.transaction():
+            situation.desk.execute("UPDATE hub.session SET state = 'idle' WHERE id = %s", child)
+            holder.execute("SELECT 1 FROM hub.session WHERE id = %s FOR NO KEY UPDATE", (child,))
+            _derive(situation, task)
+            assert _state(situation, task) == ("idle", None)
+            assert operation_jobs.settle_lagging(context) == 0
+            assert situation.desk.rows(meaning, child) == [("work",)]
+        assert operation_jobs.LAGGING_METRIC not in caplog.text
+        assert operation_jobs.settle_lagging(context) == 1
+        assert situation.desk.rows(meaning, child) == [("rest",)]
+        assert operation_jobs.settle_lagging(context) == 0
+    lines = [line for line in caplog.messages if operation_jobs.LAGGING_METRIC in line]
+    assert len(lines) == 1
+    assert f"tasks={task}:" in lines[0]
+
+
 def test_a_meaning_skipped_for_a_held_session_is_written_by_the_comparison(situation: Situation) -> None:
     """Another transaction holds the session's row while its task is derived: the task is committed as resting, and the
     outdated meaning itself brings the task back to the comparison until it is written."""
@@ -490,6 +527,77 @@ def test_a_meaning_skipped_for_a_held_session_is_written_by_the_comparison(situa
     assert operation_jobs.settle_lagging(context) == 1
     assert situation.desk.rows(meaning, child) == [("rest",)]
     assert operation_jobs.settle_lagging(context) == 0
+
+
+@pytest.mark.parametrize("stored", ["rest", None])
+def test_a_resting_session_of_a_retired_device_skipped_while_held_is_ended_by_the_comparison(
+    situation: Situation, stored: str | None
+) -> None:
+    """The device of a resting session is retired while another transaction holds the session's row: its meaning stays
+    at rest, or not stored at all, and neither says that anything is outdated. The comparison finds the task by the
+    retired device, without another write of the task, until the end is stored."""
+    task, session = situation.working()
+    situation.step(session, "idle")
+    if stored is None:  # as the hub before stored it
+        situation.desk.execute("UPDATE hub.session SET meaning = NULL WHERE id = %s", session)
+    meaning = "SELECT meaning ->> 'kind' FROM hub.session WHERE id = %s"
+    with situation.hub.pool.connection() as holder, holder.transaction():
+        situation.desk.execute(
+            "UPDATE hub.device SET state = 'removed', retired_at = %s, retired_by = %s, retire_reason = 'broken'"
+            " WHERE id = %s",
+            *(situation.hub.clock(), situation.scene.writer.id, situation.scene.device.id),
+        )
+        holder.execute("SELECT 1 FROM hub.session WHERE id = %s FOR NO KEY UPDATE", (session,))
+        _derive(situation, task)
+    assert _state(situation, task) == ("idle", None)
+    assert situation.desk.rows(meaning, session) == [(stored,)]
+    context = situation.hub.app.state.hub
+    assert operation_jobs.settle_lagging(context) == 1
+    assert situation.desk.rows(meaning, session) == [("end",)]
+    assert operation_jobs.settle_lagging(context) == 0
+
+
+@pytest.mark.parametrize("retired_first", [True, False])
+def test_a_closed_task_is_no_longer_read_for_its_retired_device(situation: Situation, retired_first: bool) -> None:
+    """The comparison never derives a closed task, and it does not read one again and again either: the close takes
+    every live session of the task to `stopping` in its own transaction, so a session at rest whose end was never stored
+    leaves the read of the retired devices, whichever of the two came first."""
+    task, session = situation.working()
+    situation.step(session, "idle")
+
+    def retire() -> None:
+        situation.desk.execute(
+            "UPDATE hub.device SET state = 'removed', retired_at = %s, retired_by = %s, retire_reason = 'broken'"
+            " WHERE id = %s",
+            *(situation.hub.clock(), situation.scene.writer.id, situation.scene.device.id),
+        )
+
+    if retired_first:
+        retire()
+        assert situation.desk.rows(RETIRED_SQL) == [(UUID(task),)]
+    response = situation.scene.writer.browser.post(f"/v1/tasks/{task}/close", json={})
+    assert response.status_code == 200, response.text
+    if not retired_first:
+        retire()
+    stored = "SELECT state, meaning ->> 'kind' FROM hub.session WHERE id = %s"
+    assert situation.desk.rows(stored, session) == [("stopping", "rest")]  # its end is still not stored
+    assert situation.desk.rows(RETIRED_SQL) == []
+    with situation.hub.pool.connection() as connection:
+        assert operation_jobs._active(connection, None) == []
+
+
+def test_the_search_of_the_comparison_runs_without_jit(situation: Situation) -> None:
+    """Many retired devices take its estimate past the server's threshold (`jobs.NO_JIT`), for its own transaction
+    alone: what the connection runs next has the setting from before."""
+    with situation.hub.pool.connection() as connection:
+        with connection.transaction():
+            connection.execute("SET LOCAL jit = on")  # whatever the server's setting is
+            operation_jobs._active(connection, None)
+            assert connection.execute("SHOW jit").fetchone() == ("off",)
+        default = connection.execute("SELECT reset_val FROM pg_settings WHERE name = 'jit'").fetchone()
+        connection.commit()
+        operation_jobs._active(connection, None)
+        assert connection.execute("SELECT setting FROM pg_settings WHERE name = 'jit'").fetchone() == default
 
 
 def test_a_held_subagent_whose_device_went_silent_is_not_counted_as_active(situation: Situation) -> None:

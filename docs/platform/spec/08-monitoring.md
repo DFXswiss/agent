@@ -491,7 +491,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Not counted: a pass that tried no task
   - Buckets: 0.1, 0.5, 1, 5, 10, 20, 30, 60 and 120 seconds and `+Inf`; the hub writes `le="60.0"`, and a collector may store it as `le="60"`, so a query matches both with `le=~"60([.]0)?"`
   - Reading: the passes longer than a minute since the start of the hub process are `agent_hub_coordinator_pass_seconds_count - ignoring (le) agent_hub_coordinator_pass_seconds_bucket{le=~"60([.]0)?"}` of the same job
-  - Reading over a period, also across a start of the hub: the queries of the [runbook of the trial](../runbooks/coordinator-trial.md), section 6.3
+  - Reading over a period, also across a start of the hub: the log line of each pass, as in the [runbook of the trial](../runbooks/coordinator-trial.md), section 6.1
   - Type: histogram / counter / counter
   - Labels: `job` (`coordinator.sweep`, `coordinator.step`), the histogram also `le`
 - Metric: `agent_hub_outbox_push_parts` (parts, one transaction each, a push of `POST /v1/device/outbox` stored) / `agent_hub_outbox_pushes_limited_total` (pushes that ended at the limit of their parts with items left, which the runner sends with its next push);
@@ -982,7 +982,7 @@ Where each rule counts under §1.2:
 - Device alerts (the host and its runner's link to the hub): `agent-runner-textfile-absent`, `agent-runner-textfile-stale`, `agent-runner-capacity-low`, `agent-runner-sync-fatal`, `agent-runner-hub-disconnected`, `agent-runner-hub-unreachable`.
 - Runner alerts at the device (the runner process, its store, queues, volumes and accounts; no host value and no device state of a device view):
   - the process: `agent-runner-self-check-failed`, `agent-runner-threads-high`, `agent-runner-memory-high`, `agent-runner-loop-stalls`, and by the hub's own measurement `agent-hub-device-prompts-late` and `agent-hub-device-operations-waiting`;
-  - its store, queues and reads: `agent-runner-store-pool-timeouts`, `agent-runner-admission-wait`, `agent-runner-reads-slow`, `agent-runner-outbox-rejected`, `agent-runner-task-wipe-failed`;
+  - its store, queues and reads: `agent-runner-store-pool-timeouts`, `agent-runner-admission-wait`, `agent-runner-reads-slow`, `agent-runner-outbox-rejected`, `agent-runner-outbox-backlog`, `agent-runner-task-wipe-failed`;
   - its work VM boundary and volume: `agent-runner-workvm-boundary`, `agent-runner-workvm-volume`;
   - its accounts: `agent-runner-github-identity-foreign`, `agent-runner-github-quota-low`, `agent-runner-subscription-unmeasurable`.
 - VM and session alerts (the device in their labels is only the place):
@@ -1164,6 +1164,9 @@ The rules:
 - Rule: `agent-runner-outbox-rejected`
   - Expression (sketch): `increase(agent_runner_device_outbox_rejected_total[15m]) > 0` (log lines `runner.sync item_rejected` and `runner.alert session_transition_rejected` / `outbox_item_rejected` name kind, code and states; HOT-44)
   - For: 0m
+- Rule: `agent-runner-outbox-backlog` (warning, ADR-062 section 3)
+  - Expression (sketch): `max by (server) (agent_runner_device_outbox_backlog) > 50` (the device's reports wait: the hub stores them too slowly, or its answers about an item in conflict come too slowly to settle it, log lines `runner.sync runtime_asked` and `position_late`; `05-runner.md` §2.3)
+  - For: 15m
 - Rule: `agent-runner-subscription-unmeasurable`
   - Expression (sketch): `agent_runner_subscription_unmeasurable_seconds > 1800` (warning; the gauge is an age)
   - For: 0m
@@ -1631,11 +1634,11 @@ The catalogue is `agent_hub.alerts.rules.RULES`; `tests/platform/hub/alerts/test
   `agent-hub-pulls-read-slow` takes its threshold from the default maximum (`agent_hub.http.maximum`).
 - The hub samples these figures once a minute, Grafana's source every 15 s: a condition shorter than a minute can be seen by one of them alone.
 
-**The rules the hub evaluates (34).**
+**The rules the hub evaluates (35).**
 
 | Rules | Input in the hub |
 |---|---|
-| the 31 rules `agent-hub-*` | the metrics of `agent_hub.prom` the rule names |
+| the 32 rules `agent-hub-*` | the metrics of `agent_hub.prom` the rule names |
 | `agent-runner-hub-disconnected` | the connection of each active platform device |
 | `agent-runner-vm-broken` | the VMs set aside in the newest samples of a device |
 | `agent-runner-vm-memory` | the memory alarms of a VM's newest sample |
@@ -1644,11 +1647,11 @@ A sample counts for these rules while it is fresh; a device without one has no v
 `agent-hub-database-growth` is `no_data` until the hub has kept the size of the database for a day.
 `agent-hub-mirror-process-gone` is `no_data` while no mirror process was seen and the hub has watched for less than a day.
 
-**The rules that are `no_data` (34).**
+**The rules that are `no_data` (35).**
 
 | Reason | Rules |
 |---|---|
-| `device_only` | every other rule `agent-runner-*` (24) |
+| `device_only` | every other rule `agent-runner-*` (25) |
 | `device_similar` | `agent-runner-capacity-low`, `agent-runner-vm-probe-failed` |
 | `device_first_only` | `agent-runner-task-wipe-failed` |
 | `device_sync_stopped` | `agent-runner-sync-fatal` |
@@ -1830,15 +1833,20 @@ Four things reach the page no faster than the hub can notice them:
 ### 8.5 What a lost event costs
 
 The regular pass writes the right state whatever became of the event, so a lost one costs at most one interval: 15 seconds for the collection, 60 seconds for the sources and the alerts.
-An older reading never replaces a newer one: each pass has the time of PostgreSQL's clock, taken once it holds the lock of the writers, and `agent_hub.ops.store.write` drops a reading from outside the turn that is older than the stored one.
+A pass stores nothing older than what stands there while the clock runs forward: each pass has the time of PostgreSQL's clock, taken once it holds the lock of the writers, and `agent_hub.ops.store.write` drops a reading from outside the turn that is older than the stored one.
 The clock that dates a value also judges its age: the hub's for heartbeats, for the results of the sources and for the backup and the subscriptions a process holds.
 Where that cannot be, as for the ends of the stored rows, a value dated after the judging clock counts as new.
 In every environment the platform runs, the hub and PostgreSQL share one machine and read the one clock of its kernel, so the two do not differ and a step of that clock reaches both at once.
 Clocks that are set back or more than a second apart are not provided for.
+After a step back the page may be wrong until the clock has caught up, and then the next pass, read or probe puts it right by itself.
+The evaluation of the rules (§6.5, ADR-4754) stands still at its newest time until then: a violation that ends before the clock has caught up may never fire and is not kept, one that still lasts then fires once it has lasted the `for` of its rule by the time of the evaluation.
+Until then a row dated before the step counts as new beyond its end, a newer read of the backup or of a source is refused for its earlier time, so a failure shows late, and the log may name a lost event although none was lost.
+These are accepted limits.
 
 A change the timed pass finds is logged as a defect of the event path (KONZEPT E-105), with the job and the key of the item (`agent_hub.ops.watch`).
 It is judged when the next pass begins, so an event that was still on its way counts.
-The watch counts the wakes of its job and remembers no reading, so the line is a hint and no proof:
+The watch counts the wakes of its job and not the changes, so the line is a hint and no proof.
+Of a source it remembers what was last reported of each result, since the line of the page shows only the one that decides:
 
 | The timed pass finds | Logged |
 |---|---|
@@ -1847,8 +1855,9 @@ The watch counts the wakes of its job and remembers no reading, so the line is a
 | a known state again after a pass had stored `unknown` | yes |
 | the same state in its colour again after its time had ended | no: nothing says something else |
 | a renewed measurement, the data volume, the version of the hub | no: these have no event |
-| `unknown` or `outdated` | no: time alone brings them |
+| `unknown` or `outdated` | no: time brings them, or a backup file that cannot be read; yes for the `unknown` the probe of a source reported |
 | a device offline by the clock, or back by a late heartbeat, before its connection ended | yes, though no event was lost |
-| a source whose next result decides after the first one ended | yes, though no event was lost |
+| another result of a source, also one that does not decide its line | yes, with the key of the source |
+| a source whose next result decides after the first one ended, or that reports the same result again after its end | no: no other result was reported |
 
 A change that a pass woken by the event of another item finds is not logged, and neither is one the first pass of a process finds or the one after a failed pass an event woke.

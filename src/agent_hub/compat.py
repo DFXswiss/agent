@@ -178,6 +178,13 @@ def fallback_for(op_type: str | None) -> str:
     return FALLBACK
 
 
+def other_fallbacks() -> dict[str, str]:
+    """The operation types whose `fallback_for` is another code than `FALLBACK`, for a statement that maps `CODE`
+    itself (`agent_hub.device.tasks.get_task`)."""
+    types = {name for fact in FACTS.values() for name in fact.types}
+    return {name: code for name in sorted(types) if (code := fallback_for(name)) != FALLBACK}
+
+
 def device_code(code: str | None, *, knows: bool, op_type: str | None) -> str | None:
     """`code` in the form the device reads (module docstring): `CODE` becomes `fallback_for(op_type)` for a device that
     does not know it; every other value as it is."""

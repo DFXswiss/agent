@@ -11,10 +11,12 @@ from agent_runner.inbox.dispatch import consumers
 def test_every_kind_a_runner_consumes_is_hinted() -> None:
     """The hub hints only the kinds a device consumes, so a consumer of the runner (discovered from
     `agent_runner/<area>/consumers.py` as the inbox discovers them) whose kind is not in `HINTED_KINDS` would wait for
-    the runner's period instead of its hint. A new consumer kind fails here until the hub's list names it."""
+    the runner's period instead of its hint. Only the kinds every reader fetches by name (`FETCHED_KINDS`) have none. A
+    new consumer kind fails here until one of the hub's lists names it."""
     consumed = frozenset().union(*(consumer.kinds for consumer in consumers()))
     assert consumed, "no consumer discovered"
-    assert sorted(consumed - notify.HINTED_KINDS) == []
+    assert sorted(consumed - notify.HINTED_KINDS) == sorted(notify.FETCHED_KINDS)
+    assert notify.HINTED_KINDS.isdisjoint(notify.FETCHED_KINDS)
 
 
 def test_every_hinted_kind_is_one_a_device_pull_returns() -> None:

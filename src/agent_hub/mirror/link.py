@@ -8,7 +8,9 @@ The channel is PostgreSQL's `NOTIFY` on `duty.CHANNEL`, one JSON object per mess
   that stored views may rest on outdated facts (`told.outdated`); a hub from before that word announces nothing in
   particular, which looks at the views as well.
 - `branches`: the repositories of which a listed branch changed (`r`, their IDs); the hub announces them, which begins
-  `pulls.red_branches` at once (`agent_hub.pulls.redbranch.told.announce`, ADR-4679).
+  `pulls.red_branches` at once (`agent_hub.pulls.redbranch.told.announce`, ADR-4679). With `lists` a list of their
+  `develop` was stored as well, which a task may wait for (ADR-5456); a hub from before that word passes over it, and
+  its job finds such a task at its interval.
 - `again`: a repository whose waiting pull requests are to be decided again (`agent_hub.automerge.heads.decide_again`).
 - `asked`: whose stored level of the merge an event of the mirror process may have changed (`a`, the keys, and `t`, the
   organizations told in any case); the hub stores the answers anew at once (`agent_hub.automerge.asked.ask`).
@@ -136,11 +138,12 @@ class Link:
         """The place of `told.outdated` in the mirror process: the hub looks at the stored views."""
         self.send("told", p=[], views=True)
 
-    def branches(self, repos: Iterable[UUID]) -> None:
+    def branches(self, repos: Iterable[UUID], *, lists: bool = False) -> None:
         """The place of `redbranch.told.announce` in the mirror process: the hub announces."""
         found = [str(repo) for repo in repos]
+        more = {"lists": True} if lists else {}
         for start in range(0, len(found), KEYS_PER_MESSAGE):
-            self.send("branches", r=found[start : start + KEYS_PER_MESSAGE])
+            self.send("branches", r=found[start : start + KEYS_PER_MESSAGE], **more)
 
     def again(self, repo: UUID) -> None:
         """The place of `heads.decide_again` in the mirror process: the hub decides."""
@@ -267,7 +270,7 @@ class Link:
 
     def _take_branches(self, body: dict[str, Any]) -> None:
         if self.role == duty.HUB:
-            red_told.announce([UUID(repo) for repo in body["r"]])
+            red_told.announce([UUID(repo) for repo in body["r"]], lists=body.get("lists", False))
 
     def _take_again(self, body: dict[str, Any]) -> None:
         if self.role == duty.HUB:

@@ -109,7 +109,12 @@ A session pairing's claim deadline is the confirmation + 120 s.
     Opening needs the agent's private key **and** `r`
 - Item: Certificate **(ADR-082)**
   - Definition: `cert = b64u(Ed25519_user(P‖"agent-cert\0"‖canonical({"agent","gen","pub":{kem,sig},"user","v"})))`; `gen` ≥ 1 counted by the hub per user (one more than every earlier agent of the user); checked by every reader under the user's key from its verified log.
-    `v` is 2 for every certificate issued since ADR-432 (the hub accepts only it for a new pairing); in a membership log a `v: 2` certificate is valid only in an entry with `alongside`, a `v: 1` one (ADR-082) in both forms
+    `v` is 2 for every certificate issued since ADR-432; for a new pairing the hub accepts `v: 2`, or `v: 3` with exactly the kind of access it gives the agent; in a membership log a `v: 2` certificate is valid only in an entry with `alongside`, a `v: 1` one (ADR-082) in both forms.
+    A `v: 3` certificate ([ADR-4880](../adr/4880-a-full-access-agent-proves-an-act-with-its-own-key.md)) also carries `access` (`full` or `session`) in its text; hub, runner, web client and tool read it, and no page issues it yet.
+    A certificate of an older form names no kind, and nobody reads that as `full`
+- Item: Act of an agent **(ADR-4880)**
+  - Definition: `Ed25519_agent(P‖"agent-act\0"‖canonical({"act","agent","challenge","content","expires","person","target","v"}))`; `v` is 1; `challenge` = 32 random bytes the hub drew for this act, `content` = SHA-256 of its exact content, `expires` = five minutes later (`agent_hub/agents/proof.py`).
+    The target of an act that belongs to an organization is `<org>/<name>` (`act_target`), so its signature holds in no other organization
 - Item: Sealed user anchor **(ADR-082)**
   - Definition: as the sealed identity, with `info = P‖"agent-user\0"‖ids` and the plaintext `canonical({"cert","kem","sig"})` (the user's public keys and the certificate): `user_ct`.
     The agent trusts its user's keys only from it, so a hub that does not know `r` cannot swap the user
@@ -372,6 +377,7 @@ at once, that what it has already read stays with it and that the other orchestr
 `DELETE /v1/me/agents/{id}`; "Disconnect all agents" → `DELETE /v1/me/agents` (→ `{revoked: n}`).
 An agent may revoke
 agents of its user too (also itself).
+In the same transaction the sealed device requests the agent signed become `failed` (`key_revoked`), and its challenges and its proven acts nobody acted on yet are void (ADR-4880).
 The agent's next request is answered `401 key_revoked`; the agent tool deletes
 its local state and reports `agent_revoked` with the next step "pair again".
 A new pairing revokes nobody (ADR-432);
@@ -554,6 +560,7 @@ The hashed row JSON contains `agent_id` only when it is set (old
 hashes stay valid).
 `GET /v1/orgs/{org}/audit` returns `agent_id` when set; the web client shows "by agent <name>"
 (name from the user's own sealed labels, else "by agent").
+An act that an agent proved with its own key ([ADR-4880](../adr/4880-a-full-access-agent-proves-an-act-with-its-own-key.md)) writes `agent.proof` for each step (`issued`, `signed`, `acted`) with `proof: agent_key`, the agent and the act; it is never recorded as a gesture of the person.
 
 ## 8. Agent tool `agent-platform` (repository `agent`)
 
@@ -928,13 +935,15 @@ commands and options as `agent-platform <group> --help` lists them):
 - Command: `browser open [--url U] [--session S | --wg W] [--idle N] [--wait N]`, `browser close --session S`
   - Effect: ADR-5285: a sandbox browser without a prompt and without a model, or the browser of a session; answers `session_id`, `task_id`, `browser_id`, `page_url`, the snapshot, `session_vm` and `closes_at`; waits up to 600 s (`--wait` 1 to 900) and takes a second sandbox when the first one is gone or its VM stands still.
     A page that did not load is `browser_failed` `action_failed` with the `session_id` and `task_id` of the browser, which stays open.
-    `close` ends the browser, and the task when `browser open` made it and nobody prompted it (`task_closed`).
+    `close` ends the browser, and the task when `browser open` made it for the caller and nobody prompted it (`task_closed`; 03-api.md §4.6, `unprompted`).
 - Command: `browser navigate|snapshot|click|hover|type|select|press|scroll|wait|screenshot|tabs|upload|download|evaluate|dialog --session S …`
   - Effect: one action of 13-work-vm.md §13.4 through the tunnel of §13.4a; answers the page after it, `human_check` with `human_note`, and `closes_at`.
     `type` takes `--text` or `--item [--field]`, a vault value typed only on the `https` origin of the item's `url`.
     A failed action is `browser_failed` `action_failed` with `message` and the page (`failed`).
+    A value the device would refuse is `invalid_argument` `step_value` before anything runs.
+    `--output` is always a new file with mode 0600 in the place of a former one; a link is `output_unwritable`.
 - Command: `browser run --session S [--file F]... [--output DIR] < steps.json`
-  - Effect: 1 to 100 steps `{"do": <command>, …}` in one conversation; stops at the first that fails and names `step` and `steps`; a step names its files by their plain names, which `--file` and `--output` place.
+  - Effect: 1 to 100 steps `{"do": <command>, …}` in one conversation; all are checked before the first one runs; stops at the first that fails and names `step` and `steps`; a step names its files by their plain names, which `--file` and `--output` place.
 - Command: `browser handover --session S [--wait N]`
   - Effect: opens the same browser on the user's screen like `vnc --session` and returns when the user closed the viewer: `handed_over`, `screen` with the reason, and the page as it is then.
 - Command: `vnc (--login R | --session S | --task T | --mac S) [--wait S] [--trace FILE]`
@@ -1403,7 +1412,7 @@ A task that waits after a turn is waited for until its main session's final mess
 When that message did not arrive in time, `timed_out` is true.
 `task wait` names `agent_state`, `agent_reason` (the record's `reason`: for `pull` what the pull request lacks) and `next_action` of the task's attention record, as `task show` does.
 Both also name `agent_since` (the record's `since`), `stands_since` (since when nothing of the task has worked), `wait_until` and `hub_next` (what the hub does next, ADR-4783) as the hub sends them, null from an older hub.
-`task show`, `task list --state` and `status --attention` also carry `pulls_unfinished` true of a failed task whose wakes for an open pull request are used up, and `diagnose` names it after `task_failed` (ADR-1517 section 10).
+`task show`, `task wait`, `task list --state` and `status --attention` also carry `pulls_unfinished` true of a failed task whose wakes for an open pull request are used up, and `diagnose` names it after `task_failed` (ADR-1517 section 10).
 A task that no longer works (`idle`, `waiting`, `failed`, `closed`) and whose record waits for a person's answer (`next_action` `answer` or `approve`: an open question or approval, ADR-076 addendum 2026-12-14) has settled at once and is not held for the final message of its turn.
 Its queue is read as for every waiting task: a prompt still in it holds the wait, and `prompt_pending` is true when the time runs out first.
 While the task still works with such an open question (its agent works on in a turn the platform started), `task wait` waits as for every task and names the two fields once the task settled.
@@ -1448,7 +1457,8 @@ replaced, identity-bundle slot replaced, agent revoked, role or access changed o
 written or deleted, admin or platform invitation created, device request sent – and every finished recovery creates
 a notification `agent.account_change` (`org_id` null, `ref` = `<action>:<acting agent>:<target>`) for the user, and so
 does the confirmation of a remote pairing by a browser session (`agent_paired_remote::<new agent>`, ADR-067) and a
-further passkey added by a browser session (`passkey_added::<passkey>`, `04-crypto.md` §5.6); the
+further passkey added by a browser session (`passkey_added::<passkey>`, `04-crypto.md` §5.6) and an act an agent
+proved with its own key (`agent_act:<acting agent>:<act>:<target>`, ADR-4880); the
 list returns these rows only to clients that ask with `?account=1` (old web clients never see the new kind).
 Account
 audit: `GET /v1/me/audit` lists the user's account-level audit rows (agent pairing, claim, revocation, passkeys,
@@ -2069,6 +2079,10 @@ WHERE state IN ('confirmed', 'active') AND EXISTS (SELECT 1 FROM hub.agent b WHE
 ('confirmed', 'active') AND (coalesce(b.gen, 0), b.id) > (coalesce(a.gen, 0), a.id)))`), then recreate it (the unique
 index on `(user_id, gen)` may stay); a log that holds an `alongside` entry is unreadable for an older runner or web
 client, so a rollback behind ADR-432 is only safe for organizations without such an entry.
+
+The kind of access of an agent ([ADR-4880](../adr/4880-a-full-access-agent-proves-an-act-with-its-own-key.md)) is rolled out readers first: hub, web client, runners (they announce `log.agent_access`) and the agent tool read the certificate `v: 3` and the entry `agent_access`, and nothing issues them yet.
+Until every active device of an organization announces the feature, the hub refuses a batch with a kind of access (`409 peer_outdated`).
+Migration `20261231210000_agent_proof.sql` adds the table `hub.agent_proof`; the previous hub ignores it.
 
 The web client is delivered by the hub itself (`agent_hub/static_routes.py`, `06-web.md` §10.1: the build is part of
 the hub release; `index.html` is revalidated on every load, assets are content-hashed and integrity-checked), so a new
