@@ -3,11 +3,11 @@ owner decision of 2026-12-14, ADR-1027 and ADR-538 as amended: the second progra
 like the first program's, `claude.login`).
 
 The hub sends `program.login` to a runner device that runs logins, never to the central executor's host, as for
-`claude.login` (owner decision of 2027-01-02, ADR-538 section 2), and every such device runs it here: the result is
-always the owner's record under the owner's key, never a central record (the central store answers `404` for this kind). An
-active admin's request may name an organization (`owner` in the sealed body, ADR-1882 as amended on 2026-12-21,
-`requests.service.ORG_KINDS`): the hub sends it to a device that holds the organization's credential key, as the
-organization's `claude.login` (ADR-1882 amendment of 2026-12-23, `agent_hub.requests.store.org_device`), the request
+`claude.login` (owner decision of 2027-01-02, ADR-538 section 2a), and every such device runs it here: the result is
+always the owner's record under the owner's key, never a central record (the central store answers `404` for this
+kind). An active admin's request may name an organization (`owner` in the sealed body, ADR-1882 as amended on
+2026-12-21, `requests.service.ORG_KINDS`): the hub sends it to a device that holds the organization's credential key, as
+the organization's `claude.login` (ADR-1882 amendment of 2026-12-23, `agent_hub.requests.store.org_device`), the request
 service checks the
 admin and hands the handler the request as the organization's, without `owner` (`Flow.user` is the organization), and
 the login is stored as the organization's `openai_subscription` record under the organization's key. `model.login`

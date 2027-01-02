@@ -123,8 +123,8 @@
   subscription login (`agent_runner.login.sandbox`). Only its owner differs: no session, task or organization (`NO_ID`,
   `session_id` = the login request), so no credit check and no bill. It waits in this device's queue and admission like
   every other start, as long as its request leaves time (`Waiter.patience`), also on a connected runner: the hub's
-  tickets are for a task's VMs. It serves one login and nothing after it: no session ever gets it, it never goes back to the warm pool,
-  and it is deleted with the login (`login_ended`) or by a restart.
+  tickets are for a task's VMs. It serves one login and nothing after it: no session ever gets it, it never goes back to
+  the warm pool, and it is deleted with the login (`login_ended`) or by a restart.
 - **no log of the work** (ADR-3022): neither a VM (request, start, stop, deletion) nor a job of it is written as an
   event; the hub knows a work VM by its samples (`agent_runner.metrics.workvm`) and by the device's own log lines. The
   complete output of a job stays in its work VM while that VM lives (`workvm_output` with an offset); nothing of it is
@@ -3403,8 +3403,8 @@ class WorkVms:
         """Wait in the queue until it is the waiter's turn (`_turn`) and `attempt` finds capacity, at most
         `decisions.queue.workvm_s` or its shorter `patience` (then `timeout`, retryable). The waiter stays in the queue,
         `granted`, until the caller leaves it (`_leave`) once its VM runs; a time-out, a cancelled operation or a
-        failing step leave it at once. Meanwhile it holds its place in the device's admission (`waiter.admit`): freed room goes to the kind with
-        the fewest active instances first, then to the older request.
+        failing step leave it at once. Meanwhile it holds its place in the device's admission (`waiter.admit`): freed
+        room goes to the kind with the fewest active instances first, then to the older request.
 
         The place belongs to the task or session (`Place`, `waiter.place`): the waiter stands where the first request
         of it stood, and a time-out keeps the place for the next request (its answer names the device, the place, an

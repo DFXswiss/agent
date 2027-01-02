@@ -121,8 +121,6 @@ from agent_hub.crypto.errors import CryptoError
 from agent_hub.db import kept
 from agent_hub.db.kept import Read
 from agent_hub.device import runner_version
-from agent_hub.device.features import PERSON_ACT as PERSON_ACT_FEATURE
-from agent_hub.device.features import PROGRAM_LOGIN as PROGRAM_LOGIN_FEATURE
 from agent_hub.device.features import (
     CENTRAL_HOST,
     PROGRAM_PERSONAL,
@@ -132,6 +130,8 @@ from agent_hub.device.features import (
     announced,
     outdated_devices,
 )
+from agent_hub.device.features import PERSON_ACT as PERSON_ACT_FEATURE
+from agent_hub.device.features import PROGRAM_LOGIN as PROGRAM_LOGIN_FEATURE
 from agent_hub.device.features import RELEASE_REVIEW as RELEASE_REVIEW_FEATURE
 from agent_hub.errors import ERROR_STATUSES, HubError
 from agent_hub.features import MULTI_AGENT, Switches
@@ -679,11 +679,12 @@ def _program_login_device(connection: Connection, device_id: UUID) -> None:
         raise HubError("peer_outdated", detail={"devices": outdated})
 
 
-def _login_host(connection: Connection, device_id: UUID) -> None:
+def _login_host(connection: Connection, header: dict[str, object], device_id: UUID) -> None:
     """A new login of a subscription goes to no host of a central executor (`host.central_executor`): `403
     device_not_assigned`. The login runs in an ordinary work VM, which only a runner device has (owner decision of
     2027-01-02, ADR-538 section 2). By the announcement alone, so it holds for the executor of every release."""
-    if announced(connection, device_id, CENTRAL_HOST):
+    new_login = header["kind"] in SUBSCRIPTION_LOGINS and not header["follows"]
+    if new_login and announced(connection, device_id, CENTRAL_HOST):
         raise HubError("device_not_assigned")
 
 
@@ -827,8 +828,7 @@ def create_request(
         root_key=root_key,
         kind=str(header["kind"]),
     )
-    if header["kind"] in SUBSCRIPTION_LOGINS and not header["follows"]:
-        _login_host(connection, device_id)
+    _login_host(connection, header, device_id)
     slot = _device_rule(connection, str(header["kind"]), user_id, device_id, slot)
     if header["kind"] == PROGRAM_LOGIN and slot is not None and not header["follows"]:
         _program_slot(

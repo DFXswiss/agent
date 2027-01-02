@@ -142,7 +142,8 @@ def test_a_check_for_humans_offers_the_screen_of_the_work_vm(world: World, monke
         check = given["human"]
 
         async def wait(sandbox: Any, _page: Any, offer: Any) -> None:
-            assert screens_for(flow.context).find("login", LOGIN, "alice") is offer
+            found: Any = screens_for(flow.context).find("login", LOGIN, "alice")
+            assert found is offer
             offered.append((offer.kind, offer.target, offer.owner, offer.screen is sandbox.screen))
             raise AutomationFailed("human_check")  # nobody came
 

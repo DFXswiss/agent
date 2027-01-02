@@ -164,9 +164,7 @@ class HelperSandbox:
         await self.release()
 
 
-async def vm_sandbox(
-    workvms: Any, request_id: str, log: Callable[[str], None], *, patience: float
-) -> HelperSandbox:
+async def vm_sandbox(workvms: Any, request_id: str, log: Callable[[str], None], *, patience: float) -> HelperSandbox:
     """A work VM for the request, which waits in the device's queue like a session's (`SandboxError("no_sandbox")` when
     the device gives none within `patience` seconds)."""
     # imported here: the operations import the login
