@@ -11,7 +11,7 @@ From now on such a hub refuses the whole push, and no receipt of the item exists
 ## Added
 
 - Contract: `api/device-outbox.request.json`
-  - Added: `needs`, optional, never null: what a hub must take to read the items, today only `ticks`.
+  - Added: `needs`, optional, never null: what a hub must take to read the items: `ticks`, and since pull request #5789 also `cache`, the prompt cache measurement of a `usage` item ([CACHE-LIFETIME](CACHE-LIFETIME.md)).
 - No other field changes, and `needs` is no part of an item: the same item with and without it is the same item.
 
 ## Hub

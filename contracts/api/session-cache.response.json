@@ -46,23 +46,23 @@
             "description": "the cache lifetime the request asked for: none without a cache mark, mixed with marks of both lifetimes"
           },
           "requests": {
-            "$ref": "../common.json#/$defs/count",
+            "$ref": "../common.json#/$defs/total",
             "description": "the accepted model requests of these classes"
           },
           "cache_read_tokens": {
-            "$ref": "../common.json#/$defs/count",
+            "$ref": "../common.json#/$defs/total",
             "description": "the tokens they read from the prompt cache"
           },
           "cache_write_tokens": {
-            "$ref": "../common.json#/$defs/count",
+            "$ref": "../common.json#/$defs/total",
             "description": "the tokens they wrote to the prompt cache"
           },
           "cache_write_5m_tokens": {
-            "$ref": "../common.json#/$defs/count",
+            "$ref": "../common.json#/$defs/total",
             "description": "of cache_write_tokens those the provider reported as written for five minutes; 0 where it reports no split"
           },
           "cache_write_1h_tokens": {
-            "$ref": "../common.json#/$defs/count",
+            "$ref": "../common.json#/$defs/total",
             "description": "of cache_write_tokens those the provider reported as written for one hour; 0 where it reports no split"
           }
         },

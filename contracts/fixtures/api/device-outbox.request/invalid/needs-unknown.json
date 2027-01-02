@@ -1,0 +1,10 @@
+{
+  "needs": ["tocks"],
+  "items": [
+    {
+      "origin_seq": 42,
+      "item_kind": "metrics",
+      "body": {}
+    }
+  ]
+}

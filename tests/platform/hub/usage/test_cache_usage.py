@@ -10,15 +10,20 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlencode
 from uuid import UUID
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from pydantic import BaseModel, ConfigDict, Field
 
 from agent_hub.analysis.reads import period
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.http import handlers
+from agent_hub.outbox.bodies import RawItem
 from agent_hub.subscriptions import cache
 from tests.platform.hub.conftest import contracts_registry
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -372,15 +377,115 @@ def test_an_answer_that_is_cut_says_so(meter: Meter, week: None, monkeypatch: py
 def test_a_span_with_more_stored_rows_than_a_read_adds_up_says_so(
     meter: Meter, week: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The bound of the read holds whatever model names a device sends: the newest hours are added up, and the answer
-    says that it is not whole. The span holds five stored rows."""
-    monkeypatch.setattr(cache, "ORG_READ_MAX", 5)
-    answer = org_cache(meter.scene.reader, meter.desk.org, since=SINCE, until=UNTIL)
-    assert (answer["complete"], answer["rows"]) == (True, WEEK)
-    monkeypatch.setattr(cache, "ORG_READ_MAX", 3)
-    answer = org_cache(meter.scene.reader, meter.desk.org, since=SINCE, until=UNTIL)
+    """The bound of the read holds whatever model names a device sends: the newest stored rows are added up, exactly as
+    many as the bound says, and the answer says that it is not whole. The span holds five stored rows."""
     newer = shown("lt5m", False, "5m", 3, 300, 30, 30, 0, model="m-1")  # without the hour the span begins in
-    assert (answer["complete"], answer["rows"]) == (False, [WEEK[0], WEEK[1], newer, WEEK[3]])
+    for bound, complete, rows in (
+        (5, True, WEEK),
+        (4, False, [WEEK[0], WEEK[1], newer, WEEK[3]]),
+        # the row behind the bound says that there is more, and its counts are in no figure
+        (3, False, [WEEK[0], newer, WEEK[3]]),
+        (1, False, [WEEK[3]]),
+    ):
+        monkeypatch.setattr(cache, "ORG_READ_MAX", bound)
+        answer = org_cache(meter.scene.reader, meter.desk.org, since=SINCE, until=UNTIL)
+        assert (answer["complete"], answer["rows"]) == (complete, rows), bound
+
+
+def nodes(plan: dict[str, Any]) -> list[dict[str, Any]]:
+    """A node of a plan and all below it."""
+    return [plan, *(node for child in plan.get("Plans", ()) for node in nodes(child))]
+
+
+def test_the_newest_rows_come_in_the_order_of_the_key(meter: Meter, week: None) -> None:
+    """The read walks the key from the newest hour back and ends at its bound: what it costs does not grow with the
+    rows of the span, as sorting them would."""
+    values = cache.org_values(meter.desk.org, HOUR - cache.SPAN, HOUR)
+    with meter.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(cache.IN_ORDER, prepare=False)
+        [[whole]] = connection.execute(f"EXPLAIN (FORMAT JSON) {cache.ORG}", values).fetchone() or [[]]
+    [read] = [node for node in nodes(whole["Plan"]) if node.get("Subplan Name") == "CTE read"]
+    found = nodes(read)
+    assert not [node for node in found if "Sort" in node["Node Type"]]
+    [scan] = [node for node in found if node.get("Index Name") == "cache_usage_org_hour_pkey"]
+    assert (scan["Node Type"], scan["Scan Direction"]) == ("Index Scan", "Backward")
+
+
+# ------------------------------------------------------------------------------------------- the size of the sums
+
+
+MOST = 2**53 - 1
+"""The largest count of an item (`contracts/common.json#/$defs/count`)."""
+
+
+@pytest.mark.parametrize("before", [0, 1, 2**63 - 1, 10**30], ids=["count", "above-2^53", "above-2^63", "any"])
+def test_a_sum_has_no_largest_value_and_never_fails_a_push(meter: Meter, before: int) -> None:
+    """The largest counts an item may name are added to what the sums hold already: the item is taken with its billing,
+    the sums are exact, and both answers hold them by their contracts."""
+    _task, session = meter.session("subscription")
+    if before:
+        stored(meter, HOUR, ("m-1", "lt5m", "no", "5m", *[before] * 5))
+        meter.execute(
+            f"INSERT INTO hub.cache_usage_session (session_id, gap, changed, ttl, {_COUNTS})"
+            " VALUES (%s, 'lt5m', 'no', '5m', %s, %s, %s, %s, %s)",
+            *(session, *[before] * 5),
+        )
+    row = measured("lt5m", False, "5m", *[MOST] * 5)
+    assert meter.status("usage", body_of(session, row, model="m-1")) == ("ok", None)
+    assert meter.rows(TOKENS, session) == [(1, 5, 3)]  # what the item counts, as without the measurement
+    total = before + MOST
+    assert session_cache(meter.scene.reader, session)["rows"] == [shown("lt5m", False, "5m", *[total] * 5)]
+    answer = org_cache(meter.scene.reader, meter.desk.org, since=SINCE, until="2026-11-21T12:00:00.100Z")
+    assert answer["rows"] == [shown("lt5m", False, "5m", *[total] * 5, model="m-1")]
+
+
+# ------------------------------------------------------------------------------------------ the need of a push
+
+
+class RequestBefore(BaseModel):
+    """`agent_hub.outbox.bodies.OutboxRequest` as it was before `cache`: `needs` knows `ticks` alone."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    needs: list[Literal["ticks"]] = Field(default=[], min_length=1, max_length=1)
+    items: list[RawItem] = Field(min_length=1, max_length=500)
+    ahead: bool = False
+
+
+def test_a_hub_from_before_the_measurement_refuses_the_whole_push() -> None:
+    """The old request form behind the hub's own error handlers: a push that names `cache`, alone or with `ticks`, never
+    reaches the route, so no item has a receipt; without the name it does."""
+    app, reached = FastAPI(), list[int]()
+    handlers.install(app)
+
+    @app.post("/v1/device/outbox")
+    def outbox(body: RequestBefore) -> None:
+        reached.append(len(body.items))
+
+    client = TestClient(app)
+    session = new_id()
+    usage = item(1, "usage", body_of(session, measured("lt5m", False, "5m", 1, 1, 1, 1, 0), model="m-1"))
+    for needs in (["cache"], ["cache", "ticks"]):
+        answer = client.post("/v1/device/outbox", json={"items": [usage], "needs": needs})
+        assert (answer.status_code, answer.json()["error"]) == (400, "request_invalid")
+    assert reached == []
+    plain = item(1, "usage", body_of(session, model="m-1"))
+    for named in ({}, {"needs": ["ticks"]}):
+        assert client.post("/v1/device/outbox", json={"items": [plain], **named}).status_code == 200
+    assert reached == [1, 1]
+
+
+@pytest.mark.parametrize("needs", [["cache"], ["cache", "ticks"]], ids=["alone", "with-ticks"])
+def test_the_hub_takes_a_push_that_needs_the_measurement(meter: Meter, needs: list[str]) -> None:
+    _task, session = meter.session("subscription")
+    device = meter.outbox.device
+    sent = item(meter.next_seq(device), "usage", body_of(session, measured("lt5m", False, "5m", 1, 2, 3, 3, 0)))
+    client = meter.outbox.fleet.client(device)
+    for named, status in (({"needs": needs}, "ok"), ({}, "replayed")):  # the need is no part of the item
+        meter.hub.clock.advance(0.3)
+        answer = client.post("/v1/device/outbox", json={"items": [sent], **named})
+        assert answer.status_code == 200, answer.text
+        assert [result["status"] for result in answer.json()["results"]] == [status]
+    assert kept(meter, session) == {("lt5m", "no", "5m"): (1, 2, 3, 3, 0)}
 
 
 def test_a_person_who_is_no_member_reads_no_workspace(meter: Meter, week: None) -> None:

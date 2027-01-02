@@ -43,8 +43,14 @@ Status: Accepted (2027-01-02), built by the pull request that adds it.
   A record whose measurement is outside the contract loses that row alone, and its tokens are counted: a measurement never costs the billing a request.
 - `delta`, the price and the charge of an item stay as they are.
 - The hub announces `subscriptions.usage_cache`; a runner sends `cache` only to such a hub.
-- A hub that went back to before this change refuses an item that was already written with `cache` as a whole, and its answer does not name the field.
-  The runner takes one newer field away per refusal, the newest first: the item goes again without `cache` and with `parts`, and without `parts` only when a still older hub refuses that form as well (`agent_runner.sync.resync.as_before`).
+- A hub that went back to before this change cannot read an item that was already written with `cache`.
+  It must not refuse that item alone: a resent item is answered `replayed` whatever it was answered the first time, so a refusal whose answer got lost would leave its use uncharged for good.
+  So a push with such an item names the need `cache` in `needs`, as one with a combined `runtime` item names `ticks` ([ADR-062](062-prepaid-credit-and-usage-billing.md) section 3).
+  The hub from before refuses the whole push and keeps no receipt; the runner reads the hub's position and sends every such item above it under its number, without `cache` and with `parts`.
+  One machinery serves both needs (`agent_runner.sync.push`, `resync.NEEDS`): a `usage` item is divided into one part, itself without `cache`, and nothing follows it.
+  A push loses its newest need first, so a hub that knows `ticks` still takes combined `runtime` items.
+  While such a hub runs, each of these items goes in a push of its own; the runner learns from the next device state to write none, so that lasts as long as what was already written.
+- A refusal of the item alone that arrives takes one newer field away, the newest first (`agent_runner.sync.resync.as_before`): without `cache`, and without `parts` only when a still older hub refuses that form as well.
   Without `parts` the hub judges all requests of an item by its last time, so an item within which the use of the subscription changed would be charged wrongly at a hub that takes them.
   A refused item counted nothing, so nothing is counted twice.
 
@@ -63,6 +69,10 @@ Status: Accepted (2027-01-02), built by the pull request that adds it.
   The wait is short because the rows are taken at the end.
   Of 160 pushes, eight devices of one organization at a time, the slowest took 134.9 ms, and the longest statement, a wait included, 31.6 ms; without the measurement these were 124.4 ms and 23.0 ms ([V2.PR5789](../hub-call-inventory/V2.PR5789.md)).
 - The counters only add, and no row is deleted ([E-66](../KONZEPT.md#e-66)).
+- The counts are `numeric`: a measurement never fails a push or the charges in it, and the stored sums are exact.
+  An item names at most 2^53 - 1 per count, and nothing bounds the number of items, so a sum has no bound either.
+  `bigint`, the type of `hub.token_usage`, ends at 2^63 - 1: one addition beyond it fails the statement and with it the whole push, at every retry.
+  `numeric` is the type of the other sums here whose size nothing bounds (`core_seconds` of the runner usage), and the time it costs is in the figures below.
 
 ### 4. Two endpoints and two commands read it
 
@@ -73,7 +83,11 @@ Status: Accepted (2027-01-02), built by the pull request that adds it.
 - The read of an organization adds up the stored hours of its span per model and class.
   That range is fixed: a span of seven days touches at most 169 full hours, with at most 48 classes of each model.
   A device names the model, so the number of models alone would not bound it: the statement reads at most 81,120 stored rows, the newest first, which is ten models with every class in every hour.
+  One row more is read to know that there is more, and its counts are in no figure.
   `complete` is false when that bound or the one of 2000 rows per answer cut it.
+  The statement walks the primary key backwards and ends at the bound: bitmap and table scans are off for its transaction, because the planner else reads and sorts the whole span, which grows with the model names devices send.
+- The five counts of both answers are a `total` of `contracts/common.json`: an integer without a maximum, which every stored sum is.
+  `count` ends at 2^53 - 1, so an answer with a larger sum would break its contract.
 - The slowest request took 12.9 ms for a session with all 48 rows and 78.7 ms for an organization with more rows than that bound ([M-PR5789](../hub-call-inventory/M-PR5789.md)).
 - `agent-platform session cache` and `agent-platform subscriptions cache` show the answers as they are.
 - No page of the web client shows them: the measurement answers a question of the operator, and the two commands are enough for it.
@@ -105,5 +119,8 @@ Status: Accepted (2027-01-02), built by the pull request that adds it.
   What spoke against stored sums, that pushes of one organization wait for the same rows, is measured and stays far within the maximum (section 3).
 - A job that adds the sums up behind the pushes, as for `hub.token_usage`: rejected, it needs rows to add up from, late rows and a position, and the wait it would avoid is short.
 - Without the bound on the stored rows of a read: rejected, the number of models is what devices send.
+- Sums that stop at the largest value of `bigint` or of `count`: rejected, the stored totals would no longer be exact and nothing would say so.
+- Refusing an item whose sum would leave the type: rejected, a measurement would then cost the billing a request.
+- A `usage` item with `cache` in a push that names no need, followed up only by its refusal: rejected after the first form of this change had it, because a lost answer hides the refusal.
 - Classifying at the hub from the times of the items, so that the device only reports: rejected, a merged item holds the requests of ten seconds and one time, so the hub does not know the pause between two requests.
   The classes stay a unit the guest measures in, with the bounds of the contract and without any effect on the device (section 1).

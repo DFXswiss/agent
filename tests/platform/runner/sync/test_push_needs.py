@@ -1,4 +1,5 @@
-"""A combined `runtime` item and a hub that goes back to one from before `ticks` (ADR-062 section 3).
+"""A combined `runtime` item and a hub that goes back to one from before `ticks` (ADR-062 section 3), and a `usage` item
+with `cache` and a hub that goes back to one from before that (ADR-5789 section 2).
 
 Such a hub answers a resent item `replayed`, whether it refused it or a newer hub charged it. So it must never refuse
 a combined item alone: a push that holds one names what it needs, and the older hub refuses that push as a whole,
@@ -10,6 +11,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from datetime import datetime
 from typing import Any
 
@@ -25,7 +27,7 @@ from .conftest import Env, Harness, run, uuid
 from .test_outbox import recording
 from .test_push import METRICS, adopt
 from .test_push_conflict import power_cut, restart, state
-from .test_resync import combined_runtime
+from .test_resync import combined_runtime, measured_usage, without
 
 LOST = "unsigned"
 """An answer that does not verify: the hub worked on the push, the runner learns nothing (`FakeHub.tamper`)."""
@@ -1385,6 +1387,214 @@ def test_a_corrupt_item_met_by_the_division_is_fatal(harness: Harness) -> None:
                 assert ("ticks" in kept[0].body, await outbox.last_origin_seq(conn)) == (True, 2)  # rolled back
 
     run(body)
+
+
+# ------------------------------------------------------------------------------ usage with its prompt cache measurement
+
+
+def counted(env: Env) -> Callable[[], list[dict[str, Any]]]:
+    """The `usage` bodies the hub counted, in the order it did, by its own results (`book`)."""
+    accepted: list[dict[str, Any]] = []
+    push = env.hub.outbox
+
+    def watched(body: Any) -> tuple[int, dict[str, Any]]:
+        status, found = push(body)
+        sent = {item["origin_seq"]: item for item in body["items"]}
+        for result in found.get("results", ()):
+            item = sent[result["origin_seq"]]
+            if result["status"] == "ok" and item["item_kind"] == "usage":
+                accepted.append(item["body"])
+        return status, found
+
+    env.hub.outbox = watched  # type: ignore[method-assign]
+    return lambda: accepted
+
+
+@PRUNED
+@pytest.mark.parametrize(
+    "nth",
+    [None, 0, 1, 2, 3],
+    ids=["none-lost", "refusal-lost", "position-lost", "first-lost", "second-lost"],
+)
+def test_a_hub_from_before_the_measurement_counts_usage_once_whatever_answer_is_lost(
+    harness: Harness, nth: int | None, pruned: bool
+) -> None:
+    """The finding of Review 2 of #5789: with the item refused alone and that answer lost, its use was never charged.
+    The older hub refuses the push as a whole instead, and gets the item without `cache` and with its `parts`."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            found = counted(env)
+            env.hub.takes_cache = False
+            first, second = measured_usage(), measured_usage()
+            for kind, sent in (("usage", first), ("metrics", METRICS), ("usage", second)):
+                await env.enqueue(kind, sent)
+            await drain_losing(env, nth, pruned)
+            assert found() == [without(first, "cache"), without(second, "cache")]
+            assert all("parts" in one for one in found())
+            # no other item changed its number, nothing follows, and no item was refused
+            assert [item["item_kind"] for item in env.hub.items()] == ["usage", "metrics", "usage"]
+            assert env.sync.pusher.rejected == 0
+            assert "runner.sync usage_divided hub=0 items=2\n" in env.log()
+            assert await state(env) == (3, None)
+
+    run(body)
+
+
+@PRUNED
+@pytest.mark.parametrize(
+    "nth",
+    [None, 0, 1, 2, 3],
+    ids=["none-lost", "refusal-lost", "position-lost", "comparison-lost", "second-lost"],
+)
+def test_usage_the_newer_hub_counted_is_not_counted_again_by_the_older_one(
+    harness: Harness, nth: int | None, pruned: bool
+) -> None:
+    """The newer hub took the first item and its answer got lost; then the hub went back. Its position says so."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            found = counted(env)
+            first, second = measured_usage(), measured_usage()
+            await env.enqueue("usage", first)
+            env.hub.tamper = [LOST]
+            with pytest.raises(HubTransportError):
+                await env.sync.pusher.push_once()
+            env.hub.takes_cache = False
+            await env.enqueue("usage", second)
+            restart(env)  # nothing of this is kept in memory
+            await drain_losing(env, nth, pruned)
+            assert found() == [first, without(second, "cache")]
+            assert "runner.sync usage_divided hub=1 items=1\n" in env.log()
+            assert await state(env) == (2, None)
+
+    run(body)
+
+
+@PRUNED
+def test_usage_stored_behind_the_named_position_is_counted_once(harness: Harness, pruned: bool) -> None:
+    """Both hubs run while they change places: the newer one stores the item as it was written after the older one named
+    its position. The item without `cache` then meets another body under its number, or a position beyond it."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            found = counted(env)
+            sent = measured_usage()
+            bodies = [("usage", sent), ("metrics", METRICS)]
+            for kind, one in bodies:
+                await env.enqueue(kind, one)
+            env.hub.takes_cache = False
+            assert await env.sync.pusher.push_once() == PushOutcome(more=True)  # refused and divided
+            env.hub.takes_cache = True
+            items = [{"origin_seq": n, "item_kind": kind, "body": one} for n, (kind, one) in enumerate(bodies, 1)]
+            assert env.hub.outbox({"items": items, "needs": ["cache"]})[0] == 200
+            env.hub.takes_cache = False
+            if pruned:
+                env.hub.prune()
+            await env.sync.pusher.drain()
+            assert found() == [sent]
+            assert "runner.sync usage_undivided origin_seq=1\n" in env.log()
+            assert await state(env) == (2, None)
+
+    run(body)
+
+
+def test_a_push_names_each_need_of_its_items_once_and_the_newest_first(harness: Harness) -> None:
+    """A hub with the change takes every item as it was written."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            plain, usage = without(measured_usage(), "cache"), measured_usage()
+            runtime = combined_runtime(session_id=uuid())
+            batches = [
+                [("usage", plain)],
+                [("usage", usage), ("usage", usage)],
+                [("runtime", runtime), ("usage", usage), ("metrics", METRICS)],
+            ]
+            for batch in batches:
+                for kind, sent in batch:
+                    await env.enqueue(kind, sent)
+                await env.sync.pusher.drain()
+            pushes = [request.body for request in env.hub.requests if request.method == "POST"]
+            assert [push.get("needs") for push in pushes] == [None, ["cache"], ["cache", "ticks"]]
+            assert [item["body"] for item in env.hub.items()] == [sent for batch in batches for _kind, sent in batch]
+            assert env.sync.pusher.rejected == 0
+
+    run(body)
+
+
+@PRUNED
+@pytest.mark.parametrize("nth", [None, 0, 1, 2, 3, 4, 5, 6], ids=lambda nth: "none-lost" if nth is None else f"{nth}")
+@pytest.mark.parametrize("ticks", [True, False], ids=["before-cache", "before-ticks"])
+def test_a_push_that_needs_both_loses_only_what_the_hub_does_not_take(
+    harness: Harness, ticks: bool, nth: int | None, pruned: bool
+) -> None:
+    """A hub from before `cache` still gets the combined `runtime` item as it is; an older one gets neither, one need
+    per refusal. Whichever answer gets lost, each use and each measurement is charged once."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            used, charged = counted(env), book(env)
+            env.hub.takes_cache, env.hub.takes_ticks = False, ticks
+            usage, runtime = measured_usage(), combined_runtime(session_id=uuid())
+            await env.enqueue("usage", usage)
+            await env.enqueue("runtime", runtime)
+            if nth is not None:
+                env.hub.tamper = [""] * nth + [LOST]
+                with suppress(HubTransportError):  # the shorter way has fewer answers than the longer one
+                    await env.sync.pusher.drain()
+                env.hub.tamper = []
+            if pruned:
+                env.hub.prune()
+            await env.sync.pusher.drain()
+            assert used() == [without(usage, "cache")]
+            assert charged() == expected(runtime)
+            assert ("ticks" in env.hub.items()[1]["body"]) == ticks
+            log = env.log()
+            assert "runner.sync usage_divided hub=0 items=1\n" in log
+            assert ("runner.sync runtime_divided " in log) == (not ticks)
+            assert env.sync.pusher.rejected == 0
+            assert (await state(env))[1] is None
+
+    run(body)
+
+
+def test_a_hub_from_before_the_parts_gets_them_taken_away_as_well(harness: Harness) -> None:
+    """The hub before refuses `needs` as a whole and then the item with `parts` alone: that refusal is delivered, so
+    the item follows once more in the oldest form (`resync.as_before`) and is counted once."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            found = counted(env)
+            env.hub.takes_ticks = False
+            env.hub.reject = lambda item: "request_invalid" if "parts" in item["body"] else None
+            sent = measured_usage()
+            await env.enqueue("usage", sent)
+            await env.enqueue("metrics", METRICS)
+            await env.sync.pusher.drain()
+            assert found() == [without(sent, "cache", "parts")]
+            bodies = [item["body"] for item in env.hub.items() if item["item_kind"] == "usage"]
+            assert bodies == [without(sent, "cache"), without(sent, "cache", "parts")]
+            assert env.sync.pusher.rejected == 1
+            assert await state(env) == (3, None)
+
+    run(body)
+
+
+def test_what_a_hub_from_before_a_need_gets_in_place_of_an_item() -> None:
+    usage, runtime = measured_usage(), combined_runtime(session_id=uuid())
+    assert (resync.need("usage", usage), resync.need("runtime", runtime)) == ("cache", "ticks")
+    assert resync.parts(usage) == [without(usage, "cache")]
+    assert resync.parts(runtime) == resync.per_tick(runtime)
+    for kind, sent in (("usage", without(usage, "cache")), ("runtime", without(runtime, "ticks")), ("metrics", usage)):
+        assert resync.need(kind, sent) is None
+    assert resync.parts(METRICS) == [METRICS]  # what needs nothing stays as it is
 
 
 def test_the_ticks_of_the_expected_sum_are_the_item() -> None:

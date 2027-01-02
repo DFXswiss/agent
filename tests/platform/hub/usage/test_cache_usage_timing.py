@@ -6,7 +6,9 @@ The shape (`seed`): two organizations of `SESSIONS` sessions each, a week of pro
 (`test_subscription_usage_timing.py`, 2026-12-25), every session with the sums of the six classes of `CLASSES`; one more
 session of the workspace with a year of requests in every one of the 48 classes, the most a session can have; and for
 both organizations a year of hours with the same six classes of three models. `fill` then brings the last week of the
-workspace above the most rows a read adds up (`cache.ORG_READ_MAX`): eleven models with every class in every hour.
+workspace above the most rows a read adds up (`cache.ORG_READ_MAX`), with every class in every hour of eleven models and
+then of `MANY_MODELS`, ten times that bound: a device names the model, so nothing but the bound limits them. The pushes
+are measured on these fullest tables.
 
 The push of one device holds one `usage` item of each of `PUSHED` sessions, more than production has at work at once on
 average (its week has 75,073 five-minute slots, 37 in each five minutes), and every item names every class of `CLASSES`.
@@ -44,6 +46,8 @@ YEAR = 365 * 24
 IN_SPAN = 169
 """The hours of a span of seven days from 12:00:00.123: the one it begins in and the one it ends in are both read."""
 MODELS = 3
+MANY_MODELS = 100
+"""Models with every class in every hour of the span: ten times the rows a read adds up."""
 PUSHED = 40
 DEVICES = 8
 CLASSES = (
@@ -129,9 +133,10 @@ def _of_week(meter: Meter, hours: int) -> None:
 
 
 def _of_full_week(meter: Meter, models: int) -> None:
-    """A span that holds more stored rows than a read adds up says so and still names every class of its models."""
+    """A span that holds more stored rows than a read adds up says so and still names every class of its models, up to
+    the most rows of an answer."""
     found = _asked(meter)
-    assert (found["complete"], len(found["rows"])) == (False, cache_rows(models))
+    assert (found["complete"], len(found["rows"])) == (False, min(cache_rows(models), cache.ORG_ROWS_MAX))
 
 
 def _items(meter: Meter, sender: Actor, sessions: list[str], measured: bool, *, backwards: bool = False) -> list[Any]:
@@ -256,23 +261,28 @@ def test_the_measurement_is_answered_and_written_within_the_maximum(
         quiet(migrated_db, table)
     measure("GET /v1/sessions/{session}/cache", partial(_of_session, meter, session))
     measure("GET /v1/orgs/{org}/usage/cache", partial(_of_week, meter, YEAR))
-    rows += fill(meter, migrated_db, IN_SPAN, 11)
-    for table in tables:
-        quiet(migrated_db, table)
-    measure("GET /v1/orgs/{org}/usage/cache of the most rows a read adds up", partial(_of_full_week, meter, 11))
+    for models in (11, MANY_MODELS):
+        rows += fill(meter, migrated_db, IN_SPAN, models)
+        for table in tables:
+            quiet(migrated_db, table)
+        span = IN_SPAN * cache_rows(models)
+        name = f"GET /v1/orgs/{{org}}/usage/cache of a span with {span} rows, {span / cache.ORG_READ_MAX:.1f} times"
+        measure(f"{name} the most a read adds up", partial(_of_full_week, meter, models))
     outbox = "POST /v1/device/outbox"
     for measured in (False, True):
         form = "with the measurement" if measured else "without the measurement"
         measure(f"{outbox} {form}", partial(_push, meter, pushed, measured))
         measure(f"{outbox} {form}, {DEVICES} devices at once", partial(_push_at_once, meter, devices, measured))
     now = meter.hub.clock()
-    week = (meter.desk.org, HOUR - cache.SPAN, now, cache.ORG_READ_MAX + 1, cache.ORG_ROWS_MAX + 1)
+    week = cache.org_values(meter.desk.org, HOUR - cache.SPAN, now)
     plans: dict[str, tuple[str, tuple[Any, ...]]] = {
         "GET /v1/sessions/{session}/cache": (cache.SESSION, (session,)),
         "GET /v1/orgs/{org}/usage/cache": (cache.ORG, week),
     }
     for endpoint, (query, values) in plans.items():
-        with meter.hub.pool.connection() as connection:
+        with meter.hub.pool.connection() as connection, connection.transaction():
+            if query == cache.ORG:
+                connection.execute(cache.IN_ORDER, prepare=False)
             plan = connection.execute(f"EXPLAIN (ANALYZE, BUFFERS) {query}", values).fetchall()
         print("\n".join([f"  {endpoint}", *(f"  {line}" for (line,) in plan)]))
     assert over == []

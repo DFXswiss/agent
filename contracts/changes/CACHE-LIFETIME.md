@@ -44,6 +44,19 @@ The hub cannot classify the requests itself, because a merged item holds the req
 - `delta`, the price and the charge of an item are the same with `cache` and without it.
 - Fixtures: `valid/cache.json`, `invalid/cache-empty.json`, `invalid/cache-null.json`, `invalid/cache-gap-unknown.json`, `invalid/cache-without-change.json`, `invalid/cache-extra-field.json`, `invalid/cache-negative.json`.
 
+## Outbox push (`api/device-outbox.request.json`)
+
+- `needs` takes the name `cache` beside `ticks`, each at most once: a push that holds a `usage` item with `cache` names it ([ADR-062-needs-of-a-push](ADR-062-needs-of-a-push.md)).
+  A hub from before refuses the whole push with `400 request_invalid`, because its `needs` is a closed list of `ticks` alone or unknown to it, and keeps no receipt of any item.
+- Fixtures: `valid/needs-cache.json`, `valid/needs-both.json`, `invalid/needs-unknown.json`, `invalid/needs-repeated.json`, `invalid/needs-empty.json`.
+
+## Totals (`common.json`)
+
+- New `total`: an integer from 0 without a maximum, for an exact sum of counts over any number of items.
+  A count of an item is at most 2^53 - 1 (`count`), but nothing bounds how many items a device sends, so a sum has no smaller bound to state.
+  A reader that holds numbers as doubles reads it as an integer of any length to keep it exact above 2^53, as the agent tool does.
+- The five counts of the rows in both answers below are a `total`.
+
 ## Device state (`api/device-state.response.json`)
 
 - `subscriptions.usage_cache`: the constant true of a hub that takes `usage.cache`.
@@ -54,6 +67,8 @@ The hub cannot classify the requests itself, because a merged item holds the req
 - Migration `20270102104500_cache_usage`: two tables of stored sums with the five counts.
   `hub.cache_usage_session` has one row per session, gap, change and lifetime, `hub.cache_usage_org_hour` one per organization, full UTC hour, model, gap, change and lifetime.
 - Every row of an item's `cache` adds to both in the transaction of the item's counters, all rows of a push in one statement per table.
+- The counts are `numeric`, as `core_seconds` of the runner usage is: the sums are exact and never leave their type, so no measurement fails a push or the charges in it.
+  `bigint`, the type of `hub.token_usage`, would: a sum above 2^63 - 1 refuses the statement and with it the whole push, at every retry.
 
 ## API (`api/INDEX.json`)
 
@@ -76,7 +91,12 @@ The hub cannot classify the requests itself, because a merged item holds the req
 - An older runner sends no `cache`: the hub writes no row of the two tables.
 - A runner with the change sends `cache` only to a hub whose device state has `subscriptions.usage_cache`.
   What waits is written without it once the device state no longer has it.
-- An item a hub from before refused goes once more without `cache` and with its `parts`, so the hub still judges each request by its own time.
-  Only when a still older hub refuses that form as well, it goes once more without `parts` (`agent_runner.sync.resync.as_before`).
+- An item that was already written when the hub went back to a version from before `cache` is never refused alone there: the push names the need `cache` and is refused as a whole, without a receipt.
+  The runner asks for the hub's position, and every such item above it goes under its number without `cache` and with its `parts`, so the hub still judges each request by its own time (`agent_runner.sync.push`).
+  No item was refused, so an answer that gets lost on the way leaves no doubt whether the use was charged.
+- A push that needs both names loses `cache` first, so a hub that knows `ticks` still takes combined `runtime` items as they are.
+- Only when a still older hub refuses the form with `parts` as well, and that answer arrives, the item goes once more without them (`agent_runner.sync.resync.as_before`).
   A refused item counted nothing, so the use is counted once.
+  A hub that knows `cache` and refuses the item alone is followed up in the same two steps.
+- A runner that goes back to a version from before this change sends an item that is written without `cache` as it stands; one still written with it is refused alone by an older hub, as before this change.
 - The runner raise `PR-5789` (kind `rule`) names the change of what a device sends.

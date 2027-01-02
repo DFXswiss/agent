@@ -24,7 +24,12 @@ combinations of gap, change and lifetime (`SESSION`), by the prefix of the prima
 `of_org`: the sums of an organization over a span of at most seven days (`SPAN`) per model, gap, change and lifetime. It
 adds up the stored hours of the span, which the number of sessions does not change: at most 169 hours (a span that
 begins within an hour reads that hour whole) times 48 classes of each model, and never more than `ORG_READ_MAX` rows,
-whatever model names a device sends, by the prefix of the primary key that fits the filter and the order.
+whatever model names a device sends. It walks the primary key backwards from the newest hour and ends at the bound, so a
+span with many more rows costs the same (`IN_ORDER`).
+
+**The counts are exact.** An item adds at most 2^53 - 1 to a count, but nothing bounds how many items a device sends.
+The columns are `numeric`, so a sum never leaves its type: no measurement fails the push it stands in, with the charges
+of its items. Both answers name the sums as they are stored (`contracts/common.json#/$defs/total`).
 """
 
 from __future__ import annotations
@@ -59,7 +64,7 @@ each have every class in every hour. A span that holds more is answered from its
 
 def _upsert(table: str, key: Sequence[str], types: Sequence[str]) -> str:
     """Every row of a push for one table in one statement, in the order of the arrays (`add`)."""
-    arrays = ", ".join(f"%s::{name}[]" for name in (*types, *["bigint"] * len(COUNTS)))
+    arrays = ", ".join(f"%s::{name}[]" for name in (*types, *["numeric"] * len(COUNTS)))
     added = ", ".join(f"{name} = {table}.{name} + EXCLUDED.{name}" for name in COUNTS)
     return (
         f"INSERT INTO {table} ({', '.join((*key, *COUNTS))}) SELECT * FROM unnest({arrays})"
@@ -71,18 +76,22 @@ UPSERT_SESSION = _upsert("hub.cache_usage_session", SESSION_KEY, ("uuid", "text"
 UPSERT_ORG = _upsert("hub.cache_usage_org_hour", ORG_KEY, ("uuid", "timestamptz", "text", "text", "text", "text"))
 SESSION = f"SELECT gap, changed, ttl, {', '.join(COUNTS)} FROM hub.cache_usage_session WHERE session_id = %s"
 """The sums of one session by the prefix of the primary key: at most 48 rows."""
-_SUMS = ", ".join(f"sum({name})::bigint" for name in COUNTS)
+_SUMS = ", ".join(f"sum({name})" for name in COUNTS)
+_NEWEST = "ORDER BY slot DESC, model_id DESC, gap DESC, changed DESC, ttl DESC"
 ORG = (
-    f"WITH read AS MATERIALIZED (SELECT model_id, gap, changed, ttl, {', '.join(COUNTS)}"
-    " FROM hub.cache_usage_org_hour WHERE org_id = %s AND slot >= %s AND slot < %s"
-    " ORDER BY slot DESC, model_id DESC, gap DESC, changed DESC, ttl DESC LIMIT %s)"
+    f"WITH read AS MATERIALIZED (SELECT row_number() OVER ({_NEWEST}) AS place, model_id, gap, changed, ttl,"
+    f" {', '.join(COUNTS)} FROM hub.cache_usage_org_hour WHERE org_id = %s AND slot >= %s AND slot < %s"
+    f" {_NEWEST} LIMIT %s)"
     f" SELECT (SELECT count(*) FROM read), model_id, gap, changed, ttl, {_SUMS}"
-    " FROM read GROUP BY 2, 3, 4, 5"
+    " FROM read WHERE place <= %s GROUP BY 2, 3, 4, 5"
     ' ORDER BY model_id COLLATE "C", gap COLLATE "C", changed COLLATE "C", ttl COLLATE "C" LIMIT %s'
 )
-"""The sums of an organization over a span: at most `ORG_READ_MAX` stored rows and one more, the newest first, by the
-primary key read backwards, then added up over the hours, in the order of their texts as bytes, the order `of_session`
-gives its rows. The first column is the number of stored rows read."""
+"""The sums of an organization over a span: of its stored rows the newest `ORG_READ_MAX`, by the primary key read
+backwards, added up over the hours, in the order of their texts as bytes, the order `of_session` gives its rows. One
+more row is read and never added up: the first column, the number of rows read, says by it that the span holds more."""
+IN_ORDER = "SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off"
+"""Run before `ORG` in its transaction (as `agent_hub.consumption.figures` does): the planner else reads and sorts every
+stored row of the span to find the newest ones, which grows with the model names devices send."""
 
 SessionKey = tuple[UUID, str, str, str]
 """The key of a row of `hub.cache_usage_session` (`SESSION_KEY`)."""
@@ -148,13 +157,19 @@ def _order(row: dict[str, Any]) -> tuple[str, str, str]:
     return (row["gap"], CHANGED[row["subscription_changed"]], row["cache_ttl"])
 
 
+def org_values(org: UUID | str, first: datetime, until: datetime) -> tuple[Any, ...]:
+    """The parameters of `ORG`."""
+    return (org, first, until, ORG_READ_MAX + 1, ORG_READ_MAX, ORG_ROWS_MAX + 1)
+
+
 def of_org(connection: Connection, org: UUID, since: datetime, until: datetime) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/usage/cache` (module docstring) for a span of at most `SPAN`: the rows of the
     hours that begin in it, by model, gap, change and lifetime. `since` is the full hour the span begins in, as the
     rows are stored. `complete` is false when a bound cut the answer: more than `ORG_ROWS_MAX` rows, of which it holds
     the first, or more than `ORG_READ_MAX` stored rows in the span, of which it adds up the newest."""
     first = hour_of(since)
-    rows = connection.execute(ORG, (org, first, until, ORG_READ_MAX + 1, ORG_ROWS_MAX + 1)).fetchall()
+    connection.execute(IN_ORDER, prepare=False)
+    rows = connection.execute(ORG, org_values(org, first, until)).fetchall()
     read = rows[0][0] if rows else 0
     return {
         "org_id": str(org),

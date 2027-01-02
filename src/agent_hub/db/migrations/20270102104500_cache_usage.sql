@@ -20,7 +20,9 @@
 --   `unknown` (a first request, or a request whose record the gateway could not name);
 -- - `ttl`: the cache lifetime the request asked for: `none` (no cache mark), `5m`, `1h` or `mixed`;
 -- - the counts: the requests, the tokens read from the cache, the tokens written to it, and of those the ones the
---   provider reported as written for 5 minutes and for 1 hour (both 0 where it reports no split).
+--   provider reported as written for 5 minutes and for 1 hour (both 0 where it reports no split). They are `numeric`:
+--   an item adds at most 2^53 - 1 to one, nothing bounds the number of items, and a sum that left `bigint` would
+--   fail the whole push, with the charges of its items.
 --
 -- The rows are a measurement beside the billing: no charge, no limit and no counter of another table reads them.
 -- Additive (an update only adds, 02-data-model.md section 2.10), never deleted (KONZEPT E-66). The primary keys serve
@@ -33,11 +35,11 @@ CREATE TABLE hub.cache_usage_session (
   gap                   text        NOT NULL CHECK (gap IN ('first', 'lt5m', '5m_60m', 'gt60m')),
   changed               text        NOT NULL CHECK (changed IN ('yes', 'no', 'unknown')),
   ttl                   text        NOT NULL CHECK (ttl IN ('none', '5m', '1h', 'mixed')),
-  requests              bigint      NOT NULL DEFAULT 0 CHECK (requests >= 0),
-  cache_read_tokens     bigint      NOT NULL DEFAULT 0 CHECK (cache_read_tokens >= 0),
-  cache_write_tokens    bigint      NOT NULL DEFAULT 0 CHECK (cache_write_tokens >= 0),
-  cache_write_5m_tokens bigint      NOT NULL DEFAULT 0 CHECK (cache_write_5m_tokens >= 0),
-  cache_write_1h_tokens bigint      NOT NULL DEFAULT 0 CHECK (cache_write_1h_tokens >= 0),
+  requests              numeric     NOT NULL DEFAULT 0 CHECK (requests >= 0),
+  cache_read_tokens     numeric     NOT NULL DEFAULT 0 CHECK (cache_read_tokens >= 0),
+  cache_write_tokens    numeric     NOT NULL DEFAULT 0 CHECK (cache_write_tokens >= 0),
+  cache_write_5m_tokens numeric     NOT NULL DEFAULT 0 CHECK (cache_write_5m_tokens >= 0),
+  cache_write_1h_tokens numeric     NOT NULL DEFAULT 0 CHECK (cache_write_1h_tokens >= 0),
   PRIMARY KEY (session_id, gap, changed, ttl)
 );
 
@@ -48,11 +50,11 @@ CREATE TABLE hub.cache_usage_org_hour (
   gap                   text        NOT NULL CHECK (gap IN ('first', 'lt5m', '5m_60m', 'gt60m')),
   changed               text        NOT NULL CHECK (changed IN ('yes', 'no', 'unknown')),
   ttl                   text        NOT NULL CHECK (ttl IN ('none', '5m', '1h', 'mixed')),
-  requests              bigint      NOT NULL DEFAULT 0 CHECK (requests >= 0),
-  cache_read_tokens     bigint      NOT NULL DEFAULT 0 CHECK (cache_read_tokens >= 0),
-  cache_write_tokens    bigint      NOT NULL DEFAULT 0 CHECK (cache_write_tokens >= 0),
-  cache_write_5m_tokens bigint      NOT NULL DEFAULT 0 CHECK (cache_write_5m_tokens >= 0),
-  cache_write_1h_tokens bigint      NOT NULL DEFAULT 0 CHECK (cache_write_1h_tokens >= 0),
+  requests              numeric     NOT NULL DEFAULT 0 CHECK (requests >= 0),
+  cache_read_tokens     numeric     NOT NULL DEFAULT 0 CHECK (cache_read_tokens >= 0),
+  cache_write_tokens    numeric     NOT NULL DEFAULT 0 CHECK (cache_write_tokens >= 0),
+  cache_write_5m_tokens numeric     NOT NULL DEFAULT 0 CHECK (cache_write_5m_tokens >= 0),
+  cache_write_1h_tokens numeric     NOT NULL DEFAULT 0 CHECK (cache_write_1h_tokens >= 0),
   PRIMARY KEY (org_id, slot, model_id, gap, changed, ttl)
 );
 

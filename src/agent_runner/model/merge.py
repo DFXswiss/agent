@@ -31,8 +31,9 @@ only, no content) inside the journal page's transaction, so a merged delta is ne
   sides, those of equal `CACHE_KEY` added up (capped as the deltas), in the order they first occurred; a side without
   rows adds none. It is no part of the billing key, and it never holds a row back: the most rows are the combinations
   of the key's values. A row that was merged for a hub that took them is written without them once the device state
-  says that the hub does not; an item that was already written then is refused as a whole and goes once more without
-  them and with its `parts`, and without those only when the hub refuses that form as well.
+  says that the hub does not. For an item that was already written the pusher names the need `cache`: such a hub
+  refuses the whole push, and the item goes without them and with its `parts` (`sync.push`), and without those only
+  when the hub refuses that form as well.
 - `flush(conn, env, every=False)`: writes the outbox items of the rows whose first delta is `WINDOW_S` old or whose
   session has ended (`stopped`, `failed`, or no longer known), all rows with `every` - each that no journal page holds
   at that moment (below). The daemon task `usage_merge`

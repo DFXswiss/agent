@@ -272,10 +272,11 @@ def test_a_merged_item_sent_back_in_an_older_form_keeps_the_times_of_its_request
     row = {**classes, "requests": 2, **dict.fromkeys(counts, 0)}
     newer: dict[str, Any] = {"parts": parts, "cache": [row]}
     left = {"measured": ("parts", "cache"), "before-cache": ("parts",), "before-parts": ()}[form]
-    fields: dict[str, Any] = {"model": "claude-sonnet-5-5", "access_origin": "operator", "subscription_id": record}
+    # a model of no list costs the list's default: 1M input x 8 and 0.1M output x 40 USD per request
+    fields: dict[str, Any] = {"model": "model-1", "access_origin": "operator", "subscription_id": record}
     sent = {name: newer[name] for name in left}
     assert bill.usage(session, at=times[1], tokens=_added(parts), **fields, **sent) == ("ok", None)
-    charged = 6_000_000 if form == "before-parts" else 3_000_000
+    charged = 24_000_000 if form == "before-parts" else 12_000_000
     assert [amount for _kind, amount, *_rest in bill.charges()] == [charged]
 
 

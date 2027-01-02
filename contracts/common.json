@@ -208,6 +208,11 @@
       "minimum": 0,
       "maximum": 9007199254740991
     },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "an exact sum of counts over any number of items (contract change CACHE-LIFETIME): each item adds at most 9007199254740991, and as nothing bounds the number of items the sum has no maximum and may pass 2^53 and 2^63; a reader that holds numbers as doubles reads it as an integer of any length to keep it exact"
+    },
     "positive": {
       "type": "integer",
       "minimum": 1,

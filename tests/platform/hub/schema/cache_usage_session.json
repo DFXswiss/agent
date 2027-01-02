@@ -4,11 +4,11 @@
     ["gap", "text"],
     ["changed", "text"],
     ["ttl", "text"],
-    ["requests", "bigint"],
-    ["cache_read_tokens", "bigint"],
-    ["cache_write_tokens", "bigint"],
-    ["cache_write_5m_tokens", "bigint"],
-    ["cache_write_1h_tokens", "bigint"]
+    ["requests", "numeric"],
+    ["cache_read_tokens", "numeric"],
+    ["cache_write_tokens", "numeric"],
+    ["cache_write_5m_tokens", "numeric"],
+    ["cache_write_1h_tokens", "numeric"]
   ],
   "primary_key": ["session_id", "gap", "changed", "ttl"],
   "closed": [

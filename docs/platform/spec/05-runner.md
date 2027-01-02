@@ -625,7 +625,8 @@ Steps (each idempotent):
   A daemon that starts takes up the starts whose steps an earlier one left in the outbox, and those the device state still names in a state of their start.
   Outbox content is kept as plaintext encrypted with
   the storage key (the combined body of a divided `runtime` item stands in the clear beside it, as it did in
-  `runner.billing_item`: IDs, capacity and times); events are sealed at the first push attempt and the sealed bytes are reused for every retry,
+  `runner.billing_item`: IDs, capacity and times; and that of a `usage` item without its `cache`: IDs, counts and times,
+  no content); events are sealed at the first push attempt and the sealed bytes are reused for every retry,
   re-sealed only after `status:"reseal"` (`04-crypto.md` §5.12).
   After a local store wipe the outbox continues at
   `last_origin_seq + 1` and prompts listed in `delivered_prompt_event_ids` are never delivered again (`03-api.md`
@@ -695,6 +696,10 @@ Steps (each idempotent):
   The number of the item, and whether it met a conflict, stand in `runner.sync_state` (`outbox_asked`), so a later process asks for it as well, from the beginning.
   When the write of `outbox_asked` or `outbox_narrowed` fails, it is repeated in the transaction of the next push, before anything is sent.
   A power cut that takes the commit which wrote the other measurements, after items behind them were pushed, leaves no proof which of them the hub has: nothing follows, so those not pushed stay uncharged and none is charged twice.
+  A push with a `usage` item that carries `cache` names `needs: ["cache"]` in the same way (ADR-5789 section 2), and one that holds both kinds of items names `["cache","ticks"]`.
+  A hub from before `cache` refuses the whole push, and everything said above holds for such an item too, its log lines beginning with `usage_`.
+  Its one part is the item itself without `cache` and with its `parts`, under its own number; nothing follows it, because what is counted and charged is the same.
+  A refused push loses its newest need first (`resync.NEEDS`): only the `usage` items are divided, and when the next push is refused as well, the combined `runtime` items.
   `status:"rejected"` items are logged and skipped (HOT-44: `runner.sync
   item_rejected origin_seq=… item_kind=… error=<code>`, a `session_transition` also with `from=<the hub's state>
   to=<the reported state>`; `runner.alert session_transition_rejected|outbox_item_rejected …`; counted in
@@ -2716,9 +2721,9 @@ The runner turns the fields of a record into one row of the item's `cache` - its
 A record whose fields are outside the contract adds no row and a fact line, and its tokens are counted as before.
 It is a measurement beside the counters: `delta`, the price and the charge of an item are the same with it and without it, and the runner reads it for nothing.
 The item carries `cache` only to a hub that takes it (`subscriptions.usage_cache`); what waits is written without it once the device state says otherwise.
-An item a hub refused goes once more without `cache` and with its `parts`, by which the hub judges each request by its own time; only when a still older hub refuses that form as well, it goes once more without `parts` (`sync.resync.as_before`).
-A refused item counted nothing, so the use is counted once.
-A combined `runtime` item is never refused alone by a hub from before `ticks`: the push names what it needs and is refused as a whole, and the item is divided into one per measurement (section 2.3, ADR-062 section 3).
+An item that was already written is never refused alone by a hub from before `cache`: the push names what it needs and is refused as a whole, and the item goes without `cache` and with its `parts`, by which the hub judges each request by its own time (section 2.3, ADR-5789 section 2).
+Only when a still older hub refuses that form as well, it goes once more without `parts` (`sync.resync.as_before`); a refused item counted nothing, so the use is counted once.
+A combined `runtime` item is never refused alone by a hub from before `ticks` either: the item is divided into one per measurement (section 2.3, ADR-062 section 3).
 
 ### 6.3 Control, idle, resume, stop
 

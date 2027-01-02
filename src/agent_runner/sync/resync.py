@@ -48,14 +48,15 @@ that form itself. Each step takes one field away, so the answers end. A `runtime
 (`per_tick`), because such a hub could not charge the sums exactly. An item whose refusal was lost is answered
 `replayed` and not repeated: the hub that took it answers the same, and a repeat would count twice.
 
-For a `runtime` item that gap is closed before it opens: a push with a combined one names what it needs (`NEEDS`), so a
-hub from before `ticks` refuses the push as a whole and keeps no receipt of the item (`agent_runner.sync.push`). What
-is left here is a combined item refused by a hub that knows the field.
+For a combined `runtime` item and a `usage` item with `cache` that gap is closed before it opens: a push with one names
+what it needs (`NEEDS`), so a hub from before `ticks` or `cache` refuses the push as a whole and keeps no receipt of the
+item (`agent_runner.sync.push`). What is left here is such an item refused by a hub that knows the field, and a `usage`
+item without `cache` refused by a hub from before `parts`.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -77,20 +78,38 @@ SCHEMA_REFUSAL = "request_invalid"
 
 
 RUNTIME = "runtime"
+USAGE = "usage"
 NEWER: Mapping[str, tuple[str, ...]] = {
-    "usage": ("cache", "parts"),
+    USAGE: ("cache", "parts"),
     "run_usage": ("subscription_id",),
     RUNTIME: ("ticks",),
 }
 """Item kind -> the fields a hub from before them refuses, the newest first. The answer does not say which field it
 refused, but a hub that takes one of them takes every older one, so each refusal takes the newest away (`as_before`)."""
-NEEDS = "ticks"
-"""What a push with a combined `runtime` item names in `needs` (`contracts/api/device-outbox.request.json`)."""
+NEEDS: Mapping[str, str] = {"cache": USAGE, "ticks": RUNTIME}
+"""What a push names in `needs` (`contracts/api/device-outbox.request.json`) -> the kind of the items that carry the
+field of that name, the newest first. A hub that knows one of them knows every older one."""
 
 
-def combined(item_kind: str, sent: Mapping[str, Any]) -> bool:
-    """Whether an item combines several measurements, which only a hub that takes `ticks` can charge."""
-    return item_kind == RUNTIME and "ticks" in sent
+def need(item_kind: str, sent: Mapping[str, Any]) -> str | None:
+    """What a hub must take to read this item (`NEEDS`): `ticks` for a combined `runtime` item, `cache` for a `usage`
+    item with the prompt cache measurement; None for one that every hub with `needs` reads."""
+    return next((name for name, kind in NEEDS.items() if kind == item_kind and name in sent), None)
+
+
+def needs(entries: Iterable[Mapping[str, Any]]) -> list[str]:
+    """What the items of a push need, each once, the newest first."""
+    found = {need(entry["item_kind"], entry["body"]) for entry in entries}
+    return [name for name in NEEDS if name in found]
+
+
+def parts(sent: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The bodies a hub from before the need of an item takes in its place, in their order: a combined `runtime` item
+    as one per measurement, a `usage` item as itself without `cache`, which changes nothing of what is counted or
+    charged. A body that needs nothing stays as it is."""
+    if "cache" in sent:
+        return [{name: value for name, value in sent.items() if name != "cache"}]
+    return per_tick(sent)
 
 
 def as_before(item_kind: str, sent: Mapping[str, Any], result: Mapping[str, Any]) -> list[dict[str, Any]]:

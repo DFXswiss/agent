@@ -268,14 +268,21 @@ class OutboxRequest(BaseModel):
     """Body of `POST /v1/device/outbox`: 1 to 500 items; with `ahead` the steps of one start before the older items of
     the device (`agent_hub.outbox.ahead`).
 
-    `needs` names what a hub must take to read the items: `ticks`, the field of a combined `runtime` item. A hub that
-    does not know the field or a name in it refuses the whole push and stores no receipt, so the runner never has to
-    guess whether an item was refused or charged (ADR-062 section 3). A runner from before the field sends none."""
+    `needs` names what a hub must take to read the items: `ticks`, the field of a combined `runtime` item, and `cache`,
+    the prompt cache measurement of a `usage` item, each at most once. A hub that does not know the field or a name in
+    it refuses the whole push and stores no receipt, so the runner never has to guess whether an item was refused or
+    charged (ADR-062 section 3, ADR-5789 section 2). A runner from before the field sends none."""
 
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
-    needs: list[Literal["ticks"]] = Field(default=[], min_length=1, max_length=1)
+    needs: list[Literal["cache", "ticks"]] = Field(default=[], min_length=1, max_length=2)
     items: list[RawItem] = Field(min_length=1, max_length=MAX_ITEMS)
     ahead: bool = False
+
+    @model_validator(mode="after")
+    def _each_need_once(self) -> OutboxRequest:
+        if len(set(self.needs)) != len(self.needs):
+            raise ValueError("a need is named twice")
+        return self
 
 
 # --- item bodies ------------------------------------------------------------------------------------------------------

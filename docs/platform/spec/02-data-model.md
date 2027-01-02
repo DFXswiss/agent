@@ -3937,7 +3937,7 @@ The backup exports none of them: a restored hub projects its audit again.
     For a session of an admin's private organization, while the switch `admin_private_accesses` is on, a record released to an organization its owner is an active admin of counts as a record released to the session's organization (ADR-1907).
 - Table: `cache_usage_session`
   - Columns: (`session_id`,`gap`,`changed`,`ttl`) PK; `session_id` uuid, `gap` CHECK in (`first`,`lt5m`,`5m_60m`,`gt60m`), `changed` CHECK in (`yes`,`no`,`unknown`), `ttl` CHECK in (`none`,`5m`,`1h`,`mixed`);
-    the counts `requests`, `cache_read_tokens`, `cache_write_tokens`, `cache_write_5m_tokens`, `cache_write_1h_tokens` (bigint ≥ 0)
+    the counts `requests`, `cache_read_tokens`, `cache_write_tokens`, `cache_write_5m_tokens`, `cache_write_1h_tokens` (numeric ≥ 0: exact sums without a largest value, so a measurement never fails the push that carries it)
   - Notes: the sums of a session's prompt cache measurement over its whole life (contract change CACHE-LIFETIME, hub migration `20270102104500_cache_usage`), at most 48 rows per session, whatever its age.
     Read by `GET /v1/sessions/{session}/cache`; written, and its classes, as `cache_usage_org_hour`.
 - Table: `cache_usage_org_hour`

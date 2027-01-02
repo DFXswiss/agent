@@ -1480,6 +1480,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Right: task:read
   - Request → Response: → `{session_id,rows}`: the prompt cache measurement of the session (`agent_hub.subscriptions.cache`, `hub.cache_usage_session`)
     `rows` holds one `{gap,subscription_changed,cache_ttl,requests,cache_read_tokens,cache_write_tokens,cache_write_5m_tokens,cache_write_1h_tokens}` per gap, change of the subscription and cache lifetime the session has requests of, at most 48, with the meaning of `GET /v1/orgs/{org}/usage/cache` (section 4.8).
+    The five counts are exact sums without a maximum (`contracts/common.json#/$defs/total`).
     A session without a measurement has an empty list.
     An unknown session and one whose task the caller may not read are `404 not_found`.
     Read log `read.session.cache`; one statement reads the session's stored sums by the primary key, at most 48 rows whatever its age, maximum response time 500 ms.
@@ -4253,6 +4254,7 @@ Malformed query: `400 request_invalid` with the pointer |
 `rows` holds one `{model_id,gap,subscription_changed,cache_ttl,requests,cache_read_tokens,cache_write_tokens,cache_write_5m_tokens,cache_write_1h_tokens}` per model, gap, change of the subscription and cache lifetime with requests in the hours that begin in the span, in the order of these four.
 `gap` is `first`, `lt5m`, `5m_60m` or `gt60m`, the time from the sending of the session's previous accepted request of the same model to the sending of this one; `subscription_changed` says whether another subscription record served the request than that previous one, null when that is not known; `cache_ttl` is the cache lifetime the request asked for, `none`, `5m`, `1h` or `mixed`.
 `cache_write_5m_tokens` and `cache_write_1h_tokens` are the parts of `cache_write_tokens` the provider reported per lifetime, both 0 where it reports no split.
+The five counts are exact sums without a maximum (`contracts/common.json#/$defs/total`): a reader that holds numbers as doubles reads them as integers of any length.
 `model_id` is null when neither the usage nor the session named a model.
 `since` is required and `until` is now without one; the span ends after it begins and is at most 7 days long, and the answer names the full UTC hour it begins in as `since`, because the measurement is kept per hour.
 `complete` is false when a bound cut the answer: the span holds more than 2000 rows, of which `rows` holds the first 2000, or more than 81,120 stored sums, of which `rows` adds up the newest.
@@ -7050,7 +7052,8 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
   - Request → Response: `{items:[{origin_seq,item_kind,body}],needs?,ahead?}` (`ahead`: the steps of one start before the older items, below;
     ≤ 500 items, ≤ 4 MiB; pushes paced per device by a token bucket of one push per 100 ms with a reserve of 10 pushes, beyond it `429 rate_limited` with `Retry-After: 1`, ADR-048) → `{acked_through,results:[{origin_seq,status:"ok"|"replayed"|"rejected"|"reseal",error?,state?}]}` (`state`:
     the hub's session state of a refused `session_transition`, HOT-44)
-  - `needs` (`["ticks"]`, optional): what the hub must take to read the items (contracts/changes/ADR-062-needs-of-a-push.md).
+  - `needs` (`cache` and `ticks`, one or both, each once; optional): what the hub must take to read the items (contracts/changes/ADR-062-needs-of-a-push.md).
+    `ticks` is the field of a combined `runtime` item, `cache` the prompt cache measurement of a `usage` item (contract change CACHE-LIFETIME).
     A hub that does not know the field or a name in it refuses the push with `400 request_invalid` and stores nothing.
 - Endpoint: `GET /v1/device/pull`
   - Right: device:wg / org
@@ -8339,6 +8342,7 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
     `parts` (2 to 100 of `{at,delta}`, only to a hub with `subscriptions.usage_parts`): the requests `delta` adds up, so each is charged by the use its subscription had at its time (`12-billing.md` §4)
     `cache` (1 to 48 of `{gap,subscription_changed,cache_ttl,requests,cache_read_tokens,cache_write_tokens,cache_write_5m_tokens,cache_write_1h_tokens}`, only to a hub with `subscriptions.usage_cache`; contract change CACHE-LIFETIME): the prompt cache measurement of the requests of `delta` that the guest's gateway classified, one row per gap, change of the subscription and cache lifetime.
     The hub adds the rows of `cache` to the sums of `hub.cache_usage_session` and `hub.cache_usage_org_hour` and nothing else reads them, so the counters and charges of the item are the same with it and without it.
+    The sums have no largest value, so the measurement never fails a push; a push with such an item names the need `cache` (`needs`, section 6.1).
   - Effect: `usage_counter` += delta; token charge (`12-billing.md` §4)
 - `item_kind`: `quota`
   - Body: `{owner_id,windows:[{window,used_percent,resets_at,severity}],fetched_at,account_ref?}` (`account_ref`: the account behind the measured token, only to a hub with `subscriptions.api >= 3`, with `family` `>= 11`; HOT-39, ADR-081 §8; with `read_copy` it is named only while the stored record is that copy)
