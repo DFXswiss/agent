@@ -2139,7 +2139,7 @@ def test_the_short_reading_of_the_base_finds_what_the_full_one_finds(change: str
 
 
 IN_PROCESSES = """
-import importlib.util, os, pathlib, sys
+import importlib.util, os, pathlib, struct, sys
 spec = importlib.util.spec_from_file_location("tool", sys.argv[1])
 tool = sys.modules["tool"] = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tool)
@@ -2149,13 +2149,21 @@ def breaks(scan):
         raise ValueError("this copy breaks")
     return run(scan)
 tool.PythonScan.run = breaks
+def half(pipe, answer):
+    os.write(pipe.fileno(), struct.pack("!i", 1000) + b"half")
+    os._exit(1)
+if sys.argv[4] == "half":
+    tool.Connection.send = half
 sys.exit(tool.main(["--all"], pathlib.Path(sys.argv[2]), processes=int(sys.argv[3])))
 """
-"""Every place of a tree, found with a number of processes of which the one that judges the file named last breaks. It
-runs as a program of its own: a test run has threads, and a copy of a process with threads may hang."""
+"""Every place of a tree, found with a number of processes of which the one that judges the file named last breaks,
+or with `half` every one while it sends its answer. It runs as a program of its own: a test run has threads, and a copy
+of a process with threads may hang."""
 
 
-@pytest.mark.parametrize("broken", ["", "src/agent_hub/many_7.py"], ids=["whole", "a-process-breaks"])
+@pytest.mark.parametrize(
+    "broken", ["", "src/agent_hub/many_7.py", "half"], ids=["whole", "a-process-breaks", "within-its-answer"]
+)
 def test_several_processes_find_what_one_finds(tmp_path: Path, broken: str) -> None:
     """The same places in the same order, also when a process breaks: the one that started it judges its files."""
     many = {

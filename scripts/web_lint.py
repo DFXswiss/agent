@@ -39,7 +39,7 @@ CODE = frozenset({".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".tsx"})
 """The files ESLint reads in a folder with the configuration of the web client; Prettier knows its own."""
 SETTINGS = frozenset(
     {
-        *("package.json", "package-lock.json", ".npmrc", ".nvmrc"),
+        *("package.json", "package.yaml", "package-lock.json", ".npmrc", ".nvmrc"),
         *(".prettierrc", ".prettierignore", ".editorconfig", ".gitignore", "eslint.config.js"),
     }
 )

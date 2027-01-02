@@ -49,7 +49,9 @@ Its amendment of 2027-01-02 (below) has ESLint and Prettier read only the change
 - A pull request that changes none of the paths no longer installs the web client's packages for the web part and runs no ESLint, Prettier, tsc or Vitest.
 - At every path the branch did not change, the merge result has develop's bytes, which were checked with the pull request that brought them.
 - Two pull requests that each pass and break the web checks together show at the next pull request that changes a listed path or before the release, as already today without a merge queue.
+  Changed by the amendment of 2027-01-02 (below) for ESLint and Prettier.
 - A pull request that changes a listed path runs as much as before; on the slowest runner seen it is estimated at about 380 s of the 420 s.
+  Changed by the amendment of 2027-01-02 (below): ESLint and Prettier read only the changed files.
 - The time of a shortened run on GitHub's runner is not measured yet; the estimate is 290 to 340 s on a runner as slow as that of run 51560514332.
 - `tests/platform/test_ci_start_rule.py` runs the part in a real shallow clone for each path, each failure and each misleading name of a branch or tag.
 - `tests/platform/test_light_consistency.py`, a light test every pull request runs, derives the paths from the files of `web/` and `e2e/platform`, so a new read outside the list fails `check` of the pull request that adds it.
@@ -126,6 +128,9 @@ Its amendment of 2027-01-02 (below) has ESLint and Prettier read only the change
 ### Consequences
 
 - No check is dropped: each file is read in the pull request that changes it, and the heavy run `web/build lint and types` reads all of them before a release into `main`.
+- Two pull requests can each pass and break the lint of one file together, for example when each removes one of the last two uses of an import.
+  The next pull request that changes another web file no longer shows it.
+  A pull request that changes this file or a setting does, and so does the heavy run before `main`.
 - A branch that stands on another one is compared with `develop`, so the files of both are read.
 - A pull request that changes a setting takes as long as before.
 

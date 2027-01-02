@@ -107,6 +107,7 @@ def test_only_the_changed_files_are_read(
         "web/eslint.config.js",
         "web/eslint/i18n.js",
         "web/package.json",
+        "web/package.yaml",
         "web/package-lock.json",
         "web/.nvmrc",
         "web/.prettierrc",

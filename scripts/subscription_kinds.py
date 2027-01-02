@@ -2299,7 +2299,8 @@ def judged(registry: Registry, python: Python, files: Sequence[str], processes: 
     for number, (other, answer) in enumerate(others, start=1):
         try:
             found |= {source: [Found(*place) for place in places] for source, places in answer.recv().items()}
-        except EOFError:  # it broke: this process judges the files and meets the same error, or none
+        except (EOFError, OSError):
+            # it broke, before its answer or within it: this process judges the files and meets the same error, or none
             found |= judge(files[number::count])
         other.join()
     return found
