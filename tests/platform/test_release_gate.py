@@ -30,6 +30,7 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -106,8 +107,8 @@ def fail(path):
         if part in path:
             sys.stderr.write("gh: Server Error (HTTP 500)\n")
             sys.exit(1)
-    for part, times, message in state.get("flaky", []):
-        if part in path and seen(part) <= times:
+    for part, times, message, after in state.get("flaky", []):
+        if part in path and after < seen(part) <= times:
             if message.startswith("<html> "):
                 # a gateway's HTML error page, as real gh shows it: with --jq it parses the body first and loses the
                 # status, else it prints the body and `gh: HTTP nnn`
@@ -488,6 +489,8 @@ class Run:
 
 
 Hang = tuple[str, int, float] | tuple[str, int, float, int]
+NO_LOOK_BETWEEN = "60"
+"""A time between two looks that is longer than any check of the lists in a test."""
 
 
 def run_release_gate(
@@ -505,7 +508,7 @@ def run_release_gate(
     recorders: str | None = LISTED,
     existing: list[dict[str, str]] | None = None,
     fail: list[str] | None = None,
-    flaky: list[tuple[str, int, str]] | None = None,
+    flaky: Sequence[tuple[str, int, str] | tuple[str, int, str, int]] | None = None,
     hang: list[Hang] | None = None,
     until: list[tuple[str, str]] | None = None,
     unfiltered: bool = False,
@@ -515,6 +518,7 @@ def run_release_gate(
     run_url: str = RUN_URL,
     gate_runs: list[dict[str, Any]] | None = None,
     order_wait: str = "0",
+    poll: str = "0.2",
     judge_seconds: str = "150",
     expect: str = "green",
     script: str | None = None,
@@ -527,7 +531,9 @@ def run_release_gate(
     what the double of the heavy results check answers (default: passed) and `response` that of the response-time check,
     `scripts` runs the real ones of that directory on `server`. `hang` lets the first calls of a path wait so many
     seconds before they answer (path, calls, seconds); a fourth value lets that many calls before them answer at
-    once. `until` lets a call of a path wait for the file of a check's `child` (path, file).
+    once, as a fourth value of `flaky` does. `until` lets a call of a path wait for the file of a check's `child`
+    (path, file). `poll` is the time between two looks for other runs of the gate; with `NO_LOOK_BETWEEN` none happens
+    while the checks of the lists run.
     `summary_path` is the job summary file (empty: one in `tmp_path`; None: no `GITHUB_STEP_SUMMARY`, as outside
     GitHub). `number` and `head` are the pull request and the commit of the run's event (default: those of the first
     of `pulls`)."""
@@ -554,7 +560,7 @@ def run_release_gate(
         "permissions": PERMISSIONS if permissions is None else permissions,
         "existing": existing or [],
         "fail": fail or [],
-        "flaky": [list(entry) for entry in flaky or []],
+        "flaky": [[*entry, 0][:4] for entry in flaky or []],
         "hang": [[*entry, 0][:4] for entry in hang or []],
         "until": [list(entry) for entry in until or []],
         "unfiltered": unfiltered,
@@ -580,7 +586,7 @@ def run_release_gate(
         "RUN_URL": run_url,
         "ORDER_WAIT_SECONDS": order_wait,
         "JUDGE_SECONDS": judge_seconds,
-        "POLL_SECONDS": "0",
+        "POLL_SECONDS": poll,
         "RETRY_SECONDS": "0",
     }
     if summary_path is not None:
@@ -1039,30 +1045,75 @@ def test_a_newer_run_that_judges_nothing_supersedes_nothing(
 
 
 def test_a_run_superseded_while_it_judges_stops_before_its_first_post(tmp_path: Path) -> None:
-    """A newer run that starts after this run checked at its start (the third listing of the gate's runs is the one
-    before the first post) stops it before any status."""
+    """A newer run that starts after this run checked at its start and looked for older runs (the third listing of the
+    gate's runs is the one before the first post) stops it before any status."""
     run = run_release_gate(
-        tmp_path, gate_runs=[gate_run(5000, after=3)], jobs=_with_gate_jobs(gate_jobs(5000, "in_progress"))
+        tmp_path,
+        gate_runs=[gate_run(5000, after=2)],
+        jobs=_with_gate_jobs(gate_jobs(5000, "in_progress")),
+        poll=NO_LOOK_BETWEEN,
     )
+    assert f"{HEAD} overall success" in run.output
     assert run.statuses == []
     assert "release gate: superseded; run 5000 judges" in run.output
 
 
-@pytest.mark.parametrize("status", ["queued", "in_progress"])
-def test_an_older_judging_run_is_waited_for_and_a_wait_too_long_fails_closed(tmp_path: Path, status: str) -> None:
-    """Review 1 finding 1: a run that breaks in the order wait sets the overall status pending, so the older run it
-    may have superseded never leaves an older `success` standing."""
-    existing = [{"sha": HEAD, "context": CONTEXT, "state": "success", "description": "old", "target_url": "x"}]
+def test_a_run_superseded_while_its_checks_run_stops_at_once(tmp_path: Path) -> None:
+    """The older one of two runs for one head (run 53314237248 on the release #5881) judged on, although its verdict
+    counted no more, and the newer one waited for it in vain. Now it stops while the checks of the lists still run."""
+    began = time.monotonic()
     run = run_release_gate(
         tmp_path,
-        gate_runs=[gate_run(4000, status=status)],
-        jobs=_with_gate_jobs(gate_jobs(4000, status)),
-        existing=existing,
-        expect="red",
+        heavy={**heavy_passed(), "sleep": 60},
+        gate_runs=[gate_run(5000, after=2)],
+        jobs=_with_gate_jobs(gate_jobs(5000, "in_progress")),
     )
-    assert run.final() == "pending"
-    assert run.description() == "could not judge this head; re-run this check"
-    assert "older runs [4000] still judge" in run.output
+    assert time.monotonic() - began < 30
+    assert run.statuses == []
+    assert "release gate: superseded; run 5000 judges" in run.output
+
+
+def test_a_look_between_that_github_does_not_answer_stops_nothing(tmp_path: Path) -> None:
+    """The look before the post decides, so one that fails while the checks run does not break the judgement."""
+    late = {**heavy_passed(), "sleep": 6}
+    run = run_release_gate(tmp_path, heavy=late, flaky=[(NEWER, 2, "gh: Server Error (HTTP 500)", 1)], poll="1")
+    assert "the look for newer runs got no answer" in run.output
+    assert run.final() == "success"
+
+
+def test_an_older_run_that_does_not_end_leaves_the_verdict_to_this_run(tmp_path: Path) -> None:
+    """Run 53314238009 on the release #5881: the newer run gave up after the wait, ended red and left the head
+    `pending`. Now it judges, since no post of an older run can come later than the wait."""
+    run = run_release_gate(
+        tmp_path, gate_runs=[gate_run(4000)], jobs=_with_gate_jobs(gate_jobs(4000, "in_progress")), order_wait="1"
+    )
+    assert "waiting for the older runs [4000]" in run.output
+    assert [(status["context"], status["state"]) for status in run.statuses] == [(CONTEXT, "success")]
+
+
+def test_an_older_run_that_has_not_begun_is_not_waited_for(tmp_path: Path) -> None:
+    """Its first step is the look for a newer run, so it finds this one and posts nothing."""
+    run = run_release_gate(
+        tmp_path,
+        gate_runs=[gate_run(4000, status="queued")],
+        jobs=_with_gate_jobs(gate_jobs(4000, "queued")),
+        order_wait="30",
+    )
+    assert "waiting for the older runs" not in run.output
+    assert run.final() == "success"
+
+
+def test_a_run_that_breaks_leaves_the_status_to_a_newer_run(tmp_path: Path) -> None:
+    """Its `pending` could come after the verdict of the newer run and would hide it."""
+    run = run_release_gate(
+        tmp_path,
+        fail=["/pulls/7"],
+        gate_runs=[gate_run(5000, after=2)],
+        jobs=_with_gate_jobs(gate_jobs(5000, "in_progress")),
+    )
+    assert run.statuses == []
+    assert re.search(r"release gate: this run broke: .*/pulls/7.* returned non-zero", run.output)
+    assert "release gate: superseded; run 5000 judges" in run.output
 
 
 def test_a_run_that_breaks_before_the_lookup_still_sets_pending(tmp_path: Path) -> None:
@@ -1307,6 +1358,7 @@ def test_a_look_for_newer_runs_without_an_answer_names_the_time_limit_and_ends_g
         comments=[],
         hang=[(NEWER, 2, 60, 1)],
         judge_seconds="5",
+        poll=NO_LOOK_BETWEEN,
     )
     assert f"{HEAD} overall pending" in run.output
     assert [(status["context"], status["state"]) for status in run.statuses] == [(CONTEXT, "pending")]
@@ -1319,13 +1371,13 @@ def test_a_look_for_newer_runs_without_an_answer_names_the_time_limit_and_ends_g
 def test_the_checks_of_the_lists_run_while_the_run_waits(tmp_path: Path) -> None:
     """The wait for GitHub and the checks do not add up: 6 s of each fit into a judgement of 9.6 s."""
     late = {**heavy_passed(), "sleep": 6}
-    run = run_release_gate(tmp_path, heavy=late, hang=[("runs?status=queued", 1, 6)], judge_seconds="12")
+    run = run_release_gate(tmp_path, heavy=late, hang=[("runs?status=in_progress", 1, 6)], judge_seconds="12")
     assert run.final() == "success"
 
 
 def test_the_newer_runs_are_read_up_to_the_first_that_is_not_newer(tmp_path: Path) -> None:
     older = [gate_run(ident, status="completed", conclusion="skipped") for ident in range(4000, 4030)]
-    run = run_release_gate(tmp_path, gate_runs=older)
+    run = run_release_gate(tmp_path, gate_runs=older, poll=NO_LOOK_BETWEEN)
     assert run.final() == "success"
     pages = [arg for call in run.calls for arg in call if NEWER in arg]
     assert [page.rpartition("=")[2] for page in pages] == ["1", "1"]
@@ -1418,6 +1470,12 @@ def test_the_check_ends_before_the_limit_of_the_job() -> None:
     assert max(wait, 2 * 32) + 10 <= judge * 4 / 5
     # an older run whose checks take as long as the former limit still ends within the wait
     assert wait > 32 + 10
+    # a post of an older run that looked before this run was there has ended long before this run stops waiting
+    [post] = [int(found) for found in re.findall(r"(?m)^POST_SECONDS = (\d+)$", committed_script())]
+    assert 2 * post <= wait
+    # a run that broke looks for a newer one and still has time for its `pending`
+    [look] = [int(found) for found in re.findall(r"(?m)^LOOK_SECONDS = (\d+)$", committed_script())]
+    assert 2 * look <= CLOSING_SECONDS
     assert judge <= seconds - 20
     assert judge + CLOSING_SECONDS <= seconds - 10
 
@@ -2662,7 +2720,7 @@ MUTATIONS = (
     ("broken-check-judged", "if done.returncode not in (0, 1, 2) or", "if False and"),
     (
         "slow-check-not-ended",
-        "done.wait(timeout=left(done.args))",
+        "done.wait(timeout=min(poll_seconds(), left(done.args)))",
         "done.wait()",
     ),
     (
@@ -2707,7 +2765,34 @@ MUTATIONS = (
         "        check_superseded(repo)\n        directory = ",
         "        directory = ",
     ),
-    ("no-superseded-check-before-post", "if ordered:\n        check_superseded(repo)", "if False:\n        pass"),
+    (
+        "no-superseded-check-before-post",
+        "if ordered:\n            check_superseded(repo)",
+        "if False:\n            pass",
+    ),
+    (
+        "no-look-while-the-checks-run",
+        "            left(done.args)\n        yield_to_newer(repo)",
+        "            left(done.args)",
+    ),
+    (
+        "no-look-before-the-pending-of-a-broken-run",
+        'error}")\n        yield_to_newer(repo)',
+        'error}")',
+    ),
+    ("post-without-its-limit", "with within(POST_SECONDS):", "with within(600):"),
+    ("look-without-its-limit", "with within(LOOK_SECONDS):", "with within(600):"),
+    (
+        "failed-look-breaks-the-judgement",
+        '    except Exception as error:\n        print(f"release gate: the look',
+        '    except ValueError as error:\n        print(f"release gate: the look',
+    ),
+    ("queued-older-runs-waited-for", '"status=in_progress&per_page=100"', '"status=queued&per_page=100"'),
+    (
+        "wait-past-its-limit-breaks",
+        'still run; this run judges")\n            return',
+        'still run; this run judges")\n            raise RuntimeError',
+    ),
     (
         "no-order-wait",
         "    wait_for_older(repo)\n        pull = release_pull(repo, number, head)",
@@ -2902,7 +2987,9 @@ def hanging_post_is_closed(tmp_path: Path, script: str) -> bool:
 def late_verdict_is_posted(tmp_path: Path, script: str) -> bool:
     # the verdict stands before its limit of 20 s, and the look for newer runs ends after it and before 25 s
     late = {**heavy_passed(), "sleep": 15}
-    return _gate(tmp_path, script, heavy=late, hang=[(NEWER, 2, 6, 1)], judge_seconds="25").final() == "success"
+    hang: list[Hang] = [(NEWER, 2, 6, 1)]
+    run = _gate(tmp_path, script, heavy=late, hang=hang, judge_seconds="25", poll=NO_LOOK_BETWEEN)
+    return run.final() == "success"
 
 
 @scenario
@@ -2974,7 +3061,47 @@ def superseded_at_start_judges_nothing(tmp_path: Path, script: str) -> bool:
 @scenario
 def superseded_before_post(tmp_path: Path, script: str) -> bool:
     jobs = _with_gate_jobs(gate_jobs(5000, "in_progress"))
-    return _gate(tmp_path, script, gate_runs=[gate_run(5000, after=3)], jobs=jobs).statuses == []
+    newer = [gate_run(5000, after=2)]
+    return _gate(tmp_path, script, gate_runs=newer, jobs=jobs, poll=NO_LOOK_BETWEEN).statuses == []
+
+
+@scenario
+def superseded_while_the_checks_run(tmp_path: Path, script: str) -> bool:
+    jobs = _with_gate_jobs(gate_jobs(5000, "in_progress"))
+    late = {**heavy_passed(), "sleep": 6}
+    run = _gate(tmp_path, script, heavy=late, gate_runs=[gate_run(5000, after=2)], jobs=jobs)
+    return run.statuses == [] and f"{HEAD} overall" not in run.output
+
+
+@scenario
+def broken_run_leaves_the_status_to_a_newer_one(tmp_path: Path, script: str) -> bool:
+    jobs = _with_gate_jobs(gate_jobs(5000, "in_progress"))
+    newer = [gate_run(5000, after=2)]
+    return _gate(tmp_path, script, fail=["/pulls/7"], gate_runs=newer, jobs=jobs).statuses == []
+
+
+@scenario
+def hanging_post_ends_before_a_newer_run_judges(tmp_path: Path, script: str) -> bool:
+    # the verdict of this run would land after 9 s, when a newer run that waited may have judged already
+    short = script.replace("\nPOST_SECONDS = 30\n", "\nPOST_SECONDS = 3\n")
+    assert short != script
+    run = _gate(tmp_path, short, hang=[(f"/statuses/{HEAD}", 1, 9)])
+    posted = [(status["state"], status["description"]) for status in run.statuses]
+    return posted == [("pending", "could not judge this head; re-run this check")]
+
+
+@scenario
+def hanging_look_leaves_time_for_the_pending(tmp_path: Path, script: str) -> bool:
+    # the second look for newer runs is the one before the `pending` of this run that broke
+    run = _gate(tmp_path, script, fail=["/pulls/7"], hang=[(NEWER, 2, 60, 1)], judge_seconds="5", expect="red")
+    return run.final() == "pending"
+
+
+@scenario
+def failed_look_between_breaks_nothing(tmp_path: Path, script: str) -> bool:
+    late = {**heavy_passed(), "sleep": 6}
+    flaky = [(NEWER, 2, "gh: Server Error (HTTP 500)", 1)]
+    return _gate(tmp_path, script, heavy=late, flaky=flaky, poll="1").final() == "success"
 
 
 @scenario
@@ -2993,13 +3120,17 @@ def skipped_newer_supersedes_nothing(tmp_path: Path, script: str) -> bool:
 @scenario
 def older_judging_run_is_waited_for(tmp_path: Path, script: str) -> bool:
     jobs = _with_gate_jobs(gate_jobs(4000, "in_progress"))
-    return "still judge" in _gate(tmp_path, script, gate_runs=[gate_run(4000)], jobs=jobs, expect="red").output
+    older = [gate_run(4000, done_after=4)]
+    return (
+        "waiting for the older runs [4000]"
+        in _gate(tmp_path, script, gate_runs=older, jobs=jobs, order_wait="30").output
+    )
 
 
 @scenario
-def broken_order_wait_sets_pending(tmp_path: Path, script: str) -> bool:
+def wait_past_its_limit_judges(tmp_path: Path, script: str) -> bool:
     jobs = _with_gate_jobs(gate_jobs(4000, "in_progress"))
-    return _gate(tmp_path, script, gate_runs=[gate_run(4000)], jobs=jobs, expect="red").final() == "pending"
+    return _gate(tmp_path, script, gate_runs=[gate_run(4000)], jobs=jobs).final() == "success"
 
 
 @scenario
@@ -3345,6 +3476,13 @@ MUTATION_SCENARIO = {
     "overall-success-early": "not_started_is_pending",
     "no-superseded-check-at-start": "superseded_at_start_judges_nothing",
     "no-superseded-check-before-post": "superseded_before_post",
+    "no-look-while-the-checks-run": "superseded_while_the_checks_run",
+    "no-look-before-the-pending-of-a-broken-run": "broken_run_leaves_the_status_to_a_newer_one",
+    "post-without-its-limit": "hanging_post_ends_before_a_newer_run_judges",
+    "look-without-its-limit": "hanging_look_leaves_time_for_the_pending",
+    "failed-look-breaks-the-judgement": "failed_look_between_breaks_nothing",
+    "queued-older-runs-waited-for": "older_judging_run_is_waited_for",
+    "wait-past-its-limit-breaks": "wait_past_its_limit_judges",
     "no-order-wait": "older_judging_run_is_waited_for",
     "newest-commit-judged": "newer_commit_is_not_judged",
     "closed-pull-judged": "closed_pull_gets_no_status",
