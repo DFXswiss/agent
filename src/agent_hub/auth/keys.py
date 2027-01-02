@@ -18,6 +18,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 from types import MappingProxyType
 from typing import Any, Literal, Protocol
 from uuid import UUID
@@ -41,6 +42,8 @@ AGENT_PREFIX = "agent."
 KEY_ID_RE = re.compile(r"session\.[0-9a-f]{32}|device\.[0-9a-f]{32}|agent\.[0-9a-f]{32}|platform-root")
 
 Verify = Callable[[bytes, bytes], bool]
+Again = Callable[["KeyContext", str, datetime], "tuple[ResolvedKey, bool] | None"]
+"""`again(context, nonce, now)` of a `ResolvedKey`."""
 
 
 @dataclass(frozen=True)
@@ -70,11 +73,17 @@ class ResolvedKey:
     key first and then refuses with this code; the refusal is response-signed, so only the key's holder gets a signed
     refusal (03-api.md section 1: every response to a signed request is signed; a runner trusts only a verified
     `key_revoked`, 05-runner.md section 2).
+
+    `again`: for the next request of the same key, whose signature the gate has verified with this `verify` already: it
+    reads the key's holder anew and records the nonce in one statement, and answers the key as of now and whether the
+    nonce was new. None when the key is gone or is no longer the one of `verify`: then the gate resolves it as if it
+    had never seen it. A resolver without it leaves the field None.
     """
 
     principal: Principal
     verify: Verify
     refusal: str | None = None
+    again: Again | None = None
 
 
 class KeyContext(Protocol):
