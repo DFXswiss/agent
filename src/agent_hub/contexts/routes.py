@@ -51,6 +51,7 @@ from fastapi import Query, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from agent_hub import features, github_access
+from agent_hub.audit import turns
 from agent_hub.audit.chain import StoredAudit
 from agent_hub.audit.readwait import Waiting
 from agent_hub.audit.recorder import unchanged
@@ -334,9 +335,16 @@ def _limits(context: HubContext) -> store.Limits:
 
 
 async def _device_work[T](
-    context: HubContext, principal: Any, work: Callable[[Any, DeviceView, UUID], T], *, read: bool = False
+    context: HubContext,
+    principal: Any,
+    work: Callable[[Any, DeviceView, UUID], T],
+    *,
+    read: bool = False,
+    audits: bool = False,
 ) -> T:
-    """`work(connection, view, device)` in one transaction of a worker thread (repeatable read for reads)."""
+    """`work(connection, view, device)` in one transaction of a worker thread (repeatable read for reads). Work that
+    takes the audit lock (`audits`) waits for its turn first, without a thread and a connection
+    (`agent_hub.audit.turns.WRITERS`)."""
     device = device_id(principal)
     root = context.config.platform_root_key
 
@@ -346,6 +354,8 @@ async def _device_work[T](
                 connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             return work(connection, device_view(connection, device, root), device)
 
+    if audits:
+        return await turns.WRITERS.run(run)
     return await asyncio.to_thread(run)
 
 
@@ -434,6 +444,7 @@ async def post_commit(context: Context, principal: ActiveDevice, object: str, bo
             now=now,
             keep=keep,
         ),
+        audits=True,
     )
 
 
@@ -483,6 +494,7 @@ async def post_pr_link(context: Context, principal: ActiveDevice, body: PrLinkRe
             effects=effects,
             aliases=aliases,
         ),
+        audits=True,
     )
     effects.flush()
     if not replayed:
@@ -582,7 +594,7 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
         )
         return found, writelog.append_first(connection, context.read_log, row)
 
-    answer, first = await _device_work(context, principal, work)
+    answer, first = await _device_work(context, principal, work, audits=True)
     if first is not None:
         context.read_log.opened(first)  # after the commit: a report that is rolled back opens no window
     if renamed:
@@ -1085,6 +1097,7 @@ async def _release(context: HubContext, principal: Any, body: InvolvementRequest
             now=now,
             home=None if scope is None else scope.org_id,
         ),
+        audits=True,
     )
     if not replayed:
         created_pulls.wake_kept()
@@ -1129,6 +1142,7 @@ async def post_pr_involvement(context: Context, principal: ActiveDevice, body: I
             count_contained=counted,
             pull_id=pull_id,
         ),
+        audits=True,
     )
     effects.flush()  # the frames of a link the row made (`store.new_link`)
     if not replayed:

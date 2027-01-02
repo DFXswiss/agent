@@ -33,6 +33,7 @@ from agent_hub.contexts import store as context_store
 from agent_hub.crypto import context
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
+from agent_hub.dfx_app.provider import RepositoryFacts
 from agent_hub.errors import HubError
 from agent_hub.operations import limits
 from agent_hub.pulls import handoff, linked, tasks
@@ -2685,6 +2686,7 @@ def test_an_older_installation_list_never_replaces_a_newer_one(ops: Ops, core_or
             installed=frozenset(repos),
             answered_on=None if answered is None else answered.timestamp(),
             failed_on=None if failed is None else failed.timestamp(),
+            facts=dict,
         )
         linked.STATE.kept = (0, 0)
         with transaction(ops.hub.pool) as connection:
@@ -2698,6 +2700,39 @@ def test_an_older_installation_list_never_replaces_a_newer_one(ops: Ops, core_or
     keep(0, set(), None, newer)
     keep(0, set(), None, older)
     assert ops.desk.rows(kept, ops.scene.org) == [(sorted([NAME, "example-org/more"]), newer, newer)]
+
+
+def test_the_repositories_an_installation_may_only_read_are_kept_with_its_answer(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 2 of #4995: an installation with less than the right to write contents and pull requests lists the same
+    repositories (`RepositoryFacts.writes`). One whose grant nobody said is not called read only, and the next answer
+    replaces the list."""
+    core_org(ops.scene.org)
+    repos = {"example-org/reads", "example-org/writes", "example-org/unsaid", "example-org/without"}
+    fact = RepositoryFacts(1, False, False, "main")
+    said: dict[str, RepositoryFacts] = {
+        "example-org/reads": replace(fact, writes=False),
+        "example-org/writes": replace(fact, writes=True),
+        "example-org/unsaid": fact,
+        "example-org/gone": replace(fact, writes=False),  # of an earlier answer
+    }
+
+    def keep(facts: dict[str, RepositoryFacts], seconds: int) -> list[str]:
+        scope = SimpleNamespace(
+            org_id=ops.scene.org,
+            answers=1,
+            installed=frozenset(repos),
+            answered_on=at(ops).timestamp() + seconds,
+            failed_on=None,
+            facts=lambda: facts,
+        )
+        linked.STATE.kept = (0, 0)
+        with transaction(ops.hub.pool) as connection:
+            linked.keep_installed(connection, scope)  # type: ignore[arg-type]
+        found: list[str] = ops.desk.rows("SELECT read_only FROM hub.installation_reach")[0][0]
+        return found
+
+    assert keep(said, 0) == ["example-org/reads"]
+    assert keep({**said, "example-org/reads": replace(fact, writes=True)}, 60) == []
 
 
 STEPS = (

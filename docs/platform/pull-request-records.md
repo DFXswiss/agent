@@ -311,6 +311,7 @@ A person starts both reviews, the release review and the security review, on the
   A release review reads from the tip of `main`; a security review builds on the newest finished security review of the pull request at another head and reads from that head, else from the tip of `main`.
 - Only a person with a live grant to merge the repository into `main` starts one, and nothing starts by itself.
   The person's agent with full access, connected by the person or the hosted orchestrator, starts one like the person and with the person's grant ([ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md)).
+  The agent tool's `release review-start --pull --type` is that start: it reads the state, sends the same task with the hub's values and the same fixed order as the button, and `release reviews --pull` shows the state (`agent_platform.release_reviews`).
   The agent of a session starts none (`403 mode_needs_instruction`), so that no session orders its own review.
 - A pull request of a fork is no release, also when its branch is named `staging`.
   The hub knows it from the facts it kept of any head; before it has any, a review starts only while the head is the tip of the repository's own `staging`.
@@ -1028,6 +1029,7 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   A row is due while it is open or not read yet, or got a new head since its last read, and its last read is older than a minute.
   A row in a repository the installation does not reach, or one the organization lists, is not read: its state becomes `out_of_scope`, and it is due again at a new head and every half hour.
   A closed row is read again every half hour too, so a pull request that reopens or a repository the installation reaches since is seen; such a row is never busy, and after a week without a change it is read only once it changes again (migration `20261224133446_pull_record_pull_recheck`).
+  A merged row is read again after a change, and every minute while a merge request of the hub waits for the merge commit no read named yet, for at most half an hour after the row last changed.
   Ready of a pull request of another organization than the installation's, or in a repository the installation does not reach, stays `not_coordinated`.
   The read budget (#2549): each read names the time of the next one (`read_due_at`), a minute while the row is busy and half an hour otherwise.
   A row is busy while a Ready or a start of its light checks waits, while a build of its head waits for the merge without a hold (#2598), or while its head, its review records or the facts the hub read changed within the last half hour.
