@@ -640,6 +640,86 @@ def test_a_wait_for_a_turn_that_still_runs_is_in_the_line_and_counts_once(
     assert figures.failures == 0
 
 
+def test_a_wait_for_a_turn_whose_end_cannot_be_measured_is_dropped(
+    figures: timing.Timings, lines: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, slow_bound: None
+) -> None:
+    """The clock fails once, at the end of the wait: the failure is counted and the wait runs no more, so the request's
+    line does not count the work behind the turn as waiting. What the line counted before stays."""
+    now = [0.0]
+    broken: list[None] = []
+
+    def read() -> float:
+        if broken:
+            broken.clear()
+            raise RuntimeError("measurement bug")
+        return now[0]
+
+    monkeypatch.setattr(timing, "time", SimpleNamespace(perf_counter=read))
+    clock = timing.begin({"type": "http", "method": "POST"}, 0.0)
+    timing.route_found("/v1/test/timing/{item}", "plain")
+    turn = timing.turn_waiting()
+    now[0] = 0.25
+    clock.owner.turn_waits_so_far(now[0])
+    now[0] = 0.5
+    broken.append(None)
+    turn.ended()  # it has its turn, and the clock fails
+    assert (figures.failures, clock.owner._turn_waits, clock.owner.turn_wait_seconds) == (1, [], 0.25)
+    now[0] = 2.0  # the work behind the turn
+    clock.started(200)
+    clock.sent()
+    clock.finish()
+    [line] = slow_lines(lines)
+    assert (fields(line)["ms"], fields(line)["turn_wait_ms"]) == ("2000.0", "250.0")
+    turn.ended()  # the end of its task: nothing is left to count
+    assert (figures.failures, clock.owner.turn_wait_seconds) == (1, 0.25)
+
+
+def test_a_failing_end_and_a_failing_cleanup_of_a_wait_for_a_turn_stay_inside(
+    figures: timing.Timings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The clock fails at the end of the wait and dropping the wait fails too: neither reaches the work that ended the
+    wait, and each is counted as a failure of the measurement."""
+    owner = timing.Owner("POST", "/v1/test/timing/{item}")
+    turn = timing.TurnWait(owner, 0.0)
+    owner.turn_wait_begun(turn)
+    asked: list[str] = []
+
+    def broken_clock() -> float:
+        asked.append("clock")
+        raise RuntimeError("measurement bug")
+
+    def broken_drop(wait: timing.TurnWait) -> None:
+        asked.append("drop")
+        raise RuntimeError("cleanup bug")
+
+    monkeypatch.setattr(timing, "time", SimpleNamespace(perf_counter=broken_clock))
+    monkeypatch.setattr(owner, "turn_wait_dropped", broken_drop)
+    turn.ended()  # raises nothing
+    assert asked == ["clock", "drop"]
+    assert figures.failures == 2
+    assert owner.turn_wait_seconds == 0.0  # nothing was counted by a clock that failed
+
+
+def test_an_owner_keeps_no_list_of_waits_until_it_waits_for_a_turn(figures: timing.Timings) -> None:
+    """Nearly no owner waits for a turn: the list is made with the first wait, and every reader does without it."""
+    owner = timing.Owner("POST", "/v1/test/timing/{item}")
+
+    def waits() -> list[timing.TurnWait] | None:
+        return owner._turn_waits
+
+    assert waits() is None
+    stray = timing.TurnWait(owner, 0.0)
+    owner.turn_waits_so_far(1.0)
+    owner.turn_wait_ended(stray, 1.0)
+    owner.turn_wait_dropped(stray)
+    stray.ended()
+    assert (waits(), owner.turn_wait_seconds, figures.failures) == (None, 0.0, 0)
+    owner.turn_wait_begun(stray)
+    assert waits() == [stray]
+    owner.turn_wait_dropped(stray)
+    assert (waits(), owner.turn_wait_seconds) == ([], 0.0)
+
+
 def test_the_bound_of_a_slow_request_is_above_zero(slow_bound: None) -> None:
     timing.configure(slow_seconds=0.25)
     assert timing.SLOW_SECONDS == 0.25

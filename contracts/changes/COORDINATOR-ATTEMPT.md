@@ -26,7 +26,11 @@ It extends `WORK-THROUGH-HANDOVER.md`; everything it says of a continuation hold
 - Once the refusal was read, the guest holds nothing of the prompt (#5229).
   The next registration therefore keeps all its jobs until its answer, also those that are new in it.
   When the guest refuses that one itself, whatever its code, no job of the prompt waits.
-- The runner version rises by the raise files `runner_raises/PR-4786.json` and `runner_raises/PR-5229.json` of both packages (kind `rule`); the minimum runner version stays.
+- Exception: a refusal without a bound attempt does not prove that the guest holds nothing.
+  When the guest answers the next registration `409 id_conflict` or `409 state_conflict`, it may hold or have accepted another one, so the jobs wait.
+  No refusal without an attempt counts then, whether it was read before that registration, while it was under way or after it: the attempt of that registration stays bound, which the guest never names.
+  The wait ends with the acceptance or after `PENDING_S` (15 minutes) of the session's rest.
+- The runner version rises by the raise files `runner_raises/PR-4786.json`, `runner_raises/PR-5229.json`, `runner_raises/PR-5521.json` and `runner_raises/PR-5599.json` of both packages (kind `rule`); the minimum runner version stays.
 
 ## Compatibility
 

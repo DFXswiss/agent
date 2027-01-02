@@ -27,7 +27,7 @@
       "additionalProperties": false
     },
     {
-      "description": "The running and stopped placements this list ended, cancelled with the reason source_forgot: two lists in a row did not name them.",
+      "description": "The answer to a list. ended: the running and stopped placements this list ended, cancelled with the reason source_forgot: two lists in a row did not name them. standing: how the named placements stand.",
       "type": "object",
       "properties": {
         "ended": {
@@ -35,10 +35,51 @@
           "items": {
             "$ref": "../common.json#/$defs/uuid"
           }
+        },
+        "standing": {
+          "description": "Every named placement of the caller whose VM ran once, as the poll of its closed work start answers it. Left out is one the source has to poll: its VM starts or resumes, its target fell silent past its lease, or its session or task is over.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "placement_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "placement_state": {
+                "type": "string",
+                "enum": [
+                  "running",
+                  "stopped",
+                  "ended",
+                  "refused",
+                  "lost",
+                  "cancelled"
+                ]
+              },
+              "reason": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "placement_id",
+              "placement_state",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [
-        "ended"
+        "ended",
+        "standing"
       ],
       "additionalProperties": false
     },

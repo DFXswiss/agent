@@ -30,11 +30,11 @@ import math
 import statistics
 from bisect import bisect_right
 from collections import Counter
-from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from functools import cached_property
-from itertools import accumulate, pairwise
+from itertools import accumulate, combinations, pairwise
 from typing import Any
 
 from agent_hub.crypto.encoding import format_time
@@ -55,6 +55,10 @@ ITEMS_SHOWN = 200
 """The findings an answer names one by one; `items_left_out` says how many more there are."""
 RED = FAILURE | {"stale"}
 """The conclusions of a check a merge may not have."""
+EMPTY, GREEN, BAD = 0, 1, 2
+"""How a check stood at a merge (`_stood`); of two runs with the same number the worse one counts."""
+Run = tuple[int, int]
+"""The number of a run (`Check.id`) and how it stood."""
 CLEAN = "no_defect"
 SESSION_ENDED = "session_ended"
 """The reason of a job's row when the hub started a main session for it (`store.SESSION_ENDED`)."""
@@ -109,7 +113,7 @@ class Check:
     workflow: str = ""
     """Empty while the hub does not know it."""
     id: int = 0
-    """GitHub's ID: of two runs of one name the higher one counts (`_replaced`)."""
+    """GitHub's ID: of two runs of one name the higher one counts (`_Runs`)."""
 
 
 @dataclass(frozen=True)
@@ -682,59 +686,107 @@ def _clean(one: _One, run: int, merged: datetime) -> bool:
     return any(carried == run and at <= merged for carried, at in one.pull.carried)
 
 
-def _replaced(check: Check, newest: Mapping[str, Mapping[str, int]]) -> bool | None:
-    """Whether a newer run of the same name and workflow stands beside the check; None where the newer one may be of
-    another workflow, because the hub does not know the workflow of one of the two."""
-    if check.workflow.startswith(APART):
+def _stood(check: Check, merged: datetime) -> int:
+    """How the check stood at the merge: `EMPTY` for a run that checked nothing, as a skipped one, `GREEN`, or `BAD` for
+    a red or unfinished one."""
+    if check.conclusion == "skipped":
+        return EMPTY
+    if check.completed is None or check.completed > merged or check.conclusion in RED:
+        return BAD
+    return GREEN if check.conclusion == "success" else EMPTY
+
+
+def _covered(needs: Iterable[tuple[int, bool]], runs: Iterable[Run]) -> bool:
+    """Whether each of the `needs` gets one of the `runs` for itself: one newer than its number and, where it says so, a
+    green one. The need of the highest number has the fewest runs to choose from, so it goes first, and a green run is
+    taken only where no empty one is left."""
+    left, free = sorted(runs), {True: 0, False: 0}
+    for number, green in sorted(needs, reverse=True):
+        while left and left[-1][0] > number:
+            free[left.pop()[1] == GREEN] += 1
+        taken = green or not free[False]
+        if not free[taken]:
+            return False
+        free[taken] -= 1
+    return True
+
+
+@dataclass
+class _Runs:
+    """The runs of one name at the merge, each with its number and how it stood (`_stood`): the newest one of every
+    workflow the hub knows, which replaced the older ones, and all of an unknown workflow. Each of these is of exactly
+    one workflow, one of the known ones or any other, and replaces the older runs of that one alone."""
+
+    name: str
+    known: dict[str, Run] = field(default_factory=dict)
+    unknown: list[Run] = field(default_factory=list)
+
+    def may_give(self, wanted: Collection[str]) -> bool:
+        """Whether these runs may leave nothing bad and a green run of each `wanted` workflow: a run of an unknown
+        workflow replaces the bad one of each known workflow, and a bad one of an unknown workflow was replaced by any
+        newer one."""
+        good = [run for run in self.unknown if run[1] != BAD]
+        bad = max((number for number, stood in self.unknown if stood == BAD), default=-2)
+        if bad >= max((number for number, stood in (*good, *self.known.values()) if stood != BAD), default=-1):
+            return False
+        needs = [(number, of in wanted) for of, (number, stood) in self.known.items() if stood == BAD or of in wanted]
+        return _covered([*needs, *((-1, True) for of in wanted if of not in self.known)], good)
+
+    def may_lack(self, light: str | None) -> bool:
+        """Whether none of these runs, of which none is bad, may be a green one of the check `light`, or a green one at
+        all for None: an empty run replaced each."""
+        every = light in (None, self.name)
+        empty = [run for run in self.unknown if run[1] == EMPTY]
+        green = max((number for number, stood in self.unknown if every and stood == GREEN), default=-2)
+        if green >= max((number for number, stood in (*empty, *self.known.values()) if stood == EMPTY), default=-1):
+            return False
+        greens = [(run[0], False) for of, run in self.known.items() if run[1] == GREEN and (every or of == light)]
+        return _covered(greens, empty)
+
+
+def _may_pass(names: Sequence[_Runs], light: Sequence[str]) -> bool:
+    """Whether the checks passed if the runs of unknown workflows are of the right ones (`_Runs.may_give`). A green run
+    of an unknown workflow fills in for a light workflow without one only where its name is no light check itself, and
+    never for the status `LIGHT_STATUS`. A repository has two light workflows at most (`light.RUNS`), so there are four
+    sets of missing ones at most."""
+    greens = {one.name for one in names for _, stood in (*one.known.values(), *one.unknown) if stood == GREEN}
+    missing = set(light) - greens - {of for one in names for of, run in one.known.items() if run[1] == GREEN}
+    if not greens or LIGHT_STATUS in missing:
         return False
-    newer = {workflow for workflow, number in newest[check.name].items() if number > check.id}
-    if check.workflow and check.workflow in newer:
+    parts = [frozenset(part) for size in range(len(missing) + 1) for part in combinations(missing, size)]
+    given = {frozenset[str]()}
+    for one in names:
+        fits = [part for part in parts if not (part and one.name in light) and one.may_give(part)]
+        given = {before | part for before in given for part in fits}
+    return frozenset(missing) in given
+
+
+def _may_fail(names: Sequence[_Runs], light: Sequence[str]) -> bool:
+    """Whether the checks failed if the runs of unknown workflows are of the wrong ones: a bad one stands where nothing
+    surely replaced it, and a light check, or any green one where the repository has none, may be missing."""
+    if any(stood == BAD for one in names for _, stood in (*one.known.values(), *one.unknown)):
         return True
-    return None if "" in newer or (newer and not check.workflow) else False
-
-
-def _passed(checks: Sequence[Check], light: Sequence[str]) -> bool:
-    """One of the checks at least succeeded, and each light check of the repository."""
-    passed = {name for item in checks if item.conclusion == "success" for name in (item.workflow, item.name)}
-    return bool(passed) and passed.issuperset(light)
-
-
-def _may_have_passed(checks: Sequence[Check], light: Sequence[str]) -> bool:
-    """`_passed`, where a green check whose workflow the hub does not know may be of a light workflow without one. Each
-    is of one workflow alone, and of none that is known by its name, the status `LIGHT_STATUS`."""
-    green = [item for item in checks if item.conclusion == "success"]
-    missing = set(light) - {name for item in green for name in (item.workflow, item.name)}
-    unknown = sum(not item.workflow and item.name not in light for item in green)
-    return bool(green) and LIGHT_STATUS not in missing and len(missing) <= unknown
+    return any(all(one.may_lack(wanted) for one in names) for wanted in (light or (None,)))
 
 
 def _checked(one: _One, merged: datetime) -> bool | None:
     """Whether the merged head was checked at the merge: of the checks begun until then, without skipped and replaced
     runs, one at least succeeded, none was red or unfinished, and each light check of the repository (`Pull.light`)
-    succeeded. None while that depends on a run of which the hub does not know whether it was replaced, or of which
-    workflow it is (`_may_have_passed`)."""
-    begun = [
-        check
-        for check in one.pull.checks
-        if check.head == one.pull.head and (check.started is None or check.started <= merged)
-    ]
-    newest: dict[str, dict[str, int]] = {}
-    for check in begun:
-        known = newest.setdefault(check.name, {})
-        if not check.workflow.startswith(APART):
-            known[check.workflow] = max(check.id, known.get(check.workflow, 0))
-    counted: dict[bool | None, list[Check]] = {False: [], None: [], True: []}
-    for check in begun:
-        if check.conclusion != "skipped":
-            counted[_replaced(check, newest)].append(check)
-    sure, perhaps = counted[False], counted[None]
-    bad, unsure = (
-        any(item.completed is None or item.completed > merged or item.conclusion in RED for item in checks)
-        for checks in (sure, perhaps)
-    )
-    if bad or not _may_have_passed([*sure, *perhaps], one.pull.light):
+    succeeded. Each run whose workflow the hub does not know is of exactly one (`_Runs`): False where the checks failed
+    whichever it is, True where they passed whichever it is, None where that depends on it."""
+    names: dict[tuple[str, str], _Runs] = {}
+    for check in one.pull.checks:
+        if check.head == one.pull.head and (check.started is None or check.started <= merged):
+            apart = check.workflow if check.workflow.startswith(APART) else ""  # it replaces none, and none replaces it
+            runs, run = names.setdefault((check.name, apart), _Runs(check.name)), (check.id, _stood(check, merged))
+            if check.workflow:
+                runs.known[check.workflow] = max(run, runs.known.get(check.workflow, run))
+            else:
+                runs.unknown.append(run)
+    found = list(names.values())
+    if not _may_pass(found, one.pull.light):
         return False
-    return None if unsure or not _passed(sure, one.pull.light) else True
+    return None if _may_fail(found, one.pull.light) else True
 
 
 def _excused(one: _One, run: int, merged: datetime) -> bool:
