@@ -11,7 +11,8 @@ the device holds no default of its own.
 Amended by [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (2027-01-02, rule [E-109](../KONZEPT.md#e-109)): §§1, 4 and 6: every agent gets a final archive at the hub, a subagent included, and the archive is kept per conversation and no longer one per task.
 The fast path of an idle or suspended session on its own VM falls away, because no agent rests.
 §§1, 4 and 6 mark the three sentences this replaces, and they describe the built state until steps 4, 5 and 8 of ADR-5806 are merged.
-The first part of step 5 is built with pull request #5841 (amendment of 2027-01-02 below): a conversation restored from its archive keeps its work directory, and the restore rewrites no path in its transcript (§7).
+The first part of step 5 is built with pull request #5841 (amendment of 2027-01-02 below): a conversation restored from its archive keeps the paths of its work directory (§7).
+Points 2 and 3 of that amendment name the exceptions: the archived session's own directory, a sandbox that already exists, and a `cwd` of another form.
 
 - [KONZEPT](../KONZEPT.md): [Idee 39](../KONZEPT.md#k-idee-39), [Idee 40](../KONZEPT.md#k-idee-40), [Idee 43](../KONZEPT.md#k-idee-43), [Idee 44](../KONZEPT.md#k-idee-44), [§16](../KONZEPT.md#k-16)
 - Deviates from DESIGN.md: no
@@ -659,7 +660,8 @@ This is derived from the code and from the way the cache works; it was not measu
    The Landlock rules are made for the shown name and hold for the directory itself, whichever name a path takes.
    A path the program hands to the control process is mapped from the shown name to the directory on disk before a rule judges it; a path that is not mapped lies outside the session's directory on disk and is refused, so a missing mapping is a refusal and never a way into the session the name belongs to.
    The check of a tool call maps at every step of the walk, as the unit's mounts do, so a link that climbs to the shown name with `..` leads to the session's own directory and nothing of the other session takes part in the decision.
-   An absolute path in a journal record is the shown one: the records of the program's tools hold the program's own text, so the path of a hook decision is mapped back to it before it is journaled, and the record's session ID says whose directory it is.
+   An absolute path below the session directory is the shown one in a journal record: the records of the program's tools hold the program's own text, so the path of a hook decision is mapped back to it before it is journaled, and the record's session ID says whose directory it is.
+   A refused path outside the session directory is recorded as resolved.
 5. **Every agent program.**
    The first program finds its conversation by the slug of its work directory; the second and the third get the work directory of their thread from the guest, which names the shown one ([E-100](../KONZEPT.md#e-100)).
    A subagent follows the same rule as a main session, so the second part of step 5 needs no further change of paths.
