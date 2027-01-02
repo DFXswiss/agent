@@ -65,6 +65,7 @@ ANNOUNCED = (
     "review.ended",
     "github.release_review",
     "github.person_act",
+    "github.request",
     "wait.self_pull",
     "mac.refusal",
     "loki.pending",
@@ -89,7 +90,7 @@ ANNOUNCED = (
 list names them; `subscriptions.addresses`: ADR-1892 section 6e; `model.program_records`, `model.program_personal`,
 `subscriptions.own`, `subscriptions.own_words`: ADR-1882; `start.confirmed`, `subagent.beside`: ADR-2928;
 `github.release_review`: ADR-1821 section 7;
-`github.person_act`: ADR-3726;
+`github.person_act`: ADR-3726; `github.request`: ADR-5867;
 `wait.self_pull`: ADR-1191;
 `github.app`: ADR-681; `terminal`, `terminal.files`: ADR-544;
 `task.model`: ADR-641; `telegram`: ADR-706; `model.access_order`: ADR-818; `orchestrator.lookups`: ADR-912;

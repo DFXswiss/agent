@@ -39,11 +39,14 @@ describe('the devices of a purpose', () => {
     expect(capabilities(['github.ways', 'github.release_review'])).toEqual(['release_review']);
     // an act of a person on GitHub (ADR-3726)
     expect(capabilities(['github.ways', 'github.person_act'])).toEqual(['person_act']);
+    // a request of an agent with full access to GitHub (ADR-5867)
+    expect(capabilities(['github.ways', 'github.request'])).toEqual(['github_request']);
   });
 
   it.each([
     ['release_review', 'github.release_review'],
     ['person_act', 'github.person_act'],
+    ['github_request', 'github.request'],
   ])('name central executors only for %s (test_purposes.py)', (purpose, feature) => {
     const row = (id: string, online = true, features = [feature]) => ({
       device_id: id,

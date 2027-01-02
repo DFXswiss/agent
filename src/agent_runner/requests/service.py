@@ -126,6 +126,7 @@ SLOTS: dict[str, str | tuple[str, ...]] = {
     "github.release_review": "text",
     "github.person_act": "",
     "browser.operate": "",
+    "github.request": "",
 }
 """The body field (or fields) that name the slot of a root of the kind (module docstring point 3); a
 `process.profile` takes the process it profiles, so captures of different targets run side by side (ADR-465); a
@@ -133,7 +134,8 @@ SLOTS: dict[str, str | tuple[str, ...]] = {
 window replaces its former connection (ADR-544); a `github.release_review` the release text, so the reviews of two
 releases never replace each other (ADR-1821); a `github.person_act` (no field) is a slot of its own, since a running
 one may have been written and its result must arrive, and the hub refuses the write of one it ended (ADR-3726); so is a
-`browser.operate`, whose steps wait for each other at the browser and never end one another (ADR-5285)."""
+`browser.operate`, whose steps wait for each other at the browser and never end one another (ADR-5285), and a
+`github.request`, which may have reached GitHub and whose answer must arrive (ADR-5867)."""
 
 
 def expiry(kind: str) -> float:
@@ -327,7 +329,7 @@ class Flow:
     ) -> None:
         """Send one response (to the root, or to a follow-up of this flow); `final` ends the flow's chain. `outcome`
         goes to the hub as a plain code beside the sealed response (only a `github.release_review`, ADR-1821 section
-        7, and a `github.person_act`, ADR-3726)."""
+        7, a `github.person_act`, ADR-3726, and a permitted `github.request`, ADR-5867)."""
         target = to.request if to is not None else self.request
         await self.service.respond(target, body, final=final, outcome=outcome)
         if final:

@@ -24,7 +24,8 @@
         "program_parallel",
         "program_screen",
         "release_review",
-        "person_act"
+        "person_act",
+        "github_request"
       ]
     }
   ]

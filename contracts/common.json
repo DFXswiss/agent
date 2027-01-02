@@ -1553,7 +1553,8 @@
         "program.login",
         "github.release_review",
         "github.person_act",
-        "browser.operate"
+        "browser.operate",
+        "github.request"
       ]
     },
     "release_review_outcome": {
@@ -1571,7 +1572,7 @@
       ]
     },
     "person_act_outcome": {
-      "description": "what came of a github.person_act (ADR-3726): done - GitHub took the act; else why the central executor reports none: the person has no own account connected, GitHub gives it no right, refused the act, the pull request moved, the sealed act is another one than the hub's or its approval does not verify, or GitHub's answer was lost, so only the hub's facts tell",
+      "description": "what came of a github.person_act (ADR-3726) or a github.request (ADR-5867): done - GitHub took the act; else why the central executor reports none: the person has no own account connected, GitHub gives it no right, refused the act, the pull request moved, the sealed act is another one than the hub's or its approval does not verify, or GitHub's answer was lost, so only the hub's facts tell",
       "type": "string",
       "enum": [
         "done",
@@ -1602,6 +1603,7 @@
         "github.release_review",
         "github.person_act",
         "browser.operate",
+        "github.request",
         "github.pull_status"
       ]
     },

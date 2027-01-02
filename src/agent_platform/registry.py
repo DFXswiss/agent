@@ -34,6 +34,7 @@ from agent_platform import (
     follow,
     githubcapacity,
     githubhooks,
+    githubrequest,
     handling,
     hostbridge,
     hubleads,
@@ -128,6 +129,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     release_reviews.register,
     githubhooks.register,
     githubcapacity.register,  # after `githubhooks`: `github capacity` joins the group `github`
+    githubrequest.register,
     keywraps.register,
     workvm.register,
     mac.register,

@@ -1,0 +1,4 @@
+{
+  "method": "GET",
+  "path": "/repos/acme/shop/pulls?state=open&per_page=100"
+}

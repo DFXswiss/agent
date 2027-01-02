@@ -502,6 +502,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Screen: screens/github-accounts (company accounts of an organization, sealed for its devices only: list and remove as admin, the organization's default, the workgroups each is enabled for, ADR-113; a company account is the organization's GitHub App, shown with its kind and slug - the browser registers none and connects no token, it names the agent-tool command and the setup guide, ADR-681)
   - Command: `github accounts`, `github connect --org --app-id --private-key --client-id --installation --identity`, `github remove --identity`, `github default set --org --identity --none`, `github enable --identity --wg --none`
   - State: done
+- Action: github-request
+  - Screen: none (everything a person does on github.com itself; the command is the way of their agent with full access, ADR-5867)
+  - Command: `github request --body --accept --output --request --wait`
+  - State: done
 - Action: github-wg-default
   - Screen: screens/wg-settings (the workgroup's default GitHub identity, ADR-078 section 3)
   - Command: `github default set --wg --identity --none`

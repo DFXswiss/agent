@@ -3361,7 +3361,8 @@
                 "device_request",
                 "agent_paired_remote",
                 "passkey_added",
-                "agent_act"
+                "agent_act",
+                "github_request"
               ]
             },
             "agent": {

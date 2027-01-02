@@ -1,0 +1,9 @@
+{
+  "step": "redirect",
+  "act": "merge",
+  "parameters": {
+    "repo": "acme/shop",
+    "number": 7,
+    "head_sha": "2222222222222222222222222222222222222222"
+  }
+}

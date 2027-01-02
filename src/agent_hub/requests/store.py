@@ -117,6 +117,7 @@ from agent_hub.crypto.errors import CryptoError
 from agent_hub.db import kept
 from agent_hub.db.kept import Read
 from agent_hub.device import runner_version
+from agent_hub.device.features import GITHUB_REQUEST as GITHUB_REQUEST_FEATURE
 from agent_hub.device.features import PERSON_ACT as PERSON_ACT_FEATURE
 from agent_hub.device.features import PROGRAM_LOGIN as PROGRAM_LOGIN_FEATURE
 from agent_hub.device.features import (
@@ -160,6 +161,13 @@ PERSON_ACT = "github.person_act"
 PERSON_ACT_ONLY = frozenset({PERSON_ACT})
 """The kind `POST /v1/device-requests` never takes either: only the act stores its request, in its own transaction
 (`agent_hub.personacts.store.create` and the release approval)."""
+GITHUB_REQUEST = "github.request"
+"""A request of an agent with full access to GitHub through its person's own connected account (ADR-5867). Stored only
+for a valid central executor (`CENTRAL_ONLY`) that announced `github.request` (`409 peer_outdated` otherwise), only for
+such an agent (`agent_hub.requests.routes`), and never as a follow-up: each request is one of its own."""
+UNPERMITTED = " AND permitted_at IS NULL"
+"""A `github.request` that has its permission may have reached GitHub: it stays open for the result
+(`agent_hub.githubrequests.store`)."""
 UNWRITTEN = (
     " AND NOT EXISTS (SELECT FROM hub.person_act a WHERE a.request_id = device_request.id AND a.written_at IS NOT NULL)"
 )
@@ -167,14 +175,14 @@ UNWRITTEN = (
 APPROVAL_ONLY = frozenset({RELEASE_REVIEW})
 """The kinds `POST /v1/device-requests` never takes (`400 header_invalid`, as an unknown kind): only the release
 approval that orders a merge stores one, in its own transaction (`agent_hub.release.review.release`)."""
-CENTRAL_ONLY = frozenset({MODEL_CHECK, MODEL_LOGIN, RELEASE_REVIEW, PERSON_ACT})
+CENTRAL_ONLY = frozenset({MODEL_CHECK, MODEL_LOGIN, RELEASE_REVIEW, PERSON_ACT, GITHUB_REQUEST})
 """The kinds the hub offers only to a valid central executor (ADR-1027 section 3, ADR-538 section 2: "The hub offers
 these device requests only to a central executor"): the check and the subscription login of the model-access records
 that never go through a runner device (`agent_hub.model_credentials.store`), and the GitHub approval of a release
-(`RELEASE_REVIEW`, ADR-1821 section 7) and an act of a person on GitHub (`PERSON_ACT`, ADR-3726), which no runner
-device submits. Since the second program's login is
-`PROGRAM_LOGIN`, a `model.login` is the login of the held family only (`google_subscription`): it is refused at its
-creation with `409 combination_unavailable` and the reason `owner_decision_open` until the owner decides ADR-1027
+(`RELEASE_REVIEW`, ADR-1821 section 7), an act of a person on GitHub (`PERSON_ACT`, ADR-3726) and a request of an agent
+with full access to GitHub (`GITHUB_REQUEST`, ADR-5867), which no runner device submits. Since the second program's
+login is `PROGRAM_LOGIN`, a `model.login` is the login of the held family only (`google_subscription`): it is refused at
+its creation with `409 combination_unavailable` and the reason `owner_decision_open` until the owner decides ADR-1027
 section 12 b and c (`_central_only`), whatever kind its sealed body names - nothing is stored, nothing is sent."""
 TTL_BY_KIND = {"terminal.attach": timedelta(hours=12), TELEGRAM_LINK: timedelta(seconds=PAIRING_SECONDS)}
 """A kind that lives longer or shorter than `TTL`: the person's terminal of a window stays open for hours (KONZEPT E-56,
@@ -199,6 +207,7 @@ REQUEST_KINDS = frozenset(
         MODEL_CHECK,
         MODEL_LOGIN,
         PROGRAM_LOGIN,
+        GITHUB_REQUEST,
     }
 )
 KIND_FEATURES = {PROGRAM_LOGIN: MULTI_AGENT}
@@ -738,16 +747,20 @@ def _program_slot(connection: Connection, device_id: UUID, owner: Owner, slot: U
         raise program_full(PROGRAM_SUBSCRIPTION)
 
 
-ANNOUNCED = {RELEASE_REVIEW: RELEASE_REVIEW_FEATURE, PERSON_ACT: PERSON_ACT_FEATURE}
-"""The kinds a central executor takes only once it announced the feature (ADR-1821 section 7, ADR-3726)."""
+ANNOUNCED = {
+    RELEASE_REVIEW: RELEASE_REVIEW_FEATURE,
+    PERSON_ACT: PERSON_ACT_FEATURE,
+    GITHUB_REQUEST: GITHUB_REQUEST_FEATURE,
+}
+"""The kinds a central executor takes only once it announced the feature (ADR-1821 section 7, ADR-3726, ADR-5867)."""
 
 
 def _device_rule(connection: Connection, kind: str, user_id: UUID, device_id: UUID, slot: UUID | None) -> UUID | None:
     """The rule of a kind bound to what its device runs, and the slot the request keeps: a `telegram.link` takes the
     user (`_telegram_slot`), a `program.login` needs `login.program` (`_program_login_device`); every other kind keeps
-    `slot`. A `github.release_review` and a `github.person_act` need their feature announced, also by a central
-    executor (`ANNOUNCED`). A login of a subscription needs `subscriptions.addresses`: its record is stored only with
-    the address of its account (ADR-1892 section 6e), so on an older runner a finished login would be lost."""
+    `slot`. A `github.release_review`, a `github.person_act` and a `github.request` need their feature announced, also
+    by a central executor (`ANNOUNCED`). A login of a subscription needs `subscriptions.addresses`: its record is stored
+    only with the address of its account (ADR-1892 section 6e), so on an older runner a finished login would be lost."""
     if kind == TELEGRAM_LINK:
         return _telegram_slot(connection, user_id, device_id)
     if kind in ANNOUNCED:
@@ -832,6 +845,8 @@ def create_request(
     header = _checked_header(
         connection, user_id, envelope, org_id, sender or user_id, kinds=kinds, org_subscriptions=org_subscriptions
     )
+    if header["kind"] == GITHUB_REQUEST and header["follows"]:
+        raise HubError("params_invalid", detail={"pointers": [FOLLOWS_POINTER]})
     if header["kind"] in CENTRAL_ONLY:
         _central_only(connection, header, root_key)
     text = canonical(envelope).decode("ascii")
@@ -878,8 +893,7 @@ def create_request(
             where, params = "kind = %s", (TELEGRAM_LINK,)
         else:
             where, params = "device_id = %s AND kind = %s", (device_id, header["kind"])
-        if header["kind"] == PERSON_ACT:
-            where += UNWRITTEN
+        where += {PERSON_ACT: UNWRITTEN, GITHUB_REQUEST: UNPERMITTED}.get(str(header["kind"]), "")
         for record in connection.execute(
             f"SELECT {_COLUMNS} FROM hub.device_request WHERE user_id = %s AND {where}"
             " AND slot IS NOT DISTINCT FROM %s"

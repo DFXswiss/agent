@@ -1175,6 +1175,7 @@ RA-06 closes them, except where the table names another package.
 | `POST /device/measuring-jobs/{id}/start` | `measuring/routes.py:236` | repository and head of the placed job | RA-06 |
 | `POST /device/requests/{id}/release-review` | `requests/routes.py:279` | state of a release and its approvers | RA-06 |
 | `POST /device/requests/{id}/person-act` | `personacts/routes.py:103` | the stored act with repository, or why it ended | RA-06 |
+| `POST /device/requests/{id}/github-request` | `githubrequests/routes.py:48` | nothing: whether the request goes out | none (ADR-5867 section 6) |
 | `POST /device/github-budgets` | `github_budgets/routes.py:215` | owners, to platform devices | none |
 
 These write routes answer with the stored object, which names a repository or shows the state of a pull request:

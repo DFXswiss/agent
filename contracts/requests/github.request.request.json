@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/requests/github.request.request.json",
+  "title": "device request body github.request",
+  "description": "Plaintext body of the device request kind github.request inside the HPKE ciphertext (04-crypto.md section 4.5, ADR-5867): one request to GitHub's REST API of an agent with full access through its person's own connected account. path starts below https://api.github.com and may carry a query; body is a JSON object and only of a method that writes; accept is one of GitHub's own media types, for example for a raw file or a diff. Only the person's agent with full access sends it, without a follow-up, and only a central executor takes it.",
+  "type": "object",
+  "properties": {
+    "method": {
+      "type": "string",
+      "enum": [
+        "GET",
+        "HEAD",
+        "POST",
+        "PUT",
+        "PATCH",
+        "DELETE"
+      ]
+    },
+    "path": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2048,
+      "pattern": "^/[!-~]*$"
+    },
+    "body": {
+      "type": "object",
+      "additionalProperties": {}
+    },
+    "accept": {
+      "type": "string",
+      "pattern": "^application/vnd\\.github[a-z0-9.+-]{0,80}$"
+    }
+  },
+  "required": [
+    "method",
+    "path"
+  ],
+  "additionalProperties": false
+}

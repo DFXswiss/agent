@@ -166,6 +166,7 @@ From this moment, once the executor's runner is connected:
   logins, credential checks and mailbox checks of users of platform organizations go to it;
 - it alone gives the GitHub approval that goes with a release approval of DFXswiss/agent (`github.release_review`, ADR-1821 section 7), written by the GitHub App `dfx-agent`, whose company record it must be able to open (section 13); while none is online, a release merges only when GitHub has a review already, else the person approves again;
 - it alone carries out a person's own act on GitHub with the person's connected account (`github.person_act`, [ADR-3726](../adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md)), a release past open conditions included; while none is online, the page says so when the person confirms an act, and a signed release approval waits to be sent again;
+- it alone sends the requests of an agent with full access to GitHub with its person's connected account (`github.request`, [ADR-5867](../adr/5867-an-agent-with-full-access-sends-github-any-request-its-person-may.md)); while none is online, the agent's command answers `no_device` and nothing is sent;
 - the election of the device that measures and renews an owner's subscriptions runs among the central executors
   only, for every owner a central executor is eligible for; the runner devices of the platform are no longer named in
   `quota_poll_owners` for these owners;

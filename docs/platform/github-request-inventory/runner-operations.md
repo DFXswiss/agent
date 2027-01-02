@@ -315,6 +315,12 @@ Added by #3726 (2026-12-28, after this inventory and outside its counts): the de
 - It reads nothing of a repository at GitHub: the state, the conditions and the right come from the hub's database (`POST /v1/device/requests/{id}/person-act`), and what came of the act the hub's own reader keeps.
 - When the hub knows no proven account for the record it opened, it sends the one `GET /user` of `account_check` below before the write.
 
+Added by #5867 (2027-01-02, after this inventory and outside its counts): the device request `github.request` ([ADR-5867](../adr/5867-an-agent-with-full-access-sends-github-any-request-its-person-may.md), `src/agent_runner/github/general_request.py`), sent by the central executor only, with the person's own account.
+
+- It is the one request an agent with full access asked for, a **READ** or a **WRITE** of its choice, sent once per request and never by a job, a page or a session.
+- It is the person's own act and no reading of the platform (E-93): the answer goes sealed to the agent, is not cached, and no fact, page or decision of the platform comes from it.
+- When the hub knows no proven account for the record it opened, it sends the one `GET /user` of `account_check` below first.
+
 Added by #3819 (2026-12-28, after this inventory and outside its counts): the device request `credential.check` with the kind `github` ([ADR-3819](../adr/3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md), `src/agent_runner/github/account_check.py`), sent by the central executor only, with the person's own account.
 
 - `_account` is `GET /user`, once per check: the page or the command line asks for one while the hub knows no proven account of the person, at most once per visit or command.

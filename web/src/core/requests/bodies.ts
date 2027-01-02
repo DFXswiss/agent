@@ -41,6 +41,8 @@ export const REQUEST_KINDS = [
   'github.person_act',
   // a person's agent operates a session's browser (ADR-5285)
   'browser.operate',
+  // an agent with full access reaches GitHub through its person's own account (ADR-5867)
+  'github.request',
 ] as const;
 export type RequestKind = (typeof REQUEST_KINDS)[number];
 
@@ -357,8 +359,9 @@ export function validRequestBody(kind: RequestKind, body: unknown, followUp: boo
     case 'process.profile':
     case 'terminal.attach':
     case 'browser.operate':
-      // the agent tool asks for a DFU restore (ADR-325), a profile (ADR-465), a terminal (ADR-544) and a conversation
-      // with a session's browser (ADR-5285); the web client sends none of them
+    case 'github.request':
+      // the agent tool asks for a DFU restore (ADR-325), a profile (ADR-465), a terminal (ADR-544), a conversation
+      // with a session's browser (ADR-5285) and a request to GitHub (ADR-5867); the web client sends none of them
       return false;
   }
 }
@@ -526,8 +529,9 @@ export function checkResponseBody(kind: RequestKind, body: unknown): ResponseBod
       case 'process.profile':
       case 'terminal.attach':
       case 'browser.operate':
+      case 'github.request':
         // only its failure is shown (the agent tool reads the rest; mac.restore: ADR-325 section 6b; terminal.attach:
-        // ADR-544; browser.operate: ADR-5285)
+        // ADR-544; browser.operate: ADR-5285; github.request: ADR-5867)
         return false;
     }
   })();

@@ -217,6 +217,12 @@ Paths without a directory of their own lie in `src/agent_hub/`, and line numbers
   On GitHub the person merges there with the same account.
   Set by: no decision names such a repository; [ADR-695](695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-14, means the release path.
 
+- **C5, everything GitHub offers beyond the named operations.**
+  Place: no device request carried it; the executor knew only the acts of `src/agent_runner/github/person_act.py` and the operations of a session.
+  Blocks: cancelling a run, changing the base of a pull request, comments, reviewers, tags, releases and every other action of GitHub's API without a command.
+  Set by: no decision.
+  Opened for the REST API by [ADR-5867](5867-an-agent-with-full-access-sends-github-any-request-its-person-may.md); GraphQL follows as its second part.
+
 C3 and C4 ask for the ability alone.
 The working rules on who merges into `main` without an order stay as they are (section 2).
 

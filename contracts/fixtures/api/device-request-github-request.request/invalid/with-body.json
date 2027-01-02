@@ -1,0 +1,7 @@
+{
+  "method": "POST",
+  "path": "/user/repos",
+  "account_id": 101,
+  "record_sig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+  "body": {}
+}

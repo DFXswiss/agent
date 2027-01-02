@@ -52,7 +52,7 @@
           },
           "can": {
             "type": "array",
-            "description": "the purposes the device can serve by the features it announced, computed by the hub (agent_hub.requests.purposes, E-58): github_sign_in (github.device_flow or github.operator, or an older runner that announces no github.ways), github_oauth_app (github.oauth_app), subscription_login (subscriptions), subscription_parallel (and subscriptions.parallel), subscription_screen (and vnc); none of the three while the device announced login.cli_missing (its login program is missing); program_login (login.program: the runner runs the second agent program's subscription login program.login, its login command is there); program_parallel (and login.program_options: that login takes every option of the first program's), program_screen (and vnc); release_review (github.release_review: as a central executor it gives the GitHub approval of a release through the person's own account, ADR-1821 section 7; with the query purpose release_review the hub lists central executors only)",
+            "description": "the purposes the device can serve by the features it announced, computed by the hub (agent_hub.requests.purposes, E-58): github_sign_in (github.device_flow or github.operator, or an older runner that announces no github.ways), github_oauth_app (github.oauth_app), subscription_login (subscriptions), subscription_parallel (and subscriptions.parallel), subscription_screen (and vnc); none of the three while the device announced login.cli_missing (its login program is missing); program_login (login.program: the runner runs the second agent program's subscription login program.login, its login command is there); program_parallel (and login.program_options: that login takes every option of the first program's), program_screen (and vnc); release_review (github.release_review: as a central executor it gives the GitHub approval of a release through the person's own account, ADR-1821 section 7; with the query purpose release_review the hub lists central executors only); person_act (github.person_act, ADR-3726) and github_request (github.request, ADR-5867), both the same way",
             "items": {
               "enum": [
                 "github_sign_in",
@@ -64,11 +64,12 @@
                 "program_parallel",
                 "program_screen",
                 "release_review",
-                "person_act"
+                "person_act",
+                "github_request"
               ]
             },
             "minItems": 0,
-            "maxItems": 10
+            "maxItems": 11
           },
           "in_wg": {
             "type": "boolean",

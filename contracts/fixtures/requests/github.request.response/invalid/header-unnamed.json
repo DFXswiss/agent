@@ -1,0 +1,11 @@
+{
+  "step": "done",
+  "outcome": "done",
+  "status": 200,
+  "headers": {
+    "set-cookie": "x"
+  },
+  "bytes": 0,
+  "parts": 0,
+  "truncated": false
+}

@@ -205,6 +205,7 @@ FEATURES = (
     "review.ended",
     "github.release_review",
     "github.person_act",
+    "github.request",
     "wait.self_pull",
     "mac.refusal",
     "loki.pending",
@@ -309,6 +310,8 @@ session then reads the sentence that names `review.verdict` (`operations.failure
 announced it;
 `github.person_act` - as a central executor it writes an act of a person on GitHub through that person's own account
 (`github.person_act`, ADR-3726), so the hub takes that request only for a central executor that announced it;
+`github.request` - as a central executor it sends a request of an agent with full access to GitHub through its person's
+own account (`github.request`, ADR-5867), so the hub takes that request only for a central executor that announced it;
 `wait.self_pull` - it asks for its own pull wherever it waits for one (`subagents.remote`, `_settled` and `_late`,
 ADR-1191), so the hub leaves out the `events` hint of a kind no device consumes only for such a device
 (`agent_hub.device.features.SELF_PULL`);

@@ -1,0 +1,7 @@
+{
+  "method": "POST",
+  "path": "/repos/acme/shop/issues/7/labels",
+  "body": [
+    "bug"
+  ]
+}

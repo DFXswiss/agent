@@ -1,0 +1,6 @@
+{
+  "method": "GET",
+  "path": "/user",
+  "account_id": 0,
+  "record_sig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+}

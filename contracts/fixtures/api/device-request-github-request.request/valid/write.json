@@ -1,0 +1,6 @@
+{
+  "method": "DELETE",
+  "path": "/repos/acme/shop/git/refs/heads/old",
+  "account_id": 101,
+  "record_sig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+}

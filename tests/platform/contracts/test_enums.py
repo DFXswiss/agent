@@ -397,6 +397,8 @@ ATT01_AUDIT = "attachment.stored"
 ADR106_AUDIT = "vnc.connect vnc.close"
 # ADR-5285: the conversation of a person's agent with a session's browser joined and ended (metadata only).
 ADR5285_AUDIT = "browser_operate.connect browser_operate.close"
+# ADR-5867: a request of an agent with full access to GitHub, permitted once, and what came of it.
+ADR5867_AUDIT = "github.request"
 # ADR-113 section 2 (contracts/changes/ADR-113.md): an admin set the workgroups of a company GitHub account.
 ADR113_AUDIT = "github.enablement"
 # spec 16 section 18.1 (CI-01): one step of the platform's own checks of a pull request head (or, ADR-865, of the

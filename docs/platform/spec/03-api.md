@@ -431,8 +431,8 @@ The hub is operated as exactly one process
     each of them and of the three of Codex only with `subscriptions.addresses` (ADR-1892 §6e: the runner stores a login with its address); none of the three while the device announced `login.cli_missing`, its login program is missing –,
     `program_login` – `login.program`: the runner runs Codex's login `program.login`, its login command is there; a runner that announces `login.program_options` without it lacks that command –,
     `program_parallel` – also `login.program_options`: that login takes every option of Claude Code's –, `program_screen` – also `vnc` –), `release_review` – `github.release_review`: as a central executor it gives the GitHub approval of a release with the platform's GitHub App in the name of the person who approved (ADR-1821 section 7),
-    `person_act` – `github.person_act`: as a central executor it writes an act of a person on GitHub through that person's own account (ADR-3726).
-    `?purpose=request|credential_check|github_sign_in|github_oauth_app|subscription_login|subscription_parallel|subscription_screen|program_login|program_parallel|program_screen|release_review|person_act[&org=][&wg=][&task=]`:
+    `person_act` – `github.person_act`: as a central executor it writes an act of a person on GitHub through that person's own account (ADR-3726), `github_request` – `github.request`: as a central executor it sends the requests of an agent with full access (ADR-5867).
+    `?purpose=request|credential_check|github_sign_in|github_oauth_app|subscription_login|subscription_parallel|subscription_screen|program_login|program_parallel|program_screen|release_review|person_act|github_request[&org=][&wg=][&task=]`:
     the rows in the hub's order for the purpose – the device of the task's main session first, then those that serve it (`request` and `credential_check` – `credential.check`, `mailbox.check` –: every device, but a client asks for the check of the ChatGPT subscription with `program_parallel`, whose runners know that kind;
     every other purpose: the devices that serve it), online ones, those assigned to `wg`, by device ID; `org` keeps that organization's rows –, each with `in_wg` while `wg` is given, and `preferred`: the first that serves the purpose and is online, else null (no device serves the state of a pull request: the hub keeps it, ADR-1137, ADR-1316).
     `program_login` with `org` is the login of the organization's ChatGPT subscription (`agent-platform program login --org`, ADR-1882 amendment of 2026-12-21) and is a subscription purpose here.
@@ -441,7 +441,7 @@ The hub is operated as exactly one process
     These are the devices a login or mailbox check of the organization's subscription goes to, also for an admin admitted without consent (ADR-060) or without own access to the device's workgroup.
     Without `org`, for every other purpose and for a caller that is no active admin the rows stay those of the caller's own `CK`.
     `release_review` names central executors only (like `model_access` of ADR-1027): the rows are the central executors that take device requests and announced `github.release_review`, online ones first, and `preferred` the first online one, else null; no runner device is ever named, neither of the platform nor of an organization (ADR-1821 section 7).
-    `person_act` is chosen in the same way among the central executors that announced `github.person_act` (ADR-3726).
+    `person_act` is chosen in the same way among the central executors that announced `github.person_act` (ADR-3726), and `github_request` among those that announced `github.request` (ADR-5867).
     For every other purpose but `request` a central executor that takes device requests (§4.16a, feature `central.requests`) and serves the purpose online takes the place of a platform device: it becomes `preferred` and comes first, also where none was preferred;
     a device of an organization that would be preferred keeps its place (ADR-538 §6, D-538-1).
     One rule for the web client and the agent tool (rule E-58); they keep only their check of the device's keys against the verified logs.
@@ -4660,7 +4660,8 @@ and status only and not retried; the notification stays in the app.
     `slot` (KOR-73, ADR-100 §2): the root's subject (for `claude.login` and `program.login` the subscription record it fills) – an active root is replaced only by a new root of the same user, device, kind and slot (no slot is a slot of its own), so logins of different subscriptions run side by side;
     a `telegram.link` (ADR-706 §3) differs: one open request per user on any device - its slot is the user, so a new link replaces an open one also on another device,
     and it goes only to the device of the newest main session with a device of the user's hosted orchestrator (`403 device_not_assigned` otherwise) whose runner announced the feature `telegram` (`409 peer_outdated` with `detail.devices` otherwise);
-    a `github.person_act` that has its permission to write is never replaced: it stays open for its result (ADR-3726)
+    a `github.person_act` that has its permission to write is never replaced: it stays open for its result (ADR-3726), and so does a `github.request` the hub permitted (ADR-5867);
+    a `github.request` is taken only from an agent with full access (`403 forbidden` otherwise, `401 key_revoked` for a revoked one), also as a repeat, and never as a follow-up (`400 params_invalid`)
 - Endpoint: `GET /v1/device-requests/{id}`
   - Right: user (owner)
   - Request → Response: → state + responses, and `picture {frame, envelope}` or null: the newest relayed picture of a check for humans of an active `claude.login` or `program.login`, from its arrival until the response after its own `verify`, the request's end or its expiry; else null (ADR-100 amendment of 2026-12-12; never a stored response)
@@ -4780,6 +4781,14 @@ The hub gives one permission per request, so a write whose answer was lost (`act
 The central executor answers once, `done` with the `outcome`, the GitHub `login` and `final`, and posts the same outcome beside the sealed response:
 `done`, `act_not_connected`, `act_no_access` (GitHub gives the account no right), `act_refused` (GitHub refused it, for example for a required check), `act_stale` (the pull request or its conditions moved), `act_invalid` or `act_unclear`.
 The hub keeps it in `hub.person_act` and moves the pull request's `changed_at`; what came of the act on GitHub, only the hub's own facts say.
+
+A `github.request {method, path, body?, accept?}` (ADR-5867) is one request to GitHub's REST API of an agent with full access, through its person's own connected account.
+It goes to a valid central executor only, under the rules of `github.release_review` with the feature `github.request`; the agent's own identity signs it, never the person's and never a session's.
+The executor takes it only when its own verified logs name the agent with the access `full` and none names another kind or a revocation.
+Before it sends, it asks the hub for the one permission (`POST /v1/device/requests/{id}/github-request`), and has GitHub name the account first while none is confirmed for the record.
+The answer is GitHub's, sealed to the agent: `part {index, data}` with at most 160 KiB of the body each, then the final `done {outcome, status, headers, bytes, parts, truncated}`; a body ends at 5 MiB.
+`done {outcome, reason?}` without a status says that GitHub gave no answer, and `redirect {act, parameters}` that `merge`, `ready` or `approve` does what the request asks; nothing was sent then.
+The `outcome` is one of `github.person_act`; the executor posts it beside the sealed response when the hub had permitted the request.
 
 A `model.check {kind}` and a `model.login {kind}` (ADR-1027 §3) go to a valid central executor only (`403
 device_not_assigned` for any other device, `409 conflict` `central_unavailable` without one); a `model.login` is the
@@ -7229,7 +7238,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     Audit: the generic row of the request
 - Endpoint: `GET /v1/device/requests/{id}` / `POST /v1/device/requests/{id}/responses`
   - Right: device addressed
-  - Request → Response: → envelope / `{envelope,outcome?}` → `{}`; `outcome` only with the final response to a `github.release_review` or a `github.person_act` (§4.10), each with its own codes, `400 request_invalid` at `/outcome` otherwise
+  - Request → Response: → envelope / `{envelope,outcome?}` → `{}`; `outcome` only with the final response to a `github.release_review`, a `github.person_act` or a permitted `github.request` (§4.10), each with its own codes, `400 request_invalid` at `/outcome` otherwise
 - Endpoint: `POST /v1/device/requests/{id}/picture` **(ADR-100 amendment of 2026-12-12)**
   - Right: device addressed
   - Request → Response: `{envelope}` → `{}`: the picture of a check for humans of a `claude.login` or `program.login` root (another kind or a follow-up `403 forbidden`, an ended request `403`), a response envelope sealed to the requester with `seq` = its frame (1-100) and `final` false (`400 header_invalid` otherwise);
@@ -7253,8 +7262,13 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
       `written` (the one permission was given), `replaced`, `conditions_changed`, `account_changed` (another account than the act was ordered for, or GitHub named another one for this record than the executor does), a refusal of `POST /v1/orgs/{org}/person-acts`, `rights_lost` (the person left the organization or, for a release, its workgroup).
       For a release also `cancelled`, `expired`, the fact that moved (`stale_head`, `stale_base`, `stale_tree`) or what the merge executor refuses before its own merge (`release_unapproved`, `release_untrusted`, `release_expired`, `release_stale`, `review_facts_missing`)
     - no audit row of its own
+- Endpoint: `POST /v1/device/requests/{id}/github-request` **(new, ADR-5867)**
+  - Right: device addressed, a valid central executor (`404 not_found` otherwise), an active request of the kind `github.request` (`403 forbidden` otherwise, and when the agent lost its full access)
+  - Request → Response: `{method, path, account_id, record_sig}` → `{state, reason}`: whether it may send the request now; `path` comes without its query
+    - `state` `send`: exactly once, recorded in `hub.device_request.permitted_at` with the audit row `github.request` and, for every method but `GET` and `HEAD`, the notice `github_request` of the person
+    - `state` `ended`: nothing is sent, for `reason` `permitted` (the one permission was given) or `account_unconfirmed` (GitHub named no account for exactly this record; the executor has it named and asks again)
 - Endpoint: `POST /v1/device/requests/{id}/github-account` **(new, ADR-3819)**
-  - Right: device addressed, a valid central executor (`404 not_found` otherwise), an active request of the kind `credential.check` or `github.person_act` (`403 forbidden` otherwise)
+  - Right: device addressed, a valid central executor (`404 not_found` otherwise), an active request of the kind `credential.check`, `github.person_act` or `github.request` (`403 forbidden` otherwise)
   - Request → Response: `{account_id, record_sig}` → `{}`: the account GitHub named for the token of the requester's own record, and the signature of that record; it becomes the person's account and is proven for this record (`hub.github_account.proof_account`, `proof_record`, `proof_sig`), and the audit row `request.write` commits with it.
     `409 conflict` reason `credential_changed` when that record is not the person's present one any more: nothing changes.
     What the person named within 15 minutes before and was not read for this account shows `outside.waiting` true and is read again by the job `personacts.pulls`

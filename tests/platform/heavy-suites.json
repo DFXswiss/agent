@@ -994,6 +994,7 @@
       "kind": "platform",
       "paths": [
         "tests/platform/hub/requests/",
+        "tests/platform/hub/githubrequests/",
         "tests/platform/hub/support/"
       ]
     },

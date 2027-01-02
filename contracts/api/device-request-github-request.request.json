@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-request-github-request.request.json",
+  "title": "POST /v1/device/requests/{id}/github-request request",
+  "description": "Body of POST /v1/device/requests/{id}/github-request (03-api.md section 6.1, ADR-5867): what the central executor is about to send to GitHub for the agent of this github.request - the method and the path without its query, which the audit keeps, never a body - with the number of the GitHub account the person's record names and record_sig, the signature of exactly the record the executor opened.",
+  "type": "object",
+  "properties": {
+    "method": {
+      "type": "string",
+      "enum": [
+        "GET",
+        "HEAD",
+        "POST",
+        "PUT",
+        "PATCH",
+        "DELETE"
+      ]
+    },
+    "path": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2048,
+      "pattern": "^/[!-~]*$"
+    },
+    "account_id": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "record_sig": {
+      "$ref": "../common.json#/$defs/b64u_64"
+    }
+  },
+  "required": [
+    "method",
+    "path",
+    "account_id",
+    "record_sig"
+  ],
+  "additionalProperties": false
+}

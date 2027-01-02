@@ -1172,6 +1172,7 @@ That also serves a support person (ADR-096): while the release lasts, they see t
 | `POST /v1/orgs/{org}/person-acts` (RA-06), with the locks of section 3.5 | the person | read |
 | `POST /v1/orgs/{org}/pulls/{owner}/{name}/{number}/rules-release`, also as `github.release_rules` (RA-06, ADR-4767) | the person | read |
 | `POST /v1/device/requests/{id}/person-act` (RA-06), the same locks, before `written_at` is set | the person of the act | read |
+| `POST /v1/device/requests/{id}/github-request` (ADR-5867) | no decision: GitHub judges the person's own account, and the platform adds nothing it knows | none |
 | every read route and every way out (section 6) | the person, or the session's workgroup | read |
 
 ### 3.5 A removal holds from its commit

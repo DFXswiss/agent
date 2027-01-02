@@ -480,6 +480,7 @@ Every other key of the user is closed before anything is relayed unless it prese
 A person's own act on GitHub ([ADR-3726](../adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md), [ADR-3819](../adr/3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md)) is not an agent's own yet, a defect to be opened (ADR-4749 C1).
 An agent of the person asks for one (`POST /v1/orgs/{org}/person-acts` with `request` null, an entry of `ORCHESTRATOR_EXCEPTIONS`), the person confirms exactly it, and their browser signs the device request `github.person_act`; without that confirmation the hub answers `403 forbidden` (`human_only`).
 `POST /v1/orgs/{org}/person-pulls`, `GET /v1/orgs/{org}/person-acts/{act}` and `PUT /v1/me/github-account` are admitted to the person's own agents.
+Everything else GitHub's REST API offers, an agent with full access asks for itself with `agent-platform github request` ([ADR-5867](../adr/5867-an-agent-with-full-access-sends-github-any-request-its-person-may.md)): it signs the device request `github.request` with its own key, and no confirmation of the person is needed.
 An agent's name of an account proves nothing: for a repository the hub does not keep, GitHub names the account to the central executor before anything is read or shown.
 The three that change something refuse an agent paired to a session (`mode_needs_instruction`).
 The release of a pull request that changes rules documents ([ADR-4767](../adr/4767-rules-documents-change-alone-and-with-an-admins-release.md), `POST /v1/orgs/{org}/pulls/{owner}/{name}/{number}/rules-release`) the person's own agents pass on: a local agent and the hosted orchestrator with `pr release-rules`, the hosted orchestrator also with the operation `github.release_rules`.
@@ -1458,7 +1459,8 @@ written or deleted, admin or platform invitation created, device request sent โ€
 a notification `agent.account_change` (`org_id` null, `ref` = `<action>:<acting agent>:<target>`) for the user, and so
 does the confirmation of a remote pairing by a browser session (`agent_paired_remote::<new agent>`, ADR-067) and a
 further passkey added by a browser session (`passkey_added::<passkey>`, `04-crypto.md` ยง5.6) and an act an agent
-proved with its own key (`agent_act:<acting agent>:<act>:<target>`, ADR-4880); the
+proved with its own key (`agent_act:<acting agent>:<act>:<target>`, ADR-4880) and a request to GitHub that may change
+something (`github_request:<acting agent>:<device request>`, ADR-5867); the
 list returns these rows only to clients that ask with `?account=1` (old web clients never see the new kind).
 Account
 audit: `GET /v1/me/audit` lists the user's account-level audit rows (agent pairing, claim, revocation, passkeys,

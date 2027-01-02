@@ -875,6 +875,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "github.release_review",
                         "github.person_act",
                         "browser.operate",
+                        "github.request",
                         "github.pull_status",
                     ],
                 }
@@ -904,6 +905,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "github.release_review",
                         "github.person_act",
                         "browser.operate",
+                        "github.request",
                         "github.pull_status",
                     ],
                 }
@@ -933,6 +935,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "github.release_review",
                         "github.person_act",
                         "browser.operate",
+                        "github.request",
                         "github.pull_status",
                     ],
                 }
@@ -962,6 +965,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "github.release_review",
                         "github.person_act",
                         "browser.operate",
+                        "github.request",
                         "github.pull_status",
                     ],
                 }
@@ -991,6 +995,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "github.release_review",
                         "github.person_act",
                         "browser.operate",
+                        "github.request",
                         "github.pull_status",
                     ],
                 }
@@ -1170,6 +1175,34 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "seconds": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
         },
         "required": ["source", "lane", "identity", "resource", "held", "seconds"],
+    },
+    "github.request": {
+        "properties": {
+            "event": [{"type": "string", "enum": ["permitted", "ended"]}],
+            "method": [
+                {"type": "string", "enum": ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]},
+                {"type": "null"},
+            ],
+            "path": [{"type": "string", "minLength": 1, "maxLength": 256}, {"type": "null"}],
+            "part": [{"type": "integer", "minimum": 1, "maximum": 8}],
+            "parts": [{"type": "integer", "minimum": 1, "maximum": 8}],
+            "outcome": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "done",
+                        "act_not_connected",
+                        "act_no_access",
+                        "act_refused",
+                        "act_stale",
+                        "act_invalid",
+                        "act_unclear",
+                    ],
+                },
+                {"type": "null"},
+            ],
+        },
+        "required": ["event", "method", "path", "part", "parts", "outcome"],
     },
     "github_hook.create": {
         "properties": {

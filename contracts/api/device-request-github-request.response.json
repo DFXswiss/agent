@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-request-github-request.response.json",
+  "title": "POST /v1/device/requests/{id}/github-request response",
+  "description": "Whether the central executor may send its github.request to GitHub now (ADR-5867). state send: exactly once, recorded before this answer with the agent and the person. ended: nothing is sent, for reason: account_unconfirmed while GitHub did not name this account for this record, after which the executor asks GitHub and then once more here; permitted when the request had its permission before.",
+  "type": "object",
+  "properties": {
+    "state": {
+      "type": "string",
+      "enum": [
+        "send",
+        "ended"
+      ]
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "account_unconfirmed",
+            "permitted"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "state",
+    "reason"
+  ],
+  "additionalProperties": false
+}

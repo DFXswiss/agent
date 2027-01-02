@@ -34,6 +34,7 @@
   "text.agent.device_request": "Agent “{agent}” sent a request to an execution device",
   "text.agent.agent_paired_remote": "An AI agent on another computer (“{agent}”) became one of your orchestrators",
   "text.agent.agent_act": "Agent “{agent}” confirmed something with its own key that otherwise needs your passkey",
+  "text.agent.github_request": "Agent “{agent}” sent GitHub a request with your GitHub account that may have changed something",
   "text.agent.unknown": "Agent “{agent}” changed your account",
   "unnamed.agent": "unknown",
   "text.task.attention": "Task “{task}” needs your attention",

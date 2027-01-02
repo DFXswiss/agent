@@ -1,0 +1,9 @@
+{
+  "event": "permitted",
+  "method": "POST",
+  "path": "/user/repos",
+  "part": 1,
+  "parts": 1,
+  "outcome": null,
+  "body": "x"
+}

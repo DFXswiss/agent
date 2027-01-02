@@ -1,0 +1,7 @@
+{
+  "method": "GET",
+  "path": "/user",
+  "headers": {
+    "authorization": "x"
+  }
+}

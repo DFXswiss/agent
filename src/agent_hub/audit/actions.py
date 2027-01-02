@@ -350,6 +350,7 @@ AUDIT_ACTIONS = frozenset(
         "github.enablement",
         "github.installation",
         "github.head_read_installation",
+        "github.request",  # ADR-5867: a request of an agent with full access to GitHub, permitted once and its outcome
         "agent.confirm",
         "agent.handover",
         "session.orchestrator",

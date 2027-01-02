@@ -793,7 +793,41 @@ class GitHubClient:
             raise self._limited(wait)
         return lane
 
-    async def _send(self, request: httpx.Request, limit: int) -> tuple[int, httpx.Headers, bytes]:
+    async def whole(
+        self, method: str, target: str, *, body: Mapping[str, object] | None, accept: str | None, limit: int
+    ) -> tuple[int, httpx.Headers, bytes]:
+        """One request exactly as asked and GitHub's answer whatever its status, for the general request of an agent
+        with full access (`general_request`, ADR-5867): never from the cache, never repeated, no redirect followed, and
+        no answer raised as a refusal. `target` is the path with its query. The answer's body holds more than `limit`
+        bytes when GitHub's was longer, and ends there. The caller judges the request with `outgoing` first.
+        `GitHubError` only where GitHub gave no answer or the budget of the account admits no read."""
+        path = target.partition("?")[0]
+        resource, endpoint = resource_of(self.api_url + path), self._endpoint(method, self.api_url + path)
+        repo, write = quota.repo_of(path), method in WRITE_METHODS
+        lane = self._admit(resource, "GET" if not write else method)
+        await self._gate_wait(resource, lane)
+        headers = {**self._headers(), **({} if accept is None else {"Accept": accept})}
+        content = None
+        if body is not None:
+            content = json.dumps(body, separators=(",", ":")).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        request = self._client.build_request(method, self.api_url + target, headers=headers, content=content)
+        if write:
+            self.cache.written(repo, path)
+            quota.wrote()
+        try:
+            status, answered, raw = await self._send(request, limit, cut=True)
+        finally:
+            if write:  # as `request`: a read begun meanwhile is stale as well
+                self.cache.written(repo, path)
+        self._note_limit(answered, resource)
+        self.count(resource, endpoint, "counted")
+        self.gate.budget(resource).spend(*quota.CALLER.get(), lane=lane)
+        return status, answered, raw
+
+    async def _send(self, request: httpx.Request, limit: int, *, cut: bool = False) -> tuple[int, httpx.Headers, bytes]:
+        """The answer of one request; a body above `limit` is `invalid_response`, or ends there with `cut` (then it is
+        longer than `limit`)."""
         try:
             response = await self._client.send(request, stream=True)
             try:
@@ -801,9 +835,11 @@ class GitHubClient:
                 size = 0
                 async for chunk in response.aiter_bytes():
                     size += len(chunk)
-                    if size > limit:
+                    if size > limit and not cut:
                         raise GitHubError("invalid_response", status=response.status_code)
                     chunks.append(chunk)
+                    if size > limit:
+                        break
             finally:
                 await response.aclose()
         except httpx.HTTPError as error:

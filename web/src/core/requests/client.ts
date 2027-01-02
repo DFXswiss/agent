@@ -112,7 +112,9 @@ export type Capability =
   /** The GitHub approval of a release (`github.release_review`, ADR-1821 section 7). */
   | 'release_review'
   /** An act of the person on GitHub through their own account (`github.person_act`, ADR-3726). */
-  | 'person_act';
+  | 'person_act'
+  /** A request of the person's agent with full access to GitHub (`github.request`, ADR-5867). */
+  | 'github_request';
 
 /**
  * What the hub chooses a device for (`purpose` of `GET /v1/me/devices`); `credential_check` for `credential.check` and

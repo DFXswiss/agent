@@ -1,0 +1,19 @@
+{
+  "description": "Endpoint added by ADR-5867 (contracts/changes/ADR-5867.md): a request of an agent with full access to GitHub.",
+  "rights": [
+    "device_addressed"
+  ],
+  "auth": [
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/device/requests/{id}/github-request",
+      "rights": [
+        "device_addressed"
+      ],
+      "section": "6.1"
+    }
+  ]
+}
