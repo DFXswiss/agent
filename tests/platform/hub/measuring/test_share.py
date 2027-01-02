@@ -15,7 +15,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.capacity import disk
+from agent_hub.capacity import disk, starts
 from agent_hub.ciplace import store as ciplace
 from agent_hub.device.features import RUN_PLACED, WORK_PLACED
 from agent_hub.device.runner_version import KEPT_DISK_VERSION
@@ -278,9 +278,11 @@ def session(scene: Moves, device: Actor) -> str:
 
 
 def waits_for_the_bound(scene: Moves, device: Actor, ask: Callable[[], dict[str, Any]]) -> dict[str, Any]:
-    """The first answer after `share.WAITED` to a start that asks every minute; until then it waits."""
+    """The first answer after `share.WAITED` to a start that asks every minute; until then it waits, a placed run as
+    `unplaced` with a reason the backstop never ends (`starts.BOUNDED`)."""
     for _ in range(int(share.WAITED / timedelta(minutes=1))):
-        assert ask()["state"] == "waiting"
+        answer = ask()
+        assert answer["state"] == "waiting" or answer == {"state": "unplaced", "reason": starts.BUSY}
         later(scene, timedelta(minutes=1))
         only(scene, device)
     return ask()
