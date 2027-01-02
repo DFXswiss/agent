@@ -583,9 +583,76 @@ def test_a_lost_rerun_waits_while_nobody_knows_the_red_attempts(end: str, unknow
     assert late.step != "rerun"  # the longest wait ends it
 
 
-def _rerun_given() -> tuple[machine.Facts, State]:
-    """A red head of two runs after both reviews, and its state with the delivered job `rerun` for them."""
+PENDING: dict[str, Any] = {"ci": "pending", "rerun": (), "wait": (machine.CHECKS_PENDING, None, ())}
+HELD: dict[str, Any] = {**PENDING, "wait": (machine.CHECKS_HELD, None, ())}
+
+
+@pytest.mark.parametrize("end", ["lost", "gone"])
+def test_a_lost_rerun_is_held_before_review_1_while_the_checks_are_pending(end: str) -> None:
+    """Red on the old state: Review 1 was ordered in its place, and the retry never came."""
+    red, given = _rerun_given(review1=None, review2=None)
+    ended: dict[str, Any] = {end: True}
+    red = replace(red, **ended)
+    pending = replace(red, **PENDING)
+    held = step(pending, given, 20 * MINUTE)
+    assert (order_of(held).id, held.step, held.wait_reason) == (order_of(given).id, "rerun", machine.RERUN_PENDING)
+    assert (held.wait_until, State.of(held.json(NOW))) == (NOW + machine.CHECKS_WAIT, held)
+    again = order_of(step(red, held, 25 * MINUTE))
+    assert (again.kind, again.reoffered, again.runs) == ("rerun", 1, ((5, 1), (6, 1)))
+    late = step(pending, held, machine.CHECKS_WAIT + MINUTE)
+    assert order_of(late).kind == "review_1"  # the longest wait ends it
+
+
+def test_a_rerun_is_left_to_the_next_session_before_review_1() -> None:
+    """Red on the old state: Review 1 took the place of the job within the first 15 minutes of that session."""
+    red, given = _rerun_given(review1=None, review2=None)
+    pending = replace(red, **PENDING)
+    for found, until in (
+        (replace(pending, lost_at=NOW + 25 * MINUTE), NOW + 25 * MINUTE),
+        (replace(pending, starting=True), NOW + machine.CHECKS_WAIT),
+    ):
+        kept = step(found, given, 16 * MINUTE)
+        assert (order_of(kept).id, kept.step, kept.wait_until) == (order_of(given).id, "rerun", until)
+
+
+@pytest.mark.parametrize("end", ["lost", "gone"])
+def test_the_checks_of_a_held_rerun_get_no_second_six_hours(end: str) -> None:
+    """Red on the old state: the step `checks` began its own six hours after those of the job."""
+    red, given = _rerun_given()
+    ended: dict[str, Any] = {end: True}
+    pending = replace(red, **PENDING, **ended)
+    held = step(pending, given, 20 * MINUTE)
+    assert held.checks_since == NOW  # the delivery of the job
+    late = order_of(step(pending, held, machine.CHECKS_WAIT + MINUTE))
+    assert (late.kind, late.reason) == ("ask", machine.CHECKS_REASON)
+    # checks nothing makes green by itself keep their shorter wait. Red on the old state: six hours as well
+    stuck = step(replace(pending, **HELD), held, 30 * MINUTE)
+    assert (stuck.step, stuck.stuck_since) == ("checks", NOW + 30 * MINUTE)
+    asked = order_of(step(replace(pending, **HELD), stuck, 30 * MINUTE + machine.LIGHT_WAIT + MINUTE))
+    assert (asked.kind, asked.reason) == ("ask", machine.CHECKS_REASON)
+
+
+@pytest.mark.parametrize("end", ["lost", "gone"])
+def test_what_brings_a_new_head_goes_before_a_held_rerun(end: str) -> None:
+    """The retry of a head that is replaced anyway is worth no wait."""
+    red, given = _rerun_given(review1=None, review2=None)
+    ended: dict[str, Any] = {end: True}
+    pending = replace(red, **PENDING, **ended)
+    held = step(pending, given, 20 * MINUTE)
+    defects = machine.Review(machine.DEFECTS, 51, NOW)
+    for found, kind in (
+        (replace(pending, mergeable="conflict"), "conflict"),
+        (replace(pending, review1=defects), "fix_review"),
+        (replace(pending, unfit=True), "ask"),
+    ):
+        assert order_of(step(found, held, 25 * MINUTE)).kind == kind
+
+
+def _rerun_given(**changes: Any) -> tuple[machine.Facts, State]:
+    """A red head of two runs after both reviews, and its state with the delivered job `rerun` for them; `changes` of
+    its facts."""
     red = led(review1=clean(1), review2=clean(2), ci="failure", rerun=((5, 1), (6, 1)), helpers_read=True)
+    red = replace(red, **changes)
     return red, delivered(step(red, State()))
 
 

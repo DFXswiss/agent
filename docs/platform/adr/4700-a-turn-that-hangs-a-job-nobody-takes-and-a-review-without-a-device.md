@@ -93,6 +93,10 @@ There is no feature switch.
       When another check is red beside its runs the head can have no retry any more, so its fix follows at once, whichever attempt is red.
       While a check runs, the facts are stale or a read of the triage failed (`unread`), nobody knows the attempt: the job waits for the next facts, at the latest until six hours after its delivery (`CHECKS_WAIT`).
     - While a job `rerun` is left to the successor, or waits for a check run or that proof before it is offered again, neither `fix_checks` nor the wait for the checks takes its place (`machine._rerun_left`).
+      While nobody knows the result of the checks no review takes it either, also when Review 1 of the head is still missing (`machine._rerun_held`).
+      Only what brings a new head anyway goes first: a conflict, a review with defects, and migrations that no longer fit the base.
+      Checks that are held or have no run end that wait, and the 15 minutes for them begin (`LIGHT_WAIT`).
+      The wait counts as the head's wait for its checks from the delivery of the job, so no second six hours follow it.
     - A review that may be its answer still holds a review job, and 15 minutes after its end: one the hub ties to the pull request, or one it can tie to none that was created before those first 15 minutes were over.
     - A review created until the result of Review 1 is no answer to a job for Review 2, so neither one that runs on nor its operations hold a lost Review 2; the list of open pull requests shows the same.
     - A job that writes the head waits for the work of its pull request, for a subagent started for it and for a turn of the successor that may be on it.

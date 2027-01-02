@@ -275,9 +275,9 @@ async def triage(
 ) -> dict[str, Any]:  # fmt: skip
     """`stale`, `red`, `checks`, `rerun`, `going` and `unread` of the head (module docstring); `ran` the names
     `ran_state` leaves out, `ignored` the suites of the ignored workflows (None: they did not read), `lifecycle` the
-    state of the lifecycle's required workflows (None: it requires none; `failure` when their runs did not read) and `names` its
-    required checks, as auto-merge's `checks` fact takes them - the required checks over the runs without the `stale`
-    ones."""
+    state of the lifecycle's required workflows (None: it requires none; `failure` when their runs did not read) and
+    `names` its required checks, as auto-merge's `checks` fact takes them - the required checks over the runs without
+    the `stale` ones."""
     kinds_found, missed = await kinds(read, repo, head, head_runs, verdicts)
     stale = {ident for ident, kind in kinds_found.items() if kind == STALE}
     kept = [run for run in head_runs if run.get("id") not in stale]
