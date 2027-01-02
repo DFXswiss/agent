@@ -11,13 +11,17 @@ again outside the timer. The notice record the guard's sweep writes with an orde
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
 import psycopg
 import pytest
 
+from agent_hub.attention import jobs as attention_jobs
+from agent_hub.attention import store as attention_store
+from agent_hub.attention.derive import BEFORE_4759
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.http import maximum
@@ -301,8 +305,10 @@ def test_taking_back_the_orders_of_former_tasks_stays_below_the_maximum(
 def test_the_open_pull_notices_stay_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The routes of the module docstring, with the head of every listed order `EARLIER` orders long (`_history`): the
+    last one is the late report of an order the guard retired meanwhile, which gives the order its session back."""
     _seed(ops, owner, monkeypatch)
-    _orders(ops, owner)
+    _history(owner, _orders(ops, owner), ops.device.id)
     owner.execute("ANALYZE hub.core_pull_order")
     # the seed's checkpoints and autovacuum before the first timed call (`tests/platform/hub/quiet.py`, CONTRIBUTING)
     quiet(migrated_db, *(f"hub.{table}" for table in (*SEEDED, *ORDERS_SEEDED)))
@@ -341,6 +347,11 @@ def test_the_open_pull_notices_stay_below_the_maximum(
         "POST /v1/device/notices/{id} pull delivered (retired)": (post("delivered", "delivered", taken_back), retired),
     }
     _measure(ops, monkeypatch, routes)
+    late = ops.desk.rows(
+        "SELECT session_id::text, retired_session, delivered_at IS NOT NULL FROM hub.core_pull_order WHERE id = %s",
+        taken_back["id"],
+    )
+    assert late == [(taken_back["session_id"], None, True)]
 
 
 RECORDS = 200_000
@@ -423,3 +434,219 @@ def test_the_notice_record_of_the_sweep_stays_below_the_maximum(
         repo,
     )
     assert stored == [(["told", "review2_model"], None, CALLS), (["waits_for_person"], "dev-one", CALLS)]
+
+
+_OWN = (
+    " FROM hub.core_pull_order o WHERE o.repo_id = %s AND o.kind = 'notice' AND o.next_step IS NOT NULL"
+    " AND o.delivered_at IS NULL AND o.retired_at IS NULL"
+)
+"""The one notice `_orders` put on offer for each of its pull requests, before a scene below adds to it."""
+
+
+def _history(owner: psycopg.Connection[Any], repo: str, device: object) -> None:
+    """`EARLIER` orders, one an hour, before the one on offer at the head of each of the `ORDERS` pull requests, to the
+    same session: every other one handed, the rest retired before the device took them (ADR-1517 section 10)."""
+    owner.execute(
+        "INSERT INTO hub.core_pull_order (id, org_id, repo_id, number, head_sha, task_id, kind, ordered_at, next_step,"
+        " session_id, delivered_at, delivered_by, retired_at, retired_session) SELECT gen_random_uuid(), e.org_id,"
+        " e.repo_id, e.number, e.head_sha, e.task_id, 'notice', e.at, e.next_step,"
+        " CASE WHEN e.handed THEN e.session_id END, CASE WHEN e.handed THEN e.at END,"
+        " CASE WHEN e.handed THEN %s::uuid END, CASE WHEN NOT e.handed THEN e.at + interval '20 minutes' END,"
+        " CASE WHEN NOT e.handed THEN e.session_id END FROM (SELECT o.*, mod(n, 2) = 0 AS handed,"
+        f" o.ordered_at - make_interval(hours => n) AS at FROM generate_series(1, %s) n, LATERAL (SELECT *{_OWN}) o) e",
+        (device, EARLIER, repo),
+    )
+
+
+EARLIER_HEADS = 50
+"""The heads before the present one of each pull request with a recorded silence, each with a handed notice and the
+order `unheard` of a silence that ended."""
+
+
+def _silences(ops: Ops, owner: psycopg.Connection[Any], repo: str) -> None:
+    """A recorded silence of every session of `_orders` (ADR-1517 section 10, "A silent device"): the order `unheard` at
+    the present head, which began with the notice on offer there, after `_history` and `EARLIER_HEADS` earlier heads.
+    Then the guard retires that notice, the newest one of the session, for the first half of the pull requests, so the
+    silence goes on; the device takes it for the other half, which ends the silence."""
+    _history(owner, repo, ops.device.id)
+    owner.execute(
+        "INSERT INTO hub.core_pull_order (id, org_id, repo_id, number, head_sha, task_id, kind, session_id, ordered_at,"
+        " silent_since) SELECT gen_random_uuid(), o.org_id, o.repo_id, o.number, o.head_sha, o.task_id, 'unheard',"
+        f" o.session_id, o.ordered_at + interval '1 minute', o.ordered_at{_OWN}",
+        (repo,),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_order (id, org_id, repo_id, number, head_sha, task_id, kind, session_id, ordered_at,"
+        " silent_since, delivered_at, delivered_by) SELECT gen_random_uuid(), e.org_id, e.repo_id, e.number,"
+        " lpad(to_hex(e.number * 1000000 + k), 40, '0'), e.task_id, v.kind, e.session_id, e.at,"
+        " CASE WHEN v.kind = 'unheard' THEN e.at END, CASE WHEN v.kind = 'notice' THEN e.at END,"
+        " CASE WHEN v.kind = 'notice' THEN %s::uuid END FROM (VALUES ('notice'), ('unheard')) v(kind),"
+        " (SELECT o.*, k, o.ordered_at - make_interval(hours => %s + k) AS at FROM generate_series(1, %s) k,"
+        f" LATERAL (SELECT *{_OWN}) o) e",
+        (ops.device.id, EARLIER, EARLIER_HEADS, repo),
+    )
+    ops.desk.execute(
+        "UPDATE hub.core_pull_order o SET retired_at = o.ordered_at + interval '20 minutes',"
+        " retired_session = o.session_id, session_id = NULL WHERE o.id IN (SELECT o.id"
+        f"{_OWN} AND o.number <= %s)",
+        repo,
+        ORDERS // 2,
+    )
+    ops.desk.execute(
+        "UPDATE hub.core_pull_order o SET delivered_at = o.ordered_at + interval '20 minutes', delivered_by = %s"
+        f" WHERE o.id IN (SELECT o.id{_OWN})",
+        ops.device.id,
+        repo,
+    )
+
+
+Read = tuple[str, Callable[[Any], object], object]
+"""A read of the guard: its name, what it asks a connection, and what it must answer."""
+
+
+def _within_the_maximum(pool: Any, reads: Sequence[Read]) -> None:
+    """Every one of `CALLS` calls of each read below the maximum, each in a transaction of its own with the wait for the
+    pool's connection (ADR-1191 section 6), and with the answer the scene gives."""
+    for name, read, expected in reads:
+        spent: list[float] = []
+        for _ in range(CALLS):
+            started = time.perf_counter()
+            with transaction(pool) as connection:
+                found = read(connection)
+            spent.append(time.perf_counter() - started)
+            assert found == expected, name
+        spent.sort()
+        print(f"\n{name}: median {spent[CALLS // 2] * 1000:.1f} ms, max {spent[-1] * 1000:.1f} ms over {CALLS} calls")
+        assert spent[-1] < BOUND_S, f"{name} took {spent[-1] * 1000:.1f} ms"
+
+
+@pytest.mark.timing
+def test_the_reads_of_a_recorded_silence_stay_below_the_maximum(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """Both variants of the time since which a device is silent (`wakes.silent`) on the scene of `_silences`, where the
+    lookup of the newest notice runs: the guard's own at any head (`wakes.silent_since`), and the one of the present
+    head alone, then within the inputs of the attention record (`attention.store.read_inputs_all`, as many tasks as one
+    report derives) and within the look of the minute job at every such record (`attention.jobs._RECHECK`). Each for a
+    silence that goes on and for one that ended, which reads on past every order `unheard` of the task."""
+    repo = _orders(ops, owner)
+    attention_jobs.backfill(ops.hub.app.state.hub)
+    found = ops.desk.rows(f"SELECT o.task_id, o.session_id, o.ordered_at{_OWN} ORDER BY o.number", repo)
+    told = [(UUID(str(task)), UUID(str(session)), since) for task, session, since in found]
+    assert len(told) == ORDERS
+    _silences(ops, owner, repo)
+    ops.desk.execute(
+        "UPDATE hub.task_attention a SET category = 'blocked', reason = 'pulls_unheard', need = NULL,"
+        " ref_kind = 'session', ref_id = s.id FROM hub.session s WHERE s.task_id = a.task_id AND s.id = ANY(%s)",
+        [session for _task, session, _since in told],
+    )
+    quiet(migrated_db, *(f"hub.{name}" for name in (*ORDERS_SEEDED, "task", "task_attention", "session")))
+    now = _now(ops) + LATER
+    silent, ended = told[: ORDERS // 2], told[ORDERS // 2 :]
+    (task, session, since), (heard_task, heard, _) = silent[0], ended[0]
+    present = "SELECT " + wakes.silent("%(task)s", "%(session)s")
+    old = sorted(BEFORE_4759)
+    asked = {
+        "categories": [entry[0] for entry in old],
+        "reasons": [entry[1] for entry in old],
+        "told": list(attention_jobs.TOLD),
+    }
+
+    def at_the_head(of: UUID, by: UUID) -> Callable[[Any], object]:
+        return lambda connection: connection.execute(present, {"task": of, "session": by}).fetchone()
+
+    def inputs(tasks: list[UUID]) -> Callable[[Any], object]:
+        def read(connection: Any) -> object:
+            answers = attention_store.read_inputs_all(connection, tasks, now)
+            return [answers[one].inputs.pulls_unheard for one in tasks]
+
+        return read
+
+    def recheck(connection: Any) -> object:
+        rows = connection.execute(attention_jobs._RECHECK, asked).fetchall()
+        return {one for one, by_event in rows if by_event}
+
+    _within_the_maximum(
+        ops.hub.pool,
+        (
+            ("wakes.silent_since", lambda connection: wakes.silent_since(connection, task, session), since),
+            ("wakes.silent_since (ended)", lambda connection: wakes.silent_since(connection, heard_task, heard), None),
+            ("wakes.silent at the present head", at_the_head(task, session), (since,)),
+            ("wakes.silent at the present head (ended)", at_the_head(heard_task, heard), (None,)),
+            ("attention inputs (silent)", inputs([one[0] for one in silent]), [one[2] for one in silent]),
+            ("attention inputs (ended)", inputs([one[0] for one in ended]), [None] * len(ended)),
+            (f"attention.recheck ({ORDERS} records)", recheck, {one[0] for one in ended}),
+        ),
+    )
+
+
+CROWD = "f" * 40
+"""The head of `_crowd`, which only orders of other tasks name."""
+EACH, ROWS = 200, 20
+"""The orders of each of the other `ORDERS` - 1 tasks at that head, and the marks of refused rows each keeps."""
+
+
+def _crowd(owner: psycopg.Connection[Any], repo: str, device: object) -> None:
+    """At the head `CROWD` of pull request 1 `EACH` notices of every task but its own, to their resting sessions: every
+    other one handed, the rest on offer. Each names a new Review 2, a next step and `ROWS` refused rows, so every lookup
+    of the head finds orders it has to tell from those of the asked task."""
+    owner.execute(
+        "INSERT INTO hub.core_pull_order (id, org_id, repo_id, number, head_sha, task_id, kind, session_id, ordered_at,"
+        " next_step, review2_model, refused, delivered_at, delivered_by) SELECT gen_random_uuid(), o.org_id, o.repo_id,"
+        " 1, %s, o.task_id, 'notice', o.session_id, o.ordered_at - make_interval(mins => n), o.next_step,"
+        " 'invented-model', m.marks, CASE WHEN mod(n, 2) = 0 THEN o.ordered_at END,"
+        " CASE WHEN mod(n, 2) = 0 THEN %s::uuid END FROM generate_series(1, %s) n,"
+        " (SELECT array_agg(md5('row ' || i)) AS marks FROM generate_series(1, %s) i) m,"
+        f" LATERAL (SELECT *{_OWN} AND o.number > 1) o",
+        (CROWD, device, EACH, ROWS, repo),
+    )
+
+
+@pytest.mark.timing
+def test_the_lookups_at_a_head_of_other_tasks_stay_below_the_maximum(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """What the guard asks of the orders of one head (`store._TOLD_REVIEW2`, `store._NEWEST_ORDER`, `store._HAD`,
+    `store._OFFERED`), where the head has `EACH` orders of each of the other tasks and none of the asked one (`_crowd`):
+    nothing is found, so each lookup reads past all of them. The same for a task with orders there."""
+    repo = _orders(ops, owner)
+    found = ops.desk.rows(f"SELECT o.task_id, o.session_id{_OWN} AND o.number <= 2 ORDER BY o.number", repo)
+    (task, session), (other, other_session) = ((UUID(str(one)), UUID(str(two))) for one, two in found)
+    _crowd(owner, repo, ops.device.id)
+    quiet(migrated_db, *(f"hub.{name}" for name in (*ORDERS_SEEDED, "task", "session")))
+    with ops.hub.pool.connection() as connection:
+        own = store.read_pull(connection, UUID(repo), 1)
+    assert own is not None
+    assert own.task_id == task
+    pull = replace(own, head_sha=CROWD, refused=(("row 1", "ignore_own_task"),))
+    both = (store.NOTICE, store.START)
+
+    def newest(kinds_: tuple[str, ...], **of: UUID) -> Callable[[Any], object]:
+        return lambda connection: store._newest_order(connection, pull, kinds_, **of) is not None
+
+    def had(of: UUID) -> Callable[[Any], object]:
+        place = (pull.repo_id, pull.number, pull.head_sha, list(both), None, None, of, of)
+        return lambda connection: len(connection.execute(store._HAD, place).fetchall())
+
+    def offered(of: UUID) -> Callable[[Any], object]:
+        place = (list(store.TURN_ENDED), pull.repo_id, pull.number, pull.head_sha, of)
+        return lambda connection: len(connection.execute(store._OFFERED, place).fetchall())
+
+    _within_the_maximum(
+        ops.hub.pool,
+        (
+            ("_TOLD_REVIEW2 (none)", lambda connection: store._told_review2(connection, pull, task), False),
+            ("_TOLD_REVIEW2", lambda connection: store._told_review2(connection, pull, other), True),
+            ("_NEWEST_ORDER of the task (none)", newest(both, task=task), False),
+            ("_NEWEST_ORDER of the task", newest(both, task=other), True),
+            ("_NEWEST_ORDER of the session (none)", newest(both, session=session), False),
+            ("_NEWEST_ORDER of the session", newest(both, session=other_session), True),
+            ("_NEWEST_ORDER of a start (none)", newest((store.START,), task=task), False),
+            ("_NEWEST_ORDER of the head", newest(both), True),
+            ("_HAD of the task (none)", had(task), 0),
+            ("_HAD of the task", had(other), ROWS),
+            ("_HAD of the session (none)", lambda connection: store._untold(connection, pull, session), True),
+            ("_OFFERED (none)", offered(task), 0),
+            ("_OFFERED", offered(other), EACH // 2),
+        ),
+    )
