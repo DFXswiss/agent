@@ -321,13 +321,29 @@ def test_a_pull_request_of_a_prefix_written_while_its_task_is_not_committed_take
     assert waited
 
 
+def beef_prefix(desk: Desk, seed: Seed, prefix: str, *, shares_lock: bool) -> str:
+    """Another prefix (`beef....`) whose lock is the same as `prefix`'s, or is not. The lock is one of 256, chosen by
+    the organization and the prefix (`hub.core_pull_title_lock`): two fixed prefixes share it in some organizations."""
+    with desk.hub.pool.connection() as connection:
+        row = connection.execute(
+            "SELECT c FROM (SELECT 'beef' || pg_catalog.lpad(pg_catalog.to_hex(i), 4, '0') AS c"
+            " FROM pg_catalog.generate_series(0, 65535) i) candidates"
+            " WHERE (hub.core_pull_title_lock(%(org)s::uuid, c) = hub.core_pull_title_lock(%(org)s::uuid, %(prefix)s))"
+            " = %(shares)s ORDER BY c LIMIT 1",
+            {"org": seed.org, "prefix": prefix, "shares": shares_lock},
+        ).fetchone()
+    assert row is not None
+    return str(row[0])
+
+
 def test_a_title_of_another_prefix_never_waits_for_a_new_task(desk: Desk, seed: Seed) -> None:
-    """The lock is per organization and prefix: a title without a prefix or with another one passes at once while a
-    task is created."""
+    """The lock is per organization and prefix: a title without a prefix or with one of another lock passes at once
+    while a task is created (one of the same lock waits, `test_a_prefix_of_the_same_bucket_only_waits`)."""
     repo = seed.repo("dfxswiss/titles")
     seed.pull(repo, 1)
     task = "cafe0006-0000-7000-8000-000000000001"
-    assert not race(desk, new_task(desk, seed, task), retitle(seed, repo, 1, "beef0006 - another"))
+    other = beef_prefix(desk, seed, task[:8], shares_lock=False)
+    assert not race(desk, new_task(desk, seed, task), retitle(seed, repo, 1, f"{other} - another"))
     assert not race(desk, new_task(desk, seed, "cafe0007-0000-7000-8000-000000000001"), retitle(seed, repo, 1, "None"))
 
 

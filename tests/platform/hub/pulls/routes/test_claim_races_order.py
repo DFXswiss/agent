@@ -13,6 +13,7 @@ from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.support import Seed
 from tests.platform.hub.pulls.routes.test_claim_races import (
     Connection,
+    beef_prefix,
     claimed,
     close_task,
     hold_audit,
@@ -120,26 +121,12 @@ def test_many_tasks_in_one_transaction_hold_a_bounded_number_of_prefix_locks(
         assert 1 < held <= 1 + 256, org  # the audit lock and the buckets
 
 
-def same_bucket(desk: Desk, seed: Seed, prefix: str) -> str:
-    """Another prefix whose lock is the same as `prefix`'s (a collision of its bucket)."""
-    with desk.hub.pool.connection() as connection:
-        row = connection.execute(
-            "SELECT c FROM (SELECT 'beef' || pg_catalog.lpad(pg_catalog.to_hex(i), 4, '0') AS c"
-            " FROM pg_catalog.generate_series(0, 65535) i) candidates"
-            " WHERE hub.core_pull_title_lock(%(org)s::uuid, c) = hub.core_pull_title_lock(%(org)s::uuid, %(prefix)s)"
-            " ORDER BY c LIMIT 1",
-            {"org": seed.org, "prefix": prefix},
-        ).fetchone()
-    assert row is not None
-    return str(row[0])
-
-
 def test_a_prefix_of_the_same_bucket_only_waits(desk: Desk, seed: Seed) -> None:
     """Two prefixes of one bucket share the lock: a title of the other prefix waits for a task not yet committed, then
     stores the rule's value - no task, as its prefix names none -, and a task of its own prefix created afterwards takes
     it; the first task never does."""
     repo, task = seed.repo("dfxswiss/buckets"), "cafe0101-0000-7000-8000-000000000001"
-    other = same_bucket(desk, seed, task[:8])
+    other = beef_prefix(desk, seed, task[:8], shares_lock=True)
     assert other != task[:8]
     waited = race(desk, new_task(desk, seed, task), titled_pull(seed, repo, 1, f"{other} - bucket"))
     assert waited
