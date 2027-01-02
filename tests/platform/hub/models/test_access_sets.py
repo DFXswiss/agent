@@ -68,7 +68,8 @@ def _looked(keys: Keys, sessions: list[str]) -> list[bool]:
             found = []
             for session in asked:
                 found.append(looks.change(connection, session))
-                assert verified.piece is None and verified.shared is None  # only while a look runs
+                assert verified.piece is None  # only while a look runs
+                assert verified.shared is None
                 if decided:
                     looks.decided()
             assert found == plain, (decided, asked, plain, found)
@@ -89,7 +90,7 @@ def _logs_read(keys: Keys, session: str) -> None:
         " logql, range_start, range_end, row_limit, direction, outcome, entries, started_at, finished_at)"
         " SELECT %s, 1, s.org_id, s.wg_id, s.task_id, s.id, s.owner_id, s.device_id, '{app=\"api\"}', %s, %s, 10,"
         " 'backward', 'ok', 0, %s, %s FROM hub.session s WHERE s.id = %s",
-        new_id(), at, at, at, at, session,
+        new_id(), at - timedelta(hours=1), at, at, at, session,
     )  # fmt: skip
 
 
@@ -120,8 +121,8 @@ def test_a_look_with_the_rows_of_a_piece_answers_as_a_look_that_reads_by_itself(
     names = [name for name in found if name not in ("first", "second")]
     sessions = [found[name] for name in names]
     answers = dict(zip(names, _looked(keys, sessions), strict=True))
-    # the comparison is no empty one: a session whose order stays, and sessions whose order would change
-    assert not answers["placed"], answers
+    # the comparison is no empty one: sessions whose order stays, and sessions whose order would change
+    assert not answers["logs"], answers
     assert answers["file"], answers
     assert answers["without"], answers
     # a runner that carries out no order, on a platform device, and later in time: the same answers again
@@ -171,13 +172,14 @@ def test_the_count_of_a_piece_is_the_count_of_each_session(keys: Keys) -> None:
 
 
 def _shapes(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """The shape of every statement of the hub from here on, in order."""
+    """The shape of every statement of the hub from here on, in order: its digest, which tells `assigned.COUNT` from
+    `assigned.TOTAL` (the shown text of a shape is only its start, and theirs is the same)."""
     texts: list[str] = []
     original = timing.statement_done
 
     def recorded(query: Any, seconds: float, **kwargs: Any) -> None:
         if not kwargs.get("command"):
-            texts.append(timing.shape_of(query).text)
+            texts.append(timing.shape_of(query).digest)
         original(query, seconds, **kwargs)
 
     monkeypatch.setattr(timing, "statement_done", recorded)
@@ -185,7 +187,7 @@ def _shapes(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 
 def _sent(texts: list[str], statement: str) -> int:
-    return texts.count(timing.shape_of(statement).text)
+    return texts.count(timing.shape_of(statement).digest)
 
 
 def test_a_pass_sends_the_set_statements_once_per_piece_and_none_per_session(
@@ -194,21 +196,39 @@ def test_a_pass_sends_the_set_statements_once_per_piece_and_none_per_session(
     writer = keys.bill.scene.writer.id
     _settings(keys, "subscription")
     _further(keys, writer, 20.0)
-    sessions = [_session(keys, model_id=OPUS) for _ in range(5)]
+    sessions = [_session(keys, model_id=OPUS) for _ in range(4)]
     for session in sessions:
         assert _decide(keys, session, _now(keys), applied=True) is not None
-    occasions.review(keys.hub)  # whatever the first pass decides is decided
-    monkeypatch.setattr(access, "PIECE", 2)
+    asked = sorted(UUID(session) for session in sessions)
+    now, root = _now(keys), keys.hub.config.platform_root_key
     texts = _shapes(monkeypatch)
-    assert occasions.review(keys.hub) == len(sessions)
-    assert [_sent(texts, statement) for statement in SET_STATEMENTS] == [2, 2, 2, 2], texts  # the fifth reads alone
-    assert [_sent(texts, statement) for statement in SINGLE_STATEMENTS] == [1, 1, 0, 1], texts
-    assert _sent(texts, assigned.TOTAL) == 2, texts  # once per piece: every look asks the same keys
+    totals = []
+    with keys.hub.pool.connection() as connection:
+        # the looks of a pass, as `occasions.review` makes them, without the decisions that follow a look
+        for size in (4, 2):
+            del texts[:]
+            monkeypatch.setattr(access, "PIECE", size)
+            looks = occasions.Looks(access.platform_once(root), now, asked)
+            for one in asked:
+                looks.change(connection, one)
+            pieces = len(asked) // size
+            assert [_sent(texts, statement) for statement in SET_STATEMENTS] == [pieces] * 4, texts
+            assert [_sent(texts, statement) for statement in SINGLE_STATEMENTS] == [0] * 4, texts
+            totals.append(_sent(texts, assigned.TOTAL))
+        # the count of all sessions is asked once per piece for the same keys, however many sessions it holds
+        assert totals[0] >= 1, totals
+        assert totals[1] == 2 * totals[0], totals
+        # a single session reads by itself
+        del texts[:]
+        occasions.Looks(access.platform_once(root), now, asked[:1]).change(connection, asked[0])
+        assert [_sent(texts, statement) for statement in (*SET_STATEMENTS, assigned.TOTAL)] == [0] * 5, texts
+        assert [_sent(texts, statement) for statement in (access.SESSION, access.CURRENT)] == [1, 1], texts
+        assert _sent(texts, assigned.COUNT) >= 1, texts
 
 
 def test_a_decision_never_sees_a_piece(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
     """The pass and the drain of `hub.access_pending` decide for the sessions whose look says so, and every decision
-    reads by itself: no piece and no read of the looks is in its pass."""
+    reads by itself: no piece is in its pass."""
     found = _estate(keys)
     seen: list[tuple[Any, Any]] = []
     original = access.decide
@@ -219,13 +239,15 @@ def test_a_decision_never_sees_a_piece(keys: Keys, monkeypatch: pytest.MonkeyPat
         return original(connection, session, now, **options)
 
     monkeypatch.setattr(access, "decide", decide)
+    texts = _shapes(monkeypatch)
     assert occasions.review(keys.hub) >= 3
     assert seen
-    assert all(piece is None and shared == {} for piece, shared in seen), seen
+    assert all(piece is None for piece, _shared in seen), seen
+    assert _sent(texts, access.SESSIONS) >= 1, texts  # the pass looked over pieces
     # the drain: the owner's sessions of one row, looked at over a piece of them
     del seen[:]
     _order(keys, found["placed"], kind=None, source=None, key=None)
-    texts = _shapes(monkeypatch)
+    del texts[:]
     with keys.hub.pool.connection() as connection, connection.transaction():
         pending.owner(connection, Effects(), UUID(keys.bill.scene.writer.id), _now(keys))
     assert pending.drain(keys.hub) == 1

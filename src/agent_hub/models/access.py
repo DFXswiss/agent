@@ -1840,9 +1840,9 @@ class Piece:
     """What the looks at some sessions of one pass read by the session's ID alone, read in sets: one statement each
     for the facts (`SESSIONS`), the current orders (`CURRENTS`), what the runners reported (`RUNS_OF`) and the
     sessions' own rows of the count of KONZEPT E-73 (`assigned.Placed`), instead of four to five statements per
-    session (ADR-1191 section 4). `facts_of`, `changes`, `_gateway`, `_running`, `_former` and `candidates` take a
-    session's rows from here while a look of the pass runs (`Pass.piece`) - the same columns of the same rows, so the
-    look judges exactly as one that reads by itself.
+    session (ADR-1191 section 4). `facts_of`, `changes`, `_gateway`, `_running`, `_former`, `candidates` and
+    `own_used` take a session's rows from here while a look of the pass runs (`Pass.piece`) - the same columns of the
+    same rows, so the look judges exactly as one that reads by itself.
 
     The rows are read a little before the look that uses them, not in its own statement. That is sound for a look and
     only for a look: it records nothing, whoever gets True decides again under the locks and reads every row itself
@@ -1877,7 +1877,9 @@ def _piece(verified: Verified | None, session: UUID | str, now: datetime) -> Pie
 def _runs(connection: Connection, facts: Facts) -> Sequence[Any]:
     """The row of `RUNS` of the session, from the piece of its pass when that holds it."""
     piece = _piece(facts.verified, facts.session, facts.now)
-    row = connection.execute(RUNS, (facts.session,)).fetchone() if piece is None else piece.runs.get(facts.session)
+    row: Sequence[Any] | None = (
+        connection.execute(RUNS, (facts.session,)).fetchone() if piece is None else piece.runs.get(facts.session)
+    )
     assert row is not None  # `facts_of` found the session
     return row
 
@@ -1886,7 +1888,8 @@ def facts_of(
     connection: Connection, session_id: UUID | str, now: datetime, root_key: bytes, verified: Verified | None = None
 ) -> Facts | None:
     """The facts of a session that is placed on a device, None for any other. `verified`: the platform state of the
-    caller's pass instead of one verified for this session; while a look of that pass runs, its `Piece` holds the row."""
+    caller's pass instead of one verified for this session; while a look of that pass runs, its `Piece` holds the
+    row."""
     piece = _piece(verified, session_id, now)
     row = (
         connection.execute(SESSION, (*SESSION_FEATURES, session_id)).fetchone()
@@ -2094,6 +2097,9 @@ def own_used(connection: Connection, facts: Facts) -> int:
     (`agent_hub.models.assigned`)."""
     program = _program(facts)
     key = limits.own_key(facts.owner, None if program is None else program.family)
+    piece = _piece(facts.verified, facts.session, facts.now)
+    if piece is not None:  # a look of a pass: the same count from its set reads (`assigned.Placed`)
+        return piece.placed.sent(connection, facts.session, [key], {})()[key].count
     return assigned.sessions(connection, facts.session, [key], {}, facts.now)[key].count
 
 
@@ -3376,9 +3382,7 @@ def changes(connection: Connection, session_id: UUID | str, now: datetime, verif
     if known is None or facts is None:
         return False
     piece = _piece(verified, facts.session, now)
-    current = (
-        connection.execute(CURRENT, (facts.session,)).fetchone() if piece is None else piece.orders[facts.session]
-    )
+    current = connection.execute(CURRENT, (facts.session,)).fetchone() if piece is None else piece.orders[facts.session]
     return _judge(connection, facts, known.catalog, current, locked=False).changed
 
 

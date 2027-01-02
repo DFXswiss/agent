@@ -119,9 +119,7 @@ _ASKED = (
     " WHERE c.owner_id = ANY(%(owners)b::text[]::uuid[]) AND c.is_primary AND c.kind IN (" + _KINDS + ")),"
 )
 """The asked keys with their positions, and the names each one counts under (`COUNT`, `TOTAL`)."""
-_TASKS = (
-    "SELECT COALESCE(sum(w.tasks), 0) AS tasks FROM named m JOIN waiting w ON w.name = m.name WHERE m.n = k.n) w"
-)
+_TASKS = "SELECT COALESCE(sum(w.tasks), 0) AS tasks FROM named m JOIN waiting w ON w.name = m.name WHERE m.n = k.n) w"
 _TRIES = "h.runs AND h.name = k.key AND h.decided_at >= k.since"
 """Over an order `h` and an asked key `k`: a session runs on the key by an order since its probation began."""
 
@@ -180,9 +178,7 @@ tasks, and every name the key counts under (`named`, each as often as it is one)
 out of this answer gives exactly what `COUNT` answers for that session: a session is one row of `held`, so it is
 counted once per name of the key that is its own, and the newest order of the others is the first of the two that is
 not its own."""
-OWN = (
-    "WITH" + _live(" AND s.id = ANY(%(sessions)s)") + _held(True) + " SELECT h.id, h.name, h.counts FROM held h"
-)
+OWN = "WITH" + _live(" AND s.id = ANY(%(sessions)s)") + _held(True) + " SELECT h.id, h.name, h.counts FROM held h"
 """The row of `held` of each of some sessions: the name it holds a subscription under and whether it counts (`COUNTS`),
 none for a session without such an order. What `COUNT` leaves out for that session (`Placed`)."""
 

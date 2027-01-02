@@ -418,7 +418,7 @@ class Looks:
         self._piece = None
         place = self._places.get(session)
         asked = [] if place is None else self._sessions[place : place + self._size]
-        if len(asked) < 2:  # noqa: PLR2004 - one session reads its rows itself, in as many statements
+        if len(asked) < 2:  # one session reads its rows itself, in as many statements
             return None
         self._size = min(access.PIECE, 2 * self._size)
         self._read_at = time.monotonic()
