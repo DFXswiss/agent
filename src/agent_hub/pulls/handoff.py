@@ -594,11 +594,11 @@ def write_pull(
     transaction (`tasks.link_title`); the repository's claim lock is taken before the row's (`tasks.lock_claims`). With
     `count_contained` (switch `task_todos` on) a write that makes a release pull request new or changes its state, base
     or head, or that links a merged pull request to a task by its title, queues the count of the repository's release
-    pull requests at its end (`agent_hub.records.contained`). `readied` takes the row's `changed_at` before and after a write that only took the
-    pull request out of draft (`Read.readied`), `titled` the number of one whose title the write tied to a task
-    (`Reads.moved`). A pull request of a measuring run that is new or changed its state or
-    base stores the rows that need a person anew (`agent_hub.measuring.renewal.moved`); `effects` takes the frame that
-    tells it."""
+    pull requests at its end (`agent_hub.records.contained`). `readied` takes the row's `changed_at` before and after a
+    write that only took the pull request out of draft (`Read.readied`), `titled` the number of one whose title the
+    write tied to a task (`Reads.moved`). A pull request of a measuring run that is new or changed its state or base
+    stores the rows that need a person anew (`agent_hub.measuring.renewal.moved`); `effects` takes the frame that tells
+    it."""
     tasks.lock_claims(connection, repo.id, org_id=repo.org_id, title=fields["title"])
     found = _pulls(connection, repo, "number = %s", (number,))
     old = found[0] if found else None
