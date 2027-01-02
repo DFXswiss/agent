@@ -363,7 +363,8 @@ def _addressed(found: dict[str, Any], before: Mapping[str, Any]) -> dict[str, An
 def _facts(body: Mapping[str, Any], record: Mapping[str, Any]) -> need.Facts:
     """`need.facts`; a login without an account is never read (`program_quota`), so no reading proves it."""
     found = need.facts(body, record)
-    return found if provision.owner_account(KIND, body) is not None else replace(found, login=None)
+    account = provision.owner_account(str(record["header"]["kind"]), body)
+    return found if account is not None else replace(found, login=None)
 
 
 def _record_id(record: Mapping[str, Any]) -> str:
