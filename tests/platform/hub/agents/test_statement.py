@@ -46,7 +46,7 @@ from tests.platform.hub.agents.test_steps import again
 from tests.platform.hub.conftest import HubHarness, SignedClient
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.events.support import stored_org
-from tests.platform.hub.orgs.support import Actor, OrgDraft, World
+from tests.platform.hub.orgs.support import Actor, OrgDraft, World, new_id
 
 FORBIDDEN = (403, "forbidden")
 PROOFS = (
@@ -251,7 +251,7 @@ def test_only_an_active_agent_of_the_same_user_with_full_access_is_stated(scene:
         "a revoked agent": revoked.id,
         "another user's agent": foreign.id,
         "the acting agent itself": str(scene.holder.agent_id),
-        "an agent the hub does not know": str(uuid.uuid4()),
+        "an agent the hub does not know": new_id(),
     }
     for who, subject in refused.items():
         assert scene.state(subject) == FORBIDDEN, who
