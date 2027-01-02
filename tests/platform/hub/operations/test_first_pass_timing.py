@@ -2,8 +2,9 @@
 (`jobs.settle_lagging`, ADR-4759 section 6), alone and while the hub is in use.
 
 After a release that changes what is derived, every open task differs from its stored state and every working session
-from its stored meaning, and the comparison corrects them ten per transaction under the audit lock. Every process of the
-hub runs that job. The test measures one pass alone, and then, over as many tasks again:
+from its stored meaning. The comparison corrects them in parts, each a transaction that begins no further task once it
+would hold the audit lock longer than `jobs.HOLD_SECONDS`, and pauses between two parts. Every process of the hub runs
+that job. The test measures one pass alone, and then, over as many tasks again:
 
 - the passes of `PROCESSES` hub processes side by side, each with connections of its own, until nothing differs,
 - a device that reports for `PUSHES` tasks, one push each, that the command of a test starts
@@ -11,12 +12,13 @@ hub runs that job. The test measures one pass alone, and then, over as many task
   of whose subagents are still the ones from before the release,
 - another writer of the hub that asks for the audit lock again and again.
 
-A pass only tries the audit lock and leaves the rest to the next one, `jobs.INTERVAL_SECONDS` later. The test waits
-`PAUSE_S` instead of that interval, so it prints how many passes a process needed, from which the real duration follows.
+One pass corrects all it found. It only tries the audit lock, again and again, and leaves the rest to the next pass,
+`jobs.INTERVAL_SECONDS` later, only when the lock stays held for `jobs.RETRY_SECONDS`. The test waits `PAUSE_S` instead
+of that interval, so it prints how many passes a process needed, from which the real duration follows.
 
 The row `WORK taskstate.first_pass` takes the slowest of the pushes at the hub, of the statements of the pushes and of
 the passes, and of the waits of the pushes and of the other writer for the audit lock. The duration of a
-whole pass is no request and no statement, so it is printed alone, as is the time of a batch under the lock. No test
+whole pass is no request and no statement, so it is printed alone, as is the time a part holds the lock. No test
 judges the figures (ADR-3753).
 
 The volume beside the measured tasks is the one of `test_task_state_timing.py`, whose rows this file seeds as well,
@@ -38,11 +40,11 @@ import pytest
 from psycopg_pool import ConnectionPool
 
 from agent_core.record.connection import parse_connection_string
-from agent_hub.audit.chain import AUDIT_LOCK, wait_audit_lock
+from agent_hub.audit.chain import AUDIT_LOCK, try_audit_lock, wait_audit_lock
 from agent_hub.db.pool import open_pool
 from agent_hub.http import timing
 from agent_hub.operations import jobs
-from agent_hub.sessions.taskstate import settle_all
+from agent_hub.sessions.effects import Effects
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.measured import measured as figure
@@ -252,17 +254,22 @@ def _blocked(database: HubDatabase, ended: threading.Event) -> dict[tuple[int, A
 
 
 def _holds(monkeypatch: pytest.MonkeyPatch) -> list[float]:
-    """How long each batch of the passes derived its tasks under the audit lock, its commit left out."""
+    """How long each part of the passes held the audit lock: from the try that took it to the flush of the part's
+    effects, which follows its commit at once. Each process is a thread here, so each keeps its own start."""
     found: list[float] = []
+    taken = threading.local()
 
-    def timed(*args: Any) -> Any:
-        started = time.perf_counter()
-        try:
-            return settle_all(*args)
-        finally:
-            found.append(time.perf_counter() - started)
+    def tried(connection: psycopg.Connection[Any]) -> None:
+        try_audit_lock(connection)  # raises while another transaction holds the lock: no hold
+        taken.at = time.perf_counter()
 
-    monkeypatch.setattr(jobs, "settle_all", timed)
+    class Flushed(Effects):
+        def flush(self) -> None:
+            found.append(time.perf_counter() - taken.at)
+            super().flush()
+
+    monkeypatch.setattr(jobs, "try_audit_lock", tried)
+    monkeypatch.setattr(jobs, "Effects", Flushed)
     return found
 
 
@@ -274,7 +281,8 @@ def _slowest(statements: list[tuple[float, str, str]], owner: str) -> tuple[floa
 
 
 def _tell(each: list[list[tuple[float, int]]], whole: float, turns: int, holds: list[float]) -> None:
-    """Print what is no request and no statement: the passes of each process and their batches under the audit lock."""
+    """Print what is no request and no statement: the passes of each process and how long their parts held the audit
+    lock."""
     for number, found in enumerate(each, start=1):
         seconds = [item[0] for item in found]
         print(
@@ -284,7 +292,7 @@ def _tell(each: list[list[tuple[float, int]]], whole: float, turns: int, holds: 
         )
     print(f"until nothing differed: {whole * 1000:.0f} ms; the other writer took the audit lock {turns} times")
     print(
-        f"{len(holds)} batches under the audit lock, ms: median {statistics.median(holds) * 1000:.0f},"
+        f"{len(holds)} parts held the audit lock, ms: median {statistics.median(holds) * 1000:.0f},"
         f" longest {max(holds) * 1000:.0f}"
     )
 

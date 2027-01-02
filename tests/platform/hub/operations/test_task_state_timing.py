@@ -9,7 +9,8 @@ sequential scan.
   `WORK taskstate.device_tasks`.
 - The time a batch of ten tasks holds the global audit lock while their states are derived again (`settle_all`, ten
   times `refresh_task` with the task's frame and attention record): row `WORK taskstate.settle_batch`. Every audited
-  writer of the hub waits for that time.
+  writer of the hub waits for that time. The comparison itself ends a part earlier, by `jobs.HOLD_SECONDS`
+  (`test_first_pass_timing.py` measures its parts).
 
 The rows of the response times alone judge the figures (ADR-3753). The volume: `RUNNING` tasks with a running operation
 of a resting session on one device, `LAGGING` of them stored `idle` against the derivation; `RESTING` further resting
@@ -57,7 +58,7 @@ TRIES = 20
 RUNNING = 300
 """Tasks with a running operation of a resting session on the measured device."""
 LAGGING = 60
-"""Those of them stored `idle` although they work: six batches of the comparison."""
+"""Those of them stored `idle` although they work: six batches of ten."""
 RESTING = 20_000
 """Resting tasks without a running operation, which the search must never walk."""
 HISTORY = 50_000
@@ -335,7 +336,7 @@ def test_the_statements_that_follow_a_device_and_a_batch_under_the_audit_lock_at
             of_device["the device, generic"] = _slowest(partial(_device_tasks, connection, device, prepare=True))
         finally:
             connection.execute("RESET plan_cache_mode")
-        # the batches of the comparison, each under the audit lock, until nothing lags any more
+        # batches of ten, each under the audit lock, until nothing lags any more
         stored = "SELECT count(*) FROM hub.task WHERE state = 'working'"
         assert connection.execute(stored).fetchall() == [(RUNNING - LAGGING,)]
         for start in range(0, LAGGING, jobs.BATCH):
