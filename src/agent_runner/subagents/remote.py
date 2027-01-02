@@ -1404,6 +1404,8 @@ class Remote:
             return
         vms = workvm_service.existing(self.env.context)
         listed = with_jobs(self.env.desired)
+        if vms is not None and vms.older:
+            await vms.older_vms()  # those gone leave it also while no child asks: none is placed, or each has a job
         now = self.env.clock()
         for child_id in sorted(listed_here(self.env.desired, apart=True) - ends_keeping_jobs(self.env.desired)):
             jobs = False if vms is None else await self._runs(vms, child_id)

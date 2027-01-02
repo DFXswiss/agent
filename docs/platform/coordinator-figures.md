@@ -69,7 +69,7 @@ A figure nothing can be computed for has `count` null and a code in `not_measure
   `step_failed` says that the hub's own decision failed three times in a row; the class of the error stands in `error` of its audit row `task.mode_driver`.
   No row says when such a failure ended, so such times count until the next row of the coordinator that names a job or a reason.
   Without the mode every such time counts, because nothing names a reason.
-  When the hub ends the mode itself, a row of each of its pull requests ends their job and reason, so a standstill afterwards counts too.
+  When the mode ends, whoever ends it, a row of each of its pull requests ends their job and reason, so a standstill afterwards counts too.
 - `doubled`: more than one job, review, review session, start of checks or merge for the same head and kind, without a purpose the hub knows.
 - `repeated`: the same done again on purpose, which is no error:
   - a job whose delivery was at least 15 minutes ago, or whose session ended so that the hub started another one for it, or that nobody had taken when another step replaced it;

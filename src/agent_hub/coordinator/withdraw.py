@@ -11,7 +11,7 @@ With the mode off
 
 - no device gets a job of the task any more, also one ordered and not delivered yet (`agent_hub.notices.coordinator`
   lists only tasks with the mode on); the driver state stays with the row (E-66) and nobody acts on it. One audit row
-  `task.mode_driver` per kept pull request says so (`store.hub_ended`), so the figures count its job neither as lost
+  `task.mode_driver` per kept pull request says so (`store.end_rows`), so the figures count its job neither as lost
   nor as doubled;
 - the guard of ADR-1517 answers for the task's pull requests. Each task whose mode went off is noted for the job
   `coordinator.step` after its commit (`noted`), which tells a session at rest that it leads them itself now, and one at
