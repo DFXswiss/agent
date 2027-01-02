@@ -8,7 +8,8 @@
 #          without the coordinator, and at last the full width for 8 minutes to measure the seconds per pull request
 #   proof  the checks and trials of small that have a verdict, without its two figures. Its end needs no file: the short
 #          report of each trial, the verdicts and the judgement, together less than 60 KiB. Name 8 cores for the test VM,
-#          it refuses fewer: on those its trials would not all end within one test run
+#          it refuses fewer: on those its trials would not all end within one test run. 75 minutes after its first trial
+#          began it cuts each one that still runs, which then fails, so that it always ends with its judgement
 #   full   100 tasks with 10 pull requests each, every disturbance together, split over 8 hubs that run at once: name 16
 #          cores for the test VM, it refuses fewer. Its times are shown, not judged: the hubs share cores and database
 #   timed  the first hub of full (13 tasks) alone on the machine, so its times are judged; in a test VM of its own
@@ -57,12 +58,14 @@ if ! { mkdir -p "$out" && rm -f "$out/verdicts" "$out/figures" && : > "$out/verd
   exit 2
 fi
 unwritten=0  # 1 once a line of them could not be written: the set then never passes
+latest=      # the second since 1970 at which each trial still running is cut; empty without such an end
 
 run() {  # run <list> <name> <arguments>: a trial, its line in $out/<list>; the last verdict is that of all shards
   local list=$1 name=$2 code
   shift 2
   rm -f "$out/$name.json" "$out/$name.report"
-  python scripts/coordinator_trial.py "$@" --out "$out/$name.json" --report "$out/$name.report" > "$out/$name.txt" 2>&1
+  python scripts/coordinator_trial.py "$@" ${latest:+--until "$latest"} \
+    --out "$out/$name.json" --report "$out/$name.report" > "$out/$name.txt" 2>&1
   code=$?
   echo "$name: exit $code $(grep -oE '^verdict: [a-z]+' "$out/$name.txt" | tail -1)" >> "$out/$list" \
     || { unwritten=1 && return 1; }  # below xargs only the exit code says it
@@ -89,7 +92,7 @@ judgement() {  # 0 when each expected trial and check of the set passed and ever
   return "$bad"
 }
 export -f run
-export out
+export out latest
 
 alone=(undisturbed findings conflicts migrations side_by_side moving_base red_base runner_failure mutual_order outside crash
   crash_before hanging_turn suspended lost_device restarts dies_after_write expired_tokens github_down github_down_long
@@ -105,8 +108,9 @@ case "$set" in
     check types mypy
     # a trial whose own logic is wrong proves nothing: it ends here
     check unit python -m pytest -q -p no:cacheprovider tests/platform/trial/test_trial.py --durations=0 || exit 1
-    # the minutes are ends in real time, no limits of a criterion: a trial cut by one fails. fast and all follow each
-    # other and decide how long proof takes, 75 minutes at most, so that with the setup it stays inside one test run
+    # the minutes are ends in real time, no limits of a criterion: a trial cut by one fails. All of proof together could
+    # take 91 minutes on 8 cores and a test run has 88 with the setup, so they also share one end 75 minutes from now
+    [ "$set" = small ] || latest=$(($(date +%s) + 75 * 60))
     run verdicts fast --profile fast --tasks 5 --pulls 10 --minutes 30
     {
       # the longest ones first. Twelve rounds last half a virtual day whatever else there is, so all has 5 pull requests

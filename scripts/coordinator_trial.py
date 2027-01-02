@@ -13,6 +13,7 @@ once, and one seed gives the same plans and durations. `--shards N` splits the t
 and a database of its own: that shows more pull requests in less time, not the load of all of them on one hub.
 `--without` lets the sessions lead themselves (`tests/platform/trial/selfled.py`), for the comparison only. `--beside`
 says that other trials run on the same machine: the times are shown and not judged, as those of shards never are.
+`--until` is the end all trials of one set share; a trial it cuts fails, like one that its own `--minutes` cut.
 
 The result is one JSON file and a table, with `--report` also a text of at most `REPORT_BYTES`.
 """
@@ -69,6 +70,16 @@ def watch(
     return unobserved, pending, (unobserved > 0 or pending > 0) and cut()
 
 
+def real_end(options: argparse.Namespace, ready: float) -> float:
+    """When the real time cuts a trial that was `ready` then, on the clock of `time.perf_counter`: after `--minutes`,
+    and never later than `--until`, however late it began."""
+    own: float = ready + options.minutes * 60
+    if options.until is None:
+        return own
+    shared: float = time.perf_counter() + options.until - time.time()
+    return min(own, shared)
+
+
 def trial(options: argparse.Namespace) -> tuple[dict[str, Any], list[Work]]:
     """One trial: its result and its pull requests."""
     clock = VirtualClock()
@@ -88,7 +99,7 @@ def trial(options: argparse.Namespace) -> tuple[dict[str, Any], list[Work]]:
         disturbances.begin(options.profile, crew)
         process.start_jobs()
         driver.every(crew.times.sample, "sample", crew.sample, crew.times.sample)
-        limit: float = ready + options.minutes * 60
+        limit = real_end(options, ready)
 
         def cut() -> bool:
             return time.perf_counter() > limit
@@ -287,6 +298,7 @@ def arguments() -> argparse.ArgumentParser:
     parser.add_argument("--pulls", type=size, default=10, help="pull requests per task")
     parser.add_argument("--hours", type=span, default=24, help="the end in virtual time")
     parser.add_argument("--minutes", type=span, default=60, help="the end in real time")
+    parser.add_argument("--until", type=span, help="the latest end, in seconds since 1970, for trials of one set")
     parser.add_argument("--serial", action="store_true", help="one pass after another")
     parser.add_argument("--shards", type=size, default=1, help="the processes the tasks are split over")
     parser.add_argument("--without", action="store_true", help="the sessions lead themselves, for the comparison")

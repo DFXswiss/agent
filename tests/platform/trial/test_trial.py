@@ -1173,6 +1173,25 @@ def test_a_job_ordered_again_under_another_id_goes_on_with_its_wait(between: str
     assert _judged(work, repo) == ["11 minutes"]
 
 
+def test_a_job_ordered_after_a_person_led_begins_its_own_wait() -> None:
+    """Red before: the same job ordered once the mode was on again counted from the one before the person led, so a
+    right hub showed a wait without a reason. The hub keeps its last job while the mode is off."""
+    crew, work, repo = _led(None)
+    job = _order(machine.REVIEW_1)
+    crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, order=job)]
+    crew.wait(10)
+    crew.tasks["task"].person_leads = True
+    crew.wait(40)
+    crew.tasks["task"].person_leads = False
+    again = replace(job, id=UUID(int=2), at=START + timedelta(minutes=50))
+    crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, order=again)]
+    crew.wait(16 + 10)  # the sample of minute 16 is the first one after the job's own 15 minutes
+    assert _judged(work, repo) == []
+    work.ended = None
+    crew.wait(1)
+    assert _judged(work, repo) == ["11 minutes"]
+
+
 @pytest.mark.parametrize("refused", [False, True], ids=["it ended", "it ended while GitHub refused the hub"])
 def test_a_wait_for_an_earlier_pull_request_counts_only_while_one_is_open(refused: bool) -> None:
     """Red before: the hub's word was taken, so a pull request could wait for hours for one that had long ended."""
@@ -1636,28 +1655,36 @@ def test_a_right_job_is_done_and_a_wrong_one_is_named_and_not_done() -> None:
     assert crew.wrong_jobs == [(0.0, f"fix_review of {REPO}#{work.number}: the text names {REPO}#1")]
 
 
+def _moves(repo: Repo, *moves: tuple[int, str, str]) -> None:
+    """The branch of the pull request got another tip, each time at a minute and from one head to the next."""
+    for minute, before, after in moves:
+        at = START + timedelta(minutes=minute)
+        repo.activity.append({"before": before, "after": after, "ref": f"refs/heads/{BRANCH}", "at": at})
+
+
 @pytest.mark.parametrize(
-    ("ended", "pushed", "minute", "refused", "said"),
+    ("ended", "replaced", "minute", "refused", "said"),
     [
-        (True, None, 12, False, "its end"),
-        (True, None, 11, False, None),
-        (True, None, 12, True, None),
-        (False, "c" * 40, 12, False, "its head was replaced"),
-        (False, "c" * 40, 11, False, None),
-        (False, "b" * 40, 12, False, None),
+        (True, False, 12, False, "its end"),
+        (True, False, 11, False, None),
+        (True, False, 12, True, None),
+        (False, True, 12, False, "its head was replaced"),
+        (False, True, 11, False, None),
+        (False, False, 12, False, None),
     ],
-    ids=["ended", "just ended", "ended unread", "replaced", "just replaced", "the hub's own new head"],
+    ids=["ended", "just ended", "ended unread", "replaced", "just replaced", "neither"],
 )
 def test_a_job_ordered_long_after_its_head_or_its_pull_request_was_gone_is_wrong(
-    ended: bool, pushed: str | None, minute: int, refused: bool, said: str | None
+    ended: bool, replaced: bool, minute: int, refused: bool, said: str | None
 ) -> None:
     """Red before: a session took such a job and did nothing, and nothing told of it. What ended did so in the first
-    minute, and the job has the head `b`."""
+    minute."""
     crew, work, order, notice = _offered()
     late = replace(order, at=START + timedelta(minutes=minute))
     crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, head=order.head, order=late)]
     work.ended = 60.0 if ended else None
-    work.pushed = [] if pushed is None else [(60.0, machine.FIX_REVIEW, pushed)]
+    if replaced:
+        _moves(crew.repo, (1, order.head, "c" * 40))
     crew.hub_refused = [(0.0, 6 * 60.0)] if refused else []
     crew.take(crew.sessions["s"].device, notice)
     line = f"fix_review of #{work.number} was ordered 11 minutes after {said}"
@@ -1665,13 +1692,28 @@ def test_a_job_ordered_long_after_its_head_or_its_pull_request_was_gone_is_wrong
 
 
 @pytest.mark.parametrize("ended", [None, 20 * 60.0], ids=["open", "just ended"])
-def test_a_job_for_the_first_head_is_judged_by_the_push_that_replaced_it(ended: float | None) -> None:
-    """Red before: no push names the first head, so the newest one counted; and an end of just now hid the rest."""
+@pytest.mark.parametrize(
+    ("pushed", "moves"),
+    [
+        ([(1, "c"), (20, "d")], [(1, "b", "c"), (20, "c", "d")]),
+        ([(0, "b")], [(0, "a", "b"), (1, "b", "c")]),
+        ([], [(1, "b", "c")]),
+        ([(0, "a"), (1, "c"), (20, "d")], [(0, "a", "b"), (1, "b", "c"), (20, "c", "d")]),
+        ([(0, "a"), (1, "c")], [(0, "a", "c")]),
+    ],
+    ids=["the first head", "the newest push", "never pushed", "a head the hub made", "a head the branch never had"],
+)
+def test_a_job_for_an_earlier_head_is_judged_by_what_replaced_it(
+    pushed: list[tuple[int, str]], moves: list[tuple[int, str, str]], ended: float | None
+) -> None:
+    """Red before: no push tells that the hub took the base into a head, so a job for the head before was never judged,
+    and one for a head the hub made counted from the last push. The job has the head `b`, gone since minute 1."""
     crew, work, order, notice = _offered()
     late = replace(order, at=START + timedelta(minutes=21))
     crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, head=order.head, order=late)]
-    work.first, work.ended = order.head, ended
-    work.pushed = [(60.0, machine.FIX_REVIEW, "c" * 40), (20 * 60.0, machine.FIX_REVIEW, "d" * 40)]
+    work.ended = ended
+    work.pushed = [(minute * 60.0, machine.FIX_REVIEW, head * 40) for minute, head in pushed]
+    _moves(crew.repo, *((minute, before * 40, after * 40) for minute, before, after in moves))
     crew.take(crew.sessions["s"].device, notice)
     said = f"fix_review of #{work.number} was ordered 20 minutes after its head was replaced"
     assert [text for _at, text in crew.wrong_jobs] == [said]
@@ -2519,6 +2561,21 @@ def test_only_a_trial_that_was_not_observed_to_its_end_was_cut(
     assert _script().watch(driver, 3600.0, lambda: over, lambda: ended) == found
 
 
+@pytest.mark.parametrize(
+    ("until", "end"),
+    [(None, 160.0), (5000.0, 160.0), (1030.0, 80.0), (900.0, -50.0)],
+    ids=["its own minutes alone", "a later end of its set", "an earlier one", "one that is over"],
+)
+def test_a_trial_ends_at_the_latest_with_its_set(
+    until: float | None, end: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: each trial had only its own minutes, however late in its set it began. It was ready at 40 on a clock
+    that says 50 now, while 1000 seconds have passed since 1970."""
+    script = _script()
+    monkeypatch.setattr(script, "time", SimpleNamespace(perf_counter=lambda: 50.0, time=lambda: 1000.0))
+    assert script.real_end(argparse.Namespace(minutes=2.0, until=until), 40.0) == end
+
+
 def test_the_times_of_shards_that_run_at_once_are_not_judged() -> None:
     """Red before: eight hubs shared the machine, and each was judged as if it had it for itself."""
     script = _script()
@@ -2855,19 +2912,9 @@ def test_no_notice_of_one_final_check_arrives(reads: bool, monkeypatch: pytest.M
     assert disturbances.UNHEARD == invariants.MISSED_MINUTES
 
 
-@pytest.mark.parametrize("job", [False, True], ids=["then a reason", "then a job"])
-@pytest.mark.parametrize(
-    "shown",
-    [
-        *("another head", "a turn", "nothing", "not read", "a conflict", machine.AUTO_FIX, machine.CONFLICT_LIST),
-        *(machine.CARRY_PENDING, machine.REVIEW2_UNREAD, machine.CHECKS_HELD, machine.CHANGE_UNREAD),
-    ],
-)
-def test_only_progress_at_the_same_head_ends_the_silence_about_a_final_check(
-    shown: str, job: bool, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Red before: whatever else the hub said counted as progress, also that it waits for the checks of an older head;
-    the notices then came again, and the next one told a hub that reads nothing by itself of the end."""
+def _silent(monkeypatch: pytest.MonkeyPatch) -> tuple[_Alone, GitHub, Repo, Work, list[str]]:
+    """A hub that waits for the final check of a pull request, which has just ended without a notice, and the reasons of
+    the notices that reach the hub from now on."""
     crew, github, repo = _disturbed("webhooks")
     crew.deliveries = lambda _number: [1.0]  # no other notice is lost
     told: list[str] = []
@@ -2883,6 +2930,44 @@ def test_only_progress_at_the_same_head_ends_the_silence_about_a_final_check(
     github.on_run = crew.run_started
     run = github.start_run(repo, disturbances.LAST_LIGHT, BRANCH, "workflow_dispatch", work.number)
     crew.driver.run(3600, lambda: run.status == "completed")
+    return crew, github, repo, work, told
+
+
+@pytest.mark.parametrize("then", ["pushed", "closed"])
+def test_the_notice_of_a_new_head_or_of_an_end_arrives_during_the_silence(
+    then: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: only the number was compared, so for up to a minute after a push its notice was lost as well, which
+    nothing explained."""
+    crew, github, repo, work, told = _silent(monkeypatch)
+    lost = crew.driver.clock.elapsed()
+    crew.webhook(repo, work.number, "check")
+    crew.driver.run(lost + 10, lambda: False)
+    assert told == []
+    if then == "pushed":
+        repo.push(BRANCH, {"a.py": "2\n"}, "Again.", "dev-one")
+    else:
+        github.close(repo, repo.pulls[work.number])
+    crew.webhook(repo, work.number, "pull_request")
+    crew.driver.run(lost + 20, lambda: False)
+    assert (told, dict(crew.driver.failures)) == (["pull_request"], {})
+
+
+@pytest.mark.parametrize("job", [False, True], ids=["then a reason", "then a job"])
+@pytest.mark.parametrize(
+    "shown",
+    [
+        *("another head", "a turn", "nothing", "not read", "a conflict", machine.AUTO_FIX, machine.CONFLICT_LIST),
+        *(machine.CARRY_PENDING, machine.REVIEW2_UNREAD, machine.CHECKS_HELD, machine.CHANGE_UNREAD),
+    ],
+)
+def test_only_progress_at_the_same_head_ends_the_silence_about_a_final_check(
+    shown: str, job: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: whatever else the hub said counted as progress, also that it waits for the checks of an older head;
+    the notices then came again, and the next one told a hub that reads nothing by itself of the end."""
+    crew, _github, repo, work, told = _silent(monkeypatch)
+    [waits], head = crew.hub.kept["task"], repo.branches[BRANCH]
     lost = crew.driver.clock.elapsed()
     conflict = machine.Order(UUID(int=1), machine.CONFLICT, head, crew.driver.clock())
     crew.hub.kept["task"] = [
@@ -3137,12 +3222,14 @@ PASSES = {"BASH_FUNC_python%%": "() { echo 'verdict: pass'; }", "BASH_FUNC_nproc
 
 
 def test_the_set_proof_runs_every_disturbance_within_one_test_run(tmp_path: Path) -> None:
-    """Red before: four trials were cut by their end in real time. `fast` runs alone and `all` is the longest beside it,
-    so the two decide how long the set takes; a test run has 88 minutes, the setup and the checks included."""
+    """Red before: four trials were cut by their end in real time; then only `fast` and `all` were counted, though all
+    of them together could take 91 minutes on 8 cores. A test run has 88, the setup and the checks included, so every
+    trial ends with the set, and the two longest have their whole time until then."""
     told = tmp_path / "told"
     stubs = dict.fromkeys(("BASH_FUNC_ruff%%", "BASH_FUNC_mypy%%"), "() { :; }")
     python = f"() {{ echo \"$*\" >> '{told}'; echo 'verdict: pass'; }}"
     env = {**os.environ, **PASSES, **stubs, "BASH_FUNC_python%%": python}
+    began = int(time.time())
     found = subprocess.run(["bash", str(SCRIPT), "proof"], cwd=tmp_path, env=env, capture_output=True, check=False)
     assert found.returncode == 0
     parser = _script().arguments()
@@ -3157,6 +3244,8 @@ def test_the_set_proof_runs_every_disturbance_within_one_test_run(tmp_path: Path
     assert [name for name, options in asked.items() if not options.beside] == ["fast"]
     assert max(beside) == asked["all"].minutes
     assert asked["fast"].minutes + asked["all"].minutes <= 75
+    [until] = {options.until for options in asked.values()}
+    assert began + 75 * 60 <= until <= time.time() + 75 * 60
 
 
 @pytest.mark.parametrize("cores", [1, 7])
