@@ -77,8 +77,9 @@ from agent_hub.workflowruns import target
 Connection = psycopg.Connection[Any]
 AUDIT = "pr.person_act"
 KIND = store.PERSON_ACT
-PROVES = ("credential.check", KIND)
-"""The requests whose executor hands in a proof: the check the person asks for, and the act it writes next."""
+PROVES = ("credential.check", KIND, store.GITHUB_REQUEST)
+"""The requests whose executor hands in a proof: the check the person asks for, the act it writes next, and the request
+of an agent with full access it sends next (ADR-5867)."""
 MERGE, READY, APPROVE, CLOSE, REOPEN, RERUN, DISPATCH = (
     "merge",
     "ready",

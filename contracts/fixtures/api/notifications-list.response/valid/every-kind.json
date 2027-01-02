@@ -366,6 +366,24 @@
       "read_at": null
     },
     {
+      "notification_id": "01930046-0000-7000-8000-000000000319",
+      "kind": "agent.account_change",
+      "org_id": null,
+      "wg_id": null,
+      "task_id": null,
+      "ref": "github_request:01930020-0000-7000-8000-000000000020:0193003c-0000-7000-8000-00000000003c",
+      "detail": {
+        "action": "github_request",
+        "agent": "01930020-0000-7000-8000-000000000020",
+        "target": "0193003c-0000-7000-8000-00000000003c"
+      },
+      "target": {
+        "kind": "settings"
+      },
+      "created_at": "2026-11-21T12:00:07.250Z",
+      "read_at": null
+    },
+    {
       "notification_id": "01930046-0000-7000-8000-000000000119",
       "kind": "operator.request",
       "org_id": null,

@@ -59,6 +59,7 @@ def test_every_token_of_a_fully_configured_runner_fits() -> None:
     assert features.PERSON_ACT in FULL  # ADR-3726
     assert features.CHILD_REFUSAL in FULL  # ADR-4487
     assert features.LOG_AGENT_ACCESS in runner_ws.FEATURES  # ADR-4880
+    assert features.GITHUB_REQUEST in runner_ws.FEATURES  # ADR-5867
     assert features.IDLE_LIVE in runner_ws.FEATURES  # ADR-4588 as amended 2026-12-31
     assert features.RERUN_HEAVY in FULL  # RERUN-HEAVY
     assert features.HOLD_FILES in runner_ws.FEATURES  # ADR-4767
@@ -114,8 +115,8 @@ def test_a_hub_of_a_smaller_bound_cuts_only_the_last_tokens(monkeypatch: pytest.
     # cut by a hub of 48 since `browser.operate` (ADR-5285) and `log.agent_access` (ADR-4880) both sort before it
     assert (features.PROGRAM_PERSONAL in kept) is (bound > 48)
     # cut by a hub of 48, and since `hold.files` (ADR-4767) and `log.agent_access` (ADR-4880) sort before it also by
-    # one of 52
-    assert (features.PROGRAM_SESSIONS in kept) is (bound > 52)
+    # one of 52, since `github.request` (ADR-5867) by one of 56 as well
+    assert (features.PROGRAM_SESSIONS in kept) is (bound > 56)
     assert features.parse_features(",".join(FULL[:bound])) == tuple(sorted(FULL[:bound]))
 
 

@@ -51,6 +51,7 @@
     "program.login": "credential",
     "github.release_review": "credential",
     "github.person_act": "credential",
+    "github.request": "credential",
     "terminal.attach": "execution:session",
     "vnc.open": "execution:session"
   },
@@ -233,6 +234,9 @@
     },
     "agent_runner.github.account_check": {
       "/v1/device/requests/{}/github-account": "execution:support"
+    },
+    "agent_runner.github.general_request": {
+      "/v1/device/requests/{}/github-request": "execution:support"
     },
     "agent_runner.github.person_act": {
       "/v1/device/requests/{}/person-act": "execution:support"

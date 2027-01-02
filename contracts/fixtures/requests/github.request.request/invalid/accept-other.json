@@ -1,0 +1,5 @@
+{
+  "method": "GET",
+  "path": "/user",
+  "accept": "text/html"
+}

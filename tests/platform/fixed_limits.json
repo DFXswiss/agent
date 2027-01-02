@@ -4475,6 +4475,9 @@
   "contracts/api/device-request-github-account.request.json": {
    "/properties/account_id/maximum": "integer"
   },
+  "contracts/api/device-request-github-request.request.json": {
+   "/properties/account_id/maximum": "integer"
+  },
   "contracts/api/device-request-person-act.request.json": {
    "/properties/account_id/maximum": "integer"
   },
@@ -6576,6 +6579,10 @@
    "/properties/held/maximum": "integer",
    "/properties/seconds/maximum": "integer"
   },
+  "contracts/audit/github.request.json": {
+   "/properties/part/maximum": "integer",
+   "/properties/parts/maximum": "integer"
+  },
   "contracts/audit/github_hook.create.json": {
    "/properties/app_id/maximum": "integer",
    "/properties/rotated/maximum": "answer"
@@ -7552,6 +7559,13 @@
   "contracts/requests/github.person_act.request.json": {
    "/properties/number/anyOf/0/maximum": "integer",
    "/properties/run_id/anyOf/0/maximum": "integer"
+  },
+  "contracts/requests/github.request.response.json": {
+   "/oneOf/0/properties/index/maximum": "answer",
+   "/oneOf/1/properties/bytes/maximum": "size",
+   "/oneOf/1/properties/parts/maximum": "answer",
+   "/oneOf/1/properties/status/maximum": "integer",
+   "/oneOf/3/properties/parameters/properties/number/maximum": "integer"
   },
   "contracts/requests/objects.json": {
    "/$defs/github_body/properties/scopes/maxItems": "answer"

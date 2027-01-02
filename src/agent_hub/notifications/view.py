@@ -85,6 +85,7 @@ ACCOUNT_ACTIONS = frozenset(
         "agent_paired_remote",
         "passkey_added",
         "agent_act",
+        "github_request",
     }
 )
 """The account-changing actions of an agent (`agent_hub.agents.notify`)."""

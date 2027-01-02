@@ -106,6 +106,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'github.installation',
   'github.primary',
   'github.quota_wait',
+  'github.request',
   'github_hook.create',
   'github_hook.retire',
   'github_owner.confirm',

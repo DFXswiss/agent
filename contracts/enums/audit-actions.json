@@ -1658,6 +1658,10 @@
       "group": "pr"
     },
     {
+      "action": "github.request",
+      "group": "platform"
+    },
+    {
       "action": "pr.rules_release",
       "group": "pr"
     },

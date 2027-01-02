@@ -321,6 +321,11 @@ close, a reopening, a re-run or a start of a workflow - through that person's ow
 executor only. Every runner of the release announces it; the hub offers the purpose `person_act` only to a central
 executor that announced it and stores the request only for it (`403 device_not_assigned` for any other device, `409
 peer_outdated` for an executor without it)."""
+GITHUB_REQUEST = "github.request"
+"""The runner carries out `github.request` (ADR-5867): one request to GitHub's REST API of an agent with full access
+through its person's own connected account, as a central executor only. Every runner of the release announces it; the
+hub offers the purpose `github_request` only to a central executor that announced it and stores the request only for it
+(`403 device_not_assigned` for any other device, `409 peer_outdated` for an executor without it)."""
 CAPACITY_MOVE = "capacity.move"
 """The runner takes part in the moves of ADR-631 and ADR-1284 (protocol compatibility, no switch): it takes
 `child_elsewhere` in the registration answer of `subagent.request` (an older runner's parser refuses that answer,
@@ -633,7 +638,11 @@ Since `log.agent_access` (ADR-4880) every runner announces one more, so the larg
 hub of 80 keeps them all and has no room for another one, so the bound rises to 88
 (contracts/changes/AGENT-FEATURES-BOUND.md): at most 2,903 bytes of header value, and `devices[].features` takes 88. The
 token sorts early and stays; a hub of 72 or less cuts one more token for it, only of a fully configured central
-executor."""
+executor.
+
+Since `github.request` (ADR-5867) every runner announces one more, so the largest valid announcement is 81 tokens,
+within the bound of 88. The token sorts early and stays; a hub of 80 or less cuts one more token for it, only of a fully
+configured central executor."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

@@ -22,7 +22,8 @@
 // | `device.needed` | "Workgroup X in Y needs a computer – assign one" (to admins, ADR-079) | `{wg}` |
 // | `agent.account_change` | "Agent A removed a passkey" (replaced the recovery code, disconnected an agent, …; no org;
 //   `agent_paired_remote` (ADR-067): a pairing from another computer was confirmed, named by the new agent, the
-//   target; `passkey_added`: "A passkey was added to your account", written for a browser session too, no agent) |
+//   target; `passkey_added`: "A passkey was added to your account", written for a browser session too, no agent;
+//   `github_request` (ADR-5867): the agent sent GitHub a request that may change something, with the person's account) |
 //   `{action, agent, target}` |
 // | `model.switched` | "Task Y: model switched from A to B because A is used up until 14:05" (ADR-081 section 5;
 //   without a detail: "Task Y: model switched") | `{from, to, until}` |
@@ -123,6 +124,7 @@ export const AGENT_ACTIONS = [
   'agent_paired_remote',
   'passkey_added',
   'agent_act',
+  'github_request',
 ];
 
 /** Action, acting agent and target of an `agent.account_change` row (its detail; '' for what the hub did not send). */

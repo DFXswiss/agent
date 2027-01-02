@@ -723,6 +723,8 @@ GET /v1/device/requests/{id},2.3,2026-12-26T11:03:02.081Z,,500,
 
 POST /v1/device/requests/{id}/github-account,0,0,,500,
 
+POST /v1/device/requests/{id}/github-request,0,0,,500,
+
 POST /v1/device/requests/{id}/person-act,0,0,,500,
 
 POST /v1/device/requests/{id}/picture,4.7,2026-12-26T10:15:26.784Z,,500,

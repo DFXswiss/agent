@@ -10,7 +10,11 @@
 | `POST /v1/device/requests/{id}/picture` | `device_addressed` |
 | `POST /v1/device/requests/{id}/release-review` | `device_addressed` |
 
-`POST /v1/device/requests/{id}/person-act` is a route of the acts of a person on GitHub (`agent_hub.personacts`).
+`POST /v1/device/requests/{id}/person-act` is a route of the acts of a person on GitHub (`agent_hub.personacts`), and
+`POST /v1/device/requests/{id}/github-request` one of the requests of an agent with full access to GitHub
+(`agent_hub.githubrequests`). Only such an agent creates a `github.request` (`agents.fullaccess.require_active_full`,
+ADR-5867): a browser session, the agent of a session and a revoked agent are refused, and a repeat is judged anew. The
+person gets no notice of its creation; the permission tells them of one that may change something.
 
 `GET /v1/me/devices` lists one item per device and org with the workgroups that make the device eligible, its
 presence, the features it announced on its last live-channel connection (`agent_hub.device.features`) and the
@@ -41,6 +45,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from agent_hub.agents.fullaccess import require_active_full
 from agent_hub.agents.identity import actor
 from agent_hub.agents.notify import account_change
 from agent_hub.central import store as central
@@ -49,6 +54,7 @@ from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.events import ordered
 from agent_hub.features import ORG_PROGRAM_SUBSCRIPTIONS, ORG_SUBSCRIPTIONS
+from agent_hub.githubrequests import store as githubrequests
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.notifications.rules import Notification, publish_rows_async
@@ -63,6 +69,8 @@ from agent_hub.stream.publish import Audience, hint, publish
 from agent_hub.vnc.routes import require_computer
 
 router = HubRouter()
+TAKEN = {review.KIND: review.OUTCOMES, personacts.KIND: ACT_OUTCOMES, githubrequests.KIND: ACT_OUTCOMES}
+"""The outcomes of each kind whose final answer carries one."""
 UUID_PATTERN = r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
 
 
@@ -74,9 +82,9 @@ class EnvelopeBody(BaseModel):
 
 
 class ResponseBody(EnvelopeBody):
-    """Body of `POST /v1/device/requests/{id}/responses`: with the final answer to a `github.release_review` or a
-    `github.person_act` its outcome as a plain code (ADR-1821 section 7, ADR-3726), since the hub cannot open the
-    answer; refused for every other kind."""
+    """Body of `POST /v1/device/requests/{id}/responses`: with the final answer to a `github.release_review`, a
+    `github.person_act` or a permitted `github.request` its outcome as a plain code (ADR-1821 section 7, ADR-3726,
+    ADR-5867), since the hub cannot open the answer; refused for every other kind."""
 
     outcome: (
         Literal[
@@ -209,6 +217,9 @@ async def post_request(context: Context, principal: CurrentPrincipal, body: Requ
             org_program_subscriptions=context.config.features.enabled(ORG_PROGRAM_SUBSCRIPTIONS),
         )
         require_computer(principal, created.row)
+        if created.row.kind == githubrequests.KIND:
+            require_active_full(connection, principal)
+            return created, []
         if created.replayed:
             return created, []
         # an agent sent a device request (e.g. connect GitHub): the user is told (KOR-24)
@@ -245,20 +256,31 @@ async def post_response(context: Context, principal: ActiveDevice, id: str, body
     device, request_id, now = device_id(principal), _path_id(id), context.clock()
     root = context.config.platform_root_key
 
+    asked: list[store.RequestRow] = []
+
     def work(connection: Any) -> store.Responded:
+        asked.clear()
+
         def settle(row: store.RequestRow, final: bool) -> None:
             if body.outcome is None:
                 return
-            taken = {review.KIND: review.OUTCOMES, personacts.KIND: ACT_OUTCOMES}.get(row.kind, frozenset())
-            if body.outcome not in taken or not final:
+            taken = TAKEN.get(row.kind, frozenset())
+            of_agent = row.kind == githubrequests.KIND
+            if body.outcome not in taken or not final or (of_agent and not githubrequests.admits(connection, row)):
                 raise HubError("request_invalid", detail={"pointers": ["/outcome"]})
+            if of_agent:
+                asked.append(row)  # its row of the audit follows the stored answer
+                return
             keep = review.record if row.kind == review.KIND else personacts.record
             keep(connection, row.id, body.outcome, now)
 
-        return store.add_response(connection, device, request_id, body.envelope, now, root_key=root, settle=settle)
+        stored = store.add_response(connection, device, request_id, body.envelope, now, root_key=root, settle=settle)
+        for row in asked:
+            githubrequests.record(connection, row, str(body.outcome), now)
+        return stored
 
     responded = await _in_transaction(context, work)
-    if body.outcome is not None:
+    if body.outcome is not None and not asked:
         told.outdated()  # after the commit: the act or the review made the facts of its pull request old
     if responded.stored:
         data = {"request_id": str(request_id), "seq": responded.seq}

@@ -10,10 +10,11 @@
     ["expires_at", "timestamp with time zone"],
     ["org_id", "uuid"],
     ["slot", "uuid"],
-    ["credential_id", "uuid"]
+    ["credential_id", "uuid"],
+    ["permitted_at", "timestamp with time zone"]
   ],
   "closed": [
-    ["kind", ["github.connect", "claude.login", "credential.check", "mailbox.check", "github.pull_status", "vnc.open", "mac.restore", "process.profile", "terminal.attach", "telegram.link", "model.check", "model.login", "program.login", "github.release_review", "github.person_act", "browser.operate"]],
+    ["kind", ["github.connect", "claude.login", "credential.check", "mailbox.check", "github.pull_status", "vnc.open", "mac.restore", "process.profile", "terminal.attach", "telegram.link", "model.check", "model.login", "program.login", "github.release_review", "github.person_act", "browser.operate", "github.request"]],
     ["state", ["pending", "delivered", "answered", "failed", "expired"]]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
@@ -32,14 +33,16 @@
       "KOR-73, migration 0041 (ADR-100)",
       "ADR-1882 amendment, migration 20261223200001_transfer_login_replay_order: the record a program.login wrote;",
       "legacy since 20261224005232_request_binding: still read, written only by the previous hub code (the binding",
-      "is hub.request_binding)"
+      "is hub.request_binding)",
+      "ADR-5867, migration 20270102090500_github_request: the one permission of a github.request"
     ],
     "closed": [
       "migration 0099_telegram_bot (ADR-706)",
       "20261212104023_central_credential (ADR-1027): central executors only",
       "20261214065326_second_program_credentials: the second program's login",
       "20261224102037_release_review (ADR-1821 section 7): the GitHub approval of a release",
-      "20261228123000_person_acts (ADR-3726): an act of a person on GitHub"
+      "20261228123000_person_acts (ADR-3726): an act of a person on GitHub",
+      "20270102090500_github_request (ADR-5867): a request of an agent with full access to GitHub"
     ]
   }
 }

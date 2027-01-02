@@ -256,7 +256,7 @@ class CredHub(PlatformHub):
             self.check("api/device-request-get.response.json", answer)
             return 200, answer
         if parts[:3] == ["v1", "device", "requests"] and len(parts) == 5 and method == "POST":
-            if parts[4] in ("release-review", "person-act", "github-account"):
+            if parts[4] in ("release-review", "person-act", "github-request", "github-account"):
                 return self.asked(parts[4], parts[3], body)
             return self.picture(parts[3], body) if parts[4] == "picture" else self.response(parts[3], body)
         if parts[:3] == ["v1", "device", "credentials"] and len(parts) == 5:

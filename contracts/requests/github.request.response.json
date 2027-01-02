@@ -1,0 +1,241 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/requests/github.request.response.json",
+  "title": "device response body github.request",
+  "description": "Plaintext body of a central executor's response to github.request (ADR-5867), sealed to the agent alone. part: GitHub's answer in parts of its body (index 0..n-1, each at most 160 KiB before base64), then one final done with GitHub's status, the headers the agent gets, the number of bytes and parts and whether the body was cut at 5 MiB; a refusal of GitHub is such an answer too. done without a status: GitHub gave no answer, outcome says why, and reason what of the request's form is wrong. redirect: nothing was sent, the named act does what the request asks, with what the request says about it. failed: the request ended before anything was sent; forbidden for everybody but the person's agent with full access and from a device that is no central executor, upstream_unreachable when the hub or GitHub did not answer. outcome is the code the executor posts beside the sealed response once the hub permitted the request (api/device-request-responses.request.json).",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "part"
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 31
+        },
+        "data": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 218456,
+          "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+        }
+      },
+      "required": [
+        "step",
+        "index",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "done"
+        },
+        "outcome": {
+          "$ref": "../common.json#/$defs/person_act_outcome"
+        },
+        "status": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 599
+        },
+        "headers": {
+          "type": "object",
+          "properties": {
+            "content-type": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "etag": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "last-modified": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "link": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "location": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "retry-after": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "x-accepted-oauth-scopes": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "x-github-request-id": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "x-github-sso": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "x-oauth-scopes": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "x-ratelimit-limit": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "x-ratelimit-remaining": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "x-ratelimit-reset": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "x-ratelimit-resource": {
+              "type": "string",
+              "maxLength": 4096
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5242880
+        },
+        "parts": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 32
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "step",
+        "outcome",
+        "status",
+        "headers",
+        "bytes",
+        "parts",
+        "truncated"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "done"
+        },
+        "outcome": {
+          "$ref": "../common.json#/$defs/person_act_outcome"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "method",
+            "field",
+            "path",
+            "accept",
+            "body",
+            "graphql",
+            "branch_unnamed",
+            "query",
+            "update_branch",
+            "text"
+          ]
+        }
+      },
+      "required": [
+        "step",
+        "outcome"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "redirect"
+        },
+        "act": {
+          "type": "string",
+          "enum": [
+            "merge",
+            "ready",
+            "approve"
+          ]
+        },
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "repo": {
+              "type": "string",
+              "pattern": "^(#[0-9]{1,20}|[a-z0-9_.-]{1,100}/[a-z0-9_.-]{1,100})$"
+            },
+            "number": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            "head_sha": {
+              "type": "string",
+              "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+            },
+            "method": {
+              "type": "string",
+              "enum": [
+                "merge",
+                "squash",
+                "rebase"
+              ]
+            },
+            "base": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._/-]{1,255}$"
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "step",
+        "act",
+        "parameters"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "failed"
+        },
+        "code": {
+          "$ref": "objects.json#/$defs/failure_code"
+        }
+      },
+      "required": [
+        "step",
+        "code"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

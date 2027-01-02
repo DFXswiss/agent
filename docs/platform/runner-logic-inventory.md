@@ -5880,6 +5880,10 @@ covers that.
   - Items: GB-18
 - Module: `src/agent_runner/github/person_act.py`
   - Items: none - carries out, on the central executor only, one act of a person on GitHub through that person's own account (ADR-3726); the hub decides whether it is written, its own checks of the sender, the form and the release approval protect the person's account from a dishonest hub, and the outcomes are facts for the hub
+- Module: `src/agent_runner/github/general_request.py`
+  - Items: none - carries out, on the central executor only, one request of an agent with full access to GitHub through its person's own account (ADR-5867); the hub permits it once, GitHub decides the right, and its own check of the agent protects the person's account from a dishonest hub
+- Module: `src/agent_runner/github/general_rules.py`
+  - Items: none - the form of such a request and the acts that have a way of their own (ADR-5867), checked where the sealed request is opened, which the hub cannot read
 - Module: `src/agent_runner/github/precheck.py`
   - Items: GB-19, GB-20
 - Module: `src/agent_runner/github/hubpull.py`

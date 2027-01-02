@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/github.request.json",
+  "title": "audit detail github.request",
+  "description": "detail of audit rows with action github.request: one request to GitHub's REST API that an agent with full access sends through its person's own account (ADR-5867). event permitted: the hub let the central executor send it, with method and path (the path without its query, in printable ASCII); a path longer than 256 characters goes on in the next row (part, parts). event ended: what came of it (outcome), as the executor reported it; a permitted request without such a row reported none. The person is the actor, agent_id the agent, device_id the executor, the device request target_id (target_kind device_request). Never a body, a query or a token (02-data-model.md section 2.9).",
+  "type": "object",
+  "properties": {
+    "event": {
+      "type": "string",
+      "enum": [
+        "permitted",
+        "ended"
+      ]
+    },
+    "method": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "GET",
+            "HEAD",
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "path": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "part": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 8
+    },
+    "parts": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 8
+    },
+    "outcome": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "done",
+            "act_not_connected",
+            "act_no_access",
+            "act_refused",
+            "act_stale",
+            "act_invalid",
+            "act_unclear"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "event",
+    "method",
+    "path",
+    "part",
+    "parts",
+    "outcome"
+  ],
+  "additionalProperties": false
+}

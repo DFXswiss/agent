@@ -1,0 +1,9 @@
+{
+  "method": "POST",
+  "path": "/repos/acme/shop/issues/7/assignees",
+  "body": {
+    "assignees": [
+      "octo-person"
+    ]
+  }
+}

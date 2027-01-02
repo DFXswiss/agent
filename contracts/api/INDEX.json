@@ -12137,6 +12137,25 @@
       "owner": "ADR-3726"
     },
     {
+      "method": "POST",
+      "path": "/v1/device/requests/{id}/github-request",
+      "name": "device-request-github-request",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device_addressed"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-request-github-request.request.json",
+      "response": "api/device-request-github-request.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-5867"
+    },
+    {
       "method": "GET",
       "path": "/v1/orgs/{org}/person-acts/{act}",
       "name": "org-person-act",

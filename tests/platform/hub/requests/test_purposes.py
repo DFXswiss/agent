@@ -63,6 +63,7 @@ ADDRESSES = "subscriptions.addresses"
         # the GitHub approval of a release (ADR-1821 section 7): only by its own announcement
         (["github.ways", "github.release_review"], ["release_review"]),
         (["github.ways", "github.person_act"], ["person_act"]),
+        (["github.ways", "github.request"], ["github_request"]),
     ],
 )
 def test_what_a_device_can_serve(features: list[str], expected: list[str]) -> None:
@@ -120,12 +121,12 @@ def test_a_login_with_options_goes_only_to_a_device_that_takes_them(
     assert {purpose, screen} <= purposes.ORG_KEY_PURPOSES & purposes.CENTRAL_PURPOSES
 
 
-@pytest.mark.parametrize("review", [purposes.RELEASE_REVIEW, purposes.PERSON_ACT])
+@pytest.mark.parametrize("review", [purposes.RELEASE_REVIEW, purposes.PERSON_ACT, purposes.GITHUB_REQUEST])
 def test_a_write_in_a_persons_name_goes_only_to_a_central_executor(review: str) -> None:
-    """`release_review` (ADR-1821 section 7) and `person_act` (ADR-3726): no runner device
+    """`release_review` (ADR-1821 section 7), `person_act` (ADR-3726) and `github_request` (ADR-5867): no runner device
     is ever chosen, neither one of an organization nor one of the platform; without an online executor that announced it
     nobody is preferred."""
-    can = purposes.can(["github.ways", "github.release_review", "github.person_act"])
+    can = purposes.can(["github.ways", "github.release_review", "github.person_act", "github.request"])
     rows = [
         {**_row("a", online=True, can=can), "kind": "org"},
         {**_row("b", online=True, can=can), "kind": "platform"},

@@ -269,6 +269,9 @@
       "TIMEOUT_S": "transport",
       "UPLOAD_PACK_TIMEOUT_S": "transport"
     },
+    "agent_runner.github.general_request": {
+      "SEND_S": "transport"
+    },
     "agent_runner.github.gitdata": {
       "_common": "format"
     },

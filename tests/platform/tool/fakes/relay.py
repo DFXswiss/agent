@@ -52,6 +52,7 @@ KINDS = (
     "process.profile",
     "terminal.attach",
     "browser.operate",
+    "github.request",
     "telegram.link",
     "model.check",
 )

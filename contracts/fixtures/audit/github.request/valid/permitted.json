@@ -1,0 +1,8 @@
+{
+  "event": "permitted",
+  "method": "DELETE",
+  "path": "/repos/acme/shop/git/refs/heads/old",
+  "part": 1,
+  "parts": 1,
+  "outcome": null
+}

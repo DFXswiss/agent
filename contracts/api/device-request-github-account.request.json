@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-request-github-account.request.json",
   "title": "POST /v1/device/requests/{id}/github-account request",
-  "description": "Body of POST /v1/device/requests/{id}/github-account (03-api.md section 6.1, ADR-3819): the number of the account GitHub named for the token of the person's record, which the central executor opened for their active credential.check of the kind github or github.person_act. record_sig is the signature of exactly that record; 409 conflict with the reason credential_changed when it is not the person's present one any more.",
+  "description": "Body of POST /v1/device/requests/{id}/github-account (03-api.md section 6.1, ADR-3819): the number of the account GitHub named for the token of the person's record, which the central executor opened for their active credential.check of the kind github, github.person_act or github.request. record_sig is the signature of exactly that record; 409 conflict with the reason credential_changed when it is not the person's present one any more.",
   "type": "object",
   "properties": {
     "account_id": {

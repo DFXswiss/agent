@@ -33,13 +33,15 @@ export function capabilities(features: readonly unknown[]): string[] {
     ['release_review', announced.has('github.release_review')],
     // an act of a person on GitHub (ADR-3726): by its own announcement only
     ['person_act', announced.has('github.person_act')],
+    // a request of an agent with full access to GitHub (ADR-5867): by its own announcement only
+    ['github_request', announced.has('github.request')],
   ];
   return served.filter(([, yes]) => yes).map(([name]) => name);
 }
 
 /** The rows for a purpose in the hub's order and its preferred device (`purposes.choose`). `central` names the central
- *  executors that take device requests: the GitHub approval of a release and an act of a person go to no other
- *  device. */
+ *  executors that take device requests: the GitHub approval of a release, an act of a person and a request
+ *  of an agent to GitHub go to no other device. */
 export function choose(
   rows: readonly Row[],
   purpose: string,
@@ -52,7 +54,7 @@ export function choose(
 ): { devices: Row[]; preferred: string | null } {
   const { org = null, wg = null, first = null, central = [] } = scope;
   const taken = (row: Row): boolean =>
-    !['release_review', 'person_act'].includes(purpose) ||
+    !['release_review', 'person_act', 'github_request'].includes(purpose) ||
     (central.includes(row.device_id) && (row.can as string[]).includes(purpose));
   const kept = rows.filter((row) => (org === null || row.org_id === org) && taken(row));
   const inWg = new Set(

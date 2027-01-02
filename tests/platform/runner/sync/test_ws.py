@@ -215,7 +215,7 @@ def test_session_order_heartbeat_and_hint_dispatch(
                 "code.runner_outdated,model.access_order,orchestrator.lookups,model.relay,profile.tools,"
                 "mac.booking,vm.cpus,capacity.move,review.once,subagent.retry,model.admin_private,"
                 "model.program_records,model.program_personal,subscriptions.own,ready.hub,review.ended,"
-                "github.release_review,github.person_act,wait.self_pull,mac.refusal,loki.pending,"
+                "github.release_review,github.person_act,github.request,wait.self_pull,mac.refusal,loki.pending,"
                 "subscriptions.addresses,program.sessions,start.confirmed,"
                 "subagent.beside,log.capacity,child.program,work.placed,login.program_options,"
                 "subscriptions.own_words,child.refusal,idle.live,rerun.heavy,hold.files,"

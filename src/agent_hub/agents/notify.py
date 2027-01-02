@@ -1,17 +1,19 @@
 """Notification of the user for account-changing actions of an agent (11-agent-access.md section 8, ADR-056 §5).
 
-Under the owner's decision an agent may do everything its user may; a stolen agent key would be a full account
-access. So that such a key cannot change the account unnoticed, every account-changing action taken by an agent
-writes an in-app notification of the kind `agent.account_change` for the user (`org_id` NULL: it belongs to the
-account). `ref` = `<action>:<acting agent ID>:<target>` (`ACTIONS`; the target names what changed: the paired or
-revoked agent, the removed passkey, the organization, the credential kind, the bundle slot's passkey, the device of a
-request; empty where there is none). Nothing is written for the actions of a browser session, except
-`recovery_finished` (`recovery_notice`): an anonymous recovery that added a passkey (target), with an empty agent
-field - a stolen recovery code is as dangerous as a stolen agent key -, `agent_paired_remote` (`remote_notice`):
-the browser session confirmed a pairing from another computer (target: the new agent; ADR-067 section 4.4), and
-`passkey_added` (`passkey_notice`): a signed-in session added a further passkey (target), with an empty agent field -
-a further passkey signs in on its own, so the user learns of it outside the passkey list. `agent_act` tells of an act
-the agent took on its own proof in place of a passkey (`agent_hub.agents.proof`, ADR-4880; target: `<act>:<target>`).
+Under the owner's decision an agent may do everything its user may; a stolen agent key would be a full account access.
+So that such a key cannot change the account unnoticed, every account-changing action taken by an agent writes an in-app
+notification of the kind `agent.account_change` for the user (`org_id` NULL: it belongs to the account). `ref` =
+`<action>:<acting agent ID>:<target>` (`ACTIONS`; the target names what changed: the paired or revoked agent, the
+removed passkey, the organization, the credential kind, the bundle slot's passkey, the device of a request; empty where
+there is none). Nothing is written for the actions of a browser session, except `recovery_finished` (`recovery_notice`):
+an anonymous recovery that added a passkey (target), with an empty agent field - a stolen recovery code is as dangerous
+as a stolen agent key -, `agent_paired_remote` (`remote_notice`): the browser session confirmed a pairing from another
+computer (target: the new agent; ADR-067 section 4.4), and `passkey_added` (`passkey_notice`): a signed-in session added
+a further passkey (target), with an empty agent field - a further passkey signs in on its own, so the user learns of it
+outside the passkey list. `agent_act` tells of an act the agent took on its own proof in place of a passkey
+(`agent_hub.agents.proof`, ADR-4880; target: `<act>:<target>`), and `github_request` of a request that may change
+something on GitHub, which an agent with full access sends through the user's own account
+(`agent_hub.githubrequests.store`, ADR-5867; target: the device request).
 
 The rows are published after the commit by `agent_hub.notifications.rules.publish_rows` as the stream frame
 `notification`; only streams opened with `account=1` receive them, and `GET /v1/notifications` lists them only with

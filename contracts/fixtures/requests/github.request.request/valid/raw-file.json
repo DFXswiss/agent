@@ -1,0 +1,5 @@
+{
+  "method": "GET",
+  "path": "/repos/acme/shop/contents/README.md",
+  "accept": "application/vnd.github.raw+json"
+}

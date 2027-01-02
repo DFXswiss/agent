@@ -27,7 +27,9 @@ last live-channel connection (`agent_hub.device.features`):
   (`github.release_review`, ADR-1821 section 7) - every runner of the release announces it, but only a central executor
   is chosen for it (`choose`, below);
 - `person_act`: it carries out an act of a person on GitHub through the person's own account (`github.person_act`,
-  ADR-3726), a central executor only as well.
+  ADR-3726), a central executor only as well;
+- `github_request`: it carries out a request of an agent with full access to GitHub through the person's own account
+  (`github.request`, ADR-5867), a central executor only as well.
 
 `purpose` - with the query `purpose` (and the optional `org`, `wg` and `task`) the hub chooses the device:
 
@@ -59,9 +61,10 @@ last live-channel connection (`agent_hub.device.features`):
   decides). The second agent program's subscription login (the request kind `program.login`) takes the `program_*` ones,
   chosen like the first program's `claude.login` (the owner decision of 2026-12-14): a central executor that serves it
   where one exists (online and `can` - it announced `login.program`, `central`), else a runner device that serves it.
-- `release_review` (ADR-1821 section 7, rule E-62) and `person_act` (ADR-3726): like `model_access` only the rows
-  of central executors that take device requests, of these only those that `can` serve it; `preferred` the first online
-  one, else null. No runner device - of the platform or of an organization - gives the GitHub approval of a release.
+- `release_review` (ADR-1821 section 7, rule E-62), `person_act` (ADR-3726) and `github_request` (ADR-5867): like
+  `model_access` only the rows of central executors that take device requests, of these only those that `can` serve it;
+  `preferred` the first online one, else null. No runner device - of the platform or of an organization - gives the
+  GitHub approval of a release.
 
 The clients keep only their own check of the device keys against the verified logs (zero trust): a preferred device
 whose keys the verified logs do not confirm is not used.
@@ -74,6 +77,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.device.features import GITHUB_REQUEST as GITHUB_REQUEST_FEATURE
 from agent_hub.device.features import PERSON_ACT as PERSON_ACT_FEATURE
 from agent_hub.device.features import PROGRAM_LOGIN as PROGRAM_LOGIN_FEATURE
 from agent_hub.device.features import PROGRAM_OPTIONS, SUBSCRIPTION_ADDRESSES
@@ -99,6 +103,9 @@ served by central executors only (`choose`)."""
 PERSON_ACT = "person_act"
 """An act of a person on GitHub through their own account (`github.person_act`, ADR-3726): served by central executors
 only (`choose`)."""
+GITHUB_REQUEST = "github_request"
+"""A request of an agent with full access to GitHub through its person's own account (`github.request`, ADR-5867):
+served by central executors only (`choose`)."""
 REQUEST = "request"
 CREDENTIAL_CHECK = "credential_check"
 MODEL_ACCESS = "model_access"
@@ -115,6 +122,7 @@ CAPABILITIES = (
     PROGRAM_SCREEN,
     RELEASE_REVIEW,
     PERSON_ACT,
+    GITHUB_REQUEST,
 )
 PURPOSES = frozenset({REQUEST, CREDENTIAL_CHECK, MODEL_ACCESS, *CAPABILITIES})
 ORG_KEY_PURPOSES = frozenset(
@@ -132,9 +140,9 @@ of the organization's record included (`program_login`, `program_parallel`, `pro
 2026-12-21 and 2026-12-23): with `org` an active admin of that organization gets its devices that hold its credential
 key (`agent_hub.credentials.eligibility.HOLDERS`), for every one of these purposes alike, not the devices of the
 admin's own `CK`."""
-CENTRAL_PURPOSES = frozenset({CREDENTIAL_CHECK, *CAPABILITIES}) - {RELEASE_REVIEW, PERSON_ACT}
+CENTRAL_PURPOSES = frozenset({CREDENTIAL_CHECK, *CAPABILITIES}) - {RELEASE_REVIEW, PERSON_ACT, GITHUB_REQUEST}
 """The purposes whose requests need a credential (ADR-538 section 4): a central executor may take them (`choose`)."""
-CENTRAL_ONLY_PURPOSES = frozenset({MODEL_ACCESS, RELEASE_REVIEW, PERSON_ACT})
+CENTRAL_ONLY_PURPOSES = frozenset({MODEL_ACCESS, RELEASE_REVIEW, PERSON_ACT, GITHUB_REQUEST})
 """The purposes no runner device serves: only a central executor is chosen (`_central_only`)."""
 WAYS = "github.ways"
 SIGN_IN = frozenset({"github.device_flow", "github.operator"})
@@ -155,6 +163,7 @@ READS: dict[str, tuple[str, ...]] = {
     PROGRAM_SCREEN: (PROGRAM_LOGIN_FEATURE, SUBSCRIPTION_ADDRESSES, PROGRAM_OPTIONS, SCREEN),
     RELEASE_REVIEW: (RELEASE_REVIEW_FEATURE,),
     PERSON_ACT: (PERSON_ACT_FEATURE,),
+    GITHUB_REQUEST: (GITHUB_REQUEST_FEATURE,),
 }
 """The features `can` reads for each purpose: with these alone it names that purpose as with all of a device's."""
 
@@ -177,6 +186,7 @@ def can(features: list[str] | tuple[str, ...]) -> list[str]:
         PROGRAM_SCREEN: program and PROGRAM_OPTIONS in announced and SCREEN in announced,
         RELEASE_REVIEW: RELEASE_REVIEW_FEATURE in announced,
         PERSON_ACT: PERSON_ACT_FEATURE in announced,
+        GITHUB_REQUEST: GITHUB_REQUEST_FEATURE in announced,
     }
     return [purpose for purpose in CAPABILITIES if served[purpose]]
 
@@ -223,8 +233,8 @@ def _central_only(
     kept: list[dict[str, Any]], purpose: str, central: frozenset[str]
 ) -> tuple[list[dict[str, Any]], str | None]:
     """`CENTRAL_ONLY_PURPOSES` (ADR-1027, ADR-1821 section 7): only the central executors that take device requests -
-    for `release_review` and `person_act` those that can serve it -, online ones first, then by device ID;
-    `preferred` the first online one or null - never a runner device, also when none is there."""
+    for `release_review`, `person_act` and `github_request` those that can serve it -, online ones first, then by device
+    ID; `preferred` the first online one or null - never a runner device, also when none is there."""
     rows = sorted(
         (item for item in kept if item["device_id"] in central and (purpose == MODEL_ACCESS or purpose in item["can"])),
         key=lambda item: (not item["online"], item["device_id"]),

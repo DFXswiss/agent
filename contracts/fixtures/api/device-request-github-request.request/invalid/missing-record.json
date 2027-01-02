@@ -1,0 +1,5 @@
+{
+  "method": "GET",
+  "path": "/user",
+  "account_id": 101
+}

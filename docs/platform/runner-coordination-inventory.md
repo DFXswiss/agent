@@ -84,6 +84,7 @@ The kinds of the runner's registry (`<area>/requests.py:HANDLERS`).
 | `github.connect` | `github/requests.py` | credential |
 | `github.release_review` | `github/requests.py` | credential |
 | `github.person_act` | `github/requests.py` | credential |
+| `github.request` | `github/requests.py` | credential |
 | `claude.login` | `login/requests.py` | credential |
 | `program.login` | `login/requests.py` | credential |
 | `credential.check` | `login/requests.py` | credential |
