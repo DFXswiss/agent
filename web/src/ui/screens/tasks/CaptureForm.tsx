@@ -13,6 +13,8 @@
 // agent starts at once (`handling.ts` `prepareStarted`, `sendTask`; the same request again after a lost answer). While
 // no option is chosen (the preselection is not read, or its read failed) it is captured as a plain to-do, without a
 // prompt and without `handling` (the hub stores `todo`): no agent starts that nobody chose.
+// "Compact the conversation earlier" (`CompactionChoice`, ADR-5798) goes with the capture as in the composer: a to-do
+// keeps the choice for the sessions it gets once it starts.
 // While the hub has work management on (ADR-906 sections 2 and 10, WM-18) the form also takes the type and the parent
 // (`CaptureWork.tsx`), which follow the capture in one `PUT /v1/tasks/{task}/fields` before the custom values: a
 // refusal is said in words and "Save" writes them again, as for the custom values. It is the one capture form "Create" of
@@ -38,6 +40,7 @@ import { answerInDoubt, type PreparedTask, SendError, sendErrorCode, sendTask } 
 import { type PreparedCapture, prepareCapture, putFields, sendCapture } from '../../../core/tasks/tickets';
 import type { OwnType } from '../../../core/store/slices/work';
 import { type CapturePreset, captureFields, NO_PRESET, offeredLevel } from '../../../core/work/capture';
+import { CompactionChoice } from '../../composer/CompactionChoice';
 import { HandlingChoice, useHandling } from '../../composer/HandlingChoice';
 import { useStore } from '../../hooks/useStore';
 import { Info, InfoRow } from '../../calm/Info';
@@ -251,6 +254,8 @@ export function CaptureForm({
   const [code, setCode] = useState<string | null>(null);
   const [kept, setKept] = useState<Kept | null>(resume?.kept ?? null);
   const [done, setDone] = useState<string | null>(null);
+  // whether the task's sessions compact earlier (`CompactionChoice`); a request kept for its retry names its own
+  const [early, setEarly] = useState(resume?.kept?.prepared.body.early_compaction ?? true);
   const [custom, setCustom] = useState<Readonly<Record<string, RawValue>>>(resume?.custom ?? {});
   const [labels, setLabels] = useState<readonly string[]>(resume?.labels ?? []);
   // the kept request may have captured the task: its answer was lost (a request that reached no refusal of the hub)
@@ -382,6 +387,7 @@ export function CaptureForm({
       old !== null ||
       (choice !== 'fresh' &&
         kept?.input === input &&
+        (kept.prepared.body.early_compaction ?? true) === early &&
         (kept.handling === sent || (kept.handling === null && !handling.picked)));
     // a changed input after a lost answer is never sent as a new task unasked: the question first
     if (captured === null && kept !== null && lost && !same && choice === null) {
@@ -393,6 +399,7 @@ export function CaptureForm({
       setChosen(old[0]);
       setValues(old[1]);
       setWork(kept!.work);
+      setEarly(kept!.prepared.body.early_compaction ?? true);
       // the handling the kept request was sealed with; none chosen then is none chosen now (the preselection shows)
       choose(kept!.handling);
     }
@@ -439,6 +446,7 @@ export function CaptureForm({
           urgency: values.urgency,
           assigneeId: values.assignee === '' ? null : values.assignee,
           topicId: values.topic === '' ? null : values.topic,
+          earlyCompaction: early,
         };
         // a to-do captured without `handling` stays the same request once the preselection is read (no second task
         // after a lost answer); only a choice of the person makes a new one (a request the owner kept and gave back,
@@ -560,6 +568,7 @@ export function CaptureForm({
       setWorkWritten(false);
       setCustom({});
       setLabels([]);
+      setEarly(true);
       setOpen(false);
       setDone(row.task_id);
       onClosed?.(row.task_id);
@@ -602,6 +611,7 @@ export function CaptureForm({
       setValues(EMPTY_VALUES);
       setCustom({});
       setLabels([]);
+      setEarly(true);
       setCode(null);
     }
     setAsking(null);
@@ -730,6 +740,13 @@ export function CaptureForm({
             onChecked={setWorkChecked}
           />
         )}
+        <CompactionChoice
+          value={early}
+          onChange={setEarly}
+          disabled={fixed}
+          orchestrator={sent === 'orchestrator'}
+          testId="tickets.capture.compaction"
+        />
         {captured !== null && (
           <p className="text-sm text-gray-700" role="status" data-testid="tickets.capture.captured">
             {t('ticketing.capture.captured')}

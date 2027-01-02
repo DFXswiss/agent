@@ -80,6 +80,7 @@ from agent_hub.notifications import preferences
 from agent_hub.notifications.rules import Notification, publish_rows
 from agent_hub.orgs import unique_name
 from agent_hub.push.store import unread as unread_count
+from agent_hub.sessions import compaction_kept
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import hint
 
@@ -477,6 +478,9 @@ def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) ->
                 },
             ),
         )
+    if former[3] != body["model_id"]:
+        # what the person's open tasks without a model of their own show of the earlier compaction (ADR-5798)
+        compaction_kept.follow(user_id)
     for device in devices:  # the runners deliver the new fallback with the owner's sessions (KOR-50)
         hint(device, "reconcile")
     effects.flush()

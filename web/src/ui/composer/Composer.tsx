@@ -50,6 +50,10 @@
 // agent's start and for "To-do only" alike: the listed texts are sealed in the browser as the task's first to-dos of
 // origin `order` and go with the task as `todos`, at most 20. Off: neither the field nor a request field - the composer
 // as before. The listed to-dos belong to the request: a kept request is repeated only with the same list.
+// "Compact the conversation earlier" (`CompactionChoice`, ADR-5798): ticked; switched off it goes with the task as
+// `early_compaction: false`, for an agent's start and for "To-do only" alike (the choice is made only here). While the
+// task would open with an orchestrator - its handling, or the working mode `coordinator` ticked - the field says that
+// the main session never compacts earlier and that the choice holds for its subagents.
 import '../../core/i18n/lazy/home';
 import '../../core/i18n/lazy/github';
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
@@ -78,6 +82,7 @@ import { AgentChoice, initialTriple, useAgentSetup } from './AgentChoice';
 import { CombinationUnavailable } from '../combination/CombinationUnavailable';
 import { type PreparedTask, prepareTask, sendable, sendErrorCode, sendTask } from '../../core/tasks/send';
 import { type PreparedCapture, prepareCapture, sendCapture } from '../../core/tasks/tickets';
+import { CompactionChoice } from './CompactionChoice';
 import { HandlingChoice, useHandling } from './HandlingChoice';
 import { Info, InfoField } from '../calm/Info';
 import { useStore } from '../hooks/useStore';
@@ -259,6 +264,8 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
   const todosOn = useStore(taskTodosOn, app.store);
   const [todoList, setTodoList] = useState<readonly string[]>([]);
   const sentTodos = todosOn ? todoList : [];
+  // whether the task's sessions compact earlier (`CompactionChoice`); only "off" is named in a request
+  const [early, setEarly] = useState(true);
   // the list of to-dos the kept request of an agent's start carries (`prepared`)
   const preparedTodos = useRef<readonly string[]>([]);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -299,11 +306,12 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
       known.wg === wg &&
       known.prompt === text &&
       sameTodos(preparedTodos.current, sentTodos) &&
+      (known.body.early_compaction ?? true) === early &&
       known.body.handling === undefined &&
       !handling.picked;
     if (todo && !keptWithout) {
       // "To-do only": the task is captured (the same request again after a failure that can pass, as below)
-      const key = JSON.stringify([org, wg, text, sentTodos]);
+      const key = JSON.stringify([org, wg, text, sentTodos, early]);
       try {
         const known = capture.current;
         const ready =
@@ -311,7 +319,13 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
             ? known.prepared
             : await withOrderTodos(
                 app.tasks,
-                await prepareCapture(app.tasks, { org, wg, meta: todoMeta(text), handling: 'todo' }),
+                await prepareCapture(app.tasks, {
+                  org,
+                  wg,
+                  meta: todoMeta(text),
+                  handling: 'todo',
+                  earlyCompaction: early,
+                }),
                 sentTodos,
               );
         capture.current = { key, prepared: ready };
@@ -339,6 +353,7 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
             known.prompt === text &&
             sameObjects(known.attachments, refs) &&
             sameTodos(preparedTodos.current, sentTodos) &&
+            (known.body.early_compaction ?? true) === early &&
             (known.body.github_identity ?? AUTOMATIC) === identity &&
             // an untouched field shows the kept request's modes (`fieldModes`), so only a pick of the person differs
             sameModes(known.body.modes ?? [], modes) &&
@@ -356,6 +371,7 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
                 prompt: text,
                 attachments: refs,
                 modes,
+                earlyCompaction: early,
                 ...(identity !== AUTOMATIC && { githubIdentity: identity }),
                 ...(chosenModel !== DEFAULT_MODEL && { modelId: chosenModel }),
                 ...(sentHandling !== undefined && { handling: sentHandling }),
@@ -548,6 +564,14 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
             <ModeChoice value={modes} onChange={setModes} disabled={sending} />
           </>
         )}
+        {/* for a to-do too: the choice is made only when the task is opened */}
+        <CompactionChoice
+          value={early}
+          onChange={setEarly}
+          disabled={sending}
+          orchestrator={orchestrator || (!todo && modes.includes(COORDINATOR))}
+          testId="composer.compaction"
+        />
         <div className="flex items-center gap-4">
           <button
             type="submit"

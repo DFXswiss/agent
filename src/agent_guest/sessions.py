@@ -257,7 +257,17 @@ DEFERRED_FILE = ".deferred-prompt"
 """The deferred initial prompt in the root-owned session directory (`_deferred_file`, encrypted with the folder)."""
 TURN_FILE = ".running-turn"
 """The text of the second program's running turn, kept like `DEFERRED_FILE` (`_turn_file`)."""
-KEPT_START = ("kind", "model_id", "access", "limits", "harness_version", "mcp_configs", "profile", "tools")
+KEPT_START = (
+    "kind",
+    "model_id",
+    "access",
+    "limits",
+    "harness_version",
+    "mcp_configs",
+    "profile",
+    "tools",
+    "compact_tokens",
+)
 """What the meta file keeps of the second program's start for a restarted control process: no token and no prompt."""
 SECRET_ENV = frozenset({"PLATFORM_SESSION_TOKEN", "ANTHROPIC_AUTH_TOKEN", "GEMINI_API_KEY"})
 TOKEN_BYTES = 32
@@ -605,6 +615,8 @@ class _Start:
     """The session's rights profile (ADR-094 section 3), None without."""
     tools: Mapping[str, Any] | None = None
     """The hub's tool lists of a further program's session (``tools`` of the request, rule E-76), None for the first."""
+    compact_tokens: int | None = None
+    """The hub's number for an earlier compaction (``model.compact_tokens``, ADR-5798), None without."""
     since: float | None = None
     """When the run began (``monotonic``, systemd's clock too) that this start continues after a restart of the control
     process: its unit gets only the rest of the runtime limit. None for a run of its own."""
@@ -926,6 +938,7 @@ class SessionManager:
             speaker=None if prompt is None else prompt.get("speaker"),
             profile=data.get("profile"),
             tools=data.get("tools"),
+            compact_tokens=model.get("compact_tokens"),
         )
         try:
             self._command(data["session_id"], start)
@@ -1263,6 +1276,7 @@ class SessionManager:
             codex=self.paths.codex,
             agy=self.paths.agy,
             launcher=self.paths.launcher,
+            compact_tokens=start.compact_tokens,
             # the name a restored conversation's paths carry (`agent_guest.shown`); None: the session's own
             shown_as=shown.read_root(self.paths.session_dir(session_id)),
         )
@@ -1360,7 +1374,13 @@ class SessionManager:
         base = self.paths.session_dir(session_id)
         catalog = None if start.model_id is None else f"{base}/{unit.CODEX_STATE_DIR}/{unit.CODEX_CATALOG_TARGET}"
         second = bool(start.mcp_configs or orchestrator.launch_configs(self.context, session_id))
-        config = codex_runtime.config_text(catalog, start.model_id, profile=start.profile, orchestrator=second)
+        config = codex_runtime.config_text(
+            catalog,
+            start.model_id,
+            profile=start.profile,
+            orchestrator=second,
+            compact_tokens=start.compact_tokens,
+        )
         texts = (
             (unit.CODEX_CONFIG_SOURCE, config),
             (

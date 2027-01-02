@@ -33,6 +33,7 @@ import type { EventEntry, ScopeEvents } from '../store/slices/events';
 import { orgEntry } from '../store/slices/orgs';
 import { isTaskRow, putTasks, type TaskRow } from '../store/slices/tasks';
 import type { StoreState } from '../store/store';
+import { compactionField } from './compaction';
 import { TITLE_KIND } from './directory';
 import { byCodePoints, codePoints, stripped } from './fields';
 import { rowStatus } from './filters';
@@ -203,6 +204,8 @@ export interface PreparedCapture {
     readonly topic_id?: string;
     /** `todo` while the hub has the task handling on (ADR-1012); absent otherwise. */
     readonly handling?: 'todo';
+    /** The earlier compaction switched off (ADR-5798, `compaction.ts`); absent for the default, on. */
+    readonly early_compaction?: false;
     /** The sealed `task.todo` events of the task's first to-dos, origin `order` (`orderTodos.ts`, only while the hub
      *  has `task_todos` on); absent without a list. */
     readonly todos?: readonly unknown[];
@@ -232,6 +235,8 @@ export async function prepareCapture(
     readonly topicId?: string | null;
     /** The task handling's `todo`, named while the hub has the feature on (ADR-1012). */
     readonly handling?: 'todo';
+    /** Whether the sessions the task gets once it starts compact earlier (ADR-5798); on when left out. */
+    readonly earlyCompaction?: boolean;
   },
 ): Promise<PreparedCapture> {
   writerState(context, input.org, input.wg);
@@ -251,6 +256,7 @@ export async function prepareCapture(
       ...(input.assigneeId != null && { assignee_id: input.assigneeId }),
       ...(input.topicId != null && { topic_id: input.topicId }),
       ...(input.handling !== undefined && { handling: input.handling }),
+      ...compactionField(input.earlyCompaction ?? true),
     },
   };
 }

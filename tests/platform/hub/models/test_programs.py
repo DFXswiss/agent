@@ -69,7 +69,10 @@ def test_one_table_per_family_and_per_program() -> None:
     tools = programs.PROGRAM_TOOLS["antigravity-cli"]
     assert set(tools.permitted_kinds) == {"read", "search", "think", "edit"}
     assert {"run_command", "search_web", "read_url_content", "invoke_subagent"} <= set(tools.disabled_tools)
-    assert programs.PROGRAM_TOOLS["codex-app-server"] == programs.Tools((), ())
+    assert programs.PROGRAM_TOOLS["codex-app-server"] == programs.Tools((), (), compacts_at_limit=True)
+    assert not tools.compacts_at_limit  # no setting that works at the pinned version (ADR-5798)
+    assert programs.further("antigravity-cli") is tools
+    assert programs.further(CLAUDE_CODE) is programs.further(None) is None
     assert (programs.OPENAI, programs.GOOGLE) == (combinations.OPENAI, combinations.GOOGLE)
     assert (programs.CODEX_APP_SERVER, programs.ANTIGRAVITY_CLI) == (combinations.CODEX, combinations.ANTIGRAVITY)
 

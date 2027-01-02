@@ -87,6 +87,7 @@ from agent_hub.scheduler import delivery, load
 from agent_hub.sessions import (
     child_retry,
     child_wait,
+    compaction_kept,
     failover,
     model_kinds,
     model_retry,
@@ -235,7 +236,7 @@ _UPDATE_ALL = (
     " %b::boolean[], %b::timestamptz[], %b::boolean[], %b::boolean[], %b::timestamptz[], %b::boolean[],"
     " %b::boolean[]) AS k(id, state, reason, received_at, agent_version, model_access, model_id, sets, wait_until,"
     " dfx_choice, ends, at, no_version, no_model)"
-    " WHERE s.id = k.id RETURNING s.id, s.model_access, s.model_id"
+    " WHERE s.id = k.id RETURNING s.id, s.model_access, s.model_id, s.depth"
 )
 """The session rows of several transitions in one statement (module docstring, step 4; the row's old values in every
 `s.` of a `SET` expression, as in an update of one row). `active_at` takes the new transition's `received_at` in the
@@ -432,6 +433,17 @@ def record_all(
         ),
     ).fetchall()
     models = {cast(UUID, row[0]): (cast(str | None, row[1]), cast(str | None, row[2])) for row in updated}
+    # a transition that reports a model access may have bound its session: what the task shows of its main session
+    # follows (ADR-5798), before the frames of the task; a closed task gets no frame here, so what it shows stays
+    main = {cast(UUID, row[0]) for row in updated if row[3] == 0}
+    compaction_kept.keep(
+        connection,
+        [
+            each.task.id
+            for each in steps
+            if each.session.id in main and each.task.state != CLOSED and (each.details or {}).get("model_access")
+        ],
+    )
     written = []
     for each in steps:
         model_access, model_id = models[each.session.id]

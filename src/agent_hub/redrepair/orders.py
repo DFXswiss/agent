@@ -43,7 +43,7 @@ from agent_hub.orgs import rights
 from agent_hub.pulls import tasks
 from agent_hub.redrepair import settings
 from agent_hub.redrepair.case import DEVELOP, WATCHED, Attempt, Case, Connection, Hub
-from agent_hub.sessions import failover, rows
+from agent_hub.sessions import compaction_kept, failover, rows
 from agent_hub.sessions.derive import CLOSED, IDLE, STOPPING
 from agent_hub.sessions.prompts import REPAIR_REASON
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit, close_task, lock_task
@@ -272,6 +272,7 @@ def _created(connection: Connection, org_id: UUID, owner: UUID, wg_id: UUID, *, 
         )
     if pinned is not None:
         pinning.store(connection, task.id, pinned, now)
+    compaction_kept.keep(connection, [task.id])  # what the task shows for its program and model (ADR-5798)
     connection.execute(
         "INSERT INTO hub.task_transition (task_id, seq, state, reason, at, by_id) VALUES (%s, 1, %s, NULL, %s, NULL)",
         (task.id, IDLE, now),

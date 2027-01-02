@@ -325,6 +325,17 @@ Size limits from `04-crypto.md` E8.
     It is the program of the task's combination (`hub.task_combination`, ADR-1027), else the first program, the column's default, which a task without a combination runs.
     The trigger `task_combination_program` writes it after the insert of a combination and after an update of its program, for every writer, so no read derives it; the migration entered it for every task stored before.
     Exported with the task.
+  - Column `early_compaction` boolean NOT NULL default true (hub migration `20270102111204_early_compaction`, [ADR-5798](../adr/5798-sessions-compact-their-context-earlier.md)): whether the sessions of the task compact their conversation earlier than their agent program does by itself.
+    Written with the task and never changed.
+    The main session of an orchestrator does not follow it (`agent_hub.sessions.compaction`); the subagents do.
+  - Column `compaction` jsonb NOT NULL (the same migration, KONZEPT E-101): what the task row of the API shows, `{chosen, early, tokens, reason}`, for the newest main session of the task.
+    `agent_hub.sessions.compaction_kept` writes it in the transaction that changes an input of the rule, and the job `tasks.compaction` where no transaction does; no read derives it.
+    A new default model of the task's owner reaches an open task by that job within one second.
+    The value of a closed task is frozen: the job leaves it alone once it is decided, and the transaction that opens the task again writes what applies then.
+    Its default is what the rule said of an ordinary task when the migration was written, `{"chosen": true, "early": true, "tokens": 217000, "reason": null}`; a later threshold leaves the default, and the job corrects the rows of the open tasks.
+  - Column `compaction_decided` boolean NOT NULL default false (the same migration): whether the rule has decided `compaction`.
+    False is a row with only the column's default, of before the migration or from the previous hub code; the job decides each one once, also of a closed task.
+    The same migration adds `hub.session.early_compaction` boolean NULL: what the `subagent.request` of a child named itself, NULL to follow the task.
 - Table: `org_task_handling`
   - Columns: `org_id` PK (no FK), `orchestrator_model`, `executor_model`, `session_model` (model IDs, 1-128 characters), `default_handling` CHECK in (`todo`,`session`,`orchestrator`), `set_by`, `set_at`; writer grants SELECT, INSERT, UPDATE; history trigger `org_task_handling_history` (hub migration `20261212092241_task_handling`, ADR-1012 §4)
   - Column `default_modes` (hub migration `20261227204500_org_default_modes`, ADR-1417 addendum "The default is a setting"): text array, default empty, CHECK exactly `{}` or `{coordinator}`, never a nested list (hub migration `20261228012000_org_default_modes_flat`)

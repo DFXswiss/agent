@@ -15,7 +15,9 @@ Two tables, the only place of these facts:
   section 12 e).
 - `PROGRAM_TOOLS` - per agent program the tool kinds a session may be allowed (`permitted_kinds`: the guest answers a
   permission request of another kind with the program's reject option) and the program's built-in tools switched off
-  for the session (`disabled_tools`). The second program asks only for file changes (its approval policy is
+  for the session (`disabled_tools`), and whether it can be told to compact a conversation at a number of tokens
+  (`compacts_at_limit`, ADR-5798; no part of the two tool lists).
+  The second program asks only for file changes (its approval policy is
   `untrusted` and its own sandbox off, `danger-full-access`, both fixed by the guest; ADR-1027 amendment of
   2026-12-13): the guest decides each of them by the session's path check, so both lists stay empty. The guest keeps
   only the check of each location of a request against its policy (like GU-04 for the first program) and refuses a
@@ -105,10 +107,13 @@ family's list."""
 class Tools:
     permitted_kinds: tuple[str, ...]
     disabled_tools: tuple[str, ...]
+    compacts_at_limit: bool = False
+    """The program has a setting that compacts a conversation exactly at the number of tokens it is given; False: it has
+    none that works at its pinned version (ADR-5798). The number itself is `agent_hub.sessions.compaction`'s."""
 
 
 PROGRAM_TOOLS: dict[str, Tools] = {
-    CODEX_APP_SERVER: Tools((), ()),
+    CODEX_APP_SERVER: Tools((), (), compacts_at_limit=True),
     ANTIGRAVITY_CLI: Tools(
         ("read", "search", "think", "edit"),
         (
@@ -127,6 +132,11 @@ PROGRAM_TOOLS: dict[str, Tools] = {
 """The tool lists of each further agent program (module docstring): the third program may read, search, think and
 edit - the first program's tool list -, and its built-in command execution, subagents, workflows, schedules, web
 access, image generation and questions are switched off for the session (`_meta.agy.disabledTools`)."""
+
+
+def further(program: str | None) -> Tools | None:
+    """The row of a further agent program (`PROGRAM_TOOLS`), None for every other one and for none."""
+    return None if program is None else PROGRAM_TOOLS.get(program)
 
 
 def allows(family: str, model: str, kind: str | None = None) -> bool:

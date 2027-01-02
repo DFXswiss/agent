@@ -287,6 +287,24 @@ def test_a_credential_access_applies_the_default_models_of_the_hub(
     assert "ANTHROPIC_MODEL" not in found
 
 
+def test_the_start_names_the_tokens_of_an_earlier_compaction(
+    manager: sessions.SessionManager, session_paths: sessions.Paths
+) -> None:
+    """ADR-5798: the guest sets what the start names and nothing by itself."""
+    plain: dict[str, Any] = {"access": "subscription", "model_id": None, "env": {}}
+    manager.create(request(model={**plain, "compact_tokens": 150_000}))
+    manager.start(SESSION)
+    assert unit_env(session_paths)["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] == "150000"
+
+
+def test_a_start_without_them_sets_no_earlier_compaction(
+    manager: sessions.SessionManager, session_paths: sessions.Paths
+) -> None:
+    manager.create(request(model={"access": "subscription", "model_id": None, "env": {}}))
+    manager.start(SESSION)
+    assert "CLAUDE_CODE_AUTO_COMPACT_WINDOW" not in unit_env(session_paths)
+
+
 ANALYSIS = {"name": "analysis", "operations": ["human.question", "subagent.request"], "reads": "all"}
 ANALYSIS_RULES = f"# Rules\n\n<!-- for: analysis -->\nYou analyse.\n{harness.FOR_END}\n"
 

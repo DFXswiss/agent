@@ -130,12 +130,14 @@ def wire(item: Desired) -> dict[str, Any]:
     true: the hub names the task's model so, ADR-641 section 2, and an older hub never sends the field; `access` as
     the hub sends an order, left out without one; the binding as `binding` only when the session is bound,
     ADR-791; `agent_program` only for a pinned task, ADR-1027; `guest_change` only for a session whose VM must hold
-    one)."""
+    one; `compact_tokens` only for one that compacts early, ADR-5798)."""
     found = {
         key: value
         for key, value in item.__dict__.items()
         if (key != "model_required" or value)
-        and (key not in ("resume_from", "access", "agent_program", "guest_change") or value is not None)
+        and (
+            key not in ("resume_from", "access", "agent_program", "guest_change", "compact_tokens") or value is not None
+        )
         and key not in ("bound_family", "bound_model_id", "program")
     }
     if item.access is not None:

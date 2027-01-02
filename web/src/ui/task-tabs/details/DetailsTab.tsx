@@ -50,6 +50,7 @@ import { useReason } from '../../settings/sections/github/reason';
 import { useAppEnv } from '../../shell/context';
 import '../../../core/i18n/lazy/glance';
 import '../../../core/i18n/lazy/tasks';
+import { TaskCompaction } from './TaskCompaction';
 import { TaskHandling } from './TaskHandling';
 import { TaskModel } from './TaskModel';
 import { AgentCard } from './AgentCard';
@@ -246,7 +247,8 @@ export function DetailsTab({ orgId, taskId }: TaskTabProps) {
   const writer = state !== null && userId !== null && state.canWriteWg(userId, row.wg_id);
   const open = writer && row.state !== 'closed';
   // the side column of the design (the prototype's `pages/task.js`): the card "Agent" - the agent with its state line,
-  // the model, how the task is handled (ADR-1012; only while the hub has the feature on), its main session, its
+  // the model, how the task is handled (ADR-1012; only while the hub has the feature on), when its main session
+  // compacts its conversation (ADR-5798), that session, its
   // monitor and what the agent is set to (`TaskAgentParts.tsx`) - and the card "Labels"; the linked pull requests are
   // the head's sub-line and the tab "Pull requests" (rule E-61, ADR-642)
   const rest = (
@@ -256,6 +258,7 @@ export function DetailsTab({ orgId, taskId }: TaskTabProps) {
         agent={<TaskAgentLines row={row} writer={writer} />}
         model={<TaskModel row={row} writer={open} />}
         handling={<TaskHandling row={row} writer={open} />}
+        compaction={<TaskCompaction row={row} />}
         monitor={<TaskMonitor row={row} writer={open} />}
         settings={<TaskAgentSettings row={row} writer={writer} directory={directory} />}
       />

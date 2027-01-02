@@ -101,7 +101,7 @@ from agent_hub.log.platform import PlatformState
 from agent_hub.models import access, limits, quotas
 from agent_hub.models.allowed import check_task as check
 from agent_hub.scheduler import load
-from agent_hub.sessions import failover, rows, transitions
+from agent_hub.sessions import compaction_kept, failover, rows, transitions
 from agent_hub.sessions.derive import FAILED, MODEL_OUTDATED
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, Actor, TaskRow, audit, refresh_task
@@ -163,6 +163,7 @@ def set_task_model(
     audit(connection, Actor("user", user), "task.model", task, now, detail={"model_id": model_id})
     if model_id is not None:
         replace_outdated(connection, task, now, effects=effects)
+    compaction_kept.keep(connection, [task.id])  # what the task shows for its model (ADR-5798)
     effects.org_frame(task.org_id, "task", cast(dict[str, Any], rows.task_json(connection, task.id)))
     for (device,) in connection.execute(
         "SELECT DISTINCT device_id FROM hub.session WHERE task_id = %s AND device_id IS NOT NULL"

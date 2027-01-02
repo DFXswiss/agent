@@ -501,6 +501,10 @@
           "$ref": "../common.json#/$defs/agent_profile_name",
           "description": "the rights profile the child is started with (ADR-094 section 1): within the requesting session's rights, else rights_denied; default: the child has the requesting session's rights"
         },
+        "early_compaction": {
+          "type": "boolean",
+          "description": "whether the child compacts its conversation earlier than its agent program does by itself (ADR-5798); default: the choice stored with the task"
+        },
         "pull_request": {
           "type": "object",
           "description": "for a Review 1 (profile review, no model_id): the pull request it reviews (ADR-4487); the child runs on the agent program of the session that pushed to it last; default: the task's session that pushed last",

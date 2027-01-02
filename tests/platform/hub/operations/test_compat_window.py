@@ -95,6 +95,8 @@ CARRIER = {
     "triggered_by": "task.set_title",
     "child_profile": "subagent.request",
     "child_model": "subagent.request",
+    # ADR-5798: without it the answer does not say at how many tokens the child compacts, and it does not do so early
+    "child_compaction": "subagent.request",
     "mac_booking": "mac.request",
     "review_once": "github.comment",
     "ready_target": "github.update_pull_request",

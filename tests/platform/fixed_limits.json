@@ -3403,6 +3403,9 @@
   "src/agent_runner/sessions/consume.py": {
    "MAX_SEQ": "integer"
   },
+  "src/agent_runner/sessions/desired.py": {
+   "MAX_COMPACT_TOKENS": "integer"
+  },
   "src/agent_runner/sessions/failure.py": {
    "TEXT_MAX": "size"
   },
@@ -4392,6 +4395,7 @@
    "/oneOf/0/properties/visual_record/properties/number/maximum": "integer"
   },
   "contracts/api/device-operations.response.json": {
+   "/oneOf/0/properties/child_compact_tokens/maximum": "integer",
    "/oneOf/0/properties/mac_booking/oneOf/0/properties/holder_seq/maximum": "integer",
    "/oneOf/0/properties/mac_booking/oneOf/0/properties/minimum_hours/maximum": "setting",
    "/oneOf/0/properties/note/anyOf/1/properties/notes/maxItems": "page",
@@ -4619,6 +4623,7 @@
    "/oneOf/1/properties/session_vm_order/additionalProperties/properties/withheld/maxItems": "answer",
    "/oneOf/1/properties/session_vm_order/maxProperties": "answer",
    "/oneOf/1/properties/sessions/items/properties/child_prompts/maxItems": "answer",
+   "/oneOf/1/properties/sessions/items/properties/compact_tokens/maximum": "integer",
    "/oneOf/1/properties/sessions/items/properties/orchestrator_gate/properties/hold_s/maximum": "time",
    "/oneOf/1/properties/sessions/items/properties/overflowed_sessions/maxItems": "answer",
    "/oneOf/1/properties/sessions/items/properties/pull_repos/maxItems": "answer",
@@ -5209,6 +5214,7 @@
    "/$defs/task_reader/properties/points_children/anyOf/0/maximum": "integer",
    "/$defs/task_reader/properties/points_total/anyOf/0/maximum": "integer",
    "/$defs/task_row/properties/actions/maxItems": "answer",
+   "/$defs/task_row/properties/compaction/properties/tokens/anyOf/0/maximum": "integer",
    "/$defs/task_row/properties/modes/maxItems": "answer",
    "/$defs/task_row/properties/number/maximum": "integer",
    "/$defs/task_row/properties/waits/maxItems": "answer",
@@ -7153,6 +7159,7 @@
    "/properties/limits/properties/memory_max/maximum": "integer",
    "/properties/limits/properties/runtime_max_sec/maximum": "integer",
    "/properties/limits/properties/tasks_max/maximum": "integer",
+   "/properties/model/properties/compact_tokens/maximum": "integer",
    "/properties/pull_repos/maxItems": "answer",
    "/properties/tools/properties/disabled_tools/maxItems": "answer",
    "/properties/tools/properties/permitted_kinds/maxItems": "answer"

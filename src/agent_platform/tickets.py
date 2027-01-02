@@ -590,15 +590,17 @@ def task_capture(
     handling: str | None = None,
     *,
     todos: Sequence[str] | None = None,
+    early_compaction: bool = True,
 ) -> dict[str, Any]:
     """`task capture`: a task without an agent (module docstring), with its custom field values and labels; `task_id`
     the ID to use (`--id`, checked before anything is written), else a new one; `handling` (`todo`, ADR-1012, checked
     by the caller with `handling.chosen`) is sent and named in the answer, None sends none. `todos` (the texts
     `ordertodos.chosen` checked, with the hub's switch) are sealed once as the task's first to-dos and sent with it, so
-    every send of the body names the same events; the answer names each with its text's event. A failure after which
-    the task may exist all the same (`hub.may_have_taken_effect`) names its `task_id`, so the command is repeated with
-    `--id`, and so does every failure after the task was captured (it exists); a failure after `--new-topic` wrote its
-    topic, or may have, names it (`topic_id`), so the repetition takes `--topic` instead."""
+    every send of the body names the same events; the answer names each with its text's event. `early_compaction` False
+    is sent and named in the answer (`tasks.task_create`): the sessions the task gets once it starts follow it. A
+    failure after which the task may exist all the same (`hub.may_have_taken_effect`) names its `task_id`, so the
+    command is repeated with `--id`, and so does every failure after the task was captured (it exists); a failure after
+    `--new-topic` wrote its topic, or may have, names it (`topic_id`), so the repetition takes `--topic` instead."""
     task = uuid7() if task_id is None else uuid_argument(task_id)
     meta = captured_meta(ticket)
     plain: dict[str, Any] = {}
@@ -613,6 +615,8 @@ def task_capture(
         plain["topic_id"] = topic
     if handling is not None:
         plain["handling"] = handling
+    choice = {} if early_compaction else {"early_compaction": False}
+    plain.update(choice)
     captured = False
     try:
         custom = custom_changes(account, org, topic, customfields.EMPTY, ticket)
@@ -637,6 +641,7 @@ def task_capture(
             **row_fields(row, topics(account, org) if topic is not None else {}),
             **(custom_view(account, org, wg, task, topic) if custom is not None else {}),
             **({"handling": handling} if handling is not None else {}),
+            **choice,
             **ordertodos.answer(ordered),
         }
     except PlatformError as error:

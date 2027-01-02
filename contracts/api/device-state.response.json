@@ -871,6 +871,12 @@
                 "maxLength": 128,
                 "description": "the guest contract change (src/agent_guest/contract_changes/<NAME>.json) the guest of the session's VM must hold (contracts/changes/SECOND-PROGRAM-TERMINAL.md): named for a window of the second agent program, a main session of a task without any prompt, whose terminal came with that change; the runner starts the session in no other VM and fails the start combination_unavailable without one; absent means any guest"
               },
+              "compact_tokens": {
+                "type": "integer",
+                "minimum": 100000,
+                "maximum": 10000000,
+                "description": "the number the session's agent program is given to compact its conversation early (ADR-5798), by the hub's one rule for every start and resume: the context window it reckons with or the tokens at which it compacts, whichever its setting takes; absent for a program without a setting and for every session that does not compact early"
+              },
               "logs_read": {
                 "type": "boolean",
                 "description": "the hub ran a production log query for a session of the task that answered or has not finished (hub.log_query, ADR-775 section 3): no session of the task is started, resumed or moved to a model access outside the permitted provider families (the first and the second agent program's families on their own access kinds, never DFX access; ADR-775 section 3 as amended on 2026-12-23); kept after the task's close, the runner's wipe and a move to another device; absent means false"
@@ -1971,6 +1977,11 @@
           "type": "boolean",
           "const": true,
           "description": "this hub takes the steps of a start after vm_ready the same way as starts_ahead says: sandbox_ready, agent_starting and prompt_delivering, or the failed that ends the start (ADR-048); a runner sends these ahead only to a hub that sends this one"
+        },
+        "child_compaction": {
+          "type": "boolean",
+          "const": true,
+          "description": "this hub takes child_compaction in the registration of a subagent.request (POST /v1/device/operations, ADR-5798); a runner names it only to a hub that sends this one"
         },
         "agent_profiles": {
           "type": "object",

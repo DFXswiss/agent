@@ -68,6 +68,7 @@ import type { Store } from '../store/store';
 import type { TasksContext } from './pull';
 import { pullEvents } from './pull';
 import type { AgentTriple } from './combination';
+import { compactionField } from './compaction';
 import { deriveTitle } from './title';
 import { putTaskReader } from '../work/reader';
 import { readWithZone } from '../work/zone';
@@ -264,6 +265,8 @@ export interface PreparedTask {
     readonly model_id?: string;
     /** How the task is handled (ADR-1012, `handling.ts`); absent while the hub has the feature off. */
     readonly handling?: 'session' | 'orchestrator';
+    /** The earlier compaction switched off (ADR-5798, `compaction.ts`); absent for the default, on. */
+    readonly early_compaction?: false;
     /** The ticket fields of a task the capture form starts at once (ADR-107, `handling.ts` `prepareStarted`). */
     readonly urgency?: string;
     readonly assignee_id?: string;
@@ -301,6 +304,8 @@ export async function prepareTask(
     readonly modes?: readonly string[];
     readonly modelId?: string;
     readonly handling?: 'session' | 'orchestrator';
+    /** Whether the task's sessions compact earlier (ADR-5798, `compaction.ts`); on when left out. */
+    readonly earlyCompaction?: boolean;
     /** Program, family and access kind chosen in the composer (ADR-1027); the model stays `modelId`. */
     readonly agent?: AgentTriple;
     readonly releaseRequest?: string;
@@ -331,6 +336,7 @@ export async function prepareTask(
       ...(input.modes !== undefined && input.modes.length > 0 && { modes: [...input.modes] }),
       ...(input.modelId !== undefined && { model_id: input.modelId }),
       ...(input.handling !== undefined && { handling: input.handling }),
+      ...compactionField(input.earlyCompaction ?? true),
       ...(input.agent !== undefined && {
         agent_program: input.agent.agent_program,
         provider_family: input.agent.provider_family,

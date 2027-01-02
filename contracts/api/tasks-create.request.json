@@ -109,6 +109,10 @@
       "$ref": "../common.json#/$defs/task_handling",
       "description": "how the task is handled (ADR-1012 section 1, feature switch task_handling: refused at /handling while it is off): a captured task (events = [task.meta], no start) only todo; a task with its prompt or start session or orchestrator; orchestrator and analysis only session; orchestrator only on the first agent program, as a captured task (ADR-1027 section 13: another agent_program it names is 400 request_invalid at /agent_program, and a workgroup default of another program gives it claude-code); optional, default todo for a captured task, else the organization's default_handling (session when that is todo); a repetition names the same value (409 id_conflict otherwise)"
     },
+    "early_compaction": {
+      "type": "boolean",
+      "description": "whether the sessions of the task compact their conversation earlier than their agent program does by itself (ADR-5798): the main session, every resume and replacement of it, and every subagent whose request names no choice of its own; optional, default true; false: nothing is set for them. The third agent program has no setting for it, so there the choice has no effect (compaction.reason program of the task row). A main session that is an orchestrator never compacts early: true named with orchestrator, with the handling orchestrator (also the organization's default) or with the mode coordinator is 403 forbidden (detail.reason orchestrator), false is stored for the subagents; a repetition names the same value (409 id_conflict otherwise)"
+    },
     "agent_program": {
       "$ref": "objects.json#/$defs/agent_program",
       "description": "ADR-1027: the task's agent program; with provider_family and access_kind (all three or none) the task's combination, which it keeps for its whole life; without them the workgroup's default; only while the feature multi_agent is on (400 request_invalid at the field otherwise)"

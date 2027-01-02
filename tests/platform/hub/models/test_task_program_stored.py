@@ -16,9 +16,11 @@ from typing import Any
 from uuid import UUID
 
 import psycopg
+import pytest
 
-from agent_hub.agents import pinning
+from agent_hub.agents import pinning, programs
 from agent_hub.scheduler import sessionvms
+from agent_hub.sessions import compaction
 from tests.platform.hub.kept import history
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_pinned import _desk
@@ -123,6 +125,20 @@ def test_a_program_chosen_again_is_kept_with_the_task(keys: Keys, kind: str) -> 
     _connected(keys, kind)
     assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
     assert (_stored(keys, task), _answered(keys, task)) == (PROGRAM[kind], PROGRAM[kind])
+
+
+def test_a_program_chosen_again_says_what_applies_of_the_earlier_compaction(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The task keeps that as well (ADR-5798, `compaction_kept`): here the models of the second program have a window
+    below the threshold."""
+    models = {item.model_id for item in programs.FAMILY_MODELS["openai"]}
+    monkeypatch.setattr(compaction, "window_of", lambda _catalog, model: 200_000 if model in models else 1_000_000)
+    task, _first = _without_access(keys)
+    reason = "SELECT compaction->>'reason' FROM hub.task WHERE id = %s"
+    assert keys.rows(reason, task) == [(None,)]
+    _connected(keys, SECOND)
+    assert (_stored(keys, task), keys.rows(reason, task)) == (PROGRAM[SECOND], [("window",)])
 
 
 @both

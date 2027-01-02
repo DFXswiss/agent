@@ -130,7 +130,7 @@ from agent_hub.scheduler.core import (
     NoPlacement,
     after_answer,
 )
-from agent_hub.sessions import prompts, rechoice, recovery, rows
+from agent_hub.sessions import compaction, compaction_kept, prompts, rechoice, recovery, rows
 from agent_hub.sessions.derive import ENDING, FINAL, IDLE, SCHEDULING, STOPPED, STOPPING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import create_main_session
@@ -272,6 +272,9 @@ class Given:
     combination: pinning.Requested = pinning.NONE
     """The combination fields the request named (ADR-1027): a repetition names the same combination; one that names
     none repeats a task whose model came from its workgroup's default as well."""
+    early_compaction: bool | None = None
+    """The choice of the earlier compaction the request named (ADR-5798): a repetition names the stored one, and one
+    that names none repeats a task with the default, on."""
     release_request: str | None = None
     """The release request whose canary the task is (ADR-1821 section 13): a repetition names the same."""
     release_review: review_page.Asked | None = None
@@ -330,7 +333,8 @@ def _replayed_create(
     unchanged()
     found = connection.execute(
         "SELECT wg_id, owner_id, github_identity, placement_device_id, placement_vm_id, analysis, urgency,"
-        " assignee_id, topic_id, model_id, handling, model_by_role FROM hub.task WHERE id = %s",
+        " assignee_id, topic_id, model_id, handling, model_by_role, early_compaction FROM hub.task"
+        " WHERE id = %s",
         (task_id,),
     ).fetchone()
     if found is None or (found[0], found[1], found[2]) != (wg_id, user, given.github_identity):
@@ -343,7 +347,7 @@ def _replayed_create(
         found[10],
     ):
         raise HubError("id_conflict")
-    if tuple(found[6:9]) != given.ticket.stored():
+    if tuple(found[6:9]) != given.ticket.stored() or found[12] != (given.early_compaction is not False):
         raise HubError("id_conflict")
     if (found[5] is None) != (given.analysis is None) or any(
         found[5].get(name) != value for name, value in (given.analysis or {}).items()
@@ -397,10 +401,12 @@ def _start_review_and_modes(
     modes: Sequence[str],
     now: datetime,
     effects: Effects,
+    starts: bool,
 ) -> None:
     """The review of a release the new task is (`review_page.start`, nothing for every other task), and the working
     modes chosen with it, which a review never has (`_check_review`): only what the person names, nothing by default
-    (ADR-098 section 2); a captured task keeps them for its first start (ADR-107)."""
+    (ADR-098 section 2); a captured task keeps them for its first start (ADR-107). Last, for a task that starts no
+    session now, what applies to it of the earlier compaction (ADR-5798); the others get that with their session."""
     review_page.start(
         connection,
         asked,
@@ -422,6 +428,8 @@ def _start_review_and_modes(
             names=modes,
             effects=effects,
         )
+    if not starts:
+        compaction_kept.keep(connection, [task.id])
 
 
 @dataclass(frozen=True)
@@ -466,12 +474,13 @@ def _create_detail(
     orchestrator: bool,
     imported: bool,
     handling: str | None = None,
+    early_compaction: bool | None = None,
     todos: int = 0,
 ) -> dict[str, Any]:
     """The detail of the audit `task.create`: the origin, the user's hosted orchestrator (ADR-320), an analysis's
     scope, a captured (ADR-107) or imported task (ADR-455), the handling the person chose (ADR-1012 section 1), the
-    count of to-dos of origin `order` the creation wrote (switch `task_todos`; absent without one) and the initial
-    ticket fields."""
+    choice of the earlier compaction the person named (ADR-5798), the count of to-dos of origin `order` the creation
+    wrote (switch `task_todos`; absent without one) and the initial ticket fields."""
     detail: dict[str, Any] = {"origin": "browser", **({"orchestrator": True} if orchestrator else {})}
     if checked is not None:
         detail["analysis"] = checked.scope
@@ -479,6 +488,7 @@ def _create_detail(
         detail["captured"] = True
     detail.update({"imported": True} if imported else {})
     detail.update({} if handling is None else {"handling": handling})
+    detail.update({} if early_compaction is None else {compaction.FIELD: early_compaction})
     detail.update({"todos": todos} if todos else {})
     return {**detail, **fields.initial(*ticket.stored())}
 
@@ -571,13 +581,27 @@ def _captured(
     return captured
 
 
-def _require_named(connection: Connection, user: UUID, wg_id: UUID, given: Given, root_key: bytes) -> None:
+def _require_named(
+    connection: Connection,
+    user: UUID,
+    wg_id: UUID,
+    given: Given,
+    root_key: bytes,
+    *,
+    handling: str,
+    modes: Sequence[str],
+) -> bool:
     """The GitHub identity the request names must be one the person may choose here (`identities.require_choice`), and
-    an analysis needs its features on the organization's devices (`analysis.request.require_features`)."""
+    an analysis needs its features on the organization's devices (`analysis.request.require_features`). Returns the
+    choice of the earlier compaction to store for a task that opens with `handling` and `modes`
+    (`compaction.check_new_task`, which refuses to switch it on for an orchestrator)."""
     if given.github_identity is not None:
         identities.require_choice(connection, given.github_identity, user, wg_id=wg_id, root_key=root_key)
     if given.analysis is not None:
         analysis_request.require_features(connection, cast(UUID, rights.wg_org(connection, wg_id)), root_key)
+    return compaction.check_new_task(
+        given.early_compaction, hosted=given.orchestrator, handling=handling, modes=tuple(modes)
+    )
 
 
 def _canary_of(
@@ -676,6 +700,7 @@ def create_task(
     todos: Sequence[dict[str, Any]] = (),
     release_request: str | None = None,
     release_review: review_page.Asked | None = None,
+    early_compaction: bool | None = None,
 ) -> Outcome:
     """`POST /v1/tasks` (module docstring); `requested` is the chosen device and VM of the request (or
     `placement.AUTOMATIC`), `author` the
@@ -709,7 +734,9 @@ def create_task(
     `todos`. `release_request`: the task is the canary of this release request (`agent_hub.release.canary`,
     `_canary_of`) and waits without a device. `release_review`: the task is this review of a release pull request
     (`_check_review`, `_start_review_and_modes`), placed like every task, without a working mode,
-    to-dos or a link of the pull request."""
+    to-dos or a link of the pull request. `early_compaction` (ADR-5798, `agent_hub.sessions.compaction`): the choice
+    of the earlier compaction, on without one, stored with the task for its sessions; naming it on for a task that opens
+    with an orchestrator is `403 forbidden` (reason `orchestrator`)."""
     now = context.clock()
     fields_given = ticket or Ticket()
     given = Given(
@@ -723,6 +750,7 @@ def create_task(
         imported=imported,
         handling=handling,
         combination=combination,
+        early_compaction=early_compaction,
         release_request=release_request,
         release_review=release_review,
     )
@@ -762,7 +790,9 @@ def create_task(
             special=orchestrator or analysis is not None or release_review is not None,
             switches=switches,
         )
-        _require_named(connection, user, wg_id, given, context.config.platform_root_key)
+        early = _require_named(
+            connection, user, wg_id, given, context.config.platform_root_key, handling=stored_handling, modes=modes
+        )
         _lock_and_check_fields(connection, org_id, fields_given)
         release = _release_of(
             connection,
@@ -838,7 +868,8 @@ def create_task(
         inserted = connection.execute(
             "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at,"
             " github_identity, analysis, agent_profile, status, urgency, assignee_id, topic_id, model_id, handling,"
-            " model_by_role, opener_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
+            " model_by_role, early_compaction, opener_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
+            " %s, %s, %s, %s, %s, %s,"
             # the author of the first `task.meta`, as the reader would look it up (`agent_hub.costs.attribution`)
             f" {first_meta('%s', '%s')}) ON CONFLICT (id) DO NOTHING RETURNING id",
             (
@@ -860,6 +891,7 @@ def create_task(
                 model_id,
                 stored_handling,
                 by_role,
+                early,
                 task_id,
                 wg_id,
             ),
@@ -885,6 +917,7 @@ def create_task(
                 orchestrator=orchestrator,
                 imported=imported,
                 handling=named,
+                early_compaction=early_compaction,
                 todos=len(todo_ids or ()),
             ),
         )
@@ -903,6 +936,7 @@ def create_task(
             modes=modes,
             now=now,
             effects=outcome.effects,
+            starts=decision is not None,
         )
         if decision is None:
             # a captured task's attention record: `done/idle`, no agent works on it (ADR-107 section 6, ADR-108)

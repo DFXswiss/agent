@@ -337,6 +337,24 @@ describe('the field "Agent" of a new task', () => {
     await waitFor(() => expect(router.state.location.search).toBe('?tab=chat'));
   });
 
+  it('says the same one sentence of an earlier compaction for every agent, and sends the choice for each', async () => {
+    const { t } = await composer();
+    const select = await screen.findByTestId('composer.agent');
+    for (const value of [
+      'claude-code/claude/subscription',
+      'codex-app-server/openai/api_key',
+      'antigravity-cli/google/api_key',
+    ]) {
+      fireEvent.change(select, { target: { value } });
+      expect(screen.getByTestId('composer.compaction.program')).toHaveTextContent(
+        /^An agent program without a setting for it ignores the choice. The page of the task says what applies.$/,
+      );
+    }
+    // the choice is the user's all the same, for the subagents may run another program
+    fireEvent.click(screen.getByTestId('composer.compaction.check'));
+    expect(await send(t)).toMatchObject({ ...AGY, early_compaction: false });
+  });
+
   it('sends the family default when the agent changes back and forth, and the default model on the default again', async () => {
     const { t } = await composer();
     const select = await screen.findByTestId('composer.agent');

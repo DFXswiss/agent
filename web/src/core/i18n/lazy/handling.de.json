@@ -46,5 +46,22 @@
   "settings.save": "Speichern",
   "settings.reset": "Zurück zu den Standardwerten",
   "settings.saved": "Gespeichert. Neue Tasks nutzen die Einstellung; bestehende Tasks und laufende Sessions behalten ihre.",
-  "settings.failed": "Speichern fehlgeschlagen: {reason}"
+  "settings.failed": "Speichern fehlgeschlagen: {reason}",
+  "compaction.label": "Gespräch früher verdichten",
+  "compaction.label.subagents": "Subagents verdichten ihr Gespräch früher",
+  "compaction.hint": "Ein: Eine Session kürzt ihr Gespräch früher und arbeitet mit der Zusammenfassung weiter. Aus: erst, wenn das Agentenprogramm es von sich aus tut. Die Wahl triffst du hier; sie gilt für den ganzen Task und seine Subagents.",
+  "compaction.orchestrator": "Für den Orchestrator selbst immer aus: Er verdichtet erst, wenn das Agentenprogramm es von sich aus tut. Diese Wahl gilt für seine Subagents.",
+  "compaction.program": "Ein Agentenprogramm ohne Einstellung dafür beachtet die Wahl nicht. Was gilt, steht auf der Seite des Tasks.",
+  "compaction.task.heading": "Verdichten des Gesprächs",
+  "compaction.task.early": "Früher, ab etwa {tokens} Tokens",
+  "compaction.task.full": "Erst, wenn das Agentenprogramm es von sich aus tut",
+  "compaction.task.choice": "Erst, wenn das Agentenprogramm es von sich aus tut: beim Eröffnen des Tasks ausgeschaltet",
+  "compaction.task.window": "Erst, wenn das Agentenprogramm es von sich aus tut: Das Fenster des Modells ist nicht grösser als die frühere Grenze",
+  "compaction.task.program": "Ohne Wirkung: Dieses Agentenprogramm hat keine Einstellung dafür",
+  "compaction.task.chosen.on": "Beim Eröffnen des Tasks gewählt: früher",
+  "compaction.task.chosen.off": "Beim Eröffnen des Tasks gewählt: nicht früher",
+  "compaction.task.orchestrator": "Erst, wenn das Agentenprogramm es von sich aus tut: bei einem Orchestrator immer so",
+  "compaction.task.subagents.early": "Seine Subagents: früher",
+  "compaction.task.subagents.full": "Seine Subagents: erst, wenn das Agentenprogramm es von sich aus tut, beim Eröffnen des Tasks ausgeschaltet",
+  "compaction.task.next": "Die Wahl fällt beim Eröffnen des Tasks. Wird der Task zum Orchestrator oder ist er keiner mehr, gilt das ab dem nächsten Start seiner Session; eine laufende Session behält, womit sie gestartet ist."
 }

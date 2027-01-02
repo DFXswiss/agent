@@ -46,7 +46,7 @@ from agent_hub.operations.types import PERSON_REQUEST
 from agent_hub.profiles.model import Profile
 from agent_hub.profiles.store import snapshot
 from agent_hub.scheduler import settings
-from agent_hub.sessions import rows
+from agent_hub.sessions import compaction_kept, rows
 from agent_hub.sessions.derive import IDLE
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import Actor, TaskRow, audit
@@ -153,6 +153,7 @@ def create(
         )
     if pinned is not None:
         pinning.store(connection, task_id, pinned, now)
+    compaction_kept.keep(connection, [task_id])  # what the task shows for its program and model (ADR-5798)
     connection.execute(
         "INSERT INTO hub.task_transition (task_id, seq, state, reason, at, by_id) VALUES (%s, 1, %s, NULL, %s, %s)",
         (task_id, IDLE, now, owner),

@@ -18,8 +18,10 @@ bound session is read with the model of its binding as its required model (`mode
 whatever the entry's own fields say:
 the runner executes the binding and decides nothing about it. `agent_program` (ADR-1027, optional) is the program the
 session's task is pinned to; every start and resume names it to the guest (`program_fields`), an unknown name fails
-the list. `program` (rule E-76, optional) is the hub's decision for a session of a further program - its model, the
-family's allow-list and the tool lists (`Program`); the runner carries it over and chooses nothing.
+the list. `compact_tokens` (ADR-5798, optional) is what the session's program is given to compact early: the hub's
+decision, handed to the guest of every start and resume. `program` (rule E-76, optional) is the hub's decision for a
+session of a further program - its model, the family's allow-list and the tool lists (`Program`); the runner carries it
+over and chooses nothing.
 """
 
 from __future__ import annotations
@@ -102,6 +104,9 @@ class Desired:
     guest_change: str | None = None
     """The guest contract change the hub names that the guest of the session's VM must hold (the hub's `guest_change`,
     `agent_hub.agents.session_decisions`), None when it names none: the start goes to no other VM (`sessions.start`)."""
+    compact_tokens: int | None = None
+    """What the session's agent program is given to compact its conversation early (`compact_tokens`, ADR-5798), None
+    for its program's own default (`sessions.start.model_body`)."""
 
 
 @dataclass(frozen=True)
@@ -143,6 +148,20 @@ def program_fields(desired: Desired) -> dict[str, Any]:
         # the hub's tool lists (rule E-76): without them the guest refuses the start (`decision_missing`)
         fields["tools"] = desired.program.tools()
     return fields
+
+
+MIN_COMPACT_TOKENS, MAX_COMPACT_TOKENS = 100_000, 10_000_000
+"""The bounds of `compact_tokens` in the contracts."""
+
+
+def compact_tokens(value: object) -> int | None:
+    """`compact_tokens` of an entry or `child_compact_tokens` of a registration answer, None without one;
+    `wire.ResponseInvalid`, a ValueError, for any other form."""
+    if value is None:
+        return None
+    if type(value) is not int or not MIN_COMPACT_TOKENS <= value <= MAX_COMPACT_TOKENS:
+        raise wire.ResponseInvalid("sessions")
+    return value
 
 
 def _names(value: object) -> tuple[str, ...]:
@@ -274,6 +293,7 @@ def parse(item: object) -> Desired:
         agent_program=None if program is None else _text(program, "sessions", PROGRAMS),
         program=_program(data.get("program")),
         guest_change=None if change is None else _text(change, "sessions"),
+        compact_tokens=compact_tokens(data.get("compact_tokens")),
     )
 
 

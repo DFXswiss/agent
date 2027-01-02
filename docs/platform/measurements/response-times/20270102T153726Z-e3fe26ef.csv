@@ -1,0 +1,14 @@
+e3fe26ef,2027-01-02T15:25:52.380Z,11.1,,DELETE /v1/tasks/{task}/modes/{mode}
+e3fe26ef,2027-01-02T15:36:20.855Z,44.8,,GET /v1/device/state
+e3fe26ef,2027-01-02T15:36:18.260Z,18.8,,GET /v1/orgs/{org}/tasks
+e3fe26ef,2027-01-02T15:36:18.234Z,24.4,,GET /v1/tasks/{task}
+e3fe26ef,2027-01-02T15:31:22.178Z,13.4,,GET /v1/workgroups/{wg}
+e3fe26ef,2027-01-02T15:36:02.421Z,119.0,,POST /v1/device/operations
+e3fe26ef,2027-01-02T15:35:55.345Z,104.5,,POST /v1/device/outbox
+e3fe26ef,2027-01-02T15:36:18.114Z,102.2,,POST /v1/tasks
+e3fe26ef,2027-01-02T15:26:31.974Z,7.2,,PUT /v1/device/tasks/{task}/modes/{mode}
+e3fe26ef,2027-01-02T15:36:34.534Z,34.8,,PUT /v1/me/settings
+e3fe26ef,2027-01-02T15:36:23.396Z,25.9,,PUT /v1/tasks/{task}/handling
+e3fe26ef,2027-01-02T15:27:05.920Z,88.7,,PUT /v1/tasks/{task}/model
+e3fe26ef,2027-01-02T15:26:23.371Z,12.1,,PUT /v1/tasks/{task}/modes/{mode}
+e3fe26ef,2027-01-02T15:32:07.514Z,15.6,,PUT /v1/workgroups/{wg}/agent-default

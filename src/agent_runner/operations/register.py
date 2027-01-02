@@ -25,6 +25,9 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
 - `child_profile` (KOR-51, ADR-094 section 3): for `subagent.request` the profile its parameter `profile` names, as
   `profiles.check` checked it; left out without one. The hub's answer then carries the child's effective profile
   (`child_profile`, `Decision.child_profile`);
+- `child_compaction` (ADR-5798): for `subagent.request` the earlier compaction its parameter `early_compaction` names,
+  `task` for none, only towards a hub that says in the device state that it takes it; the answer then names at how many
+  tokens the child compacts (`child_compact_tokens`);
 - `child_model` (ADR-818 section 5): for `subagent.request` the `model_id` the request asked for, only towards a hub
   that decides the model access (`model.orders.obeys`): the hub decides the child's access for that model and answers
   the order as `child_access` (`Decision.child_access`), because the child starts before a device state lists it;
@@ -210,7 +213,7 @@ from agent_runner.operations.records import Operation
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.profiles.model import Profile
 from agent_runner.profiles.model import parse as parse_profile
-from agent_runner.sessions.desired import Program, named_program
+from agent_runner.sessions.desired import Program, compact_tokens, named_program
 from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.http import HubClient, HubRefusal, HubTransportError
 from agent_runner.sync.outbox import event_draft
@@ -302,6 +305,9 @@ class Decision:
     child_program: tuple[str, Program] | None = None
     """`subagent.request` (ADR-1027): the agent program of a child this device starts and the hub's decision for it
     (`child_program`); None for the first program."""
+    child_compact_tokens: int | None = None
+    """`subagent.request` (ADR-5798): what the child's program is given to compact early; None for its program's own
+    default."""
     milestone: dict[str, Any] | None = None
     """`milestone.*` (ADR-1049 section 8): the hub's answer, the result the executor returns (or its error)."""
     todo: dict[str, Any] | None = None
@@ -536,12 +542,10 @@ async def build(
     chosen = noted.get("github_identity")
     if isinstance(chosen, str) and (op.type.startswith("github.") or op.type == "subagent.request"):
         body["github_identity"] = chosen
-    child_profile = noted.get("child_profile")
-    if isinstance(child_profile, str) and op.type == "subagent.request":
-        body["child_profile"] = child_profile
-    child_model = noted.get("child_model")
-    if isinstance(child_model, str) and op.type == "subagent.request":
-        body["child_model"] = child_model
+    for field in ("child_profile", "child_model", CHILD_COMPACTION):
+        ordered = noted.get(field)
+        if isinstance(ordered, str) and op.type == "subagent.request":
+            body[field] = ordered
     if error_code is not None:
         body.update({"local_check": "rejected", "error_code": error_code, "dedupe": None})
     else:
@@ -906,6 +910,10 @@ def _uuid(value: object) -> str:
     return value
 
 
+CHILD_COMPACTION = "child_compaction"
+"""The field of a registration that names the earlier compaction of a child (ADR-5798), and the field of the device
+state by which the hub says that it takes it."""
+CHILD_COMPACT_TOKENS = "child_compact_tokens"
 DECISION_FIELDS = frozenset(
     {
         "state",
@@ -921,6 +929,7 @@ DECISION_FIELDS = frozenset(
         "child_elsewhere",
         "child_vm_cpus",
         "child_program",
+        CHILD_COMPACT_TOKENS,
         "milestone",
         TODO_ANSWER,
         CAPTURE_ANSWER,
@@ -1021,6 +1030,15 @@ def _child_program(data: Mapping[str, object], child: object, elsewhere: object)
     return program
 
 
+def _child_tokens(data: Mapping[str, object], child: object, elsewhere: object) -> int | None:
+    """What the child's program is given to compact early (ADR-5798), only with a child this device starts;
+    ValueError elsewhere."""
+    tokens = compact_tokens(data.get(CHILD_COMPACT_TOKENS))
+    if tokens is not None and (child is None or elsewhere is not None):
+        raise ValueError("decision")
+    return tokens
+
+
 def parse_decision(data: Mapping[str, object]) -> Decision:
     """The hub's decision (`api/device-operations.response.json`); ValueError for anything else."""
     state = data.get("state")
@@ -1068,6 +1086,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             child_elsewhere=elsewhere is not None,
             child_vm_cpus=cpus,
             child_program=program,
+            child_compact_tokens=_child_tokens(data, child, elsewhere),
             milestone=None if milestone is None else dict(milestone),
             todo=None if todo is None else dict(todo),
             merge_request=None if merged is None else dict(merged),

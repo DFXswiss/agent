@@ -188,6 +188,11 @@
 - `jobs_below: true` on a `suspended` child while a job is reported running for a session at any depth below it, on
   whatever device (`agent_hub.operations.resting.jobs_below`, ADR-093 addendum PR-5503): the end of the child would end
   that session and its job, so its device keeps it; `parent_rests` is then left out. An older runner reads past it.
+- `compact_tokens` on a session that compacts its conversation early (ADR-5798, `agent_hub.sessions.compaction`, the one
+  rule): the number its agent program is given for it (`compaction.setting_of`). Left out otherwise - its program
+  compacts where it does by itself.
+  The runner hands it to every start and resume; an older runner reads past it. `child_compaction` (always true): this
+  hub takes `child_compaction` in the registration of a `subagent.request`.
 - per session, only when an area registers it (ADR-820, work package WP-00): the fields of
   `<area>/session_decisions.py:FIELDS` (`agent_hub.device.decisions.session_fields`), each read once for all entries.
 """
@@ -217,6 +222,7 @@ from agent_hub.operations import remote, resting
 from agent_hub.placement import density
 from agent_hub.scheduler import load, settings
 from agent_hub.sessions import (
+    compaction,
     controls,
     prompts,
     pull_repos,
@@ -527,6 +533,17 @@ def _retired(item: dict[str, Any], row: tuple[Any, ...]) -> None:
         item["binding"]["model_id"] = access.running(catalog, (row[21], True), row[25], row[20])[0]
 
 
+def _compaction(item: dict[str, Any], row: tuple[Any, ...]) -> None:
+    """`compact_tokens` of a session that compacts early (module docstring), for the model its entry names: the one of
+    its binding, else `model_id_pref`."""
+    known = settings.access()
+    model = item["binding"]["model_id"] if "binding" in item else item["model_id_pref"]
+    window = compaction.window_of(None if known is None else known.catalog, model)
+    found = compaction.of_row(row[30], window, row[23])
+    if found.setting is not None:
+        item[compaction.STATE_FIELD] = found.setting
+
+
 def _vm(row: tuple[Any, ...], *, pinned: bool) -> dict[str, Any]:
     """Which VM the session takes (module docstring): `vm_dedicated` or `vm_id_pref`; empty for any."""
     if row[18]:
@@ -574,6 +591,7 @@ def _entry(request: StateRequest, row: tuple[Any, ...], mains: _Mains) -> dict[s
     # the program the task is pinned to (ADR-1027 owner decision 6), left out for a task without a pin
     item.update({} if row[23] is None else {"agent_program": row[23]})
     _program(item, row[23], row[24], row[25], row[29])
+    _compaction(item, row)
     if row[6] == 0:
         # a suspend keeps the orchestrator (ADR-320 section 4): the golden switch may pause it to move its VM; every
         # other main session has a lifetime and rests at it between turns instead of failing (task 01a29fc0)
@@ -618,7 +636,9 @@ SESSIONS_SQL = (
     " (SELECT v.id FROM hub.vm v WHERE v.id = s.join_vm_id AND v.device_id = s.device_id AND v.wg_id = s.wg_id"
     " AND v.state = 'running' AND s.vm_id IS NULL),"
     # the access kind of the session's combination, whose models a session of a further program runs (`_program`)
-    " COALESCE(sc.access_kind, (SELECT c.access_kind FROM hub.task_combination c WHERE c.task_id = s.task_id))"
+    " COALESCE(sc.access_kind, (SELECT c.access_kind FROM hub.task_combination c WHERE c.task_id = s.task_id)),"
+    # what the one rule of the earlier compaction reads (`compaction.decide`)
+    f" {compaction.FACTS}"
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
     " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id"
     " LEFT JOIN hub.wg_vm_policy p ON p.wg_id = s.wg_id"
@@ -747,6 +767,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         TRANSITION_RESETS: True,
         STARTS_AHEAD: True,
         START_STEPS_AHEAD: True,
+        compaction.TAKES: True,
     }
 
 
@@ -777,6 +798,7 @@ SECTION = Section(
         TRANSITION_RESETS,
         STARTS_AHEAD,
         START_STEPS_AHEAD,
+        compaction.TAKES,
     ),
     provide=provide,
     of_sessions=of_sessions,

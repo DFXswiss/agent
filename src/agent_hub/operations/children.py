@@ -178,11 +178,13 @@ def create_child(
     requested_model: str | None = None,
     requested_by_role: bool = False,
     combination: Combination | None = None,
+    early_compaction: bool | None = None,
 ) -> UUID:
     """Create the child session of an accepted `subagent.request` on `device` (`child_device`; module docstring); its
     ID. `requested_by_role`: `requested_model` is the organization's executor model the hub chose for a subagent of an
     orchestrator task at any depth whose request named no model (ADR-1012 section 4), a preference, not a model the
-    request asked for."""
+    request asked for. `early_compaction`: the request's own choice of the earlier compaction (ADR-5798), None to follow
+    the task."""
     child = UUID(uuid7(int(now.timestamp() * 1000)))
     # a child that waits for a device (`placement.Waits`, routable): created without one, its reason on its first
     # transition, placed by the sweep (`agent_hub.sessions.child_retry`)
@@ -209,9 +211,10 @@ def create_child(
     connection.execute(
         "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, vm_id, parent_session_id,"
         " parent_device_id, origin_operation_id, depth, state, agent_kind, created_at, triggered_by, github_identity,"
-        " agent_profile, requested_model, requested_by_role, subagent_setting_model, join_vm_id, state_reason) VALUES"
+        " agent_profile, requested_model, requested_by_role, subagent_setting_model, join_vm_id, state_reason,"
+        " early_compaction) VALUES"
         " (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'requested', %s, %s, %s, COALESCE(%s::uuid,"
-        " (SELECT github_identity FROM hub.session WHERE id = %s)), %s, %s, %s, %s, %s, %s)",
+        " (SELECT github_identity FROM hub.session WHERE id = %s)), %s, %s, %s, %s, %s, %s, %s)",
         (
             child,
             task.id,
@@ -235,6 +238,7 @@ def create_child(
             from_setting,
             joins,
             None if waits is None else waits.reason,  # why it waits, until it is placed (`child_retry.keep_reason`)
+            early_compaction,
         ),
     )
     if waits is None:

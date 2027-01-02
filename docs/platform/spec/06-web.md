@@ -6300,6 +6300,18 @@ the client shows nothing of this section and sends no `handling`.
   The task overview (§5.1a) shows the handling in its table as the column "Handling" and
   filters by it (one filter with the three values; the filter is applied to the hub's rows like the other ticket
   filters).
+- **Earlier compaction** ([ADR-5798](../adr/5798-sessions-compact-their-context-earlier.md); not behind the switch, shown also while it is off).
+  Both dialogs have the tick "Compact the conversation earlier" / "Gespräch früher verdichten", on, with what it does behind the i symbol.
+  Switched off, the task is sent with `early_compaction: false`, a to-do too, because the choice is made only here; on is not sent.
+  While the task would open with an orchestrator (its option chosen, or the working mode `coordinator` ticked) the tick is named for the subagents, and a line says that it is always off for the orchestrator itself.
+  A request repeated after a lost answer keeps its choice until the person changes it.
+  The card "Agent" of the task page shows the hub's `compaction`: earlier with the tokens the hub names, or only when the agent program does it by itself, with the reason.
+  For a closed task that is what applied when it was closed, until it is opened again.
+  Where the agent program has no setting for it, the card says as the reason that the choice has no effect, and shows the stored choice as well.
+  Below the tick stands one fixed sentence, the same for every agent: an agent program without a setting for it ignores the choice, and the page of the task says what applies.
+  The form does not name such a program, because no stored row says it before the task exists.
+  For an orchestrator it says that this is always so and shows the stored choice for its subagents.
+  The i symbol says that a change of the handling or the working mode takes effect with the next start of the session.
 - **The settings page "Task handling"** (`/o/:org/settings/task-handling`, linked from the organization's settings):
   five fields - orchestrator model, executor model, single-session model (selects from `GET /v1/orgs/{org}/models`),
   preselected handling (the three options) and preselected working modes (none or the coordinator, by the title of `GET /v1/modes`; not shown for a hub that does not answer them) -, each with where it applies behind the i symbol beside it (C15; ADR-1012 §4 and §7: a role

@@ -134,6 +134,10 @@ MODEL_ENV_KEYS = frozenset(
 # Opus and Sonnet choice (`decisions.default_models`), passed by the runner unchanged and applied only when sent
 # (decisions/CLI-355.md decision 9); a model passed by ID is not touched by them.
 DEFAULT_MODEL_KEYS = frozenset({"ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL"})
+COMPACT_VARIABLE = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
+"""The context window the first program reckons with to compact earlier (ADR-5798), set only when the start names the
+number. The second program reads its number from its configuration (``codex_runtime.config_text``). The third one gets
+none: ``agy acp``, which the platform starts, ignores its variable at the pinned version."""
 SESSION_ENV = (("TERM", "xterm-256color"), ("LANG", "C.UTF-8"), ("PATH", "/usr/bin:/bin"))
 
 SWAP_MAX = "MemorySwapMax=512M"
@@ -193,6 +197,8 @@ class SessionSpec:
     codex: str = CODEX_BINARY
     agy: str = AGY_BINARY
     launcher: str = LAUNCHER
+    compact_tokens: int | None = None
+    """The hub's number for an earlier compaction (``COMPACT_VARIABLE``), None for the program's own default."""
     terminal: bool = False
     """The unit of the second program's terminal client instead of the session's own (``terminal_command``)."""
     shown_as: str | None = None
@@ -354,6 +360,8 @@ def environment(spec: SessionSpec) -> list[tuple[str, str]]:
     env.update(HOME=f"{base}/home", PLATFORM_SESSION_TOKEN=spec.token)
     if spec.agent == "claude":
         env.update(CLAUDE_CONFIG_DIR=f"{base}/home/.claude", ANTHROPIC_AUTH_TOKEN=spec.token)
+        if spec.compact_tokens is not None:
+            env[COMPACT_VARIABLE] = str(spec.compact_tokens)
     elif spec.agent == "codex":
         env["CODEX_HOME"] = f"{base}/{CODEX_STATE_DIR}"
     else:

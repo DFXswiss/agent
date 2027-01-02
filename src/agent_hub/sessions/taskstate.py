@@ -19,11 +19,12 @@ that the migration `20261214231556_core_pull_claimed` names and of a registratio
 so no transaction ever waits for the audit lock while it holds a task row: until 2026-12-24 a session's transition held
 the row and waited for the audit lock while a registration held the audit lock and waited for the row
 (`DeadlockDetected`, `503` on `POST /v1/device/pr-watch` and `POST /v1/device/work-start`,
-`tests/platform/hub/contexts/test_row_locks.py`). Two exceptions hold a row without that order, and neither closes a
-cycle: a job that only tries the audit lock (`agent_hub.audit.chain.try_audit_lock`, `lock_task(...,
-audit_tried=True)`), since a try never waits; and a work start (`agent_hub.capacity.starts`), which never takes the
-audit lock: its judgement takes the placement lock alone (`agent_hub.scheduler.occupancy`, "Lock order"), and it only
-tries the rows of the task and the session (`SKIP LOCKED`).
+`tests/platform/hub/contexts/test_row_locks.py`). Three exceptions hold a row without that order, and none closes a
+cycle: the marking of decided tasks (`agent_hub.sessions.compaction_kept._mark`), which never takes the audit lock and
+only tries the rows (`SKIP LOCKED`); a job that only tries the audit lock (`agent_hub.audit.chain.try_audit_lock`,
+`lock_task(..., audit_tried=True)`), since a try never waits; and a work start (`agent_hub.capacity.starts`), which
+never takes the audit lock: its judgement takes the placement lock alone (`agent_hub.scheduler.occupancy`, "Lock
+order"), and it only tries the rows of the task and the session (`SKIP LOCKED`).
 Every row lock of a task or a session is `FOR NO KEY UPDATE` (`ROW_LOCK`), never `FOR UPDATE`: no writer changes a
 key of these rows but a write of a task's `rank` - a board move (`agent_hub.boards.ranks`) and
 `PUT /v1/tasks/{task}/fields` with `rank`, which take `KEY_LOCK` (`FOR UPDATE`) without waiting, as their update does
@@ -340,6 +341,13 @@ def _write_states(
         " FROM unnest(%b::uuid[]) WITH ORDINALITY AS k(id, n) ORDER BY k.n",
         (state, reason, now, actor.id, ids),
     )
+    opened = [] if closed else [task.id for task in tasks if task.state == CLOSED]
+    if opened:
+        # what a closed task shows of the earlier compaction is frozen; from now on it says what applies (ADR-5798),
+        # before the caller reads the task's frame
+        from agent_hub.sessions import compaction_kept  # noqa: PLC0415 - its job locks tasks with this module
+
+        compaction_kept.keep(connection, opened)
     for task in tasks:
         effects.signal(SIGNAL, task_id=task.id, state=state)
         if (task.state == CLOSED) != closed:

@@ -37,7 +37,7 @@ from agent_hub.errors import HubError
 from agent_hub.features import TASK_HANDLING, Switches
 from agent_hub.handling.settings import HANDLINGS, ORCHESTRATOR, SESSION, TODO, current, fits, pin_of, role_model
 from agent_hub.profiles.model import ORCHESTRATOR as HOSTED
-from agent_hub.sessions import rows
+from agent_hub.sessions import compaction_kept, rows
 from agent_hub.sessions.derive import CLOSED, FINAL
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import Actor, TaskRow, audit
@@ -120,6 +120,7 @@ def on_first_start(
     model = start_model(connection, task.org_id, handling, stored[1], switches=switches, catalog=catalog, pinned=pinned)
     if model != stored[1]:
         connection.execute("UPDATE hub.task SET model_id = %s, model_by_role = true WHERE id = %s", (model, task.id))
+        compaction_kept.keep(connection, [task.id])  # what the task shows for its model (ADR-5798)
 
 
 def _refusal(connection: Connection, task: TaskRow, handling: str) -> HubError | None:
@@ -223,6 +224,7 @@ def change(
     connection.execute("UPDATE hub.task SET handling = %s WHERE id = %s", (handling, task.id))
     audit(connection, actor, AUDIT, task, now, detail={"handling": handling})
     _role_switch(connection, task, handling, stored[1], actor=actor, now=now, switches=switches, catalog=catalog)
+    compaction_kept.keep(connection, [task.id])  # an orchestrator never compacts early (ADR-5798)
     row = rows.task_json(connection, task.id) or {}
     effects.org_frame(task.org_id, "task", row)
     return {"task": row}
