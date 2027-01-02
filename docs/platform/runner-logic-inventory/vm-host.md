@@ -14,6 +14,7 @@
 `src/agent_runner/vm/heartbeat.py` | none - reports capacity only
 `src/agent_runner/vm/golden_switch.py` | VM-32, VM-33, VM-34, VM-35
 `src/agent_runner/vm/golden_cleanup.py` | VM-36
+`src/agent_runner/vm/outdated.py` | none - keeps since when an outdated VM or golden is there and compares it with the hub's bound
 `src/agent_runner/vm/guest_stand.py` | VM-38
 `src/agent_runner/vm/guest_hub.py` | none - carries out the hub's states of the session VMs' own links: the hub's `live` and its `own_ask_max_s` spare a VM's own ask, and only the `Retry-After` the hub names holds new codes, for the VM or the device its refusal names; a refusal without one is `decision_missing` and the VM is asked itself (transport)
 `src/agent_runner/vm/on_demand.py` | VM-31
