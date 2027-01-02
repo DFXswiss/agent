@@ -160,6 +160,59 @@ def test_a_held_vm_is_not_deleted_for_the_disk(harness: Harness) -> None:
     assert [row["id"] for row in harness.live()] == [old.id]
 
 
+@pytest.mark.parametrize("disk", [False, True])
+def test_a_vm_handled_as_unhealthy_is_not_deleted_before_its_sessions_are_reported(
+    harness: Harness, disk: bool
+) -> None:
+    """The handling reports the sessions that ran in the VM before and after it (`handles_unhealthy`); it may begin
+    while the switch holds the VM. Every deletion of the switch waits for its end, with and without room on the disk."""
+    old = outdated_stopped(harness)
+    harness.session(old.id, WG_A, "suspended")
+
+    async def body(manager: VmManager) -> tuple[list[str], list[str], list[str]]:
+        wire(manager, Checkpoints(harness))
+        if disk:
+            full_while_it_exists(harness, manager, old)
+        manager._in_handling.add(old.id)
+        before = await manager.golden_switch.run_pass()
+        manager._in_handling.clear()
+        make = manager._successor
+
+        async def meanwhile(*args: Any, **kwargs: Any) -> VmRow:
+            manager._in_handling.add(old.id)  # the VM was found unhealthy while its successor is made
+            return await make(*args, **kwargs)
+
+        manager._successor = meanwhile  # type: ignore[method-assign]
+        during = await manager.golden_switch.run_pass()
+        assert old.id in [row.id for row in await records.live(manager.env.db)]
+        manager._successor = make  # type: ignore[method-assign]
+        manager._in_handling.clear()
+        harness.now += timedelta(minutes=5)
+        return before, during, await manager.golden_switch.run_pass()
+
+    assert harness.run(body) == ([], [], [old.id])
+    assert [fields["reason"] for fields in named(harness, "vm.golden_switch_failed")] == ["switch_failed"]
+    assert [row["golden_version"] for row in harness.live()] == ([] if disk else ["g2"])  # no second successor
+
+
+def test_a_start_deletes_no_vm_handled_as_unhealthy_for_its_room(harness: Harness) -> None:
+    old = outdated_stopped(harness)
+    harness.session(old.id, WG_A, "suspended")
+
+    async def body(manager: VmManager) -> str:
+        wire(manager, Checkpoints(harness))
+        full_while_it_exists(harness, manager, old)
+        golden = await records.ready_golden(manager.env.db)
+        assert golden is not None
+        manager._in_handling.add(old.id)
+        with pytest.raises(RunnerError) as refused:
+            await manager.replacement(golden, old, replaced_by=True)
+        return refused.value.code
+
+    assert harness.run(body) == "vm_start_failed"
+    assert [(row["id"], row["state"]) for row in harness.live()] == [(old.id, "stopped")]
+
+
 # -- the log of a refused replacement ------------------------------------------------------------------------------
 
 

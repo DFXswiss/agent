@@ -1706,6 +1706,7 @@ a claim on the VM (`vm/claims.py`; a session start waits for it at most 30 s, §
    A refusal for the disk alone (`capacity_exhausted` `disk`) retires the old VM without a successor as well (`vm.golden_retired` with `reason` and `sessions`, ADR-093 addendum PR-5895).
    That VM holds the room its successor needs, and its golden's, so waiting never ended the refusal; its paused sessions continue from their checkpoints on the workgroup's next VM.
    Every other failure deletes nothing (`capacity`, `switch_failed`; next attempt after the backoff).
+   A VM whose handling as unhealthy runs (§3.3) is not deleted either, since that handling still reports the sessions that ran in it; the next pass or attempt goes on.
 
 A session start that replaces a stopped outdated VM (§3.3 step 4) and is refused for the disk alone deletes that VM first and makes the new one in the room that gives back.
 It logs `vm.golden_deleted_first`, records the switch, and reports the successor to the hub in a second `deleted` state of the old VM.

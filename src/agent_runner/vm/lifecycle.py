@@ -1656,6 +1656,7 @@ class VmManager:
             and not held_resumes(env, new.id)  # a resume placed there that its guest has not taken yet
         ):
             new = await self._stop(new)
+        self._refuse_unhealthy(old)
         self._forget(old.id)
         await env.delete(old, replaced_by=new.id if replaced_by else None)
         return new
@@ -1683,6 +1684,7 @@ class VmManager:
         (`vm.golden_cleanup`) -, the start is refused as before and the next one needs no replacement any more. The
         successor is reported to the hub in a second `deleted` state of `old`, since `old` went before it was there."""
         env = self.env
+        self._refuse_unhealthy(old)
         self._forget(old.id)
         gone = await env.delete(old)
         assert gone is not None  # without `expect` the row is always deleted
@@ -1696,8 +1698,9 @@ class VmManager:
         """Delete the stopped VM `old` without a successor (the golden switch, ADR-093 step 4): no paused session on it
         needs a VM, or there is no room for one before `old` is gone (PR-5895). The workgroup's next session start
         makes a VM of the newest golden as for a new workgroup (`_choose`, step 4), and a paused session continues there
-        from its checkpoint. A VM set aside is refused like in `replacement`."""
+        from its checkpoint. A VM set aside, and one handled as unhealthy, is refused like in `replacement`."""
         await self._refuse_set_aside(old, "replacement")
+        self._refuse_unhealthy(old)
         self._forget(old.id)
         await self.env.delete(old)
 
@@ -1717,6 +1720,14 @@ class VmManager:
         keeps its disk for the analysis (HOT-34). Checked here as well, so no caller can do it by mistake."""
         if await records.is_broken(self.env.db, row.id):
             raise RunnerError("vm_set_aside", step)
+
+    def _refuse_unhealthy(self, old: VmRow) -> None:
+        """Right before a VM is deleted for its switch or its successor: one whose handling as unhealthy runs
+        (`handles_unhealthy`) is not deleted. That handling still has to report the sessions that ran in the VM, and it
+        may have begun while the caller, which holds the VM, made the new one; the next attempt reuses a recorded
+        successor (PR-5895)."""
+        if self.handles_unhealthy(old.id):
+            raise RunnerError("vm_start_failed", "unhealthy")
 
     async def stop_for_switch(self, row: VmRow, *, still: Callable[[VmRow], Awaitable[bool]] | None = None) -> VmRow:
         """Stop a running VM; the retire hooks take the final checkpoints of its sessions first. `still` is asked after

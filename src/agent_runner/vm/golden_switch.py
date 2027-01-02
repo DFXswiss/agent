@@ -382,6 +382,8 @@ class GoldenSwitch:
         async with self.manager.claims.alone(row.wg_id, row.id, "switch", cpus=row.cpus, wait=False) as mine:
             if not mine:
                 return False  # a session starts it or it is being stopped: the next pass
+            if self.manager.handles_unhealthy(row.id):
+                return False  # its sessions are still to be reported (`VmManager._unhealthy`): the next pass
             current = await records.get(self.env.db, row.id)
             if current is None or current.state not in SWITCH_STATES:
                 return False

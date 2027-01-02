@@ -1052,7 +1052,9 @@ On a device of 228 GiB two stopped workgroup VMs, two and three goldens old, kep
    An older hub refuses a reason it does not know, so the runner sends it only to one with `vm_upgrade_version` 3 and otherwise reports it on the device alone.
 6. Work that git does not hold is never deleted to meet the bound (addendum PR-4761 point 8).
 7. A retired golden that is still there after the same time is reported with the VMs that keep it.
-8. `vm.golden_replaced` is logged after the replacement, and the same refusal of a VM once until its reason changes.
+8. No step of the switch deletes a VM while its handling as unhealthy runs (`VmManager.handles_unhealthy`, addition of #5786): that handling still reports the sessions that ran in it.
+   The pass leaves such a VM for the next one, and each deletion asks once more right before it, since the handling may begin while the switch holds the VM.
+9. `vm.golden_replaced` is logged after the replacement, and the same refusal of a VM once until its reason changes.
 
 ### Consequences
 - The report is one alert line per VM or golden, `runner.alert vm_outdated_held` and `runner.alert golden_retired_held`, and the metric `agent_runner_device_outdated_held{kind}` with the alert `agent-runner-outdated-held`.
