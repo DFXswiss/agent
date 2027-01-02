@@ -544,6 +544,7 @@
 - kind: policy-check, admit
 - decides: Whether an operation type, a child's profile, a work VM or browser tool call, or a read beyond the session's reach is refused, including the mapping of tools to operation types and rights (the contract's `tools` map; since ADR-912 the browser tools that act in a page stand for the right `browser.input`, which the hub puts into the profile) and the list of workgroup-wide reads.
   The `within` check of a child profile is skipped for a session whose profile the hub marked `children_at_hub` (the orchestrator session of ADR-1012; second review of #1012, rule E-76): the runner reads the field the hub sends to a runner that announced `profile.tools` and no longer recognises `task_orchestrator` by name; from an older hub the field is missing and the `within` check applies.
+  The hub also marks every profile that may open or change a pull request, so that it decides on the reviewer such a session starts (ADR-094 §1).
 - inputs: The effective profile (MI-31), the operation or tool name, its arguments.
 - hub knows today: For operations the hub checks too (`profiles/session_request.py` says "the runner and the hub still check every request"); for tool calls and reads answered on the device the hub sees only the audit.
 - two devices differ: The tool mapping and the read list change with the device's release, so the same session is refused a tool or a read on one device and not on another.
