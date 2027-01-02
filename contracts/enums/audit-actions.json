@@ -946,6 +946,10 @@
       "group": "read"
     },
     {
+      "action": "read.me.release_reviews",
+      "group": "read"
+    },
+    {
       "action": "read.me.tasks.counts",
       "group": "read"
     },

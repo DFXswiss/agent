@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner has no text for the auto-merge reason checks_unread, so it does not announce notice.checks_unread and the hub tells it that a check or the gate is red, although nobody knows it while the checks do not read"}

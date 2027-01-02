@@ -267,10 +267,11 @@ The order is WP-00 first, then the packages without an ADR-538 dependency, then 
   a test per sent field proves that the device refuses with `decision_missing <field>` when the field is absent and applies no default of its own; the allow-list entries of these items are removed from `tests/platform/runner_decisions/WP-21.json` and its `ceiling` is lowered by the same count
 
 ### WP-22  Pausing, continuing and retrying a session for model reasons is ordered by the hub
-- items: MQ-35, MQ-36, MQ-37, AD-01
-- files: `src/agent_runner/model/fallback.py`, `src/agent_runner/model/retry.py`, `src/agent_runner/model/revocation.py`, `src/agent_runner/model/session_state.py`, `src/agent_runner/model/tasks.py`, `src/agent_hub/sessions/model_retry.py`, `src/agent_hub/sessions/retry.py`
+- items: MQ-35, MQ-36, MQ-37, AD-01, SE-67
+- files: `src/agent_runner/model/fallback.py`, `src/agent_runner/model/retry.py`, `src/agent_runner/model/revocation.py`, `src/agent_runner/model/session_state.py`, `src/agent_runner/model/tasks.py`, `src/agent_runner/subagents/retries.py`, `src/agent_hub/sessions/model_retry.py`, `src/agent_hub/sessions/retry.py`
 - hub decides: the hub issues every platform instruction (`switched`, `available`, `renewed`, the continuation after a rate limit) as a prompt of the one prompt path with its text and the acting person, and owns the retry schedule of a turn a rate limit ended as fields of the session entry (`turn_retry`: `after_s` list, `attempts`);
-  the carrying-on after a refused token disappears with the relay grant of ADR-538 P3
+  the carrying-on after a refused token disappears with the relay grant of ADR-538 P3;
+  the hub names the wait of a child whose refused turn waits, with the time of its next try or none, also to a parent on the child's own device, as it does today for a parent on another device (SE-67)
 - depends on: WP-00, WP-SUB, ADR-538 P3 (MQ-36), ADR-538 P7 (MQ-35)
 - acceptance: the device writes no prompt of its own to a session and keeps no `runner.turn_retry`; a retry survives the move of the session to another device; a session entry without `turn_retry` is not continued by the device (`decision_missing sessions.turn_retry` in its report);
   a test per sent field proves that the device refuses with `decision_missing <field>` when the field is absent and applies no default of its own; the allow-list entries of these items are removed from `tests/platform/runner_decisions/WP-22.json` and its `ceiling` is lowered by the same count

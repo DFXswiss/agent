@@ -5,6 +5,8 @@
 // disagrees with another one, and the link to the list it counts with the same person, workgroup and age; no single
 // pull request stands on it. An address of the former page with a filter, an order or a search of a list leads to that
 // list, and the landing page of a workgroup leads here. Off, every address shows what it showed before.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { applyFrame } from '../../src/core/net/frames';
@@ -25,6 +27,7 @@ import { addKeys, setLog } from '../../src/core/store/slices/orgs';
 import { idOf } from '../core/log/world';
 import { sealedRow } from '../core/pulls/rows';
 import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
+import { WEB_DIR } from '../helpers';
 import { mount } from './chat-world';
 import { explained } from './explained';
 import { readOn } from './reach';
@@ -34,6 +37,10 @@ const A = { repo: 'Org/App', number: 7 };
 const B = { repo: 'Org/Lib', number: 8 };
 const ROUTES = [...entryRoutes, ...workgroupRoutes] as never as { path: string; element: never }[];
 const COUNTED_AT = '2026-12-29T10:00:00.000Z';
+
+/** The texts of the page "Pull Requests" in one language, as shipped. */
+const catalog = (locale: string) =>
+  JSON.parse(readFileSync(join(WEB_DIR, `src/core/i18n/lazy/pulls.${locale}.json`), 'utf8')) as Record<string, string>;
 
 afterEach(() => {
   cleanup();
@@ -772,7 +779,10 @@ describe('the states of the overview', () => {
     }));
     mount(t, ROUTES, `/o/${t.org}/pulls`);
     expect(await screen.findByTestId('pulls.one.uncounted')).toHaveAttribute('data-count', '1');
-    expect(screen.getByTestId('pulls.one.uncounted')).toHaveTextContent('Their pull requests are in no figure');
+    // it does not say that none of their pull requests is in a figure: the ones the platform created still count
+    expect(screen.getByTestId('pulls.one.uncounted')).toHaveTextContent(
+      'Repositories without a current read: 1. Of their pull requests only the ones the platform created are in the figures until the hub reads them again.',
+    );
     // the sentence is the link to exactly these repositories, which the hub names, with the choices of the page
     const uncounted = screen.getByTestId('pulls.one.uncounted');
     expect(uncounted.tagName).toBe('A');
@@ -804,6 +814,26 @@ describe('the states of the overview', () => {
     expect(screen.queryByTestId('pulls.one.nothing')).toBeNull();
     // without a pull request there is no bar and no card of them
     expect(screen.queryByTestId('pulls.one.bars')).toBeNull();
+    cleanup();
+    // the only repository has no current read and the hub still counts two pull requests, the ones the platform
+    // created in it: the sentence beside that total is true of them, in both languages
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => ({
+      ...answer,
+      repos_total: 1,
+      total: 2,
+      figures: FIGURES,
+      people: [],
+      counted_at: COUNTED_AT,
+    }));
+    mount(t, ROUTES, `/o/${t.org}/pulls`);
+    await waitFor(() => expect(screen.getByTestId('pulls.one.total')).toHaveAttribute('data-count', '2'));
+    expect(screen.getByTestId('pulls.one.uncounted')).toHaveAttribute('data-count', '1');
+    expect(screen.getByTestId('pulls.one.uncounted')).toHaveTextContent('only the ones the platform created');
+    expect(catalog('en')['one.uncounted']).not.toContain('in no figure');
+    expect(catalog('de')['one.uncounted']).not.toContain('in keiner Zahl');
+    expect(catalog('de')['one.uncounted']).toBe(
+      'Repositories ohne aktuellen Lesestand: {count}. Von ihren Pull Requests stehen nur die in den Zahlen, die die Plattform erstellt hat, bis der Hub sie wieder liest.',
+    );
   });
 
   it('waits for the user, and names a setting without a repository', async () => {
@@ -1577,6 +1607,58 @@ describe('the repositories of the setting (switch on)', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
       'All repositories with their open pull requests',
     );
+  });
+
+  it('says in its own words why the list of the repositories without a current count is empty', async () => {
+    const t = await taskWorld();
+    await scene(t);
+    switches(t, true);
+    let stored: { uncounted: number; uncounted_named?: boolean } = { uncounted: 0, uncounted_named: true };
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, (_body: unknown, target: string) => ({
+      repos: [],
+      ...(queryIn(target).has('limit') && { repos_total: 5 }),
+      total: 9,
+      figures: FIGURES,
+      people: [],
+      counted_at: COUNTED_AT,
+      ...stored,
+    }));
+    // the hub names them and there is none: every repository has its count
+    mount(t, ROUTES, `/o/${t.org}/pulls/repos?show=uncounted&person=all`);
+    const none = await screen.findByTestId('open-pulls.uncounted.empty');
+    expect(countReads(t).at(-1)).toEqual({ show: 'uncounted' });
+    expect(none).toHaveAttribute('data-named', 'true');
+    expect(none).toHaveTextContent('Every repository has a current count right now.');
+    // never the sentence of an overview without a repository, which is false here: the setting has five
+    expect(screen.queryByTestId('open-pulls.empty')).toBeNull();
+    expect(screen.getByTestId('open-pulls.all.uncounted')).toHaveAttribute('data-count', '0');
+    cleanup();
+    // the hub's stored state does not name them yet: the empty list is no statement about the one its figure counts
+    stored = { uncounted: 1, uncounted_named: false };
+    mount(t, ROUTES, `/o/${t.org}/pulls/repos?show=uncounted&person=all`);
+    const unnamed = await screen.findByTestId('open-pulls.uncounted.empty');
+    expect(unnamed).toHaveAttribute('data-named', 'false');
+    expect(unnamed).toHaveTextContent(
+      'The hub has not named these repositories yet. They appear by themselves after its next count.',
+    );
+    expect(screen.queryByTestId('open-pulls.empty')).toBeNull();
+    expect(screen.getByTestId('open-pulls.all.uncounted')).toHaveAttribute('data-count', '1');
+    cleanup();
+    // a hub from before the field names them: its empty answer is read as none
+    stored = { uncounted: 0 };
+    mount(t, ROUTES, `/o/${t.org}/pulls/repos?show=uncounted&person=all`);
+    expect(await screen.findByTestId('open-pulls.uncounted.empty')).toHaveAttribute('data-named', 'true');
+    cleanup();
+    // every repository: an overview without one keeps its sentence
+    mount(t, ROUTES, `/o/${t.org}/pulls/repos?person=all`);
+    expect(await screen.findByTestId('open-pulls.empty')).toBeInTheDocument();
+    expect(screen.queryByTestId('open-pulls.uncounted.empty')).toBeNull();
+    // an answer whose field is no boolean is refused whole
+    cleanup();
+    stored = { uncounted: 0, uncounted_named: 'yes' as never };
+    mount(t, ROUTES, `/o/${t.org}/pulls/repos?show=uncounted&person=all`);
+    expect(await screen.findByTestId('open-pulls.failed')).toBeInTheDocument();
+    expect(screen.queryByTestId('open-pulls.uncounted.empty')).toBeNull();
   });
 });
 

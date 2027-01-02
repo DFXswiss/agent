@@ -10,7 +10,9 @@ pushed branch of one that was listed before (`PLACE`). A `pull_request`
 delivery of any repository the installation reaches also writes the state it carries on the named links of that pull
 request (`agent_hub.pulls.linked.from_delivery`, ADR-1316 D-2: open, merged or closed with GitHub's `updated_at`, never
 older than the stored one), after the listed repository's pull request, so the repository's claim lock comes before
-the naming rows (the lock order of `agent_hub.pulls.linked`, "Locks").
+the naming rows (the lock order of `agent_hub.pulls.linked`, "Locks"). A `check_run` or `status` delivery of a
+repository no organization lists names the rows outside the core repositories whose head got its first check, which a
+job brings up to date after the commit (`agent_hub.records.outside_checks`).
 
 **Written at once, without a call to GitHub** (every change of a pull request's state, head, draft, CI or class is a
 row of `hub.core_pull_change` with cause `delivery` and the delivery's `seq`). Only a `pull_request` payload marks the
@@ -121,7 +123,7 @@ from agent_hub.pulls.queue import QUEUE, DirtyQueue, Key
 from agent_hub.pulls.redbranch import heads as red_heads
 from agent_hub.pulls.redbranch import told as red_told
 from agent_hub.pulls.sync import branch_ci, head_ci, head_rows, lock_head, new_id, pull_ci, rollup
-from agent_hub.records import contained
+from agent_hub.records import contained, outside_checks
 from agent_hub.sessions.effects import Effects
 from agent_hub.webhooks import store
 from agent_hub.webhooks.deliveries import repo_of
@@ -1016,16 +1018,21 @@ PLACE = (
     "INSERT INTO hub.core_branch_place AS b (repo_id, name, org_id, present, at, pushed_at)"
     " SELECT r.id, %(name)s::text, r.org_id, %(present)s, %(now)s, %(pushed)s::timestamptz FROM hub.core_repo r"
     " WHERE r.full_name = %(full_name)s ORDER BY r.id ON CONFLICT (repo_id, name) DO UPDATE"
-    " SET present = CASE WHEN EXCLUDED.pushed_at > b.pushed_at OR EXCLUDED.present = b.present THEN EXCLUDED.present"
-    " END, at = EXCLUDED.at, pushed_at = GREATEST(EXCLUDED.pushed_at, b.pushed_at)"
+    " SET (present, at, pushed_at) = (SELECT CASE WHEN o.known THEN EXCLUDED.present END, EXCLUDED.at,"
+    " CASE WHEN o.known THEN EXCLUDED.pushed_at"
+    " ELSE GREATEST(COALESCE(EXCLUDED.pushed_at, EXCLUDED.at), COALESCE(b.pushed_at, b.at)) END"
+    " FROM (SELECT COALESCE(EXCLUDED.pushed_at > b.pushed_at, false) OR (EXCLUDED.present = b.present"
+    " AND EXCLUDED.pushed_at IS NOT DISTINCT FROM b.pushed_at) AS known) o)"
     " WHERE COALESCE(EXCLUDED.pushed_at >= b.pushed_at, true)"
 )
 """The place of a branch after a delivered push (hub migration `20270101060000_core_branch_place`) in every row of the
 repository's name, listed now or not: a repository listed again knows what moved in between. `at` is the hub's time,
 the clock of `hub.core_head_write.at`. A push GitHub made before the kept one changes nothing, whenever it is delivered.
-A push and a deletion of the same second, or one without GitHub's time, have no order the deliveries prove: a branch
-made again would be lost to the late delivery of its deletion, so `present` is null, the place is not known, until a
-push of a later second (hub migration `20270101150500_core_branch_place_unknown`)."""
+A push and a deletion of the same second, or two of which only one names GitHub's time, have no order the deliveries
+prove: a branch made again would be lost to the late delivery of its deletion, so `present` is null, the place is not
+known, until a push of a later second (hub migration `20270101150500_core_branch_place_unknown`). `pushed_at` is then
+the latest time either of them can have happened, for one without GitHub's time that of its delivery: a write of a task
+from before it proves nothing (Review 2 of #5185), and a push GitHub made later is later than both."""
 
 
 def _pushed_at(payload: Mapping[str, Any]) -> datetime | None:
@@ -1161,6 +1168,20 @@ def _titled(payload: Mapping[str, Any]) -> bool:
     return isinstance(title, str) and tasks.TITLE_RE.match(title) is not None
 
 
+def _outside_checks(
+    connection: Any, event: str, payload: Mapping[str, Any], full_name: str
+) -> list[outside_checks.Row]:
+    """The pull requests outside the core repositories for whose head a `check_run` or `status` delivery names the first
+    check (`outside_checks.named`), of the organizations whose installation reaches the repository; none for a display
+    of the hub's own App, which is no check."""
+    if event not in outside_checks.EVENTS or _own(event, _obj(payload.get(event))):
+        return []
+    check = check_of(event, payload)
+    if check is None:
+        return []
+    return outside_checks.named(connection, linked.delivery_orgs(connection, full_name), full_name, check.head_sha)
+
+
 def hand_off(
     connection: Any,
     event: str,
@@ -1173,14 +1194,16 @@ def hand_off(
     unread: list[told.Key] | None = None,
     branches: list[UUID] | None = None,
     titled: list[int] | None = None,
+    checked: list[outside_checks.Row] | None = None,
 ) -> list[Read]:
     """Write what the delivery `seq` of `event` carries for every listed core repository it names, and for a
     `pull_request` the state of the linked pull request of any repository (`linked.from_delivery`), in the caller's
     transaction; the reads to queue after the commit (module docstring). `count_contained` as of `write_pull`.
     `effects` takes the `pr_watch` frame of every linked pull request's link whose cause of a failed read the delivery
     cleared (`linked.cause_frames`) and the frame of the rows of measuring runs that need a person (`write_pull`), sent
-    after the commit; `unread` the pull requests of `Reads.unread`, `branches` the repositories of `Reads.branches` and
-    `titled` the pull requests the delivery's title tied to a task, whatever its action (`write_pull`)."""
+    after the commit; `unread` the pull requests of `Reads.unread`, `branches` the repositories of `Reads.branches`,
+    `titled` the pull requests the delivery's title tied to a task, whatever its action (`write_pull`), and `checked`
+    the rows of `Reads.checked`, looked for only where no organization lists the repository."""
     handler = HANDLERS.get(event)
     full_name = repo_of(payload)
     if handler is None or full_name is None:
@@ -1189,9 +1212,12 @@ def hand_off(
     alone: list[told.Key] = [] if unread is None else unread
     moved: list[UUID] = [] if branches is None else branches
     tied: list[int] = [] if titled is None else titled
-    for repo in listed_repos(connection, full_name):
+    repos = listed_repos(connection, full_name)
+    for repo in repos:
         hand = Hand(connection, repo, event, payload, seq, now, count_contained, alone, moved, tied, effects)
         reads.extend(handler(hand))
+    if checked is not None and not repos:
+        checked.extend(_outside_checks(connection, event, payload, full_name))
     if event == "pull_request":
         # the state of a linked pull request of any repository the installation reaches (ADR-1316 D-2), written only for
         # the organizations whose installation reaches it (the delivery's); after the listed repository's pull request,
@@ -1212,7 +1238,8 @@ class Reads(list[Read]):
     `enqueue` sends and announces them after the commit, with the reads. `moved`: the delivery opened, closed or
     reopened a pull request (`MOVING`), listed or named by a link alone, or gave it a title that names a task
     (`_titled`), or any delivery tied one to a task by a title the hub had missed (`write_pull`), so the stored states
-    of its links are worked out again at once."""
+    of its links are worked out again at once. `checked`: the rows of pull requests outside the core repositories for
+    whose head it names the first check (`outside_checks`)."""
 
     def __init__(
         self,
@@ -1223,6 +1250,7 @@ class Reads(list[Read]):
         doubted: Sequence[UUID] = (),
         *,
         moved: bool = False,
+        checked: Sequence[outside_checks.Row] = (),
     ) -> None:
         super().__init__(reads)
         self.frames = Effects() if frames is None else frames
@@ -1230,6 +1258,7 @@ class Reads(list[Read]):
         self.branches = tuple(branches)
         self.doubted = tuple(doubted)
         self.moved = moved
+        self.checked = tuple(checked)
 
 
 def hand_off_safely(
@@ -1253,6 +1282,7 @@ def hand_off_safely(
             unread: list[told.Key] = []
             branches: list[UUID] = []
             titled: list[int] = []
+            checked: list[outside_checks.Row] = []
             reads = hand_off(
                 connection,
                 event,
@@ -1264,10 +1294,11 @@ def hand_off_safely(
                 unread=unread,
                 branches=branches,
                 titled=titled,
+                checked=checked,
             )
         named = event == "pull_request" and (payload.get("action") in MOVING or _titled(payload))
         moved = named or bool(titled)
-        return Reads(reads, frames, unread, branches, doubted, moved=moved)
+        return Reads(reads, frames, unread, branches, doubted, moved=moved, checked=checked)
     except Exception as exc:  # whatever fails, the delivery is stored all the same
         LOG.warning(
             "pulls.handoff event=%s seq=%d failed (%s); the reconciliation reads it", event, seq, type(exc).__name__
@@ -1330,7 +1361,8 @@ def enqueue(
     lets the hub decide the waiting links of its repository again at once (`Read.closed`, `hubdecide.again`), and one it
     opened or ended lets the stored states of the links follow at once (`Reads.moved`, `contexts.linkstates.wake`). By
     which level Review 2 follows the merge is stored anew of a pull request whose own delivery it was, and of those of a
-    repository the delivery is a sign against (`agent_hub.automerge.asked`)."""
+    repository the delivery is a sign against (`agent_hub.automerge.asked`). A pull request outside the core
+    repositories that got its first check is brought up to date at once (`Reads.checked`, `outside_checks.tell`)."""
     target = QUEUE if queue is None else queue
     limiter = THROTTLE if throttle is None else throttle
     taken = 0
@@ -1343,6 +1375,7 @@ def enqueue(
         unread = reads.unread
         red_told.announce(reads.branches)
         asked.repos(reads.doubted)
+        outside_checks.tell(reads.checked)
     asked.pulls((read.key.repo_id, read.key.number) for read in reads if read.reason == "pull_request")
     for read in reads:
         if read.readied is not None:  # before the announcement: the build it begins finds the note

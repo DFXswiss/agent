@@ -256,6 +256,10 @@ HOLD_FILES = "hold.files"
 """The runner has a text for the reasons of auto-merge about the changed files of a head, `rules_mixed`,
 `rules_release` and `files_unread` (ADR-4767): the hub tells them (`agent_hub.automerge.store.FILE_HOLDS`) only to such
 a device. An older runner drops a waiting reason it has no text for, so the hub keeps the notice untold for it."""
+CHECKS_UNREAD = "notice.checks_unread"
+"""The runner has a text for the reason `checks_unread` of a notice of auto-merge (ADR-695 section 10 point 7): the hub
+names it (`agent_hub.automerge.store.UNREAD`) only to such a device. An older runner drops a waiting reason it has no
+text for, so it is told `checks` or `guard` as before."""
 IDLE_LIVE = "idle.live"
 """The runner takes a new `idle.session_s` and `idle.vm_s` of `decisions` without a restart of its daemon
 (contracts/changes/IDLE-LIVE.md): the hub shortens the two while sessions wait for room (`agent_hub.device.decisions`,
@@ -609,8 +613,12 @@ Since `hold.files` (ADR-4767) every runner announces one more, so the largest va
 leaves room for four. The token sorts early and stays; a hub of 72 or less cuts one more token for it, only of a fully
 configured central executor.
 
-Since `browser.operate` (ADR-5285) every runner announces one more: the largest valid announcement is 77 tokens, and 80
-leaves room for three. The token sorts early and stays; a hub of 72 or less cuts one more token for it, only of a fully
+Since `notice.checks_unread` (ADR-695 as amended on 2027-01-01) every runner announces one more, so the largest valid
+announcement is 77 tokens and 80 leaves room for three. A hub of 72 or less cuts one more token for it, only of a fully
+configured central executor.
+
+Since `browser.operate` (ADR-5285) every runner announces one more, so the largest valid announcement is 78 tokens and
+80 leaves room for two. The token sorts early and stays; a hub of 72 or less cuts one more token for it, only of a fully
 configured central executor."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 

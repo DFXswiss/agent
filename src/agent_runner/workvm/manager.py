@@ -6785,13 +6785,16 @@ class WorkVms:
             if task_vm is not None:
                 await self.delete(task_vm, reason=reason)
 
-    async def ending_with(self, session: LocalSession) -> list[WorkVm]:
-        """The VMs the end of `session` deletes (`session_ended`, read only): its session VM, and the task VM when no
-        other session of the task is active. Asked before a resting child is ended for a move of its workgroup VM
-        (`subagents.turns.Turns.release`): a job running in one of them would end with the child."""
-        own = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=session.id)
-        found = [] if own is None else [own]
-        if await records.active_sessions(self.deps.db, session.task_id, except_id=session.id) == 0:
+    async def ending_with(self, session: LocalSession, *below: LocalSession) -> list[WorkVm]:
+        """The VMs the end of `session` and of the sessions `below` it, which end with it, deletes (`session_ended`,
+        read only): their session VMs, and the task VM when no other session of the task stays. One that is `stopping`
+        does not stay: it may end before the teardown of `session`, which then is the last one and deletes the task VM.
+        Asked before a resting child is ended for a move of its workgroup VM (`subagents.turns.Turns.release`): a job
+        running in one of them would end with the child."""
+        ending = [session, *below]
+        owns = [await records.for_scope(self.deps.db, task_id=one.task_id, session_id=one.id) for one in ending]
+        found = [own for own in owns if own is not None]
+        if await records.staying_sessions(self.deps.db, session.task_id, without=[one.id for one in ending]) == 0:
             task_vm = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=None)
             if task_vm is not None:
                 found.append(task_vm)
