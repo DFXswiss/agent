@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Mapping, Sequence
 from types import SimpleNamespace
 from typing import Any
 
@@ -152,7 +152,7 @@ def test_a_dedicated_mac_that_starts_no_screen_is_answered_with_a_code_of_the_co
     async def shell(*_args: Any, **_options: Any) -> ShellResult:
         return ShellResult(1, b"", False)
 
-    async def spawn(_argv: list[str]) -> Any:
+    async def spawn(_argv: Sequence[str]) -> Any:
         raise AssertionError("no connection without a server")
 
     async def main() -> None:
