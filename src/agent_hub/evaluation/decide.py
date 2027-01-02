@@ -157,11 +157,9 @@ runs before its time (`_Snapshot.held`, `_Snapshot.read_at`), so a database that
 only the batch looks all the same, once per `INTERVAL_SECONDS`. Another statement that fails is a step like any other:
 the pass goes on with the look while a view is due, keeps the bound, tells the pages what it stored and raises the error
 at its end (`run`). What the looks found and the pass did not decide before the error counts as named from then on
-(`_take`), also what a look marked before one of its own statements failed (`Unfinished`). A page of the walk over every
-pull request that fails does not hold up the other statement's: the next pass goes on with that page, after `_retry`
-like a look, whatever wakes it. A decision of that walk that did not write all it had to leaves it owed in the same way:
-it goes there again and ends only when each one it listed had such a decision since it began, or an event named it after
-its turn (`_Walk`).
+(`_take`), also what a look marked before one of its own statements failed (`Unfinished`). An error ends the walk over
+every pull request at once, and the next one begins with the first page of the open ones again, after `_retry` like a
+look, whatever wakes the job: so nothing of a walk that failed is left to keep, and whoever it decided is decided again.
 
 The cycle is the safety net for a lost wake or a restart alone, within `INTERVAL_SECONDS`; what it finds changed in a
 view that called its facts current is logged.
@@ -617,47 +615,25 @@ _EVERY = [False]
 
 @dataclass
 class _Walk:
-    """What is left of a walk over every pull request (`_Pass.everything`). It is over only when each one it listed had
-    a whole decision since it began (`_Pass._count`), or an event named it after its turn."""
+    """One walk over every pull request (`_Pass.everything`), from its begin to its end or the first error."""
 
-    ranges: dict[str, tuple[UUID, int]]
-    """The statements that are not done yet, each with the last key whose turn came: its next page begins after it."""
+    after: dict[str, tuple[UUID, int]] = field(default_factory=lambda: dict.fromkeys((_OPEN, _ENDED_VIEWS), FIRST))
+    """The statements that are not done yet, each with the last key whose turn came."""
     decided: dict[tuple[UUID, int], str] = field(default_factory=dict)
     """Those decided otherwise since the walk began, by their name, as a find or in the batch, each with the statement
-    that lists it, which did not pass it yet, and those decided in their own turn behind one that was `missed`; at most
-    `ASKED_MAX`: one more has its turn all the same. A later decision that fails or stores nothing takes its key out
-    (`_Pass._count`)."""
-    missed: dict[str, tuple[UUID, int]] = field(default_factory=dict)
-    """For each statement the position before the first key whose own turn was not whole: its range goes on to its end,
-    or to a page that fails, and then again from there (`again`). One key each, whatever the number of such turns."""
+    that lists it, which did not pass it yet; at most `ASKED_MAX`: one more has its turn all the same. A later decision
+    that fails or stores nothing takes its key out (`_Pass._count`)."""
 
     def ahead(self, key: tuple[UUID, int], statement: str) -> bool:
-        """Whether the turn of `key` in the range of `statement` can still come, also once more after one that was
-        `missed`. One that ends after its turn among the open ones is named by that event."""
-        return statement in self.ranges and key > self.missed.get(statement, self.ranges[statement])
-
-    def passed(self, key: tuple[UUID, int], statement: str, *, whole: bool) -> None:
-        """The turn of `key` in the range of `statement` came. Behind one that was missed each `whole` one is kept in
-        `decided`, so the range that goes there again leaves its turn out."""
-        if not whole:
-            self.missed.setdefault(statement, self.ranges[statement])
-        self.ranges[statement] = key
-        if statement not in self.missed and self.decided.get(key) == statement:
-            del self.decided[key]
-
-    def again(self, statement: str) -> None:
-        """The range of `statement` came to its end or to a page that failed: back to the first turn it missed."""
-        if statement in self.missed:
-            self.ranges[statement] = self.missed.pop(statement)
+        """Whether the turn of `key` in the range of `statement` can still come. One that ends after its turn among the
+        open ones is named by that event."""
+        return statement in self.after and key > self.after[statement]
 
 
-_WALK: list[_Walk | None] = [None]
-"""The walk that began and did not end, also one an error left for the next pass. Only the job's own thread uses it."""
 _WALK_BEGAN = [float("-inf")]
-"""When the last try of the walk began, or ended with turns that were not whole, by `_monotonic`. Only the job's own
-thread uses it."""
+"""When the last walk over every pull request began, by `_monotonic`. Only the job's own thread uses it."""
 _UNWALKED = [0]
-"""How many tries of it did not end it since the last walk that ended. Only the job's own thread uses it."""
+"""How many of them failed since the last one that came to its end. Only the job's own thread uses it."""
 _monotonic = time.monotonic
 """The clock of the spacing and of the batch (a test replaces it)."""
 _sleep = time.sleep
@@ -1327,8 +1303,7 @@ class _Snapshot:
     renewed: bool = False
     """Whether a look found pull requests to decide."""
     every: bool = False
-    """Whether a walk over every pull request is owed: more were named than are kept (`_EVERY`), or one did not end
-    (`_WALK`)."""
+    """Whether more were named than are kept, so that a walk over every pull request is owed (`_EVERY`)."""
     walk_at: float = float("-inf")
     """When that walk may be tried again, `_retry` after the last try that failed."""
 
@@ -1437,7 +1412,7 @@ def _take(
             batch=batch,
             looked=looked,
             renewed=renewed,
-            every=_EVERY[0] or _WALK[0] is not None,
+            every=_EVERY[0],
             walk_at=_walk_at(),
         )
         found = _next(seen)
@@ -1567,12 +1542,6 @@ def outdated() -> None:
             _OUTDATED[0] = False
 
 
-def _begin_walk() -> None:
-    """After an overrun of the names, begin the walk over every pull request, anew when one is left (`_WALK`)."""
-    if _overrun():
-        _WALK[0] = _Walk(dict.fromkeys((_OPEN, _ENDED_VIEWS), FIRST))
-
-
 def run(context: Any) -> dict[str, int]:
     """The pass of the job (module docstring, "When a pass begins"): sweeps (`_Pass.sweep`), each with its batch when
     that is due, until at the end of one neither a view is due nor a walk owed (`_next`), and the wait until the next
@@ -1675,6 +1644,8 @@ class _Pass:
         self.settled: set[tuple[UUID, int]] = set()
         """Those whose decision in the step that runs stored a view of facts that can decide, for the look beside it
         (`seen`)."""
+        self.walk: _Walk | None = None
+        """The walk over every pull request, from the begin of its sweep on."""
 
     def look(self) -> None:
         """One look at every view, alone, after a frame that is due."""
@@ -1790,18 +1761,19 @@ class _Pass:
     def decide(self, key: tuple[UUID, int]) -> None:
         """Decide a pull request an event named, in its own transaction, and tell its pages when that changed what they
         show, at most every `TELL_SECONDS`."""
-        self.step(partial(self._decide, key, named=True, event=True), _At.DECISION)
+        self.step(partial(self._decide, key, named=True), _At.DECISION)
 
-    def turn(self, key: tuple[UUID, int], decided: Container[tuple[UUID, int]], *, named: bool) -> bool:
+    def turn(self, key: tuple[UUID, int], decided: Container[tuple[UUID, int]], *, named: bool) -> None:
         """The turn of a pull request in the batch, or `named` in the walk over every one, after what happened since.
         Not when it is among those `decided` since that began, as a find or by its name, also right before this step:
-        that decision read all that the turn stands for, unless a later one was not whole (`_count`). Whether the last
-        decision is whole now."""
+        that decision read all that the turn stands for, unless a later one was not whole (`_count`)."""
 
-        def work() -> bool:
-            return key in decided or self._decide(key, named=named)
+        def work() -> None:
+            if key not in decided:
+                self._decide(key, named=named)
 
-        return key in decided or self.step(work, _At.TURN)
+        if key not in decided:
+            self.step(work, _At.TURN)
 
     def found(self, key: tuple[UUID, int], at: _At) -> None:
         """The own turn of a pull request a look found: decide it, unless an event named it and the pass decided it
@@ -1815,12 +1787,12 @@ class _Pass:
         if key in self.undecided:
             self.step(work, at)
 
-    def _decide(self, key: tuple[UUID, int], *, named: bool, event: bool = False, own: bool = False) -> bool:
+    def _decide(self, key: tuple[UUID, int], *, named: bool, own: bool = False) -> None:
         """One decision, whose failure is logged and counted, and what it means for the turns still to come (`_count`).
-        It is `named` when an event named the pull request or can have: that `event` itself, a walk over every one or
-        the `own` turn of a find. The answer is whether it is whole, so that it wrote everything it had to: not when it
-        failed, in either transaction, nor `SUPERSEDED`, whose write stored nothing, nor in the batch for an ended one,
-        whose reviews only a `named` one writes."""
+        It is `named` when an event named the pull request or can have: an event itself, a walk over every one or the
+        `own` turn of a find. It is whole when it wrote everything it had to: not when it failed, in either transaction,
+        nor `SUPERSEDED`, whose write stored nothing, nor in the batch for an ended one, whose reviews only a `named`
+        one writes."""
         changed: list[Decision] = []
         reviewed: UUID | None = None
         repo_id, number = key
@@ -1841,7 +1813,7 @@ class _Pass:
             self.settled.add(key)
         ended = outcome == "not_open"
         whole = outcome not in ("failed", SUPERSEDED) and (named or not ended)
-        self._count(key, _ENDED_VIEWS if ended else _OPEN, whole=whole, retries=event and outcome != SUPERSEDED)
+        self._count(key, _ENDED_VIEWS if ended else _OPEN, whole=whole)
         if own:  # its turn has come, whatever became of it: the next event or the cycle follows, so it is no loop
             self.undecided.pop(key, None)
         self.counted[outcome] = self.counted.get(outcome, 0) + 1
@@ -1852,30 +1824,23 @@ class _Pass:
             # the cycle is the safety net alone: what it finds is a defect of the event path (KONZEPT E-105)
             LOG.warning("evaluation.decide repo=%s number=%d changed without an event that named it", repo_id, number)
         self._tell_due()
-        return whole
 
-    def _count(self, key: tuple[UUID, int], lists: str, *, whole: bool, retries: bool) -> None:
+    def _count(self, key: tuple[UUID, int], lists: str, *, whole: bool) -> None:
         """The one place where a decision leaves out turns of its pull request, which the statement `lists` names now,
         or gives them back: only while the last one was `whole` has it none as a find, in the batch and in the walk. One
-        that was not takes the key out of each, and a find the pass decided before is one again. So is, with `retries`,
-        one an event named whose turn among the ended ones a walk that is left has passed: no other turn would write its
-        reviews. One that was `SUPERSEDED` is open, so the batch covers it; a failure does not say whether it is. The
-        walk repeats a turn of its own that was not whole itself (`_Walk.missed`)."""
-        walk = _WALK[0]
+        that was not takes the key out of each, and a find the pass decided before is one again."""
         if whole:
             if key in self.undecided:
                 del self.undecided[key]
                 self.answered.add(key)
             self.decided.add(key)
-            if walk is not None and len(walk.decided) < ASKED_MAX and walk.ahead(key, lists):
-                walk.decided[key] = lists
+            if self.walk is not None and len(self.walk.decided) < ASKED_MAX and self.walk.ahead(key, lists):
+                self.walk.decided[key] = lists
             return
         self.decided.discard(key)
-        passed = False
-        if walk is not None:
-            walk.decided.pop(key, None)
-            passed = retries and not walk.ahead(key, _ENDED_VIEWS)
-        if key not in self.undecided and (passed or key in self.answered):
+        if self.walk is not None:
+            self.walk.decided.pop(key, None)
+        if key in self.answered:
             self.find([key])
 
     def events(self, seen: _Snapshot) -> None:
@@ -1913,53 +1878,45 @@ class _Pass:
 
         return self.step(read)
 
+    def _begin_walk(self) -> None:
+        """After an overrun of the names, begin the walk over every pull request, anew when one began before it, but not
+        before its time (`_walk_at`)."""
+        if _monotonic() >= _walk_at() and _overrun():
+            self.walk = _Walk()
+
     def everything(self) -> None:
         """After an overrun of the names (`again`): every pull request one of them can have named, the open ones and
         then the ended ones whose kept view a review still changes, each as one an event named, in pages of `BATCH`
         from the first key to the last, so it holds no more than a page of them. What is named meanwhile is decided
         before the next one; what was decided since the walk began has no turn while its last decision was whole
-        (`_count`), so those opened meanwhile, each named by its event, do not prolong it. After an error the other
-        statement follows all the same, and the next pass goes on after the last turn (`_WALK`), or from the first one
-        that was not whole (`_Walk.missed`), after `_retry` at the earliest; only a further overrun begins anew. Such a
-        turn alone leaves the walk owed in the same way, without an error and with `_retry` from its end, so a decision
-        that keeps failing is repeated every `RETRY_SECONDS` and the pass hands its worker back in between."""
-        _begin_walk()
-        walk = _WALK[0]
-        if walk is None or _monotonic() < _walk_at():
+        (`_count`), so those opened meanwhile, each named by its event, do not prolong it. An error ends it and leaves
+        the overrun (`sweep`) to a walk of its own, which begins with the first key again, after `_retry` at the
+        earliest."""
+        self._begin_walk()
+        walk = self.walk
+        if walk is None:
             return
         _WALK_BEGAN[0] = _monotonic()
-        failed: Exception | None = None
-        for statement in tuple(walk.ranges):
-            try:
-                self._range(walk, statement)
-            except Exception as error:
-                if failed is not None:
-                    LOG.error("evaluation.decide a range of the walk failed before another one", exc_info=failed)
-                failed = error
-            walk.again(statement)
-        if failed is not None:
-            _UNWALKED[0] += 1
-            raise failed
-        if walk.ranges:
-            _UNWALKED[0] += 1
-            _WALK_BEGAN[0] = _monotonic()
-            return
-        _WALK[0], _UNWALKED[0] = None, 0
+        _UNWALKED[0] += 1  # until it came to its end
+        for statement in tuple(walk.after):
+            self._range(walk, statement)
+        self.walk, _UNWALKED[0] = None, 0
 
     def _range(self, walk: _Walk, statement: str) -> None:
-        """What is left of one statement of the `walk`. One of what the looks found goes before each read, since a page
-        may have no turn: so the first of them waits for one read at most."""
-        while True:
+        """One statement of the `walk`. One of what the looks found goes before each read, since a page may have no
+        turn: so the first of them waits for one read at most."""
+        while statement in walk.after:
             self.late(one=True)
-            found = self.page(statement, walk.ranges[statement])
+            found = self.page(statement, walk.after[statement])
             for key in found:
-                walk.passed(key, statement, whole=self.turn(key, walk.decided, named=True))
-            if len(found) < BATCH and statement not in walk.missed:
-                del walk.ranges[statement]
+                self.turn(key, walk.decided, named=True)
+                walk.after[statement] = key
+                if walk.decided.get(key) == statement:
+                    del walk.decided[key]
+            if len(found) < BATCH:
+                del walk.after[statement]
             walk.decided = {key: lists for key, lists in walk.decided.items() if walk.ahead(key, lists)}
             self.decided.clear()  # the turns of the batch are over
-            if len(found) < BATCH:
-                return
 
     def end(self) -> None:
         """Step 4, the ended decisions."""
@@ -1996,13 +1953,24 @@ class _Pass:
         (`events`). Where more were named than are kept, every pull request follows (`everything`), with or without the
         batch. Without `batch` neither the batch follows nor, unless an event named an ended one, the end of the ended
         ones. Its tail decides what the looks found since, until nothing is left or a walk is owed (`_At.TAIL`); the
-        time of the next batch counts from before it. What the tail of the last sweep left waits for the turns."""
+        time of the next batch counts from before it. What the tail of the last sweep left waits for the turns. An error
+        before the end of the walk over every pull request leaves that one owed, whether it had begun or not."""
+        try:
+            self._sweep(batch=batch)
+        finally:
+            if self.walk is not None:
+                self.walk = None
+                with _ASKED_LOCK:
+                    _EVERY[0] = True
+
+    def _sweep(self, *, batch: bool) -> None:
+        """The steps of `sweep`, in their order."""
         first, seen = self.next(_At.SWEEP, batch=batch)
         named = sorted(seen.named)
         if not self.switches.enabled(E93_AGENT_DB_AUTHORITY):
             return
         self.decided.clear()
-        _begin_walk()  # before the first decision, so none of this sweep is repeated in the walk
+        self._begin_walk()  # before the first decision, so none of this sweep is repeated in the walk
         left, self.renewed = self.renewed, []
         rest = self.age(look=batch or seen.walks) if first is _Next.LOOK else []
         self.renewed[:0] = left

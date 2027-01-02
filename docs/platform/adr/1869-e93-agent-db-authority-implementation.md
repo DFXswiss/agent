@@ -74,17 +74,14 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
    A find that an event named and the pass decided since is not decided a second time, and neither is a pull request of the walk that was decided as a find, by its name or in the batch since the walk began (`decide._Pass.turn`).
    Three keep their turn: one whose decision failed, one whose write stored nothing because its inputs moved on (`superseded`), and one the batch found ended, since the batch does not write its reviews into the view.
    The last decision alone counts: when one that wrote all it had to is followed by one that failed, was `superseded` or could not write the reviews of an ended one, the pull request has its turns again, as a find, in the batch and in the walk (`decide._Pass._count`).
-   One an event named during a walk whose decision fails after its turn among the ended ones is decided once more as a find, since the cycle never writes these reviews; one that was `superseded` is open, so the cycle covers it.
    What a look finds while it runs beside the decision of the same pull request is no find when that decision stored a view of facts that can decide (`decide._Pass.seen`).
    The walk over every pull request reads a page of 100 and decides it before the next one, so it keeps no list of all keys.
    One find at most goes before each of these reads, so the first one waits for one read at most, and a change goes to the pages before such a read (`decide._Pass.step`).
-   Of what was decided by its name, as a find or in the batch since the walk began it keeps an open pull request until the walk over the open ones passed it and an ended one until the walk over the ended ones did, also once more after a turn that is repeated, and at most 4,096 of both; one more is decided again at its turn.
+   Of what was decided by its name, as a find or in the batch since the walk began it keeps an open pull request until the walk over the open ones passed it and an ended one until the walk over the ended ones did, and at most 4,096 of both; one more is decided again at its turn.
    An ended one of the batch is not kept, so its turn among the ended ones comes.
    What is opened meanwhile is named by its own event and decided then, so its turn is left out and it does not prolong the walk.
-   When a page of it fails, the ended pull requests have their turn all the same, and the next pass goes on with that page, not with the first one (`decide._WALK`).
-   Invariant: the walk is over only when every pull request it listed had a decision since it began that wrote all it had to, or an event named it after its turn.
-   So for each of its two statements it keeps the position before the first own turn that did not (`decide._Walk.missed`), and it goes there again after the last page or one that failed; the turns behind it that did are left out then, except beyond the 4,096 it keeps.
-   Until then the walk stays owed and is repeated like one whose page failed, 0.25 s after the try ended, then after twice as long each time, at most 5 s, also when one decision keeps failing.
+   When a page of it fails, the walk ends there, and nothing of the other statement runs in that pass; the next one begins with the first page of the open pull requests again and decides each one it lists.
+   It goes on at no position it kept (#5758): the end of the ended decisions follows a walk in the same pass, so a walk in parts over several passes has to carry over which decisions still have to end, which ones were whole and which turns were missed, for an error that is rare and at the cost of decisions that only say the same again.
    So a name waits for the step or look that runs and one look more, and behind other names for these and the one step they went ahead of.
    After an event that outdated facts it waits, besides what runs, for the look at every view, the step back and a second look, which runs when a view aged meanwhile or the last look began 0.5 s ago: at most 1.35 s while each takes at most 0.45 s.
    The same holds for a name that comes during the look of the batch, since the step back after that look takes no names.
@@ -100,7 +97,7 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
      A view nobody told the process of is not measured.
    After a failure the bound does not hold: a failed look keeps the known ages, and the next one begins 0.25 s after it began, then after twice as long each time, at most 5 s.
    What such a look marked before one of its statements failed is kept, so the pull requests with newer facts among them are decided at once (`decide.Unfinished`).
-   The first read of the ages and the walk over every pull request are repeated in the same way, and a pass that ends with an error still asks for its next one and tells the pages what it stored.
+   The first read of the ages and a walk over every pull request that failed are repeated in the same way, and a pass that ends with an error still asks for its next one and tells the pages what it stored.
    No event brings one of them forward, so a database that fails is not asked with every wake; what outdated facts meanwhile is kept until the job looks at every view and steps back (`decide._Snapshot.held`).
    A pass that ends before that begins the next one for it, also when the repeated look ran before a decision of its own (`decide._Snapshot.rests_until`).
    Only the batch looks all the same, once in 60 s, and uses up what was kept.

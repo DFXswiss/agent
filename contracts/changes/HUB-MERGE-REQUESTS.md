@@ -50,7 +50,7 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
   The same holds for an event that comes during the look of the pass over the open pull requests, once in 60 s.
   After a change, a failed build or an unreadable repository the look begins at most 0.25 s later, or, while a pass runs, before its next decision that no event named, or right after its last step.
   Between decisions that events named it begins once the last look is 0.5 s ago.
-  A look that fails is repeated 0.25 s after it began, then after twice as long each time, at most 5 s; the first read of the times and the walk over every pull request, which follows when events named more than the hub keeps, likewise, and no event brings one of them forward.
+  A look that fails is repeated 0.25 s after it began, then after twice as long each time, at most 5 s; the first read of the times likewise, and the walk over every pull request, which follows when events named more than the hub keeps, as well, from its first page on; no event brings one of them forward.
   After a lost wake it begins within 60 s, and after a restart of the hub with the first pass of its process.
   Until then the answer may still call these facts current, while the merge itself refuses them at once.
   A reconciliation that finds a repository readable again or a moved base begins it right after the commit of its first page, whatever its other pages take and also when they fail.
