@@ -189,7 +189,7 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
     "hostbridge/routes.py": (
         5,
         "the laptop bridge admits the agent on the person's computer and the hosted orchestrator alike: the switch and "
-        "the release (ADR-5429), taking and answering a request (ADR-5552); a session rule (E-72) for every other agent",
+        "the release (ADR-5429), taking and answering a request (ADR-5552); a session rule (E-72) for every other one",
     ),
     "hostbridge/service.py": (3, "out of scope: the definition of the laptop bridge's check"),
     "modes/choice.py": (8, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),

@@ -7440,7 +7440,8 @@ Polling and execution are apart (`agent_guest.bridge`):
 Two operations on `orch.sock`, answered only to the claimed orchestrator's running session (`refused` otherwise):
 
 - `bridge.serve` `{enabled}` → `{serving}`: starts or stops the polling unit; stopping also stops every execution unit.
-- `bridge.run` `{operation_id, document}` → the result of the runner `agent_guest.bridge_exec`: `document` is one `host.exec` (`{type, command, cwd?, stdin?, timeout_seconds}` → `{exit_code, stdout, stderr, timed_out, duration_ms, …}`, each stream's first 64 KiB) or `host.file` (`{type, action, path, content?, encoding?}`, at most 128 KiB), or `{reason}` of `invalid`, `not_found`, `no_permission`, `too_large`, `failed`.
+- `bridge.run` `{operation_id, document}` → the result of the runner `agent_guest.bridge_exec`: `document` is one `host.exec` (`{type, command, cwd?, stdin?, timeout_seconds}` → `{exit_code, stdout, stderr, timed_out, duration_ms, …}`, each stream's first 64 KiB) or `host.file` (`{type, action, path, content?, encoding?}`, at most 128 KiB).
+  A refusal is `{reason}` of `invalid`, `not_found`, `no_permission`, `too_large`, `failed`.
   The document reaches the unit on standard input, never as an argument, and is not journaled; `~/` is the work directory.
   Errors: `request_invalid`, `refused`, `unavailable`.
 

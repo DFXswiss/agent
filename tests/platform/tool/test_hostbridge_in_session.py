@@ -26,6 +26,8 @@ from tests.platform.tool.test_hostbridge import REQUEST, FakeAccount, fresh, vie
 WG = "01930060-0000-7000-8000-000000000501"
 RELAY = {relay.RELAY_ENV: "/run/agent/relay.sock"}
 ON = SimpleNamespace(once=False, respect_off=False)
+IN_SESSION: Any = SimpleNamespace(environ=RELAY)
+OUTSIDE: Any = SimpleNamespace(environ={})
 RESULT = {"exit_code": 0, "stdout": "out\n", "stderr": "", "stdout_bytes": 4, "stderr_bytes": 0, "truncated": False}
 
 
@@ -88,7 +90,7 @@ def test_host_on_in_a_session_switches_and_has_the_guest_start_the_polling(
     found = Guest(monkeypatch)
     account: Any = FakeAccount(guest, {("PUT", "/v1/me/host"): view(True)})
     with relay.session_mode(RELAY):
-        answer = hostbridge._on(account, ON, SimpleNamespace(environ=RELAY))
+        answer = hostbridge._on(account, ON, IN_SESSION)
     assert (answer["enabled"], answer["serving"]) == (True, True)
     assert account.calls == [("PUT", "/v1/me/host", {"enabled": True})]  # no poll by this command
     assert [(op, args) for op, args, _ in found.ops] == [("bridge.serve", {"enabled": True})]
@@ -102,7 +104,7 @@ def test_a_guest_that_cannot_start_the_polling_leaves_the_bridge_off(
     Guest(monkeypatch, GuestRefused("unavailable"))
     account: Any = FakeAccount(guest, {("PUT", "/v1/me/host"): [view(True), view(False)]})
     with relay.session_mode(RELAY), pytest.raises(PlatformError) as failed:
-        hostbridge._on(account, ON, SimpleNamespace(environ=RELAY))
+        hostbridge._on(account, ON, IN_SESSION)
     assert (failed.value.code, failed.value.fields["reason"]) == ("bridge_unavailable", "unavailable")
     assert [call[2] for call in account.calls] == [{"enabled": True}, {"enabled": False}]
     assert hostgate.is_off(guest)
@@ -114,14 +116,14 @@ def test_host_off_in_a_session_ends_the_polling_and_the_switch(
     found = Guest(monkeypatch)
     account: Any = FakeAccount(guest, {("PUT", "/v1/me/host"): view(False)})
     with relay.session_mode(RELAY):
-        assert hostbridge._off(account, SimpleNamespace(), SimpleNamespace(environ=RELAY))["enabled"] is False
+        assert hostbridge._off(account, SimpleNamespace(), IN_SESSION)["enabled"] is False
     assert [(op, args) for op, args, _ in found.ops] == [("bridge.serve", {"enabled": False})]
     assert account.calls == [("PUT", "/v1/me/host", {"enabled": False})]
     assert hostgate.is_off(guest)
     # a guest that does not answer never keeps the switch on
     found.answer = GuestRefused("unanswered")
     with relay.session_mode(RELAY):
-        assert hostbridge._off(account, SimpleNamespace(), SimpleNamespace(environ=RELAY))["enabled"] is False
+        assert hostbridge._off(account, SimpleNamespace(), IN_SESSION)["enabled"] is False
     assert nothing_runs_here == []
 
 
@@ -133,7 +135,7 @@ def test_host_off_outside_a_session_stops_the_bridge_of_this_computer(
     found = Guest(monkeypatch)
     account: Any = FakeAccount(guest, {("PUT", "/v1/me/host"): view(False)})
     with relay.session_mode({}):
-        assert hostbridge._off(account, SimpleNamespace(), SimpleNamespace(environ={}))["enabled"] is False
+        assert hostbridge._off(account, SimpleNamespace(), OUTSIDE)["enabled"] is False
     assert (len(closing), found.ops, hostgate.is_off(guest)) == (1, [], True)
 
 

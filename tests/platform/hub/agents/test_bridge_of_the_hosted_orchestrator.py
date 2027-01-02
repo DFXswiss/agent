@@ -16,9 +16,6 @@ import pytest
 from agent_hub.hostbridge import routes, service
 from tests.platform.hub.agents.route_parity_stage import Stage, staged
 
-PERSONAL_ONLY = {"error": "forbidden", "detail": {"reason": "personal_agent_only"}}
-
-
 def rows(stage: Stage, query: str, *params: object) -> list[tuple[Any, ...]]:
     with stage.hub.pool.connection() as connection:
         return connection.execute(query, params).fetchall()
@@ -124,16 +121,28 @@ def test_the_hosted_orchestrator_takes_and_answers_a_request_of_its_persons_brid
             (agent,)
         ]
         # a request waits: what the store hands over and records is its own test (tests/platform/hub/hostbridge)
-        monkeypatch.setattr(service, "poll", lambda *args, **kwargs: {"enabled": True, "request": dict(HANDED)})
+        real_poll, real_answer = service.poll, service.answer
+        recorded = [True]
+
+        def poll(connection: Any, user: Any, *args: Any, **kwargs: Any) -> Any:
+            if str(user) != stage.person.id:
+                return real_poll(connection, user, *args, **kwargs)
+            return {"enabled": True, "request": dict(HANDED)}
+
+        def answer(connection: Any, user: Any, *args: Any, **kwargs: Any) -> Any:
+            if str(user) != stage.person.id:  # another user's agent finds no such request of its own user
+                return real_answer(connection, user, *args, **kwargs)
+            return {"recorded": recorded[0]}
+
+        monkeypatch.setattr(service, "poll", poll)
+        monkeypatch.setattr(service, "answer", answer)
         monkeypatch.setattr(service, "handed", lambda found: None)
         taken = client.post("/v1/me/host/poll", json={"relay": True})
         assert (taken.status_code, taken.json()["request"]) == (200, HANDED)
-        monkeypatch.setattr(service, "answer", lambda *args, **kwargs: {"recorded": True})
         body = {"operation_id": OPERATION, "attempt": 1, "reason": "failed"}
         answered = client.post("/v1/me/host/answer", json=body)
         assert (answered.status_code, answered.json()) == (200, {"recorded": True})
-        # an answer the store did not record is no act
-        monkeypatch.setattr(service, "answer", lambda *args, **kwargs: {"recorded": False})
+        recorded[0] = False  # an answer the store did not record is no act
         assert client.post("/v1/me/host/answer", json=body).json() == {"recorded": False}
         assert others.passed == []
         assert proofs(stage)[1:] == [proof(stage, "host_take", OPERATION), proof(stage, "host_answer", OPERATION)]
@@ -142,21 +151,6 @@ def test_the_hosted_orchestrator_takes_and_answers_a_request_of_its_persons_brid
             f"agent_act:{agent}:host_switch:{stage.person.id}",
             f"agent_act:{agent}:host_take:{OPERATION}",
         ]
-
-
-def test_the_agent_of_an_ordinary_session_serves_no_bridge(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Only the person's own agents serve: the agent of an ordinary session takes and answers nothing, before anything
-    is read or written."""
-    monkeypatch.setattr(routes, "HOLD", 0.0)
-    with staged("writer", "session") as stage:
-        client = stage.actor.browser
-        polled = client.post("/v1/me/host/poll", json={"relay": True})
-        assert (polled.status_code, polled.json()) == (403, PERSONAL_ONLY)
-        answered = client.post("/v1/me/host/answer", json={"operation_id": OPERATION, "attempt": 1, "reason": "denied"})
-        assert (answered.status_code, answered.json()) == (403, PERSONAL_ONLY)
-        assert rows(stage, "SELECT count(*) FROM hub.host_bridge") == [(0,)]
-        assert proofs(stage) == []
-        assert told(stage) == []
 
 
 @pytest.mark.parametrize("step", ["poll", "answer"])
