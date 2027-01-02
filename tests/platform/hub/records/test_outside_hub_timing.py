@@ -136,6 +136,19 @@ LIGHT_CLAIMED = (
 )
 """Twice as many with a start a stopped hub left claimed (`outside_light.SETTLE`), enough for every round's 20."""
 SEEDED = ("hub.pull_record_pull", "hub.pull_record")
+LIVE = 2000
+"""The live merge requests outside the core repositories, far more than a hub ever holds at once."""
+WAITED_FOR = f"""
+INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin, policy_version,
+  idempotency_key, state, reason, attempts, created_at, updated_at)
+SELECT {V7}, %(org)s, %(wg)s, p.repo, p.number, 'develop', p.head_sha, 'hub', 'records_outside', 'v1',
+  'waited-for-' || p.number, 'queued', 'merge_unconfirmed', 1, %(now)s, %(now)s
+FROM hub.pull_record_pull p WHERE p.org_id = %(org)s AND p.state = 'merged' ORDER BY p.number LIMIT %(live)s;
+UPDATE hub.pull_record_pull p SET updated_at = %(now)s - interval '3 minutes', read_at = %(now)s - interval '2 minutes'
+FROM hub.merge_request q WHERE q.org_id = p.org_id AND q.repo = p.repo AND q.number = p.number
+"""
+"""A merge request that waits for the merge commit of `LIVE` merged rows, which no read named yet, each due for its next
+read (the third part of `outside_read.DUE`)."""
 OPERATIONS = "POST /v1/device/operations"
 __all__ = [
     "checkpoints",
@@ -200,8 +213,10 @@ def test_the_hubs_read_and_ready_outside_the_core_repositories_stay_below_the_ma
         "UPDATE hub.pull_record_pull SET state = 'open', facts = %s, read_at = %s WHERE repo = %s",
         (Jsonb(FACTS), now, REPO),
     )
-    owner.execute("ANALYZE " + ", ".join(SEEDED))
-    quiet(migrated_db, *SEEDED)
+    for statement in WAITED_FOR.split(";"):
+        owner.execute(statement, {"org": ops.desk.org, "wg": ops.desk.wg, "now": now, "live": LIVE})
+    owner.execute("ANALYZE " + ", ".join((*SEEDED, "hub.merge_request")))
+    quiet(migrated_db, *SEEDED, "hub.merge_request")
     figures = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures)
     took: dict[str, list[float]] = {}
@@ -270,8 +285,12 @@ def _jobs(ops: Ops, took: dict[str, list[float]]) -> None:
     """The statements of the reader pass and of the writer, each on its own connection as the jobs send them."""
     now = ops.hub.clock()
     busy = now - timedelta(seconds=outside_read.READ_SECONDS)
-    asked = {"org": ops.desk.org, "now": now, "busy": busy, "limit": outside_read.PER_PASS}
+    recent = now - timedelta(seconds=outside_read.RECENT_SECONDS)
+    asked = {"org": ops.desk.org, "now": now, "busy": busy, "recent": recent, "limit": outside_read.PER_PASS}
     with ops.hub.pool.connection() as connection, connection.transaction():
+        # with the merged rows a live merge request waits for (`WAITED_FOR`)
+        waited = "SELECT count(*) FROM hub.merge_request WHERE origin = 'records_outside' AND state = 'queued'"
+        assert connection.execute(waited).fetchone() == (LIVE,)
         due, ms = _timed(partial(connection.execute, outside_read.DUE, asked))
         rows = due.fetchall()
         assert len(rows) == outside_read.PER_PASS
