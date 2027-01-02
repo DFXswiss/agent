@@ -1539,7 +1539,12 @@ class Remote:
             self.line(f"handed_over child_session_id={item.session_id} operation_id={prompt.operation_id}")
 
     async def close(self) -> None:
+        from agent_runner.workvm import service as workvm_service  # noqa: PLC0415 - the work VM area is optional here
+
         pending = list(self.placing.values())
         for task in pending:
             task.cancel()
         await asyncio.gather(*pending, return_exceptions=True)
+        vms = workvm_service.existing(self.env.context)
+        if vms is not None:
+            await vms.stop_older()  # the questions of `report_jobs`

@@ -1867,6 +1867,8 @@ class WorkVms:
         """Those of `ending` whose end may not have begun, each with the child whose row says it (`end_unsure`)."""
         self.older: dict[str, Older] | None = None
         """The VMs that may still run a job from before this daemon, by ID (`older_job`); None before the first look."""
+        self.older_looked = -math.inf
+        """When `older_vms` last looked which of them still run (`time.monotonic`)."""
         self.slot_lock = deps.admission.lock
         """The device's one transaction (`Admission.lock`, shared with the workgroup VMs): held from choosing a free
         slot to inserting its row (work VM or pool entry)."""
@@ -4962,12 +4964,28 @@ class WorkVms:
         return {run.identity.session_id for run in self.runs.values()}
 
     async def older_vms(self) -> bool:
-        """Whether a VM may still run a job from before this daemon. The list is taken once, of every VM of this
-        device's sessions wherever it runs: a VM made later runs only jobs of this daemon."""
-        if self.older is None:
-            found = await records.every(self.deps.db)
-            self.older = {vm.id: Older(vm) for vm in found if vm.scope in ("task", "session")}
+        """Whether a VM may still run a job from before this daemon. The list is taken once, of every running VM of this
+        device's sessions wherever it runs: a VM made or started later runs only jobs of this daemon. Every
+        `OLDER_AGAIN_SECONDS` those that run no more leave it, also the ones nobody asks (`older_job`)."""
+        if self.older is None or (self.older and time.monotonic() - self.older_looked >= OLDER_AGAIN_SECONDS):
+            self.older_looked = time.monotonic()
+            found = await records.every(self.deps.db, "running", "stopping")
+            if self.older is None:
+                self.older = {vm.id: Older(vm) for vm in found if vm.scope in ("task", "session")}
+            else:
+                left = {vm.id for vm in found}
+                self.older = {key: one for key, one in self.older.items() if key in left or one.question is not None}
         return bool(self.older)
+
+    async def stop_older(self) -> None:
+        """End the questions of `older_job` under way: whoever asks for them ends (`subagents.remote`)."""
+        pending = []
+        for one in (self.older or {}).values():
+            if one.question is not None:
+                one.question.cancel()
+                pending.append(one.question)
+                one.question = None
+        await asyncio.gather(*pending, return_exceptions=True)
 
     def older_job(self, task_id: str, session_ids: Collection[str]) -> bool | None:
         """Whether a job from before this daemon runs in a session VM of one of the sessions or in the VM of their task

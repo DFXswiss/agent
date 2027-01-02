@@ -3199,6 +3199,47 @@ def test_a_job_from_before_a_restart_of_the_daemon_is_reported_until_its_work_vm
     run(rig, body)
 
 
+@pytest.mark.parametrize("begun", [True, False])
+def test_a_question_for_a_job_from_before_the_daemon_ends_with_the_loop(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, begun: bool
+) -> None:
+    """A VM that does not answer keeps no task after the daemon's loop that asked, begun or not."""
+
+    async def body(env: Any) -> None:
+        from agent_runner.workvm import manager  # noqa: PLC0415
+        from agent_runner.workvm import records as workvm_records  # noqa: PLC0415
+        from agent_runner.workvm import service as workvm_service  # noqa: PLC0415
+
+        found = await setup(env)
+        old: Any = SimpleNamespace(id="wvm-old", scope="task", state="running", task_id="task", session_id=None)
+        asked = asyncio.Event()
+
+        async def get(_db: Any, _workvm_id: str) -> Any:
+            return old
+
+        async def jobs(_vm: Any) -> list[dict[str, Any]]:
+            asked.set()
+            await asyncio.Event().wait()
+            return []
+
+        monkeypatch.setattr(workvm_records, "get", get)
+        vms: Any = object.__new__(manager.WorkVms)
+        vms.runs, vms.older, vms._jobs = {}, {old.id: manager.Older(old)}, jobs
+        vms.deps = SimpleNamespace(db=env.pool, log=found.lines.append)
+        workvm_service.install(env.context, vms)
+        assert vms.older_job("task", set()) is None
+        question = vms.older[old.id].question
+        if begun:
+            await asyncio.wait_for(asked.wait(), 5)
+        stopping = asyncio.Event()
+        stopping.set()
+        await found.controller.loop(stopping)
+        assert question.cancelled()
+        assert vms.older[old.id].question is None
+
+    run(rig, body)
+
+
 def test_a_jobs_report_never_restates_a_state_older_than_a_transition_before_it(rig: Rig) -> None:
     """Review of #675: the state is read and the report enqueued under the child's row lock, the lock of every
     transition of the session service: a transition under way is waited for and comes first."""

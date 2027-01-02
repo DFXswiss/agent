@@ -218,9 +218,10 @@ def _vacuumed(database: HubDatabase) -> None:
         admin.execute("ANALYZE")  # the small tables too: a cost with their guessed sizes moves with autovacuum
 
 
-def _seed(ops: Ops, ended: int, tasks: int, elsewhere: int, resting_children: int) -> tuple[Ops, str]:
+def _seed(ops: Ops, ended: int, tasks: int, elsewhere: int, resting_children: int = 0) -> tuple[Ops, str]:
     """`ended` sessions of the device's history in `tasks` tasks, `elsewhere` running children of other devices and
-    `resting_children` resting ones of the device (module docstring) around a parent on the measured device whose live
+    `resting_children` resting ones of the device, if any beside the ended jobs of the history (module docstring; none
+    for `test_instruction_push_timing.py`), around a parent on the measured device whose live
     child runs on the other device; its bulk inserts are the test's own SQL, reported with the test
     (`tests/platform/hub/statement_budget.py`). Returns the scene and the live child."""
     with statement_budget.fixture_setup("seeded"):
@@ -237,9 +238,10 @@ def _seed(ops: Ops, ended: int, tasks: int, elsewhere: int, resting_children: in
             clone(connection, "session", parent, ended, _ENDED, **values)
             clone(connection, "session", parent, 4 * elsewhere, _ELSEWHERE, **values)
             clone(connection, "session", parent, 2 * OWN_RECENT, _OWN, **values)
-            clone(connection, "session", parent, 4 * resting_children, _RESTING, **values)
-            connection.execute(_RAN, {"now": values["now"], "ended": ended})
-            connection.execute(_RUNS, {"now": values["now"], "resting": resting_children})
+            if resting_children:
+                clone(connection, "session", parent, 4 * resting_children, _RESTING, **values)
+                connection.execute(_RAN, {"now": values["now"], "ended": ended})
+                connection.execute(_RUNS, {"now": values["now"], "resting": resting_children})
     return ops, child
 
 

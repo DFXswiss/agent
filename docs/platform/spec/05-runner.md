@@ -7096,6 +7096,7 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   starts no child listed with `parent_elsewhere` and keeps no `operation.params` of other devices.
 - **Jobs over a restart** (ADR-093 addendum PR-5608, `WorkVms.older_job`): after a restart of the daemon the child's device asks the work VMs of the child, of the sessions below it there and of their task for jobs of the daemon before.
   It sends no `jobs` until they answered, counts an unreadable answer as a running job and asks again every 5 s until none runs.
+  A work VM that runs no more is forgotten within the same 5 s, and the questions under way end with the daemon task `subagents`.
 - **Beside its parent** (ADR-2928, gap V5 (a) of ADR-1774, `subagents.remote.BESIDE`): the runner announces `subagent.beside`.
   The hub may then place a child that waited since its registration, or an attempt, on the parent's own device; `sessions` lists it with `child_prompts` and without `parent_elsewhere`.
   The runner starts it from the parameters of the request it already holds, exactly as a child its session requested here, and follows it as a local child from then on: its turn marks, its pings and `get_subagent_result` are those of a local one, and an instruction or a stop that waited for it is handed over here.

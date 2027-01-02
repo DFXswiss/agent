@@ -1207,6 +1207,24 @@ def test_a_job_from_before_the_daemon_counts_until_its_vm_says_it_ended(
     world.run(body)
 
 
+def test_a_vm_from_before_the_daemon_nobody_asks_is_forgotten_once_it_is_gone(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A VM of no child placed here is never asked for its jobs, and the look for them ends with it all the same."""
+    add_session(world, SESSION, TASK, "working")
+    world.run(lambda vms: task_vm_with_a_job(world, vms))
+
+    async def body(vms: WorkVms) -> None:  # the next daemon
+        assert await vms.older_vms() is True
+        monkeypatch.setattr(manager, "OLDER_AGAIN_SECONDS", 0.0)
+        assert await vms.older_vms() is True  # it still runs
+        await vms.session_ended(session())
+        assert await vms.older_vms() is False
+
+    world.run(body)
+    assert reasons_of(world) == [("deleted", "session_ended")]
+
+
 @pytest.mark.parametrize("case", ["no_job", "task_closed"])
 def test_a_task_vm_goes_at_once_after_an_end_for_a_move(world: World, case: str) -> None:
     """Without a job in it, and with one when the task was closed."""

@@ -879,7 +879,8 @@ The addendum PR-5503 left four gaps.
    It asks the session VMs of the placed child and of the sessions below it, and the VM of their task.
    Until a VM answered, the device reports nothing, so what the hub lists stays.
    An unreadable answer counts as a running job, and the VM is asked again every 5 s until it runs no such job.
-   The questions run beside the tick, which waits for none of them.
+   A VM that runs no more is forgotten as well, also one of no placed child, which nobody asks.
+   The questions run beside the tick, which waits for none of them, and end with the daemon's subagent loop.
 3. **Only a session that stays takes the mark away** (`records.unmark`).
    One statement checks it and locks that session's row, so an end under way is waited for.
 4. **Jobs may start again only once the child's row says that it stays.**
