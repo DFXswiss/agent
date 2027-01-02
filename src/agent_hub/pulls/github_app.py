@@ -15,9 +15,10 @@
 - `RateGuard`: GitHub counts REST (`core`) and GraphQL (`graphql`) apart, and `core` itself as two separate budgets
   split by endpoint family, so the guard keeps every live window of both resources, and the tightest one decides. Below
   `SLOW_BELOW` (1,000) remaining points the reconciliation stretches to 300 seconds, below `PAUSE_BELOW` (200) no query
-  is sent until `resetAt`; a primary limit spent or a secondary rate limit (`retry-after`, `x-ratelimit-remaining: 0`,
-  429, a GraphQL `RATE_LIMITED` error) holds every query until the time GitHub names (60 seconds when it names none, one
-  day when it names a later time). While paused or held every query and every token exchange is refused `throttled`
+  is sent until `resetAt` but those of the writer class, whose reserve these points are (`writer_class`); a primary
+  limit spent or a secondary rate limit (`retry-after`, `x-ratelimit-remaining: 0`, 429, a GraphQL `RATE_LIMITED`
+  error) holds every query until the time GitHub names (60 seconds when it names none, one day when it names a later
+  time). While paused or held every query and every token exchange is refused `throttled`
   before any request, also a call that waited for another one's exchange (the caller queues its reads; only writes from
   a payload go on), and the reader is `throttled` with `reset_at`. Readings of concurrent answers are monotonic
   (`RateGuard.observe`): each window keeps its lowest `remaining`, no answer about one window changes another, and a
@@ -51,6 +52,8 @@ import time
 import weakref
 from collections import OrderedDict
 from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from types import MappingProxyType
@@ -67,6 +70,7 @@ from agent_hub.github_access import NOT_FOUND, _minted, repo_of_path, repo_of_va
 from agent_hub.github_budgets import hub_meter
 from agent_hub.http import timing
 from agent_hub.pulls import etag_figures
+from agent_hub.pulls import metrics as pull_metrics
 
 API_URL = "https://api.github.com"
 API_VERSION = "2022-11-28"
@@ -84,6 +88,14 @@ MAX_BODY_BYTES = 8 * 1024 * 1024
 MIN_KEY_BITS = 2048
 SLOW_BELOW = 1000
 PAUSE_BELOW = 200
+"""The reserve of the writer class (`writer_class`), in points of each window: every other request of the hub stops
+here, and the executors stop a session's requests above it (`github_budgets.view.WRITE_FLOOR`). Its size is the
+measured need of one window, an hour (ADR-1051, addendum of 2027-01-02). The hub merged about 210 pull requests a day
+(738 in three and a half days), so an hour at three times the average has about 27 merges. A merge needs one build of
+the facts, about 11.5 counted requests split over the two budgets of `core` (ADR-2939), and one or two requests of the
+executor: about 7 points of each budget, 190 in such an hour."""
+WRITER_STOP = 1
+"""Where the writer class stops: at GitHub's own 0, so none of its requests is sent without a point left."""
 RECONCILE_SECONDS = 60
 SLOW_RECONCILE_SECONDS = 300
 HOLD_SECONDS = 60
@@ -108,6 +120,22 @@ MAX_WAIT_SECONDS = 24 * 3600
 time the guard keeps can be written as a date (`iso`). GitHub's hourly window never names more than an hour."""
 
 ReaderState = Literal["ok", "slow", "throttled"]
+
+_WRITER: ContextVar[bool] = ContextVar("github_writer_class", default=False)
+
+
+@contextmanager
+def writer_class() -> Iterator[None]:
+    """Every request of this context is of the writer class: what the hub must still ask GitHub right before it writes
+    a Ready or a merge - the pass of the merge executor, the pass that writes Ready, and the one build of the facts
+    they wait for (`hubfacts._WRITER`). The guard lets it go on below `PAUSE_BELOW` to `WRITER_STOP`; a rate limit
+    GitHub answered (`RateGuard.hold`) holds it like every other request."""
+    before = _WRITER.set(True)
+    try:
+        yield
+    finally:
+        _WRITER.reset(before)
+
 
 _ID_RE = re.compile(r"[1-9][0-9]{0,19}")
 _INT_RE = re.compile(r"[0-9]{1,15}")
@@ -409,11 +437,17 @@ class RateGuard:
         return self.hold_until is not None and now < self.hold_until
 
     def paused_until(self, now: float) -> float | None:
-        """Until when every query waits: the latest of the hold and the resets of the windows below `PAUSE_BELOW`; None
-        while the reader may read."""
+        """Until when every query waits: the latest of the hold and the resets of the windows below `PAUSE_BELOW`, for
+        the writer class (`writer_class`) of those below `WRITER_STOP`; None while the caller may ask."""
         found = [self.hold_until] if self._held(now) else []
-        found += [reading.reset_at for reading in self._below(PAUSE_BELOW, now)]
+        found += [reading.reset_at for reading in self._below(WRITER_STOP if _WRITER.get() else PAUSE_BELOW, now)]
         return max((value for value in found if value is not None), default=None)
+
+    def sent(self, now: float) -> None:
+        """A request leaves now: one of the writer class sent while a window is below `PAUSE_BELOW` is counted
+        (`pull_metrics.RESERVE`)."""
+        if _WRITER.get() and self._below(PAUSE_BELOW, now):
+            pull_metrics.RESERVE.count()
 
     def state(self, now: float) -> ReaderState:
         """`throttled` while paused, `slow` while any live window is below `SLOW_BELOW`, else `ok`."""
@@ -437,8 +471,8 @@ class RateGuard:
         return {"ok": RECONCILE_SECONDS, "slow": SLOW_RECONCILE_SECONDS, "throttled": None}[self.state(now)]
 
     def admits(self, now: float) -> bool:
-        """No query is sent while held or while a quota is below 200 remaining points, whatever it is for (ADR-1137
-        section 3)."""
+        """No query is sent while held or while a quota is below 200 remaining points (ADR-1137 section 3), but for the
+        writer class, whose reserve these points are (`paused_until`)."""
         return self.paused_until(now) is None
 
     def spent_until(self, now: float) -> float:
@@ -750,6 +784,7 @@ class GitHubApp:
             headers["If-None-Match"] = etag
         url = f"{self._api_url}{path}"
         body = payload if method == "POST" else None
+        self.guard.sent(self._clock())
         try:
             with timing.outbound_call():  # its time counts as an outbound call of the request or job
                 async with (

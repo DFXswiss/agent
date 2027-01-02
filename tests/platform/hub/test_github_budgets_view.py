@@ -12,6 +12,7 @@ import math
 import pytest
 
 from agent_hub.github_budgets import view
+from agent_hub.pulls.github_app import PAUSE_BELOW
 
 LIMIT = 6750
 NOW = 1000.0
@@ -82,12 +83,34 @@ def test_the_fair_share_floor_is_the_read_floor_and_the_reads_demand_until_the_r
         now=TURN + 1800,
     )
     assert found is not None
-    assert found.floors == view.floors(DFX, reset, found.rates, TURN + 1800)
+    assert found.floors == view.floors(DFX, reset, found.rates, TURN + 1800, reserved=True)
     assert found.following["fair"] == found.following["read"] + math.ceil(found.rates["read"] * 1.25)
     answered = found.answer()
     assert answered["floors"] == found.floors
     assert answered["following"] == found.following
-    assert {"read", "fair", "background"} == set(found.floors) == set(found.following)
+    assert {"write", "read", "fair", "background"} == set(found.floors) == set(found.following)
+
+
+def test_a_session_s_write_stops_above_what_the_hub_keeps_for_its_merges() -> None:
+    """ADR-1051 addendum of 2027-01-02: the floor of the writes of an App installation's hourly budgets lies above the
+    writer's reserve of the hub's guard, and no other floor lies below it. Red on the old state: no floor was named,
+    and the sessions' writes went on down to GitHub's 0."""
+    assert view.WRITE_FLOOR > PAUSE_BELOW
+    end = view.floors(DFX, 3600.0, {}, 3600.0, reserved=True)
+    assert end == {"write": view.WRITE_FLOOR, "read": 393, "fair": 393, "background": 3140}
+    low = view.floors(5000, 3600.0, {}, 3600.0, reserved=True)  # 5 % of 5 000 is 250: never below the writes' floor
+    assert low == {"write": view.WRITE_FLOOR, "read": view.WRITE_FLOOR, "fair": view.WRITE_FLOOR, "background": 2000}
+    assert "write" not in view.floors(DFX, 3600.0, {}, 3600.0)
+    for identity, resource, reserved in (
+        ("installation:189561978", "core", True),
+        ("installation:189561978", "graphql", True),
+        ("installation:189561978", "search", False),
+        ("account:7", "core", False),
+        ("app:5", "core", False),
+    ):
+        found = view.merge(identity, resource, [word("a", 3000)], [], sessions=0, now=NOW)
+        assert found is not None
+        assert ("write" in found.floors, "write" in found.following) == (reserved, reserved), (identity, resource)
 
 
 def test_the_low_alarm_fires_below_30_percent_more_than_15_minutes_before_the_reset() -> None:
@@ -112,8 +135,8 @@ def test_the_lowest_remaining_and_the_earliest_reset_of_the_daemons_win() -> Non
     found = view.merge("installation:1", "core", words, [], sessions=7, now=NOW)
     assert found is not None
     assert (found.limit, found.remaining, found.reset, found.sessions, found.devices) == (LIMIT, 2500, 3600.0, 7, 3)
-    assert found.floors == view.floors(LIMIT, 3600.0, found.rates, NOW)
-    assert found.following == view.floors(LIMIT, 7200.0, found.rates, 3600.0)
+    assert found.floors == view.floors(LIMIT, 3600.0, found.rates, NOW, reserved=True)
+    assert found.following == view.floors(LIMIT, 7200.0, found.rates, 3600.0, reserved=True)
     assert found.answer() == {
         "identity": "installation:1",
         "resource": "core",

@@ -29,6 +29,10 @@ Addendum of 2026-12-23 (additive, ADR-027 section 3): the floors of the device a
 The key is optional: an executor older than it ignores it (it reads `read` and `background`), and an executor without it from an older hub holds as before.
 The platform view (`GET /v1/platform/github-budgets`) is unchanged.
 
+Addendum of 2027-01-02 (additive, ADR-027 section 3): the floors of the device answer may name `write`, the remaining below which a write waits, for the `core` and `graphql` budgets of an App installation (ADR-1051 addendum "a reserved share for what a merge or a Ready waits for").
+The key is optional: an executor older than it ignores it, and without it a write never waits, as before.
+The platform view is unchanged.
+
 ## Audit
 Action `read.platform.github_budgets`.
 The report is stored in its own tables (`hub.github_budget_word`,

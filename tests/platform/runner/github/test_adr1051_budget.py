@@ -181,7 +181,58 @@ def test_after_the_reset_the_floors_of_the_following_window_hold_until_the_next_
     assert floors_of(budget, 3610.0) == {"read": LIMIT * 0.15, "background": LIMIT * 0.4}
 
 
-def test_writes_never_wait_reads_and_background_wait_below_their_floors() -> None:
+def test_a_write_waits_below_the_hub_s_floor_of_the_writes_but_not_halfway_through_its_step() -> None:
+    """ADR-1051 addendum of 2027-01-02: what is left below the floor is the hub's, for the requests a merge or a Ready
+    waits for. Red on the old state: a session's write went on down to GitHub's 0."""
+    now, named = 100.0, {"read": 1000, "background": 3000, "write": 300}
+    budget = quota.Budget()
+    budget.shared = shared(300, floors=named)
+    assert budget.hold("write", "s", now) is None  # at the floor
+    budget.shared = shared(299, floors=named)
+    assert budget.hold("write", "s", now) == 400.0  # until the hub's view runs out (`Budget.recheck`)
+    assert any("kind=write remaining=299 floor=300" in facts for facts in budget.held_facts())
+    budget.blocked_until = now + 30.0
+    assert budget.hold("write", "s", now) == 400.0  # also at a closed gate, which a write would pass
+    token = quota.NOTE.set(quota.Note())
+    try:
+        quota.wrote()
+        assert budget.hold("write", "s", now) == 400.0  # the step's first write was not admitted yet
+        quota.sent()
+        assert budget.hold("write", "s", now) is None  # a step that sent a write finishes
+    finally:
+        quota.NOTE.reset(token)
+    quota.sent()  # without a note nothing happens
+
+
+def test_a_write_below_the_floor_is_refused_before_it_is_sent(github: GitHub) -> None:
+    async def body() -> None:
+        gate, now = RateGate(), github.clock()
+        floors = {"read": 1000, "background": 3000, "write": 300}
+        gate.budget("core").shared = shared(299, reset=now + 600, until=now + 60, floors=floors)
+        client, sleeps = make(github, gate=gate)
+        note = quota.Note()
+        token = quota.NOTE.set(note)
+        try:
+            async with client:
+                with pytest.raises(GitHubError) as refused:
+                    await client.request("POST", f"/repos/{REPO}/issues/1/comments", body={"body": "Fine."})
+                assert (refused.value.kind, note.wrote, note.sent) == ("rate_limited", True, False)
+                assert github.journal() == []
+                gate.budget("core").shared = shared(300, reset=now + 600, until=now + 60, floors=floors)
+                answer = await client.request("POST", f"/repos/{REPO}/issues/1/comments", body={"body": "Fine."})
+                assert (answer.status, note.sent) == (201, True)
+                gate.budget("core").shared = shared(1, reset=now + 600, until=now + 60, floors=floors)
+                read = await client.request("GET", f"/repos/{REPO}")  # the step's further read finishes it
+        finally:
+            quota.NOTE.reset(token)
+        assert read.status == 200
+        assert sleeps.calls == []
+        assert gate.budget("core").held == {"write": 1}
+
+    run(body)
+
+
+def test_without_a_floor_of_the_writes_they_never_wait_reads_and_background_wait_below_their_floors() -> None:
     now = 100.0
     budget = local(5000)
     budget.shared = shared(5000, floors={"read": 1000, "background": 3000})

@@ -6398,7 +6398,8 @@ Pipeline for every `request_operation`:
 Rate limits: honour `Retry-After`, `x-ratelimit-remaining = 0` → wait until reset (≤ 60 s else retryable failure).
 Before that the budget scheduler of [ADR-798](../adr/798-github-limit-never-holds-up-work.md) admits every request by
 its lane: writes always (and every further request of a step that sent a write to a repository or a GraphQL mutation;
-not the mint of an App token), background work (the conflict watch, outcome reads, the auto-merge facts of the watch's rounds) only above 30 % of the quota owner's budget, reads
+not the mint of an App token) but below the floor the hub names for them (`floors.write`, ADR-1051 addendum of
+2027-01-02), where only a step that sent a write already goes on, background work (the conflict watch, outcome reads, the auto-merge facts of the watch's rounds) only above 30 % of the quota owner's budget, reads
 only above 5 % and, below 50 % while the budget would not last to the reset at its pace, only within their session's
 even part of the window (a session's own reads; neither background work for it nor its writes are counted) - while the
 hub's view names the floor of the fair share (`floors.fair`, ADR-1051 addendum of 2026-12-23), only below that floor,

@@ -31,7 +31,7 @@ from agent_hub.merging import jobs as merging_jobs
 from agent_hub.merging import policy
 from agent_hub.merging import requests as merge_requests
 from agent_hub.prflow import live
-from agent_hub.pulls import handoff
+from agent_hub.pulls import github_app, handoff
 from agent_hub.pulls import reader as pull_reader
 from agent_hub.pulls import ready as ready_job
 from agent_hub.pulls import told as told_area
@@ -595,6 +595,100 @@ def test_a_scarce_budget_builds_for_a_live_merge_request(
     assert lane(scene, built(), scarce=True) == 1
 
 
+def left(scene: Scene, points: int) -> None:
+    """The reader's guard knows `points` of 7 850 left in a window of `core` that ends in 50 minutes."""
+    guard, now = RateGuard(), scene.desk.hub.clock().timestamp()
+    guard.observe(points, now + 3000.0, now=now, limit=7850)
+    app: Any = scene.reader.app
+    app.guard = guard
+
+
+def noting_the_class(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    """Whether the writer's requests were admitted in each build."""
+    found: list[bool] = []
+    plain = hubfacts.build
+
+    async def build(*args: Any, **named: Any) -> hubfacts.Built:
+        found.append(github_app._WRITER.get())
+        return await plain(*args, **named)
+
+    monkeypatch.setattr(hubfacts, "build", build)
+    return found
+
+
+@pytest.mark.parametrize(
+    ("columns", "kept"),
+    [
+        ({}, 1),
+        ({"draft": True}, 1),  # a draft with its clean reviews: a Ready waits for these facts
+        ({"draft": True, "review1_on_head": False, "review1_result": None}, 0),
+        ({"review2_result": "defects"}, 0),
+        ({"ci": "pending"}, 0),
+        ({"ci": "failure"}, 0),
+        ({"mergeable": "conflict", "mergeable_current": True}, 0),
+    ],
+)
+def test_in_the_reserve_only_the_build_a_merge_or_a_ready_waits_for_goes_on(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, columns: dict[str, Any], kept: int
+) -> None:
+    """DFXswiss/backend#7637 on 2027-01-02: the facts of a finished pull request waited while others had spent the
+    budget. Red on the old state: nothing was built below the reserve."""
+    scene = told_scene(checkpoints, monkeypatch)
+    writers = noting_the_class(monkeypatch)
+    _row(scene, support.NUMBER, **{**FINISHED, **columns})
+    TOLD.tell([(scene.repo.id, support.NUMBER)])
+    left(scene, 199)
+    assert lane(scene, built()) == kept
+    assert writers == [True] * kept
+    assert bool(TOLD.known()) is not bool(kept)  # what waits for the reset stays announced
+
+
+def test_in_the_reserve_aged_facts_wait_and_a_live_merge_request_does_not(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene = told_scene(checkpoints, monkeypatch)
+    writers = noting_the_class(monkeypatch)
+    _row(scene, support.NUMBER, **FINISHED)
+    aged = scene.desk.hub.clock() - timedelta(seconds=hubfacts.RENEW_S + 1)
+    _kept(scene, support.NUMBER, built=aged, changed=False)
+    left(scene, 199)
+    assert lane(scene) == 0  # they only aged
+    left(scene, 999)
+    assert lane(scene, built()) == 1  # above the reserve the first builder renews them, in no reserve
+    assert writers == [False]
+    changed(scene, **{**FINISHED, "review2_result": "defects"})
+    left(scene, 199)
+    assert lane(scene) == 0
+    queued_request(scene)
+    assert lane(scene, built()) == 1
+    assert writers == [False, True]
+
+
+def test_what_a_merge_waits_for_is_built_beside_the_one_build_of_a_low_budget(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Below 1 000 points one build at a time is left; the writer class does not queue behind it."""
+    scene = told_scene(checkpoints, monkeypatch)
+    _many(scene, 1)
+    for number in (support.NUMBER, support.NUMBER + 1):
+        _row(scene, number, **FINISHED)
+    left(scene, 999)
+    most: list[int] = []
+    plain = hubfacts.build
+
+    async def build(*args: Any, **named: Any) -> hubfacts.Built:
+        for _ in range(200):
+            if len(hubfacts._IN_LANE) == 2:
+                break
+            await asyncio.sleep(0.01)
+        most.append(len(hubfacts._IN_LANE))
+        return await plain(*args, **named)
+
+    monkeypatch.setattr(hubfacts, "build", build)
+    assert lane(scene, built(), built()) == 2
+    assert max(most) == 2
+
+
 @pytest.mark.parametrize(("code", "tries"), [("unavailable", 2), ("timeout", 2), ("not_found", 1)])
 def test_facts_built_over_a_failure_that_passes_are_built_once_more(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, code: str, tries: int
@@ -806,6 +900,17 @@ def test_the_job_builds_with_the_readers_guard_and_repositories(
     unnamed = RateGuard()
     unnamed.observe(499, at + 60.0, now=at)
     assert not unnamed.left_below(ready_job.RESERVE, at)  # no answer named the quota yet
+    reader_app.guard = low = RateGuard()
+    low.observe(199, at + 60.0, now=at, limit=7850)  # only the writer's reserve is left
+    passes = len(based)
+    changed(scene, **FINISHED)
+    scene.builds = [built()]
+    assert ready_job.run(scene.context) == 1  # a finished one goes on
+    assert len(based) == passes  # and no merge base is read
+    low.hold(at + 30.0)  # GitHub answered a rate limit: nothing goes on
+    changed(scene, **FINISHED)
+    scene.builds = [built()]
+    assert ready_job.run(scene.context) == 0
     reader_app.guard = stand_in
     reader_app.guard.paused_until = lambda _at: 1.0
     changed(scene, ci="pending")

@@ -49,8 +49,8 @@ def test_each_executor_gets_the_view_of_its_own_window_and_the_platform_the_newe
     assert (core["reset"], core["remaining"], core["sessions"]) == (now + 1024, 3691, 1)
     rates = {"write": 0.0, "read": 0.0, "background": 0.0}  # nothing counted
     reset = float(now + 1024)
-    assert core["floors"] == view.floors(7850, reset, rates, watch.now().timestamp())
-    assert core["following"] == view.floors(7850, reset + 3600, rates, reset)
+    assert core["floors"] == view.floors(7850, reset, rates, watch.now().timestamp(), reserved=True)
+    assert core["following"] == view.floors(7850, reset + 3600, rates, reset, reserved=True)
     again = watch.fleet.client(second).post(PATH, json={"budgets": [newest]})
     assert again.status_code == 200, again.text
     [other] = again.json()["budgets"]

@@ -147,8 +147,10 @@ def test_the_daemon_of_the_older_window_gets_the_view_and_the_floors_of_its_own_
     found = merged([A, B], A)
     assert (found.reset, found.remaining, found.limit) == (A_RESET, 3691, DFX)
     assert found.rates["write"] == 3000.0
-    assert found.floors == view.floors(DFX, A_RESET, found.rates, NOW, background_spent=0)
-    assert found.following == view.floors(DFX, A_RESET + view.HOUR_S, found.rates, A_RESET, background_spent=0)
+    assert found.floors == view.floors(DFX, A_RESET, found.rates, NOW, background_spent=0, reserved=True)
+    assert found.following == view.floors(
+        DFX, A_RESET + view.HOUR_S, found.rates, A_RESET, background_spent=0, reserved=True
+    )
     assert 1465 <= found.floors["read"] <= 1475  # about 1 470: the margin and the assumed writes until 01:20:04
     assert found.remaining > found.floors["read"]
     assert merged([A, B], B).reset == B_RESET  # the daemon of the newest window: as before

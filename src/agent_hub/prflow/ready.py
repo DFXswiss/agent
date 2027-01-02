@@ -751,8 +751,13 @@ def run_pass(
 
 
 def sweep(context: Any) -> dict[str, int]:
-    """The job: one pass with the coordinator role's writers of the organizations (`live.WRITER`, module docstring)."""
-    return run_pass(context.pool, context.clock(), live.WRITER[0], context.clock, pace=live.PACE[0])
+    """The job: one pass with the coordinator role's writers of the organizations (`live.WRITER`, module docstring), as
+    the writer class of GitHub's budget: a Ready is written from the reserve no other request spends
+    (`agent_hub.pulls.github_app.writer_class`)."""
+    from agent_hub.pulls.github_app import writer_class  # noqa: PLC0415 - the pulls area imports this package
+
+    with writer_class():
+        return run_pass(context.pool, context.clock(), live.WRITER[0], context.clock, pace=live.PACE[0])
 
 
 JOBS = (Job(JOB, INTERVAL_SECONDS, sweep, wakeable=True),)

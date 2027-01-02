@@ -24,8 +24,11 @@ remaining the daemon compares and the floors it compares it with come from one w
 (the platform's view, the monitoring) goes by the newest word's window.
 
 **The floors** (`floors`, decided here, carried out by the daemons): a request of a lane waits while the remaining is
-below the floor of its lane; a write never waits.
+below the floor of its lane.
 
+- `write` (ADR-1051 addendum of 2027-01-02): `WRITE_FLOOR`, only for the hourly budgets of an App installation
+  (`has_reserve`), and no other floor is below it: a session's write stops before it spends what the hub keeps for the
+  requests a merge or a Ready waits for (`agent_hub.pulls.github_app.writer_class`). Without it a write never waits.
 - `read`: the write reserve - what the write lane needs until the reset at its measured rate, plus a margin for what
   the rate does not foresee (a burst of writes, the operations held to a reset): `WRITE_RESERVE_SHARE` (15 %) of the
   limit at the start of the window, falling with the time left to `WRITE_RESERVE_END_SHARE` (5 %) at the reset. Reads
@@ -84,6 +87,12 @@ BACKGROUND_PACE_SHARE = 0.25
 """Background work spends at most this share of the limit per window, paced over the window (`floors`): on
 2026-12-22 it took 1 852 and 2 679 requests within five minutes at the turn of a window, before the reads held to the
 reset got theirs."""
+WRITE_FLOOR = 300
+"""The remaining below which a session's write waits, in points of an installation's window (`floors`, `write`): the
+writer's reserve of 200 (`agent_hub.pulls.github_app.PAUSE_BELOW`, where its size is explained) and 100 for what the
+executors still send after the budget passed this floor - a step that began writing finishes, and a daemon goes by a
+view of up to `NEXT_S`. The sessions spent at most 2 679 points in five minutes (2026-12-22), about 90 in ten
+seconds."""
 FAIR_DEMAND_FACTOR = 1.25
 """The reads' demand until the reset that the `fair` floor keeps (`floors`), as a multiple of their measured rate. The
 rate is measured over the last hour (`RATE_S`) and counts only the reads that were sent: a read the scheduler held is
@@ -184,8 +193,10 @@ def floors(
     now: float,
     *,
     background_spent: int | None = None,
+    reserved: bool = False,
 ) -> dict[str, int]:
     """The floors of the read and the background lane and the floor of the fair share (`fair`; module docstring).
+    `reserved` (`has_reserve`): the floor of a session's writes as well (`write`), and no other floor is below it.
     `background_spent` is what background work counted in this window so far, the minute the window turned in counted
     in full: once it reached its paced share (`BACKGROUND_PACE_SHARE` of the limit times the part of the window that
     has passed, at least a minute's), background waits (its floor is the limit) until the window has passed further, so
@@ -201,7 +212,17 @@ def floors(
         passed = max(1.0 - left, BUCKET_S / HOUR_S)
         if background_spent >= math.ceil(limit * BACKGROUND_PACE_SHARE * passed):
             background = max(background, limit)
-    return {"read": read, "fair": fair, "background": background}
+    found = {"read": read, "fair": fair, "background": background}
+    if not reserved:
+        return found
+    return {"write": WRITE_FLOOR, **{lane: max(floor, WRITE_FLOOR) for lane, floor in found.items()}}
+
+
+def has_reserve(identity: str, resource: str) -> bool:
+    """Whether the hub's merges and Readies spend this budget, so it has the writer's reserve: the two hourly ones of an
+    App installation. Never an account, whose token writes no merge of the hub, nor a budget of a few points a minute
+    such as `search`."""
+    return identity.startswith("installation:") and resource in ("core", "graphql")
 
 
 def low(limit: int, remaining: int, reset: float, now: float) -> bool:
@@ -310,6 +331,7 @@ def merge(
     shown = [item for item in counts if 0 <= now - item.at < HELD_S]
     held = {lane: sum(item.held.get(lane, 0) for item in shown) for lane in LANES}
     longest = {lane: max((float(item.longest.get(lane, 0.0)) for item in shown), default=0.0) for lane in LANES}
+    reserved = has_reserve(identity, resource)
     return View(
         identity=identity,
         resource=resource,
@@ -319,8 +341,8 @@ def merge(
         sessions=sessions,
         devices=len({item.device for item in current}),
         rates=measured,
-        floors=floors(limit, reset, measured, now, background_spent=spent),
-        following=floors(limit, reset + HOUR_S, measured, reset, background_spent=0),
+        floors=floors(limit, reset, measured, now, background_spent=spent, reserved=reserved),
+        following=floors(limit, reset + HOUR_S, measured, reset, background_spent=0, reserved=reserved),
         low=low(limit, remaining, reset, now),
         held=held,
         longest=longest,

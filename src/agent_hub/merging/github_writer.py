@@ -367,6 +367,9 @@ class AppWriter:
         """One request with `token`, counted (S0) and measured under the credential that token is (`identity`)."""
         from agent_hub import github_calls  # noqa: PLC0415 - as in `__init__`, so the module's imports stay as they are
 
+        noted = getattr(self._tokens, "sent", None)  # the shared provider counts what comes from the writer's reserve
+        if callable(noted):
+            noted(identity)
         answer = self._client.request(
             method,
             path,
