@@ -6,13 +6,15 @@
   classes named with `--class`, as the owner (`AGENT_HUB_OWNER_DATABASE`); `--measure` prints the read-only figures.
 - `agent-hub storage-reclaim [--table T ...] [--plain] [--lock-timeout-ms N]`: give the freed space back to the file
   system (`agent_hub.storage.reclaim`), as the owner (`AGENT_HUB_OWNER_DATABASE` only, like `agent-hub migrate`).
-- `agent-hub storage-swap [--abort | --drop-old] [--pause-ms N] [--lock-timeout-ms N] [--attempts N]`: rewrite
-  `hub.event` beside the running hub and exchange the two with a short lock (`agent_hub.storage.swap`), as the owner.
+- `agent-hub storage-swap [--abort | --check-old | --drop-old] [--pause-ms N] [--lock-timeout-ms N] [--attempts N]
+  [--vacuum-wait-minutes N]`: rewrite `hub.event` beside the running hub and exchange the two with a short lock
+  (`agent_hub.storage.swap`), as the owner; `AGENT_HUB_DATA_VOLUME_DIR` names the volume whose free space it measures.
 
-Exit codes: 0 done, 1 `storage-swap` gave up and `hub.event` is as it was (the line on stderr says why, and names
-`--abort` when the copy could not be removed), `storage-reclaim` skipped a table or `storage-cleanup --apply` a class
-(its lock timed out; run it again), 2 configuration error (the message names the variable, never its value; also
-`--apply` without `--class`), 3 the database cannot be reached within `CONNECT_TIMEOUT_SECONDS`.
+Exit codes: 0 done, 1 `storage-swap` gave up and `hub.event` is as it was (the line on stderr says why, and names what
+is left and `--abort` when the copy could not be removed) or the old table stays, `storage-reclaim` skipped a table or
+`storage-cleanup --apply` a class (its lock timed out; run it again), 2 configuration error (the message names the
+variable, never its value; also `--apply` without `--class`), 3 the database cannot be reached within
+`CONNECT_TIMEOUT_SECONDS`.
 """
 
 from __future__ import annotations
@@ -42,9 +44,10 @@ CLOCK = [system_clock]
 HIGHEST_BATCH = 100_000
 HIGHEST_PAUSE_MS = 60_000
 HIGHEST_LOCK_TIMEOUT_MS = 600_000
-HIGHEST_SWAP_LOCK_TIMEOUT_MS = 900
-"""Below the `deadlock_timeout` of PostgreSQL (1 s), so the swap gives way and never the hub."""
+HIGHEST_SWAP_LOCK_TIMEOUT_MS = swap.DEFAULT_LOCK_TIMEOUT_MS
+"""Only a shorter one can be chosen: an attempt takes twice as long, and a request may wait for it (ADR-1191)."""
 HIGHEST_ATTEMPTS = 1_000
+HIGHEST_VACUUM_WAIT_MINUTES = 24 * 60
 VOLUME_VARIABLE = "AGENT_HUB_DATA_VOLUME_DIR"
 
 
@@ -124,12 +127,12 @@ def _owner_connection() -> psycopg.Connection[Any] | int:
 
 
 def swap_command(args: argparse.Namespace) -> int:
-    """Rewrite `hub.event` and exchange it, or remove what an earlier run left (module docstring). A volume that is named
-    but cannot be measured refuses the run: its copy may need more than is free."""
+    """Rewrite `hub.event` and exchange it, compare or remove the exchanged table, or remove what an earlier run left
+    (module docstring). No copy starts without the measured free space of the database's volume."""
     named = os.environ.get(VOLUME_VARIABLE)
     volume = textfile.volume(Path(named)) if named else None
-    if named and volume is None and not (args.abort or args.drop_old):
-        print(f"agent-hub: the directory of {VOLUME_VARIABLE} cannot be measured", file=sys.stderr)
+    if volume is None and not (args.abort or args.check_old or args.drop_old):
+        print(f"agent-hub: {VOLUME_VARIABLE} must name a directory on the volume of the database", file=sys.stderr)
         return EXIT_CONFIG
     holder = _owner_connection()
     if isinstance(holder, int):
@@ -140,16 +143,21 @@ def swap_command(args: argparse.Namespace) -> int:
             return worker
         with worker:
             settings = swap.Settings(
-                pause_ms=args.pause_ms, lock_timeout_ms=args.lock_timeout_ms, attempts=args.attempts
+                pause_ms=args.pause_ms,
+                lock_timeout_ms=args.lock_timeout_ms,
+                attempts=args.attempts,
+                vacuum_wait_seconds=args.vacuum_wait_minutes * 60,
             )
             run = swap.Swap(holder, worker, sys.stdout, settings)
             try:
                 if args.abort:
                     swap.abort(run)
+                elif args.check_old:
+                    swap.check_old(run)
                 elif args.drop_old:
                     swap.drop_old(run)
-                else:
-                    swap.swap(run, None if volume is None else volume.free)
+                elif volume is not None:
+                    swap.swap(run, volume.free)
             except (swap.SwapError, swap.Busy) as error:
                 print(f"agent-hub: {error}", file=sys.stderr)
                 return EXIT_SKIPPED
@@ -222,7 +230,12 @@ def register(subparsers: argparse._SubParsersAction[Any]) -> None:
     )
     way = exchange.add_mutually_exclusive_group()
     way.add_argument("--abort", action="store_true", help="remove what an interrupted run left, never hub.event")
-    way.add_argument("--drop-old", action="store_true", help="remove the exchanged table and give its space back")
+    way.add_argument("--check-old", action="store_true", help="compare the exchanged table with the new one")
+    way.add_argument(
+        "--drop-old",
+        action="store_true",
+        help="compare like --check-old, then remove the exchanged table and give its space back",
+    )
     exchange.add_argument(
         "--pause-ms", type=_count(HIGHEST_PAUSE_MS, 0), default=swap.DEFAULT_PAUSE_MS, help="pause between page ranges"
     )
@@ -234,5 +247,11 @@ def register(subparsers: argparse._SubParsersAction[Any]) -> None:
     )
     exchange.add_argument(
         "--attempts", type=_count(HIGHEST_ATTEMPTS), default=swap.DEFAULT_ATTEMPTS, help="attempts to get the locks"
+    )
+    exchange.add_argument(
+        "--vacuum-wait-minutes",
+        type=_count(HIGHEST_VACUUM_WAIT_MINUTES, 0),
+        default=swap.DEFAULT_VACUUM_WAIT_SECONDS // 60,
+        help="how long to wait, with the copy kept, for a vacuum of the table",
     )
     exchange.set_defaults(handler=swap_command)

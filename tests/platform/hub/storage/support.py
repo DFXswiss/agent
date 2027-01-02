@@ -89,6 +89,7 @@ class Store:
         covered: bool = True,
         received_at: datetime | None = None,
         task: UUID | None = None,
+        ref: str = "",
     ) -> int:
         """One stored event of the scope (its `scope_seq`), of `task` when given, with the scope head moved and, when
         `covered`, the audit job's cover with it."""
@@ -98,7 +99,7 @@ class Store:
         self.execute(
             "INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, wg_id, task_id, session_id, author_id,"
             " author_kind, kind, ref, epoch, ts, lh, header_text, ct, sig, size, received_at)"
-            " VALUES (%s, %s, %s, 'wg', %s, %s, %s, %s, %s, 'device', %s, '', 1, %s, 0, '{}', %s, %s, %s, %s)",
+            " VALUES (%s, %s, %s, 'wg', %s, %s, %s, %s, %s, 'device', %s, %s, 1, %s, 0, '{}', %s, %s, %s, %s)",
             scope,
             seq,
             UUID(new_id()),
@@ -108,6 +109,7 @@ class Store:
             session,
             DEVICE,
             kind,
+            ref,
             now,
             bytes(size),
             bytes(64),
