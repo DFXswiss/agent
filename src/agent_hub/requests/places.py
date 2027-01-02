@@ -8,14 +8,22 @@ measures as free. `report` keeps that list (`hub.sign_in_place`) and answers for
 - **The whole list, every time.** A sign-in the report does not name has ended, so giving a place back, a cancelled
   sign-in and a restarted device need no message of their own, and a lost answer is repaired by the next report: one
   it names as not running never started, so it is decided again and its memory counts anew.
-- **In parts** (`Part`). One report names at most `MOST` sign-ins; a longer list comes in several, the logins a person
-  asked for first and then by ID. A part is the whole list of its own range only, and what it does not cover stays as
-  its own report left it. Places and memory are counted over the whole list every time; a part admits only its own.
+- **In parts** (`Part`). One report names at most `MOST` sign-ins; a longer list comes in several, in the order of the
+  queue. Each answer names where the next part begins (`after`), and the device orders its next list by the `since`
+  the hub gave each sign-in. A part is the whole list of its own range only. What waits before it was decided just
+  before, so the places go on from the last waiting row before the range (`_ahead`), and no part counts another one
+  again. Only the first who wait in the whole queue are admitted. Where a part finds that an earlier one has to be
+  decided anew (a place became free, or a sign-in belongs before the part), the answer says `again`, and the device
+  begins a new round at once.
 - **Order.** A sign-in a person asked for (`REQUEST`) comes before a renewal of the device's own (`RENEWAL`); among
   equals the older one. A request is as old as the request itself, so it keeps its place when the rows are lost.
 - **Memory.** A sign-in is admitted while `COST_MIB` are free for it and, when others run, `RESERVE_MIB` beside it. One
   admitted less than `YOUNG` ago counts with its whole cost, because the measurement does not show it yet. A device
-  that cannot measure runs one at a time. So no fixed number of places exists.
+  that cannot measure runs one at a time. So no fixed number of places exists. A device that reports in parts names how
+  many it runs in all, so those of a later part count also when their rows are lost.
+- **Refused by the device.** One bound is the device's own: it starts no sign-in with too little memory left
+  (`login.memory`). It then reports the sign-in as not running with `refused`, the hub keeps that reason with the row
+  until the next admission, and the sign-in waits again with a place and its full time.
 - **Time.** No wait counts against the 15 minutes of a request (`store.TTL`): while it waits, each report moves its
   expiry, and with its admission the 15 minutes begin. Its follow-ups move with it, since an expired follow-up closes
   its whole chain. A device that reports no more moves nothing, so its requests still expire.
@@ -62,15 +70,18 @@ class SignIn:
     id: UUID
     kind: str
     running: bool
+    refused: str | None = None
+    """Why the device did not start it although the hub had admitted it."""
 
 
 @dataclass(frozen=True)
 class Part:
-    """The range of the device's list one report covers: what follows `after` (kind and ID, None: from the start) up to
-    the last sign-in it names when `more` follow, else up to the end."""
+    """The range of the device's list one report covers: what follows the sign-in `after` (None: from the start) up to
+    the last one it names when `more` follow, else up to the end. `running`: how many the device runs in all parts."""
 
-    after: tuple[str, UUID] | None = None
+    after: UUID | None = None
     more: bool = False
+    running: int = 0
 
 
 WHOLE = Part()
@@ -87,33 +98,16 @@ class Told:
     """The newest response of the request, 0 before the first: the change is no response."""
 
 
+Key = tuple[bool, datetime, UUID]
+"""Where a sign-in stands in the queue: a renewal behind every request, then the older one first."""
+
+
 @dataclass(frozen=True)
 class _Row:
     since: datetime
     admitted_at: datetime | None
     place: int | None
-
-
-@dataclass(frozen=True)
-class _Waiting:
-    item: SignIn
-    since: datetime
-
-
-@dataclass(frozen=True)
-class _Others:
-    """The sign-ins of the parts of the list a report does not cover."""
-
-    running: int
-    young: int
-    waiting: int
-    ahead: dict[UUID, int]
-    """How many of them wait before each waiting one of this report."""
-
-
-def _position(item: SignIn) -> tuple[bool, UUID]:
-    """Where a sign-in stands in the device's list."""
-    return item.kind != REQUEST, item.id
+    refused: str | None = None
 
 
 def admissions(available_mib: int | None, *, running: int, young: int, waiting: int) -> int:
@@ -164,39 +158,60 @@ def _newest(connection: Connection, ids: Sequence[UUID]) -> dict[UUID, int]:
     return {row[0]: int(row[1]) for row in found}
 
 
-_RANGE = (
-    "((%(after)s::uuid IS NULL OR (kind <> 'request', id) > (%(after_kind)s::text <> 'request', %(after)s::uuid))"
-    " AND (%(until)s::uuid IS NULL OR (kind <> 'request', id) <= (%(until_kind)s::text <> 'request', %(until)s::uuid)))"
-)
-"""The rows of `hub.sign_in_place` a report covers (`_range`). What lies outside is found by this alone, never by a
-comparison of every row with every name."""
+def _cursor(connection: Connection, device: UUID, after: UUID) -> Key | None:
+    """The key of the sign-in a part follows; None: the hub lost its rows since the part before."""
+    found = connection.execute(
+        "SELECT kind <> 'request', since, id FROM hub.sign_in_place WHERE device_id = %s AND id = %s", (device, after)
+    ).fetchone()
+    return None if found is None else (found[0], found[1], found[2])
 
 
-def _range(part: Part, sign_ins: Sequence[SignIn]) -> dict[str, Any]:
-    """The parameters of `_RANGE`."""
-    after_kind, after = part.after or (None, None)
-    last = max(sign_ins, key=_position) if part.more else None
-    until_kind, until = (None, None) if last is None else (last.kind, last.id)
-    return {"after_kind": after_kind, "after": after, "until_kind": until_kind, "until": until}
-
-
-def _drop(connection: Connection, device: UUID, covered: dict[str, Any], names: Sequence[UUID]) -> None:
-    """Forget the device's sign-ins of the range that are not among `names`."""
+def _drop(connection: Connection, device: UUID, names: Sequence[UUID], *, after: Key | None, until: Key | None) -> None:
+    """Forget the device's sign-ins behind `after` and up to `until` that are not among `names`. Each bound is written
+    only when there is one, so the index `sign_in_place_order` finds the range."""
+    order = "(kind <> 'request', since, id)"
+    bounds = "" if after is None else f" AND {order} > (%s::boolean, %s::timestamptz, %s::uuid)"
+    bounds += "" if until is None else f" AND {order} <= (%s::boolean, %s::timestamptz, %s::uuid)"
     connection.execute(
-        f"DELETE FROM hub.sign_in_place WHERE device_id = %(device)s AND {_RANGE} AND id <> ALL(%(names)s::uuid[])",
-        {**covered, "device": device, "names": list(names)},
+        f"DELETE FROM hub.sign_in_place WHERE device_id = %s{bounds} AND id <> ALL(%s::uuid[])",
+        (device, *(after or ()), *(until or ()), list(names)),
     )
+
+
+def _ahead(connection: Connection, device: UUID, cursor: Key) -> int:
+    """How many wait up to `cursor`: the place of the last of them, which the part before gave it. The rows between it
+    and the cursor run, so memory bounds their number."""
+    found = connection.execute(
+        "SELECT place FROM hub.sign_in_place WHERE device_id = %s AND place IS NOT NULL"
+        " AND (kind <> 'request', since, id) <= (%s::boolean, %s::timestamptz, %s::uuid)"
+        " ORDER BY (kind <> 'request') DESC, since DESC, id DESC LIMIT 1",
+        (device, *cursor),
+    ).fetchone()
+    return 0 if found is None else int(found[0])
+
+
+def _elsewhere(connection: Connection, device: UUID, names: set[UUID], now: datetime) -> tuple[int, int]:
+    """How many of the device's admitted sign-ins are not among `names`, and how many of those the measured memory may
+    not show. One admitted by the last report that named it (`seen_at`) is not known to run yet, so its memory counts
+    however long ago that was. Only rows without a place are read (`sign_in_place_running`): memory bounds them."""
+    found = connection.execute(
+        "SELECT id, admitted_at > %s OR admitted_at >= seen_at FROM hub.sign_in_place"
+        " WHERE device_id = %s AND place IS NULL",
+        (now - YOUNG, device),
+    )
+    others = [young for name, young in found if name not in names]
+    return len(others), sum(others)
 
 
 def _keep(connection: Connection, device: UUID, kinds: dict[UUID, str], rows: dict[UUID, _Row], now: datetime) -> None:
     """Store what was decided for the sign-ins of this report."""
     connection.execute(
-        "INSERT INTO hub.sign_in_place (device_id, id, kind, since, admitted_at, place, seen_at)"
-        " SELECT %(device)s, n.id, n.kind, n.since, n.admitted_at, n.place, %(now)s"
+        "INSERT INTO hub.sign_in_place (device_id, id, kind, since, admitted_at, place, refused, seen_at)"
+        " SELECT %(device)s, n.id, n.kind, n.since, n.admitted_at, n.place, n.refused, %(now)s"
         " FROM unnest(%(ids)s::uuid[], %(kinds)s::text[], %(since)s::timestamptz[], %(admitted)s::timestamptz[],"
-        " %(places)s::integer[]) AS n (id, kind, since, admitted_at, place)"
-        " ON CONFLICT (device_id, id) DO UPDATE SET admitted_at = EXCLUDED.admitted_at, place = EXCLUDED.place,"
-        " seen_at = EXCLUDED.seen_at",
+        " %(places)s::integer[], %(refused)s::text[]) AS n (id, kind, since, admitted_at, place, refused)"
+        " ON CONFLICT (device_id, id) DO UPDATE SET since = EXCLUDED.since, admitted_at = EXCLUDED.admitted_at,"
+        " place = EXCLUDED.place, refused = EXCLUDED.refused, seen_at = EXCLUDED.seen_at",
         {
             "device": device,
             "now": now,
@@ -205,39 +220,18 @@ def _keep(connection: Connection, device: UUID, kinds: dict[UUID, str], rows: di
             "since": [row.since for row in rows.values()],
             "admitted": [row.admitted_at for row in rows.values()],
             "places": [row.place for row in rows.values()],
+            "refused": [row.refused for row in rows.values()],
         },
     )
 
 
-def _others(
-    connection: Connection, device: UUID, covered: dict[str, Any], waiting: Sequence[_Waiting], now: datetime
-) -> _Others:
-    """The device's sign-ins of the other parts of its list, as their own last report left them. One admitted in that
-    report (`seen_at`) is not known to run yet, so its memory counts however long ago that was."""
-    found = connection.execute(
-        "SELECT count(*) FILTER (WHERE place IS NULL), count(*) FILTER (WHERE place IS NULL"
-        " AND (admitted_at > %(young)s OR admitted_at >= seen_at)), count(*) FILTER (WHERE place IS NOT NULL)"
-        f" FROM hub.sign_in_place WHERE device_id = %(device)s AND NOT {_RANGE}",
-        {**covered, "young": now - YOUNG, "device": device},
-    ).fetchone()
-    running, young, queued = (0, 0, 0) if found is None else found
-    if not queued or not waiting:
-        return _Others(running, young, queued, {})
-    ahead = connection.execute(
-        "SELECT id, ahead FROM (SELECT id, here, count(*) FILTER (WHERE NOT here) OVER (ORDER BY renewal, since, id)"
-        " AS ahead FROM (SELECT kind <> 'request' AS renewal, since, id, false AS here FROM hub.sign_in_place"
-        f" WHERE device_id = %(device)s AND place IS NOT NULL AND NOT {_RANGE}"
-        " UNION ALL SELECT n.renewal, n.since, n.id, true FROM unnest(%(renewal)s::boolean[], %(since)s::timestamptz[],"
-        " %(ids)s::uuid[]) AS n (renewal, since, id)) AS queue) AS ranked WHERE here",
-        {
-            **covered,
-            "device": device,
-            "renewal": [entry.item.kind != REQUEST for entry in waiting],
-            "since": [entry.since for entry in waiting],
-            "ids": [entry.item.id for entry in waiting],
-        },
-    )
-    return _Others(running, young, queued, {row[0]: int(row[1]) for row in ahead})
+def _milliseconds(moment: datetime) -> datetime:
+    """As exact as the device hears it (`format_time`), so both order the list alike."""
+    return moment.replace(microsecond=moment.microsecond // 1000 * 1000)
+
+
+def _answer(answers: list[dict[str, Any]], after: UUID | None, *, again: bool) -> dict[str, Any]:
+    return {"places": answers, "after": None if after is None else {"id": str(after)}, "again": again}
 
 
 def report(
@@ -248,47 +242,65 @@ def report(
     now: datetime,
     *,
     part: Part = WHOLE,
-) -> tuple[list[dict[str, Any]], list[Told]]:
+) -> tuple[dict[str, Any], list[Told]]:
     """Keep the sign-ins of this part of the device's list and decide which of them may run (module docstring): the
-    answer per sign-in, and what the people who wait are told after the commit."""
-    if part.more and not sign_ins:
-        return [], []  # it covers nothing
+    answer to the device, and what the people who wait are told after the commit."""
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s, hashtext(%s))", (LOCK, str(device)))
+    cursor = None if part.after is None else _cursor(connection, device, part.after)
+    if part.after is not None and cursor is None:
+        return _answer([], None, again=True), []
     asked = [item.id for item in sign_ins if item.kind == REQUEST and not item.running]
     requests = _requests(connection, device, asked, now)
     # a waiting login whose request is not active any more counts no more
     held = [item for item in sign_ins if item.running or item.kind != REQUEST or item.id in requests]
+    if part.more and not held:
+        return _answer([], part.after, again=False), []  # it covers nothing
     names = [item.id for item in held]
-    covered = _range(part, sign_ins)
-    _drop(connection, device, covered, names)
     known = {
         row[0]: _Row(*row[1:])
         for row in connection.execute(
-            "SELECT id, since, admitted_at, place FROM hub.sign_in_place WHERE device_id = %s AND id = ANY(%s::uuid[])",
+            "SELECT id, since, admitted_at, place, refused FROM hub.sign_in_place"
+            " WHERE device_id = %s AND id = ANY(%s::uuid[])",
             (device, names),
         )
     }
-    rows: dict[UUID, _Row] = {}
-    waiting: list[_Waiting] = []
+    queue: list[tuple[Key, SignIn]] = []
     for item in held:
         before, request = known.get(item.id), requests.get(item.id)
         since = request.created_at if request is not None else before.since if before is not None else now
+        queue.append(((item.kind != REQUEST, _milliseconds(since), item.id), item))
+    queue.sort(key=lambda entry: entry[0])
+    last = max([key for key, _ in queue[-1:]] + ([] if cursor is None else [cursor]), default=None)
+    _drop(connection, device, names, after=cursor, until=last if part.more else None)
+
+    rows: dict[UUID, _Row] = {}
+    waiting: list[tuple[Key, SignIn]] = []
+    for key, item in queue:
+        found = known.get(item.id)
         if item.running:  # admitted, also when the hub lost its row
-            rows[item.id] = _Row(since, (before.admitted_at if before is not None else None) or now, None)
-        else:  # also one admitted before whose device never heard of it
-            waiting.append(_Waiting(item, since))
-    waiting.sort(key=lambda entry: (entry.item.kind != REQUEST, entry.since, entry.item.id))
-    others = _Others(0, 0, 0, {}) if part == WHOLE else _others(connection, device, covered, waiting, now)
+            rows[item.id] = _Row(key[1], (found.admitted_at if found is not None else None) or now, None)
+        else:  # also one admitted before whose device never heard of it or refused it
+            waiting.append((key, item))
     young = sum(1 for row in rows.values() if row.admitted_at is not None and now - row.admitted_at < YOUNG)
+    others, others_young, ahead = 0, 0, 0
+    if part != WHOLE:
+        others, others_young = _elsewhere(connection, device, set(names), now)
+        lost = max(0, part.running - len(rows) - others)  # the device runs them, and no row is left of them
+        others, others_young = others + lost, others_young + lost
+        ahead = 0 if cursor is None else _ahead(connection, device, cursor)
     free = admissions(
-        available_mib,
-        running=len(rows) + others.running,
-        young=young + others.young,
-        waiting=len(waiting) + others.waiting,
+        available_mib, running=len(rows) + others, young=young + others_young, waiting=ahead + len(waiting)
     )
-    for index, entry in enumerate(waiting):
-        place = index + others.ahead.get(entry.item.id, 0) - free + 1
-        rows[entry.item.id] = _Row(entry.since, now, None) if place < 1 else _Row(entry.since, None, place)
+    grants = 0 if ahead else free  # the first of the queue wait in another part
+    for index, (key, item) in enumerate(waiting):
+        refused = item.refused or (known[item.id].refused if item.id in known else None)
+        if index < grants:
+            rows[item.id] = _Row(key[1], now, None)
+        else:
+            rows[item.id] = _Row(key[1], None, ahead + index - grants + 1, refused)
+    misplaced = cursor is not None and bool(queue) and queue[0][0] <= cursor
+    again = misplaced or (not part.more and ahead > 0 and free > 0)
+
     expires = {item: row.expires_at for item, row in requests.items()}
     moved = [
         item for item in requests if rows[item].admitted_at is not None or now + TTL - expires[item] >= MOVE
@@ -302,13 +314,14 @@ def report(
             "admitted": row.admitted_at is not None,
             "place": row.place,
             "expires_at": format_time(expires[item]) if item in expires else None,
+            "since": format_time(row.since),
         }
         for item, row in rows.items()
     ]
     changed = [item for item in requests if rows[item].place != (known[item].place if item in known else None)]
     newest = _newest(connection, changed) if changed else {}
     told = [Told(requests[item].user_id, item, rows[item].place or 0, newest.get(item, 0)) for item in changed]
-    return answers, told
+    return _answer(answers, last[2] if part.more and last is not None else None, again=again), told
 
 
 def waits(connection: Connection, row: RequestRow, now: datetime) -> dict[str, Any] | None:

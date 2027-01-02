@@ -395,7 +395,7 @@
 - names: `agent_runner.login.relay:LoginOptions`, `agent_runner.login.relay:URL_POLL`, `agent_runner.login.relay:PROMPT_SETTLE`, `agent_runner.login.relay:resolve`, `agent_runner.login.relay:login_env`, `agent_runner.login.memory:LAST_MIB`, `agent_runner.login.memory:low`, `agent_runner.login.slots:place`
 - kind: threshold
 - decides: `url_wait` 30 s, `prompt_wait` 30 s, `token_wait` 60 s, `code_margin` 5 s, `page_timeout` 30 s, `mail_poll` 5 s, `mail_wait` 600 s, `mail_turn_hold` 11 s, `mail_from`, `verify_wait` 180 s, and the mapping of the program's outcome to `timeout`, `code_invalid`, `login_cli_failed`, `token_invalid`.
-  No login container starts with less than 512 MiB free (`LAST_MIB`, a plain bound of the device's memory).
+  No automatic login starts with less than 512 MiB free (`LAST_MIB`, a plain bound of the device's memory); the hub hears of it (`refused`) and decides anew.
   How many automatic logins run at once and in which order the others follow the hub decides (`agent_hub.requests.places`); the device reports them and its free memory.
 - inputs: code constants; the program found in the service `PATH`.
 - hub knows today: only the request's 15-minute lifetime.

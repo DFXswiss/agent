@@ -35,12 +35,14 @@ RUNS: Json = {"admitted": True, "place": None, "expires_at": None}
 
 
 class Hub:
-    """The hub's side: `decide` gives the answer per sign-in, an error in `errors` comes first."""
+    """The hub's side: `decide` gives the answer per sign-in, an error in `errors` comes first; `again` says for a
+    report whether the hub wants a new round."""
 
     def __init__(self) -> None:
         self.reports: list[Json] = []
         self.errors: list[Exception] = []
         self.decide: Callable[[Json], Json | None] = lambda _item: RUNS
+        self.again: Callable[[Json], bool] = lambda _body: False
 
     async def request(self, method: str, target: str, body: Json) -> Json:
         assert (method, target) == ("POST", "/v1/device/sign-in-places")
@@ -48,7 +50,9 @@ class Hub:
         if self.errors:
             raise self.errors.pop(0)
         decided = [(item, self.decide(item)) for item in body["sign_ins"]]
-        return {"places": [{"id": item["id"], **found} for item, found in decided if found is not None]}
+        places = [{"id": item["id"], **found} for item, found in decided if found is not None]
+        after = {"id": body["sign_ins"][-1]["id"]} if body.get("more") else None
+        return {"places": places, "after": after, "again": self.again(body)}
 
 
 class Device:
@@ -228,9 +232,10 @@ def test_a_wait_hands_the_new_expiry_on(device: Device) -> None:
 def test_a_list_longer_than_one_report_goes_in_several_so_the_hub_knows_every_sign_in(
     device: Device, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The login a person asked for came last, and the hub alone ranks it: the device names everything it holds."""
+    """The device names everything it holds, a login a person asked for first, then by the time the hub named."""
     monkeypatch.setattr(slots, "MOST", 2)
-    device.hub.decide = lambda item: RUNS if item["id"] == "z" else waiting()
+    since = {"d": "1", "c": "2", "b": "3", "a": "4", "z": "5"}
+    device.hub.decide = lambda item: {**(RUNS if item["id"] == "z" else waiting()), "since": since[item["id"]]}
 
     async def main() -> None:
         free = asyncio.Event()
@@ -240,14 +245,17 @@ def test_a_list_longer_than_one_report_goes_in_several_so_the_hub_knows_every_si
 
         async with slots.place(device.context, device.sign_in("z", slots.REQUEST)):
             whole = [
-                (None, ["z", "a"], True),
-                ({"kind": "renewal", "id": "a"}, ["b", "c"], True),
-                ({"kind": "renewal", "id": "c"}, ["d"], False),
+                (None, ["z", "a"], True, 0),
+                ({"id": "a"}, ["b", "c"], True, 1),
+                ({"id": "c"}, ["d"], False, 1),
+                (None, ["z", "d"], True, 1),
+                ({"id": "d"}, ["c", "b"], True, 1),
+                ({"id": "b"}, ["a"], False, 1),
             ]
-            await until(lambda: len(device.hub.reports) >= 3, "the three reports")
+            await until(lambda: len(device.hub.reports) >= 6, "two rounds of three reports")
             sent = [
-                (report["after"], [item["id"] for item in report["sign_ins"]], report["more"])
-                for report in device.hub.reports[:3]
+                (report["after"], [item["id"] for item in report["sign_ins"]], report["more"], report["running"])
+                for report in device.hub.reports[:6]
             ]
             assert sent == whole
             await until(lambda: len(device.lines) == 4, "the others wait")
@@ -256,15 +264,56 @@ def test_a_list_longer_than_one_report_goes_in_several_so_the_hub_knows_every_si
         free.set()
         await asyncio.gather(*tasks)
         await device.idle()
-        assert (device.hub.reports[-1]["sign_ins"], device.hub.reports[-1]["after"]) == ([], None)
+        assert device.hub.reports[-1] == {"memory_available_mib": 4096, "sign_ins": []}
+
+    run(main)
+
+
+def test_a_round_the_hub_wants_again_begins_at_once_and_leaves_the_rest_out(
+    device: Device, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(slots, "MOST", 1)
+    monkeypatch.setattr(slots, "PERIOD_S", 1000.0)
+
+    async def main() -> None:
+        # the second of three reports finds a place that became free
+        device.hub.again = lambda _body: len(device.hub.reports) == 2
+        device.hub.decide = lambda _item: RUNS if len(device.hub.reports) > 2 else waiting()
+        free = asyncio.Event()
+        started: list[str] = []
+        tasks = [asyncio.create_task(device.hold(name, free, started)) for name in "abc"]
+        await until(lambda: len(started) == 3, "all run without the next interval")
+        assert [item["id"] for report in device.hub.reports for item in report["sign_ins"]] == ["a", "b", "a", "b", "c"]
+        free.set()
+        await asyncio.gather(*tasks)
+        await device.idle()
+
+    run(main)
+
+
+def test_a_device_without_memory_tells_the_hub_and_the_sign_in_waits_for_its_place_again(device: Device) -> None:
+    device.free = memory.LAST_MIB - 1  # gone between the hub's answer and the start
+
+    def decide(item: Json) -> Json:
+        if "refused" not in item:
+            return RUNS
+        device.free = 4096
+        return waiting()
+
+    async def main() -> None:
+        device.hub.decide = decide
+        async with slots.place(device.context, device.sign_in("a")):
+            named = {"id": "a", "kind": "renewal", "running": False}
+            sent = [report["sign_ins"] for report in device.hub.reports]
+            assert sent == [[named], [{**named, "refused": "memory_low"}], [named]]
+            assert device.lines == ["place_refused reason=memory_low", "waits_for_a_place place=1"]
 
     run(main)
 
 
 def test_a_report_says_when_the_memory_cannot_be_measured(device: Device) -> None:
     device.free = None
-    body, following = slots.Places(device.context).body(None)
-    assert (body["memory_available_mib"], body["more"], following) == (None, False, None)
+    assert slots.Places(device.context).body([]) == {"memory_available_mib": None, "sign_ins": []}
 
 
 def test_a_person_sees_no_stage_while_the_login_waits_and_its_time_begins_with_its_place(

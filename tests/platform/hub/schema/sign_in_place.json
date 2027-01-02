@@ -6,14 +6,25 @@
     ["since", "timestamp with time zone"],
     ["admitted_at", "timestamp with time zone"],
     ["place", "integer"],
-    ["seen_at", "timestamp with time zone"]
+    ["seen_at", "timestamp with time zone"],
+    ["refused", "text"]
+  ],
+  "primary_key": ["device_id", "id"],
+  "indexes": [
+    "(device_id) WHERE (place IS NULL)",
+    "(device_id, ((kind <> 'request'::text)), since, id)"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "unlogged": true,
   "notes": {
     "columns": [
       "the automatic sign-ins of a device that run or wait for a place, as its last report named them (05-runner.md",
-      "section 11.3, migration 20270102090112_sign_in_places)"
+      "section 11.3, migration 20270102090112_sign_in_places)",
+      "why the device did not start one the hub had admitted (migration 20270102193000_sign_in_rounds)"
+    ],
+    "indexes": [
+      "the order of the queue and the sign-ins that run, so a report of a long list reads only its own range",
+      "(migration 20270102193000_sign_in_rounds)"
     ]
   }
 }

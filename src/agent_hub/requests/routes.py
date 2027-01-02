@@ -114,25 +114,28 @@ class SignInBody(BaseModel):
     id: Annotated[str, Field(pattern=UUID_PATTERN)]
     kind: Literal["request", "renewal"]
     running: Annotated[bool, Field(strict=True)]
+    refused: Literal["memory_low"] | None = None
 
 
 class AfterBody(BaseModel):
-    """The last sign-in of the part before."""
+    """The sign-in a part follows, as the answer to the part before named it."""
 
     model_config = ConfigDict(extra="forbid")
-    kind: Literal["request", "renewal"]
+    kind: Literal["request", "renewal"] | None = None
     id: Annotated[str, Field(pattern=UUID_PATTERN)]
 
 
 class PlacesBody(BaseModel):
     """Body of `POST /v1/device/sign-in-places`: every sign-in the device holds, and its free memory, null where it
-    cannot measure it; `after` and `more` only for a list that takes several reports (`places.Part`)."""
+    cannot measure it; `after`, `more` and `running`, how many it runs in all, only for a list that takes several
+    reports (`places.Part`)."""
 
     model_config = ConfigDict(extra="forbid")
     memory_available_mib: Annotated[int, Field(strict=True, ge=0, le=2**31 - 1)] | None
     sign_ins: Annotated[list[SignInBody], Field(max_length=places.MOST)]
     after: AfterBody | None = None
     more: Annotated[bool, Field(strict=True)] = False
+    running: Annotated[int, Field(strict=True, ge=0, le=2**53 - 1)] = 0
 
 
 class RequestBody(EnvelopeBody):
@@ -273,15 +276,15 @@ async def post_sign_in_places(context: Context, principal: ActiveDevice, body: P
     """The automatic sign-ins the device holds and its free memory; the answer says which of them may run
     (`agent_hub.requests.places`). After the commit the browsers of a person whose login moved in the queue hear it."""
     device, now = device_id(principal), context.clock()
-    listed = {item.id: places.SignIn(UUID(item.id), item.kind, item.running) for item in body.sign_ins}
-    part = places.Part(None if body.after is None else (body.after.kind, UUID(body.after.id)), body.more)
-    answers, told_people = await _in_transaction(
+    listed = {item.id: places.SignIn(UUID(item.id), item.kind, item.running, item.refused) for item in body.sign_ins}
+    part = places.Part(None if body.after is None else UUID(body.after.id), body.more, body.running)
+    answer, told_people = await _in_transaction(
         context, lambda c: places.report(c, device, list(listed.values()), body.memory_available_mib, now, part=part)
     )
     for told_person in told_people:
         data = {"request_id": str(told_person.request), "seq": told_person.seq, "place": told_person.place}
         publish(Audience("user", told_person.user), "device_response", data)
-    return {"places": answers}
+    return answer
 
 
 @router.get("/v1/device/requests/{id}", auth="device", right="device_addressed", read_resource="device.request")

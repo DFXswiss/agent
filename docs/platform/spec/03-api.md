@@ -7243,11 +7243,15 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     Audit: the generic row of the request
 - Endpoint: `POST /v1/device/sign-in-places`
   - Right: an active device; a login counts only for the device its request is addressed to
-  - Request → Response: `{memory_available_mib,sign_ins:[{id,kind,running}],after?,more?}` → `{places:[{id,admitted,place,expires_at}]}`: the device reports every automatic sign-in it holds (`kind` `request` for a login a person asked for, `renewal` for its own) and its free memory, and the hub decides which of them run (05-runner.md §11.3, `agent_hub.requests.places`).
+  - Request → Response: `{memory_available_mib,sign_ins:[{id,kind,running,refused?}],after?,more?,running?}` → `{places:[{id,admitted,place,expires_at,since}],after,again}`.
+    The device reports every automatic sign-in it holds (`kind` `request` for a login a person asked for, `renewal` for its own) and its free memory, and the hub decides which of them run (05-runner.md §11.3, `agent_hub.requests.places`).
     The report is the whole list, so a sign-in it does not name has ended.
     One that was admitted and is still reported as not running never heard of it, so it is decided again with its full 15 minutes.
-    One report names at most 5,000 sign-ins; a longer list comes in several, the logins a person asked for first, then the renewals, each by ascending `id`.
-    `after` `{kind,id}` names the last sign-in of the report before and `more` says that another one follows; each report is the whole list of its own range only, and the hub counts places and memory over all of them.
+    One it names with `refused` `memory_low` was admitted and not started, because the device had too little memory left: it waits again, and the hub keeps the reason until its next admission.
+    One report names at most 5,000 sign-ins; a longer list comes in several, in the order of the queue: the logins a person asked for first, then the renewals, each by `since` and `id`, one without a `since` last.
+    `after` of an answer names where the next report begins, which sends it back; `more` says that another one follows, and `running` how many sign-ins the device runs in all of them.
+    Each report is the whole list of its own range only, and its places go on from the last one that waits before it.
+    `again` `true`: an earlier report has to be decided anew, so the device leaves out the rest and begins a new round at once.
     `place` is the place in the queue while it waits; `expires_at` the new expiry of a login that did not run yet.
     A waiting login whose request is not active any more is left out of the answer.
     Audit: the generic row of the request

@@ -6,10 +6,15 @@ Any number may be asked for at once. How many run, and in which order the others
 
 `place` holds a place while its block runs. The device reports every sign-in it holds and its free memory
 (`login.memory`): at once when one comes or ends, and every `PERIOD_S` while there are any, since free memory announces
-itself by no event. A list longer than one report takes goes in several, in the order the contract names, and the
-hub counts over all of them. The answer names those that may run. A sign-in waits until the hub admits it, and the hub
-keeps its time from running out meanwhile: each answer names the new expiry of its request, which `SignIn.extend`
-takes.
+itself by no event. The answer names those that may run. A sign-in waits until the hub admits it, and the hub keeps
+its time from running out meanwhile: each answer names the new expiry of its request, which `SignIn.extend` takes.
+
+A list longer than one report takes goes in several, one round after the order of the hub's queue (`SignIn.since`). The
+hub names where the next one begins, and says `again` when an earlier one has to be decided anew: the next round then
+begins at once.
+
+One bound is the device's own: with too little memory left (`login.memory.low`) it starts no sign-in, whatever it was
+told. It reports that to the hub at once (`refused`), and the sign-in waits for its place again.
 
 There is no number of places to fall back to. While the hub cannot be reached the sign-ins wait, and a request still
 ends with the last expiry the hub named. An answer that refuses the report ends the waiting ones with
@@ -23,7 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
@@ -43,6 +48,9 @@ SERVER_ERROR = 500
 MOST = 5000
 """The sign-ins one report names (`contracts/api/device-sign-in-places.request.json`); a longer list takes several."""
 ATTRIBUTE = "sign_in_places"
+UNKNOWN = "~"
+"""Before the hub named a time: behind every time."""
+MEMORY_LOW = "memory_low"
 
 
 def _unchanged(_expires_at: str) -> None:
@@ -61,14 +69,26 @@ class SignIn:
     decided: asyncio.Event = field(default_factory=asyncio.Event)
     admitted: bool = False
     waited: bool = False
+    since: str = UNKNOWN
+    """Since when it stands in the hub's queue."""
+    refused: str | None = None
+    """Why the device did not start it although the hub had admitted it, until a report told the hub."""
 
     @property
-    def key(self) -> tuple[bool, str]:
+    def key(self) -> tuple[bool, str, str]:
         """Where it stands in the list of the device (the contract): only how a long list is cut into reports."""
-        return self.kind != REQUEST, self.id
+        return self.kind != REQUEST, self.since, self.id
+
+    def named(self) -> dict[str, Any]:
+        """How a report names it."""
+        found: dict[str, Any] = {"id": self.id, "kind": self.kind, "running": self.admitted}
+        return found if self.refused is None else {**found, "refused": self.refused}
 
     def answered(self, answer: dict[str, Any]) -> None:
         """What the hub says of this sign-in."""
+        self.since = answer.get("since") or self.since
+        if self.decided.is_set():
+            return
         expires_at = answer.get("expires_at")
         if isinstance(expires_at, str):
             self.extend(expires_at)
@@ -80,7 +100,7 @@ class SignIn:
             self.log(f"waits_for_a_place place={answer.get('place')}")
 
 
-def _key(sign_in: SignIn) -> tuple[bool, str]:
+def _key(sign_in: SignIn) -> tuple[bool, str, str]:
     return sign_in.key
 
 
@@ -95,6 +115,17 @@ class Places:
 
     def add(self, sign_in: SignIn) -> None:
         self.held[sign_in.id] = sign_in
+        self.tell()
+
+    def refuse(self, sign_in: SignIn) -> None:
+        """The device has too little memory left for an admitted sign-in: the hub hears it and decides anew."""
+        sign_in.log(f"place_refused reason={MEMORY_LOW}")
+        sign_in.admitted, sign_in.refused = False, MEMORY_LOW
+        sign_in.decided.clear()
+        self.tell()
+
+    def tell(self) -> None:
+        """Report at once."""
         self.changed.set()
         if self.task is None or self.task.done():
             self.task = asyncio.create_task(self.run(), name="sign-in-places")
@@ -107,18 +138,16 @@ class Places:
     def waiting(self) -> list[SignIn]:
         return [item for item in self.held.values() if not item.decided.is_set()]
 
-    def body(self, after: SignIn | None) -> tuple[dict[str, Any], SignIn | None]:
-        """The report of the sign-ins that follow `after` in the list, and the one the next report follows; None: this
-        one reaches the end."""
-        listed = sorted((item for item in self.held.values() if after is None or item.key > after.key), key=_key)
-        named, more = listed[:MOST], len(listed) > MOST
-        body = {
+    def body(self, named: Sequence[SignIn], after: Any = None, *, more: bool = False) -> dict[str, Any]:
+        """The report of the sign-ins `named`, which follow `after` in the list."""
+        body: dict[str, Any] = {
             "memory_available_mib": memory.available_mib(),
-            "sign_ins": [{"id": item.id, "kind": item.kind, "running": item.admitted} for item in named],
-            "after": None if after is None else {"kind": after.kind, "id": after.id},
-            "more": more,
+            "sign_ins": [item.named() for item in named],
         }
-        return body, named[-1] if more else None
+        if more or after is not None:
+            running = sum(1 for item in self.held.values() if item.admitted)
+            body |= {"after": after, "more": more, "running": running}
+        return body
 
     async def report(self) -> float:
         """Report the whole list; the seconds until the next time. After a report that did not get through the pause
@@ -126,12 +155,16 @@ class Places:
         sync = runtime(self.context)
         if sync is None:
             raise LoginFailed("upstream_error")
-        body, after = self.body(None)
+        listed, after = sorted(self.held.values(), key=_key), None
         try:
-            self.answered(await sync.client.request("POST", TARGET, body))
-            while after is not None:
-                body, after = self.body(after)
-                self.answered(await sync.client.request("POST", TARGET, body))
+            for start in range(0, max(len(listed), 1), MOST):
+                named = [item for item in listed[start : start + MOST] if self.held.get(item.id) is item]
+                body = self.body(named, after, more=start + MOST < len(listed))
+                answer = await sync.client.request("POST", TARGET, body)
+                self.answered(named, answer)
+                if answer.get("again") is True:
+                    return 0.0
+                after = answer.get("after")
         except HubTransportError:
             await asyncio.sleep(RETRY_S)
             return 0.0
@@ -142,11 +175,13 @@ class Places:
             return 0.0
         return PERIOD_S
 
-    def answered(self, answer: dict[str, Any]) -> None:
+    def answered(self, named: Sequence[SignIn], answer: dict[str, Any]) -> None:
+        for sign_in in named:
+            sign_in.refused = None  # the hub knows it now
         for item in answer["places"]:
-            sign_in = self.held.get(item["id"])
-            if sign_in is not None and not sign_in.decided.is_set():
-                sign_in.answered(item)
+            found = self.held.get(item["id"])
+            if found is not None:
+                found.answered(item)
 
     async def run(self) -> None:
         """Report until no sign-in is left; the last report names none. One that does not get through costs nothing:
@@ -187,9 +222,13 @@ async def place(context: Any, sign_in: SignIn | None) -> AsyncIterator[None]:
     places = places_for(context)
     places.add(sign_in)
     try:
-        await sign_in.decided.wait()
-        if not sign_in.admitted:
-            raise LoginFailed("upstream_error")
+        while True:
+            await sign_in.decided.wait()
+            if not sign_in.admitted:
+                raise LoginFailed("upstream_error")
+            if not memory.low():
+                break
+            places.refuse(sign_in)
         yield
     finally:
         places.remove(sign_in)

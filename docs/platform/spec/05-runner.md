@@ -5409,7 +5409,9 @@ Same PTY start; instead of step 3 the runner drives the provider's pages itself:
 - **Places** (`login/slots.py`, rule E-76): each automatic login holds a browser of its own, so it waits for a place before its program starts.
   Any number may be asked for; the hub decides how many run and in which order the others follow.
   The device reports every automatic sign-in it holds, its own renewals of §11.7 included, and its free memory (`login/memory.py`) with `POST /v1/device/sign-in-places`: at once when one comes or ends, and every 15 s while there are any.
-  A list of more than 5,000 goes in several reports one after the other, in the order the contract names, and the hub counts over the whole list.
+  A list of more than 5,000 goes in several reports one after the other, in the order of the queue by the `since` the hub named, so each report goes on where the one before ended and the hub counts no part twice.
+  Where an earlier report has to be decided anew, for example because a place became free, the hub says `again` and the device begins the next round at once.
+  Each of these reports names how many sign-ins the device runs in all, so none is forgotten when the hub lost its rows.
   The hub admits a login while 1 GiB is free for it and, when others run, 2 GiB beside it; one admitted less than 60 s ago counts with its whole 1 GiB, because the measurement does not show it yet.
   One the device still reports as not running never heard of its admission: it is decided again, with its memory and its full 15 minutes.
   A device that cannot measure its memory runs one at a time.
@@ -5419,7 +5421,8 @@ Same PTY start; instead of step 3 the runner drives the provider's pages itself:
   A login that falls back to the person gives its place back first, and a `manual` one needs none.
 - The device decides nothing of it and has no number of its own.
   While the hub cannot be reached the logins wait; a hub that refuses the report ends them with `upstream_error`.
-  One plain bound stays on the device: with less than 512 MiB free it starts no login container (`memory_low`), whatever it was told.
+  One plain bound stays on the device: with less than 512 MiB free it starts no automatic login, whatever it was told.
+  It reports that at once (`refused` `memory_low`), and the login waits again with a place and its full 15 minutes; the hub keeps the reason until its next admission.
 
 Any failure falls back to §11.2 step 3 with `{step:"authorize", url, automation:"failed", reason?}` (the web shows
 `login_automation_failed`); follow-ups `{click}`/`{relay}` that arrive while the runner waits for the code are passed

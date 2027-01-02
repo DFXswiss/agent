@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner with too little memory left does not tell the hub that it started no sign-in, and leaves the sign-in to the person"}
