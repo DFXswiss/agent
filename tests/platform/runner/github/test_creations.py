@@ -428,6 +428,92 @@ def test_a_find_judged_at_once_and_a_decided_one_become_one_creation(
     asyncio.run(main())
 
 
+async def until_waiting(w: World, count: int = 1) -> None:
+    """Return once `count` connections of the test's database wait for a lock."""
+    asked = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+    async with asyncio.timeout(10):
+        while (await w.rows(asked))[0] < count:
+            await asyncio.sleep(0.002)
+
+
+@pytest.mark.parametrize("first", ["settled", "kept"])
+def test_of_two_that_become_the_creation_at_once_the_later_waits_for_the_earlier(store_dsn: str, first: str) -> None:
+    """One transaction decides the session's undecided find, another stores a second find of the same pull request that
+    was judged the creation: the one that comes later waits until the earlier one committed (`creations.ARBITER`) and
+    then sees its creation, so exactly one stays. Without the lock neither sees the other, and both do."""
+
+    async def main() -> None:
+        async with world(store_dsn) as w:
+            mine, other = uuid7(), uuid7()
+            async with session(w.env.context.pool) as conn:
+                post = await creations.begin(
+                    conn, operation_id=uuid7(), session_id=other, repo="o/r", head="h", base="main"
+                )
+                await creations.end(conn, post, "refused")
+            found = {"number": 7, "id": 70}
+            undecided = {**found, "existing": True, creations.UNDECIDED: [post]}
+            early, late = await w.kept(mine, "succeeded", undecided), await w.kept(mine, "executing")
+
+            async def settled(conn: Any) -> None:
+                await creations.settle(conn)
+
+            async def kept(conn: Any) -> None:
+                await conn.execute(
+                    "UPDATE runner.operation SET state = 'succeeded', result = %s WHERE id = %s", (Jsonb(found), late)
+                )
+                await creations.keep_one(conn, late)
+
+            async def then(change: Callable[[Any], Awaitable[None]]) -> None:
+                async with session(w.env.context.pool) as conn, conn.transaction():
+                    await change(conn)
+
+            held, waits = (settled, kept) if first == "settled" else (kept, settled)
+            async with session(w.env.context.pool) as conn, conn.transaction():
+                await held(conn)
+                second = asyncio.create_task(then(waits))
+                await until_waiting(w)
+            await asyncio.wait_for(second, 10)
+            created = await w.rows(
+                "SELECT id::text FROM runner.operation WHERE state = 'succeeded' AND NOT result ? 'existing'"
+            )
+            assert created == [early if first == "settled" else late]
+
+    asyncio.run(main())
+
+
+def test_a_find_stored_while_a_caller_waits_is_left_to_the_next_one(store_dsn: str) -> None:
+    """A caller locked the one undecided find and waits for its turn; an older operation stores a second one, which the
+    next caller locks before it waits for the first. The first decides only what it locked, so neither waits for the
+    other and both finds are decided."""
+
+    async def main() -> None:
+        async with world(store_dsn) as w:
+            async with session(w.env.context.pool) as conn:
+                post = await creations.begin(
+                    conn, operation_id=uuid7(), session_id=uuid7(), repo="o/r", head="h", base="main"
+                )
+                await creations.end(conn, post, "refused")
+            waiting = {"existing": True, creations.UNDECIDED: [post]}
+            older = await w.kept(uuid7(), "executing")
+            await w.kept(uuid7(), "succeeded", {"number": 7, "id": 70, **waiting})
+
+            async def settle() -> int:
+                async with session(w.env.context.pool) as conn:
+                    return await creations.settle(conn)
+
+            async with session(w.env.context.pool) as conn, conn.transaction():
+                await conn.execute(creations.ARBITER)
+                first = asyncio.create_task(settle())
+                await until_waiting(w)
+                await w.store(older, "succeeded", {"number": 8, "id": 80, **waiting})
+                second = asyncio.create_task(settle())
+                await until_waiting(w, 2)
+            assert await asyncio.wait_for(asyncio.gather(first, second), 10) == [1, 1]
+            assert len(await w.creators()) == 2
+
+    asyncio.run(main())
+
+
 def test_only_the_same_pull_request_of_the_same_session_takes_a_creation_back(store_dsn: str) -> None:
     """Another session's creation, one of another ID under the same number (a repository made anew) and one without an
     ID leave a creation as it is."""
