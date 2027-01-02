@@ -34,8 +34,10 @@ neither the hub nor the body alone and writes only when every check holds, in th
    `act_unclear`. An access the logs or the hub name as gone writes nothing and ends the act `act_no_access`. The
    decision is the log's and the hub's; this device only carries it out.
 
-A refusal of the hub ends the act `act_invalid`. A hub that could not answer - a `5xx`, a `429`, a timeout, no
-connection (`credentials.cache.passing`) - refused nothing: the act ends `act_unclear`.
+A refusal of the hub ends the act `act_invalid`, and it is one only where the hub says that it serves the request no
+more (`_refused`, judged as `requests.service.RequestService.confirm` judges it): `403`, `404` and `key_revoked`.
+Everything else that comes instead of an answer says nothing about a right and refused nothing - a `429`, a `5xx`,
+any other refusal, a timeout, no connection, an answer that does not verify -: the act ends `act_unclear`.
 
 Then it writes the act (`_write`): the merge with the pinned `sha`, a draft marked ready first, which must be the pull
 request of the act by GitHub's own answer before anything is merged. GitHub judges the account's right at that write,
@@ -61,7 +63,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from agent_runner.central import role
-from agent_runner.credentials import acting, cache
+from agent_runner.credentials import acting
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.crypto import agent as agent_format
 from agent_runner.crypto.encoding import b64u_decode
@@ -232,6 +234,14 @@ def _governed(flow: Flow, act: dict[str, Any]) -> None:
         raise Ended(INVALID)
 
 
+def _refused(refusal: HubRefusal) -> bool:
+    """Whether the hub refused (module docstring): it says that it serves the request no more. Any other status or
+    code says nothing about a right."""
+    from agent_runner.assignments.teardown import KEY_REVOKED  # noqa: PLC0415 - it reads areas that import this one
+
+    return refusal.status in (403, 404) or refusal.code == KEY_REVOKED
+
+
 async def _confirm(flow: Flow, github: GitHubClient, record: str) -> None:
     """Have GitHub name the account of the opened record and tell the hub (check 4); nothing is written with a token of
     another account than the one the record names, nor with a record the person removed or replaced meanwhile."""
@@ -241,9 +251,9 @@ async def _confirm(flow: Flow, github: GitHubClient, record: str) -> None:
     try:
         await account_check.hand_in(flow, account, record)
     except HubRefusal as refused:
-        if cache.passing(refused):
-            raise Ended(UNCLEAR) from None  # a hub that could not answer refused nothing
-        raise Ended(STALE if refused.status == CHANGED else INVALID) from None
+        if refused.status == CHANGED:
+            raise Ended(STALE) from None
+        raise Ended(INVALID if _refused(refused) else UNCLEAR) from None
 
 
 async def _ask(flow: Flow, github: GitHubClient, record: str, act: dict[str, Any]) -> str | None:
@@ -363,8 +373,9 @@ async def _acted(flow: Flow) -> str | None:
     except (CredentialUnavailable, ops.NotConnected):
         raise Ended(NOT_CONNECTED) from None
     except HubRefusal as refused:
-        # only a refusal is one: a hub that could not answer now refused nothing (module docstring)
-        raise Ended(UNCLEAR if cache.passing(refused) else INVALID) from None
+        # only a refusal is one: what says nothing about a right refused nothing (module docstring)
+        flow.service.line(f"person_act request_id={flow.id} hub_status={refused.status} code={refused.code}")
+        raise Ended(INVALID if _refused(refused) else UNCLEAR) from None
     except (HubTransportError, TimeoutError):
         raise Ended(UNCLEAR) from None
     except GitHubError as error:

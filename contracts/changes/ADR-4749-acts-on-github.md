@@ -12,7 +12,8 @@ Additive: every request that was valid before is valid and means the same.
 - `api/device-request-person-act.request.json`: the optional `permitted` (true alone).
   With it the executor asks directly before its write whether the permission of the request still stands; the hub answers `write` with the stored act and gives no second permission, or `ended` with `rights_lost`, `written` or `not_permitted`.
   The executor asks so before every write, and for a request an agent signed it reads its own logs anew first.
-  Without the hub's answer, or without logs read anew, it writes nothing and ends the act `act_unclear`; so does a `5xx` or `429` of the hub at any of its questions.
+  Without the hub's answer, or without logs read anew, it writes nothing and ends the act `act_unclear`.
+  Only `403`, `404` and `key_revoked` of the hub are a refusal (`act_invalid`); a `429`, a `5xx` and every other status at any of its questions are `act_unclear`.
 - `audit/pr.person_act.json`: the optional field that says an agent signed the act; the row names that agent.
 - The notification `agent.account_change` with `agent_act` names the act as `github_<act>`.
 - `api/me-agents-list.response.json`: the optional `full_access`; where it is absent the client offers nothing.
@@ -27,4 +28,4 @@ Additive: every request that was valid before is valid and means the same.
 - Every runner announces `github.person_act_agent`; `runner_raises/PR-4990.json`.
 
 Rollout: the hub first, then the central executor; in between an agent's own act is `peer_outdated` and the agent asks for the confirmation.
-An executor of this version writes nothing at a hub that does not read `permitted` yet (`400 request_invalid`, the act ends `act_invalid`).
+An executor of this version writes nothing at a hub that does not read `permitted` yet (`400 request_invalid`, the act ends `act_unclear`).

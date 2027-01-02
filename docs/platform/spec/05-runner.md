@@ -5122,7 +5122,8 @@ Logs that could not be read anew, and a hub that gives no answer, write nothing 
 The decision is the hub's and the log's; the executor carries it out.
 Then it writes the act, a merge with the head pinned and a draft marked ready first, with no read of a repository before or after it (E-93); all of it takes at most 60 seconds.
 A lost answer is never followed by a second write.
-A refusal of the hub ends the act `act_invalid`; a `5xx`, a `429`, a timeout and a connection that did not come are no refusal and end it `act_unclear`.
+A refusal of the hub ends the act `act_invalid`, and it is one only where the hub says that it serves the request no more (`403`, `404`, `key_revoked`, as `Flow.confirm` judges it).
+Everything else that comes instead of an answer says nothing about a right and ends the act `act_unclear`: a `429`, a `5xx`, any other refusal, a timeout, a connection that did not come.
 It answers `done` with the outcome, which it also posts beside the sealed response: `done`, `act_not_connected`, `act_no_access`, `act_refused`, `act_stale`, `act_invalid` or `act_unclear`.
 
 `credential.check` with the kind `github` (`agent_runner.github.account_check`, [ADR-3819](../adr/3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md)) proves whose GitHub account a person connected.

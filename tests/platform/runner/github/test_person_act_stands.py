@@ -1,7 +1,7 @@
 """`github.person_act` directly before its write (ADR-4749, C1): the central executor learns once more whether the
 permission stands - from its own logs, read anew for this act, when an agent signed the request, and from the hub for
 every request - and writes only then. What it could not learn writes nothing and is `act_unclear`; an access named as
-gone writes nothing and is `act_no_access`; only a refusal of the hub is `act_invalid`.
+gone writes nothing and is `act_no_access`; only a refusal of the hub is `act_invalid` (`403`, `404`, `key_revoked`).
 
 Without a database: `_acted` with the hub, the logs, the person's record and GitHub replaced."""
 
@@ -156,6 +156,8 @@ NO_ANSWER = [
     pytest.param(HubRefusal(429, "rate_limited"), id="429"),
     pytest.param(HubRefusal(503, "unavailable"), id="503"),
     pytest.param(HubRefusal(500, "internal"), id="500"),
+    pytest.param(HubRefusal(400, "request_invalid"), id="a body the hub does not read"),
+    pytest.param(HubRefusal(401, "time_skew"), id="a clock that is off"),
     pytest.param(HubTransportError("hub_unreachable"), id="no connection"),
     pytest.param(TimeoutError(), id="a timeout"),
 ]
@@ -166,7 +168,8 @@ NO_ANSWER = [
 def test_a_hub_that_could_not_answer_refused_nothing(
     monkeypatch: pytest.MonkeyPatch, failure: Exception, question: int
 ) -> None:
-    """Red before: a `429` and a `5xx` of the hub were `act_invalid`, and the second question was not asked at all."""
+    """What says nothing about a right is no refusal. Red before: each status of the hub was `act_invalid`, and the
+    second question was not asked at all."""
     answers: list[Answer] = [WRITE, WRITE]
     answers[question] = failure
     hub = Hub(*answers)
@@ -174,9 +177,13 @@ def test_a_hub_that_could_not_answer_refused_nothing(
     assert (outcome, github.calls, len(hub.asked)) == (person_act.UNCLEAR, [], question + 1)
 
 
-@pytest.mark.parametrize("refusal", [HubRefusal(403, "forbidden"), HubRefusal(404, "not_found")])
+REFUSALS = [HubRefusal(403, "forbidden"), HubRefusal(404, "not_found"), HubRefusal(401, "key_revoked")]
+
+
+@pytest.mark.parametrize("refusal", REFUSALS, ids=["403", "404", "key_revoked"])
 @pytest.mark.parametrize("question", [0, 1], ids=["the permission", "whether it stands"])
 def test_a_refusal_of_the_hub_is_one(monkeypatch: pytest.MonkeyPatch, refusal: HubRefusal, question: int) -> None:
+    """The hub serves the request no more. Red before at the last question: the act was written."""
     answers: list[Answer] = [WRITE, WRITE]
     answers[question] = refusal
     hub = Hub(*answers)
@@ -204,6 +211,7 @@ def test_any_other_answer_to_the_last_question_writes_nothing(
     [
         (HubRefusal(503, "unavailable"), person_act.UNCLEAR),
         (HubRefusal(429, "rate_limited"), person_act.UNCLEAR),
+        (HubRefusal(400, "request_invalid"), person_act.UNCLEAR),
         (HubRefusal(409, "conflict"), person_act.STALE),
         (HubRefusal(403, "forbidden"), person_act.INVALID),
     ],
@@ -211,7 +219,7 @@ def test_any_other_answer_to_the_last_question_writes_nothing(
 def test_the_account_the_hub_could_not_take_is_no_refusal(
     monkeypatch: pytest.MonkeyPatch, refusal: HubRefusal, outcome: str
 ) -> None:
-    """Red before: a `429` and a `5xx` at the hand-in of the account GitHub named were `act_invalid`."""
+    """Red before: every status but `409` at the hand-in of the account GitHub named was `act_invalid`."""
 
     async def named(_github: Any) -> int:
         return 101
