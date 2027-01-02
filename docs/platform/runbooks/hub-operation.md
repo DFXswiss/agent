@@ -790,6 +790,7 @@ The attention list of the task shows only the late starts, so read the hub's log
 - `silent`: `coordinator task=… pull=… step=… waits without a reason`.
 - `review_late` and `light_late`: `coordinator task=… pull=…` with that word.
 - `step_failed`: `coordinator task=… pull=… failed` with the error; a failure of the whole task reads `coordinator.sweep task=… failed` or `coordinator.step task=… failed`.
+  This cause counts every task in the mode `coordinator`, also where the hub does not lead the workgroup.
 
 The line `access.pending_drained` names the held rows and the longest decision of each drain, its waits for locks included.
 `more` counts the rows whose second was up and that go on in the next drain: many lines in a row with `more=1` are one row with many sessions.

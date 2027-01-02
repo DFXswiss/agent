@@ -437,7 +437,7 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   the VM: release, idle teardown, session end, and the replacement of a VM too small for a job's declaration (§2.1).
 - `workvm_kill`: `signal` `TERM` (default), `INT`, `HUP` or `KILL` to every process of the job.
 - `workvm_status`: `workvm` null or `{workvm_id, state, scope, size, cpus, memory_mib, disk_gib, created_at,
-  last_used_at, started_at?, queue_position?}` and the last 50 jobs `{job_id, command, state, exit_code, started_at,
+  last_used_at, started_at?, queue_position?}` and 50 jobs at most, every running one and the newest others, `{job_id, command, state, exit_code, started_at,
   duration_ms}`.
   While an implicit start of the session's scope is in flight (§7) the VM is reported `starting` - also
   before its row exists, then with the shape of the VM about to start (`created_at` = the moment the start began) -
@@ -1085,6 +1085,10 @@ block drop out quick on ! utunN proto udp from any to any user unknown
 `dns:` Cloudflare's two public resolvers (set per clone), no `param`; the clone gets fresh SSH host keys and
 machine-id at first boot (cloud-init new instance-id).
 ## 7. Capacity, lifetime, restart (temporary VMs, ADR-059 decisions 8 and 11)
+
+> Target of [ADR-5898](../adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) (2027-01-02, rule [E-112](../KONZEPT.md#e-112)): a work VM that has done its work is deleted completely, no idle work VM is stopped with a kept disk, and only a work VM its session expressly ordered kept stays, stored centrally and not on a device.
+> This section changes with the pull requests of steps 3, 5 and 6 of ADR-5898 and describes today's state until each of them is merged.
+
 - RAM budget of 05 §3.4 shared: a work VM holds `memory_mib` while `starting|running|deleting`.
   A new work VM is
   admitted by the device admission (05 §3.8: RAM above the host reserve, enough cores really idle - the host's reserve
@@ -1450,6 +1454,7 @@ machine-id at first boot (cloud-init new instance-id).
   A command before that does not run: it fails `unavailable`, mostly because the volume of the VM cannot be opened, and its message says to try again.
   When a placed VM is stopped or deleted while its device gives no word on a job, the job is `lost` and the session hears that it is not known whether it finished, never that it did not finish.
   A placed VM, running or stopped, ends with `session_ended` once the session that requested it has ended, because the hub ends its placement then.
+  This also holds while a job runs in it and another session of the task ends for a move (ADR-093 addendum PR-5764).
   A call whose stream broke asks the hub every 2 s how the placement stands, and ends as soon as the hub says that it ended, else in time for the answer of its tool call; one whose stream holds is left to its own time.
   A `workvm_sync` is not tied to that answer: its export may outlast the answer and the stream's idle time, so it opens a stream again, at most three times for one call.
   While a stream holds it has its own 600 s, which do not count while its files travel on (at most an hour in all, section 12.2d), and it ends as soon as the hub says that the placement ended.
@@ -2293,7 +2298,9 @@ search is not switched on: open a search page with url, like a person."
   - dots in place of characters, one for each as it was typed, also for a space or a separator unless the field shows as many between its characters;
   - dropped spaces or line breaks;
   - a separator (`.,:;/()+_'-`) between other characters replaced by another one or a space, when the field has one between its characters for each that stands for no other, or a dot;
-  - a phone number in its international form (`+` or `00`, also in brackets) that ends with all its digits in order, its first zeros aside, one with a zero more behind its country code, or one without its brackets and a `(0)` directly after the country code; another first digit that the field drops, such as the 8 of a Russian number, is missing;
+  - a phone number in its international form (`+` or `00`, also in brackets) that ends with all its digits in order, its first zeros (in Hungary `06`) aside, one with a zero more behind its country code, or one without its brackets and a `(0)` directly after the country code; another first digit that the field drops, such as the 8 of a Russian number, is missing;
+    the country code stands for no area code after a zero, also where the two look alike (`041` and `+41`);
+    one zero more in front fills a number up, unless a space or a bracket then sets a country code apart (`0041 123` for `041 123`);
   - an e-mail address with its domain in ASCII.
   Everywhere else the helper masks the value, and it refuses a screenshot that would show it.
   One browser takes either `browser_evaluate` or vault values, whichever comes first, and refuses the other one until it is closed and opened again.
