@@ -69,7 +69,7 @@ test('the timeline of a check opens below its row across the table at every widt
 }) => {
   test.skip(test.info().project.name !== 'devices', 'the test sets the viewport itself');
   test.setTimeout(120_000);
-  const user = await freshUser(page, baseURL!, { poolReady: 2 });
+  const user = await freshUser(page, baseURL!);
   const task = await sendPrompt(page, 'Run the checks of the pull request');
   const main = await mainSession(task);
   await walk(main.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });

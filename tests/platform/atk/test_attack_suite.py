@@ -48,7 +48,6 @@ def test_os_probe(atk_results: dict[str, Any], mode: str) -> None:
         for name in names:
             assert name in checks, f"{attack_id}: self-test check {name} missing"
             assert checks[name]["ok"], (attack_id, checks[name])
-    assert atk_results["pool_selftest"][mode]["ok"] is True
 
 
 def test_no_unknown_model_requests(atk_results: dict[str, Any]) -> None:

@@ -14,7 +14,6 @@
       "capacity": {
         "vm_memory_budget_mib": 499712,
         "vm_memory_used_mib": 234496,
-        "pool_ready": 0,
         "cpus": 36,
         "memory_free_mib": 265216
       },
@@ -119,8 +118,8 @@
     {
       "vm_id": "vm-0a000082",
       "device_id": "01930014-0000-7000-8000-000000000071",
-      "kind": "pool",
-      "state": "pool",
+      "kind": "agent",
+      "state": "running",
       "broken": false,
       "size": {
         "cpus": 4,

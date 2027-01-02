@@ -14,10 +14,10 @@ statement, together with the device's kind and class, and builds `decisions` fro
   session ID (`session_fields`); `<area>/operation_decisions.py:FIELDS` - fields of the registration answer of an
   operation, a mapping field name -> `provide(OperationDecisionRequest)` (`operation_fields`). A field is provided by
   one area only, and a provider that returns `OMIT` leaves its field out.
-- the fields of WP-00: `vm_size` `{cpus, memory_mib, disk_gib}` (the session-VM warm pool and the golden image; RAM and
+- the fields of WP-00: `vm_size` `{cpus, memory_mib, disk_gib}` (the golden image; RAM and
   disk follow the cores in the table of the device's class, `agent_hub.vm_size`, and the field is left out for a device
   without a class or for cores its class does not offer), `idle` `{session_s, vm_s, workvm_s, workvm_keep_stopped_s,
-  browser_s, mac_s, mac_lost_s}`, `queue` `{workvm_s, mac_s}`, `pool` `{session, workvm}`, `workvm` `{max_size,
+  browser_s, mac_s, mac_lost_s}`, `queue` `{workvm_s, mac_s}`, `pool` (`NO_RESERVE`, always 0), `workvm` `{max_size,
   max_size_by_person}` (the cores of the largest work VM, and whether a person set them for this one device, `_workvm`:
   only such a value holds a test VM or a CI VM, ADR-2054 as corrected since), `context` `{interval_s,
   workspace_mib, transcript_mib, wait_s}`, `log_max_mib`, `browser` `{live_max_kbps, search_url}` and
@@ -123,8 +123,6 @@ LEAVES: Mapping[str, Leaf] = {
     "idle.mac_lost_s": _integer(30, 86_400),
     "queue.workvm_s": _integer(0, 86_400),
     "queue.mac_s": _integer(0, 86_400),
-    "pool.session": _integer(0, 1),
-    "pool.workvm": _integer(0, 16),
     "workvm.max_size": _integer(1, 16),
     "context.interval_s": _integer(30, 86_400),
     "context.workspace_mib": _integer(0, 999_999_999),
@@ -140,7 +138,7 @@ SIZE_LEAVES = ("vm_size.cpus", "workvm.max_size")
 """The leaves that are a VM size in cores (rule E-84, ADR-1085): `validate` takes only a size of the class table
 (`agent_hub.vm_size.CLASSES`) - for a device override one its class offers, for a platform or kind default one every
 class offers -, so a size no device can run (3 cores) is never stored; `check` holds only their outer bound."""
-GROUPS = ("idle", "queue", "pool", "workvm", "context", "browser")
+GROUPS = ("idle", "queue", "workvm", "context", "browser")
 """The fields of WP-00 that are objects of leaves (besides `vm_size`, which the class completes)."""
 SCALARS = ("log_max_mib", "guest_operator_root")
 """The fields of WP-00 that are one leaf."""
@@ -324,10 +322,24 @@ def _workvm(request: DecisionRequest) -> object:
     return {**leaves, "max_size_by_person": "workvm.max_size" in request.own}
 
 
+NO_RESERVE: Mapping[str, int] = {"session": 0, "workvm": 0}
+"""`pool`, the same for every device: no device keeps a VM before a request. It is sent only for a runner from before
+contracts/changes/ADR-5856.md: that one sets up no work VM service without `pool.workvm` (`decision_missing
+pool.workvm`, `agent_runner.workvm.service.workvms_for`) and holds a VM it still has in reserve, instead of giving it
+back, without `pool.session` (`agent_runner.vm.pool.VmEnv.pool_unknown`). No value is stored or can be set: `resolve`
+reads past the two rows migration `20261221211500_device_decision` stored. It leaves with the contract's field once no
+such runner is connected."""
+
+
+def _pool(_request: DecisionRequest) -> object:
+    return dict(NO_RESERVE)
+
+
 FIELDS: Mapping[str, Provider] = {
     "vm_size": _vm_size,
     **{name: _group(name) for name in GROUPS},
     "idle": _idle,
+    "pool": _pool,
     "workvm": _workvm,
     **{name: _scalar(name) for name in SCALARS},
 }
@@ -534,8 +546,6 @@ FORMER_DEFAULTS: Mapping[tuple[str | None, str], object] = {
     (None, "idle.mac_lost_s"): 300,
     (None, "queue.workvm_s"): 900,
     (None, "queue.mac_s"): 3600,
-    (None, "pool.session"): 1,
-    (None, "pool.workvm"): 1,
     (None, "workvm.max_size"): 8,
     (None, "context.interval_s"): 600,
     (None, "context.workspace_mib"): 4096,

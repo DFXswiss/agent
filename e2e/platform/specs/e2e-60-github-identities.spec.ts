@@ -69,7 +69,6 @@ import {
   mainSessions,
   operator,
   platformDevice,
-  poolReady,
   sendPrompt,
   taskBodies,
   uuid,
@@ -329,7 +328,6 @@ test('@E2E-60 @R-9.1 @R-9.4 @needs-vm several GitHub identities, the GitHub App 
   test.setTimeout(1_800_000);
   await seedGitHub(orchestrator, world());
   const device = await platformDevice(orchestrator);
-  await poolReady(orchestrator);
   const ada = await personOf(page, await authenticator('platform'), orchestrator, ADA);
   const privateOrg = ada.onboarded.org;
 

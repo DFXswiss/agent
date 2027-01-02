@@ -42,7 +42,7 @@ Line numbers refer to 695b191.
 - where: `src/agent_runner/workvm/capacity.py` `reclaim` (37), `RECLAIM` (44)
 - names: `agent_runner.workvm.capacity:reclaim`, `agent_runner.workvm.capacity:RECLAIM`
 - kind: choose, schedule
-- decides: that a workgroup VM that needs memory gets it at once from the warm pool and the idle work VMs, which are stopped for it.
+- decides: that a workgroup VM that needs memory gets it at once from the idle work VMs, which are stopped for it.
 - inputs: the MiB the VM area asks for (`vm/lifecycle.py`), the idle ranking of WV-12.
 - hub knows today: the outcome through later capacity reports and `workvm.state` events; not that a workgroup VM was the cause.
 - two devices differ: a task loses its running work VM because a workgroup VM started on that device; with another idle time or release it would have been kept.

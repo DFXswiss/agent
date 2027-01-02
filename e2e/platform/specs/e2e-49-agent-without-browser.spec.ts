@@ -23,7 +23,7 @@ import {
 } from '../fixtures/identity.ts';
 import { expectNoPlaintext } from '../fixtures/guest.ts';
 import { agentTool, agentToolRun, copyAgentHome, pairAgent } from '../fixtures/agent-tool.ts';
-import { expectAnswerInChat, openChat, operator, platformDevice, poolReady, uuid } from '../fixtures/platform.ts';
+import { expectAnswerInChat, openChat, operator, platformDevice, uuid } from '../fixtures/platform.ts';
 import { ORG, WG } from '../../../web/src/core/log/state';
 import type { Orchestrator } from '../fixtures/orchestrator.ts';
 
@@ -83,7 +83,6 @@ test('@E2E-49 @needs-vm the agent sets up a team, runs a task and removes a memb
   test.setTimeout(1_200_000);
   await orchestrator.loadScenario('model', scenario);
   const device = await platformDevice(orchestrator);
-  await poolReady(orchestrator, 1);
 
   // 1. Ada pairs her agent once; the page is not used for anything the agent does after this.
   const ada = await personOf(page, await authenticator('platform'), orchestrator, 'Ada Agent-Owner');

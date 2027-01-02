@@ -585,7 +585,7 @@ ADRs exist in both repositories and are cited by number only.
   - Source: agent: decisions/RUN-01.md #25
   - Handling: as built
 - §: §1.1 (task list)
-  - As built: Supervised tasks: `sync`, `ws`, `reconcile`, `inbox`, `vm-pool`, `vm-idle`, one `guestlink` task supervising one journal loop per running VM, `prompts`, `operations` (instead of `executor`), `requests`, `subagents`, `revocation`, `metrics`, `quota`;
+  - As built: Supervised tasks: `sync`, `ws`, `reconcile`, `inbox`, `vm-upkeep`, `vm-idle`, one `guestlink` task supervising one journal loop per running VM, `prompts`, `operations` (instead of `executor`), `requests`, `subagents`, `revocation`, `metrics`, `quota`;
     there is no `catchup` task, catch-up runs as reconcile step 80 (agent: `src/agent_runner/sessions/tasks.py:23`, `src/agent_runner/operations/tasks.py:53`, `src/agent_runner/catchup/reconcile.py:115`, `src/agent_runner/assignments/tasks.py:93`).
   - Source: agent: decisions/RUN-04.md #2; agent: decisions/RUN-03.md #1; agent: decisions/RUN-05.md #1; agent: decisions/RUN-06.md #1; agent: decisions/RUN-06.md #15; agent: decisions/RUN-07.md; agent: decisions/RUN-11.md #1
   - Handling: as built
@@ -615,7 +615,7 @@ ADRs exist in both repositories and are cited by number only.
   - Source: agent: decisions/RUN-13.md #17
   - Handling: as built
 - §: §1.3 (configuration)
-  - As built: A 24th setting `VM_PREFIX` (empty or `[a-z][a-z0-9-]{0,31}`, prefix of Lima instance names); any other unknown `AGENT_RUNNER_*` is `config_invalid`; numeric ranges CPUs 1–256, memory 1024–4194304 MiB, disk 5–65536 GiB, pool 0–64, idle 60–604800 s; `HUB_URL` and `PLATFORM_ROOT_KEY` are required for `run` and `service install` only (agent: `src/agent_runner/config.py:31,57,65,83`).
+  - As built: A 24th setting `VM_PREFIX` (empty or `[a-z][a-z0-9-]{0,31}`, prefix of Lima instance names); any other unknown `AGENT_RUNNER_*` is `config_invalid`; numeric ranges CPUs 1–256, memory 1024–4194304 MiB, disk 5–65536 GiB, idle 60–604800 s; `HUB_URL` and `PLATFORM_ROOT_KEY` are required for `run` and `service install` only (agent: `src/agent_runner/config.py:31,57,65,83`).
   - Source: agent: decisions/RUN-01.md #3; agent: decisions/RUN-01.md #4; agent: decisions/RUN-01.md #5; agent: decisions/RUN-01.md #10
   - Handling: as built
 - §: §2 (outbox; also 03 §1)
@@ -667,13 +667,9 @@ ADRs exist in both repositories and are cited by number only.
   - As built: A new `ready` golden retires all others at once (no new clones); `image retire` deletes one only when no non-deleted VM references it (`golden_in_use`) and never the current one (`golden_current`) (agent: `src/agent_runner/vm/golden.py:524,782`).
   - Source: agent: decisions/VM-01.md #19
   - Handling: deviation
-- §: §3.2 (pool fill)
-  - As built: Order is reversed: `GET /v1/health` until `unassigned` first, then the sandbox self-test (it needs port 7700) (agent: `src/agent_runner/vm/pool.py:340-345`).
-  - Source: agent: decisions/VM-02.md #3
-  - Handling: as built
 - §: §3.4 (no slot)
-  - As built: If the device has no room for the VM a pool VM is deleted first, then the LRU idle VM of another workgroup is stopped, else `capacity_exhausted` (agent: `src/agent_runner/vm/lifecycle.py:264-286`).
-  - Source: agent: decisions/VM-02.md #11
+  - As built: If the device has no room for the VM the LRU idle VM of another workgroup is stopped, else `capacity_exhausted` (agent: `src/agent_runner/vm/lifecycle.py:264-286`).
+  - Source: agent: decisions/VM-02.md #11; ADR-5856
   - Handling: as built
 - §: §3.5 (lifecycle)
   - As built: An archived workgroup keeps its keys (stays readable); stopped orgs (rollback/fork) keep VM and keys; `cred` keys are deleted only on revocation;
@@ -709,9 +705,9 @@ ADRs exist in both repositories and are cited by number only.
   - Source: agent: decisions/GST-01.md #9
   - Handling: as built
 - §: §4.5 (self-test failure)
-  - As built: The self-test runs as a Lima provisioning unit; a failure or missing result deletes the instance (pool fill) or fails the build; there is no setter for guest health `broken` (agent: `src/agent_runner/vm/pool.py:15-16,64,347`).
-  - Source: agent: decisions/VM-02.md #2
-  - Handling: as built
+  - As built: The golden build runs the self-test as its step `selftest`; a failure or missing result fails the build; no code path of the guest sets its health to `broken` (agent: `src/agent_runner/vm/golden.py`).
+  - Source: agent: decisions/VM-02.md #2; ADR-5856
+  - Handling: spec updated
 - §: §4.6 item 2, §5.3 rule 4 (path resolution)
   - As built: Paths are resolved by an own per-component resolver like realpath (≤ 40 links; any error ⇒ unresolvable ⇒ deny); the lexical form, `resolve(path)` and `resolve(lexical(path))` must all lie inside (agent: `src/agent_guest/policy.py:20-22`).
   - Source: agent: decisions/GST-03.md #3; agent: decisions/GST-03.md #4

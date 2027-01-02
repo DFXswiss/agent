@@ -4,7 +4,7 @@ operator replaces a VM on purpose (`agent-runner vm replace`, `replace_pass`): c
 only for paused sessions (ADR-093 addendum of 2026-12-22) - never while a session works.
 
 Lima is the fake of `guests.py` with real guest control processes, the store a real PostgreSQL database; the command
-runs end to end through `run_cli` like `test_pool_cli.py`."""
+runs end to end through `run_cli`."""
 
 from __future__ import annotations
 
@@ -24,12 +24,11 @@ from agent_runner.vm.records import VmRow
 from .conftest import STATE_ENV, FakeLimactl, install_binary
 from .guests import ORG, WG_A, WG_B, Harness
 from .test_golden_switch import Checkpoints, child_of, upgrades
-from .test_lifecycle import settings, stop_vm_of
+from .test_lifecycle import stop_vm_of
 
 
 def running_vm(harness: Harness, wg: str = WG_A) -> VmRow:
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     row: VmRow = harness.run(lambda manager: manager.ensure_vm(ORG, wg))
     return row
 
@@ -124,7 +123,6 @@ def test_a_lost_vm_without_a_session_that_waits_is_not_rebuilt(harness: Harness)
 
 def test_a_vm_of_a_test_task_is_not_rebuilt_and_a_stop_without_instance_never_loops(harness: Harness) -> None:
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     task = "01930003-0000-7000-8000-000000000001"
     own: VmRow = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, dedicated=task))
     lose(harness, own)
@@ -436,7 +434,6 @@ def test_a_requested_replacement_of_a_stopped_vm_ends_resting_children_and_waits
 
 def harness_with_golden(harness: Harness) -> Harness:
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     return harness
 
 

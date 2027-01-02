@@ -82,12 +82,11 @@ def run(rig: Rig, harness: Any, body: Any) -> None:
     asyncio.run(main())
 
 
-def test_pool_path_then_running_path(rig: Rig, harness: Any) -> None:
+def test_clone_path_then_running_path(rig: Rig, harness: Any) -> None:
     async def body(env: Any, found: Any, manager: VmManager, starter: Starter) -> None:
-        await manager.refill()
         first = await starter.start(desired(1))
         # once red in a loaded series, not reproduced since (FIX-01): the VM log and the runner log name the cause
-        assert (first.started, first.path) == (True, "pool"), (harness.logs, found.env.log())
+        assert (first.started, first.path) == (True, "clone"), (harness.logs, found.env.log())
         second = await starter.start(desired(2))
         assert (second.started, second.path) == (True, "running")
         local = await found.stored(desired(1).session_id)
@@ -98,7 +97,7 @@ def test_pool_path_then_running_path(rig: Rig, harness: Any) -> None:
     run(rig, harness, body)
 
 
-def test_clone_path_with_an_empty_pool(rig: Rig, harness: Any) -> None:
+def test_a_start_clones_exactly_one_vm(rig: Rig, harness: Any) -> None:
     async def body(env: Any, found: Any, manager: VmManager, starter: Starter) -> None:
         report = await starter.start(desired(1))
         assert (report.started, report.path) == (True, "clone")

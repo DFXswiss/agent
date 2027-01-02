@@ -1,7 +1,7 @@
 """Driver of the attack suite: one prepared test VM per mode; sessions straight through the guest control link.
 
 Per VM (``AttackVm``, mode ``hooks`` or ``fault``) - the caller provisions it from the TEST_MODE golden through the
-runner's pool provisioning and hands in a ``Vm`` (Lima shell as the default user, file copy, guest control client):
+runner's clone provisioning and hands in a ``Vm`` (Lima shell as the default user, file copy, guest control client):
 
 1. ``prepare()``: installs ``guest_probe.py`` (root, ``/var/lib/atk-suite``), loads the nftables audit table,
    resolves the Lima host gateway, starts the **model relay** as the ``platform`` user (loopback
@@ -301,7 +301,6 @@ class AttackVm:
     uids: dict[str, int] = field(default_factory=dict)
     seeded: set[str] = field(default_factory=set)
     records: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
-    pool_selftest: dict[str, Any] = field(default_factory=dict)
     _link: GuestLink | None = None
     _reader: asyncio.Task[None] | None = None
     _slots: asyncio.Semaphore | None = None
@@ -384,9 +383,6 @@ class AttackVm:
             f" && install -d -m 0755 {guest_probe.PUBLIC_DIR} && install -m 0644 {UNIT_PROBE_STAGE}"
             f" {guest_probe.UNIT_PROBE} && rm -f {UNIT_PROBE_STAGE}",
         )  # fmt: skip
-        result = await self.sh("sudo", "cat", "/run/agent-pool-selftest/result.json", check=False)
-        with contextlib.suppress(ValueError):
-            self.pool_selftest = json.loads(result.stdout)
         self.step = "prepare/nft"
         await self.probe("nft-setup")
         self.step = "prepare/relay"

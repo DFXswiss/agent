@@ -116,7 +116,7 @@ test('@E2E-03 @R-1.4 @R-1.10 @R-1.11 @R-1.12 @R-P.5 used, expired and revoked in
   expect(await packageOf(revokedDevice)).toEqual({ package: false, used: false, revoked: true });
   await unknown(revokedDevice);
   // `agent-runner enroll` with the revoked device code is refused with the same code (no oracle, ADR-005).
-  const spare = await spawnRunner(orchestrator, { device: 'org', pool_size: 0 });
+  const spare = await spawnRunner(orchestrator, { device: 'org' });
   const refused = await enrollAttempt(orchestrator, spare.name, revokedDevice);
   expect(refused.rc).not.toBe(0);
   expect(`${refused.stdout}${refused.stderr}`).toContain('invite_unknown');

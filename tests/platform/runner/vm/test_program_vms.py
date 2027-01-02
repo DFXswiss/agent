@@ -20,7 +20,7 @@ from agent_runner.vm.records import VmRow
 from .guests import ORG, WG_A, Harness
 from .test_golden_switch_store import StoreHook
 from .test_parallel_starts import Gate, logged, start, until
-from .test_placement import FULL, measured, new_session, placements, sessions, set_state, settings
+from .test_placement import FULL, measured, new_session, placements, sessions, set_state
 from .test_preferred_room import complete, resume_bond, task_of
 
 CLAUDE, CODEX = "claude-code", "codex-app-server"
@@ -32,7 +32,6 @@ ONE_SLOT = 32768 + 8400
 @pytest.fixture
 def host(harness: Harness) -> Harness:
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     return harness
 
 

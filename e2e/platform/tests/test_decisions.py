@@ -91,10 +91,10 @@ def test_the_write_is_the_hubs_own_decisions_write() -> None:
 
 
 def test_platform_defaults_are_written_with_the_hubs_environment(ctx: Context) -> None:
-    decisions.platform(ctx, {"pool.session": 0, "vm_size.cpus": 4})
+    decisions.platform(ctx, {"vm_size.cpus": 4})
     argv, env = node_of(ctx).runs[-1]
     assert argv[:3] == ["/hub/python", "-c", decisions.WRITE]
-    assert (json.loads(argv[3]), argv[4]) == ({"pool.session": 0, "vm_size.cpus": 4}, "")
+    assert (json.loads(argv[3]), argv[4]) == ({"vm_size.cpus": 4}, "")
     assert ctx.hub is not None
     assert env == ctx.hub.env
     node_of(ctx).write_rc = 1
@@ -102,7 +102,7 @@ def test_platform_defaults_are_written_with_the_hubs_environment(ctx: Context) -
         decisions.platform(ctx, {"vm_size.cpus": 99})
     ctx.hub = None
     with pytest.raises(ServiceError, match="no hub"):
-        decisions.platform(ctx, {"pool.session": 1})
+        decisions.platform(ctx, {"vm_size.cpus": 4})
 
 
 def test_an_override_waits_for_the_enrollment_and_is_written_then(ctx: Context) -> None:
@@ -118,9 +118,9 @@ def test_an_override_waits_for_the_enrollment_and_is_written_then(ctx: Context) 
     assert node.writes() == [({"idle.session_s": 60}, DEVICE)]
     # enrolled: a change is written at once, a withdrawn override as null
     node.runs.clear()
-    assert decisions.override(ctx, runner, {"idle.session_s": None, "pool.session": 0}) is True
-    assert node.writes() == [({"idle.session_s": None, "pool.session": 0}, DEVICE)]
-    assert runner.decisions == {"pool.session": 0}
+    assert decisions.override(ctx, runner, {"idle.session_s": None, "idle.vm_s": 90}) is True
+    assert node.writes() == [({"idle.session_s": None, "idle.vm_s": 90}, DEVICE)]
+    assert runner.decisions == {"idle.vm_s": 90}
 
 
 def test_restart_forgets_the_values_the_runner_kept(ctx: Context) -> None:
@@ -138,5 +138,5 @@ def test_restart_forgets_the_values_the_runner_kept(ctx: Context) -> None:
     assert (node.stops, runner.state()) == (["runner-1"], "running")
     node.alive_names.clear()  # a stopped runner forgets them with the change itself
     node.runs.clear()
-    decisions.override(ctx, runner, {"pool.session": 1})
+    decisions.override(ctx, runner, {"idle.vm_s": 90})
     assert ["rm", "-f", f"{HOME}/decisions.json"] in [argv for argv, _ in node.runs]

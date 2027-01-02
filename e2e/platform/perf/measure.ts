@@ -14,8 +14,7 @@ export const RUNS = Number(process.env.E2E_PERF_RUNS ?? '5');
 /** Runs of the series "new workgroup" (PERF-01) and of PERF-02: `E2E_PERF_SHORT_RUNS` (acceptance: 10), else `RUNS`. */
 export const SHORT_RUNS = Number(process.env.E2E_PERF_SHORT_RUNS ?? String(RUNS));
 export const PROMPT = 'What is 2+2?';
-/** Start estimates of the scheduler for a device without a VM of the workgroup (03-api.md section 4.6.2). */
-export const POOL_ESTIMATE_MS = 3000;
+/** The start estimate of the scheduler for a device without a VM of the workgroup (03-api.md section 4.6.2). */
 export const CLONE_ESTIMATE_MS = 8000;
 
 export function scenario(runs: number): unknown {

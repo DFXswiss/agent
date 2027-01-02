@@ -5,7 +5,8 @@
   runs from a copy of the same commit).
 - `traceability` (R-P.4): `test_traceability` structure checks (matrix, document mirror, spec tags).
 - `ports`: every port of the run is free on its device.
-- `vm-budget`: the planned VMs fit into the device's VM memory budget.
+- `vm-budget`: the planned VMs (one per runner when a selected spec needs VMs) fit into the device's VM memory
+  budget.
 (The VM prefix is checked when the configuration is built.)
 """
 
@@ -71,13 +72,15 @@ def ports(node: Node, numbers: list[int], host: str = "127.0.0.1") -> Problem | 
     return None
 
 
-def budget(node: Node, config: RunConfig, default: Callable[[Node], int] = vms.default_budget) -> Problem | None:
+def budget(
+    node: Node, config: RunConfig, needs_vm: bool, default: Callable[[Node], int] = vms.default_budget
+) -> Problem | None:
     try:
         listed = vms.list_vms(node)
         if listed is None:
-            return None if config.pool_size == 0 else Problem("vm-budget", f"{node.name}: Lima is not installed")
+            return None if not needs_vm else Problem("vm-budget", f"{node.name}: Lima is not installed")
         limit = config.memory_budget_mib if config.memory_budget_mib is not None else default(node)
-        vms.check_budget(listed, config.runners * config.pool_size * config.vm_memory_mib, limit)
+        vms.check_budget(listed, config.runners * config.vm_memory_mib if needs_vm else 0, limit)
     except vms.VmError as exc:
         return Problem("vm-budget", f"{node.name}: {exc}")
     return None

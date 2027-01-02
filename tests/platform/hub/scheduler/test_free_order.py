@@ -41,7 +41,6 @@ SESSION_MIB = 15 * GIB
 ROOM: dict[str, int] = {
     "vm_memory_budget_mib": 65536,
     "vm_memory_used_mib": 0,
-    "pool_ready": 0,
 }
 
 

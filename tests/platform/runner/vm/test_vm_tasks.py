@@ -1,4 +1,4 @@
-"""U-RUN-pool daemon tasks `vm-pool` and `vm-idle`, the shared manager, the uninstall cleaner and the token files
+"""U-RUN-vm daemon tasks `vm-upkeep` and `vm-idle`, the shared manager, the uninstall cleaner and the token files
 (05-runner.md sections 1.1, 1.2, 3.2, 3.5; ADR-027 section 4)."""
 
 from __future__ import annotations
@@ -15,7 +15,6 @@ from typing import Any, cast
 import pytest
 
 from agent_runner import admission, registry
-from agent_runner.central import role
 from agent_runner.errors import RunnerError
 from agent_runner.store.pool import open_pool
 from agent_runner.sync import extensions, outbox
@@ -27,14 +26,14 @@ from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.lima import Lima
 from agent_runner.vm.pool import VmEnv
 from agent_runner.vm.records import TokenStore
-from tests.platform.runner import decided
 
 from .guests import GOLDEN, ORG, PREFIX, WG_A, Harness
 
 
 def test_tasks_are_registered() -> None:
     names = [spec.name for spec in registry.tasks()]
-    assert "vm-pool" in names
+    assert "vm-upkeep" in names
+    assert "vm-pool" not in names
     assert "vm-idle" in names
     assert [c.name for c in registry.cleaners()] == ["vm-instances"]
 
@@ -87,11 +86,11 @@ class Stopper:
     async def reconcile(self) -> None:
         self.calls.append("reconcile")
 
-    async def refill(self) -> int:
-        self.turn("refill")
-        return 0
+    async def reserve_pass(self) -> list[str]:
+        self.turn("reserve")
+        return []
 
-    async def wait_refill(self, timeout: float) -> None:
+    async def wait_upkeep(self, timeout: float) -> None:
         self.calls.append(f"wait:{timeout:g}")
 
     async def wait_reconciled(self) -> None:
@@ -116,32 +115,32 @@ def context(fake_clock: Any, manager: Any = None) -> SimpleNamespace:
     return ctx
 
 
-def test_pool_task_reconciles_then_refills(fake_clock: Any) -> None:
+def test_the_upkeep_reconciles_then_deletes_the_reserve(fake_clock: Any) -> None:
     async def body() -> list[str]:
         ctx = context(fake_clock)
         fake = Stopper(ctx.stopping, rounds=2)
         vars(ctx)[tasks.MANAGER_KEY] = fake
-        await tasks.run_pool(ctx)
+        await tasks.run_upkeep(ctx)
         return fake.calls
 
     # the search for missing VMs (PR-4761), the golden switch (ADR-093) and the clean-up of unused goldens (HOT-38)
-    # follow every refill
+    # follow in every round
     assert asyncio.run(body()) == [
-        "reconcile", "refill", "missing", "switch", "cleanup", "dedicated", "replace", "rebuild", "wait:60",
-        "refill", "missing", "switch", "cleanup", "dedicated", "replace", "rebuild", "wait:60",
+        "reconcile", "reserve", "missing", "switch", "cleanup", "dedicated", "replace", "rebuild", "wait:60",
+        "reserve", "missing", "switch", "cleanup", "dedicated", "replace", "rebuild", "wait:60",
     ]  # fmt: skip
 
 
-def test_an_own_device_cleans_up_before_every_refill(fake_clock: Any) -> None:
+def test_an_own_device_drops_its_unused_goldens_after_the_reserve(fake_clock: Any) -> None:
     async def body() -> list[str]:
         ctx = context(fake_clock)
         fake = Stopper(ctx.stopping, rounds=1)
-        fake.on_demand = fake  # `vm.on_demand`: what nobody asked for goes before the pool is filled
+        fake.on_demand = fake  # `vm.on_demand`: a golden a reserve VM names goes only after that VM
         vars(ctx)[tasks.MANAGER_KEY] = fake
-        await tasks.run_pool(ctx)
+        await tasks.run_upkeep(ctx)
         return fake.calls
 
-    assert asyncio.run(body())[:3] == ["reconcile", "on_demand", "refill"]
+    assert asyncio.run(body())[:3] == ["reconcile", "reserve", "on_demand"]
 
 
 def test_a_failing_pass_is_logged_and_the_round_goes_on(fake_clock: Any) -> None:
@@ -160,15 +159,15 @@ def test_a_failing_pass_is_logged_and_the_round_goes_on(fake_clock: Any) -> None
         ctx = context(fake_clock)
         fake = Failing(ctx.stopping, rounds=2)
         vars(ctx)[tasks.MANAGER_KEY] = fake
-        await tasks.run_pool(ctx)
-        pool = fake.calls
+        await tasks.run_upkeep(ctx)
+        upkeep = fake.calls
         ctx.stopping.clear()
         fake.calls = []
         await tasks.run_idle(ctx)
-        return pool, fake.calls, ctx.log.getvalue()
+        return upkeep, fake.calls, ctx.log.getvalue()
 
-    pool, idle, text = asyncio.run(body())
-    assert pool.count("rebuild") == 2
+    upkeep, idle, text = asyncio.run(body())
+    assert upkeep.count("rebuild") == 2
     assert idle.count("health") == 2
     assert text.count("runner.vm pass_failed pass=replace_pass error=PermissionError errno=EACCES at=") == 2
     assert "runner.vm pass_failed pass=health_pass error=OSError at=" in text
@@ -197,11 +196,10 @@ def test_idle_task_probes_every_5_s_and_stops_idle_vms_every_60_s(fake_clock: An
 def test_the_central_executors_linux_host_builds_a_manager_that_runs_no_vm(
     fake_clock: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`Config.container_host` (ADR-538 sections 1 and 2): its Lima answers every call as missing and it keeps no warm
-    VM, whatever a central certificate says."""
+    """`Config.container_host` (ADR-538 sections 1 and 2): its Lima answers every call as missing."""
     config = SimpleNamespace(
-        vm_prefix=PREFIX, vm_pool_cpus=4, vm_pool_memory_mib=8192, vm_disk_gib=20, memory_reserve_mib=32768,
-        vm_class="M6", pool_size=1, vm_idle_seconds=1800, home=tmp_path / "home", vm_load_max_percent=85,
+        vm_prefix=PREFIX, vm_cpus=4, vm_memory_mib=8192, vm_disk_gib=20, memory_reserve_mib=32768,
+        vm_class="M6", vm_idle_seconds=1800, home=tmp_path / "home", vm_load_max_percent=85,
         cpu_load_max_percent=80, guest_operator_root=True, vm_disk_free_min_mib=4096, container_host=True,
     )  # fmt: skip
     ctx = context(fake_clock)
@@ -210,15 +208,14 @@ def test_the_central_executors_linux_host_builds_a_manager_that_runs_no_vm(
     ctx.identity = None
     monkeypatch.setattr(registry, "capacity_usages", lambda: [])
     manager = tasks.build_manager(ctx)
-    assert manager.env.central() is True
     with pytest.raises(lima.LimaNotInstalled):
         manager.env.lima.version()
 
 
 def test_manager_for_builds_one_manager(fake_clock: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     config = SimpleNamespace(
-        vm_prefix=PREFIX, vm_pool_cpus=4, vm_pool_memory_mib=8192, vm_disk_gib=20, memory_reserve_mib=32768,
-        vm_class="M6", pool_size=1, vm_idle_seconds=1800, home=tmp_path / "home", vm_load_max_percent=85,
+        vm_prefix=PREFIX, vm_cpus=4, vm_memory_mib=8192, vm_disk_gib=20, memory_reserve_mib=32768,
+        vm_class="M6", vm_idle_seconds=1800, home=tmp_path / "home", vm_load_max_percent=85,
         cpu_load_max_percent=80, guest_operator_root=True, vm_disk_free_min_mib=4096,
     )  # fmt: skip
     ctx = context(fake_clock)
@@ -231,7 +228,6 @@ def test_manager_for_builds_one_manager(fake_clock: Any, tmp_path: Path, monkeyp
     assert isinstance(manager, VmManager)
     assert manager.env.lima.prefix == PREFIX
     assert manager.env.tokens.directory == tmp_path / "home" / "vm"
-    assert manager.env.settings.pool_size == decided.PLATFORM["pool.session"] == 1
     assert manager.env.settings.operator_root is True  # the device's GUEST_OPERATOR_ROOT (ADR-465 addendum)
     assert manager.env.admission is admission.of(ctx)  # the device's one admission, shared with the work VMs
     assert manager.env.admission.cpu_load_max == 0.8
@@ -249,24 +245,18 @@ def test_manager_for_builds_one_manager(fake_clock: Any, tmp_path: Path, monkeyp
 
     assert asyncio.run(usage()) == Usage()
     manager.env.log("vm.test", {"a": 1})
-    asyncio.run(manager.env.sink({"vm_id": "vm-00000001", "state": "pool"}))  # type: ignore[arg-type]
+    asyncio.run(manager.env.sink({"vm_id": "vm-00000001", "state": "running"}))  # type: ignore[arg-type]
     manager.env.log("vm.empty", {})
     lines = ctx.log.getvalue().splitlines()
     assert lines[0] == "runner.vm.test a=1"
-    assert lines[1] == 'runner.vm.state body={"state":"pool","vm_id":"vm-00000001"}'
+    assert lines[1] == 'runner.vm.state body={"state":"running","vm_id":"vm-00000001"}'
     assert lines[2] == "runner.vm.empty"
     assert manager.env.physical_mib() > 0
     # The daemon's stop flag reaches the VM area (no clone once stopping, decisions KOR-03).
     assert manager.env.stopping() is False
     ctx.stopping.set()
     assert manager.env.stopping() is True
-    # the warm pool follows this installation's central role (ADR-538 section 1): `role.current` of this context
-    bound = cast(Any, manager.env.central)
-    assert (bound.func, bound.args, bound.keywords) == (role.current, (ctx,), {})
-    assert manager.env.central() is False  # no session service, so no desired state: no central executor
-    monkeypatch.setattr(role, "current", lambda found: found is ctx)
-    assert manager.env.central() is False  # bound to the function itself, not to a later replacement
-    # a platform device builds and pools as before; an own device only on demand (`vm.on_demand`)
+    # a platform device builds its goldens ahead; an own device only on demand (`vm.on_demand`)
     assert manager.on_demand is None
     own = context(fake_clock)
     own.config, own.pool = config, object()
@@ -282,13 +272,7 @@ def test_manager_for_builds_one_manager(fake_clock: Any, tmp_path: Path, monkeyp
 
 def test_uninstall_deletes_own_instances(harness: Harness) -> None:
     harness.add_golden()
-    harness.settings = harness.settings.__class__(**{**harness.settings.__dict__, "pool_size": 1})
-
-    async def setup(manager: VmManager) -> Any:
-        await manager.refill()
-        return await manager.ensure_vm(ORG, WG_A)
-
-    harness.run(setup)
+    harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
     harness.fake.add(f"{PREFIX}arp-0000abcd")
     harness.fake.add(f"{PREFIX}something-else")
     harness.fake.add("cache-golden-0123456789ab")
@@ -298,7 +282,7 @@ def test_uninstall_deletes_own_instances(harness: Harness) -> None:
     assert f"{PREFIX}arp-0000abcd" in deleted
     assert len(deleted) == 3
     assert sorted(harness.fake.instances) == ["cache-golden-0123456789ab", f"{PREFIX}something-else"]
-    # Without a store only the unknown pool clones are recognised.
+    # Without a store only the unknown clones are recognised.
     harness.fake.add(f"{PREFIX}arp-0000abce")
     no_store = SimpleNamespace(config=ctx.config, host=ctx.host, dsn=None)
     assert uninstall.delete_instances(no_store, wrapper=Lima(harness.fake, prefix=PREFIX)) == [f"{PREFIX}arp-0000abce"]
@@ -395,15 +379,14 @@ def test_vm_state_goes_to_the_outbox_and_the_heartbeat(harness: Harness, fake_cl
             pusher, ws = FakePusher(), FakeWs()
             ctx.pool = db
             ctx.config = SimpleNamespace(
-                vm_prefix=PREFIX, vm_pool_cpus=4, vm_pool_memory_mib=8192, vm_disk_gib=20, pool_size=1,
+                vm_prefix=PREFIX, vm_cpus=4, vm_memory_mib=8192, vm_disk_gib=20,
                 vm_class="M6",
                 memory_reserve_mib=32768, vm_idle_seconds=1800, home=tmp_path / "home",
                 vm_load_max_percent=85, cpu_load_max_percent=85, guest_operator_root=False, vm_disk_free_min_mib=4096,
             )  # fmt: skip
             ctx.identity = None
             manager = tasks.manager_for(ctx)
-            # the hub's switch `warm_vm_pool` on (ADR-1824): the warm VM this test hands to its session
-            manager.env.lima, manager.env.warm_pool = Lima(harness.fake, prefix=PREFIX), lambda: True
+            manager.env.lima = Lima(harness.fake, prefix=PREFIX)
             manager.env.physical_mib = lambda: 32768 + 4 * 8400
 
             async def idle() -> float:  # the test machine's own load and disk do not decide here
@@ -417,7 +400,7 @@ def test_vm_state_goes_to_the_outbox_and_the_heartbeat(harness: Harness, fake_cl
             disk_free = manager.env.disk_free_mib
             manager.env.disk_free_mib = lambda: None if disk_free() is None else 1_000_000
             await manager.reconcile()
-            await manager.refill()
+            await manager.env.sink({"vm_id": "vm-0000000f", "state": "deleted"})  # no outbox yet: the log
             unenrolled = ctx.log.getvalue()
             vars(ctx)[ATTRIBUTE] = SyncRuntime(client=None, pusher=pusher, ws=ws, storage_key=key, wall=lambda: 0.0)  # type: ignore[arg-type]
             row = await manager.ensure_vm(ORG, WG_A)
@@ -450,7 +433,7 @@ def test_vm_state_goes_to_the_outbox_and_the_heartbeat(harness: Harness, fake_cl
     assert items[-1]["wg_id"] == WG_A
     assert notified == (2, 2)  # pushed and the heartbeat brought forward per state change
     assert capacity == {"vm_memory_budget_mib": capacity["vm_memory_budget_mib"], "vm_memory_used_mib": 8400,
-                        "pool_ready": 0, "vm_pool_cpus": 4, "cpus": os.cpu_count(),
+                        "cpus": os.cpu_count(),
                         "memory_total_mib": 32768 + 4 * 8400,
                         "vms_running": 1, "sessions_active": 0, "work_vms_running": 0,
                         # the input of the capacity warning (DEVICE-CPU): the room beside the VM. The first
@@ -466,6 +449,53 @@ def test_vm_state_goes_to_the_outbox_and_the_heartbeat(harness: Harness, fake_cl
     assert (sections["capacity"].provide, sections["vms"].provide) == (heartbeat.capacity, heartbeat.vms)
     # only the capacity is told whether the heartbeat is the regular one (it measures the load with that one only)
     assert (sections["capacity"].timed, sections["vms"].timed) == (True, False)
+
+
+def test_a_claimed_reserve_vm_has_its_report_in_the_outbox(harness: Harness, fake_clock: Any, tmp_path: Path) -> None:
+    """The daemon's own sink writes the `deleted` item in the claim's transaction: it is there although the instance is
+    not deleted yet, once whatever the number of rounds, and without it the row is not claimed."""
+    harness.add_golden()
+    name = harness.reserve("vm-0000aaaa")
+    key = bytes(range(32))
+
+    async def body() -> Any:
+        db = await open_pool(harness.dsn)
+        try:
+            ctx = context(fake_clock)
+            pusher, ws = FakePusher(), FakeWs()
+            ctx.pool = db
+            ctx.config = SimpleNamespace(
+                vm_prefix=PREFIX, vm_cpus=4, vm_memory_mib=8192, vm_disk_gib=20, vm_class="M6",
+                memory_reserve_mib=32768, vm_idle_seconds=1800, home=tmp_path / "home",
+                vm_load_max_percent=85, cpu_load_max_percent=85, guest_operator_root=False, vm_disk_free_min_mib=4096,
+            )  # fmt: skip
+            ctx.identity = None
+            manager = tasks.manager_for(ctx)
+            manager.env.lima = Lima(harness.fake, prefix=PREFIX)
+            # an outbox that cannot take the item: a key of a wrong length
+            vars(ctx)[ATTRIBUTE] = SyncRuntime(client=None, pusher=pusher, ws=ws, storage_key=b"", wall=lambda: 0.0)  # type: ignore[arg-type]
+            with pytest.raises(Exception):  # noqa: B017, PT011 - whatever the outbox raises
+                await manager.reserve_pass()
+            refused = (harness.vms()[0]["state"], pusher.notified, ws.beats)
+            vars(ctx)[ATTRIBUTE] = SyncRuntime(client=None, pusher=pusher, ws=ws, storage_key=key, wall=lambda: 0.0)  # type: ignore[arg-type]
+            gone = []
+            for _ in range(2):
+                harness.fake.fail["delete"] = (1, "", "delete failed\n")
+                gone += await manager.reserve_pass()
+            async with db.connection() as conn:
+                cursor = await conn.execute("SELECT origin_seq, item_kind, body_ct FROM runner.outbox")
+                items = [outbox.open_item(key, seq, kind, bytes(blob)) for seq, kind, blob in await cursor.fetchall()]
+            return refused, gone, items, (pusher.notified, ws.beats)
+        finally:
+            await db.close()
+
+    refused, gone, items, notified = asyncio.run(body())
+    assert refused == ("pool", 0, 0)
+    assert gone == []
+    assert name in harness.fake.instances
+    assert harness.vms()[0]["state"] == "deleted"
+    assert [(item["vm_id"], item["state"], item["wg_id"]) for item in items] == [("vm-0000aaaa", "deleted", None)]
+    assert notified == (1, 1)
 
 
 def test_the_usage_of_other_areas_is_summed_and_checked() -> None:
@@ -500,15 +530,15 @@ def test_the_other_areas_give_room_back_in_turn_until_it_is_enough() -> None:
     assert registry.capacity_reclaimers()  # the vm and workvm areas register one each
 
 
-def test_pool_task_reconciles_only_once(fake_clock: Any) -> None:
+def test_the_upkeep_reconciles_only_once(fake_clock: Any) -> None:
     async def body() -> list[str]:
         ctx = context(fake_clock)
         fake = Stopper(ctx.stopping, rounds=1)
         fake.reconciled = True
         vars(ctx)[tasks.MANAGER_KEY] = fake
-        await tasks.run_pool(ctx)
+        await tasks.run_upkeep(ctx)
         return fake.calls
 
     assert asyncio.run(body()) == [
-        "refill", "missing", "switch", "cleanup", "dedicated", "replace", "rebuild", "wait:60",
+        "reserve", "missing", "switch", "cleanup", "dedicated", "replace", "rebuild", "wait:60",
     ]  # fmt: skip

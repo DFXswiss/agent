@@ -217,7 +217,7 @@ def test_a_request_withdrawn_while_it_looks_gives_back_what_it_took(world: World
         vms._fits = fits  # type: ignore[method-assign]
         await vms.request(main, {"cpus": 4})
         running = (await vms.task_vms(TASK))[0]
-        await vms._give_back(manager.Waiter("t-pool"), running)  # a ready pool entry it was given: it stays
+        await vms._give_back(manager.Waiter("t-pool"), running)  # a running VM it was given: it stays
         found.append([vm.state for vm in await vms.task_vms(TASK)])
         return found
 

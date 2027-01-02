@@ -116,8 +116,8 @@ TOKEN_FILES_REPLACED = "replaced_by_further_subscription_use_pool"
 RETIRED_NAMES = ("POOL_SIZE", "VM_DISK_GIB", *TOKEN_FILE_NAMES, "CENTRAL_BUILDS")
 """Former settings that are no longer read: a set one is accepted (no `config_invalid`, so an old `runner.env` or plist
 still starts), listed in `Config.ignored` and reported once at the daemon's start. `VM_DISK_GIB`: the disk of every VM
-is 15 GiB per core (`agent_runner.vm_size`, ADR-1085 D3), the golden's the disk of one package. `POOL_SIZE`: the warm
-pools are the hub's decision (`pool`, ADR-820). `TOKEN_FILE_NAMES`: the operator's token files. `CENTRAL_BUILDS`: the
+is 15 GiB per core (`agent_runner.vm_size`, ADR-1085 D3), the golden's the disk of one package. `POOL_SIZE`: no
+device holds a VM ready for later work any more. `TOKEN_FILE_NAMES`: the operator's token files. `CENTRAL_BUILDS`: the
 hub orders the image builds of a central executor (its feature switch `central_builds`, ADR-538 section 4c); the
 executor announces them by its archive channel alone (`agent_runner.central.buildrun.configured`)."""
 OPERATOR_ROOT_VALUES: Mapping[str, bool] = {"on": True, "off": False}
@@ -439,12 +439,12 @@ class Config:
     # the runner holds no default of its own.
 
     @property
-    def vm_pool_cpus(self) -> int:
-        """The cores of the session-VM warm pool and of the golden image (`vm_size.cpus`)."""
+    def vm_cpus(self) -> int:
+        """The cores of the golden image and of a session VM without a placement (`vm_size.cpus`)."""
         return int(decisions.require("vm_size.cpus"))
 
     @property
-    def vm_pool_memory_mib(self) -> int:
+    def vm_memory_mib(self) -> int:
         """The RAM of that size in the device's class, as the hub names it (`vm_size.memory_mib`)."""
         return int(decisions.require("vm_size.memory_mib"))
 
@@ -452,17 +452,6 @@ class Config:
     def vm_disk_gib(self) -> int:
         """The disk of that size in the device's class, as the hub names it (`vm_size.disk_gib`, ADR-1085 D3)."""
         return int(decisions.require("vm_size.disk_gib"))
-
-    @property
-    def pool_size(self) -> int:
-        """The ready session VMs of the warm pool (`pool.session`; the hub's `warm_pool` decides whether there are any,
-        ADR-1824)."""
-        return int(decisions.require("pool.session"))
-
-    @property
-    def workvm_pool_size(self) -> int:
-        """The ready work VMs of the warm pool (`pool.workvm`)."""
-        return int(decisions.require("pool.workvm"))
 
     @property
     def session_idle_seconds(self) -> int:
@@ -574,7 +563,7 @@ class Config:
     @property
     def container_host(self) -> bool:
         """The central executor's Linux host (`LOGIN_SANDBOX=container`): it provides no VM of any kind - no session,
-        work, login, CI or pool VM and no dedicated Mac - and reports no VM capacity, whatever the hub or a central
+        work, login or CI VM and no dedicated Mac - and reports no VM capacity, whatever the hub or a central
         certificate says (ADR-538 sections 1 and 2)."""
         return self.login_sandbox == CONTAINER_SANDBOX
 
@@ -807,7 +796,7 @@ def _relay(raw: Callable[[str], str], device_kind: str | None, test_mode: bool) 
 
 def with_class(config: Config, vm_class: str) -> Config:
     """`config` on a device of `vm_class` (the class the hub last named, `vm.device_class.read`): the RAM and disk per
-    core of every VM the runner creates. The size of the session-VM pool is the hub's (`vm_size` of the decisions,
+    core of every VM the runner creates. The size of a VM without a placement is the hub's (`vm_size` of the decisions,
     ADR-820), never translated from a setting of the device's own."""
     return replace(config, vm_class=vm_class)
 
@@ -821,7 +810,7 @@ class _WorkVmSettings(TypedDict):
 def _workvm(
     raw: Callable[[str], str], require: frozenset[str], integers: Mapping[str, int], test_mode: bool
 ) -> _WorkVmSettings:
-    """The work VM settings of the device itself (spec 11 sections 6 and 7; its sizes, times and pool are the hub's
+    """The work VM settings of the device itself (spec 11 sections 6 and 7; its sizes and times are the hub's
     decisions, ADR-820). `WORKVM_SLOTS_SELF` (every slot is the runner's own account, no host filter) exists only in
     `TEST_MODE`; egress goes through the device's own Cloudflare client (section 6.3), so there is no egress setting."""
     slots_self = _flag(raw("WORKVM_SLOTS_SELF"), "WORKVM_SLOTS_SELF")

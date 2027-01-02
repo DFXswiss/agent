@@ -22,9 +22,8 @@ from agent_runner.sync.runtime import SyncRuntime
 from agent_runner.vm import guest_hub, tasks
 from agent_runner.vm.guest_hub import SessionLinks, code_of, states_of
 from agent_runner.vm.lifecycle import VmManager
-from agent_runner.vm.pool import VmSettings
 
-from .guests import NOW, ORG, SETTINGS, WG_A, Harness
+from .guests import NOW, ORG, WG_A, Harness
 
 LINK = "0193000a-0000-7000-8000-0000000000a1"
 CODE = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
@@ -88,7 +87,6 @@ async def settled(links: SessionLinks | None) -> None:
 
 def running(harness: Harness) -> Any:
     harness.add_golden()
-    harness.settings = VmSettings(**{**SETTINGS.__dict__, "pool_size": 0})
 
     async def body(manager: VmManager) -> Any:
         return await manager.ensure_vm(ORG, WG_A)

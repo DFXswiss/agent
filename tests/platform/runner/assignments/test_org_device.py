@@ -89,7 +89,7 @@ def test_an_enrolled_org_device_acts_wraps_and_is_ended_by_its_removal(
                     lima=lima.Lima(FakeLimactl(lima_dir=tmp_path / "lima"), prefix=""),
                     db=env.pool,
                     settings=VmSettings(
-                        cpus=4, memory_mib=8192, disk_gib=20, pool_size=0, memory_reserve_mib=0, vm_idle_seconds=1800
+                        cpus=4, memory_mib=8192, disk_gib=20, memory_reserve_mib=0, vm_idle_seconds=1800
                     ),
                     tokens=TokenStore(tmp_path / "vm"),
                     physical_mib=lambda: 65536,

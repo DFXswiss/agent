@@ -35,7 +35,7 @@ async function open(page: Page, path: string, ready: string): Promise<boolean> {
 
 test('every signed-in route passes the layout, touch-target and accessibility checks', async ({ page, baseURL }) => {
   test.setTimeout(300_000);
-  const user = await freshUser(page, baseURL!, { poolReady: 2 });
+  const user = await freshUser(page, baseURL!);
   const api = await PageUser.open(page, user.recoveryCode);
   const me = (await api.request('GET', '/v1/me')) as { orgs: { org_id: string; default_wg: string }[] };
   const wg = me.orgs.find((org) => org.org_id === user.org)!.default_wg;

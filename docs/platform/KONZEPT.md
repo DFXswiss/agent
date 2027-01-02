@@ -4055,6 +4055,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Voreinstellung (Entscheid des Auftraggebers vom 2026-12-15, in seinen Worten: „wenn man nichts mitgibt bekommt man 1 Kern“): Eine Anforderung einer VM, die keine Grösse nennt (keine Kerne und keine Ressourcen-Deklaration), bekommt 1 Kern, bei jedem Gast; der Hub gibt diesen Wert vor, das Gerät wendet ihn nur an ([ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md), Addendum 2026-12-15).
   3. **Alle Arten gleich.**
      Session-VM, Arbeits-VM, Test-VM, Browser-VM, die VM eines Subagenten, vorbereitete VMs eines Pools und CI-Läufe für GitHub werden in diesem Punkt identisch behandelt.
+     **Changed on 2027-01-02** ([ADR-5856](adr/5856-no-warm-vm-pool.md)): prepared VMs of a pool no longer exist, and every VM is created on demand.
      Ergänzung des Auftraggebers vom 2026-12-19, in seinen Worten: „Temporarily restrict ordinary work VMs to exactly 1 vCPU and identify dedicated test and GitHub CI VMs separately in statistics.“
      Und weiter: „Only platform-verified GitHub CI run VMs and explicit, isolated, one-run-only test VMs (test.run) keep normal multi-core sizing subject to existing limits.“
      Solange der Schalter `work_vm_one_core` an ist, hat jede gewöhnliche Arbeits-VM (Task- und Session-VM, die VM eines Subagenten, Browser-VM) genau 1 Kern; die Test-VM eines `test.run` und die VM eines CI-Laufs behalten die Grössen der Tabelle (Pull Request 1836, dort ADR-1836).

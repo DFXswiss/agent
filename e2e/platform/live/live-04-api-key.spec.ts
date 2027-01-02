@@ -7,7 +7,7 @@
 // `api_key` with the chosen model and the list-price cost basis.
 import { expect, test } from '../fixtures/test.ts';
 import { chooseModelAccess, expectNoCredentialLeak, mainUsage } from '../fixtures/model.ts';
-import { home, onboard, platformDevice, poolReady, sendPrompt } from '../fixtures/platform.ts';
+import { home, onboard, platformDevice, sendPrompt } from '../fixtures/platform.ts';
 import { depositCredential, writeResult } from './helpers.ts';
 
 const MODEL = 'claude-haiku-5-5';
@@ -32,7 +32,6 @@ test('@LIVE-04 @R-4.3 @R-P.6 @live @needs-vm own Anthropic API key: one mini tur
   await orchestrator.call('POST', '/live/upstreams', { platform_key: null });
   try {
     await platformDevice(orchestrator);
-    await poolReady(orchestrator);
     await authenticator('platform');
     const onboarded = await onboard(page, orchestrator, 'Ada Live04');
     await depositCredential(page, onboarded.recoveryCode, 'anthropic_api_key', { key });

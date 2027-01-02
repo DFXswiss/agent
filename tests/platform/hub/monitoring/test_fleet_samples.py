@@ -245,9 +245,9 @@ def test_the_rules_read_the_values_sample_json_gives(watch: Watch) -> None:
 
 def test_the_answer_is_the_same_bytes_as_the_hub_writes_it(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
     """The whole answer with the samples the database wrote is byte for byte the answer with every sample written by
-    the hub (`fragment_sql` giving no text): devices, agent, pool, stopped, broken, work and CI VMs, memory alarms,
-    rates, and one sample left to the hub. Compared on the build of the stored answer (`routes._fleet_build`, as the
-    builder of `agent_hub.platform.fleet_store` runs it), whose bytes every reader gets."""
+    the hub (`fragment_sql` giving no text): devices, agent, unassigned, stopped, broken, work and CI VMs, memory
+    alarms, rates, and one sample left to the hub. Compared on the build of the stored answer (`routes._fleet_build`,
+    as the builder of `agent_hub.platform.fleet_store` runs it), whose bytes every reader gets."""
     ids = scene(watch)
     session = ids["session"]
     watch.sample("vm", ids["agent"], watch.own, age=30, memory=MEMORY, cpus=4, net_rx_bytes=10)
@@ -390,7 +390,7 @@ def test_every_read_runs_the_same_statements_and_shows_the_newest_samples(
     # the scene writes no sample of the desk's own two devices and of these two VMs
     desk = watch.desk.scene
     unsampled = {("device", desk.device.id), ("device", desk.other_device.id)}
-    fleet_timing._shown(answer, written, unsampled | {("vm", ids["pool"]), ("vm", ids["foreign"])})
+    fleet_timing._shown(answer, written, unsampled | {("vm", ids["unheld"]), ("vm", ids["foreign"])})
     assert statements == warm[0]  # the newest samples come with no statement more
 
 
@@ -665,7 +665,7 @@ def test_the_numbers_of_the_pages_are_those_of_their_lists() -> None:
                 totals.add(total)
         assert listed(view, fleet_pages._devices, device=closed, presence="paused") == (len(view._rows),) * 2
         for device in (None, closed, retired, "0190f000-0000-7000-8000-000000000099"):
-            for group in (None, "work", "stopped", "pool"):
+            for group in (None, "work", "stopped", "agent"):
                 for state in (None, "running", "stopped", "starting"):
                     kept = [
                         vm

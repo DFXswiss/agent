@@ -394,7 +394,7 @@ def test_the_refusing_device_takes_nothing_of_any_workgroup_until_its_next_heart
     assert isinstance(decide(desk), Placement)
 
 
-@pytest.mark.parametrize(("vm", "estimate"), [("running", 2500), ("stopped", 6500), ("assigning", 3000)])
+@pytest.mark.parametrize(("vm", "estimate"), [("running", 2500), ("stopped", 6500), ("assigning", 8000)])
 def test_a_refusing_device_with_a_vm_of_the_workgroup(desk: Desk, vm: str, estimate: int) -> None:
     """The refusal holds for one interval, whatever VM of the workgroup stands on the device: until its next heartbeat
     the device is no candidate for the workgroup - also with a running VM, there is no last resort - and with that

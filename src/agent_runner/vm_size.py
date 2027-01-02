@@ -1,8 +1,8 @@
 """The size of a VM of this runner: a number of CPU cores, a size of the table of the device's class (rule E-84,
 ADR-1085).
 
-Every VM the runner starts - a workgroup (session) VM, a work VM, a test run VM, a browser VM, a login VM, a CI VM and
-the VMs of both warm pools - has N cores, N a size of the table of the device's class; RAM and disk follow from that
+Every VM the runner starts - a workgroup (session) VM, a work VM, a test run VM, a browser VM, a login VM and a CI VM
+- has N cores, N a size of the table of the device's class; RAM and disk follow from that
 row of the table (`catalogue`, read from the one catalogue `contracts/vm/packages.json` the runner ships, a byte copy a
 test compares with it). A size name (`standard`, `large`, `xlarge`) is no input any more: it is read only from stored
 history, from an older device configuration and, during the transition, from the CI file of a repository

@@ -725,7 +725,7 @@ RULES: tuple[TableRule, ...] = (
     # the computed costs of the org's sessions per UTC hour (ADR-1010 section 4)
     TableRule("cost_hour", SESSION_ROWS),
     # the computed consumption of the org's VMs no session held per UTC hour (ADR-1085 D15): the rows of its
-    # workgroups; a pool VM or a Mac between tasks names no organization and is no org's row
+    # workgroups; a VM no workgroup held or a Mac between tasks names no organization and is no org's row
     TableRule("unheld_cost_hour", ORG_ROWS),
     TableRule("quota_snapshot", "owner_id = ANY(%(users)s)"),
     TableRule("quota_unreadable", "owner_id = ANY(%(users)s)"),

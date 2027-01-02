@@ -123,7 +123,7 @@ for (const profile of PROFILES) {
       }) => {
         test.setTimeout(120_000);
         let first = await addAuthenticator(page, authenticator.options);
-        await newDevice({ poolReady: 2 });
+        await newDevice();
         // registration (without PRF refused, then made with a PRF passkey)
         const retry = async () => {
           await first.cdp.send('WebAuthn.removeVirtualAuthenticator', { authenticatorId: first.id });

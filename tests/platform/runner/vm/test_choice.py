@@ -20,14 +20,9 @@ from agent_runner.vm import records
 from agent_runner.vm.capacity import Usage
 from agent_runner.vm.hostload import CpuTicks, HostLoad
 from agent_runner.vm.lifecycle import VmManager
-from agent_runner.vm.pool import VmSettings
 from agent_runner.vm.room import Room
 
-from .guests import GOLDEN, NOW, ORG, SETTINGS, WG_A, WG_B, Harness
-
-
-def settings(**changes: Any) -> VmSettings:
-    return VmSettings(**{**SETTINGS.__dict__, **changes})
+from .guests import GOLDEN, NOW, ORG, WG_A, WG_B, Harness
 
 
 def new_session(harness: Harness, wg: str = WG_A) -> str:
@@ -104,7 +99,6 @@ def holds_one(harness: Harness, manager: VmManager) -> None:
 
 def test_a_full_vm_gets_a_second_vm_and_the_choice_is_deterministic(harness: Harness) -> None:
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     sessions = [new_session(harness) for _ in range(5)]
     full: set[str] = set()
 
@@ -139,7 +133,6 @@ def test_a_full_vm_gets_a_second_vm_and_the_choice_is_deterministic(harness: Har
 
 def test_two_concurrent_starts_never_share_the_last_place(harness: Harness) -> None:
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     one, two = new_session(harness), new_session(harness)
 
     async def body(manager: VmManager) -> Any:
@@ -213,7 +206,6 @@ def test_preferences_come_first_and_only_vms_of_the_workgroup_count(harness: Har
 
 def test_a_preferred_stopped_vm_is_restarted_even_with_an_older_golden(harness: Harness) -> None:
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
 
     async def stopped(manager: VmManager) -> Any:
         row = await manager.ensure_vm(ORG, WG_A)
@@ -252,8 +244,6 @@ def test_the_capacity_report(harness: Harness) -> None:
     assert without_disk == {
         "vm_memory_budget_mib": 4 * 8400,
         "vm_memory_used_mib": 8400 + 4096 + 208,
-        "pool_ready": 0,
-        "vm_pool_cpus": 4,  # the cores of the pool VMs (#1855: a session VM of these cores takes one without new disk)
         "cpus": 8,
         "memory_total_mib": 32768 + 4 * 8400,
         "vms_running": 1,
@@ -384,6 +374,6 @@ def test_a_device_without_a_ready_golden_reports_no_room(harness: Harness) -> No
         return await manager.report()
 
     before = harness.run(rows_only(body), reconcile=False)
-    assert (before["memory_free_mib"], before["pool_ready"], before["vm_memory_budget_mib"]) == (0, 0, 4 * 8400)
+    assert (before["memory_free_mib"], before["vm_memory_budget_mib"]) == (0, 4 * 8400)
     harness.add_golden()
     assert harness.run(rows_only(body), reconcile=False)["memory_free_mib"] == 4 * 8400

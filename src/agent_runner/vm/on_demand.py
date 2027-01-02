@@ -1,9 +1,8 @@
 """The golden of an own device only on demand (rule of HOT-50: when something needs a VM, one is made; ADR-074;
 05-runner.md section 3.2).
 
-An own device (kind `org`) builds no golden and keeps no warm VM as long as nobody starts a VM session there: it may
-never get one - a Mac of 32 GB kept a pool VM of 8 GiB and a golden of 20 GiB for nothing. A platform device keeps
-building at once (`maintain`) and keeps its pool (ADR-009 addendum).
+An own device (kind `org`) builds no golden as long as nobody starts a VM session there: it may never get one - a Mac of
+32 GB kept a golden of 20 GiB for nothing. A platform device keeps building at once (`maintain`).
 
 - The demand is the marker `<runner home>/golden-wanted` (0600, `vm.demand`). The runner writes it when a session needs
   a new VM and no golden is ready (`OnDemand.want`, from `VmManager.ensure_vm`): the session fails `capacity_exhausted`
@@ -14,11 +13,9 @@ building at once (`maintain`) and keeps its pool (ADR-009 addendum).
 - Heartbeat (`VmManager.report`): an own device without a golden and without demand reports its real room, so the hub
   may place a VM session on it - that placement is the demand; while the demand waits for the build it reports no room,
   as every device without a golden (KOR-67).
-- Pool: it fills only from a ready golden (`VmManager.refill`), so an own device keeps a warm VM only after its first VM
-  session; without a golden it logs nothing (a platform device logs `vm.pool_no_golden`).
-- Clean-up after the update (`OnDemand.clean_pass`, task `vm-pool`): an own device without the marker on which no VM
-  session ever ran (no row of `runner.session`, no workgroup VM) deletes its pool VMs and its goldens - instances, rows
-  and build records - and logs `vm.on_demand_removed {vms, goldens}`; one where a VM session ran gets the marker, so it
+- Clean-up after the update (`OnDemand.clean_pass`, task `vm-upkeep`): an own device without the marker on which no VM
+  session ever ran (no row of `runner.session`, no workgroup VM) deletes its goldens - instances, rows
+  and build records - and logs `vm.on_demand_removed {goldens}`; one where a VM session ran gets the marker, so it
   keeps its golden. Nothing is removed while a release runs (`golden.BUILD_LOCK`, a `building` row), and a golden's
   row goes only while no VM names it (checked in the same statement), before its instance.
 """
@@ -32,7 +29,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from agent_runner.vm import records
 from agent_runner.vm.demand import mark, wanted
 from agent_runner.vm.golden import BUILD_LOCK
 from agent_runner.vm.lima import SHARED_PREFIX, LimaError
@@ -63,7 +59,7 @@ class OnDemand:
         self.running = await asyncio.to_thread(self.build)
 
     async def clean_pass(self) -> dict[str, int]:
-        """Remove the pool VMs and goldens of an own device nobody asked for (module docstring); what was removed."""
+        """Remove the goldens of an own device nobody asked for (module docstring); what was removed."""
         env = self.env
         if self.is_wanted():
             return {}
@@ -81,17 +77,13 @@ class OnDemand:
         goldens = await self._goldens()
         if goldens is None:
             return {}
-        removed_vms = 0
-        for vm in await records.live(env.db, "pool"):
-            if await env.delete(vm, expect=("pool",)) is not None:
-                removed_vms += 1
-        removed_goldens = 0
+        removed = 0
         for version, name in goldens:
             if await self._remove(version, name):
-                removed_goldens += 1
-        if removed_vms or removed_goldens:
-            env.log("vm.on_demand_removed", {"vms": removed_vms, "goldens": removed_goldens})
-        return {"vms": removed_vms, "goldens": removed_goldens}
+                removed += 1
+        if removed:
+            env.log("vm.on_demand_removed", {"goldens": removed})
+        return {"goldens": removed}
 
     async def _goldens(self) -> list[tuple[str, str]] | None:
         """`(version, lima_name)` of every golden; None while a release runs (the build lock, a `building` row)."""

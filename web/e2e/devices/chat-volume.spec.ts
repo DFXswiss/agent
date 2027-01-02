@@ -177,7 +177,7 @@ async function openTask(page: Page, baseURL: string): Promise<string> {
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('Emulation.setCPUThrottlingRate', { rate: stress });
   }
-  await freshUser(page, baseURL, { poolReady: 2 });
+  await freshUser(page, baseURL);
   const task = await sendPrompt(page, 'Check out the repository');
   const session = await mainSession(task);
   await walk(session.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });

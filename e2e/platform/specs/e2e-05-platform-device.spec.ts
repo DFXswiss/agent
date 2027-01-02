@@ -30,7 +30,6 @@ import {
   onboard,
   operator,
   platformDevice,
-  poolReady,
   sendPrompt,
   uuid,
 } from '../fixtures/platform.ts';
@@ -73,7 +72,7 @@ test('@E2E-05 @R-0.5 @R-1.3 @R-1.12 @R-3.4 @R-5.5 @R-P.5 @R-P.12 @needs-vm a cer
   // The run's platform device (runner-1) for the entitlement step; the new one gets more free capacity (no memory
   // reserve), so the browser's first candidate is the new device (03-api.md section 4.5: online, then free memory).
   const shared = await platformDevice(orchestrator);
-  const RUNNER = (await spawnRunner(orchestrator, { pool_size: 1, memory_reserve_mib: 0 })).name;
+  const RUNNER = (await spawnRunner(orchestrator, { memory_reserve_mib: 0 })).name;
   try {
     // Operator invitation, platform enrollment (pending), certification.
     const invitation = await invite(orchestrator, 'device');
@@ -81,7 +80,6 @@ test('@E2E-05 @R-0.5 @R-1.3 @R-1.12 @R-3.4 @R-5.5 @R-P.5 @R-P.12 @needs-vm a cer
     await expectDevice(orchestrator, device, { state: 'pending_certification' });
     expect(await operator(orchestrator, ['certify-pending', '--device', device])).toContain(`certified ${device}`);
     await expectDevice(orchestrator, device, { state: 'active', online: true });
-    await poolReady(orchestrator, 1);
     await expect
       .poll(
         async () => {

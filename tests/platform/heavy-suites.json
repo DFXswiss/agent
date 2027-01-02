@@ -1751,10 +1751,8 @@
         "tests/platform/runner/vm/test_placement*",
         "tests/platform/runner/vm/test_density*",
         "tests/platform/runner/vm/test_preferred*",
-        "tests/platform/runner/vm/test_warm*",
         "tests/platform/runner/vm/test_room*",
-        "tests/platform/runner/vm/test_subagent_placement*",
-        "tests/platform/runner/vm/test_restart*"
+        "tests/platform/runner/vm/test_subagent_placement*"
       ]
     },
     {
@@ -3111,8 +3109,7 @@
       "web/tests/ui/platform-fleet-charts.test.tsx"
     ],
     "web/src/core/platform/fleet-view.ts": [
-      "web/tests/core/platform/fleet-view.test.ts",
-      "web/tests/ui/platform-fleet.test.tsx"
+      "web/tests/core/platform/fleet-view.test.ts"
     ],
     "web/src/core/platform/fleet.ts": [
       "web/tests/core/platform/fleet.test.ts"
@@ -3256,7 +3253,7 @@
     {
       "tests": [
         "tests/platform/runner/prompts/test_vm_resume.py::test_a_follow_up_after_an_idle_suspend_is_answered_with_resume",
-        "tests/platform/runner/sessions/test_vm_session.py::test_real_session_in_a_pool_vm_reaches_working"
+        "tests/platform/runner/sessions/test_vm_session.py::test_real_session_in_the_workgroups_vm_reaches_working"
       ],
       "reason": "marker `vm`: needs real Lima VMs on a runner device"
     },

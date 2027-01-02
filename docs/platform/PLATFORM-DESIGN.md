@@ -41,8 +41,8 @@ sees confidential content** (KONZEPT §5, [ADR-003](adr/003-zero-knowledge-hub.m
 - **Sessions are sandboxed twice**: Claude Code managed settings with HTTP hooks, and an OS layer (own UID, systemd
   unit, Landlock, noexec, nftables) inside a per-workgroup Lima VM ([ADR-008](adr/008-session-isolation-in-shared-vm.md),
   [ADR-044](adr/044-session-token-peer-binding.md)).
-- **Start below ten seconds** from a warm pool of golden-image clones ([ADR-009](adr/009-vm-start-under-ten-seconds.md),
-  [ADR-029](adr/029-m0-measurements-and-live03.md)).
+- **Start below ten seconds** from a clone of the golden image made on demand ([ADR-009](adr/009-vm-start-under-ten-seconds.md),
+  [ADR-029](adr/029-m0-measurements-and-live03.md), [ADR-5856](adr/5856-no-warm-vm-pool.md)).
 - **Every action is formal and auditable**: operations with formal checks and idempotency
   ([ADR-012](adr/012-operations-contracts-and-idempotency.md), [ADR-041](adr/041-runner-operation-pipeline.md)),
   append-only audit and read log, stored terminal ([ADR-016](adr/016-stored-read-only-terminal.md), recording removed by E-46, read-only rule removed by E-52).
@@ -64,7 +64,7 @@ sees confidential content** (KONZEPT §5, [ADR-003](adr/003-zero-knowledge-hub.m
 - Component: Runner
   - Repository / path: `src/agent_runner/`
   - Runs on: runner device (macOS, LaunchDaemon)
-  - Responsibility: identity and enrollment, scope keys, outbox/inbox sync, reconcile, VM pool and lifecycle, sessions, prompt delivery, operations (GitHub REST, subagents), credentials and model access, metrics ([05 §1–§3, §6, §10–§14](spec/05-runner.md), ADR-013, ADR-022, ADR-028, ADR-030–ADR-041)
+  - Responsibility: identity and enrollment, scope keys, outbox/inbox sync, reconcile, VM lifecycle, sessions, prompt delivery, operations (GitHub REST, subagents), credentials and model access, metrics ([05 §1–§3, §6, §10–§14](spec/05-runner.md), ADR-013, ADR-022, ADR-028, ADR-030–ADR-041)
 - Component: Guest agent
   - Repository / path: `src/agent_guest/` (stdlib only; the boot key of its control process uses the pinned `cryptography` wheel, ADR-538 §3)
   - Runs on: each Lima VM
@@ -118,8 +118,8 @@ residual risks: [04 §9](spec/04-crypto.md#9-threat-model).
    method of the user's choice (passkey with PRF or with a passphrase, email and password, key file) → one slot of the
    same identity bundle → accept → private organization or join.
 2. **First task** ([05 §6](spec/05-runner.md#6-session-lifecycle), [06 §4](spec/06-web.md)): the browser encrypts the
-   prompt and `task.meta`; the hub creates task and session, picks a device and hints it; the runner verifies, takes a
-   pool VM, starts the sandboxed Claude Code and delivers the prompt; transitions stream to the countdown.
+   prompt and `task.meta`; the hub creates task and session, picks a device and hints it; the runner verifies, clones a
+   VM, starts the sandboxed Claude Code and delivers the prompt; transitions stream to the countdown.
 3. **Operation** ([03 §8–§9](spec/03-api.md)): session → guest (syntax) → runner (formal checks, dedupe tag) → hub
    (rights, limits, duplicates, record) → runner executes → encrypted result to hub and session.
 4. **Whiteboard entry with notification** ([05 §9](spec/05-runner.md#9-pings-adr-020)): encrypted entry → content-free

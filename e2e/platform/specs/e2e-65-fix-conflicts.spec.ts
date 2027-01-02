@@ -48,7 +48,6 @@ import {
   mainSessions,
   onboard,
   platformDevice,
-  poolReady,
   sendPrompt,
   taskBodies,
   uuid,
@@ -295,7 +294,6 @@ test('@E2E-65 @needs-vm "Fix conflicts" lets the same session merge the base int
   await orchestrator.loadScenario('model', scenario);
   await seedGitHub(orchestrator, world());
   await platformDevice(orchestrator);
-  await poolReady(orchestrator);
   await authenticator('platform');
   const onboarded = await onboard(page, orchestrator, NAME);
   await connectGitHub(page, orchestrator, LOGIN);

@@ -7,11 +7,9 @@
 //
 // Preparation: the workgroup VMs the earlier specs of the iteration left running are stopped first (`/perf/quiesce`),
 // then the device's VM memory budget and its free RAM must hold the 30 VMs (07-testing.md section 7,
-// 05-runner.md section 3.4). The warm pool (fixed at 1) is full, so 29 sessions take the clone path at the same time.
+// 05-runner.md section 3.4). All 30 sessions take the clone path at the same time.
 //
-// Also measured here (AUD-01, PFM-01): A-30 – two first tasks: the first empties the pool, the second needs a clone
-// within two seconds: the second one's estimate must already be the clone path's (the runner's early heartbeat), and the
-// estimates of the burst of 30 are recorded against the path each session took; B-20 – membership appends
+// Also measured here (AUD-01, PFM-01): the estimates of the burst of 30 are recorded; B-20 – membership appends
 // (`POST /v1/orgs/{org}/log`, the org row `FOR UPDATE`) idle and while 30 sessions push terminal events into the same
 // org (`FOR SHARE` on that row), then all 30 sessions are stopped at once while 29 of them still write, with the hub's
 // refusals (429/5xx) and PostgreSQL's deadlocks of the window. (B-19, the terminal storage, went with the terminal
@@ -20,7 +18,7 @@ import { expect, test } from '../fixtures/test.ts';
 import { navigate, runnerCli } from '../fixtures/identity.ts';
 import { onboard, platformDevice, uuid } from '../fixtures/platform.ts';
 import { PageUser } from '../../../web/e2e/helpers/user.ts';
-import { CLONE_ESTIMATE_MS, evaluate, PROMPT, scenario } from './measure.ts';
+import { evaluate, PROMPT, scenario } from './measure.ts';
 import {
   EVENTS,
   type Evaluation,
@@ -35,10 +33,6 @@ import { assignPlatformDevice, failedStatus, hubLog, load, paced, probeWhile, se
 
 /** Workgroups with one session each (07-testing.md section 2.2); `E2E_PERF_PARALLEL` only for trial runs. */
 const PARALLEL = Number(process.env.E2E_PERF_PARALLEL ?? '30');
-/** Workgroups of the A-30 probe: the first empties the pool of 1, the second needs a clone. */
-const PROBE = 2;
-/** The runner's warm pool, fixed at 1 (ADR-009 addendum). */
-const POOL = 1;
 /** Membership appends idle and under load (B-20). */
 const APPENDS = 10;
 /** Responsiveness bounds (p95 and maximum): hub health and the runner's CLI status. */
@@ -65,7 +59,6 @@ interface Started {
 
 interface Capacity {
   readonly memory_free_mib: number;
-  readonly pool_ready: number;
 }
 
 test.describe.configure({ mode: 'serial' });
@@ -79,7 +72,7 @@ test('@PERF-05 @needs-vm 30 workgroups start one session each at once: all work,
   test.skip(e2e.topology !== 't1', 'PERF-05 measures the runner device alone (T1, 07-testing.md section 2.2)');
   test.setTimeout(3_600_000);
   await tapStream(page);
-  await orchestrator.loadScenario('model', scenario(PARALLEL + PROBE));
+  await orchestrator.loadScenario('model', scenario(PARALLEL));
   const device = await platformDevice(orchestrator);
   const quiesced = await orchestrator.call<{ running_before: number; seconds: number }>('POST', '/perf/quiesce', {});
   console.log(`quiesce: ${JSON.stringify(quiesced)}`);
@@ -87,30 +80,21 @@ test('@PERF-05 @needs-vm 30 workgroups start one session each at once: all work,
   const capacity = async () =>
     (
       await orchestrator.hubQuery<Capacity>(
-        `SELECT (capacity->>'memory_free_mib')::int AS memory_free_mib, (capacity->>'pool_ready')::int AS pool_ready
-           FROM hub.device WHERE id = '${uuid(device)}'`,
+        `SELECT (capacity->>'memory_free_mib')::int AS memory_free_mib FROM hub.device WHERE id = '${uuid(device)}'`,
       )
     )[0]!;
   const runnerName = 'runner-1';
-  const poolFull = async () => {
-    await expect
-      .poll(async () => (await orchestrator.pool())[runnerName]?.ready ?? 0, { timeout: 300_000, intervals: [1000] })
-      .toBe(POOL);
-    await expect.poll(async () => (await capacity()).pool_ready, { timeout: 60_000, intervals: [500] }).toBe(POOL);
-  };
 
   await authenticator('platform');
   const { org, recoveryCode } = await onboard(page, orchestrator, 'Perf parallel');
   const user = await PageUser.open(page, recoveryCode);
   const workgroups: string[] = [];
-  for (let n = 1; n <= PROBE + PARALLEL; n += 1)
+  for (let n = 1; n <= PARALLEL; n += 1)
     workgroups.push(await paced(() => user.createWorkgroup(org, `Parallel workgroup ${n}`)));
   for (const wg of workgroups) await paced(() => assignPlatformDevice(user, org, wg, device));
-  // The set-up of 33 workgroups spends the browser session's request budget (600 per minute, 03-api.md section 1):
-  // let it refill before the measured tasks, so neither the A-30 probe nor the burst meets `429`.
+  // The set-up of the workgroups spends the browser session's request budget (600 per minute, 03-api.md section 1):
+  // let it refill before the measured tasks, so the baseline below does not meet `429`.
   await new Promise((resolve) => setTimeout(resolve, BUDGET_REFILL_MS));
-  const probeGroups = workgroups.slice(0, PROBE);
-  const burstGroups = workgroups.slice(PROBE);
   const sessionsOf = async (tasks: readonly string[]) =>
     orchestrator.hubQuery<Started>(
       `SELECT t.id::text AS task_id, s.id::text AS session_id, s.state, s.first_working_at IS NOT NULL AS working,
@@ -119,38 +103,14 @@ test('@PERF-05 @needs-vm 30 workgroups start one session each at once: all work,
         WHERE t.id IN (${tasks.map((task) => `'${uuid(task)}'`).join(', ')}) ORDER BY t.created_at`,
     );
 
-  // A-30: the first task takes the pool VM; once the runner reports the pool empty, a second task within 2 s.
-  await poolFull();
-  const probeTasks: string[] = [];
-  for (const wg of probeGroups.slice(0, POOL))
-    probeTasks.push((await paced(() => user.createTasks(org, wg, [PROMPT])))[0]!);
-  await expect
-    .poll(async () => (await orchestrator.pool())[runnerName]?.ready ?? -1, { timeout: 30_000, intervals: [100] })
-    .toBe(0);
-  const emptied = performance.now();
-  await new Promise((resolve) => setTimeout(resolve, 1_000));
-  probeTasks.push((await user.createTasks(org, probeGroups[POOL]!, [PROMPT]))[0]!);
-  const probeAfterMs = performance.now() - emptied;
-  await expect
-    .poll(async () => (await sessionsOf(probeTasks)).filter((row) => row.working).length, { timeout: 180_000 })
-    .toBe(PROBE);
-  const probeEstimates = (await sessionsOf(probeTasks)).map((row) => row.estimate_ms);
-  console.log(
-    `A-30 probe: second task ${Math.round(probeAfterMs)} ms after the pool emptied, estimates ${probeEstimates}`,
-  );
-  expect(probeEstimates[POOL], 'estimate of a first task after the pool emptied').toBe(CLONE_ESTIMATE_MS);
-  await evaluate(orchestrator, 'A-30 pool emptied', probeTasks, PARALLEL_CEILING_S);
-
   // Budget and free RAM for the burst.
-  await poolFull();
   const before = await load(orchestrator, 'before the PERF-05 burst');
   expect(before.vms, 'Lima on the runner device').not.toBeNull();
   const vms = before.vms!;
   expect(
-    vms.running_memory_mib + (PARALLEL - POOL) * vms.vm_memory_mib,
+    vms.running_memory_mib + PARALLEL * vms.vm_memory_mib,
     'running VM memory plus the burst within the VM memory budget',
   ).toBeLessThanOrEqual(vms.budget_mib);
-  // The free RAM counts what the warm pool VM gives back (05-runner.md section 3.4), so it must hold all of them.
   expect((await capacity()).memory_free_mib, 'free RAM for the burst').toBeGreaterThanOrEqual(
     PARALLEL * vms.vm_footprint_mib,
   );
@@ -188,7 +148,7 @@ test('@PERF-05 @needs-vm 30 workgroups start one session each at once: all work,
   let appendRetries = 0;
   try {
     const sent = performance.now();
-    const tasks = (await Promise.all(burstGroups.map((wg) => user.createTasks(org, wg, [PROMPT])))).map(
+    const tasks = (await Promise.all(workgroups.map((wg) => user.createTasks(org, wg, [PROMPT])))).map(
       (ids) => ids[0]!,
     );
     const sentMs = performance.now() - sent;

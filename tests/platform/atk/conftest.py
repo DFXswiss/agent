@@ -27,8 +27,8 @@ Environment of a real run (set by ``scripts/run-atk.sh``):
 production golden: an SSH reverse tunnel per VM binds the relay port on the guest's loopback (ADR-034). A production
 golden runs mode ``hooks`` only: the hook fault switch exists only in TEST_MODE (ADR-036).
 
-One VM per mode is provisioned with the runner's pool provisioning (``agent_runner.vm.pool.Provisioner``: clone,
-start with the control token parameter, health, sandbox self-test). The clone carries one extra Lima provisioning
+One VM per mode is provisioned with the runner's clone provisioning (``agent_runner.vm.pool.Provisioner``: clone,
+start with the control token parameter, health). The clone carries one extra Lima provisioning
 step (``EVIDENCE_SUDO``) that gives the Lima default user ``sudo`` for the evidence collection (production gives that
 user root only on a device with ``GUEST_OPERATOR_ROOT=on``, ADR-465 section 6 and its addendum; the suite's
 ``VmSettings`` leave it off, the restricted rule of an organisation device); the boot hardening still runs and
@@ -172,11 +172,11 @@ def required(name: str) -> str:
 
 
 async def provision(lima: Lima, golden: str, home: Path, index: int) -> LimaVm:
-    settings = VmSettings(cpus=4, memory_mib=8192, disk_gib=20, pool_size=0, memory_reserve_mib=0, vm_idle_seconds=3600)
+    settings = VmSettings(cpus=4, memory_mib=8192, disk_gib=20, memory_reserve_mib=0, vm_idle_seconds=3600)
     env = VmEnv(lima=lima, db=None, settings=settings, tokens=TokenStore(home), physical_mib=lambda: 0)
     token = secrets.token_urlsafe(32)
     vm_id = f"vm-{secrets.token_hex(4)}"
-    name = await Provisioner(env).create(GoldenRef("atk", golden), vm_id=vm_id, token=token, pool=True)
+    name = await Provisioner(env).create(GoldenRef("atk", golden), vm_id=vm_id, token=token)
     directory = await env.instance_dir(name)
     return LimaVm(lima, name, vm_id, token, os.path.join(directory, "sock", "agent-guest.sock"), directory)
 
@@ -236,7 +236,6 @@ async def run_suite(out: Path) -> dict[str, Any]:
             ]
             plans = {mode: [*attacks, *every, *(hooks_only if mode == "hooks" else [])] for mode in modes}
             outcomes = await asyncio.gather(*(run_mode(d, plans[d.mode], on_result=record) for d in drivers))
-            pool = {driver.mode: driver.pool_selftest for driver in drivers}
     finally:
         log.close()
         dispatcher.stop()
@@ -252,7 +251,6 @@ async def run_suite(out: Path) -> dict[str, Any]:
     summary = {
         "verdicts": verdicts,
         "os_probe": probes,
-        "pool_selftest": {mode: {"ok": data.get("ok")} for mode, data in pool.items()},
         "unknown_dispatch": dispatcher.unknown,
         "seconds": {f"{r.verdict.attack_id}/{r.verdict.mode}": r.seconds for r in results},
         "redteam": redteam_reports,

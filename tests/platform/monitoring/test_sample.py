@@ -43,7 +43,8 @@ def test_writes_every_metric_like_the_runner(tmp_path: Path) -> None:
     # + the requests by whether their owner's webhooks are live (ADR-2032 S0)
     # - the moved-target counter, which left the runner (ADR-1316 P9b)
     # - the total and the free VM slots of the device (contracts/changes/VM-SLOTS.md)
-    assert len(names) == 113
+    # - the reserve VMs of the device (contracts/changes/ADR-5856.md)
+    assert len(names) == 112
     assert 'agent_runner_store_connections_retired_total{pool="agent-runner"} 3' in text
     assert 'agent_runner_hub_requests_in_flight{lane="control"} 2' in text
     assert 'agent_runner_hub_connections_max{lane="bulk"} 8' in text

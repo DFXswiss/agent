@@ -36,7 +36,7 @@ retire, row)` says whether it may move (`Verdict.holds` empty) and which paused 
 A VM set aside after a failed restart (`runner.vm_broken`, HOT-34) is never visited: it keeps its disk for the
 analysis, and its paused sessions move with their next prompt (`vm.lifecycle`).
 
-`GoldenSwitch.run_pass()` (task `vm-pool`, after every refill) visits the outdated VMs - the ones a member asked for
+`GoldenSwitch.run_pass()` (task `vm-upkeep`) visits the outdated VMs - the ones a member asked for
 (`request`, from the desired state's `vm_switch`, section 5) first, then by VM ID - each held by a
 claim (`vm.claims`), so no session start chooses the VM meanwhile (one a start works on now waits for the next pass):
 
@@ -67,7 +67,7 @@ claim (`vm.claims`), so no session start chooses the VM meanwhile (one a start w
 4. the stopped VM without a paused session to carry over (`Verdict.sessions` empty) is deleted without a successor
    (`VmManager.retire_for_switch`, `vm_state` `deleted` without `replaced_by`, `vm.golden_retired {vm_id,
    golden_version}` with the golden it was on): nothing waits for a VM, and the workgroup's next session start makes a
-   VM of the newest golden as for a new workgroup. Otherwise the new VM - a pool VM of the newest golden, else a clone
+   VM of the newest golden as for a new workgroup. Otherwise the new VM - a clone of the newest golden
    (no other workgroup's VM is stopped for it) - is assigned, the switch recorded (`runner.golden_switch`) and the new
    VM stopped again unless a session lives on it (`replacement` with `running` False: none of the paused sessions runs
    before its next prompt); only then the old VM is deleted (`vm_state` `deleted` with `replaced_by`). So a switch
@@ -266,7 +266,7 @@ class GoldenSwitch:
         self.requested = wanted
         self._loaded = True
         if new:
-            self.manager.wake_refill()
+            self.manager.wake_upkeep()
 
     async def run_pass(self) -> list[str]:
         """Visit every outdated VM once; returns the IDs of the VMs replaced or retired (step 4)."""

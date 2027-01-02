@@ -3,7 +3,7 @@
 //
 // - `/platform/fleet` (`PlatformFleetScreen`), the landing page in the prototype's layout ("Fleet"): the card of tiles -
 //   first how much of the platform is still free (`FreeCapacity.tsx`), then the devices per state (the hub's `summary.states`, the four adding up to its devices), active sessions (with the
-//   active VMs) and every VM (the inventory, with reserve, stopped and set aside, and the test VMs) -, the charts of the
+//   active VMs) and every VM (the inventory, with stopped and set aside ones, and the test VMs) -, the charts of the
 //   platform's free capacity and work over time (`FleetChartsSection.tsx`, open at load), the filters (sort, state,
 //   kind: the hub applies each on change; the search opens the full list, since only the client knows the sealed
 //   labels) and the card table of the devices: the device's own name with its hardware model below it, exactly one
@@ -18,7 +18,7 @@
 //   free capacity with the binding resource, CPU, memory and disk with their absolute values and the time of the
 //   measurement, its hardware sizes and their course over time (`DeviceResources.tsx`, `FleetChartsSection.tsx`), its
 //   further values (kind, version, uptime, last contact, network, the organizations it serves) and
-//   its VMs in the hub's six groups – agent VMs, reserve (pool), work VMs, CI VMs, stopped and set aside
+//   its VMs in the hub's six groups – agent VMs, work VMs, CI VMs, test run VMs, stopped and set aside
 //   (`runner.vm_broken`) –, each group closed unless it needs attention, with a filter by state; it reads the device
 //   and the first VMs of each group alone (`deviceTarget`), and the search over the VMs is on their list page. Each VM
 //   shows its state in words, size (vCPU / RAM / disk), actual CPU and memory, uptime, organization and workgroup,
@@ -71,6 +71,7 @@ import { meOrgs } from '../../../core/account/session';
 import { addressWith, SEARCH_KEY, SORT_KEY } from '../../../core/calm/query';
 import { OLDEST } from '../../../core/lists/view';
 import { netRates } from '../../../core/monitoring/overview';
+import { VM_STATES, vmStateKey } from '../../../core/monitoring/vm-state';
 import { labelUnnamedDevicesOnce } from '../../../core/org/device-names';
 import { DEVICE_PROFILE, memoryFigures } from '../../../core/org/devices';
 import type { DeviceRunnerVersion } from '../../../core/org/runner-version';
@@ -119,8 +120,6 @@ import {
   LANDING_SORTS,
   NUMERIC_SORTS,
   vmCount,
-  VM_STATES,
-  vmStateKey,
 } from '../../../core/platform/fleet-view';
 import { isRecord } from '../../../core/registry';
 import { orgEntry } from '../../../core/store/slices/orgs';
@@ -903,7 +902,7 @@ function Landing(props: {
                 })}
             />
           ))}
-          {/* the work the devices carry now, apart from the inventory of VMs beside it (pool, stopped and set aside
+          {/* the work the devices carry now, apart from the inventory of VMs beside it (stopped and set aside
               included): the hub's occupying sessions with its active VMs below them; from an older hub that sends
               neither a dash, not known, never zero */}
           <Tile
@@ -947,10 +946,6 @@ function Landing(props: {
             label={t('platform-fleet.figure.vms')}
             value={counts.vms}
             hint={hints(
-              // FLEET-ASSIGNMENT: the ready warm pool VMs of the online devices with a fresh report
-              fleet.hardware_total?.pool_ready == null
-                ? null
-                : t('platform-fleet.summary.pool-ready', { count: units.number(fleet.hardware_total.pool_ready) }),
               // FLEET-SUMMARY-TOTALS: the hub's test VMs of both kinds together, the figure the page had before the
               // one state; never added up here (E-58)
               counts.testVmsTotal === null
@@ -1668,7 +1663,7 @@ function VmRow({ item }: RowProps<VmItem>) {
 const ACTIVITY_TONE: Readonly<Record<string, Tone>> = { executing: 'busy', idle: 'good', starting: 'warn' };
 
 /** What a work, CI or test VM does now and, for a CI VM, the check it carries (the hub's `assignment`; the repository
- *  and pull request only as the hub names them). Nothing for an agent or pool VM or from an older hub. */
+ *  and pull request only as the hub names them). Nothing for an agent VM or from an older hub. */
 /** The pull request of a CI VM's check from the hub's `ci_pulls`, by the VM's ID and session (`ciPullKey`): a random
  *  VM ID may repeat, so a VM of another session with the same ID never shows this one's pull request. */
 const pullOf = (fleet: VmSource, vm: FleetVm): CiPull | null => {

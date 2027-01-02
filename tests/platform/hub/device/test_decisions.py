@@ -122,11 +122,27 @@ def test_the_most_specific_value_wins_and_a_withdrawn_override_falls_back(world:
     _write(fleet, "idle.session_s", None, device_id=UUID(device))
     assert _state(fleet, device)["idle"]["session_s"] == 1800
     # the platform default changes every device at once
-    _write(fleet, "pool.workvm", 0)
-    assert _state(fleet, device)["pool"]["workvm"] == _state(fleet, other)["pool"]["workvm"] == 0
+    _write(fleet, "idle.workvm_s", 900)
+    assert _state(fleet, device)["idle"]["workvm_s"] == _state(fleet, other)["idle"]["workvm_s"] == 900
     # rule E-66: every overwritten value is kept
     kept = fleet.rows("SELECT count(*) FROM hub.row_history WHERE table_name = 'device_decision'")[0][0]
     assert kept == 2  # the withdrawn override and the changed platform default
+
+
+def test_every_device_is_told_to_keep_no_reserve_whatever_is_stored(fleet: Fleet) -> None:
+    """contracts/changes/ADR-5856.md: `pool` is 0 and 0 for every device, although the defaults a migration stored (1
+    and 1) and an override of an earlier hub are still there (rule E-66)."""
+    device = _platform(fleet)
+    fleet.execute(
+        "INSERT INTO hub.device_decision (id, device_id, device_kind, field, value, updated_at)"
+        " VALUES (gen_random_uuid(), %s, NULL, 'pool.session', '1', now())",
+        device,
+    )
+    stored = fleet.rows(
+        "SELECT field, value FROM hub.device_decision WHERE field IN ('pool.session', 'pool.workvm') ORDER BY field"
+    )
+    assert stored == [("pool.session", 1), ("pool.session", 1), ("pool.workvm", 1)]
+    assert _state(fleet, device)["pool"] == {"session": 0, "workvm": 0}
 
 
 def test_only_a_value_of_the_device_itself_counts_as_set_by_a_person(fleet: Fleet) -> None:
@@ -315,7 +331,8 @@ def test_a_leaf_without_a_value_is_left_out(fleet: Fleet) -> None:
         ("idle.session_s", 59),
         ("idle.session_s", "1800"),
         ("idle.session_s", True),
-        ("pool.session", 2),
+        ("pool.session", 0),
+        ("pool.workvm", 1),
         ("workvm.max_size", 17),
         ("guest_operator_root", 1),
         ("browser.search_url", "https://search.example/?q=x"),

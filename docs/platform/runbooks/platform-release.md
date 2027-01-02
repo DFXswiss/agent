@@ -189,7 +189,7 @@ Before such a hub release the operator checks which devices still run an older r
 A device that stays on an older release meanwhile keeps working for every check gated on a feature; for a check that refuses without its field it gets `runner_outdated` (or its former code) for exactly the operations that need the newer runner.
 
 **A runner needs a hub at least of its own release once it reads the hub's decisions (ADR-820, runner version 19).**
-A runner of version 19 or later takes its former settings - VM sizes, idle and queue times, warm pools, checkpoint
+A runner of version 19 or later takes its former settings - VM sizes, idle and queue times, checkpoint
 limits, the browser's limits and operator root - only from the device state's `decisions`; it holds no default.
 Beside a hub without the field it leaves its running work alone and refuses new work (`decision_missing decisions`,
 `runner.alert decision_missing`), so the hub of the release goes first, as always.
@@ -724,7 +724,6 @@ Three rules prevent that:
   A slot account that was deleted looks like a lookup that failed, so it is `workvm_slots_busy` with `unknown` as well (§4).
 - **Proved after the update.**
   On every device with work VMs the running runner proves with `agent-runner workvm prove` that its network boundary holds, that a new work VM of one core is cloned, starts and answers, and that the boundary still holds beside it; then the VM must be gone.
-  A ready reserve VM does not count.
   This ends the phase `switch`, the phase `images` and every update of §2.4: `release.proof workvm=proven`.
   Without the proof the step is red with exit 4 (`workvm_proof_<cause>`, §4) and the new runner stays: a proof that fails takes no way back.
   The proof stays owed (`<base>/.workvm-unproven`): every later plan of the device says `host=do` until its runner proved it.

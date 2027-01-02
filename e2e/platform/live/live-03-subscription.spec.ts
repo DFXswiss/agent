@@ -11,7 +11,7 @@
 import { expect, test } from '../fixtures/test.ts';
 import { chooseModelAccess, expectNoCredentialLeak, mainUsage } from '../fixtures/model.ts';
 import { openAllSubscriptions } from '../fixtures/nav.ts';
-import { home, onboard, platformDevice, poolReady, sendPrompt, uuid } from '../fixtures/platform.ts';
+import { home, onboard, platformDevice, sendPrompt, uuid } from '../fixtures/platform.ts';
 import { depositCredential, required, writeResult } from './helpers.ts';
 
 const MODEL = 'claude-haiku-5-5';
@@ -32,7 +32,6 @@ test('@LIVE-03 @R-4.2 @R-6.5 @R-14.4 @R-P.6 @R-P.10 @live @needs-vm subscription
   const results: Record<string, unknown> = { test: 'LIVE-03', model: MODEL };
   try {
     await platformDevice(orchestrator);
-    await poolReady(orchestrator);
     await authenticator('platform');
     const onboarded = await onboard(page, orchestrator, 'Ada Live03');
     const userId = await depositCredential(page, onboarded.recoveryCode, 'claude_subscription', {

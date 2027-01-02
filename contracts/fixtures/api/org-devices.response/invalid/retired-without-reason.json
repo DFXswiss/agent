@@ -10,7 +10,6 @@
       "capacity": {
         "vm_memory_budget_mib": 65536,
         "vm_memory_used_mib": 0,
-        "pool_ready": 0,
         "cpus": 18,
         "memory_total_mib": 131072,
         "disk_free_mib": 500000,

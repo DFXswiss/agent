@@ -303,38 +303,6 @@ def test_an_explicit_request_that_left_the_queue_holds_the_task_vm_until_it_answ
     assert states(world) == {"task": "running"}
 
 
-def test_an_explicit_request_handed_a_pool_vm_holds_the_task_vm_until_it_answered(world: World) -> None:
-    """Review 1 of #604 at e3614d1: with the queue empty a request takes a ready pool entry without a waiter in the
-    queue; while the entry's health is checked nothing held the row, so a release of another main session deleted it.
-    Now the request holds the scope's VM until it answered."""
-    world.settings = dataclasses.replace(world.settings, pool_size=1)
-    live_session(world, OTHER)
-    seen: list[Any] = []
-
-    async def body(vms: WorkVms) -> tuple[Any, ...]:
-        await vms.pool_pass()
-        from_pool = vms._from_pool
-
-        async def hands_over(*args: Any, **kwargs: Any) -> Any:
-            vm = await from_pool(*args, **kwargs)
-            assert vm is not None  # the ready entry of the pool
-            seen.append((vm.state, list(vms.queue), dict(vms.starting)))
-            seen.append(await vms.release(session(), {}))
-            return vm
-
-        vms._from_pool = hands_over  # type: ignore[method-assign]
-        answered = await vms.request(session(OTHER), {"cpus": 4})
-        return answered, dict(vms.requesting)
-
-    answered, requesting = world.run(body)
-    idle, refused = seen
-    assert idle == ("running", [], {})  # handed over without a waiter or an implicit start
-    assert refused == {"released": False, "workvm_id": answered["workvm_id"], "in_use": True}
-    assert answered["state"] == "running"
-    assert requesting == {}
-    assert states(world) == {"task": "running"}
-
-
 async def stopped_task_vm(vms: WorkVms) -> str:
     """The task VM of the main session, stopped (`idle`) with its disk."""
     task_vm = await vms.request(session(), {"cpus": 4})
@@ -513,55 +481,6 @@ async def open_browser(vms: WorkVms) -> Browsers:
         )
     )
     return browsers
-
-
-def test_the_pool_pass_changes_nothing_while_the_volume_is_away(world: World) -> None:
-    """With the volume away no image is offered: every warm pool entry would look outdated and go, its deletion counted
-    as done while its disk stays. The entries stay, no instance is deleted, and a set wish for a refill is cleared (the
-    daemon round would loop without its wait); with the volume back the pool fills as before."""
-    world.settings = dataclasses.replace(world.settings, pool_size=2)
-
-    async def body(vms: WorkVms) -> tuple[int, list[str], int, list[str], bool, int, int]:
-        started = await vms.pool_pass()
-        pooled = [entry.lima_name for entry in await records.pool(vms.deps.db)]
-        world.volume = False
-        vms.pool_wanted.set()
-        held = await vms.pool_pass()
-        kept = [entry.lima_name for entry in await records.pool(vms.deps.db)]
-        wanted = vms.pool_wanted.is_set()
-        world.volume = True
-        return started, pooled, held, kept, wanted, await vms.pool_pass(), len(await records.pool(vms.deps.db))
-
-    started, pooled, held, kept, wanted, refilled, entries = world.run(body)
-    assert (started, held, wanted) == (1, 0, False)
-    assert kept == pooled
-    assert len(pooled) == 1
-    assert not any(operation == "delete" for operation, _slot in world.calls)
-    assert set(pooled) <= set(world.instances)  # their disks are still there
-    assert (refilled, entries) == (1, 2)  # with the volume back the pool fills again
-
-
-def test_giving_way_keeps_the_pool_entries_while_the_volume_is_away(world: World) -> None:
-    """`capacity.reclaim` (a workgroup VM needs room) makes the work VMs give way (`WorkVms.give_way`): with the volume
-    away the deletion of a warm pool entry would count as done while its disk stays, so the entries stay; with the
-    volume back they give their room as before."""
-    world.settings = dataclasses.replace(world.settings, pool_size=1)
-
-    async def body(vms: WorkVms) -> tuple[list[str], int, list[str], bool, int, int]:
-        await vms.pool_pass()
-        pooled = [entry.lima_name for entry in await records.pool(vms.deps.db)]
-        world.volume = False
-        held = await vms.give_way(100_000)
-        kept = [entry.lima_name for entry in await records.pool(vms.deps.db)]
-        deleted = any(operation == "delete" for operation, _slot in world.calls)
-        world.volume = True
-        return pooled, held, kept, deleted, await vms.give_way(100_000), len(await records.pool(vms.deps.db))
-
-    pooled, held, kept, deleted, released, entries = world.run(body)
-    assert len(pooled) == 1
-    assert (held, kept, deleted) == (0, pooled, False)
-    assert (released > 0, entries) == (True, 0)  # with the volume back the entry gives its room
-    assert any(operation == "delete" for operation, _slot in world.calls)
 
 
 def test_the_credit_passes_change_nothing_while_the_volume_is_away(world: World) -> None:
@@ -1575,79 +1494,6 @@ def test_a_resume_whose_instance_is_gone_with_the_volume_in_place_deletes_it(wor
     assert got["workvm_id"] != vm_id
     assert old is None or old.state == "deleted"
     assert not any("deletion_held step=resume" in line for line in world.logs)
-
-
-def test_a_resume_gives_no_pool_entry_back_while_the_volume_is_away(world: World) -> None:
-    """The volume goes while the resume waits in the queue: the deletion of a ready pool entry would count as done
-    while its disk stays, so the entry stays until the volume is back."""
-    world.settings = dataclasses.replace(world.settings, pool_size=1)
-    seen: list[tuple[list[str], bool]] = []
-
-    async def body(vms: WorkVms) -> tuple[str, list[str], dict[str, Any]]:
-        vm_id = await stopped_task_vm(vms)
-        await vms.pool_pass()
-        pooled = [entry.lima_name for entry in await records.pool(vms.deps.db)]
-        fits = vms._fits
-
-        def back(world: World) -> None:  # the volume is back for the next look in the queue
-            world.volume = True
-
-        async def judged(*args: Any, **kwargs: Any) -> tuple[bool, int]:
-            if not seen:  # the first look in the queue: the volume went after `_resume` found it in place
-                seen.append(([], False))
-                world.volume = False
-                world.on_sleep = back
-                return False, world.free_mib
-            if len(seen) == 1:
-                entries = [entry.lima_name for entry in await records.pool(vms.deps.db)]
-                seen.append((entries, any(operation == "delete" for operation, _slot in world.calls)))
-            return await fits(*args, **kwargs)
-
-        vms._fits = judged  # type: ignore[method-assign]
-        return vm_id, pooled, await vms.request(session(), {"cpus": 4})
-
-    vm_id, pooled, resumed = world.run(body)
-    assert len(pooled) == 1
-    assert seen[1] == (pooled, False)  # the entry stayed while the volume was away
-    assert resumed["workvm_id"] == vm_id
-    assert states(world) == {"task": "running"}
-
-
-def test_a_new_start_gives_no_pool_entry_back_while_the_volume_is_away(world: World) -> None:
-    """Review 2 of #742: the queue of a new start had no such guard. The volume goes while a request the pool cannot
-    serve (a large VM) waits in the queue: the ready pool entry stays until the volume is back."""
-    world.settings = dataclasses.replace(world.settings, pool_size=1)
-    seen: list[tuple[list[str], bool]] = []
-
-    async def body(vms: WorkVms) -> tuple[list[str], dict[str, Any], list[str]]:
-        await vms.pool_pass()
-        pooled = [entry.lima_name for entry in await records.pool(vms.deps.db)]
-        fits = vms._fits
-
-        def back(world: World) -> None:  # the volume is back for the next look in the queue
-            world.volume = True
-
-        async def judged(*args: Any, **kwargs: Any) -> tuple[bool, int]:
-            if not seen:  # the first look in the queue: the volume went after the request found it in place
-                seen.append(([], False))
-                world.volume = False
-                world.on_sleep = back
-                return False, world.free_mib
-            if len(seen) == 1:
-                entries = [entry.lima_name for entry in await records.pool(vms.deps.db)]
-                seen.append((entries, any(operation == "delete" for operation, _slot in world.calls)))
-            return await fits(*args, **kwargs)
-
-        vms._fits = judged  # type: ignore[method-assign]
-        started = await vms.request(session(), {"cpus": 8})
-        return pooled, started, [entry.lima_name for entry in await records.pool(vms.deps.db)]
-
-    pooled, started, left = world.run(body)
-    assert len(pooled) == 1
-    assert seen[1] == (pooled, False)  # the entry stayed while the volume was away
-    assert (started["created"], started["cpus"]) == (True, 8)
-    assert left == pooled  # and the start needed no room of it once the volume was back
-    assert states(world) == {"task": "running"}
 
 
 @pytest.mark.parametrize("by", ["request", "call"])

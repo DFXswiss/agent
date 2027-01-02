@@ -223,7 +223,6 @@ def capacity(total: int, used: int, free: int) -> dict[str, Any]:
         "vm_memory_used_mib": used,
         "vm_slots_total": total,
         "vm_slots_free": free,
-        "pool_ready": 0,
     }
 
 

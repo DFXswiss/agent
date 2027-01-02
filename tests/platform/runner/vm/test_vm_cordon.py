@@ -36,7 +36,7 @@ from .test_choice import add_row, rows_only
 from .test_golden_switch import Checkpoints
 from .test_golden_switch_store import StoreHook, accept, context_row
 from .test_lifecycle import ensure, stop_vm_of
-from .test_placement import FULL, ROOM, measured, new_session, placements, sessions, set_state, settings
+from .test_placement import FULL, ROOM, measured, new_session, placements, sessions, set_state
 from .test_preferred_room import alerts, complete, paused, resume_bond, two_vms
 from .test_vm_replace import lose, replace, request, running_vm
 
@@ -49,7 +49,6 @@ def cordon(harness: Harness, vm_id: str) -> None:
 
 def with_golden(harness: Harness) -> None:
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
 
 
 # -- new tasks ----------------------------------------------------------------------------------------------------
@@ -508,8 +507,9 @@ def test_the_cordon_survives_a_restart_of_the_runner_and_ends_with_the_vm(harnes
 
 
 def test_only_live_shared_workgroup_vms_count_as_closed(harness: Harness) -> None:
-    """`records.cordoned` and `prune_cordons`: a row of a deleted VM, of a VM made for one task, of a pool VM or of no
-    VM at all counts no more and goes at the next pass; a live workgroup VM keeps its cordon."""
+    """`records.cordoned` and `prune_cordons`: a row of a deleted VM, of a VM made for one task, of a reserve VM an
+    earlier runner left or of no VM at all counts no more and goes at the next pass; a live workgroup VM keeps its
+    cordon."""
 
     async def body(manager: VmManager) -> Any:
         for vm_id, state in (("vm-00000001", "running"), ("vm-00000002", "deleted"), ("vm-00000003", "stopped")):
@@ -596,7 +596,7 @@ def test_the_commands_close_and_open_a_vm_and_say_what_lives_there(command: Any,
     # a requested replacement keeps the VM closed after `uncordon`
     sql("INSERT INTO runner.vm_replace_request (vm_id, requested_at) VALUES ('vm-0000000a', %s)", datetime.now(UTC))
     assert command("uncordon", "vm-0000000a")[1] == f"runner.vm.uncordon vm_id=vm-0000000a state=replace {counts}\n"
-    # refused like `vm replace`: a pool VM, a VM made for one task, a deleted VM, an unknown VM
+    # refused like `vm replace`: a reserve VM, a VM made for one task, a deleted VM, an unknown VM
     for action in ("cordon", "uncordon"):
         for vm_id in ("vm-0000000b", "vm-0000000c", "vm-0000000d", "vm-0000ffff"):
             assert command(action, vm_id) == (1, "", f"runner.error code=vm_not_replaceable name={vm_id}\n")

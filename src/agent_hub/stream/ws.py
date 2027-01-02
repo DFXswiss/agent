@@ -64,7 +64,7 @@ UNSUPPORTED = 1003
 TOO_LARGE = 1009
 INTERNAL = 1011
 RESTART = 1012
-CAPACITY_KEYS = frozenset({"vm_memory_budget_mib", "vm_memory_used_mib", "pool_ready"})
+CAPACITY_KEYS = frozenset({"vm_memory_budget_mib", "vm_memory_used_mib"})
 OPTIONAL_CAPACITY_KEYS = frozenset(
     {
         "cpus",
@@ -85,7 +85,6 @@ OPTIONAL_CAPACITY_KEYS = frozenset(
         "vms_queued",
         "workvm_disk_room_mib",
         "workvm_disk_reclaim_mib",
-        "workvm_disk_pool_mib",
         "workvm_disk_max_mib",
         "workvm_disk_base_mib",
         "disk_container_free_mib",
@@ -93,7 +92,6 @@ OPTIONAL_CAPACITY_KEYS = frozenset(
         "disk_container_size_mib",
         "disk_work_free_mib",
         "disk_work_growth_mib",
-        "vm_pool_cpus",
         "disk_measured_s",
         *LOAD_KEYS,
     }
@@ -112,6 +110,9 @@ DROPPED_CAPACITY_KEYS = frozenset(
         "vm_slots_free",
         "sessions_per_vm",
         "vms_max",
+        "pool_ready",
+        "vm_pool_cpus",
+        "workvm_disk_pool_mib",
     }
 )
 """Counters the hub accepts and drops: they are checked as counters, then neither stored nor served nor read.
@@ -124,7 +125,10 @@ The two expected disk figures were sent by a runner of 2026-12-26 only and decid
 (contracts/changes/DISK-FREE.md): a device that runs it stays connected.
 
 The four counts of VMs and sessions are sent by a runner before contracts/changes/VM-SLOTS.md: a device's capacity is
-its RAM, CPU and disk, never a number of VMs. They leave this set and the contract once no device sends them."""
+its RAM, CPU and disk, never a number of VMs. They leave this set and the contract once no device sends them.
+
+The last three are sent by a runner before contracts/changes/ADR-5856.md: no device keeps a VM before a request. They
+leave this set and the contract once no device sends them."""
 
 SESSION_STATES = frozenset(
     {
@@ -177,7 +181,7 @@ def parse_heartbeat(text: str) -> dict[str, Any]:
 
 def read_heartbeat(text: str) -> tuple[dict[str, Any], dict[str, str] | None]:
     """The capacity of a heartbeat frame and the state of each session it names, by session ID, or None when the device
-    could not read its sessions (`FrameInvalid` for anything else). The capacity: the three counters,
+    could not read its sessions (`FrameInvalid` for anything else). The capacity: the two counters,
     optionally the further counters and settings of ADR-075 section 2 and the load measurement of ADR-819 -
     `cpu_use_pct` and `memory_use_pct`, whole percentages from 0 to `LOAD_FULL_PCT`, both or neither. The counters of
     `DROPPED_CAPACITY_KEYS` are accepted and left out of the result."""

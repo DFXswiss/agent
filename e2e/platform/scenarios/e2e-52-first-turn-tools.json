@@ -1,6 +1,6 @@
 {
   "name": "e2e-52-first-turn-tools",
-  "description": "E2E-52 (HOT-09): the first turn of a new task on a pool VM needs the platform tools at once. The first request must already list them (tools_include) and the reply calls get_context and the operation task.set_title in that same first turn; a request without the tools is a mismatch, answered with an error that ends the turn.",
+  "description": "E2E-52 (HOT-09): the first turn of a new task on a new VM needs the platform tools at once. The first request must already list them (tools_include) and the reply calls get_context and the operation task.set_title in that same first turn; a request without the tools is a mismatch, answered with an error that ends the turn.",
   "steps": [
     {
       "id": "first",

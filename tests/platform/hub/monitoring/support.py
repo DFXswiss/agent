@@ -159,7 +159,7 @@ class Watch:
         return self.hub.clock()  # type: ignore[no-any-return]
 
     def vm(self, device: Actor, wg: str | None, state: str = "running") -> str:
-        """A VM row of the device (for the workgroup, or a pool VM for None)."""
+        """A VM row of the device (for the workgroup, or one without a workgroup for None)."""
         vm_id = self.desk.vm(device, state, wg or self.mine.default_wg)
         if wg is None:
             self.desk.execute("UPDATE hub.vm SET wg_id = NULL WHERE id = %s", vm_id)

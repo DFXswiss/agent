@@ -51,7 +51,6 @@ def mini(**changes: Any) -> Capacity:
         {
             "vm_memory_budget_mib": 28672,
             "vm_memory_used_mib": 20000,
-            "pool_ready": 0,
             "memory_free_mib": 8672,
             "memory_measured_free_mib": 8672,
             "memory_promised_mib": 33600,
@@ -70,7 +69,6 @@ def studio(**changes: Any) -> Capacity:
         {
             "vm_memory_budget_mib": 229376,
             "vm_memory_used_mib": 120000,
-            "pool_ready": 0,
             "memory_free_mib": 100000,
             "memory_measured_free_mib": 100000,
             "memory_queued_mib": 0,
@@ -190,7 +188,6 @@ def m5_ultra(**changes: Any) -> Capacity:
         {
             "vm_memory_budget_mib": 487424,
             "vm_memory_used_mib": 180000,
-            "pool_ready": 0,
             "memory_free_mib": 307200,
             "memory_measured_free_mib": 307200,
             "memory_queued_mib": 8192,

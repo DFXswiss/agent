@@ -44,9 +44,7 @@ def test_candidates_come_from_assignments_presence_capacity_and_vms(desk: Desk) 
         )
         # both report the same score: the smaller device ID decides, a VM that does not run yet attracts nothing
         first = min(device.id, other.id)
-        assert load.decide(connection, desk.wg, desk.hub.clock(), 30) == Placement(
-            first, 8000 if first == other.id else 3000
-        )
+        assert load.decide(connection, desk.wg, desk.hub.clock(), 30) == Placement(first, 8000)
         assert [item.load.score for item in found if item.load is not None] == [25, 25]
     # the stored score decides: the lower one takes the session
     desk.measure(other, 10, 5)
@@ -54,7 +52,7 @@ def test_candidates_come_from_assignments_presence_capacity_and_vms(desk: Desk) 
         assert load.decide(connection, desk.wg, desk.hub.clock(), 30) == Placement(other.id, 8000)
     desk.measure(device, 3, 9)
     with desk.hub.pool.connection() as connection:
-        assert load.decide(connection, desk.wg, desk.hub.clock(), 30) == Placement(device.id, 3000)
+        assert load.decide(connection, desk.wg, desk.hub.clock(), 30) == Placement(device.id, 8000)
     desk.online(device, seen=desk.hub.clock() - timedelta(seconds=30))
     desk.offline(other)
     with desk.hub.pool.connection() as connection:
@@ -93,7 +91,6 @@ def test_capacity_changes_the_reason_and_then_places(desk: Desk, published: Memo
     full = {
         "vm_memory_budget_mib": 8,
         "vm_memory_used_mib": 8,
-        "pool_ready": 0,
         "memory_measured_free_mib": 0,
     }
     task, session = waiting(desk)
@@ -170,7 +167,6 @@ def test_without_assigned_devices_the_reason_is_no_device(desk: Desk) -> None:
     full = {
         "vm_memory_budget_mib": 8,
         "vm_memory_used_mib": 8,
-        "pool_ready": 0,
         "memory_measured_free_mib": 0,
     }
     desk.online(desk.scene.device, full)
@@ -469,7 +465,6 @@ def test_placements_are_booked_on_the_candidates(desk: Desk) -> None:
     one = {
         "vm_memory_budget_mib": 8192,
         "vm_memory_used_mib": 0,
-        "pool_ready": 0,
         "memory_measured_free_mib": 8192,
     }
     found = in_turn(desk, None, CODEX, None, CODEX)

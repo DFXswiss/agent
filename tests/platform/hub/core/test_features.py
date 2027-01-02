@@ -73,7 +73,6 @@ ALL = frozenset(
         "step_confirmation",
         "run_vm_lifetime",
         "test_run_files",
-        "warm_vm_pool",
         "org_subscriptions",
         "fleet_device_hardware",
         "head_read_installation",
@@ -208,7 +207,6 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "step_confirmation",
         "run_vm_lifetime",
         "test_run_files",
-        "warm_vm_pool",
         "org_subscriptions",
         "fleet_device_hardware",
         "head_read_installation",
@@ -345,8 +343,6 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "step_confirmation",
         False,
     )
-    assert features.WARM_VM_POOL == "warm_vm_pool"
-    assert features.WARM_VM_POOL not in features.KIND_FEATURES.values()
     assert features.ORG_SUBSCRIPTIONS == "org_subscriptions"
     assert features.ORG_SUBSCRIPTIONS not in features.KIND_FEATURES.values()
     assert features.VM_LAUNCHER == "vm_launcher"
@@ -528,11 +524,10 @@ def test_switches_of_an_environment() -> None:
             " rounds_from_hub, run_vm_lifetime,"
             " start_device_capacity, start_net_free, step_confirmation, task_glance, task_handling, task_todos,"
             " test_run_files, tests_in_run_vm,"
-            " urgency_quota_pause, vm_classes, vm_launcher, warm_vm_pool, work_management, work_through,"
+            " urgency_quota_pause, vm_classes, vm_launcher, work_management, work_through,"
             " work_vm_anywhere, work_vm_one_core,"
             " work_vm_one_core_all, workspace_usage",
         ),
-        (changed(("features", "warm_vm_pool"), drop=True), "features misses keys: warm_vm_pool"),
         (changed(("features", "fleet_device_hardware"), drop=True), "features misses keys: fleet_device_hardware"),
         (changed(("features", "ai_value"), drop=True), "features misses keys: ai_value"),
         (changed(("features", "start_device_capacity"), drop=True), "features misses keys: start_device_capacity"),
@@ -702,7 +697,6 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "step_confirmation",
                 "run_vm_lifetime",
                 "test_run_files",
-                "warm_vm_pool",
                 "org_subscriptions",
                 "fleet_device_hardware",
                 "head_read_installation",

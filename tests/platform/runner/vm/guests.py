@@ -1,11 +1,11 @@
-"""Fake Lima VMs with real guest control processes (VM-02 tests of pool, lifecycle and tasks).
+"""Fake Lima VMs with real guest control processes (VM-02 tests of provisioning, lifecycle and tasks).
 
 `LimaWithGuests` extends the recorded-output `FakeLimactl` of `conftest.py`: `clone` writes the instance's
 `lima.yaml` (with the empty control-token parameter of the golden template), `start` takes the token from the
 `--set '.param.AGENT_GUEST_CONTROL_TOKEN="..."'` argument, writes it into `lima.yaml` like Lima does and boots a real
 `agent_guest.control.ControlService` (GST-01) on `<instance dir>/sock/agent-guest.sock` with that token - the
 `agent-guest-harden.service` step. `stop` halts the guest (its journal and assignment survive, as on the VM's disk),
-`delete` removes it. The pool self-test result is answered from `selftest`.
+`delete` removes it. `Harness.reserve` adds a reserve VM as a runner of an earlier version kept one.
 
 Instance directories live in a short directory under /tmp (Unix socket paths are limited to 104 bytes on macOS).
 """
@@ -36,11 +36,11 @@ from agent_runner.vm import lima
 from agent_runner.vm.capacity import NO_USAGE, Usage
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.lima import Lima
-from agent_runner.vm.pool import SELFTEST_RESULT, VmEnv, VmSettings
-from agent_runner.vm.records import TokenStore, VmRow
+from agent_runner.vm.pool import VmEnv, VmSettings
+from agent_runner.vm.records import TokenStore, VmRow, token_hash
 from tests.platform.guest import cryptolib
 
-from .conftest import SELFTEST_OK, FakeLimactl
+from .conftest import FakeLimactl
 
 T = TypeVar("T")
 TOKEN_SET_RE = re.compile(r'^\.param\.AGENT_GUEST_CONTROL_TOKEN="([^"]*)"$')
@@ -77,7 +77,7 @@ class GuestFarm:
     # process, here the guests of parallel clones start in threads of one process. Every file operation of the fake
     # (instance directories, `lima.yaml`, the guest's home and socket directory, deletion) and the whole boot hold
     # this lock, so no directory is created inside another guest's umask window (it would lack the search bit and
-    # the guest could neither bind nor be reached: refill and the pool start path failed at once under load).
+    # the guest could neither bind nor be reached: parallel starts failed at once under load).
     lock: threading.RLock = field(default_factory=threading.RLock)
 
     def home(self, directory: Path) -> Path:
@@ -134,7 +134,6 @@ class GuestFarm:
 @dataclass
 class LimaWithGuests(FakeLimactl):
     farm: GuestFarm | None = None
-    selftest: tuple[int, str, str] = (0, SELFTEST_OK + "\n", "")
     # Instances whose guest does not come up at start (unhealthy VM).
     dead: set[str] = field(default_factory=set)
     starts: list[str] = field(default_factory=list)
@@ -209,11 +208,6 @@ class LimaWithGuests(FakeLimactl):
             shutil.rmtree(self.directory(args[-1]), ignore_errors=True)
             return result
 
-    def _shell(self, args: list[str]) -> tuple[int, str, str]:
-        if SELFTEST_RESULT in args:
-            return self.selftest
-        return super()._shell(args)
-
 
 PREFIX = "wp-test-"
 GOLDEN = "g1"
@@ -222,8 +216,7 @@ WG_A = "01930002-0000-7000-8000-00000000000a"
 WG_B = "01930002-0000-7000-8000-00000000000b"
 WG_C = "01930002-0000-7000-8000-00000000000c"
 NOW = datetime(2026, 11, 21, 12, 0, 0, tzinfo=UTC)
-# The runner's pool size: the default of `VmSettings`, fixed at 1 (ADR-009 addendum).
-SETTINGS = VmSettings(cpus=4, memory_mib=8192, disk_gib=20, memory_reserve_mib=32768, vm_idle_seconds=1800, pool_size=1)
+SETTINGS = VmSettings(cpus=4, memory_mib=8192, disk_gib=20, memory_reserve_mib=32768, vm_idle_seconds=1800)
 
 
 @dataclass
@@ -247,11 +240,6 @@ class Harness:
     """The MiB a workgroup VM asked the other areas for (`VmEnv.reclaim`); answered by letting them go."""
     measured: int | None = None
     """The memory the host really uses (`VmEnv.measured_used_mib`, ADR-364); None: unmeasured, the promise counts."""
-    warm: bool | None = True
-    """The hub's `warm_pool` of the device state (`VmEnv.warm_pool`, ADR-1824): on by default, so the pool tests keep
-    their warm VM; a test of the switch sets it (False: VMs only on demand, None: no device state yet)."""
-    unreadable: bool = False
-    """`VmEnv.warm_pool_unreadable`: the device state names a value that is no boolean."""
 
     def __post_init__(self) -> None:
         # The token store creates its missing parents with the process umask; created while a guest of this process
@@ -259,7 +247,7 @@ class Harness:
         self.tokens_dir.parent.mkdir(parents=True, exist_ok=True)
 
     def env(self, db: Any) -> VmEnv:
-        async def sink(body: dict[str, Any]) -> None:
+        async def sink(body: dict[str, Any], _conn: Any = None) -> None:
             self.events.append(body)
 
         def log(name: str, fields: dict[str, str | int]) -> None:
@@ -288,8 +276,6 @@ class Harness:
             clock=self.clock,
             sleep=self.clock.sleep,
             measured_used_mib=lambda: self.measured,
-            warm_pool=lambda: self.warm,
-            warm_pool_unreadable=lambda: self.unreadable,
         )
 
     def run(self, body: Callable[[VmManager], Awaitable[T]], *, reconcile: bool = True) -> T:
@@ -334,6 +320,19 @@ class Harness:
             "INSERT INTO runner.golden (version, lima_name, claude_version, guest_version, image_digest, built_at,"
             " state, guest_changes) VALUES (%s, %s, '2.1.330', %s, 'sha256:x', %s, %s, %s)",
             (version, name, guest, NOW.replace(minute=minute), state, list(changes)),
+        )
+        return name
+
+    def reserve(self, vm_id: str, *, status: str = "Running", golden: str = GOLDEN) -> str:
+        """A reserve VM as a runner of an earlier version kept one: its instance, its token file and its row in state
+        `pool`, held by no workgroup; returns its Lima name."""
+        name = f"{PREFIX}arp-{vm_id.removeprefix('vm-')}"
+        self.fake.add(name, status=status)
+        TokenStore(self.tokens_dir).write(vm_id, "reserve-token")
+        self.sql(
+            "INSERT INTO runner.vm (id, lima_name, golden_version, state, control_token_hash, cpus, memory_mib,"
+            " disk_gib, created_at) VALUES (%s, %s, %s, 'pool', %s, 4, 8192, 60, %s)",
+            (vm_id, name, golden, token_hash("reserve-token"), NOW),
         )
         return name
 

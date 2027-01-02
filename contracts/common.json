@@ -1634,7 +1634,8 @@
           "description": "as vm_slots_total (VM-SLOTS.md)"
         },
         "pool_ready": {
-          "$ref": "#/$defs/count"
+          "$ref": "#/$defs/count",
+          "description": "tolerated in a heartbeat only, as vm_slots_total (contracts/changes/ADR-5856.md): the number of reserve VMs an older runner still reports. No device keeps reserve VMs; the hub accepts and drops the counter"
         },
         "cpus": {
           "$ref": "#/$defs/count"
@@ -1705,11 +1706,11 @@
         },
         "workvm_disk_reclaim_mib": {
           "$ref": "#/$defs/count",
-          "description": "of the promised disk, what a work start takes back by itself without loss: the ready entries of the work VMs' warm pool (WORK-DISK.md)"
+          "description": "of the promised disk, what a work start takes back by itself without loss: the disks of stopped work VMs (WORK-DISK.md, ADR-5856.md)"
         },
         "workvm_disk_pool_mib": {
           "$ref": "#/$defs/count",
-          "description": "the room the device's ready agent pool VMs (unassigned warm VMs, state pool) would add to workvm_disk_room_mib, at most what a work VM quota leaves; given back only on the hub's order in a grant (WORK-DISK.md)"
+          "description": "tolerated in a heartbeat only, as pool_ready (ADR-5856.md): the disk of an older runner's reserve VMs; accepted and dropped by the hub"
         },
         "workvm_disk_max_mib": {
           "$ref": "#/$defs/count",
@@ -1741,7 +1742,7 @@
         },
         "vm_pool_cpus": {
           "$ref": "#/$defs/count",
-          "description": "the cores of the device's ready agent pool VMs (pool_ready): a new session VM of these cores takes one without new disk, one of other cores is cloned (DISK-MEASURED.md)"
+          "description": "tolerated in a heartbeat only, as pool_ready (ADR-5856.md): the cores of an older runner's reserve VMs; accepted and dropped by the hub"
         },
         "disk_measured_s": {
           "$ref": "#/$defs/count",
@@ -1766,8 +1767,7 @@
       },
       "required": [
         "vm_memory_budget_mib",
-        "vm_memory_used_mib",
-        "pool_ready"
+        "vm_memory_used_mib"
       ],
       "additionalProperties": false,
       "anyOf": [
@@ -1924,7 +1924,7 @@
     },
     "capacity_served": {
       "$ref": "#/$defs/capacity",
-      "description": "the capacity of a device in an API answer: capacity without the counters of VM slots and the two limits an older runner still sends in its heartbeat (contracts/changes/VM-SLOTS.md); the hub drops them",
+      "description": "the capacity of a device in an API answer: capacity without the counters of VM slots, the two limits (contracts/changes/VM-SLOTS.md) and the counters of reserve VMs (contracts/changes/ADR-5856.md) an older runner still sends in its heartbeat; the hub drops them",
       "type": "object",
       "propertyNames": {
         "type": "string",
@@ -1933,7 +1933,10 @@
             "vm_slots_total",
             "vm_slots_free",
             "sessions_per_vm",
-            "vms_max"
+            "vms_max",
+            "pool_ready",
+            "vm_pool_cpus",
+            "workvm_disk_pool_mib"
           ]
         }
       },

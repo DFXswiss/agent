@@ -4,19 +4,19 @@
 // A platform admin holds the platform role `operator` or `inviter` in the verified platform log (never the hub's word;
 // the switch `open_platform_invites` grants nothing here). `GET /v1/platform/fleet` answers every device of the
 // platform (platform and org devices of every org) with presence, version, capacity and the newest sample, every
-// workgroup, pool and work VM with kind, state, `broken`, size, org, workgroup, sessions and the newest sample, and the
+// workgroup and work VM with kind, state, `broken`, size, org, workgroup, sessions and the newest sample, and the
 // orgs they name (`private`, the founder of a private org). The hub sends no name: names of orgs, workgroups, members
 // and device labels are end-to-end encrypted, and the client shows one only where the admin decrypts it itself
 // (`fleetNames`); anything else is its ID with "private" or "team".
 //
-// The VMs of a device are shown in the groups the hub gives them (`group`): agent VMs, the pool (reserve), work VMs, CI
+// The VMs of a device are shown in the groups the hub gives them (`group`): agent VMs, work VMs, CI
 // VMs (the work VMs the hub knows as CI VMs of 16-ci-runners.md, never also under work VMs), stopped VMs and the VMs
 // set aside after a failed restart (`broken`). The hub also counts them per device (`group_counts`), gives each device
 // its CPU share (`cpu_share`), each VM the share of its RAM its footprint takes (`memory_share`), every sample its
 // shares of memory and disk, and sums up the whole platform before any cap (`summary`); the client computes none of
 // them.
 //
-// Inventory and work are apart: `group_counts` and `summary.vms` count every VM the hub lists (pool, stopped and set
+// Inventory and work are apart: `group_counts` and `summary.vms` count every VM the hub lists (stopped and set
 // aside ones too); `active` of a device and `summary.active_vms` / `active_sessions` count only the VMs that carry work
 // now by the hub's rule (a fresh sample, neither set aside nor stopped, an agent VM with an occupying session or a
 // running work or CI VM). A device closed for new sessions carries its `pause`; `online` stays its presence. An older
@@ -68,7 +68,7 @@ type Client = Pick<SignedClient, 'request'>;
 export { ADMIN_ROLES, isPlatformAdmin, isPlatformOperator, OPERATOR_ROLE } from './admin';
 
 /** The groups of a device's VMs, in display order. */
-export const GROUPS = ['agent', 'pool', 'work', 'ci', 'test_run', 'stopped', 'broken'] as const;
+export const GROUPS = ['agent', 'work', 'ci', 'test_run', 'stopped', 'broken'] as const;
 export type VmGroup = (typeof GROUPS)[number];
 
 /** The kinds of the test VMs (ADR-1836): `ci` ("Test-VM · CI", the VM of one CI check) and `test_run` ("Test-VM ·
@@ -170,7 +170,7 @@ export interface DevicePause {
   readonly reason: string;
 }
 
-export type VmKind = 'agent' | 'pool' | 'work' | TestKind;
+export type VmKind = 'agent' | 'work' | TestKind;
 
 export interface VmSize {
   readonly cpus: number | null;
@@ -247,9 +247,9 @@ export interface FleetVm {
   readonly memory_share: number | null;
   /** The group the hub gives the VM: `broken`, `stopped` for a stopping or stopped one, else its kind. */
   readonly group: VmGroup;
-  /** A work, CI or test VM: the task of its session (an ID); null for an agent or pool VM or from an older hub. */
+  /** A work, CI or test VM: the task of its session (an ID); null for an agent VM or from an older hub. */
   readonly task_id: string | null;
-  /** A work, CI or test VM: what it carries and does now; null for an agent or pool VM or from an older hub. */
+  /** A work, CI or test VM: what it carries and does now; null for an agent VM or from an older hub. */
   readonly assignment: VmAssignment | null;
 }
 
@@ -297,8 +297,6 @@ export interface HardwareTotal {
   readonly cpus_devices: number;
   readonly memory_total_mib: number | null;
   readonly memory_devices: number;
-  /** The ready warm pool VMs of the listed devices; null from an older hub. */
-  readonly pool_ready: number | null;
   /** FLEET-HARDWARE: the sums of the volume size and of the free space over the `disk_devices`, the online devices with
    *  a fresh free space (the hub's); null while none has one. */
   readonly disk_total_bytes: number | null;
@@ -369,7 +367,7 @@ const isTextOrNull = (value: unknown): value is string | null => value === null 
 const isTime = (value: unknown): value is string => isText(value) && !Number.isNaN(Date.parse(value));
 const isCountOrNull = (value: unknown): value is number | null =>
   value === null || (Number.isSafeInteger(value) && (value as number) >= 0);
-const KINDS: readonly string[] = ['agent', 'pool', 'work', ...TEST_KINDS];
+const KINDS: readonly string[] = ['agent', 'work', ...TEST_KINDS];
 const latestOf = (value: unknown): MetricSample | null | undefined =>
   value === null ? null : isSample(value) ? value : undefined;
 
@@ -474,7 +472,7 @@ export function sharedOf(images: unknown, cap: unknown): AssignmentShared {
 
 /** The hub's `assignment` of a VM with what the answer states once resolved (its image's name from `images`, its
  *  core cap from `assignment_cap`, its report time from the newest sample `sampledAt` where the hub sent none because
- *  they are the same); null when it sent none (an agent or pool VM, an older hub) or a malformed one. */
+ *  they are the same); null when it sent none (an agent VM, an older hub) or a malformed one. */
 export function assignmentOf(
   value: unknown,
   shared: AssignmentShared = NO_SHARED,
@@ -669,7 +667,6 @@ function hardwareTotalOf(value: unknown): HardwareTotal | null {
     cpus_devices: value.cpus_devices,
     memory_total_mib: value.memory_total_mib,
     memory_devices: value.memory_devices,
-    pool_ready: countOrNull(value.pool_ready),
     ...disk,
   };
 }

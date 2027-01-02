@@ -20,6 +20,7 @@ Amended by [ADR-1452](1452-all-work-symmetric-across-eligible-runners.md) (2026-
 §11 names the occupancy (`occupied=`) and the decision's round (`round=`).
 Where §4, §7 and §11 below say otherwise, ADR-1452 applies.
 Amended by [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md) (2026-12-26): section 5, a device has room when its really free CPU, RAM and disk hold the VM, and no slot decides.
+Amended by [ADR-5856](5856-no-warm-vm-pool.md) (2027-01-02): no device has a ready pool VM and no refill checks the CPU, where sections below name them.
 Amended by [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md) and DFXswiss/agent#3088 (2026-12-27, `contracts/changes/VM-SLOTS.md`): `vm_slots_free` of §8 is no longer reported, and no device list serves `session_limit`.
 Amended by [ADR-3028](3028-a-new-session-joins-a-running-session-vm-of-its-program.md) (2026-12-26): a device where the session joins a running session VM of its workgroup and program comes before every device that would need a new VM.
 Amended by [ADR-5880](5880-a-runner-device-manages-lima-vms-and-nothing-inside-them.md) (2027-01-02, rule [E-113](../KONZEPT.md#e-113)): section 8, of the refusals kept there `turn` and the room check of `vm.room` leave the device; `memory` for the VM itself, `disk`, `macos` and a VM that cannot be cloned or booted stay.

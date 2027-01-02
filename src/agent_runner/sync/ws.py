@@ -27,8 +27,8 @@ while it is open (attached for the session, detached at its end).
   measurement per heartbeat, not one per frame. When the sessions cannot be read, `sessions` is null, "unknown", and
   never an empty list: an empty one says that the device has none, and the hub's watchdog would end sessions at work
   for it (ADR-371). `beat_soon()` sends the next one at once (the VM area calls it on
-  every VM state change, so the hub's start estimate, which depends on `pool_ready`, is not up to 15 s old). An early
-  frame waits `EARLY_BEAT_S` (the outbox push spacing) first, so a burst of VM changes (pool refill) coalesces into
+  every VM state change, so the capacity the hub reads is not up to 15 s old). An early
+  frame waits `EARLY_BEAT_S` (the outbox push spacing) first, so a burst of VM changes coalesces into
   one frame.
 - The load of the device is measured with the **regular** heartbeat only, every 15 s (ADR-819 section 2): a section
   marked `timed` is told whether the heartbeat is the regular one (`WsClient.heartbeat_frame`), and the capacity of an
@@ -604,7 +604,6 @@ MAX_FRAME_BYTES = 64 * 1024
 EMPTY_CAPACITY = {
     "vm_memory_budget_mib": 0,
     "vm_memory_used_mib": 0,
-    "pool_ready": 0,
 }
 
 

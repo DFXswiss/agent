@@ -18,7 +18,6 @@ import { sessionRow, taskRow, taskWorld } from './world';
 const CAPACITY = {
   vm_memory_budget_mib: 8192,
   vm_memory_used_mib: 0,
-  pool_ready: 1,
 };
 
 async function refusal(promise: Promise<unknown>): Promise<string> {

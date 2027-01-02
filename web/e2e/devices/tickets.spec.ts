@@ -100,7 +100,7 @@ async function capture(page: Page, ticket: Ticket): Promise<string> {
 
 test('captures tasks without an agent, filters them, edits one and starts its agent', async ({ page, baseURL }) => {
   test.setTimeout(150_000);
-  const user = await freshUser(page, baseURL!, { poolReady: 2 });
+  const user = await freshUser(page, baseURL!);
   const requested: string[] = [];
   page.on('request', (request) => requested.push(request.url()));
   await openTasks(page);

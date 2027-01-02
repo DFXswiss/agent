@@ -103,7 +103,7 @@ test('the menu entry always opens the same hosted orchestrator, created on first
   baseURL,
 }) => {
   const origin = baseURL!;
-  const ada = await freshUser(page, origin, { poolReady: 2 });
+  const ada = await freshUser(page, origin);
   const user = await PageUser.open(page, ada.recoveryCode);
   expect(await named(user)).toBeNull();
 
@@ -197,7 +197,7 @@ test('a paused orchestrator is never shown as starting: the page says why and go
   baseURL,
 }) => {
   const origin = baseURL!;
-  const ada = await freshUser(page, origin, { poolReady: 2 });
+  const ada = await freshUser(page, origin);
   const user = await PageUser.open(page, ada.recoveryCode);
   await openFromMenu(page);
   const found = await withSession(user);
@@ -224,7 +224,7 @@ test('the orchestrator belongs to no organization: opening and using it keeps th
   baseURL,
 }) => {
   const origin = baseURL!;
-  const ada = await freshUser(page, origin, { poolReady: 2 });
+  const ada = await freshUser(page, origin);
   const user = await PageUser.open(page, ada.recoveryCode);
   const switcher = page.getByTestId('org-switcher.current');
   const own = (await switcher.textContent())!;
@@ -294,7 +294,7 @@ test('the orchestrator belongs to no organization: opening and using it keeps th
 
 test('a failed read says so; "Try again" then starts the one orchestrator', async ({ page, baseURL }) => {
   const origin = baseURL!;
-  const ada = await freshUser(page, origin, { poolReady: 2 });
+  const ada = await freshUser(page, origin);
   const user = await PageUser.open(page, ada.recoveryCode);
   let blocked = 1;
   await page.route('**/v1/me/orchestrator', async (route) => {

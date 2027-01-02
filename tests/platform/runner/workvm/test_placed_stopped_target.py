@@ -736,8 +736,8 @@ def test_a_resume_with_a_later_time_that_fails_keeps_the_disk_until_then(world: 
 
 
 def test_a_kept_disk_is_no_room_a_start_takes_back(world: World) -> None:
-    """The heartbeat's figure leaves it out, and it does not hold back the agent pool, which the hub ordered to yield:
-    no start could drop it. Once its time is over it is the start's own room again."""
+    """The heartbeat's figure leaves it out: no start could drop it. Once its time is over it is the start's own room
+    again."""
 
     async def body(vms: WorkVms) -> None:
         reports = Reports()
@@ -746,23 +746,9 @@ def test_a_kept_disk_is_no_room_a_start_takes_back(world: World) -> None:
         assert end is not None
         assert vm.disk_gib
         world.disk_free_gib = 200
-        claimed: list[str] = []
-
-        async def finish() -> None:
-            """The claimed VM is deleted."""
-
-        async def claim() -> Any:
-            claimed.append("vm-pool")
-            return finish
-
-        vms.deps = dataclasses.replace(vms.deps, claim_agent_pool=claim)
         assert (await vms.disk_figures())["workvm_disk_reclaim_mib"] == 0
-        assert await vms._yield_agent_pool([], 16, 1, 0)
-        assert claimed == ["vm-pool"]
         world.now = end
         assert (await vms.disk_figures())["workvm_disk_reclaim_mib"] == vm.disk_gib * 1024
-        assert not await vms._yield_agent_pool([], 16, 1, 0)
-        assert claimed == ["vm-pool"]
 
     world.run(body)
 

@@ -306,27 +306,13 @@ def test_a_request_after_the_idle_end_gets_a_new_vm_with_the_workspace(world: Wo
     assert states(world) == [("created", None), ("deleted", "idle"), ("created", None)]
 
 
-def test_a_stopped_vm_takes_its_slot_back_from_a_ready_pool_entry(world: World) -> None:
-    world.settings = dataclasses.replace(world.settings, slots=1, pool_size=1)
-
-    async def body(vms: WorkVms) -> tuple[dict[str, Any], int]:
-        await vms.request(of(TASK), {"cpus": 4})
-        await vms.stop(await vm_of(vms, TASK), reason="idle")
-        assert await vms.pool_pass() == 1  # the stopped VM holds no slot: the pool takes slot 0
-        again = await vms.request(of(TASK), {"cpus": 4})
-        return again, len(await records.pool(vms.deps.db))
-
-    again, pool = world.run(body)
-    assert (again["created"], pool) == (False, 0)
-
-
-def test_a_stopped_vm_waits_while_a_starting_pool_entry_holds_its_slot(world: World) -> None:
+def test_a_stopped_vm_waits_while_a_leftover_reserve_vm_holds_its_slot(world: World) -> None:
     world.settings = dataclasses.replace(world.settings, slots=1, queue_seconds=2)
 
     async def body(vms: WorkVms) -> str:
         await vms.request(of(TASK), {"cpus": 4})
         await vms.stop(await vm_of(vms, TASK), reason="idle")
-        await records.pool_add(vms.deps.db, records.Pooled("wp-t-wvm-000000ab", 0, "img", 8192, "starting", START))
+        world.reserve("wp-t-wvm-000000ab", 0)
         with pytest.raises(OperationFailed) as caught:
             await vms.request(of(TASK), {"cpus": 4})
         return caught.value.code
@@ -1942,29 +1928,26 @@ def test_a_waiting_session_with_fewer_active_gets_the_room_first(world: World) -
 
 
 def test_work_vms_give_way_to_workgroup_vms_only_when_idle(world: World) -> None:
-    """Sessions rank first: asked for room, the pool goes first, then idle VMs (deleted `idle`), least recently used
-    first. Running work is never ended: a busy VM keeps running; run VMs belong to their run."""
-    world.settings = dataclasses.replace(world.settings, slots=5, pool_size=1)
+    """Sessions rank first: asked for room, idle VMs go (deleted `idle`), least recently used first. Running work is
+    never ended: a busy VM keeps running; run VMs belong to their run."""
+    world.settings = dataclasses.replace(world.settings, slots=5)
 
     async def body(vms: WorkVms) -> list[Any]:
-        assert await vms.pool_pass() == 1
         for task_id in (TASK, TASK_B, TASK_C):
-            await vms.request(of(task_id), {"cpus": 4})  # the first takes the pool entry; two cold clones
+            await vms.request(of(task_id), {"cpus": 4})
         run = await vms.obtain(of(TASK_D), scope="run", cpus=4)
-        assert await vms.pool_pass() == 1  # warm again
         world.now += timedelta(seconds=60)
         await vms.call(
             None, of(TASK_C), "workvm_exec", {"cpus": 4, "command": "true", "sync": "none"}
         )  # used later than B
         world.helper.jobs.clear()  # (the fake's job table is shared by all VMs)
         vms.calls[(await vm_of(vms, TASK)).id] += 1  # TASK is busy: a call in progress
-        first = await vms.give_way(8192)  # the pool entry is enough
         second = await vms.give_way(8192)  # the idle VM of TASK_B (TASK_C was used later, TASK is busy)
         third = await vms.give_way(3 * 8192)  # TASK_C (idle); TASK is busy and keeps running
         left = await vms.give_way(8192)  # only the busy VM and the run VM are left: both stay
-        return [first, second, third, left, (await records.get(vms.deps.db, run.id)).state]  # type: ignore[union-attr]
+        return [second, third, left, (await records.get(vms.deps.db, run.id)).state]  # type: ignore[union-attr]
 
-    assert world.run(body) == [8192, 8192, 8192, 0, "running"]
+    assert world.run(body) == [8192, 8192, 0, "running"]
     found = {row["task_id"]: row["state"] for row in rows(world) if row["task_id"] in (TASK, TASK_B, TASK_C)}
     assert found == {TASK: "running", TASK_B: "deleted", TASK_C: "deleted"}
     assert [change for change in states(world) if change[0] != "created"] == [("deleted", "idle")] * 2  # B, then C
@@ -1975,8 +1958,8 @@ def released_into_the_room(world: World, vms: WorkVms) -> None:
     """What `give_way` ends gives its RAM back to the fake host (the real one measures it)."""
     give_way = vms.give_way
 
-    async def counted(need_mib: int, *, pool: bool = True) -> int:
-        released = await give_way(need_mib, pool=pool)
+    async def counted(need_mib: int) -> int:
+        released = await give_way(need_mib)
         world.free_mib += released
         return released
 
@@ -1987,7 +1970,7 @@ def test_an_idle_work_vm_gives_way_before_a_request_waits(world: World) -> None:
     """HOT-50 (ADR-364): nobody waits or is refused while an idle VM could give the room back. The RAM is short for a
     new VM; the idle VM of another task is deleted (`idle`) and the request starts at once. Before, the request waited
     in the queue until it timed out."""
-    world.settings = dataclasses.replace(world.settings, slots=4, pool_size=0, queue_seconds=4)
+    world.settings = dataclasses.replace(world.settings, slots=4, queue_seconds=4)
 
     async def body(vms: WorkVms) -> list[Any]:
         released_into_the_room(world, vms)
@@ -2004,7 +1987,7 @@ def test_an_idle_work_vm_gives_way_before_a_request_waits(world: World) -> None:
 def test_an_idle_work_vm_gives_way_before_a_stopped_vm_waits_to_start_again(world: World) -> None:
     """HOT-50 (ADR-364), the same for a stopped VM that starts again with its disk: the RAM is short, the idle VM of
     another task gives way (deleted, `idle`) and the stopped VM starts at once in its own slot."""
-    world.settings = dataclasses.replace(world.settings, slots=4, pool_size=0, queue_seconds=4)
+    world.settings = dataclasses.replace(world.settings, slots=4, queue_seconds=4)
 
     async def body(vms: WorkVms) -> list[Any]:
         released_into_the_room(world, vms)
@@ -2024,9 +2007,9 @@ def test_an_idle_work_vm_gives_way_before_a_stopped_vm_waits_to_start_again(worl
 
 def test_the_pressure_pass_ends_idle_vms_while_the_host_is_short(world: World) -> None:
     """ADR-364: watched while running - when the host's really free memory falls below the reserve, idle work VMs give
-    way (pool first, then least recently used); a VM whose job runs counts as idle in the capacity (no guest call) but
+    way (least recently used first); a VM whose job runs counts as idle in the capacity (no guest call) but
     is never ended, and nothing happens while the host has room."""
-    world.settings = dataclasses.replace(world.settings, slots=4, pool_size=0)
+    world.settings = dataclasses.replace(world.settings, slots=4)
 
     async def body(vms: WorkVms) -> list[Any]:
         for task_id in (TASK, TASK_B):
@@ -2052,7 +2035,7 @@ def test_the_pressure_pass_ignores_vms_that_still_settle(world: World) -> None:
     """Review 2 of DFXswiss/agent#1313: the VMs still settling hold back new starts (`free_memory_mib`), but the
     pressure pass judges the memory really free (`real_free_memory_mib`): a room that is short only because of settling
     VMs ends no idle VM, a host really under its reserve still does."""
-    world.settings = dataclasses.replace(world.settings, slots=4, pool_size=0)
+    world.settings = dataclasses.replace(world.settings, slots=4)
     # the deps carry `real_free_memory_mib` only when it is set as `world.run` builds them (`World.deps`)
     world.real_free_mib = 12_000
 
@@ -2074,7 +2057,7 @@ def test_a_vm_a_working_session_used_seconds_ago_does_not_give_way(world: World)
     """Review of HOT-32 ("laufende sessions nicht beenden"): a working session between two tool calls keeps its work
     VM - its services, containers and background processes live there. It gives way only once it was not used for
     `WORKVM_IDLE_SECONDS`, or once no working session may use it (here: the session is suspended)."""
-    world.settings = dataclasses.replace(world.settings, slots=4, pool_size=0)
+    world.settings = dataclasses.replace(world.settings, slots=4)
     for task_id in (TASK, TASK_B):
         add_session(world, main_of(task_id), task_id, "working")
 
@@ -2105,7 +2088,7 @@ def test_an_idle_end_backs_off_from_work_begun_after_the_look(world: World, end:
     """Both ends of an idle VM: deleted (`retire`), or stopped where the hub keeps its disk (`stop`). The time between
     `give_way`'s look and the end: under the VM's lock the calls and the jobs are checked again and the end backs off,
     so a call or a job begun in between is never ended (its job would be recorded `lost`)."""
-    world.settings = dataclasses.replace(world.settings, slots=2, pool_size=0)
+    world.settings = dataclasses.replace(world.settings, slots=2)
 
     async def body(vms: WorkVms) -> list[Any]:
         await vms.request(of(TASK), {"cpus": 4})
@@ -2152,7 +2135,7 @@ def test_a_call_that_ended_between_the_look_and_the_end_keeps_the_vm(world: Worl
     list makes a short call (it starts a background process) while an earlier VM is ended; when the call has ended
     nothing runs and no call is in progress, but the VM was used just now: the end backs off (`_unused` under the
     VM's lock)."""
-    world.settings = dataclasses.replace(world.settings, slots=4, pool_size=0)
+    world.settings = dataclasses.replace(world.settings, slots=4)
     for task_id in (TASK, TASK_B):
         add_session(world, main_of(task_id), task_id, "working")
 
@@ -2185,7 +2168,7 @@ def test_a_call_that_began_while_the_idle_end_changed_the_state_keeps_the_vm(
 ) -> None:
     """A call counts before it reads the VM's state (`call`): when it began while the end wrote `deleting` or
     `stopping`, it saw `running`, so the end sets the VM back to `running` and backs off."""
-    world.settings = dataclasses.replace(world.settings, slots=2, pool_size=0)
+    world.settings = dataclasses.replace(world.settings, slots=2)
     update = records.update
 
     async def body(vms: WorkVms) -> list[Any]:
@@ -2328,7 +2311,7 @@ def test_a_pack_in_progress_keeps_the_vm(world: World, tmp_path: Path) -> None:
             async def run(argv: Any, **named: Any) -> Any:
                 if "pack" in argv:
                     ended.append(await vms.idle_pass())
-                    ended.append(await vms.give_way(8192, pool=False))
+                    ended.append(await vms.give_way(8192))
                     ended.append(await vms.pause(of(TASK), reason="session_paused", when_idle=True))
                     ended.append(await vms.retire(vm, reason="idle"))
                 return await shell(argv, **named)
@@ -2418,7 +2401,7 @@ def test_a_session_resumed_while_its_vm_gives_way_keeps_it(
         await vms.request(of(TASK), {"cpus": 4})
 
         async def gives() -> bool:
-            return await vms.give_way(8192, pool=False) > 0 if by == "give_way" else await vms._free_a_slot()
+            return await vms.give_way(8192) > 0 if by == "give_way" else await vms._free_a_slot()
 
         async def resumed() -> None:
             set_session(world, main, "working")
@@ -2515,13 +2498,8 @@ def test_an_explicit_pause_ends_the_vm_whatever_runs_in_it(world: World) -> None
     assert reasons_of(world) == [("deleted", "credit_exhausted")]
 
 
-def test_giving_way_takes_only_what_is_needed_and_passes_over_a_vm_that_stopped_meanwhile(world: World) -> None:
-    world.settings = dataclasses.replace(world.settings, slots=4, pool_size=2)
-
-    async def body(vms: WorkVms) -> list[Any]:
-        filled = await vms.pool_pass() + await vms.pool_pass()  # one entry per pass
-        dropped = await vms.give_way(8192)  # one of the two pool entries is enough: the other stays
-        kept = len(await records.pool(vms.deps.db))
+def test_giving_way_passes_over_a_vm_that_stopped_meanwhile(world: World) -> None:
+    async def body(vms: WorkVms) -> int:
         await vms.request(of(TASK), {"cpus": 4})
         world.helper.jobs.clear()
         retire = vms.retire
@@ -2531,9 +2509,9 @@ def test_giving_way_takes_only_what_is_needed_and_passes_over_a_vm_that_stopped_
             return await retire(vm, **how)
 
         vms.retire = after_a_stop  # type: ignore[method-assign]
-        return [filled, dropped, kept, await vms.give_way(8192)]
+        return await vms.give_way(8192)
 
-    assert world.run(body) == [2, 8192, 1, 0]
+    assert world.run(body) == 0
     assert [row["state"] for row in rows(world)] == ["stopped"]
 
 

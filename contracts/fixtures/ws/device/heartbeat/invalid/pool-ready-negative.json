@@ -2,7 +2,8 @@
   "type": "heartbeat",
   "capacity": {
     "vm_memory_budget_mib": 65536,
-    "vm_memory_used_mib": 8192
+    "vm_memory_used_mib": 8192,
+    "pool_ready": -1
   },
   "sessions": [
     {

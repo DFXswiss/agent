@@ -18,6 +18,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, BinaryIO
 
+import psycopg
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from agent_runner import sealfile
@@ -718,20 +719,15 @@ class World:
         )
     )
     disk_free_gib: int | None = None
-    """The measured free space of the device's VM storage (`Deps.disk_measured`, #1855) while no work VM and no pool
-    entry is there; a start fits while it holds the start's charge beside the reserve and the VMs being started
+    """The measured free space of the device's VM storage (`Deps.disk_measured`, #1855) while no work VM and no
+    reserve VM is there; a start fits while it holds the start's charge beside the reserve and the VMs being started
     (ADR-2928). None: not measured (no disk figure, the hub's judgement stands)."""
     disk_written_gib: int = 0
-    """What each started work VM and ready pool entry wrote: less free space until it is deleted."""
+    """What each started work VM and reserve VM of an earlier daemon wrote: less free space until it is deleted."""
     sleeps: list[float] = field(default_factory=list)
     on_sleep: Callable[[World], None] | None = None
     exhausted: set[str] = field(default_factory=set)
     """Organizations whose credit is used up (`Deps.exhausted`)."""
-    warm: bool | None = True
-    """`Deps.warm_pool`: the hub's `warm_pool` of the device state (ADR-1824); on by default, so a test that sets a
-    `pool_size` keeps its pool; a test of the switch sets it (False: only on demand, None: no device state yet)."""
-    unreadable: bool = False
-    """`Deps.warm_pool_unreadable`: the device state names a value that is no boolean."""
     dead: set[str] = field(default_factory=set)
     """Work VMs that answer no shell call (a killed VM)."""
     packed: list[str] = field(default_factory=list)
@@ -890,6 +886,35 @@ class World:
 
         return asyncio.run(main())
 
+    def reserve(
+        self,
+        name: str,
+        slot: int,
+        *,
+        state: str = "ready",
+        image: str | None = None,
+        memory_mib: int = 8192,
+        disk_gib: int | None = None,
+        instance: str | None = "Running",
+    ) -> str:
+        """A reserve VM as a daemon of an earlier version left it: its entry in `runner.workvm_pool`, which no code of
+        this version writes, and its instance (`instance`: its status, None: Lima has none)."""
+        with psycopg.connect(self.dsn, autocommit=True) as conn:
+            conn.execute(
+                "INSERT INTO runner.workvm_pool (lima_name, slot, image, memory_mib, state, created_at, disk_gib)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                (name, slot, image or self.image or "img", memory_mib, state, self.now, disk_gib),
+            )
+        if instance is not None:
+            self.instances[name] = instance
+            self.slot_of[name] = slot
+        return name
+
+    def reserve_rows(self) -> list[str]:
+        """The names of the reserve VMs that still have an entry."""
+        with psycopg.connect(self.dsn, autocommit=True) as conn:
+            return [str(row[0]) for row in conn.execute("SELECT lima_name FROM runner.workvm_pool ORDER BY lima_name")]
+
     def deps(self, db: Any) -> Deps:
         world = self
 
@@ -944,19 +969,18 @@ class World:
                 raise world.emit_error
             world.events.append((identity, kind, dict(body)))
 
-        async def disk_measured(pool_gib: int) -> diskfit.Figures | None:
+        async def disk_measured() -> diskfit.Figures | None:
             if world.disk_free_gib is None:
                 return None
             gib = 1024**3
             disks = [
                 diskfit.Disk(int(row["disk_gib"]) * gib, None, work_volume=True) for row in await records.disks(db)
             ]
-            # each pool entry with the disk its clone really got, as `service.disk_measured_of` measures it
+            # each reserve VM with the disk its clone got, as `service.disk_measured_of` measures it
             disks += [
-                diskfit.Disk((pool_gib if entry.disk_gib is None else entry.disk_gib) * gib, None, work_volume=True)
-                for entry in await records.pool(db)
+                diskfit.Disk((entry.disk_gib or 0) * gib, None, work_volume=True) for entry in await records.pool(db)
             ]
-            starting = [(await records.disk_starting(db, pool_gib), False)]
+            starting = [(await records.disk_starting(db), False)]
             states = [row["state"] for row in await records.disks(db)] + [
                 entry.state for entry in await records.pool(db)
             ]
@@ -1006,6 +1030,4 @@ class World:
             report_memory=world.report_memory,
             image_tag=world.image_tag,
             base_disk_gib=base_disk_gib,
-            warm_pool=lambda: world.warm,
-            warm_pool_unreadable=lambda: world.unreadable,
         )

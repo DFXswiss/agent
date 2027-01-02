@@ -376,7 +376,6 @@ describe('the one state of a device', () => {
       capacity: {
         vm_memory_budget_mib: 1,
         vm_memory_used_mib: 0,
-        pool_ready: 0,
         cpus: 24,
         vms_queued: 3,
       },

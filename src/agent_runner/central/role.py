@@ -9,7 +9,7 @@
 - **The role** (`acting`, `current`): this installation is a central executor while a certificate its own check
   confirms names it and the verified platform log certifies it with exactly its own keys. There is no setting of its
   own: the root names the executor, the hub sends the certificate, the device only checks it (ADR-820 section 3).
-  While it acts, it reports no VM capacity (`vm.heartbeat`) and keeps no warm VM (`vm.pool.VmEnv.pool_size`); the
+  While it acts, it reports no VM capacity (`vm.heartbeat`); the
   doctor answers `hardware_only` `central_executor` by the same check (`doctor.checks.central_named`). Every runner of
   this release announces what a central executor of it takes (`sync.ws.CENTRAL_FEATURES`); the hub uses that only for
   a device a valid certificate names (`agent_hub.central.store`).

@@ -113,7 +113,6 @@ SIZE = 228 * GIB + 225
 CAPACITY = {
     "vm_memory_budget_mib": 28672,
     "vm_memory_used_mib": 16853,
-    "pool_ready": 0,
     "disk_container_free_mib": 120 * GIB,
     "disk_container_growth_mib": 100 * GIB,
 }

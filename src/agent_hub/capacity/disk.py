@@ -12,13 +12,11 @@ the judgement reads:
 - `workvm_disk_max_mib`: the largest disk one work VM can ever get there.
 
 A runner before DISK-MEASURED.md is judged by its former figures: `workvm_disk_room_mib` (the disk a new work VM may
-still be promised), `workvm_disk_reclaim_mib` (what a start takes back by itself: the warm pool and the stopped work
-VMs) and `workvm_disk_pool_mib` (what its ready agent pool VMs would add, given only on the hub's order).
+still be promised) and `workvm_disk_reclaim_mib` (what a start takes back by itself: the stopped work VMs).
 
 `judge` answers for one device and one need: `FITS` (it fits now, or the device reports no figure: its own physical
-check decides, as before), `YIELD` (only with the ready agent pool's disk of such an older runner), `LATER` (the room is
-taken now; it may come free when VMs end or the device gives space back) or `NEVER` (larger than the most the device can
-give one VM: no wait helps). Nothing here reads the database.
+check decides, as before), `LATER` (the room is taken now; it may come free when VMs end or the device gives space back)
+or `NEVER` (larger than the most the device can give one VM: no wait helps). Nothing here reads the database.
 """
 
 from __future__ import annotations
@@ -35,7 +33,6 @@ from agent_hub.scheduler.diskroom import (
     MAX,
     MEASURED,
     NONE,
-    POOL,
     RECLAIM,
     ROOM,
     WORK_FREE,
@@ -61,12 +58,10 @@ __all__ = [
     "MEASURED",
     "NEVER",
     "NONE",
-    "POOL",
     "RECLAIM",
     "ROOM",
     "WORK_FREE",
     "WORK_GROWTH",
-    "YIELD",
     "Fit",
     "Reads",
     "Reserved",
@@ -83,12 +78,8 @@ __all__ = [
     "weighed_mib",
 ]
 
-Fit = Literal["fits", "yield", "later", "never"]
+Fit = Literal["fits", "later", "never"]
 FITS: Fit = "fits"
-YIELD: Fit = "yield"
-"""It fits only once the device's ready agent pool VMs give their disk back (`POOL`, a runner before
-DISK-MEASURED.md): the hub grants it with that
-order (`agent_hub.capacity.starts`); never a target of a move, which goes to headroom instead."""
 LATER: Fit = "later"
 NEVER: Fit = "never"
 
@@ -180,7 +171,4 @@ def judge(capacity: Capacity, need: int, *, reserved: Reserved = NONE, whole: bo
         return measured
     if ROOM not in figures:
         return FITS
-    room = figures[ROOM] + figures.get(RECLAIM, 0)
-    if need <= room:
-        return FITS
-    return YIELD if need <= room + figures.get(POOL, 0) else LATER
+    return FITS if need <= figures[ROOM] + figures.get(RECLAIM, 0) else LATER

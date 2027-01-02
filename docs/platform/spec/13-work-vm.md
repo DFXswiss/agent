@@ -42,7 +42,7 @@ an SSH key of the vault never enters it, a job gets only an agent connection to 
 A further exception is the VM's own key of its guest link (ML-06): the VM creates it, the session (root in the VM) can read and copy it, and it speaks only for that VM's own health reports (section 7, KONZEPT A25 point 2).
 This section is binding for the runner (`agent`), the guest, the work image, the contracts and the hub
 and web (`agent-core`).
-Stages: (a) request, commands, files, visibility in chat and terminal; (b) warm pool, start
+Stages: (a) request, commands, files, visibility in chat and terminal; (b) start
 time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views, documentation, clean-up.
 
 ## 1. Terms
@@ -161,7 +161,6 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   A waiting start of the kind `work` ends once its session stops, stopped or failed or its task is closed (`starts.over`).
   No other state of the session ends or refuses it: a device asks only for a session it runs, and the hub may learn much later that the session started, resumed or was suspended.
   After a `busy` answer to the session's release the hub asks no new release for 60 s (`starts.BUSY_HOLD`).
-  Where only the disk of the device's ready agent pool VMs lets the start fit and no device with headroom takes it, the hub grants it with the order to give that disk back (`grant_yield`); the runner claims only unassigned pool VMs, inside its admission lock together with the work VM's row.
   A device whose disk holds not even the smallest work VM is strained for a new session, so a new session goes to a device with work storage while there is one (`STRAIN_DISK`).
   The device monitoring (`GET /v1/platform/fleet`, `work_starts`) counts the live waiting tickets of each device with the age of the oldest and their reasons.
   The eligible devices are ordered as ADR-1452 orders a placement: the smallest occupancy first, the fresh load score only between equal devices.
@@ -188,8 +187,8 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   session holds it - a job of another live session, a tool call in progress, or, while another live main session of
   the task exists, any start of the VM in flight, whichever session of the task triggered it - the releasing one too
   (an implicit start, and a call waiting for it until the call is counted; an explicit `workvm.request` of the VM's
-  scope that obtains a new VM, from before its turn in the capacity queue until it answered, a VM from the warm pool
-  included; or the resume of the stopped VM until its caller has it), a job the runner did not start (one from before
+  scope that obtains a new VM, from before its turn in the capacity queue until it answered;
+  or the resume of the stopped VM until its caller has it), a job the runner did not start (one from before
   its restart) or a job list it cannot read; checked under the VM's lock - and the answer is
   `{released: false, workvm_id, in_use: true}` (log `runner.workvm release_refused ...
   cause=in_use holders=<n>`); a guest without the change `WORKVM-RELEASE-IN-USE` gets it without `in_use`.
@@ -442,7 +441,7 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   While an implicit start of the session's scope is in flight (§7) the VM is reported `starting` - also
   before its row exists, then with the shape of the VM about to start (`created_at` = the moment the start began) -
   with `started_at` (the moment the start began) and `queue_position` (its place in the device's capacity queue, 1 at
-  the head where it is cloned and booted; null while it does not wait there: formal checks, warm pool).
+  the head where it is cloned and booted; null while it does not wait there: formal checks).
 - `starting` (`workvm_exec`, `workvm_browse`; `mcp/objects.json#/$defs/output_workvm_starting`): `{workvm_id, state:
   "starting", started_at, queue_position, message}` - the implicit start goes on and nothing ran; the sentence tells
   the session to call again in a minute or to follow the start with `workvm_status`.
@@ -541,12 +540,11 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   A start makes its base and clone once more, from the image that is ready now, only when all of this holds (`WorkVms._replaced`): they failed with an error of Lima or because their image is missing, another image is ready, and what the failed clone left could be deleted.
   Otherwise the start fails with the first error.
   A clone that succeeds is kept, also when its image was retired meanwhile.
-  A start of the warm pool is not made again: its entry goes, and the next refill makes a new one.
   The
-  daemon's orphan pass deletes each slot's clone base of a `retired` image, unless a live VM or pool entry still names
+  daemon's orphan pass deletes each slot's clone base of a `retired` image, unless a live VM still names
   that image.
   An exported image keeps no build instance: `workvm.image.drop_exported` deletes it once the image is registered.
-  A slot has a clone base only while it has a VM: the base is made from the exported disk before the clone and deleted with the slot's last VM or pool entry (`WorkVms._end_bases`); the sweep repeats a deletion that failed.
+  A slot has a clone base only while it has a VM: the base is made from the exported disk before the clone and deleted with the slot's last VM (`WorkVms._end_bases`); the sweep repeats a deletion that failed.
   A start creates its base and clones it under the slot's base lock, and a cancelled start gives that lock back only once the running `limactl` call ended (`lima.settled`), so no base is deleted under a clone.
   The template of a base lies beside the exported disk only while the base is created; one that a crash of the daemon left goes at its next start (`service.Bases.clear_templates`).
 - Disks without flush requests (HOT-61, ADR-059 addendum 6): the udev rule
@@ -717,8 +715,7 @@ Until then this section holds as written and is not extended.
   start reconciliation of the work VMs and of the test runs (`slot_pass_held` / `reconcile_held
   cause=volume_not_in_place`, `runner.testrun reconcile_held`; the runs stay `running` and end `error` with their log
   once the volume is back, before the work VM reconciliation deletes their VMs), the idle pass, the idle pass of the
-  platform browser sessions with its sweep of browser VMs, the pressure pass, the sweep, the warm pool refill (no
-  image is offered, every entry would go), the pool part of giving way to a workgroup VM (`capacity.reclaim`) and the
+  platform browser sessions with its sweep of browser VMs, the pressure pass, the sweep and the
   credit passes of the reconcile step (work VMs stop, browser sessions close).
   A VM the hub placed on another device (ML-18, §8) has no disk on that volume: the credit passes, the idle pass of the browser sessions and its sweep still end it meanwhile.
   These holds read the answer of the
@@ -773,7 +770,7 @@ Until then this section holds as written and is not extended.
   Not
   passes, and not held: the teardowns of one VM that its own event decides (a release, a pause or the end of its
   session, the end of its task, test run, login or CI job, the failed start of a new VM, a resize, a start that makes
-  room - by deleting a pool entry or a stopped VM only while the volume is in place); the failed start of a stopped VM
+  room - by deleting a stopped VM only while the volume is in place); the failed start of a stopped VM
   is held (below).
   An
   instance a deletion leaves on the volume meanwhile is deleted by the sweep as an orphan once the volume is back.
@@ -783,9 +780,8 @@ Until then this section holds as written and is not extended.
   call does not wait and gets that sentence at once (the resume of a stopped VM in a tool call: the tool error
   `unavailable`, "The stopped work VM could not start yet: " and that sentence).
   A stopped VM stays stopped with its
-  disk meanwhile: its resume
-  gives no pool entry's slot back while the volume is away (nor does a new start that waits in the queue, which
-  deletes no stopped VM for its disk then either), and a
+  disk meanwhile: a new start that waits in the queue
+  deletes no stopped VM for its disk while the volume is away, and a
   start of it that finds no instance deletes it only
   when a fresh look finds the volume in place and its slot listed again lacks the instance (`instance_gone`; else
   `deletion_held step=resume`, the VM stopped again).
@@ -893,7 +889,7 @@ refused address-independently; private ranges are in the table.
   `/var/run/agent.workvm.lock` (so does `uninstall`); the maintenance daemon leaves the watcher alone meanwhile.
 - `agent-runner workvm prove` (runner account, daemon settings) asks the running daemon for a proof that it starts work VMs, and changes nothing else.
   It writes `workvm_proof_request` (`<id> <UTC time>`) into `runner.sync_state` and waits up to 900 s for `workvm_proof_result` (`<id> <cause>`, `-` for none).
-  The daemon's task `workvm_proof` looks every 5 s: it checks the boundary without the cached answer, clones and starts a VM of one core (never a ready reserve VM) without a session, task or organization, checks the boundary again and deletes the VM, which must be gone within 120 s; a device that is not ready is asked again every 10 s for 300 s.
+  The daemon's task `workvm_proof` looks every 5 s: it checks the boundary without the cached answer, clones and starts a VM of one core without a session, task or organization, checks the boundary again and deletes the VM, which must be gone within 120 s; a device that is not ready is asked again every 10 s for 300 s.
   When the VM is then still refused for RAM, disk or a slot, but there would be room with what the VMs whose test runs outlived the restart measurably hold, and the boundary holds at a last look, the answer is `occupied` with the cause `test_runs`: the start of a new VM is not proven, but the device has no fault ([ADR-3021](../adr/3021-a-restart-never-throws-away-a-test-run.md)).
   Such a VM counts with the footprint of its process and the disk it wrote on its own, both measured on the host and never told by its guest, and with nothing while that is not known.
   Every other refusal stays `no_room`: a busy CPU, a shortage that is over at the last look, a disk that is not measured, and a slot that only its port blocks.
@@ -996,24 +992,21 @@ refused address-independently; private ranges are in the table.
     One that Lima cannot end stays `stopping`, and the next round tries again: the slot pass sets no VM `running` while the boundary does not hold.
     The next request or call of its session asks for that end once more; while it is not confirmed the answer is `workvm_unavailable` and the files stay.
     A start of a stopped VM that the guard ends is no failed start: the VM stays stopped with its files, also one with nothing unsaved in it, and the answer names the boundary (log `resume_kept … cause=boundary`);
-  - a pool entry, a new VM that never ran, the VM of a test run, CI check, browser or login, and a VM of a slot the daemon cannot act as (§6.1): deleted (reason `failed`).
+  - a new VM that never ran, the VM of a test run, CI check, browser or login, and a VM of a slot the daemon cannot act as (§6.1): deleted (reason `failed`).
   - The log line `runner.workvm boundary_failed stopped=<n> deleted=<n>` counts both.
-  - The pool entries are taken out of the pool before the live VMs are read, so a VM assigned from the pool meanwhile ends too.
   - Once begun, the ending goes on to its end also when the daemon stops meanwhile.
   - When a step before the forced end fails or the store does not answer within 2 seconds, the forced end follows all the same, under the VM's lock, so it never meets a VM that was started again.
-    While the store has not named every live VM and pool entry, those Lima lists are ended, each after at most 5 seconds for its page cache, and a slot Lima cannot list is asked again every 5 seconds.
+    While the store has not named every live VM, those Lima lists are ended, each after at most 5 seconds for its page cache, and a slot Lima cannot list is asked again every 5 seconds.
     When the store names them within 30 more seconds, they are ended as if it had answered in time.
     A VM the guard deletes is ended by force before its deletion begins, since that may wait for the store, and is not asked for its jobs then.
     An end Lima refuses is tried again every 5 seconds beside the deletion, and the round waits at most 30 seconds for the end and the deletion, which go on after it.
     A VM that came up since the store read its row as starting is no new VM: a session may have written to it, so it keeps its disk.
     A new VM that becomes ready only after the guard began is refused and deleted, since no session had it yet.
     A new VM whose start the boundary refuses, or the guard ends, is answered `workvm_unavailable` with that reason, also when the boundary holds again by then.
-    A pool entry whose deletion Lima refuses is stopped by force, and the sweep deletes it.
-    The clone base a deleted pool entry leaves goes with the sweep as well, so the round does not wait for the store.
   - An ending that the daemon's stop cuts off still hands over its `limactl stop -f`, and the daemon's end waits for that call within its time limit (log `runner.workvm boundary_cut_off instance=<name>`).
     The reconciliation at the next start of the daemon then sets the row of a session's VM `stopped` with its disk and deletes the others.
   - Every other work VM that Lima lists on the device as running, or possibly running, is ended by force as well and keeps its disk (log `runner.workvm boundary_rest slot=<slot> instance=<name> ended=true|false`).
-    That is one whose row or pool entry could not be read or taken out, one whose deletion failed, and one without a row.
+    That is one whose row could not be read, one whose deletion failed, and one without a row.
     The next round tries again what Lima refuses.
   - A start that was asked for before the forced end or the deletion of its VM never leaves it running (`Lima.start`): it makes no further attempt, and after an attempt under way it ends the VM again.
     The guard ends every start of a work VM asked for so far before it reads anything, so this holds for a VM no list names as well.
@@ -1132,7 +1125,7 @@ machine-id at first boot (cloud-init new instance-id).
   state `lost`.
   The teardown is shielded from cancellation and waits (at most 300 s) for the memory timeline reports of the VM's ended jobs (JOB-TIMELINE); no log is captured any more (ADR-080, addendum of 2026-12-12).
   When Lima fails to delete, the row stays `deleting` (its slot is not given back) and the daemon task's sweep deletes
-  it again every minute; the sweep also deletes own `wvm-` instances without a live row or pool entry; it is held while the volume of the slot
+  it again every minute; the sweep also deletes own `wvm-` instances without a live row; it is held while the volume of the slot
   homes is away (§6.1).
 - **Paused sessions** (KOR-43, ADR-080 §4): a session the guest reports `suspended` stops the VMs it works in
   (`limactl stop`, state `stopped`, `workvm.state` `stopped` with reason `session_paused`) – its session VM, and the
@@ -1262,36 +1255,18 @@ machine-id at first boot (cloud-init new instance-id).
   The runner keeps only the last physical check of a clone: the measured
   free space holds the clone's own disk, at least the disk of its base (Lima never shrinks a disk).
   A request that does
-  not fit waits like RAM, and a ready pool entry or the oldest stopped work VM gives its disk back first.
+  not fit waits like RAM, and the oldest stopped work VM gives its disk back first.
 - The organization RAM share is not built (decisions #31): one central queue; the per-task, -organization
   and -owner VM counts bound one organization.
-- Warm pool (stage b, built): the hub's `decisions.pool.workvm` (1 by default, 0…16; ADR-820) started, unassigned clones of `POOL_CPUS` (4) cores and 8 GiB of the
-  current image in `runner.workvm_pool` (`starting` → `ready`).
-  A pool clone is the device's own reserve, no size a session can ask for: a work VM has 1 core (§12.0b), so no request of a session takes one while the hub caps work VMs.
-  A request of the pool's cores with an empty queue takes the oldest
-  `ready` entry: one transaction deletes the entry and inserts the `runner.workvm` row with the same Lima name and
-  slot (`running`), then one helper call (`list`, 5 s) confirms it; an unhealthy entry is deleted (`failed`) and the
-  request continues on the cold path.
-  Runtime starts at the assignment (pool time is device overhead, not attributed).
-  The daemon task refills at once after an assignment and every minute: never while a request waits, never when less
-  than two pool entries of RAM are free (the last one stays for a cold request), never without a ready image and a
-  passing boundary.
-  Entries of an older image are deleted.
-  A waiting request of the pool's cores at the head of the queue takes a ready
-  entry; a request that finds no slot or RAM deletes the oldest ready entry first, but only when the RAM of all ready
-  entries would make it fit.
-  Boundary failure and restart delete the pool.
-  Every other number of cores is always cloned on demand.
-  Log lines `runner.workvm pool_ready slot= start_ms=` (cold start time of the device) and `created … pooled=0|1`.
-  The pool keeps entries only while the hub's device state names `warm_pool` true (the switch `warm_vm_pool` of `src/agent_hub/features.json`, [ADR-1824](../adr/1824-vms-only-on-demand-the-warm-reserve-behind-a-switch.md)).
-  False, and a device state without the field, means no entry: none is started or handed out, every entry is deleted by the next pass while the volume of the slot homes is in place, and an entry whose start ends after the switch went off is deleted instead of becoming ready.
-  Before the first device state after a start the switch starts and deletes nothing; the entries of the earlier daemon go with the restart as above.
-  Log line `runner.workvm warm_pool state=on|off|unknown`, once per change.
-  A value that is no boolean is kept off and logged visibly as `state=unreadable cause=decision_missing` (ADR-820 §5).
+- On demand ([ADR-5856](../adr/5856-no-warm-vm-pool.md)): every work VM, of every scope and size, is cloned when a request needs it, and a device keeps no started clone in reserve.
+  The daemon deletes the entries an earlier runner left in `runner.workvm_pool` with their clones at its start, once the volume of the slot homes is in place.
+  The clone base of a slot that held only such a clone goes with it; the base of a slot with an assigned VM stays.
+  It logs `runner.workvm reserve_deleted slot= instance=`, or `reserve_delete_failed slot=` with the cause, and the sweep then deletes the instance as an orphan.
+  For a slot beyond the daemon's reach it logs `reserve_slot_retired slot=` or `reserve_slot_unavailable slot=` and asks Lima nothing.
 - Start phases (measurement only): every start of a work VM (any scope) logs `runner.workvm start_phases workvm_id=
-  scope= pooled=0|1 queue_ms= clone_ms= boot_ms= ready_ms= total_ms= held_back=` - waiting in the capacity queue (from
-  entering it to the row insert or the pool assignment), clone (the slot's base and `limactl clone`), boot (`limactl
-  start`) and the ready check (until the job helper answers); a VM from the warm pool has no clone, boot or ready phase
+  scope= queue_ms= clone_ms= boot_ms= ready_ms= total_ms= held_back=` - waiting in the capacity queue (from
+  entering it to the row insert), clone (the slot's base and `limactl clone`), boot (`limactl
+  start`) and the ready check (until the job helper answers)
   - and adds them to the device counters `agent_runner_workvm_starts_total`, `agent_runner_workvm_cold_starts_total`
     and `agent_runner_workvm_start_<phase>_seconds_total` (08-monitoring.md section 3).
     `held_back` names what held the
@@ -1323,8 +1298,8 @@ machine-id at first boot (cloud-init new instance-id).
   Both are the release's operational check (runbooks/work-vms.md §4).
 - Pace (owner, 2026-12-03): a busy CPU (too few cores really idle, 05 §3.8; before Release 44 the 1-minute load over
   the admission's bound) holds a work VM back only while
-  another start boots - the starts go one after the other at the host's pace; a workgroup VM, a CI VM and the pool
-  refill keep the hard bound.
+  another start boots - the starts go one after the other at the host's pace; a workgroup VM and a CI VM
+  keep the hard bound.
   During rollout an older device's heartbeat reports the RAM of its waiting work VMs (`memory_queued_mib`), and
   the hub leaves it out of the device's free RAM for the capacity warning only: the warning then names the queue
   (`queued`, CAPACITY-STATE) - not the memory while the RAM itself is free.
@@ -1355,7 +1330,7 @@ machine-id at first boot (cloud-init new instance-id).
   `lost`), so a release no longer waits for calls that time out.
 - The guest's own link to the hub (ML-06, first part; [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) D-2020-7 and D-2020-9; switch `guest_hub_link`; `contracts/changes/ML-06.md`): the device calls the hub's guest link routes only while the hub's device state names `guest_links`.
   Absent (the switch off, an organization's own device, an older hub), nothing below happens and every VM is asked as above.
-  A `guest_links` that is no boolean is treated like an absent one, and the device logs it once as `runner.workvm guest_links state=unreadable cause=decision_missing` (ADR-820 §4 and §5, as `warm_pool`).
+  A `guest_links` that is no boolean is treated like an absent one, and the device logs it once as `runner.workvm guest_links state=unreadable cause=decision_missing` (ADR-820 §4 and §5).
   The first ask of a running work VM then asks the hub for the link of its guest (`POST /v1/device/guest-links`), unless the hub names an enrolled link of the VM - it holds one, also after a restart of the runner.
   Every pass has one link phase beside its asks, which ends after 5 s at most (`LINK_PHASE_SECONDS`).
   The link phase first reads the hub's state of the device's links once (`GET /v1/device/guest-links`).
@@ -1771,7 +1746,7 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   The tool `workvm_exec` with `target` `mac` (the dedicated Mac) and the CI checks are not touched.
 
 ### 12.2 The run VM
-- A `runner.workvm` row of scope `run` (`session_id` = the requesting session): warm pool, queue, slot, RAM, disk,
+- A `runner.workvm` row of scope `run` (`session_id` = the requesting session): queue, slot, RAM, disk,
   boundary (§6, including the known limit §6.6), monitoring (device → VM → session) and billing as any work VM.
 - The workspace export is mirrored into `/workspace` (all files of the export).
   The command installs what it needs;
@@ -1895,7 +1870,7 @@ it runs on the device whose controller holds its head archive.
 - It applies to the VM of one `test.run` (scope `run`) and of one CI check or central build (scope `ci`), and is read
   once per run or check before its VM is obtained.
 - The clock is the host's monotonic clock and starts when the VM is allocated (`WorkVms.allocated_at`: its row is
-  inserted with a slot, or a ready pool entry assigned): the wait in the queue before does not count; the start, the
+  inserted with a slot): the wait in the queue before does not count; the start, the
   transfer of the workspace or head archive, vault items and every setup step do.
   The guest's clock, a retry, a joined duplicate, a lost contact, a cancellation or a slow log never move it.
 - Setup and job run as one task the host cancels at the deadline minus both windows (`Lifetime.work_until`), also while the
@@ -2009,14 +1984,14 @@ Example, rendered images into the workspace, the arguments of `workvm_sync` afte
 - The device obtains the VM (scope `placed`, the hub's size, one physical check), reports `accepted`, serves the session's calls over the stream `calls` and reports `started`; a VM that does not fit is `refused` with its reason (`agent_runner.workvm.placed_target`).
   The order names what the VM is for (`scope`; without it an ordinary work VM, from a hub that sends `work_start_scope`).
   An ordinary one is held to the cap of §12.0a (`vm_size_invalid`) and to the default limit of work VMs (`limit_exceeded`), as on the session's device (`WorkVms.placed_within`), by its order's own scope: before it is obtained, at every try of the admission and at every resume of its kept disk; a refused resume keeps the disk.
-  The boundary: the last of these checks is directly before the command that starts the VM - `limactl start` of its first boot and of every resume, the assignment of a running pool entry - with no await between them (`WorkVms._boots_within`).
+  The boundary: the last of these checks is directly before the command that starts the VM - `limactl start` of its first boot and of every resume - with no await between them (`WorkVms._boots_within`).
   Up to that command a cap that came during the clone, the queue or the admission ends the start: a first boot before the VM starts, its clone deleted, and a resume with the VM stopped and its disk kept.
   From that command on the VM counts as running, as a VM of the device's own does: a later cap holds it as one that booted before (§12.0a, `drained`), and nothing stops it for the cap.
   The test VM of a `test.run` that the hub places this way (kind `work`, while `placed_test_runs` is off) keeps the cores of the class table, at most what the device gives a test VM (`Settings.largest`, the bound of §12.2 instead of the default limit of work VMs).
   The order of a hub before `work_start_scope` names no scope, and its VM keeps that bound alone.
 - Its samples name the purpose of its order's scope from its first row on, after a restart of the runner by the order the hub lists, so a placed test VM is sampled `test_run` and recorded in `hub.test_vm`.
-  The runner registers that purpose before the row becomes visible: in the transaction that turns a warm pool entry into the VM's running row, so also a sample during the entry's health check names it, and before the insert of a cloned VM's row.
-  An insert or a pool assignment that fails or takes nothing takes it back; a pool entry found unhealthy keeps it for the sample of its end, which takes it out.
+  The runner registers that purpose before the row becomes visible: before the insert of the cloned VM's row.
+  An insert that fails takes it back.
   A VM whose scope is known neither way (an order that names none, also one a hub with `work_start_scope` lists from before it and the cap holds as an ordinary work VM, or a VM deleted between two samples whose order the hub lists no more after a restart) names no purpose, never `work`.
 - Every other failure of the device before it sent `started`, but a task volume that does not open (above), is reported `refused` as well, so the hub leaves the device out for a while; when `started` got no answer the VM stops, its disk stays, and the next list decides.
 - The VM idles, stops and starts again at the next call like the device's own work VMs, by the time of the last call it served; stopped for the device's whole keep time it goes once the hub ended its placement (`ending` with the reason `idle`).
@@ -2163,7 +2138,7 @@ The work VM and its free browser (`workvm_browse`) stay as they are and unwatche
 - `reason` of `browser.close`: `browser_closed`, or the reason it had already ended with (then `closed:false`).
 
 ### 13.2 The browser VM
-- A `runner.workvm` row of scope `browser` (runner migration 0028; `session_id` = the requesting session): pool,
+- A `runner.workvm` row of scope `browser` (runner migration 0028; `session_id` = the requesting session):
   queue, slot, RAM, disk, boundary (§6 including §6.6), monitoring and billing as a run VM (§12.2); its cores are `BROWSER_CPUS` held to the hub's cap (`WorkVms.cores_for`), so 1 core and 2 GiB while the hub caps the scope `browser` (§12.0a), named at its request.
 - `runner.browser_session (browser_id PK, operation_id, session_id, task_id, org_id, wg_id, workvm_id, state open|
   closed, seq, idle_seconds, url, ready_ms, opened_at, last_call_at, closed_at, close_reason)`; at most one `open` row

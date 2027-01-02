@@ -1,4 +1,4 @@
-"""U-RUN-pool-stop: a daemon stop during a VM start leaves no instance outside the register (KOR-03, AUD-01 A-06).
+"""U-RUN-vm-stop: a daemon stop during a VM start leaves no instance outside the register (KOR-03, AUD-01 A-06).
 
 `limactl clone/start` run in worker threads; cancelling the awaiting task does not stop them. These tests hold a
 `limactl` call of the fake (real guest control processes, `guests.py`) in its thread, stop or cancel the runner side
@@ -16,11 +16,9 @@ import pytest
 
 from agent_runner.errors import RunnerError
 from agent_runner.vm.lifecycle import VmManager
-from agent_runner.vm.records import GoldenRef
 
-from .guests import GOLDEN, ORG, PREFIX, WG_A, Harness
+from .guests import ORG, PREFIX, WG_A, Harness
 
-GOLDEN_REF = GoldenRef(version=GOLDEN, lima_name=f"{PREFIX}golden-{GOLDEN}")
 HOLD_S = 10.0
 
 
@@ -56,84 +54,42 @@ class Gate:
 
 
 def unregistered(harness: Harness) -> list[str]:
-    """Own pool instances without a live row (what an interrupted start must never leave behind)."""
+    """Own VM instances without a live row (what an interrupted start must never leave behind)."""
     known = {row["lima_name"] for row in harness.live()}
     return sorted(name for name in harness.fake.instances if name.startswith(f"{PREFIX}arp-") and name not in known)
 
 
 @pytest.mark.parametrize("op", ["clone", "start"])
-def test_cancelled_pool_fill_deletes_the_instance_after_the_running_call(harness: Harness, op: str) -> None:
+def test_a_cancelled_start_deletes_instance_and_row_after_the_running_call(harness: Harness, op: str) -> None:
     harness.add_golden()
     gate = Gate(harness, op)
-
-    async def body(manager: VmManager) -> Any:
-        fill = asyncio.ensure_future(manager.pool.fill_one(GOLDEN_REF))
-        await gate.wait_entered()
-        fill.cancel()
-        # The task stays in its cleanup while the call runs: the deletion waits for it.
-        await asyncio.sleep(0.05)
-        assert not fill.done()
-        assert gate.order == []
-        threading.Timer(0.05, gate.release).start()
-        with pytest.raises(asyncio.CancelledError):
-            await fill
-        return manager.pool.filling
-
-    assert harness.run(body) == 0
-    assert gate.order == [f"{op}-returned", "delete"]
-    assert unregistered(harness) == []
-    assert harness.vms() == []
-    assert list(harness.tokens_dir.glob("*.token")) == []
-    assert ("vm.start_abandoned", {"lima_name": harness.fake.calls[-1][0][-1]}) in harness.logs
-
-
-def test_cancelled_hot_path_clone_deletes_instance_and_row(harness: Harness) -> None:
-    harness.add_golden()
-    harness.settings = harness.settings.__class__(**{**vars(harness.settings), "pool_size": 0})
-    gate = Gate(harness, "start")
 
     async def body(manager: VmManager) -> Any:
         ensure = asyncio.ensure_future(manager.ensure_vm(ORG, WG_A))
         await gate.wait_entered()
         ensure.cancel()
+        # The task stays in its cleanup while the call runs: the deletion waits for it.
+        await asyncio.sleep(0.05)
+        assert not ensure.done()
+        assert gate.order == []
         threading.Timer(0.05, gate.release).start()
         with pytest.raises(asyncio.CancelledError):
             await ensure
+        return manager.reserved
 
-    harness.run(body)
-    assert gate.order[0] == "start-returned"
-    assert "delete" in gate.order
+    assert harness.run(body) == 0
+    assert gate.order[0] == f"{op}-returned"
+    assert set(gate.order[1:]) == {"delete"}
     assert unregistered(harness) == []
     assert harness.live() == []
-
-
-def test_second_cancellation_does_not_stop_the_deletion(harness: Harness) -> None:
-    harness.add_golden()
-    gate = Gate(harness, "start")
-
-    async def body(manager: VmManager) -> Any:
-        fill = asyncio.ensure_future(manager.pool.fill_one(GOLDEN_REF))
-        await gate.wait_entered()
-        fill.cancel()
-        await asyncio.sleep(0.05)
-        fill.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await fill
-        # The task is gone; the deletion still waits for the start in the worker thread.
-        assert gate.order == []
-        gate.release()
-
-    # asyncio.run joins the worker threads before it returns, like the daemon's exit.
-    harness.run(body)
-    assert gate.order == ["start-returned", "delete"]
-    assert unregistered(harness) == []
+    assert list(harness.tokens_dir.glob("*.token")) == []
+    assert "vm.start_abandoned" in [name for name, _fields in harness.logs]
 
 
 def test_second_cancellation_of_a_hot_path_clone_never_deletes_beside_the_start(harness: Harness) -> None:
     # The supervisor cancels once; asyncio.run cancels a task still running at shutdown a second time. The hot path's
     # own cleanup (row and instance) must wait for the start as well (review KOR-03 M1).
     harness.add_golden()
-    harness.settings = harness.settings.__class__(**{**vars(harness.settings), "pool_size": 0})
     gate = Gate(harness, "start")
 
     async def body(manager: VmManager) -> Any:
@@ -176,11 +132,11 @@ def test_cancelled_while_waiting_for_the_guest_deletes_the_instance(harness: Har
             await asyncio.Event().wait()
 
         manager.env.sleep = hang
-        fill = asyncio.ensure_future(manager.pool.fill_one(GOLDEN_REF))
+        ensure = asyncio.ensure_future(manager.ensure_vm(ORG, WG_A))
         await waiting.wait()
-        fill.cancel()
+        ensure.cancel()
         with pytest.raises(asyncio.CancelledError):
-            await fill
+            await ensure
 
     harness.run(body)
     assert len(harness.fake.starts) == 1
@@ -203,13 +159,13 @@ def test_no_retry_and_no_new_clone_once_stopping(harness: Harness) -> None:
     async def body(manager: VmManager) -> Any:
         manager.env.stopping = stopping.is_set
         with pytest.raises(RunnerError) as failed:
-            await manager.pool.fill_one(GOLDEN_REF)
-        return failed.value.code, await manager.pool.missing(GOLDEN_REF), await manager.refill()
+            await manager.ensure_vm(ORG, WG_A)
+        return failed.value.code
 
-    assert harness.run(body) == ("vm_start_failed", 0, 0)
+    assert harness.run(body) == "vm_start_failed"
     assert harness.fake.ops().count("clone") == 1
     assert unregistered(harness) == []
-    assert harness.vms() == []
+    assert harness.live() == []
     skipped = [fields for name, fields in harness.logs if name == "vm.start_skipped"]
     assert [fields["attempt"] for fields in skipped] == [2]
 

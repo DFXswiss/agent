@@ -35,7 +35,7 @@ USAGE = {
     "last_provider": "test-provider",
 }
 
-ROOMY = {"vm_memory_budget_mib": 65536, "vm_memory_used_mib": 0, "pool_ready": 0, "memory_free_mib": 65536}
+ROOMY = {"vm_memory_budget_mib": 65536, "vm_memory_used_mib": 0, "memory_free_mib": 65536}
 """The capacity of a device that reports its free RAM; one that does not is `unreported` (VM-SLOTS.md)."""
 
 
@@ -145,7 +145,7 @@ def test_stale_and_capacity_low(watch: Watch) -> None:
     watch.sample("device", watch.shared.id, watch.shared, age=60.001)
     watch.desk.set_capacity(
         watch.shared,
-        {"vm_memory_budget_mib": 65536, "vm_memory_used_mib": 65536, "pool_ready": 0, "memory_free_mib": 0},
+        {"vm_memory_budget_mib": 65536, "vm_memory_used_mib": 65536, "memory_free_mib": 0},
     )
     devices = by(overview(watch, watch.admin)["devices"], "device_id")
     assert (devices[watch.own.id]["stale"], devices[watch.own.id]["capacity_low"]) == (False, False)

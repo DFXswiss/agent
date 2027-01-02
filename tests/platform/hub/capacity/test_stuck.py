@@ -579,7 +579,6 @@ def test_stuck_starts_reads_only_waiting_work_starts() -> None:
 FULL_MINI = {
     "vm_memory_budget_mib": 28672,
     "vm_memory_used_mib": 27000,
-    "pool_ready": 0,
     "memory_free_mib": 1024,
     "memory_measured_free_mib": 1024,
     "memory_queued_mib": 40960,
@@ -675,7 +674,7 @@ def test_the_candidates_of_an_early_move() -> None:
     roomy = Candidate(device_id="b", online=True, capacity=Capacity.of(ROOM))
     no_ram = Capacity.of({**ROOM, "memory_free_mib": 0})
     assert stuck.full(no_ram)
-    assert not stuck.full(Capacity.of({**ROOM, "pool_ready": 0}))
+    assert not stuck.full(Capacity.of(ROOM))
     other_full = Candidate(device_id="c", online=True, capacity=no_ram)
     queued = Candidate(device_id="d", online=True, capacity=Capacity.of({**ROOM, "memory_queued_mib": 1024}))
     plan = room.Plan(

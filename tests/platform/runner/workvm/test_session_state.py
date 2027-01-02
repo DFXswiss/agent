@@ -29,7 +29,7 @@ STATES = ["created", "starting", "working", "waiting", "stopping", "stopped", "f
 
 class RecordingWorkVms(WorkVms):
     def __init__(self, gate: asyncio.Event | None = None) -> None:
-        # the manager reads the disk of a pool clone from the size table of the device class (#1304)
+        # the manager reads the disk of a clone from the size table of the device class (#1304)
         settings = SimpleNamespace(sizes=vm_size.catalogue(vm_size.DEFAULT_CLASS))
         super().__init__(cast(Deps, SimpleNamespace(admission=Admission(), settings=settings)))
         self.ended: list[LocalSession] = []

@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import base64
 import contextlib
-import dataclasses
 import io
 import json
 import os
@@ -66,9 +65,6 @@ SAMPLE_INTERVAL_S = 0.5
 IDLE_SCENARIO = Path(__file__).with_name("idle-scenario.json")
 IDLE_NAME = "idle"
 ERRORS = (ServiceError, NodeError, vms.VmError, OSError)
-# Warm pool per runner when a selected spec needs VMs and E2E_POOL_SIZE is not set (07-testing.md section 5.2): the
-# runner's own pool, fixed at 1 (ADR-009 addendum).
-VM_POOL_SIZE = 1
 # Live runs (07-testing.md section 6): the operator's secrets arrive in `E2E_LIVE_*` variables (Playwright gets them,
 # the artefact scan looks for them), the operator's non-secret live settings in `AGENT_LIVE_*` variables (Playwright
 # only, e.g. the GitHub test repository: its name appears in results and is no secret), and HTTPS to the live
@@ -241,8 +237,6 @@ class Run:
 
     def prepare(self) -> list[prechecks.Problem]:
         """Once per run: checkouts, web build, root key, pre-checks."""
-        if "E2E_POOL_SIZE" not in self.environ and needs_vm(self.config.suite, self.config.only):
-            self.config = dataclasses.replace(self.config, pool_size=VM_POOL_SIZE)
         config = self.config
         self.config.artifacts.mkdir(parents=True, exist_ok=True)
         _link_node_modules(config.suite)
@@ -343,7 +337,7 @@ class Run:
                 prechecks.Checkout(ctx.hub_node, str(config.core_src), self.tools.hub_python),
                 prechecks.Checkout(ctx.runner_node, ctx.agent_src, ctx.agent_python),
             ),
-            prechecks.budget(ctx.runner_node, config),
+            prechecks.budget(ctx.runner_node, config, needs_vm(config.suite, config.only)),
         ]
         hub_ports = [config.port(name) for name in ("control", "postgres", "hub", "browser")]
         if ctx.runner_node is not ctx.hub_node:
@@ -389,10 +383,8 @@ class Run:
         cluster.grant_reader()
         hub.start()
         ctx.hub = hub
-        # The runner's pool and VM size are the hub's decisions (ADR-820): the platform defaults of this run.
-        decisions.platform(
-            ctx, {"pool.session": config.pool_size, "vm_size.cpus": decisions.cpus_of(config.vm_memory_mib)}
-        )
+        # The VM size is the hub's decision (ADR-820): the platform default of this run.
+        decisions.platform(ctx, {"vm_size.cpus": decisions.cpus_of(config.vm_memory_mib)})
         browser = ("127.0.0.1", config.port("browser"))
         hub_node.relay_start("browser-hub", browser, (bind, config.port("hub")), tap=f"{ctx.scratch}/{BROWSER_TAP}")
         public = ("127.0.0.1", config.port("public"))

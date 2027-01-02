@@ -33,7 +33,6 @@ import {
   onboardWithCode,
   operator,
   platformDevice,
-  poolReady,
   sendPrompt,
   expectAnswerInChat,
 } from '../fixtures/platform.ts';
@@ -172,7 +171,6 @@ test('@E2E-09 @R-0.1 @R-5.1 @R-5.2 @R-5.3 @R-5.5 @R-12.5 @R-P.5 @needs-vm the hu
   test.setTimeout(1_800_000);
   const c = await newCanaries<Label>(orchestrator, LABELS);
   const device = await platformDevice(orchestrator);
-  await poolReady(orchestrator);
 
   // E2E-01: the inviter (operator invitation), granted `inviter`, invites a new user through the platform screen.
   await authenticator('platform');

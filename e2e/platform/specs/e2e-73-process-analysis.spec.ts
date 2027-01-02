@@ -34,7 +34,6 @@ import {
   onboardWithCode,
   openChat,
   platformDevice,
-  poolReady,
   sendPrompt,
   TASK_PATH,
   uuid,
@@ -134,8 +133,6 @@ test('@E2E-73 @needs-vm process analysis reads only its own workgroup, changes n
   test.skip(e2e.topology !== 't1', 'E2E-73 runs on T1 (07-testing.md section 2.1)');
   test.setTimeout(1_200_000);
   await platformDevice(orchestrator);
-  // The pool holds one VM: the task in B takes it, the analysis task in the default workgroup takes the clone path.
-  await poolReady(orchestrator, 1);
   await authenticator('platform');
   const onboarded = await onboard(page, orchestrator, ADA_NAME);
   const org = onboarded.org;

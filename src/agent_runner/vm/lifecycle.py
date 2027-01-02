@@ -55,25 +55,25 @@ workgroup for a session, in the deterministic order of ADR-075 section 4 (05-run
 3. a stopped VM of the workgroup of the placement's size, in store order -> restart it (`limactl start`, health
    `assigned` to this workgroup), unless its golden is not the newest ready one, no retire hook keeps it
    (`vm.extensions`: e.g. context checkpoints still due, KOR-33) and it may move (`golden_switch.judge`: every session
-   on it is a paused main session with a complete checkpoint, ADR-093): then a new VM (pool or clone, as in 4.)
+   on it is a paused main session with a complete checkpoint, ADR-093): then a new VM (a clone, as in 4.)
    replaces it and only then it is deleted (a failed clone leaves it as it is). A stopped VM of an older golden whose
    sessions may not move is not restarted for a new task: it is passed over as `golden` and stays for its own
    sessions (their preference restarts it, step 1). Then a stopped VM of another size
    whose sessions may move by the same rule: a new VM of the placement's size replaces it (`vm.size_replaced`); one
    whose sessions may not move stays for them;
 4. a new VM of the placement's size (no fixed number of VMs per workgroup; an older hub's `vm_new_allowed` is read
-   past, ADR-075 addendum 2): warm pool (`Pool.take`, only when its `decisions.vm_size.cpus` are the placement's), else
-   clone + start on the hot path (`Provisioner.create`); while the device has no ready golden yet (a device just added
-   builds it, KOR-67) this is `capacity_exhausted` (`golden`): the hub places the next attempt and the task waits
-   instead of failing. Such a device reports no free RAM in its heartbeat (`report`), so the hub places nothing on
-   it until the golden is ready; the refusal only covers the time before that heartbeat;
+   past, ADR-075 addendum 2): clone + start on demand (`Provisioner.create`; no device holds a VM ready); while the
+   device has no ready golden yet (a device just added builds it, KOR-67) this is `capacity_exhausted` (`golden`): the
+   hub places the next attempt and the task waits instead of failing. Such a device reports no free RAM in its heartbeat
+   (`report`), so the hub places nothing on it until the golden is ready; the refusal only covers the time before that
+   heartbeat;
 5. else `capacity_exhausted` (the hub places the next attempt).
 
 A VM whose restart failed (`limactl start` twice, e.g. `lima_timeout` both times, or a guest that never became
 healthy for its workgroup) is **set aside** (HOT-34, `runner.vm_broken`): it stays stopped with its disk for the
 analysis and is never chosen again - neither as a preference nor as a stopped VM, and the switch to a newer golden
 (which would delete it) leaves it alone. The request that hit the failure goes on with the next step of the order
-above, so the session starts on another VM of the workgroup or on a new one (pool, else clone; there is no fixed
+above, so the session starts on another VM of the workgroup or on a new one (a clone; there is no fixed
 number of VMs per workgroup); the sessions of the VM set aside move there with their next prompt and continue from
 their checkpoints (`prompts.resume`, `contexts.restore`). A failed replacement ends the request with `vm_set_aside`
 (a clear reason instead of `vm_start_failed`); no room (`capacity_exhausted`) and no ready golden wait as before.
@@ -105,9 +105,9 @@ is set up again on another VM of the workgroup or a new one, `sessions.start.Sta
 
 A session of a test workgroup (`dedicated=<task>`, the hub's `vm_dedicated`, ADR-112) skips these steps: it takes a
 VM of `prefer` made for the same task (its parent's for a subagent, its own for a resume), else a fresh VM of the
-newest golden (pool or clone) that is made for this task only (`runner.vm.dedicated_task_id`). No other session ever
+newest golden that is made for this task only (`runner.vm.dedicated_task_id`). No other session ever
 chooses such a VM (the steps above leave it out), the golden switch leaves it alone, and `dedicated_pass()` (task
-`vm-pool`) deletes it once no session on it lives any more and it was not used for `DEDICATED_GRACE_S` - its task was
+`vm-upkeep`) deletes it once no session on it lives any more and it was not used for `DEDICATED_GRACE_S` - its task was
 closed or its sessions ended.
 
 Every placement is logged with the chosen VM, its size, the room measured there, the VMs passed over with the
@@ -137,7 +137,7 @@ decision only: a clone, a restart, a replacement and every stop or deletion run 
 (`vm.claims`, ADR-2928). A start that finds no running VM with room while another one is making a VM it could use waits
 for that one, `JOIN_WAIT_S` in all, then it makes its own; one the hub places again that does not get its turn within
 `LOCK_WAIT_S` is refused (`workgroup_busy`) and goes to another device. A restart or a clone needs room (section
-3.4): when there is none, a pool VM is given up first, then the least recently used idle VM of another workgroup is
+3.4): when there is none, idle work VMs give way first, then the least recently used idle VM of another workgroup is
 stopped, else the request fails with `capacity_exhausted`. Failures are `RunnerError`s with the session failure
 reasons `vm_start_failed` and `capacity_exhausted`.
 
@@ -151,11 +151,11 @@ Further rules:
   that was suspended or resuming at the first report and ran by then fails like the others (`_left_stopped`). Until
   that report is done the session area suspends no session that runs in the VM (`handles_unhealthy`).
 - A VM whose instance is gone when it is stopped (`LimaNotFound`, HOT-38) is never put back to `running`: its row is
-  deleted at once (`_lost`, `vm.instance_missing`) and `rebuild_pass()` (task `vm-pool`) makes a fresh VM of the
+  deleted at once (`_lost`, `vm.instance_missing`) and `rebuild_pass()` (task `vm-upkeep`) makes a fresh VM of the
   newest golden for its workgroup; the sessions continue from their checkpoints at their next prompt. A lost VM without
   a session that has not ended gets none: the workgroup's next session start makes its VM. The health probe finds a
-  running VM without its instance, `missing_pass()` (task `vm-pool`) a stopped one, both without a restart.
-- `replace_pass()` (task `vm-pool`) carries out `agent-runner vm replace VM_ID` with the steps of the golden switch
+  running VM without its instance, `missing_pass()` (task `vm-upkeep`) a stopped one, both without a restart.
+- `replace_pass()` (task `vm-upkeep`) carries out `agent-runner vm replace VM_ID` with the steps of the golden switch
   and ends the cordons of VMs that are no longer live.
 - `idle_pass()` (task `vm-idle`, every 60 s): a running VM without an active session whose last use is
   `decisions.idle.vm_s` ago is stopped; a running VM of an older size is stopped as soon as it has no session left that
@@ -170,17 +170,17 @@ Further rules:
   sessions there).
 - `report()`: the heartbeat's `capacity` with the counters and settings of ADR-075 section 2 (the features go with
   the live channel's `Agent-Features` header, `agent_runner.sync.ws`).
-- `reconcile()` (start of task `vm-pool`, before any other VM work): `limactl list --json` against `runner.vm`.
+- `reconcile()` (start of task `vm-upkeep`, before any other VM work): `limactl list --json` against `runner.vm`.
   Rows whose instance is gone become `deleted` like every deletion (`VmEnv.mark_missing`: token file and journal
-  cursor removed, the VM's guest links end, ML-06); `assigning` rows of a crashed process and pool VMs that do not run
-  are deleted; states follow the instance (`running` <-> `stopped`); unknown `<prefix>arp-<8 hex>` instances are
+  cursor removed, the VM's guest links end, ML-06); `assigning` rows of a crashed process are deleted; states follow
+  the instance (`running` <-> `stopped`); unknown `<prefix>arp-<8 hex>` instances are
   deleted (one that Lima cannot delete is logged, `vm.unknown_delete_failed`, and does not stop the
   reconciliation); token files without a live row are removed.
-- `refill()` (task `vm-pool`, after every assignment and every 60 s): pool VMs of a retired golden or of an older
-  size are deleted (a pool VM is free) - every ready one while the hub's device state names no warm reserve VMs
-  (`warm_pool` false, ADR-1824; logged once per change as `vm.warm_pool state=on|off|unknown`, a value that is no
-  boolean as `state=unreadable cause=decision_missing`) -, then the pool is
-  filled (`Pool.refill`, nothing while the pool keeps no VM); then `golden_switch.run_pass()` moves outdated workgroup
+- `reserve_pass()` (task `vm-upkeep`, the first step of every round, so right after the reconciliation): the runner
+  holds no VM ready for a later session, and the ones a runner of an earlier version left (rows in state `pool`, held
+  by no workgroup and no session) are deleted, whatever the hub's device state says; the reconciliation leaves them to
+  it, also when their instance is gone. The runner never creates a row in that state.
+- `golden_switch.run_pass()` (task `vm-upkeep`) moves outdated workgroup
   VMs whose sessions are all paused with complete checkpoints to the newest golden (`vm.golden_switch`, ADR-093; it
   uses `restart_for_switch`, `stop_for_switch`, `replacement` and `retire_for_switch`, which never stop another
   workgroup's VM for its room; the successor is left stopped, and a VM without paused sessions gets none).
@@ -219,15 +219,12 @@ from agent_runner.vm.lima import LimaError, LimaNotFound
 from agent_runner.vm.on_demand import OnDemand
 from agent_runner.vm.pool import (
     HEALTH_CALL_S,
-    WARM_POOL_KEY,
-    Pool,
     Provisioner,
+    Slots,
     VmEnv,
     clone_disk_gib,
     failure_fields,
     has_size,
-    warm_pool_fields,
-    warm_pool_state,
 )
 from agent_runner.vm.records import GoldenRef, VmRow
 from agent_runner.vm.room import HOLD_S, Room, held_resumes
@@ -237,7 +234,7 @@ STOPPED_STATES = ("stopped", "stopping")
 YIELDING = "yielding"
 """A new workgroup VM fits once the idle work VMs gave their room back (`_take_slot`)."""
 SHORT = "short"
-"""A new workgroup VM fits only once a pool VM, idle work VMs or an idle VM of another workgroup gave way."""
+"""A new workgroup VM fits only once idle work VMs or an idle VM of another workgroup gave way."""
 AGENT_PROBE_ARGV = (
     "systemctl",
     "list-units",
@@ -252,7 +249,7 @@ AGENT_PROBE_TIMEOUT_S = 15.0
 AGENT_UNIT_RE = re.compile(
     r"^agent-session-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.service\s", re.MULTILINE
 )
-# A session start never waits longer than this for the startup reconciliation (task `vm-pool`).
+# A session start never waits longer than this for the startup reconciliation (task `vm-upkeep`).
 RECONCILE_WAIT_S = 60.0
 PASSING = frozenset({"disk", "turn"})
 """Refusals of a slot that pass on their own within a minute (`ensure_vm`): disk freed by a finished build, the turn of
@@ -261,7 +258,7 @@ back. The CPU refuses no session's VM (ADR-819 section 8)."""
 
 
 class LastingRefusal(RunnerError):
-    """A refusal `disk` by the measured disk room (`Pool.disk_room_mib`, ADR-2928): unlike a full volume after a golden
+    """A refusal `disk` by the measured disk room (`Slots.disk_room_mib`, ADR-2928): unlike a full volume after a golden
     build it does not pass within a minute - only a VM that is deleted gives space back -, so a session start is
     refused at once (2026-12-15: a subagent waited `SLOT_WAIT_S` for it and then failed). The hub places the next
     attempt of a main session (`agent_hub.sessions.retry`); a refused child session ends `failed`, and gets a next
@@ -489,31 +486,23 @@ class VmManager:
         self.provisioner = Provisioner(env)
         self.claims = Claims()
         """Who works on which VM (`vm.claims`): the workgroups' locks cover decisions only (ADR-2928)."""
-        self.pool = Pool(
-            env,
-            self.provisioner,
-            on_change=self.wake_refill,
-            reserved=lambda: self.reserved,
-            on_take=self.claims.claim,
-        )
-        # Slots claimed by a running restart or hot-path clone (counted as used until it finished).
+        self.slots = Slots(env)
+        """The disk and the lock of the workgroup VMs being started (`vm.pool.Slots`)."""
+        # Slots claimed by a running restart or clone (counted as used until it finished).
         self.reserved = 0
         self.reserved_mib = 0
         """The footprints (`vm_footprint_mib`) of the VMs of `reserved`, each of its own size (ADR-1085 D5)."""
-        # the workgroup VMs admitted and still in flight count for every kind (the device's one admission): the pool's
-        # VMs with the pool's size, a clone or restart with the RAM of its own size
-        env.admission.pending = lambda: (
-            (self.pool.filling * vm_footprint_mib(env.settings.memory_mib) if self.pool.filling else 0)
-            + self.reserved_mib
-        )
+        # the workgroup VMs admitted and still in flight count for every kind (the device's one admission), each with
+        # the RAM of its own size
+        env.admission.pending = lambda: self.reserved_mib
         # the disk in flight likewise: a restart's growth, a clone before its row (ADR-1085 D3, review 1 of #1306)
-        env.admission.pending_disk = self.pool.disk_in_flight
+        env.admission.pending_disk = self.slots.disk_in_flight
         env.admission.counters[SESSION] = self.active
         env.admission.store = env.db
         self.room_lock = asyncio.Lock()
         """Workgroup VMs that give room back do so one after the other (`_slot`); work VM starts never wait for it."""
         self._reconciled = asyncio.Event()
-        self._refill_wanted = asyncio.Event()
+        self._upkeep_wanted = asyncio.Event()
         self._failures: dict[str, int] = {}
         self._recovered: set[str] = set()
         self._in_handling: set[str] = set()  # the unhealthy VMs handled right now (`handles_unhealthy`)
@@ -525,9 +514,9 @@ class VmManager:
         self.golden_cleanup = GoldenCleanup(env, env.golden_records)
         # an own device's golden only on demand (`vm.on_demand`, HOT-50 rule); None on a platform device
         self.on_demand: OnDemand | None = None
-        self.warm_seen: str | None = None
-        """The state of the hub's `warm_pool` (`vm.pool.warm_pool_state`) the last `refill` recorded (ADR-1824), so
-        each change is logged once; None before the first `refill`."""
+        self._reserve: dict[str, VmRow] = {}
+        """Reserve VMs of an earlier runner version whose row is claimed `deleted` and whose instance still goes
+        (`reserve_pass`)."""
 
     # -- coordination ------------------------------------------------------------------------------------------
 
@@ -535,13 +524,13 @@ class VmManager:
         """The lock of the workgroup's decisions (`vm.claims`); never held during a clone, a restart or a stop."""
         return self.claims.lock(wg_id)
 
-    def wake_refill(self) -> None:
-        self._refill_wanted.set()
+    def wake_upkeep(self) -> None:
+        self._upkeep_wanted.set()
 
-    async def wait_refill(self, timeout: float) -> None:
-        """Return after a `wake_refill()` or `timeout` seconds (the env's sleep), whichever comes first."""
-        if not self._refill_wanted.is_set():
-            waiter = asyncio.ensure_future(self._refill_wanted.wait())
+    async def wait_upkeep(self, timeout: float) -> None:
+        """Return after a `wake_upkeep()` or `timeout` seconds (the env's sleep), whichever comes first."""
+        if not self._upkeep_wanted.is_set():
+            waiter = asyncio.ensure_future(self._upkeep_wanted.wait())
             sleeper = asyncio.ensure_future(self.env.sleep(timeout))
             try:
                 await asyncio.wait({waiter, sleeper}, return_when=asyncio.FIRST_COMPLETED)
@@ -549,7 +538,7 @@ class VmManager:
                 waiter.cancel()
                 sleeper.cancel()
                 await asyncio.gather(waiter, sleeper, return_exceptions=True)
-        self._refill_wanted.clear()
+        self._upkeep_wanted.clear()
 
     async def wait_reconciled(self) -> None:
         await self._reconciled.wait()
@@ -559,10 +548,10 @@ class VmManager:
         return self._reconciled.is_set()
 
     async def capacity(self) -> Capacity:
-        return await self.env.capacity(self.pool.filling + self.reserved)
+        return await self.env.capacity(self.reserved)
 
     async def report(self, *, measure: bool = True) -> dict[str, object]:
-        """The heartbeat's `capacity`: the three base counters plus the counters and settings of ADR-075
+        """The heartbeat's `capacity`: the two base counters plus the counters and settings of ADR-075
         section 2 (`cpus` and `disk_free_mib` only when known), every input of the capacity warning - the memory free
         for a new VM, the really free memory, the promise and its bound, and the queue
         (contracts/changes/CAPACITY-STATE.md) - and the load measurement of the device (`cpu_use_pct` and
@@ -575,16 +564,14 @@ class VmManager:
         the whole 15 s since the previous one."""
         env = self.env
         admission = env.admission
-        capacity = await env.capacity(self.pool.filling + self.reserved)
+        capacity = await env.capacity(self.reserved)
         vms, sessions = await records.load(env.db)
-        free = capacity.heartbeat()
         if vms == 0 and await records.ready_golden(env.db) is None and self._golden_awaited():
             # a device without a ready golden (a new one builds it, KOR-67) can start no VM yet: it reports no free RAM,
             # so the hub places nothing here (ADR-2928)
-            free |= {"pool_ready": 0}
             capacity = replace(capacity, memory_free_mib=0, measured_free_mib=0)
         report: dict[str, object] = {
-            **free,
+            **capacity.heartbeat(),
             "memory_total_mib": env.physical_mib(),
             "vms_running": vms,
             "sessions_active": sessions,
@@ -604,10 +591,6 @@ class VmManager:
             # figures the hub computes the device's load score from (the capacity above just probed the memory, so
             # the reading is this heartbeat's; a failed probe gives no measurement)
             report.update(env.host_load(env.physical_mib(), env.measured_now_mib()))
-        # `vm_pool_cpus`: the cores of the ready agent pool VMs - the hub counts one as a session VM without new disk
-        # only where the session VM has these cores (`Pool.take`; #1855, contracts/changes/DISK-MEASURED.md)
-        if env.settings.size_known():  # absent while the hub names no `vm_size` (ADR-820), as from an older runner
-            report["vm_pool_cpus"] = env.settings.cpus
         for name, value in (("cpus", env.cpus()), ("disk_free_mib", env.disk_free_mib())):
             if value is not None:
                 report[name] = value
@@ -670,7 +653,7 @@ class VmManager:
     ) -> VmRow:
         """A running VM of the workgroup, booked for `session_id` (see the module docstring for the order); a new VM has
         `cpus` cores - the hub's `vm_cpus` of the placement (`sessions.desired`, a size of the table of the device's
-        class, else `vm_start_failed` `vm_size_invalid`, logged `vm.placement`); None the pool's
+        class, else `vm_start_failed` `vm_size_invalid`, logged `vm.placement`); None the hub's
         `decisions.vm_size.cpus` for a caller that places no session of the hub. `size_named` False
         (`desired.vm_size_choice`): a session whose size the hub named nowhere - it gets a preferred VM (its own, its
         parent's) and nothing else; every other choice would need a size, so the placement is refused `vm_start_failed`
@@ -905,7 +888,7 @@ class VmManager:
         self, org_id: str, wg_id: str, prefer: Sequence[str], task_id: str, placement: Placement
     ) -> VmRow:
         """The VM of a session of a test workgroup's task (ADR-112): one of `prefer` made for the same task (its
-        parent's VM for a subagent, its own for a resume), else a fresh VM of the current golden - from the pool or a
+        parent's VM for a subagent, its own for a resume), else a fresh VM of the current golden - a
         clone, never a VM another session used - made for this task. No room check: the VM is the task's alone."""
         env = self.env
         placement.works = self.claims.of_workgroup(wg_id)  # before the rows are read (`vm.claims`)
@@ -1577,13 +1560,57 @@ class VmManager:
             return await self._restart(row, evict=evict)
 
     async def _new_vm(self, golden: GoldenRef, org_id: str, wg_id: str, *, cpus: int, evict: bool = True) -> VmRow:
-        """A new VM of `cpus` cores: a pool VM when the pool has that size (`decisions.vm_size.cpus`), else a fresh
-        clone."""
-        taken = await self.pool.take(golden, org_id, wg_id, cpus)
-        if taken is not None:
-            return taken
-        self.wake_refill()
-        return await self._clone(golden, org_id, wg_id, cpus=cpus, evict=evict)
+        """A new VM of `cpus` cores, cloned on demand: with the RAM and disk per core of the device's class
+        (`VmSettings.memory_of`, `disk_of`, `agent_runner.vm_size`); its disk must fit the device's disk room
+        (`_take_slot`)."""
+        env = self.env
+        disk_gib = await clone_disk_gib(env, golden, cpus)  # a larger golden of an older build: its own disk
+        memory_mib = env.settings.memory_of(cpus)
+        async with self._slot(wg_id, (cpus, memory_mib), evict=evict, disk_gib=disk_gib) as release:
+            vm_id, name = env.new_ids()
+            self.claims.claim(vm_id)  # nobody books it before the start it is made for
+            token = env.random_token()
+            row = await records.insert(
+                env.db,
+                vm_id=vm_id,
+                lima_name=name,
+                golden_version=golden.version,
+                state="assigning",
+                token_sha256=records.token_hash(token),
+                cpus=cpus,
+                memory_mib=memory_mib,
+                disk_gib=disk_gib,
+                created_at=env.now(),
+                org_id=org_id,
+                wg_id=wg_id,
+            )
+            release()  # the `assigning` row holds the slot now
+            # its guest boots from here and touches its memory only later: it settles (ADR-364 addendum of 2026-12-15)
+            env.admission.settle(vm_footprint_mib(memory_mib), vm_id)
+
+            async def record_name(lima_name: str) -> None:
+                await records.update(env.db, vm_id, lima_name=lima_name)
+
+            try:
+                await env.emit(row)
+                env.tokens.write(vm_id, token)
+                created = await self.provisioner.create(
+                    golden, vm_id=vm_id, token=token, before_clone=record_name, cpus=cpus, disk_gib=disk_gib
+                )
+                row = await records.update(env.db, vm_id, assigned_at=env.now())
+                async with env.client_factory(await env.socket_path(created), token) as client:
+                    await client.assign(vm_id, org_id, wg_id)
+                return await env.set_state(row, "running", expect=("assigning",), last_session_at=env.now())
+            except BaseException as exc:
+                # Also on cancellation or an unexpected error: never leave an `assigning` row holding the workgroup.
+                current = await self._quiet_get(vm_id)
+                if current is not None:
+                    with contextlib.suppress(Exception):
+                        await env.delete(current)
+                if not isinstance(exc, (RunnerError, GuestError)):
+                    raise
+                env.log("vm.clone_failed", failure_fields(vm_id, exc))
+                raise RunnerError("vm_start_failed") from None
 
     # -- the switch to a newer golden (`vm.golden_switch`, ADR-093; callers hold the VM, `vm.claims`) -------------
 
@@ -1597,13 +1624,13 @@ class VmManager:
         cpus: int | None = None,
         running: bool = True,
     ) -> VmRow:
-        """A VM of `golden` (running unless `running` is False) for the workgroup of the stopped VM `old` (pool or
+        """A VM of `golden` (running unless `running` is False) for the workgroup of the stopped VM `old` (a
         clone; another workgroup's VM is stopped for it only with `evict`, a session start), the switch recorded, then
         `old` is deleted. A failure before the record leaves `old` as it is; after it (the delete failed, or the daemon
         stopped) the next attempt reuses the recorded successor while it is live instead of making another VM. The new
         VM has `cpus` cores (a
         placement's `vm_cpus`); None - the golden switch, which has no placement - keeps the cores of `old` when they
-        are a size of the device's class (`_kept_cpus`, `agent_runner.vm_size`), else the pool's
+        are a size of the device's class (`_kept_cpus`, `agent_runner.vm_size`), else the hub's
         `decisions.vm_size.cpus`.
         `running` False - the golden switch, whose paused sessions resume only with their next prompt - leaves the
         successor stopped before `old` is deleted, unless a session lives on it (a recorded successor a session start
@@ -1648,7 +1675,7 @@ class VmManager:
 
     def _kept_cpus(self, old: VmRow) -> int:
         """The cores of the successor of `old` made without a placement (the golden switch, the rebuild of a lost VM):
-        those of `old` when they are a size of the device's class (`agent_runner.vm_size`), else the pool's
+        those of `old` when they are a size of the device's class (`agent_runner.vm_size`), else the hub's
         `decisions.vm_size.cpus`."""
         return old.cpus if old.cpus in vm_size.offered(self.env.settings.vm_class) else self.env.settings.cpus
 
@@ -1668,58 +1695,6 @@ class VmManager:
         them, right before `limactl stop`: when it answers False (something on the VM works now), the VM is not stopped
         and the row comes back as it was, `running` (`golden_switch`, 2026-12-04)."""
         return await self._stop(row, still=still)
-
-    async def _clone(self, golden: GoldenRef, org_id: str, wg_id: str, *, cpus: int, evict: bool = True) -> VmRow:
-        """Clone a VM of `cpus` cores with the RAM and disk per core of the device's class (`VmSettings.memory_of`,
-        `disk_of`, `agent_runner.vm_size`) on the hot path; its disk must fit the device's disk room (`_take_slot`)."""
-        env = self.env
-        disk_gib = await clone_disk_gib(env, golden, cpus)  # a larger golden of an older build: its own disk
-        memory_mib = env.settings.memory_of(cpus)
-        async with self._slot(wg_id, (cpus, memory_mib), evict=evict, disk_gib=disk_gib) as release:
-            vm_id, name = env.new_ids()
-            self.claims.claim(vm_id)  # nobody books it before the start it is made for
-            token = env.random_token()
-            row = await records.insert(
-                env.db,
-                vm_id=vm_id,
-                lima_name=name,
-                golden_version=golden.version,
-                state="assigning",
-                token_sha256=records.token_hash(token),
-                cpus=cpus,
-                memory_mib=memory_mib,
-                disk_gib=disk_gib,
-                created_at=env.now(),
-                org_id=org_id,
-                wg_id=wg_id,
-            )
-            release()  # the `assigning` row holds the slot now
-            # its guest boots from here and touches its memory only later: it settles (ADR-364 addendum of 2026-12-15)
-            env.admission.settle(vm_footprint_mib(memory_mib), vm_id)
-
-            async def record_name(lima_name: str) -> None:
-                await records.update(env.db, vm_id, lima_name=lima_name)
-
-            try:
-                await env.emit(row)
-                env.tokens.write(vm_id, token)
-                created = await self.provisioner.create(
-                    golden, vm_id=vm_id, token=token, pool=False, before_clone=record_name, cpus=cpus, disk_gib=disk_gib
-                )
-                row = await records.update(env.db, vm_id, assigned_at=env.now())
-                async with env.client_factory(await env.socket_path(created), token) as client:
-                    await client.assign(vm_id, org_id, wg_id)
-                return await env.set_state(row, "running", expect=("assigning",), last_session_at=env.now())
-            except BaseException as exc:
-                # Also on cancellation or an unexpected error: never leave an `assigning` row holding the workgroup.
-                current = await self._quiet_get(vm_id)
-                if current is not None:
-                    with contextlib.suppress(Exception):
-                        await env.delete(current)
-                if not isinstance(exc, (RunnerError, GuestError)):
-                    raise
-                env.log("vm.clone_failed", failure_fields(vm_id, exc))
-                raise RunnerError("vm_start_failed") from None
 
     async def _quiet_get(self, vm_id: str) -> VmRow | None:
         with contextlib.suppress(Exception):
@@ -1842,9 +1817,9 @@ class VmManager:
         restart_of: str | None = None,
     ) -> AsyncIterator[Callable[[], None]]:
         """Claim one slot for a restart or clone while it runs (section 3.4), or raise `capacity_exhausted`; without
-        `evict` no other workgroup's VM is stopped for it (a pool VM may still be given up). `size` is `(cpus,
-        memory_mib)` of the VM's own size - the placed size of a clone, the size a restarted VM has (ADR-1085 D5), never
-        the warm pool's: the admission, the room given back and a refusal count it. `disk_gib` is the disk of a clone
+        `evict` no other workgroup's VM is stopped for it. `size` is `(cpus,
+        memory_mib)` of the VM's own size - the placed size of a clone, the size a restarted VM has (ADR-1085 D5): the
+        admission, the room given back and a refusal count it. `disk_gib` is the disk of a clone
         (ADR-1085 D3: it must fit the device's disk room, `_take_slot`). `restart_of` is the VM ID of a restart: the
         disk it may grow by again is read under the lock from the store's row (`_restart_disk`, addendum of
         2026-12-15), never from the caller's snapshot.
@@ -1854,8 +1829,8 @@ class VmManager:
         its reservation to the end (a `stopping` row it restarts counts twice meanwhile, on the safe side), and both
         keep their disk charged to the end: the measured free space does not show a VM that is being made (ADR-2928).
         """
-        # Check and claim under the pool's slot lock (the check awaits the store): a concurrent clone, restart or
-        # refill sees the slot as used. The lock is the device's one admission, shared with every work VM start: what
+        # Check and claim under the slot lock (the check awaits the store): a concurrent clone or restart sees the slot
+        # as used. The lock is the device's one admission, shared with every work VM start: what
         # gives room back (Lima stops and deletes, the idle work VMs) runs outside it, so no work VM start waits for a
         # `limactl stop` of another VM (owner, 2026-12-03).
         # The slot is reserved at the look, under the lock, also while its room is still being given back: the
@@ -1866,7 +1841,7 @@ class VmManager:
         # the lock with the slot (`Admission.booting`): a start judged while this one still gives room back counts it
         # (review 2 of c789f2e0); a refusal or a cancellation gives the core back with the slot.
         footprint = vm_footprint_mib(size[1])
-        async with self.pool.slot_lock:
+        async with self.slots.lock:
             if restart_of is not None:
                 # the growth of a restart from the store's row now, under the lock (review 1 of #1306)
                 disk_gib = await self._restart_disk(restart_of)
@@ -1875,7 +1850,7 @@ class VmManager:
             short = await self._free_slot(wg_id, size, disk_gib)
             self.reserved += 1
             self.reserved_mib += footprint
-            self.pool.disk_reserved += disk_gib
+            self.slots.disk_reserved += disk_gib
             booked = self.env.admission.booting()
         try:
             if short is not None:
@@ -1891,7 +1866,7 @@ class VmManager:
         except BaseException:
             self.reserved -= 1
             self.reserved_mib -= footprint
-            self.pool.disk_reserved -= disk_gib
+            self.slots.disk_reserved -= disk_gib
             self.env.admission.unbook(booked)
             raise
         held = True
@@ -1907,7 +1882,7 @@ class VmManager:
             yield release
         finally:
             release()
-            self.pool.disk_reserved -= disk_gib
+            self.slots.disk_reserved -= disk_gib
 
     async def _room_turn(self, wg_id: str | None, size: tuple[int, int]) -> None:
         """Take `room_lock`, the turn to give room back. A start the hub places again waits `LOCK_WAIT_S` for it, then
@@ -1941,7 +1916,7 @@ class VmManager:
 
     async def _give_room(self, short: str, wg_id: str | None, size: tuple[int, int], *, evict: bool) -> None:
         """Give the room a workgroup VM needs back, outside the device's lock (`_slot`, its slot already reserved):
-        `yielding` - the idle work VMs hold it and give way; `short` - a pool VM, else the idle work VMs, else (with
+        `yielding` - the idle work VMs hold it and give way; `short` - the idle work VMs, else (with
         `evict`) the least recently used idle VM of another workgroup is stopped. Raises `capacity_exhausted`
         (`memory`) when nothing gave way, or when the room measured again afterwards is still short (`_room_given`)."""
         try:
@@ -1956,13 +1931,13 @@ class VmManager:
         it really used, not its configured size, so the room it was counted with may be short still (ADR-364 addendum
         of 2026-12-15, review of DFXswiss/agent#1313). Short: refused with `memory`, the session keeps its place."""
         need = vm_footprint_mib(memory_mib)
-        capacity = await self.env.capacity(max(self.pool.filling + self.reserved - 1, 0))
+        capacity = await self.env.capacity(max(self.reserved - 1, 0))
         # without a measurement the promise of the VMs that gave way is gone with them: nothing to read again
         if capacity.measured and not capacity.fits(need, now=True):
             self._refuse(wg_id, "memory", **self._numbers(capacity, need))
 
     async def active(self) -> int:
-        """Workgroup VMs that hold a slot (a pool entry is not active: it is speculative)."""
+        """Workgroup VMs that hold a slot."""
         return len(await records.live(self.env.db, "assigning", "running", "stopping"))
 
     def _refuse(self, wg_id: str | None, reason: str, **numbers: float | int | str) -> NoReturn:
@@ -1987,7 +1962,7 @@ class VmManager:
         """The checks under the device's lock (store reads and the host's measurement, never a Lima call) for a VM of
         `memory_mib` (its own size, `_slot`): None when the VM fits now, `yielding` when idle work VMs hold the room,
         `short` when room must be given back. A clone's or a restart's disk (`disk_gib`) must fit the device's
-        measured disk room (`Pool.disk_room_mib`, ADR-2928: the measured free space less the reserve and the VMs being
+        measured disk room (`Slots.disk_room_mib`, ADR-2928: the measured free space less the reserve and the VMs being
         started, the hub's rule), else `disk`; both disk checks are the same on every class. `disk_gib` is what a start
         is charged (`diskfit.start_gib`, `_slot`)."""
         env = self.env
@@ -1995,12 +1970,12 @@ class VmManager:
         # no check of the CPU: a session the hub placed is not sent back because the device is busy (ADR-819 section 8)
         disk = env.disk_free_mib()
         # a passing refusal (a golden build fills the volume for a while): the free space holds this VM's own disk now -
-        # the clone's or the restart's (`disk_gib`, a larger golden's included), never the pool's size: a 1-core clone
-        # of 15 GiB fits the last 15 GiB however large the pool VMs are; a slot without a new disk needs none (#1855)
+        # the clone's or the restart's (`disk_gib`, a larger golden's included), never a default size: a 1-core clone
+        # of 15 GiB fits the last 15 GiB; a slot without a new disk needs none (#1855)
         if disk_gib and disk is not None and disk < disk_gib * 1024:
             self._refuse(wg_id, "disk", disk_free_mib=disk, need_mib=disk_gib * 1024)
         if disk_gib:
-            room = await self.pool.disk_room_mib()
+            room = await self.slots.disk_room_mib()
             if room is not None and room < disk_gib * 1024:
                 self._refuse_lasting(wg_id, "disk", disk_room_mib=room, need_mib=disk_gib * 1024)
         capacity = await self.capacity()
@@ -2025,7 +2000,7 @@ class VmManager:
             "used_mib": capacity.used_mib,
             "promised_mib": capacity.promised_mib,
             "budget_mib": capacity.budget_mib,
-            "in_flight": self.pool.filling + self.reserved,
+            "in_flight": self.reserved,
         }
 
     async def _make_room(self, short: str, wg_id: str | None, memory_mib: int, *, evict: bool) -> None:
@@ -2036,13 +2011,6 @@ class VmManager:
             env.log("vm.slot_from_work_vms", {"released_mib": released})
             return
         need = vm_footprint_mib(memory_mib)
-        for candidate in await records.live(env.db, "pool"):
-            if await env.delete(candidate, expect=("pool",)) is not None:
-                env.log("vm.slot_from_pool", {"vm_id": candidate.id})
-                # the reported free RAM counts every warm VM (`Capacity.measured_free_mib`): go on until the VM fits
-                room = await env.capacity(max(self.pool.filling + self.reserved - 1, 0))
-                if not room.measured or room.fits(need, now=True):
-                    return
         # idle work VMs give way (stopped, disk kept); running work is never ended
         released = await env.reclaim(memory_mib)
         if released >= memory_mib:
@@ -2102,7 +2070,7 @@ class VmManager:
         await env.delete(row)
         if row.dedicated_task_id is None and row.wg_id is not None and row.org_id is not None:
             self._rebuild[row.id] = row
-            self.wake_refill()
+            self.wake_upkeep()
 
     async def replace_pass(self) -> list[str]:
         """Carry out the operators' requests to replace a workgroup VM (`agent-runner vm replace`, HOT-38) with the
@@ -2110,7 +2078,7 @@ class VmManager:
         checkpoints taken at the stop, a fresh VM of the newest golden takes over stopped (none for a VM without paused
         sessions: it is only deleted), then the old one is deleted - never
         while a session on it works (the request waits for the next pass). A request for a VM that is no longer a live
-        workgroup VM (replaced, deleted, a pool VM, made for one task) ends; so does the cordon of such a VM
+        workgroup VM (replaced, deleted, made for one task) ends; so does the cordon of such a VM
         (`agent-runner vm cordon`, `vm.cordon_ended`). Returns the IDs of the VMs replaced."""
         env = self.env
         replaced = []
@@ -2176,7 +2144,7 @@ class VmManager:
         return found
 
     async def rebuild_pass(self) -> list[str]:
-        """Make the fresh VM of every workgroup VM whose instance was found missing (`_lost`): from the pool or a
+        """Make the fresh VM of every workgroup VM whose instance was found missing (`_lost`): a
         clone of the newest golden, recorded as the lost VM's successor (`runner.golden_switch`); without a golden or
         room (no other workgroup's VM is stopped for it) it waits for the next pass. A lost VM on which no
         session lives that has not ended gets none (`vm.rebuild_unneeded`): nothing waits to continue, and the
@@ -2239,9 +2207,7 @@ class VmManager:
                     if row.state == "running":
                         await self.retire.flush(row)
                     self._forget(row.id)
-                    gone = await self.env.delete(row)
-                    assert gone is not None  # without `expect` the row is always deleted
-                    deleted.append(gone)
+                    deleted.append(await self.env.delete(row))
         return deleted
 
     def _forget(self, vm_id: str) -> None:
@@ -2250,30 +2216,30 @@ class VmManager:
 
     # -- periodic passes ---------------------------------------------------------------------------------------
 
-    async def refill(self) -> int:
-        """Delete pool VMs of a retired golden (every one while the hub names no warm reserve VMs, ADR-1824), then fill
-        the pool (section 3.2)."""
-        state = warm_pool_state(self.env.warm_pool(), self.env.warm_pool_unreadable())
-        if state != self.warm_seen:
-            # what `pool status` and `status` report, which run without the device state (one row, at a change only);
-            # the change counts as seen only once it is recorded, so a failed write is retried by the next pass
-            async with self.env.db.connection() as conn:
-                await conn.execute(
-                    "INSERT INTO runner.sync_state (key, value) VALUES (%s, %s)"
-                    " ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
-                    (WARM_POOL_KEY, state),
-                )
-            self.warm_seen = state
-            self.env.log("vm.warm_pool", warm_pool_fields(state))
-        golden = await records.ready_golden(self.env.db)
-        await self.pool.purge(golden)
-        if self.env.pool_size() == 0:
-            return 0
-        if golden is None:
-            if self.on_demand is None:  # an own device without demand keeps no pool and has nothing to say
-                self.env.log("vm.pool_no_golden", {})
-            return 0
-        return await self.pool.refill(golden)
+    async def reserve_pass(self) -> list[str]:
+        """Delete the reserve VMs a runner of an earlier version left (rows in state `pool`: running, held by no
+        workgroup and no session); returns their IDs. This runner makes none, so after the first round that reached
+        Lima there is nothing left to do. Each row is claimed `deleted` from the state `pool` alone, so a VM a
+        workgroup was given (`assigning`, `running`) is never touched, and its room counts as free at once. The report
+        to the hub is written in the claim's own transaction (`VmEnv.claim_reserve`), so no end of the daemon loses it.
+        An instance Lima cannot delete now is logged and tried again in every later round (`_reserve`); after a restart
+        of the daemon the reconciliation deletes it as an instance without a live row."""
+        env = self.env
+        for row in await records.live(env.db, "pool"):
+            claimed = await env.claim_reserve(row.id)
+            if claimed is not None:
+                self._reserve[row.id] = claimed
+        gone = []
+        for vm_id, row in list(self._reserve.items()):
+            try:
+                await env.finish_delete(row)
+            except LimaError as exc:
+                env.log("vm.reserve_delete_failed", {"vm_id": vm_id, "lima_name": row.lima_name, "code": exc.code})
+                continue
+            del self._reserve[vm_id]
+            env.log("vm.reserve_deleted", {"vm_id": vm_id, "lima_name": row.lima_name})
+            gone.append(vm_id)
+        return gone
 
     async def dedicated_pass(self) -> list[str]:
         """Delete every VM made for one task (ADR-112) on which no session lives any more - its task was closed, or
@@ -2469,10 +2435,12 @@ class VmManager:
         rows = await records.live(env.db)
         for row in rows:
             instance = instances.get(row.lima_name)
+            if row.state == "pool":
+                continue  # `reserve_pass`, right after this, deletes and reports it, also when its instance is gone
             if instance is None:
                 await env.mark_missing(row)  # as every deletion: token file, cursor and its guest links end
                 counts["missing"] += 1
-            elif row.state == "assigning" or (row.state == "pool" and not instance.running):
+            elif row.state == "assigning":
                 await env.delete(row)
                 counts["deleted"] += 1
             elif row.state in ("running", "stopping") and not instance.running:

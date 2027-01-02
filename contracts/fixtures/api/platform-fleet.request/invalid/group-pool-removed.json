@@ -1,0 +1,7 @@
+{
+  "part": "vms",
+  "device": "01930002-0000-7000-8000-000000000001",
+  "group": "pool",
+  "state": "running",
+  "limit": "10"
+}

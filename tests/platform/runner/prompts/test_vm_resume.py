@@ -6,8 +6,8 @@ Collected only with `-m vm` (see `conftest.py`); run on the runner device from t
     AGENT_RUNNER_TEST_GOLDEN=<stopped golden> AGENT_RUNNER_VM_PREFIX=<prefix> \
         pytest -c tests/platform/pytest.ini --confcutdir=tests/platform -m vm tests/platform/runner/prompts -s
 
-1. a pool VM with the model double inside (scenario: the first question, then a follow-up that must arrive with the
-   earlier turn - at least three messages - which only a resumed conversation sends);
+1. the VM of the workgroup with the model double inside (scenario: the first question, then a follow-up that must
+   arrive with the earlier turn - at least three messages - which only a resumed conversation sends);
 2. two signed prompt events of the rig's org are pulled and verified by the real inbox; the first is routed to a new
    session and goes with its start (`first_prompt`), the session answers and becomes `idle`;
 3. the `Deliverer` (idle time 3 s) suspends it; the second prompt is routed: the session is resumed with
@@ -134,7 +134,7 @@ def test_a_follow_up_after_an_idle_suspend_is_answered_with_resume(store_dsn: st
             machine = lima.Lima(lima.run_limactl, prefix=prefix)
             scratch = Path(tempfile.mkdtemp(prefix="run05-"))
             lines: list[str] = []
-            settings = VmSettings(cpus=4, memory_mib=8192, disk_gib=20, pool_size=1, memory_reserve_mib=32768,
+            settings = VmSettings(cpus=4, memory_mib=8192, disk_gib=20, memory_reserve_mib=32768,
                                   vm_idle_seconds=1800)  # fmt: skip
             vm_env = VmEnv(
                 lima=machine,
@@ -143,7 +143,6 @@ def test_a_follow_up_after_an_idle_suspend_is_answered_with_resume(store_dsn: st
                 tokens=TokenStore(scratch / "vm"),
                 physical_mib=physical_memory_mib,
                 log=lambda name, fields: lines.append(f"runner.{name} {fields}"),
-                warm_pool=lambda: True,  # the warm VM of this scenario (ADR-1824: the hub's switch on)
             )
             manager = VmManager(vm_env)
             try:
@@ -172,9 +171,8 @@ def test_a_follow_up_after_an_idle_suspend_is_answered_with_resume(store_dsn: st
 async def scenario(env: Any, manager: VmManager, machine: lima.Lima, scratch: Path, lines: list[str]) -> dict[str, Any]:
     await manager.reconcile()
     await verify_world(env)
-    assert await manager.refill() == 1
-    rows = await env.rows("SELECT lima_name FROM runner.vm WHERE state = 'pool'")
-    port = start_double(machine, str(rows[0][0]), scratch)
+    vm = await manager.ensure_vm(ORG, WG)  # before the session: the model double runs in the VM
+    port = start_double(machine, vm.lima_name, scratch)
 
     async def refresh() -> None:
         await pull(env)

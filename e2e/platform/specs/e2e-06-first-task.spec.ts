@@ -1,4 +1,4 @@
-// E2E-06 (07-testing.md section 2.1, 03-api.md section 4.6.1): the first task of a new private org on a warm pool.
+// E2E-06 (07-testing.md section 2.1, 03-api.md section 4.6.1): the first task of a new private org.
 // The runner is enrolled as a platform device by the operator (`invite-device`, `agent-runner enroll --platform`,
 // `certify-pending`); the browser assigns it automatically on the first send. Asserted: countdown shown, session
 // transitions in order, the answer reaches the user, `first_working_at − created_at < 10 s` from the hub database,
@@ -11,7 +11,6 @@ import {
   mainSessions,
   onboard,
   platformDevice,
-  poolReady,
   sendPrompt,
   taskBodies,
   transitions,
@@ -23,7 +22,7 @@ const scenario: unknown = JSON.parse(
 
 test.describe.configure({ mode: 'serial' });
 
-test('@E2E-06 @R-0.3 @R-0.4 @R-2.1 @R-2.5 @R-3.1 @R-3.10 @R-3.11 @R-4.1 @R-4.8 @R-P.5 @needs-vm first task of a new private org works in under 10 s on a warm pool', async ({
+test('@E2E-06 @R-0.3 @R-0.4 @R-2.1 @R-2.5 @R-3.1 @R-3.10 @R-3.11 @R-4.1 @R-4.8 @R-P.5 @needs-vm first task of a new private org works in under 10 s', async ({
   page,
   orchestrator,
   authenticator,
@@ -31,7 +30,6 @@ test('@E2E-06 @R-0.3 @R-0.4 @R-2.1 @R-2.5 @R-3.1 @R-3.10 @R-3.11 @R-4.1 @R-4.8 @
   test.setTimeout(420_000);
   await orchestrator.loadScenario('model', scenario);
   const device = await platformDevice(orchestrator);
-  await poolReady(orchestrator);
 
   await authenticator('platform');
   const onboarded = await onboard(page, orchestrator);

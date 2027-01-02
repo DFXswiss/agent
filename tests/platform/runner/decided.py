@@ -25,8 +25,6 @@ PLATFORM: Mapping[str, object] = {
     "idle.mac_lost_s": 300,
     "queue.workvm_s": 900,
     "queue.mac_s": 3600,
-    "pool.session": 1,
-    "pool.workvm": 1,
     "workvm.max_size": 8,
     "workvm.max_size_by_person": False,
     "context.interval_s": 600,

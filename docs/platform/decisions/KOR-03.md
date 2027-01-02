@@ -1,5 +1,8 @@
 # KOR-03 decisions (agent repository: runner corrections from the audit AUD-01)
 
+Amended by [ADR-5856](../adr/5856-no-warm-vm-pool.md) (2027-01-02): there is no warm pool, so no pool VM survives a restart.
+The test `test_restart_keeps_pool.py` named below is removed, and `tests/platform/runner/vm/test_reserve.py` proves the deletion at the start.
+
 Items A-06, A-17, A-18, A-27, A-29, B-19, B-25 and B-30 of the audit.
 Each correction comes with a test that fails
 without it.

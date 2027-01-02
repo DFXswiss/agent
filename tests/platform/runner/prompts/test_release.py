@@ -1408,8 +1408,8 @@ def test_a_browser_action_under_way_when_the_gate_closes_completes_after_a_busy_
 
 @dataclass
 class SlowLook:
-    """A ready pool entry that the request's look in the queue finds only once the test lets it go: the fast path
-    (`_obtain` without a queue) finds none, the look in the queue begins before the decision and ends during it."""
+    """A look of the request in the queue that takes the free slot only once the test lets it go: it begins before the
+    decision and ends during it."""
 
     r: R
     looking: asyncio.Event = field(default_factory=asyncio.Event)
@@ -1417,20 +1417,19 @@ class SlowLook:
     looks: int = 0
 
     async def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        self.r.vms.deps.settings = replace(self.r.vms.deps.settings, pool_size=1)
-        assert await self.r.vms.pool_pass() == 1  # the only slot holds a ready pool entry
-        real = self.r.vms._from_pool
+        real = self.r.vms._queued
 
-        async def from_pool(*args: Any, **named: Any) -> Any:
-            self.looks += 1
-            if self.looks == 1:
-                return None  # the fast path finds none: the request goes into the queue
-            if self.looks == 2:
-                self.looking.set()
-                await self.go_on.wait()
-            return await real(*args, **named)
+        async def queued(waiter: Any, attempt: Any, memory_mib: int) -> Any:
+            async def look() -> Any:
+                self.looks += 1
+                if self.looks == 1:
+                    self.looking.set()
+                    await self.go_on.wait()
+                return await attempt()
 
-        monkeypatch.setattr(self.r.vms, "_from_pool", from_pool)
+            return await real(waiter, look, memory_mib)
+
+        monkeypatch.setattr(self.r.vms, "_queued", queued)
 
     async def start(self, kind: str) -> asyncio.Future[Any]:
         """The main session's `browser.open {url}` or `workvm.request` of the turn, whose look is under way."""
@@ -1458,7 +1457,7 @@ def test_a_start_whose_look_ends_during_the_cut_gets_nothing_and_ends_device_sho
     rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str, moment: str
 ) -> None:
     """Review 1 of #671 at 3bdc3e4a, B1: the turn waits for its `browser.open {url}` (or `workvm.request`), whose look
-    in the queue began before the cut decision; the look finds a ready pool entry - no clone, no boot - while the
+    in the queue began before the cut decision; the look takes the free slot - no clone, no boot yet - while the
     decision writes `stopping` (or right after it committed, before `withdraw`). The closed gate holds what it took
     (`WorkVms._decided`): nothing is granted, the withdrawal gives it back, the operation ends `device_short`, and no
     navigation reaches the browser VM."""
@@ -1473,7 +1472,7 @@ def test_a_start_whose_look_ends_during_the_cut_gets_nothing_and_ends_device_sho
         async def look_ends(*args: Any, **named: Any) -> bool:
             if moment == "before_stopping":
                 look.go_on.set()
-                await asyncio.sleep(0.1)  # the look returns the pool entry while the decision holds its locks
+                await asyncio.sleep(0.1)  # the look returns its new row while the decision holds its locks
             left = await leave(*args, **named)
             if moment == "after_stopping":
                 look.go_on.set()
@@ -1499,7 +1498,7 @@ def test_a_start_held_by_a_busy_decision_gets_what_its_look_found_once_the_gate_
     rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The look of the turn's `workvm.request` ends while a cut decision runs that answers `busy`: the gate held what
-    it took only until the decision answered; the opened gate wakes it (`WorkVms.wake`) and it gets the pool entry."""
+    it took only until the decision answered; the opened gate wakes it (`WorkVms.wake`) and it gets its VM."""
 
     async def body(r: R) -> None:
         look = SlowLook(r)

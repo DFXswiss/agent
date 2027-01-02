@@ -14,7 +14,6 @@ import {
   mainSessions,
   onboard,
   platformDevice,
-  poolReady,
   sendPrompt,
   taskBodies,
   uuid,
@@ -66,7 +65,6 @@ test('@E2E-10 @R-3.8 @R-3.9 @R-14.2 @R-P.5 @needs-vm two sessions of one workgro
   test.setTimeout(480_000);
   await orchestrator.loadScenario('model', scenario);
   await platformDevice(orchestrator);
-  await poolReady(orchestrator);
   await authenticator('platform');
   const onboarded = await onboard(page, orchestrator, 'Ada kz10-name-m3n8b5v1');
 

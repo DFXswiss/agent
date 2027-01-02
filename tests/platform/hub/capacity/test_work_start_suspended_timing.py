@@ -32,8 +32,7 @@ from tests.platform.hub.tasks.support import Desk
 _FULL = (
     f"UPDATE hub.device SET kind = 'platform', owner_org = NULL, vm_class = 'M6', runner_version = {KEPT_DISK_VERSION},"
     " features = array_append(array_remove(features, 'work.placed'), 'work.placed'),"
-    " capacity = capacity || jsonb_build_object('workvm_disk_room_mib', 8192, 'workvm_disk_pool_mib', 0,"
-    " 'workvm_disk_max_mib', 192512)"
+    " capacity = capacity || jsonb_build_object('workvm_disk_room_mib', 8192, 'workvm_disk_max_mib', 192512)"
 )
 """Every device takes part in placements and has 8 GiB of disk now: a start waits, and no device takes it."""
 

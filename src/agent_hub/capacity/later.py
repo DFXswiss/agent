@@ -75,7 +75,7 @@ back, so `left` ends its ticket itself, after it settled an attempt whose lease 
 ticket of its operation (`_carried`), as the poll without the lock does.
 
 Every result of a judgement reaches the runner although none of its polls judges. A result the hub wrote
-is read from its rows by the next poll that needs no judgement (`starts._answered`): a grant (`grant_yield` too), a
+is read from its rows by the next poll that needs no judgement (`starts._answered`): a grant, a
 placement, a move, a closed ticket, and the attempt under which another ticket carries the operation of a run
 (`duplicate`, `starts._carried`). A wait and its end by time are told by `left` itself. Only what no row holds is kept
 here: `impossible` and `held_back` (`Found`). A refusal of the request writes nothing: the checks of `left` and of the

@@ -78,7 +78,6 @@ def snapshot(**overrides: Any) -> Snapshot:
         capacity=Capacity(
             budget_mib=65536,
             used_mib=16384,
-            pool_ready=1,
             room_mib=49152,
             room_now_mib=49152,
         ),
@@ -202,7 +201,7 @@ def test_every_metric_has_help_and_type_and_labels_are_ids() -> None:
         "agent_runner_device_sync_fatal", "agent_runner_device_outbox_backlog",
         "agent_runner_device_outbox_held", "agent_runner_device_outbox_held_scopes",
         "agent_runner_device_vm_memory_budget_bytes",
-        "agent_runner_device_vm_memory_used_bytes", "agent_runner_device_pool_ready",
+        "agent_runner_device_vm_memory_used_bytes",
         "agent_runner_device_capacity_low", "agent_runner_device_vms_broken",
         "agent_runner_device_verify_failures_total",
         "agent_runner_device_metrics_dropped_total", "agent_runner_device_outbox_rejected_total",
@@ -685,8 +684,7 @@ def test_device_counters_read_their_sources() -> None:
     readwatch.watch_for(context).slow += 2
     github_identity.foreign_counts(context).total += 6  # ADR-628
     # the work VMs without a daemon: only the admission they register with (`Deps.admission`) and the size table of
-    # the device's class (`Settings.sizes`, the disk of a pool entry the manager starts from, `WorkVms.pool_gib`) are
-    # needed here
+    # the device's class (`Settings.sizes`) are needed here
     settings = SimpleNamespace(sizes=vm_size.catalogue(vm_size.DEFAULT_CLASS))
     deps = SimpleNamespace(admission=SimpleNamespace(lock=asyncio.Lock(), counters={}), settings=settings)
     workvms = WorkVms(cast(Deps, deps))

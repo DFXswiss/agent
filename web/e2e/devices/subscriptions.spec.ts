@@ -56,7 +56,7 @@ test('who used how much: the person, the tokens and the estimated share per peri
   page,
   baseURL,
 }, info) => {
-  const user = await freshUser(page, baseURL!, { poolReady: 2 });
+  const user = await freshUser(page, baseURL!);
   const api = await PageUser.open(page, user.recoveryCode);
   await page.goto('/subscriptions/access');
   await page.getByTestId('login.submit').click();
@@ -182,7 +182,7 @@ test('the token use per hour: a bar per hour below "net free", its value under t
   page,
   baseURL,
 }, info) => {
-  const user = await freshUser(page, baseURL!, { poolReady: 2 });
+  const user = await freshUser(page, baseURL!);
   const api = await PageUser.open(page, user.recoveryCode);
   await page.goto('/subscriptions/access');
   await page.getByTestId('login.submit').click();

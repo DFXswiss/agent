@@ -7,12 +7,10 @@ Not collected by pytest (no `test_` prefix); run it on the runner device from th
 It creates an own PostgreSQL cluster in a temporary directory, registers the given golden (an own one or a shared
 `cache-golden-*`) as the ready golden and then, with real `limactl` and the real guest of the golden:
 
-1. fills the warm pool (clone, start with token parameter, health, sandbox self-test) and times each fill;
-2. assigns pool VMs `--runs` times (`ensure_vm` on the pool path; the pool is refilled outside the timing);
-3. creates VMs on the clone path `--runs` times (`ensure_vm` with an empty pool: clone + start + health + assign)
-   and times clone + start until the guest health says `unassigned` separately;
-4. stops and restarts a workgroup VM (`ensure_vm` on the restart path), stops it on idle, deletes it;
-5. checks that the startup reconciliation deletes an unknown pool clone.
+1. creates VMs `--runs` times (`ensure_vm`: clone + start with token parameter + health + assign) and times clone +
+   start until the guest health says `unassigned` separately;
+2. stops and restarts a workgroup VM (`ensure_vm` on the restart path), stops it on idle, deletes it;
+3. checks that the startup reconciliation deletes an unknown clone.
 
 Every created instance starts with the prefix and is deleted at the end (also on failure). Output: one JSON line
 per measurement and a summary with min/median/max per path.
@@ -38,7 +36,7 @@ from agent_runner.vm import lima
 from agent_runner.vm.capacity import physical_memory_mib
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.pool import VmEnv, VmSettings
-from agent_runner.vm.records import GoldenRef, TokenStore, VmRow
+from agent_runner.vm.records import TokenStore, VmRow
 
 ORG = "01930001-0000-7000-8000-000000000001"
 
@@ -59,24 +57,6 @@ def summary(name: str, values: list[float]) -> None:
     if values:
         emit("summary", path=name, runs=len(values), min=round(min(values), 3),
              median=round(statistics.median(values), 3), max=round(max(values), 3))  # fmt: skip
-
-
-async def pool_runs(manager: VmManager, golden: GoldenRef, runs: int) -> tuple[list[float], list[float]]:
-    fills, assigns = [], []
-    for run in range(runs):
-        start = time.monotonic()
-        await manager.pool.fill_one(golden)
-        fills.append(time.monotonic() - start)
-        wg = uuid7()
-        start = time.monotonic()
-        row = await manager.ensure_vm(ORG, wg)
-        assigns.append(time.monotonic() - start)
-        emit("measure", path="pool_assign", run=run + 1, seconds=round(assigns[-1], 3), fill=round(fills[-1], 3))
-        async with await manager.client(row) as client:
-            health = await client.health()
-        emit("check", name="assigned", ok=health.state == "assigned" and health.wg_id == wg)
-        await manager.delete_workgroup(wg)
-    return fills, assigns
 
 
 async def clone_runs(manager: VmManager, runs: int) -> tuple[list[float], list[float], VmRow]:
@@ -137,23 +117,18 @@ async def scenario(args: argparse.Namespace, dsn: str, home: Path) -> None:
             " state) VALUES ('real', %s, '2.1.330', '0.1.0', 'sha256:real', now(), 'ready')",
             (args.golden,),
         )
-    settings = VmSettings(cpus=4, memory_mib=8192, disk_gib=20, pool_size=1, memory_reserve_mib=32768,
-                          vm_idle_seconds=1800)  # fmt: skip
+    settings = VmSettings(cpus=4, memory_mib=8192, disk_gib=20, memory_reserve_mib=32768, vm_idle_seconds=1800)
 
     def log(name: str, fields: dict[str, str | int]) -> None:
         emit("log", name=name, **fields)
 
     env = VmEnv(lima=machine, db=db, settings=settings, tokens=TokenStore(home / "vm"),
-                physical_mib=physical_memory_mib, log=log, warm_pool=lambda: True)  # fmt: skip
+                physical_mib=physical_memory_mib, log=log)  # fmt: skip
     manager = VmManager(env)
     try:
         await manager.reconcile()
-        fills, assigns = await pool_runs(manager, GoldenRef(version="real", lima_name=args.golden), args.runs)
-        env.settings = VmSettings(**{**settings.__dict__, "pool_size": 0})
         clones, provisions, row = await clone_runs(manager, args.runs)
         restarts = await lifecycle_checks(manager, row, args.golden)
-        summary("pool_fill", fills)
-        summary("pool_assign", assigns)
         summary("clone_start_health", provisions)
         summary("clone_ensure_vm", clones)
         summary("restart", restarts)

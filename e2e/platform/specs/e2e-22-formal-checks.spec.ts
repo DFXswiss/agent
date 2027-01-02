@@ -40,7 +40,6 @@ import {
   mainSessions,
   onboard,
   platformDevice,
-  poolReady,
   sendPrompt,
   uuid,
 } from '../fixtures/platform.ts';
@@ -123,7 +122,6 @@ test('@E2E-22 @R-9.4 @R-10.9 @R-10.10 @R-11.1 @R-11.2 @R-11.3 @R-11.4 @R-11.5 @R
     ]),
   );
   await platformDevice(orchestrator);
-  await poolReady(orchestrator);
   await authenticator('platform');
   const onboarded = await onboard(page, orchestrator, 'Ada kz22-name-u4p7h2k9');
   await connectGitHub(page, orchestrator, LOGIN);
@@ -260,7 +258,6 @@ test('@E2E-22 @R-9.4 @R-11.1 @R-11.4 @R-11.5 @R-11.7 @R-P.5 @needs-vm issues and
   await orchestrator.loadScenario('model', issuesScenario);
   await seedGitHub(orchestrator, worldOf(LOGIN, 'octo-org', [repository(HELLO), repository(SECRET)]));
   await platformDevice(orchestrator);
-  await poolReady(orchestrator);
   await authenticator('platform');
   const onboarded = await onboard(page, orchestrator, 'Ada kz22-name-issues-d3k6');
   await connectGitHub(page, orchestrator, LOGIN);

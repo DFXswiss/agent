@@ -15,7 +15,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '../fixtures/test.ts';
 import { runnerStore } from '../fixtures/guest.ts';
-import { home, mainSessions, onboard, platformDevice, poolReady, sendPrompt, uuid } from '../fixtures/platform.ts';
+import { home, mainSessions, onboard, platformDevice, sendPrompt, uuid } from '../fixtures/platform.ts';
 import type { Orchestrator } from '../fixtures/orchestrator.ts';
 import { load, series } from './parallel.ts';
 
@@ -72,7 +72,6 @@ test('@PERF-03 @R-6.2 @R-6.9 @needs-vm reconnect latency: runner and browser cat
 }) => {
   test.setTimeout(RUNS * 420_000 + 300_000);
   const device = await platformDevice(orchestrator);
-  await poolReady(orchestrator);
   await authenticator('platform');
   await onboard(page, orchestrator, 'Perf reconnect');
   const runnerWait: number[] = [];

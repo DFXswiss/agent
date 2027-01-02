@@ -4955,7 +4955,7 @@ The measured values open by themselves only for the warnings of the host beside 
   overview (§9.1) measured: the age of the newest value (greyed when stale), "Unreachable", a stopped synchronisation
   (`sync_fatal`), the disk as a third bar of the same style ("10 GiB of 100 GiB disk space in use"; its share is the hub's
   `disk_share`, the client computes none, so without it there is no disk bar), network ("Network:
-  ↓ … ↑ …", the hub's rates, else the totals), uptime ("Running for …") and the prepared VMs ("Prepared VMs: 1"), and the
+  ↓ … ↑ …", the hub's rates, else the totals), uptime ("Running for …"), and the
   buttons "VMs of your workgroups (n)" – the first ten of its VM, session and work VM rows follow the card, as
   §9.1 describes them, and "Show all {n}" leads to their list page (§12.3c C3) – and "Charts".
   Beside the memory bar stands the installed RAM the runner reports (`memory_total_mib`)
@@ -4966,7 +4966,7 @@ The measured values open by themselves only for the warnings of the host beside 
   never a detail, it always stands beside the memory bar; the free disk only while there is no disk bar).
   R-7.2 stays met on the card: CPU and RAM by their bars, storage by the
   disk bar or the free disk, network, runtime as uptime, reachability as presence and "Unreachable", state as presence
-  and a stopped synchronisation, free capacity as the rest of the memory bar, the prepared VMs and the capacity badge;
+  and a stopped synchronisation, free capacity as the rest of the memory bar and the capacity badge;
   the history of each in its charts.
 - List: the page "Devices" shows the ten newest devices as a card table in the hub's order (`GET /v1/orgs/{org}/devices?retired=none&limit=10`) and "Show all {n}" with the hub's total to `/o/:org/devices/all`, the windowed list of every device with a search and, for admins, the filter "State" (`?state=retired`).
   The name of a device opens its detail: the card, and of each opened level – VMs, the sessions of a VM, the work VMs of a session – the first ten entries with one link to the list page `/o/:org/devices/:device/vms` (`?vm=` for one VM), which lists every one.
@@ -5140,7 +5140,7 @@ all still shown, in these places:
   Below "Restricted" the hub's `summary.capacity_low`, "3 devices low on capacity" / "3 Geräte mit knapper Kapazität", which counts a device whatever its state and so is no part of the restricted ones.
   First in the line of "VMs in total" the hub's `summary.test_vms_total`, "3 test VMs" / "3 Test-VMs".
   An older hub without them shows neither line.
-  The figure VMs reads "VMs in total": the hub's `summary.vms`, the whole inventory; that it also counts reserve, stopped and set-aside VMs stands behind the i symbol of the page (`platform-fleet.info`).
+  The figure VMs reads "VMs in total": the hub's `summary.vms`, the whole inventory; that it also counts stopped and set-aside VMs stands behind the i symbol of the page (`platform-fleet.info`).
   A figure an older hub does not send (active sessions) reads "–", never zero.
   A line above the tiles says that the page is read again every 15 s ("Live: updated every 15 s").
   The hub keeps the answer ready and builds a new one with every read; every page of the overview reads it the same way (`ui/screens/platform-fleet/useFleet.ts`).
@@ -5160,7 +5160,7 @@ all still shown, in these places:
   The hub's `work_state` (contracts/changes/FLEET-ASSIGNMENT.md) adds no tile: its figures are lines of the tiles (C14); from `lg` the tile of the active sessions, which holds the longest of them, takes two columns of the row.
   Below active sessions: "work executing: n · queued: n · waiting for a VM - work: n, CI: n, sessions: n" (work VMs executing, central starts queued at the hub, and the hub's counts of the starts waiting on a device for a VM per kind; the page adds nothing up).
   While the hub names listed devices without a fresh queue (`queues_unknown`), the line adds "VM queue not known on n devices", so the counts never read as complete or as zero.
-  Below VMs: "warm pool ready: n" (the hub's `hardware_total.pool_ready`), the hub's test VMs per kind (`summary.test_vms`) and "executing - CI: n · test run: n", the test VMs executing now, never counted as work.
+  Below VMs: the hub's test VMs per kind (`summary.test_vms`) and "executing - CI: n · test run: n", the test VMs executing now, never counted as work.
   A line the hub does not send (an older hub) is absent, never zero.
   The hub's `summary.memory_alarms` is no figure, banner or sentence of this page (`08-monitoring.md` §1.2).
   **The charts** stand between the tiles and the devices, in a disclosure "Capacity over time" / "Kapazität im Verlauf" that is open at load, an exception to C6 of 2026-12-26 (ADR-3035).
@@ -5220,8 +5220,8 @@ all still shown, in these places:
   Nothing reads it any more: the rows, the full list, the page of one device and the hardware sums in the i symbol show the hub's values whatever the switch.
   The hub serves the physical RAM of the sample, `disk_free_bytes` and the disk sums of `hardware_total` whatever the switch as well (`agent_hub/platform/fleet.py`).
   Each row also shows its active work, the hub's `active` as "n sessions" and "n active VMs", and a dash where the hub sent none.
-  Below the number of its VMs a row names the groups that hold any in words, for example "1 agent VM · 4 reserve VMs · 2 stopped"; a device without VMs reads "0".
-  A pool, stopped, set-aside or stale VM counts in the inventory only, never as active work: what is active the hub decides (`03-api.md` §4.11).
+  Below the number of its VMs a row names the groups that hold any in words, for example "1 agent VM · 4 work VMs · 2 stopped"; a device without VMs reads "0".
+  A stopped, set-aside or stale VM counts in the inventory only, never as active work: what is active the hub decides (`03-api.md` §4.11).
   Set-aside VMs appear in a row only in the neutral words of its groups ("2 set aside"), never as a notice, a warning or in red.
   **The filters** below the head of the devices card: a search by name, the order, the state with exactly the four states and the kind.
   The page reads `GET /v1/platform/fleet?part=overview&limit=10` with the chosen `state`, `kind`, `sort` and `dir` (contracts/changes/LISTS-ADMIN.md): the figures of the platform and at most ten devices of each of its two lists, never a VM.
@@ -5259,7 +5259,7 @@ all still shown, in these places:
   The text of the landing page that names the source of the rows stands behind the i symbol beside the heading of the list as well (C15), without the hardware sums of the landing page.
   An older address with the filter `online` of the list before the one state (`?online=online`, `offline` or `paused`) opens with the filter of the same state, and the old key leaves the address.
   The search also finds the hardware name and the ID of a device (pasted from its copy control).
-- **One device** `/platform/fleet/:device`: below its name its one state, then the region "Free capacity and resources", the charts, its values and its VMs in the seven groups.
+- **One device** `/platform/fleet/:device`: below its name its one state, then the region "Free capacity and resources", the charts, its values and its VMs in the six groups.
   Below the name, apart from the state, it says "Differs from the other devices" with the features, as in its row (rule E-78); that is no state.
   The region "Free capacity and resources" lists the reasons of the state in words, each with since when, and shows the free capacity (`load_use.free_pct`) with the resource that binds and the time of its measurement.
   Beside it stand CPU as cores used of the CPUs present, memory and disk as used of present, each with the hub's free share in the small line below it (`free_shares`, "6.0 GiB of 8.0 GiB" and "25% free"), and the time of the measurement.
@@ -5274,7 +5274,7 @@ all still shown, in these places:
   Its values (a disclosure closed while the device is calm, open by itself while it needs attention) show kind, the age of its values, version, uptime, the last contact as a relative time with the exact time on demand, network and the organizations.
   It names the first ten organizations, and "Show all {n}" with the hub's number (`orgs_total`) leads to `/platform/fleet/:device/orgs` (list `platform.fleet.orgs`), which reads `GET /v1/platform/fleet?part=orgs&device=` page by page, the first or the last created first.
   The values also show its active work, the number of all its VMs (without the groups, which its disclosures count), the whole label where the title shows it shortened, and for a paused device since when and the reason the operator wrote (never the operator's ID).
-  The VMs stand in the seven groups, each a disclosure with its count that is closed unless the group needs attention – it holds a VM set aside, or a VM whose memory raised an alarm – or the address names it (`?pool=1`).
+  The VMs stand in the six groups, each a disclosure with its count that is closed unless the group needs attention – it holds a VM set aside, or a VM whose memory raised an alarm – or the address names it (`?work=1`).
   The page reads `GET /v1/platform/fleet?part=device&device=&limit=3` with the chosen `state`: the device, the first three VMs of each group and the hub's word on each group (`groups`: how many VMs it holds in that state, and whether one of them needs attention, also one the page did not read).
   A filter by state applies to all groups, and a group with a match opens; it offers every state a VM can have.
   Until the hub has answered the state just chosen, each group is marked as busy, names only how many VMs it has at all and shows none of the state before.
@@ -5343,8 +5343,7 @@ The data behind these three pages, as the hub delivers it (where each value stan
   before any cap; its figures stand at the top of `/platform/fleet`.
   The series of the platform and of each device (`GET /v1/platform/fleet/series`, `GET /v1/platform/fleet/{device}/series`) are the hub's per step; the page computes no step and no figure of its own.
   The summary also counts the paused devices and the active VMs and sessions, and each device carries its active work (`active`) and its `pause`; an older hub without them shows a dash, never a zero.
-- Per device its VMs in the groups the hub gives them (`group`, with the hub's `group_counts`): agent VMs, reserve /
-  pool, work VMs, CI VMs (empty until a runner reports them), stopped, set aside (`runner.vm_broken`).
+- Per device its VMs in the groups the hub gives them (`group`, with the hub's `group_counts`): agent VMs, work VMs, CI VMs (empty until a runner reports them), the test VMs of a `test.run` (`test_run`), stopped, set aside (`runner.vm_broken`).
   Each group is a
   disclosure on the device page, closed unless it needs attention (above).
   Per VM: its kind in words with the copy

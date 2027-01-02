@@ -48,7 +48,7 @@ const STRANGER = '01930003-0000-7000-8000-000000000002';
 
 const body = (): Record<string, unknown> => ({
   devices: [
-    deviceJson({ group_counts: { agent: 1, pool: 1, work: 1, ci: 1, stopped: 2, broken: 1 } }),
+    deviceJson({ group_counts: { agent: 1, work: 1, ci: 1, test_run: 1, stopped: 2, broken: 1 } }),
     deviceJson({
       device_id: OTHER_DEVICE,
       kind: 'org',
@@ -60,7 +60,7 @@ const body = (): Record<string, unknown> => ({
   ],
   vms: [
     vmJson('vm-00000001'),
-    vmJson('vm-00000002', { kind: 'pool', org_id: null, wg_id: null, sessions: 0, state: 'pool', group: 'pool' }),
+    vmJson('vm-00000002', { kind: 'test_run', sessions: null, session_id: OWNER, group: 'test_run' }),
     vmJson('wvm-00000003', { kind: 'work', sessions: null, session_id: OWNER, group: 'work' }),
     vmJson('wvm-00000004', { kind: 'work', state: 'stopped', sessions: null, session_id: OWNER, group: 'stopped' }),
     vmJson('vm-00000005', { state: 'stopped', broken: true, group: 'broken' }),
@@ -382,7 +382,7 @@ describe('parseFleet', () => {
       devices: 3,
       online: 2,
       paused: 0,
-      vms: 7,
+      vms: figures.summary.vms,
       memory_alarms: 1,
       active_vms: 1,
       active_sessions: 2,
@@ -391,15 +391,17 @@ describe('parseFleet', () => {
       // ADR-3035: the fixture predates the devices per state, which a hub without them leaves out
       states: null,
     });
-    // the agent VM with its two sessions is the device's active work; the pool, stopped, set aside and stale work VM
-    // are inventory only
+    // the agent VM with its two sessions is the device's active work; the stopped, set aside and stale work VM are
+    // inventory only
     expect(fleet.devices[0]!.active).toEqual({ sessions: 2, vms: 1, tests: 0 });
     // the pause of a production release: its time and reason, without the release's own fields
     expect(fleet.devices[0]!.pause).toEqual({
       at: '2026-12-04T11:00:00.000Z',
       reason: 'Production release 0123456789ab',
     });
-    expect(fleet.vms.map((item) => item.group)).toEqual(['agent', 'pool', 'stopped', 'broken', 'work']);
+    expect(fleet.vms.map((item) => item.group)).toEqual(['agent', 'agent', 'stopped', 'broken', 'work']);
+    // an agent VM without an organization and a workgroup stays in the list
+    expect(fleet.vms[1]).toMatchObject({ kind: 'agent', org_id: null, wg_id: null, sessions: 0, memory_share: null });
     const device = fleet.devices[0]!;
     // its CPU fully in use is its load score and no reason of the capacity warning (ADR-819)
     expect(device).toMatchObject({
@@ -413,8 +415,7 @@ describe('parseFleet', () => {
     expect(vm.memory_share).toBe(0.5);
     expect(vm.latest).toMatchObject({ mem_share: 0.5, disk_share: 0.25, guest_mem_available_share: 0.125 });
     expect(groupsOf(fleet, device).map((entry) => [entry.group, entry.count, entry.vms.length])).toEqual([
-      ['agent', 1, 1],
-      ['pool', 1, 1],
+      ['agent', 2, 2],
       ['work', 1, 1],
       ['ci', 0, 0],
       ['test_run', 0, 0],
@@ -428,7 +429,6 @@ describe('parseFleet', () => {
       cpus_devices: 1,
       memory_total_mib: null,
       memory_devices: 0,
-      pool_ready: 0,
       // FLEET-HARDWARE: the size and free space of its disk (8000 - 2000 of its sample)
       disk_total_bytes: 8000,
       disk_free_bytes: 6000,
@@ -452,7 +452,6 @@ describe('parseFleet', () => {
       cpus_devices: 9,
       memory_total_mib: 1376 * 1024,
       memory_devices: 9,
-      pool_ready: 3,
     };
     const disk = { disk_total_bytes: 4 * 2 ** 40, disk_free_bytes: 2 ** 40, disk_devices: 8 };
     expect(parseFleet({ ...body(), hardware_total: { ...total, ...disk } }).hardware_total).toEqual({
@@ -480,15 +479,9 @@ describe('parseFleet', () => {
 
   it('takes the hub’s hardware total as it came, and none from an older hub or a malformed one', () => {
     const total = { devices: 9, cpus: 212, cpus_devices: 9, memory_total_mib: 1376 * 1024, memory_devices: 9 };
-    // an older hub sends neither the warm pool total nor the disk sums: not known, never zero
-    const unknown = { pool_ready: null, disk_total_bytes: null, disk_free_bytes: null, disk_devices: null };
+    // an older hub sends no disk sums: not known, never zero
+    const unknown = { disk_total_bytes: null, disk_free_bytes: null, disk_devices: null };
     expect(parseFleet({ ...body(), hardware_total: total }).hardware_total).toEqual({ ...total, ...unknown });
-    const warm = { ...total, pool_ready: 4 };
-    expect(parseFleet({ ...body(), hardware_total: warm }).hardware_total).toEqual({
-      ...warm,
-      ...unknown,
-      pool_ready: 4,
-    });
     expect(parseFleet(body()).hardware_total).toBeNull();
     for (const bad of [
       null,
@@ -501,6 +494,27 @@ describe('parseFleet', () => {
     ]) {
       expect(parseFleet({ ...body(), hardware_total: bad }).hardware_total, JSON.stringify(bad)).toBeNull();
     }
+  });
+
+  it('leaves out the warm pool an older hub still counts: its total, its group and its VMs', () => {
+    const total = { devices: 1, cpus: 24, cpus_devices: 1, memory_total_mib: 8192, memory_devices: 1 };
+    const disk = { disk_total_bytes: 100, disk_free_bytes: 90, disk_devices: 1 };
+    const older = parseFleet({
+      ...body(),
+      devices: [
+        deviceJson({
+          capacity: { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, pool_ready: 3 },
+          group_counts: { ...NO_GROUPS, agent: 1, pool: 3 },
+        }),
+      ],
+      vms: [vmJson('vm-00000001'), vmJson('vm-00000002', { kind: 'pool', state: 'pool', group: 'pool' })],
+      hardware_total: { ...total, ...disk, pool_ready: 3 },
+    });
+    expect(older.hardware_total).toEqual({ ...total, ...disk });
+    expect(older.devices).toHaveLength(1);
+    expect(older.devices[0]!.group_counts).toEqual({ ...NO_GROUPS, agent: 1 });
+    expect(older.vms.map((vm) => vm.vm_id)).toEqual(['vm-00000001']);
+    expect(groupsOf(older, older.devices[0]!).map((entry) => entry.group)).toEqual(Object.keys(NO_GROUPS));
   });
 
   it('reads what each VM carries, why work waits and the work state; "not known" where an older hub sends none', () => {
@@ -709,8 +723,8 @@ describe('parseFleet', () => {
       { ...firstPage, total: -1 },
       { ...firstPage, waiting_total: undefined },
       { ...oneDevice, groups: null },
-      { ...oneDevice, groups: { ...oneDevice.groups, pool: { attention: true } } },
-      { ...oneDevice, groups: { ...oneDevice.groups, pool: null } },
+      { ...oneDevice, groups: { ...oneDevice.groups, work: { attention: true } } },
+      { ...oneDevice, groups: { ...oneDevice.groups, work: null } },
     ])
       expect(() => parseFleet(bad)).toThrow(expect.objectContaining({ code: 'unavailable' }));
   });
@@ -816,14 +830,13 @@ describe('groups', () => {
     const groups = groupsOf(fleet, fleet.devices[0]!);
     expect(groups.map((entry) => [entry.group, entry.count, entry.vms.map((item) => item.vm_id)])).toEqual([
       ['agent', 1, ['vm-00000001']],
-      ['pool', 1, ['vm-00000002']],
       ['work', 1, ['wvm-00000003']],
       ['ci', 1, ['vm-00000007']],
-      ['test_run', 0, []],
+      ['test_run', 1, ['vm-00000002']],
       ['stopped', 2, ['wvm-00000004', 'vm-00000006']],
       ['broken', 1, ['vm-00000005']],
     ]);
-    expect(groupsOf(fleet, fleet.devices[1]!).map((entry) => entry.count)).toEqual([1, 0, 0, 0, 0, 0, 0]);
+    expect(groupsOf(fleet, fleet.devices[1]!).map((entry) => entry.count)).toEqual([1, 0, 0, 0, 0, 0]);
     expect(fleet.devices[0]!.device_id).toBe(DEVICE);
   });
 });

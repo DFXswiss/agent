@@ -24,7 +24,7 @@ def prepared(context: Context) -> Context:
 
 def test_invalid_bodies(ctx: Context) -> None:  # noqa: F811
     bodies: list[Any] = [None, [], {}, {"enable": True, "other": 1}, {"enable": 1}, {"slots": 2}]
-    for body in [*bodies, {"enable": True, "pool_size": 9}, {"enable": True, "max_per_task": 1}]:
+    for body in [*bodies, {"enable": True, "pool_size": 1}, {"enable": True, "max_per_task": 1}]:
         status, answer = call(ctx, "POST", "/runners/workvm", body)
         assert status == 400, body
         assert answer["error"] == "invalid"
@@ -37,15 +37,13 @@ def test_no_work_image_in_the_run(ctx: Context) -> None:  # noqa: F811
 
 def test_enable_clones_registers_and_restarts_then_disable(ctx: Context) -> None:  # noqa: F811
     prepared(ctx)
-    body: dict[str, Any] = {"enable": True, "pool_size": 1}
+    body: dict[str, Any] = {"enable": True, "browser_idle_seconds": 90}
     status, answer = call(ctx, "POST", "/runners/workvm", body)
     assert (status, answer) == (200, {"runner-1": {"image": BASE, "restarted": True}})
     env = ctx.runners["runner-1"].env
     # no fixed number of work VMs (ADR-075 addendum 2): the device admission decides
     assert "AGENT_RUNNER_WORKVM_SLOTS" not in env
-    # the pool size is the device override pool.workvm at the hub (ADR-820), never a variable of the runner
-    assert ctx.runners["runner-1"].decisions == {"pool.workvm": 1}
-    assert "AGENT_RUNNER_WORKVM_POOL_SIZE" not in env
+    assert ctx.runners["runner-1"].decisions == {"idle.browser_s": 90}
     assert env["AGENT_RUNNER_WORKVM_SLOTS_SELF"] == "1"
     argvs = runs(ctx)
     assert ["limactl", "clone", "--tty=false", IMAGE, BASE] in argvs

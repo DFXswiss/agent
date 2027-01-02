@@ -13,7 +13,7 @@ test('shows tokens, cost with its basis and the context share live and after a r
   page,
   baseURL,
 }) => {
-  const user = await freshUser(page, baseURL!, { poolReady: 2 });
+  const user = await freshUser(page, baseURL!);
   const task = await sendPrompt(page, 'Count the tokens');
   const main = await mainSession(task);
   await walk(main.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
@@ -54,7 +54,7 @@ test.describe('on a phone', () => {
   test.use(PHONE);
 
   test('the strip wraps without horizontal scrolling @R-6.1', async ({ page, baseURL }) => {
-    const user = await freshUser(page, baseURL!, { poolReady: 2 });
+    const user = await freshUser(page, baseURL!);
     const task = await sendPrompt(page, 'Usage on a phone');
     const main = await mainSession(task);
     await walk(main.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });

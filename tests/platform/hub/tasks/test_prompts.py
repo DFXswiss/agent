@@ -77,7 +77,7 @@ def test_an_ended_main_session_is_replaced(
         0,
         "requested",
         desk.scene.device.id,
-        3000,
+        8000,
     )
     assert hints(published, desk.scene.device, "session.start") == [
         {"type": "session.start", "session_id": body["session_id"]}

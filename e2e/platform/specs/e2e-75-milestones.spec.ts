@@ -17,15 +17,7 @@ import { expectNoPlaintext } from '../fixtures/guest.ts';
 import { connectGitHub, githubRepo, hubOperations, repository, seedGitHub, worldOf } from '../fixtures/github.ts';
 import { navigate } from '../fixtures/identity.ts';
 import { pick } from '../../../web/e2e/helpers/picker.ts';
-import {
-  expectAnswerInChat,
-  home,
-  onboard,
-  platformDevice,
-  poolReady,
-  sendPrompt,
-  uuid,
-} from '../fixtures/platform.ts';
+import { expectAnswerInChat, home, onboard, platformDevice, sendPrompt, uuid } from '../fixtures/platform.ts';
 
 const LOGIN = 'kz75-octo-m4t8';
 const OWNER = 'kz75-org';
@@ -135,7 +127,6 @@ test('@E2E-75 @needs-vm a milestone is reached when its pull request is merged a
   await orchestrator.loadScenario('model', scenario);
   await seedGitHub(orchestrator, worldOf(LOGIN, OWNER, [repository(REPO)]));
   await platformDevice(orchestrator);
-  await poolReady(orchestrator);
   await authenticator('platform');
   const onboarded = await onboard(page, orchestrator, NAME);
   await connectGitHub(page, orchestrator, LOGIN);

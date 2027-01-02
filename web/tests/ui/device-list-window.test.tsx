@@ -35,7 +35,7 @@ const hubDevice = (id: string, extra: Partial<HubDevice> = {}): HubDevice => ({
   online: true,
   last_seen_at: '2026-11-21T12:00:00.000Z',
   agent_version: '0.1.0',
-  capacity: { vm_memory_budget_mib: 8192, vm_memory_used_mib: 0, pool_ready: 0 },
+  capacity: { vm_memory_budget_mib: 8192, vm_memory_used_mib: 0 },
   capacity_low: false,
   capacity_reasons: [],
   memory_use: { used_mib: 0, budget_mib: 8192, share: 0, short: false, low_below_mib: 819.2 },

@@ -1,6 +1,6 @@
 """Work VM manager (KOR-46, ADR-083 section 2): a new work VM keeps the person whose turn requested it
 (`workvm.triggered_by`) - the operation's acting user, or for a VM a tool call obtained implicitly the session's acting
-user at that moment - on the cold path and from the warm pool."""
+user at that moment."""
 
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ import psycopg
 import pytest
 
 from agent_runner.github import snapshot
-from agent_runner.workvm import manager as manager_module
 from agent_runner.workvm import records
 from agent_runner.workvm.manager import WorkVms
 
@@ -44,18 +43,6 @@ def test_a_cold_request_keeps_the_acting_user(world: World) -> None:
     found = world.run(body)
     assert found is not None
     assert found.triggered_by == ACTOR
-    assert triggered(world) == [ACTOR]
-
-
-def test_a_pooled_request_keeps_the_acting_user(world: World) -> None:
-    world.settings = manager_module.Settings(**{**world.settings.__dict__, "pool_size": 1, "slots": 2})
-
-    async def body(vms: WorkVms) -> dict[str, Any]:
-        await vms.pool_pass()
-        return await vms.request(session(), {"cpus": 4}, triggered_by=ACTOR)
-
-    assert world.run(body)["created"] is True
-    assert any("pooled=1" in line for line in world.logs)
     assert triggered(world) == [ACTOR]
 
 

@@ -3,6 +3,7 @@
 > As built: the register [`spec-deviations.md`](../spec-deviations.md) has no entries for this document (DOC-01).
 
 Status: binding order of work.
+Amended by [ADR-5856](../adr/5856-no-warm-vm-pool.md) (2027-01-02): the warm VM pool that M0 measured and M1 planned with is removed, and every VM is created on demand.
 Work packages (WP) are the unit a planner assigns to one agent; each WP lands as
 one or more draft PRs against the integration branch `ad5f2026-agent-platform` of its repository (ADR-001).
 Every WP ships its own tests at 100 % line and branch coverage of the code it adds (`07-testing.md`) and its
@@ -82,7 +83,7 @@ Goal: everything that later work packages build on exists, is tested and is froz
   - Parallel group: D
 - WP: WP-M0-08
   - Repo / component: agent / RUN vm
-  - Scope: Lima wrapper, golden build/version registry, warm pool, clone fallback, restart, idle stop, delete, control-socket forwarding + token, capacity computation
+  - Scope: Lima wrapper, golden build/version registry, clone on demand, restart, idle stop, delete, control-socket forwarding + token, capacity computation
   - Depends on: 07
   - Parallel group: D
 - WP: WP-M0-09
@@ -155,7 +156,7 @@ Goal: the complete chain works end to end for the main path on both topologies.
   - Depends on: M1-03
 - WP: WP-M1-06
   - Repo / component: RUN + GST
-  - Scope: Session start in pool VM: sandbox, Claude Code TUI, harness, hooks, prompt delivery + origin check, transcript → `session.output`, terminal recorder → `session.terminal`, platform model access via gateway (model double)
+  - Scope: Session start in a VM: sandbox, Claude Code TUI, harness, hooks, prompt delivery + origin check, transcript → `session.output`, terminal recorder → `session.terminal`, platform model access via gateway (model double)
   - Depends on: M0-07/08, M1-04
 - WP: WP-M1-07
   - Repo / component: WEB
@@ -168,7 +169,7 @@ Goal: the complete chain works end to end for the main path on both topologies.
 
 Acceptance criteria:
 - E2E scenarios covering R-0.x, R-1.x (user invitation and passkey), R-2.x, R-3.x (VM, sandbox, countdown), R-4.8, R-6.x (chat, terminal live and history; R-6.8 offline/reconnect via E2E-14) and the session-side execution ban R-10.1–R-10.5, R-10.7, R-10.8, R-10.12 (E2E-23, E2E-34, E2E-35) pass on T1 and T2, three consecutive runs each.
-- PERF: time-to-working (`first_working_at − task.created_at`) < 10 s in 20 of 20 runs with warm pool and in 10 of 10 runs with empty pool (clone fallback) on the runner device; countdown shows real status on an injected delay.
+- PERF: time-to-working (`first_working_at − task.created_at`) < 10 s in 20 of 20 runs with a VM cloned on demand on the runner device; countdown shows real status on an injected delay.
 - Hub database contains no plaintext of prompts, answers, titles or terminal bytes (automated plaintext scan of the database dump in E2E).
 - ATK suite green against the M1 golden image.
 

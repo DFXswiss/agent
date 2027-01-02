@@ -28,15 +28,7 @@ import {
   usageScenario,
 } from '../fixtures/model.ts';
 import { openAllSubscriptions } from '../fixtures/nav.ts';
-import {
-  expectAnswerInChat,
-  home,
-  onboard,
-  platformDevice,
-  poolReady,
-  sendPrompt,
-  uuid,
-} from '../fixtures/platform.ts';
+import { expectAnswerInChat, home, onboard, platformDevice, sendPrompt, uuid } from '../fixtures/platform.ts';
 
 const scenario = (name: string): { name: string } =>
   JSON.parse(readFileSync(new URL(`../scenarios/${name}.json`, import.meta.url), 'utf8')) as { name: string };
@@ -67,7 +59,6 @@ test('@E2E-16 @R-6.4 @R-6.5 @R-14.4 @R-P.5 @needs-vm counters, cost basis and co
   const seed = `e2e16-${randomText(6)}`;
   const apiKey = testApiKey();
   await platformDevice(orchestrator);
-  await poolReady(orchestrator);
   await authenticator('platform');
   await onboard(page, orchestrator, 'Ada E2E16');
 

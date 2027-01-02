@@ -19,7 +19,6 @@ from agent_runner.vm.records import VmRow
 
 from .guests import NOW, ORG, WG_A, Harness
 from .test_broken import time_out_starts_of
-from .test_lifecycle import settings
 
 LATER = timedelta(seconds=DEDICATED_GRACE_S + 1)
 
@@ -58,7 +57,6 @@ def sweep(harness: Harness, retire: Retire | None = None) -> list[str]:
 def shared(harness: Harness) -> VmRow:
     """The workgroup's long-lived VM (the one the operational test ran on before)."""
     harness.add_golden(guest="0.12.0")
-    harness.settings = settings(pool_size=0)
     row: VmRow = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
     return row
 
@@ -220,7 +218,6 @@ def test_a_vm_whose_session_returns_during_the_sweep_stays(harness: Harness, sha
 
 
 def test_without_a_ready_golden_a_test_task_waits(harness: Harness) -> None:
-    harness.settings = settings(pool_size=0)
     with pytest.raises(RunnerError) as raised:
         start(harness, str(uuid.uuid4()))
     assert (raised.value.code, raised.value.name) == ("capacity_exhausted", "golden")

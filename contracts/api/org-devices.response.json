@@ -100,7 +100,6 @@
                 "state": {
                   "type": "string",
                   "enum": [
-                    "pool",
                     "assigning",
                     "running",
                     "stopping",

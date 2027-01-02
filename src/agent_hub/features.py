@@ -266,12 +266,6 @@ TEST_RUN_FILES = "test_run_files"
 `agent_hub.sessions.run_files`): the device state names `test_run_files` (the limits and the time they are kept) and
 the runner takes the files out of the run's VM before it deletes it. Off, the device state names it null and a run
 that names files is refused. No route is behind it."""
-WARM_VM_POOL = "warm_vm_pool"
-"""The warm reserve VMs of the devices (ADR-1824): on, a device keeps its warm session VM (`POOL_SIZE`, ADR-009
-addendum) and its warm work VMs (`decisions.pool.workvm`) ready before any demand, as before; off, the device state
-names `warm_pool` false and a device creates a VM only for a request - it clones, refills and pre-starts no reserve and
-gives back the ready reserve VMs it still holds, while goldens, work VM bases and every assigned VM stay. A device state
-without the field (an older hub) counts as off. No route is behind it."""
 ORG_SUBSCRIPTIONS = "org_subscriptions"
 """Subscriptions owned by an organization (ADR-1892): every active admin of the organization reads its `cred` scope
 (the hub stores wraps of it for admins and their agents, `agent_hub.wraps.rules.store_wraps`), writes, logs in again,
@@ -696,7 +690,6 @@ FEATURES = (
     STEP_CONFIRMATION,
     RUN_VM_LIFETIME,
     TEST_RUN_FILES,
-    WARM_VM_POOL,
     ORG_SUBSCRIPTIONS,
     FLEET_DEVICE_HARDWARE,
     HEAD_READ_INSTALLATION,

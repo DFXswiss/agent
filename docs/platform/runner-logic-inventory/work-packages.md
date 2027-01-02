@@ -19,7 +19,7 @@ The order is WP-00 first, then the packages without an ADR-538 dependency, then 
 - items: MI-01, MI-03, MI-04, MI-05, MI-06, MI-07, MI-08, MI-10
 - files: `src/agent_runner/cli.py`, `src/agent_runner/config.py`, `src/agent_runner/decisions/__init__.py` (new), `src/agent_runner/decisions/reconcile.py` (new), `src/agent_runner/lifecycle.py`, `src/agent_runner/login/profile.py`, `src/agent_runner/doctor/cli.py`, `src/agent_runner/selfcheck/check.py`, `src/agent_runner/runner_raises/ADR-820.json` (the raise),
   `src/agent_runner/vm/pool.py`,
-  `src/agent_runner/vm/lifecycle.py`, `src/agent_runner/vm/cli_pool.py`,
+  `src/agent_runner/vm/lifecycle.py`,
   `src/agent_runner/subagents/controller.py`, `src/agent_runner/subagents/turns.py`, `src/agent_runner/enroll/org.py`, `src/agent_runner/enroll/platform.py`, `src/agent_hub/device/state.py`, `src/agent_hub/device/decisions.py` (new), `src/agent_hub/device/enroll.py`, `src/agent_hub/device/runner_version.py`, `src/agent_hub/runner_raises/ADR-820.json`,
   `src/agent_hub/platform/routes.py` (the two routes), `src/agent_hub/registry.py`,
   `src/agent_hub/sessions/device_state.py`, `src/agent_hub/operations/register.py`,
@@ -41,11 +41,11 @@ The order is WP-00 first, then the packages without an ADR-538 dependency, then 
   a device keeps an explicit former `GUEST_OPERATOR_ROOT` that differs from its kind's default (`on` on an organisation's device, `off` on a platform device): its runner reports it once per start (`runner.alert guest_operator_root_on` or `guest_operator_root_off`) and the hub writes the device's override once while the device has none, audited with the device as actor
 
 ### WP-01  The hub names the VM of a session and orders the life cycle of session VMs
-- items: VM-06, VM-08, VM-09, VM-10, VM-11, VM-12, VM-13, VM-14, VM-15, VM-16, VM-17, VM-18, VM-19, VM-21, VM-24, VM-25, VM-26, VM-37, VM-57
+- items: VM-06, VM-08, VM-09, VM-10, VM-11, VM-12, VM-13, VM-14, VM-15, VM-16, VM-17, VM-18, VM-19, VM-21, VM-22, VM-23, VM-24, VM-25, VM-26, VM-37, VM-57
 - files: `src/agent_runner/threads.py`, `src/agent_runner/vm/capacity.py`, `src/agent_runner/vm/cli_cordon.py`, `src/agent_runner/vm/cli_replace.py`, `src/agent_runner/vm/lifecycle.py`, `src/agent_runner/vm/lima.py`, `src/agent_runner/vm/pool.py`, `src/agent_runner/vm/records.py`, `src/agent_runner/vm/room.py`, `src/agent_runner/vm/tasks.py`, `src/agent_hub/placement/service.py`,
   `src/agent_hub/placement/routes.py`, `src/agent_hub/placement/vm_orders.py` (new), `src/agent_hub/outbox/handlers_vm.py`
 - hub decides: the hub keeps the VMs of every device as rows and decides from the reported measurements: `sessions[].vm` (the VM a new, resumed or child session runs on, or `wait` with its reason), the desired-state list `vm_orders` (`create` with size and golden, `stop`, `restart`, `rebuild`, `delete`, `cordon`, `replace`, each with an ID the device reports back), which idle VM gives room,
-  the pool VMs as ordinary `create` orders, and the retry schedule of clone and restart as fields of the order (`attempts`, `backoff_s`); `guest_operator_root` and `vm_size` come from WP-00
+  and the retry schedule of clone and restart as fields of the order (`attempts`, `backoff_s`); `guest_operator_root` and `vm_size` come from WP-00
 - depends on: WP-00, WP-LOAD
 - acceptance: the device creates, stops and deletes a VM only on an order and reports each outcome with the order ID; it chooses no VM, no size and no victim and keeps no cordon or set-aside state of its own; a hypervisor that cannot carry an order fails it visibly (`vm_order_failed` with the cause), never by taking another VM; `agent-runner vm cordon` and `vm replace` become requests to the hub;
   a session entry without `vm` is refused with `decision_missing sessions.vm`; a test per sent field proves that the device refuses with `decision_missing <field>` when the field is absent and applies no default of its own; the allow-list entries of these items are removed from `tests/platform/runner_decisions/WP-01.json` and its `ceiling` is lowered by the same count

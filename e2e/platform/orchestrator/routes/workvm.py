@@ -1,13 +1,13 @@
-"""`POST /runners/workvm` (`{"enable": bool, "pool_size": p, "browser_idle_seconds": s}`): work VMs on every runner
+"""`POST /runners/workvm` (`{"enable": bool, "browser_idle_seconds": s}`): work VMs on every runner
 for the work VM scenario (docs/platform/spec/13-work-vm.md, ADR-059). Self mode in TEST_MODE
 (`AGENT_RUNNER_WORKVM_SLOTS_SELF`: the runner's own account and Lima home, no host filter). No fixed number of work
 VMs exists (ADR-075 addendum 2): the device admission decides by free RAM, CPU and disk. For each runner the run's work
 image cache (`Context.workvm_image`, ensured before the run) is cloned once to `<runner prefix>wimg-e2e` (a run
-instance: deleted with the run's other VMs) and registered `ready` in the runner's store; `pool_size` and
-`browser_idle_seconds` are device overrides at the hub (`pool.workvm`, `idle.browser_s`; ADR-820,
-`orchestrator.decisions`) and self mode a variable the runner reads at start, so a runner whose settings change is
-restarted (same home: identity and store stay). `{"enable": false}` takes the settings away again (the overrides are
-withdrawn). `browser_idle_seconds` (60-3600) sets the idle teardown of platform browser sessions (KOR-44). Answers
+instance: deleted with the run's other VMs) and registered `ready` in the runner's store;
+`browser_idle_seconds` is a device override at the hub (`idle.browser_s`; ADR-820, `orchestrator.decisions`) and
+self mode a variable the runner reads at start, so a runner whose settings change is restarted (same home: identity
+and store stay). `{"enable": false}` takes the settings away again (the override is withdrawn).
+`browser_idle_seconds` (60-3600) sets the idle teardown of platform browser sessions (KOR-44). Answers
 `{runner: {"image": name | null, "restarted": bool}}`."""
 
 from __future__ import annotations
@@ -21,10 +21,10 @@ from orchestrator.control import Route, RouteError
 from orchestrator.services import Runner
 
 BASE_SUFFIX = "wimg-e2e"
-FIELDS = {"pool_size": "pool.workvm", "browser_idle_seconds": "idle.browser_s"}
+FIELDS = {"browser_idle_seconds": "idle.browser_s"}
 """The settings of the route that are device overrides at the hub (ADR-820), by their decision."""
 SELF = "AGENT_RUNNER_WORKVM_SLOTS_SELF"
-LIMITS = {"pool_size": (0, 4), "browser_idle_seconds": (60, 3600)}
+LIMITS = {"browser_idle_seconds": (60, 3600)}
 STEP_TIMEOUT_S = 300.0
 REGISTER = """import sys
 from datetime import UTC, datetime
@@ -41,7 +41,7 @@ with psycopg.connect(
         (sys.argv[2], datetime.now(UTC)),
     )
 """
-USAGE = 'body must be {"enable": true|false, "pool_size"?: n, "browser_idle_seconds"?: n}'
+USAGE = 'body must be {"enable": true|false, "browser_idle_seconds"?: n}'
 
 
 def _settings(body: Any) -> tuple[bool, dict[str, int]]:

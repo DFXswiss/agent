@@ -20,7 +20,6 @@ import {
   onboard,
   openChat,
   platformDevice,
-  poolReady,
   sendPrompt,
   taskBodies,
   transitions,
@@ -126,8 +125,6 @@ test('@E2E-26 @R-12.8 @R-12.9 @R-12.10 @R-P.5 @needs-vm a notified entry reaches
   test.setTimeout(900_000);
   await orchestrator.loadScenario('model', scenario);
   await platformDevice(orchestrator);
-  // The pool holds one VM: the quiet task takes it, the Research task takes the clone path.
-  await poolReady(orchestrator, 1);
   await authenticator('platform');
   const onboarded = await onboard(page, orchestrator, 'Ada kz26-name-a1');
   const org = onboarded.org;

@@ -261,7 +261,7 @@ def _push(bill: Bill, body: dict[str, Any], *, valid: bool = True) -> tuple[str,
 @pytest.mark.parametrize("vm_class", ["M6", "M5"])
 def test_vms_no_session_held_are_computed_by_their_bearer(bill: Bill, vm_class: str) -> None:
     """Owner decision of 2026-12-14: a VM no session held consumes all the same - a workgroup VM idle before its stop,
-    a VM of the warm pool, a dedicated Mac between tasks. Each item names its bearer; the hub records its consumption
+    a VM without a workgroup, a dedicated Mac between tasks. Each item names its bearer; the hub records its consumption
     with its USD equivalent by that bearer and charges nothing (no session bears it), on a platform device of either
     class."""
     now = bill.hub.clock()

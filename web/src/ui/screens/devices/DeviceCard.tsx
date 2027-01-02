@@ -3,8 +3,8 @@
 // hub's device list adds (presence, last seen, version, a runner below the minimum version (KONZEPT E-89), the load
 // score with its bars, the memory bar, the capacity-low badge and its (i),
 // the capacity details, whom a platform device serves) and what the monitoring overview measured (06-web.md section
-// 9.1: the age of the newest value, reachability, the disk as a third bar of the same style, network, uptime), with the
-// prepared VMs, the drill-down "VMs of your workgroups (n)" (their rows follow the card in the same windowed list,
+// 9.1: the age of the newest value, reachability, the disk as a third bar of the same style, network, uptime), with
+// the drill-down "VMs of your workgroups (n)" (their rows follow the card in the same windowed list,
 // `monitoring/tree.ts`) and "Charts". Every figure is shown once: the memory only as the bar of the hub's `memory_use`
 // (the measured use against the RAM above the device's reserve, the installed RAM the runner reports named beside it in
 // words, no computed reserve, E-58), the device's load only as its score with the CPU and the RAM use of the whole
@@ -139,10 +139,9 @@ function hasDiskBar(device: MonitoredDevice | null): boolean {
   );
 }
 
-/** The facts in plain sentences: network and uptime of the newest sample (greyed while it is stale), the prepared VMs
- *  of the capacity the card shows (`pool`: the hub's device list, else the overview's). The prepared VMs are always
- *  named, so the list is never empty. */
-function Facts({ card, pool }: { readonly card: CardRow; readonly pool: number }) {
+/** The facts in plain sentences: network and uptime of the newest sample (greyed while it is stale); nothing while the
+ *  sample holds neither. */
+function Facts({ card }: { readonly card: CardRow }) {
   const { t } = useI18n();
   const units = useUnits();
   const latest = card.monitored?.latest ?? null;
@@ -150,26 +149,18 @@ function Facts({ card, pool }: { readonly card: CardRow; readonly pool: number }
   const rx = latest?.net_rx_bytes ?? null;
   const tx = latest?.net_tx_bytes ?? null;
   const uptime = latest?.uptime_seconds ?? null;
-  // [field, text, of the sample]
-  const items: [string, string, boolean][] = [];
+  // [field, text]
+  const items: [string, string][] = [];
   if (rates !== null)
-    items.push([
-      'network',
-      t('device-card.network.rate', { rx: units.rate(rates.rx), tx: units.rate(rates.tx) }),
-      true,
-    ]);
+    items.push(['network', t('device-card.network.rate', { rx: units.rate(rates.rx), tx: units.rate(rates.tx) })]);
   else if (rx !== null && tx !== null)
-    items.push(['network', t('device-card.network.total', { rx: units.bytes(rx), tx: units.bytes(tx) }), true]);
-  if (uptime !== null) items.push(['uptime', t('device-card.uptime', { value: units.duration(uptime) }), true]);
-  items.push(['pool', t('device-card.pool', { count: pool }), false]);
+    items.push(['network', t('device-card.network.total', { rx: units.bytes(rx), tx: units.bytes(tx) })]);
+  if (uptime !== null) items.push(['uptime', t('device-card.uptime', { value: units.duration(uptime) })]);
+  if (items.length === 0) return null;
   return (
     <ul className="flex flex-wrap gap-x-4 text-sm text-gray-700 tabular-nums" data-testid="devices.item.facts">
-      {items.map(([field, text, sampled]) => (
-        <li
-          key={field}
-          className={sampled && card.stale ? 'text-gray-600' : undefined}
-          data-testid={`devices.item.${field}`}
-        >
+      {items.map(([field, text]) => (
+        <li key={field} className={card.stale ? 'text-gray-600' : undefined} data-testid={`devices.item.${field}`}>
           {text}
         </li>
       ))}
@@ -311,7 +302,7 @@ export function DeviceCard({ card }: { readonly card: CardRow }) {
           <div className="flex min-w-0 flex-col gap-2">
             {hub !== null && <CapacityBars hub={hub} />}
             {monitored !== null && <DiskBar device={monitored} stale={card.stale} />}
-            <Facts card={card} pool={capacity.pool_ready} />
+            <Facts card={card} />
             {hub !== null && <CapacityDetails hub={hub} diskBar={hasDiskBar(monitored)} />}
             <NotMeasured />
           </div>

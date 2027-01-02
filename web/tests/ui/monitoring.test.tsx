@@ -404,7 +404,7 @@ describe('monitoring screen', () => {
     // no uptime in the sample: no sentence for it; the totals of the network without the hub's rates
     expect(first.queryByTestId('devices.item.uptime')).toBeNull();
     expect(first.getByTestId('devices.item.network')).toHaveTextContent('Network: ↓ 1,000 B ↑ 500 B in total');
-    expect(first.getByTestId('devices.item.pool')).toHaveTextContent('Prepared VMs: 1');
+    expect(first.queryByTestId('devices.item.pool')).toBeNull();
     expect(first.getByTestId('devices.item.disk')).toHaveTextContent('10 GiB of 100 GiB disk space in use');
     // one memory figure: the hub's bar, never the sample's "used / limit"
     expect(first.getAllByText(/memory in use/)).toHaveLength(1);
@@ -419,7 +419,7 @@ describe('monitoring screen', () => {
     expect(second.queryByTestId('devices.item.reachable')).toBeNull();
     expect(second.queryByTestId('devices.item.disk')).toBeNull();
     expect(second.queryByTestId('devices.item.network')).toBeNull();
-    expect(second.getByTestId('devices.item.pool')).toHaveTextContent('Prepared VMs: 1');
+    expect(second.queryByTestId('devices.item.pool')).toBeNull();
     // a drill-down adds rows after its card (one flat windowed list)
     fireEvent.click(second.getByTestId('devices.item.vms-toggle'));
     expect(second.getByTestId('devices.item.vms-toggle')).toHaveAttribute('aria-expanded', 'true');
@@ -1370,10 +1370,12 @@ describe('work VMs (KOR-29)', () => {
     expect(vm1.getByText('Host (VM process)')).toBeInTheDocument();
     expect(vm1.getByTestId('monitoring.vm.memory')).toHaveTextContent('2.0 GiB / 8.0 GiB (25%)');
     // a VM without the values inside says so and keeps the plain memory label
-    const pool = within(vm('vm-00000002'));
-    expect(pool.queryByTestId('monitoring.vm.memory-state')).toBeNull();
-    expect(pool.getByTestId('monitoring.vm.memory.inside')).toHaveTextContent('Memory in the VM not measured');
-    expect(pool.queryByText('Host (VM process)')).toBeNull();
+    const plain = within(vm('vm-00000002'));
+    expect(plain.queryByTestId('monitoring.vm.memory-state')).toBeNull();
+    expect(plain.getByTestId('monitoring.vm.memory.inside')).toHaveTextContent('Memory in the VM not measured');
+    expect(plain.queryByText('Host (VM process)')).toBeNull();
+    // the state `pool` of an older runner's VM: a state the page does not know, never a warm pool
+    expect(plain.getByTestId('monitoring.vm.state')).toHaveTextContent(/^Another state$/);
 
     fireEvent.click(vm1.getByTestId('monitoring.vm.sessions-toggle'));
     const work = within(await screen.findByTestId('monitoring.workvm'));
@@ -1448,9 +1450,9 @@ describe('CPU health of VMs and work VMs', () => {
     expect(first.getByTestId('monitoring.vm.cpu-wait')).toHaveTextContent('25.5 %');
     expect(first.getByTestId('monitoring.vm.load')).toHaveTextContent('3.25');
     // no state, no sample (and an older hub): neither badge nor values
-    const pool = within(vm('vm-00000002'));
-    expect(pool.queryByTestId('monitoring.vm.cpu-state')).toBeNull();
-    expect(pool.queryByTestId('monitoring.vm.cpu-wait')).toBeNull();
+    const plain = within(vm('vm-00000002'));
+    expect(plain.queryByTestId('monitoring.vm.cpu-state')).toBeNull();
+    expect(plain.queryByTestId('monitoring.vm.cpu-wait')).toBeNull();
     // the CPU charts of the VM: the CPU pressure in percent and the load; its busy time is its "CPU" chart, once
     fireEvent.click(first.getByTestId('monitoring.vm.charts-toggle'));
     const panel = within(await first.findByTestId('monitoring.charts'));
@@ -1862,11 +1864,10 @@ describe('monitoring tree volume', () => {
     expect(disk).toHaveAttribute('data-stale', 'true');
     expect(within(disk).getByText(/disk space in use/)).toHaveClass('text-gray-600');
     expect(disk.querySelector('[role="meter"] > div')).toHaveClass('bg-gray-400');
-    // what the sample measured is greyed, not what the hub's device list says (the prepared VMs)
+    // what the sample measured is greyed
     expect(within(device(DEV)).getByTestId('devices.item.network')).toHaveClass('text-gray-600');
     expect(within(device(DEV)).getByTestId('devices.item.reachable')).toHaveClass('text-gray-600');
     expect(within(device(DEV)).getByTestId('devices.item.state')).toHaveAttribute('data-tone', 'neutral');
-    expect(within(device(DEV)).getByTestId('devices.item.pool')).not.toHaveClass('text-gray-600');
   });
 
   it('reads the task titles with one selector for the list', async () => {

@@ -1,7 +1,7 @@
 // Steps of the full-chain specs (SCN-01, reused by later scenario packages): the operator CLI through the
-// orchestrator, the platform device (invite-device → `agent-runner enroll --platform` → certify-pending), the warm
-// pool, the platform-invitation onboarding in the browser and the signed-in user's view of task events (decrypted
-// in Node with the identity the recovery code opens, exactly what the browser can read).
+// orchestrator, the platform device (invite-device → `agent-runner enroll --platform` → certify-pending), the
+// platform-invitation onboarding in the browser and the signed-in user's view of task events (decrypted in Node with
+// the identity the recovery code opens, exactly what the browser can read).
 import { expect, type Page } from '@playwright/test';
 import { openEvent } from '../../../web/src/core/crypto/event';
 import { epochKey, WG } from '../../../web/src/core/log/state';
@@ -81,35 +81,6 @@ export async function platformDevice(orchestrator: Orchestrator, runner = 'runne
     .poll(async () => (await platformDevices(orchestrator)).find((row) => row.id === device), { timeout: 60_000 })
     .toMatchObject({ state: 'active', online: true });
   return device;
-}
-
-/** The warm pool size the runners are configured with (`E2E_POOL_SIZE`, else the orchestrator's default). */
-export async function poolSize(orchestrator: Orchestrator): Promise<number> {
-  return Math.min(...Object.values(await orchestrator.pool()).map((pool) => pool.size));
-}
-
-/**
- * Waits until every runner's warm pool holds at least `minimum` VMs (07-testing.md section 5.2) and the hub has the
- * capacity report saying so (the scheduler's estimate uses `capacity.pool_ready`, 03-api.md section 4.6.2).
- */
-export async function poolReady(orchestrator: Orchestrator, minimum = 1, timeout = 240_000): Promise<void> {
-  await expect
-    .poll(async () => Math.min(...Object.values(await orchestrator.pool()).map((pool) => pool.ready)), {
-      timeout,
-      intervals: [1000],
-    })
-    .toBeGreaterThanOrEqual(minimum);
-  await expect
-    .poll(
-      async () => {
-        const rows = await orchestrator.hubQuery<{ ready: number | null }>(
-          `SELECT min((capacity->>'pool_ready')::int) AS ready FROM hub.device WHERE kind = 'platform' AND state = 'active'`,
-        );
-        return rows[0]?.ready ?? 0;
-      },
-      { timeout: 120_000, intervals: [500] },
-    )
-    .toBeGreaterThanOrEqual(minimum);
 }
 
 export interface Onboarded extends Invitation {

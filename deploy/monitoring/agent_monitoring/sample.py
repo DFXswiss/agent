@@ -2,8 +2,8 @@
 
     python -m agent_monitoring.sample --dir DIR [--capacity-low] [--interval S --count N]
 
-The snapshot has one device, a running VM with a working and an ended session, a pool VM whose probe failed, a
-stopped VM, four work VM slots and one subscription that cannot be measured, so every metric of the table of
+The snapshot has one device, a running VM with a working and an ended session, a VM that is being assigned whose probe
+failed, a stopped VM, four work VM slots and one subscription that cannot be measured, so every metric of the table of
 08-monitoring.md section 3 (with a daily model spend) has at least one series.
 `--capacity-low` leaves no RAM for a new VM (`agent_runner_device_capacity_low 1`) and puts the running VM below its
 memory reserve (`agent_runner_vm_memory_alarm 1`) and its free disk minimum (`agent_runner_vm_disk_low 1`). The file is
@@ -40,7 +40,7 @@ WG = "01930002-0000-7000-8000-00000000000a"
 SUBSCRIPTION = "01930099-0000-7000-8000-0000000000c1"
 WORKING = "01a1ee56-5e00-7003-8f1b-340691d99f03"
 ENDED = "01a1ee56-5e00-7003-8f1b-340691d99f04"
-RUNNING_VM, POOL_VM, STOPPED_VM = "vm-0a1b2c3d", "vm-0000beef", "vm-0000dead"
+RUNNING_VM, ASSIGNING_VM, STOPPED_VM = "vm-0a1b2c3d", "vm-0000beef", "vm-0000dead"
 GIB = 1024**3
 SPEND = {"day": 1.25}
 
@@ -50,7 +50,6 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
     capacity = Capacity(
         budget_mib=65536,
         used_mib=16384,
-        pool_ready=1,
         # the RAM a new VM may take (HOT-50): none when the capacity is low, else what the budget has left
         room_mib=0 if capacity_low else 49152,
         room_now_mib=0 if capacity_low else 49152,
@@ -135,11 +134,10 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
         # alarmed (the alert `agent-runner-vm-disk-low`)
         disk=vmdisk.Judged(free_bytes=(GIB if capacity_low else 12 * GIB), total_bytes=20 * GIB, min_bytes=5 * GIB),
     )
-    pool = replace(
+    assigning = replace(
         running,
-        vm_id=POOL_VM,
-        wg_id=None,
-        state="pool",
+        vm_id=ASSIGNING_VM,
+        state="assigning",
         probe_ok=False,
         sessions={},
         memory=None,
@@ -201,7 +199,7 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
         wall=wall,
         at=at,
         device=device,
-        vms=(running, pool, stopped),
+        vms=(running, assigning, stopped),
         sessions=sessions,
         workvm_slots=slots,
         store=store,

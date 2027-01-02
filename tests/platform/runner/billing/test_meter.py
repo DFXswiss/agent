@@ -214,7 +214,7 @@ def test_towards_a_hub_of_bearers_every_consumed_capacity_is_recorded_with_its_b
         assert (idle["bearer_kind"], idle["wg_id"], idle["vm_class"]) == ("workgroup", wg_id, "M5")
         assert not {"session_id", "device_id", "mac_id", "org_id", "triggered_by"} & set(idle)  # exactly its ID
         assert (idle["vm_id"], idle["runtime_ms"]) == (vm, 6000)
-        # a VM of the warm pool, held by no workgroup: this device bears it
+        # a reserve VM an earlier daemon left, held by no workgroup: this device bears it until it is deleted
         async with env.pool.connection() as conn:
             await conn.execute("UPDATE runner.vm SET state = 'pool', wg_id = NULL, org_id = NULL WHERE id = %s", (vm,))
         session_env.desired = {"billing": {"api": 5, "active": False, "orgs": {}}}
@@ -225,9 +225,9 @@ def test_towards_a_hub_of_bearers_every_consumed_capacity_is_recorded_with_its_b
         assert await meter.tick(context, service) == 0  # 3 s more
         async with session_env.transaction() as conn:
             assert await written(conn, session_env.outbox) == 1
-        warm = [body for kind, body in await pk.kit.outbox() if kind == "runtime"][-1]
-        assert (warm["bearer_kind"], warm["device_id"], warm["vm_id"]) == ("device", DEVICE, vm)
-        assert (warm["vm_kind"], warm["runtime_ms"]) == ("session", 11_000)
+        left = [body for kind, body in await pk.kit.outbox() if kind == "runtime"][-1]
+        assert (left["bearer_kind"], left["device_id"], left["vm_id"]) == ("device", DEVICE, vm)
+        assert (left["vm_kind"], left["runtime_ms"]) == ("session", 11_000)
 
     run(rig, body)
 
@@ -236,7 +236,7 @@ DEVICE = "0193000d-0000-7000-8000-00000000000d"
 
 
 def test_the_items_of_a_vm_no_session_bears() -> None:
-    """A VM no workgroup holds (a warm pool VM, a login VM) is borne by this device (`device_id`), a dedicated Mac no
+    """A VM no workgroup holds (a login VM) is borne by this device (`device_id`), a dedicated Mac no
     session holds by itself (`mac_id`, its `vm_id`); `triggered_by` only with a session; a Mac names no class."""
     fields = meter._Fields(triggered=True, capacity=True, vm_class="M6", device_id=DEVICE)
     login = meter.MeteredVm("wvm-1", "work", None, (), capacity=(4, 8192, 60), bearer_kind="device")

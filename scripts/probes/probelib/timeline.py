@@ -1,13 +1,13 @@
-"""Marks and steps of one session start on the clone and the pool path (05-runner.md section 6.1, ADR-009).
+"""Marks and steps of one session start on the clone path (05-runner.md section 6.1, ADR-009).
 
 A run is a mapping mark -> seconds since `begin` on the host's monotonic clock (the runner device). Marks:
 
 | Mark | Taken when |
 |---|---|
-| `begin` | `ensure_vm` is called (clone path: pool empty; pool path: one filled pool VM) |
-| `cloned` | `limactl clone` returned (clone path) |
+| `begin` | `ensure_vm` is called; no VM of the workgroup exists |
+| `cloned` | `limactl clone` returned |
 | `started` | `limactl start` returned: boot, cloud-init, `agent-guest-harden.service` with the token parameter |
-| `healthy` | `GET /v1/health` answered `unassigned` for the first time (clone path) |
+| `healthy` | `GET /v1/health` answered `unassigned` for the first time |
 | `assigned` | `ensure_vm` returned (`POST /v1/assign` done, row `running`) |
 | `session_begin` | before `POST /v1/sessions`; the probe starts the model double after `assigned` (excluded) |
 | `session_created` | `POST /v1/sessions` returned (`sandbox_ready`) |
@@ -60,10 +60,6 @@ CLONE_STEPS = (
     Step("vm_ready", "begin", "assigned", 6.0, "05 §6.1 step 1: clone <= 6 s"),
     *SESSION_STEPS,
 )
-POOL_STEPS = (
-    Step("vm_ready", "begin", "assigned", 0.1, "05 §6.1 step 1: pool 0.1 s (M0 acceptance <= 0.5 s)"),
-    *SESSION_STEPS,
-)
 _SESSION_MARKS = (
     "session_begin",
     "session_created",
@@ -74,10 +70,9 @@ _SESSION_MARKS = (
     "answered",
 )
 CLONE_MARKS = ("begin", "cloned", "started", "healthy", "assigned", *_SESSION_MARKS)
-POOL_MARKS = ("begin", "assigned", *_SESSION_MARKS)
 OPTIONAL_MARKS = frozenset({"answered"})
-# Budgets of the whole start (05 §6.1: warm pool <= 3 s, clone path <= 8.5 s; 03-api.md §4.6.1: < 10 s).
-TOTAL_BUDGET_S = {"pool": 3.0, "clone": 8.5}
+# Budget of the whole start (05 §6.1: clone path <= 8.5 s; 03-api.md §4.6.1: < 10 s).
+TOTAL_BUDGET_S = {"clone": 8.5}
 
 
 def _mark(marks: Mapping[str, float], name: str) -> float:

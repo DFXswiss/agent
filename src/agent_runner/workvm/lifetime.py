@@ -11,7 +11,7 @@ one.
 
 **The clock** is the host's monotonic clock (`Deps.monotonic`), never the guest's: a VM root that sets its clock moves
 nothing. It starts when the VM is allocated to the run or check (`WorkVms.allocated_at`: its row was inserted with a
-slot, or a ready pool entry was assigned), so the time it waited in the device's queue before does not count, and its
+slot), so the time it waited in the device's queue before does not count, and its
 boot, the transfer of the workspace or head archive and every setup step do. The value is read once per run, before
 its VM is obtained: a later change of the switch never lengthens or shortens a VM that runs.
 

@@ -62,7 +62,6 @@ def test_a_subagent_leaves_its_full_parent_vm_for_a_vm_with_room_while_the_paren
     """The finding of 2026-12-02: a subagent was placed on its parent's full VM (`stay=subagent`). It goes to the VM
     with room now, although its parent works on the full one (no `task_active` hold for a new child)."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     parent, child, task = family(harness)
     rooms: dict[str, Room] = {}
 
@@ -99,7 +98,6 @@ def test_a_subagent_whose_parent_vm_cannot_be_measured_gets_a_new_vm(harness: Ha
     """The overloaded VMs of 2026-12-02 did not answer `GET /v1/metrics` in time: unmeasured is no room, for a
     subagent as for a new task."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     parent, child, task = family(harness)
     rooms: dict[str, Room] = {}
 
@@ -123,7 +121,6 @@ def test_a_subagent_whose_parent_vm_cannot_be_measured_gets_a_new_vm(harness: Ha
 
 def test_a_subagent_whose_parent_vm_has_room_stays_there(harness: Harness) -> None:
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     parent, child, task = family(harness)
 
     async def body(manager: VmManager) -> Any:
@@ -149,7 +146,6 @@ def test_with_no_other_vm_a_subagent_is_refused_and_never_packed_onto_its_full_p
     refusal goes back to the hub at once: the hub keeps the order of the task's starts and places the next attempt, so
     the device keeps no hold of the task in its own start queue (05-runner.md section 3.8)."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     parent, child, task = family(harness)
     rooms: dict[str, Room] = {}
 
@@ -179,7 +175,6 @@ def test_a_subagent_passes_over_its_parent_vm_of_an_older_golden_a_resumed_child
     passed over before any room is measured, the subagent gets a VM of the newest golden. A resumed child keeps its own
     VM: its conversation is only there."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     parent, child, task = family(harness)
     old = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, session_id=parent))
     set_state(harness, parent, "working")
@@ -211,7 +206,6 @@ def test_without_another_vm_a_subagent_stays_on_its_parent_vm_of_an_older_golden
     """No VM of the newest golden can be had: the subagent stays on its parent's outdated VM, whose room is measured
     then for the log; the stay names the code (`capacity_exhausted`)."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     parent, child, task = family(harness)
     old = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, session_id=parent))
     set_state(harness, parent, "working")
@@ -236,7 +230,6 @@ def outdated_pair(harness: Harness, rooms: dict[str, Room]) -> tuple[str, str, s
     """Two running VMs of golden `g1` - the parent's and one of another task -, `g2` the newest ready golden, no room on
     the host for a further VM: `(parent_vm, other_vm, child, task)`."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     parent, child, task = family(harness)
 
     async def body(manager: VmManager) -> tuple[str, str]:
@@ -298,11 +291,10 @@ def test_without_a_new_vm_a_subagent_takes_its_parent_vm_of_an_older_size_only_w
     """A parent's VM passed over for its size is measured only when no VM of the current size can be had: with room the
     subagent stays there (ADR-075 addendum 9), below its reserve it is refused (ADR-364 addendum 1)."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     parent, child, task = family(harness)
     old = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, session_id=parent))
     set_state(harness, parent, "working")
-    harness.settings = settings(pool_size=0, **LARGER)
+    harness.settings = settings(**LARGER)
     harness.physical_mib = ONE_SLOT  # no room for a VM of the larger size
 
     async def full(manager: VmManager) -> Any:
@@ -332,7 +324,6 @@ def test_without_a_new_vm_a_later_preference_of_an_older_size_with_room_takes_th
     one left - the hub's `vm_id_pref` (full) comes first, the parent's VM (room) second; both of the older size, no VM
     of the current size fits."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     parent, child, task = family(harness)
     other = new_session(harness)
     rooms: dict[str, Room] = {}
@@ -347,7 +338,7 @@ def test_without_a_new_vm_a_later_preference_of_an_older_size_with_room_takes_th
     pref, own = harness.run(make)
     assert pref != own
     set_state(harness, parent, "working")
-    harness.settings = settings(pool_size=0, **LARGER)
+    harness.settings = settings(**LARGER)
     harness.physical_mib = ONE_SLOT  # no room for a VM of the larger size
 
     async def body(manager: VmManager) -> Any:
@@ -365,11 +356,10 @@ def test_without_a_new_vm_a_later_preference_of_an_older_size_with_room_takes_th
 
 def test_a_subagent_passes_over_its_parent_vm_of_an_older_size(harness: Harness) -> None:
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     parent, child, task = family(harness)
     old = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, session_id=parent))
     set_state(harness, parent, "working")
-    harness.settings = settings(pool_size=0, **LARGER)  # the operator sets a larger size and restarts the runner
+    harness.settings = settings(**LARGER)  # the operator sets a larger size and restarts the runner
 
     async def body(manager: VmManager) -> Any:
         seen = measured(manager, {})
@@ -403,7 +393,6 @@ def test_an_outdated_vm_with_a_working_parent_drains_and_moves_once_its_sessions
     (`subagent`), and the switch never ran. Now the child lands on a VM of the newest golden; once the parent is paused
     with its checkpoint, the switch moves the old VM while the child still works elsewhere."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     parent, child, task = family(harness)
     old = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, session_id=parent))
     set_state(harness, parent, "working")
@@ -428,7 +417,6 @@ def test_vm_replace_waits_for_a_child_on_the_vm_and_runs_once_it_ended(harness: 
     the VM itself holds it (`subagent`: no checkpoint) until it ended; then, with the parent paused, the VM is
     replaced."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     parent, child, task = family(harness)
     rooms: dict[str, Room] = {}
 

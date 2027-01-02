@@ -13,7 +13,6 @@ records the value each guest booted with. The store is a real PostgreSQL databas
 
 from __future__ import annotations
 
-import asyncio
 import dataclasses
 import shutil
 from pathlib import Path
@@ -28,16 +27,11 @@ from agent_runner.vm.lima import LimaError
 from agent_runner.vm.pool import (
     CONFIG_MISSING,
     OPERATOR_ROOT_PARAM,
-    UNREADABLE,
-    operator_root_booted,
     operator_root_params,
 )
-from agent_runner.vm.records import GoldenRef
 from tests.platform.guest import pyspy_fake
 
-from .guests import GOLDEN, LIMA_YAML, LIMA_YAML_OPERATOR_ROOT, ORG, PREFIX, SETTINGS, WG_A, WG_B, Harness
-
-GOLDEN_REF = GoldenRef(version=GOLDEN, lima_name=f"{PREFIX}golden-{GOLDEN}")
+from .guests import LIMA_YAML, LIMA_YAML_OPERATOR_ROOT, ORG, PREFIX, SETTINGS, WG_A, Harness
 
 
 def starts(harness: Harness, lima_name: str) -> list[list[str]]:
@@ -85,7 +79,6 @@ def test_operator_root_params_of_an_unreadable_configuration_fail_the_start(tmp_
     with pytest.raises(RunnerError) as garbled:
         operator_root_params(str(tmp_path), False)
     assert garbled.value.code == "vm_config_unreadable"
-    assert operator_root_booted(str(tmp_path)) == UNREADABLE
 
 
 @pytest.mark.parametrize("cached", [True, False])
@@ -94,7 +87,7 @@ def test_a_restart_of_a_vanished_instance_is_still_rebuilt(harness: Harness, cac
     (`LimaNotFound`), also when the runner still holds its old directory - never taken for an unreadable `lima.yaml`
     and set aside as broken."""
     harness.fake.lima_yaml = LIMA_YAML_OPERATOR_ROOT
-    harness.settings = dataclasses.replace(SETTINGS, operator_root=True, pool_size=0)
+    harness.settings = dataclasses.replace(SETTINGS, operator_root=True)
     harness.add_golden()
 
     async def stopped(manager: VmManager) -> Any:
@@ -125,7 +118,7 @@ def test_an_existing_configuration_that_cannot_be_read_fails_the_start(harness: 
     lookup, and the start never goes ahead without the parameter."""
     harness.fake.lima_yaml = LIMA_YAML_OPERATOR_ROOT
     harness.add_golden()
-    row = harness.run(lambda manager: manager.pool.fill_one(GOLDEN_REF))
+    row = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
     path = harness.fake.directory(row.lima_name) / "lima.yaml"
     path.unlink()
     path.mkdir()  # exists, but cannot be read as a file
@@ -149,7 +142,7 @@ def test_a_restart_retries_a_failed_lookup_like_a_failed_start(harness: Harness)
     """One failed `limactl list` while the parameters are looked up is a failed attempt: the VM is stopped and started
     again with the parameter, never set aside for it (HOT-34 keeps the retry)."""
     harness.fake.lima_yaml = LIMA_YAML_OPERATOR_ROOT
-    harness.settings = dataclasses.replace(SETTINGS, operator_root=False, pool_size=0)
+    harness.settings = dataclasses.replace(SETTINGS, operator_root=False)
     harness.add_golden()
 
     async def stopped(manager: VmManager) -> Any:
@@ -174,28 +167,26 @@ def test_a_restart_retries_a_failed_lookup_like_a_failed_start(harness: Harness)
 
 def test_a_failed_lookup_never_starts_without_the_parameter(harness: Harness) -> None:
     """Fail closed: when `limactl list` fails, the start does not go ahead without the parameter (the guest would boot
-    with the value of an earlier start), and a warm VM counts as stale."""
+    with the value of an earlier start)."""
     harness.fake.lima_yaml = LIMA_YAML_OPERATOR_ROOT
     harness.add_golden()
-    row = harness.run(lambda manager: manager.pool.fill_one(GOLDEN_REF))
-    failed = (1, "", "FATA[0000] boom\n")  # the fake answers the next `limactl list` with it, once
+    row = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
 
     async def body(manager: VmManager) -> Any:
         manager.env.dirs.clear()
-        harness.fake.fail["list"] = failed
-        with pytest.raises(LimaError):
+        harness.fake.fail["list"] = (1, "", "FATA[0000] boom\n")  # the next `limactl list` only
+        with pytest.raises(LimaError) as refused:
             await manager.env.guest_params(row.lima_name)
-        harness.fake.fail["list"] = failed
-        return await manager.env.operator_root_stale(row.lima_name)
+        return refused.value.code
 
-    assert harness.run(body, reconcile=False) is True
+    assert harness.run(body, reconcile=False) == "lima_failed"
 
 
 def test_a_restart_with_an_unreadable_configuration_does_not_start(harness: Harness) -> None:
     """A stopped VM that booted with `on`, on a device switched off, whose `lima.yaml` cannot be read: no `limactl
     start` without the parameter; the restart fails and the session gets another VM."""
     harness.fake.lima_yaml = LIMA_YAML_OPERATOR_ROOT
-    harness.settings = dataclasses.replace(SETTINGS, operator_root=True, pool_size=0)
+    harness.settings = dataclasses.replace(SETTINGS, operator_root=True)
     harness.add_golden()
 
     async def stopped(manager: VmManager) -> Any:
@@ -230,7 +221,7 @@ def test_a_clone_of_a_new_golden_boots_with_the_devices_setting(harness: Harness
     harness.settings = dataclasses.replace(SETTINGS, operator_root=on)
     harness.add_golden()
 
-    row = harness.run(lambda manager: manager.pool.fill_one(GOLDEN_REF))
+    row = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
     [start] = starts(harness, row.lima_name)
     assert operator_sets(start) == [f'.param.{OPERATOR_ROOT_PARAM}="{value}"']
     assert harness.fake.operator_root[row.lima_name] == value
@@ -246,8 +237,8 @@ def test_a_clone_of_an_older_golden_gets_no_parameter_and_still_starts(harness: 
     harness.settings = dataclasses.replace(SETTINGS, operator_root=True)
     harness.add_golden()
 
-    row = harness.run(lambda manager: manager.pool.fill_one(GOLDEN_REF))
-    assert row.state == "pool"
+    row = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
+    assert row.state == "running"
     [start] = starts(harness, row.lima_name)
     assert operator_sets(start) == []
     assert harness.fake.operator_root[row.lima_name] == ""
@@ -256,7 +247,7 @@ def test_a_clone_of_an_older_golden_gets_no_parameter_and_still_starts(harness: 
 def test_a_restart_applies_the_devices_current_setting(harness: Harness) -> None:
     """A device that switches the operator's root off (or on) changes every VM of a new golden at its next boot."""
     harness.fake.lima_yaml = LIMA_YAML_OPERATOR_ROOT
-    harness.settings = dataclasses.replace(SETTINGS, operator_root=True, pool_size=0)
+    harness.settings = dataclasses.replace(SETTINGS, operator_root=True)
     harness.add_golden()
 
     async def stopped(manager: VmManager) -> Any:
@@ -278,129 +269,6 @@ def test_a_restart_applies_the_devices_current_setting(harness: Harness) -> None
         assert harness.fake.operator_root[old.lima_name] == value
 
 
-@pytest.mark.parametrize(
-    ("value", "booted"),
-    [
-        ('"on"', "on"),
-        ("off", "off"),
-        ("'on'", "on"),
-        ('""', ""),
-        ("", ""),
-        ('"off"  # a comment the template carried', "off"),
-        # declared, but no value to read: never taken for the device's value (fail closed)
-        ('"on', UNREADABLE),
-        ("on off", UNREADABLE),
-    ],
-)
-def test_operator_root_booted_reads_what_lima_wrote(tmp_path: Path, value: str, booted: str) -> None:
-    (tmp_path / "lima.yaml").write_text(f"param:\n  {OPERATOR_ROOT_PARAM}: {value}\n", encoding="utf-8")
-    assert operator_root_booted(str(tmp_path)) == booted
-
-
-@pytest.mark.parametrize("on", [True, False])
-def test_an_unreadable_value_is_stale_on_every_device(harness: Harness, on: bool) -> None:
-    harness.fake.lima_yaml = LIMA_YAML_OPERATOR_ROOT
-    harness.settings = dataclasses.replace(SETTINGS, operator_root=on)
-    harness.add_golden()
-    row = harness.run(lambda manager: manager.pool.fill_one(GOLDEN_REF))
-    path = harness.fake.directory(row.lima_name) / "lima.yaml"
-    text = path.read_text(encoding="utf-8")
-    path.write_text(text.replace(f'{OPERATOR_ROOT_PARAM}: "', f'{OPERATOR_ROOT_PARAM}: "x" "'), encoding="utf-8")
-
-    async def stale(manager: VmManager) -> Any:
-        return await manager.env.operator_root_stale(row.lima_name)
-
-    assert harness.run(stale) is True
-
-
-def test_operator_root_booted_of_an_older_or_unreadable_instance(tmp_path: Path) -> None:
-    # unreadable: never taken for the device's value (fail closed)
-    assert operator_root_booted(str(tmp_path)) == UNREADABLE
-    # a golden without the parameter: nothing to compare
-    (tmp_path / "lima.yaml").write_text(LIMA_YAML, encoding="utf-8")
-    assert operator_root_booted(str(tmp_path)) is None
-
-
-def test_a_pool_vm_of_the_other_setting_is_replaced(harness: Harness) -> None:
-    """A device switched off never hands out a warm VM that booted with the operator's root (and one switched on gets
-    a warm VM with it): the pool drops it like a VM of another size (HOT-32) and refills."""
-    harness.fake.lima_yaml = LIMA_YAML_OPERATOR_ROOT
-    harness.settings = dataclasses.replace(SETTINGS, operator_root=True)
-    harness.add_golden()
-    first = harness.run(lambda manager: manager.pool.fill_one(GOLDEN_REF))
-    # unchanged setting: the warm VM stays
-    assert harness.run(lambda manager: manager.pool.purge(GOLDEN_REF)) == 0
-    harness.settings = dataclasses.replace(SETTINGS, operator_root=False)
-
-    async def switch(manager: VmManager) -> Any:
-        removed = await manager.pool.purge(GOLDEN_REF)
-        return removed, await manager.pool.fill_one(GOLDEN_REF)
-
-    removed, second = harness.run(switch)
-    assert removed == 1
-    assert ("vm.pool_operator_root", {"vm_id": first.id, "lima_name": first.lima_name}) in harness.logs
-    assert {row["id"]: row["state"] for row in harness.vms()}[first.id] == "deleted"
-    assert harness.fake.operator_root[second.lima_name] == "off"
-    assert harness.run(lambda manager: manager.pool.purge(GOLDEN_REF)) == 0
-
-
-def test_a_pool_vm_of_the_other_setting_is_never_handed_out(harness: Harness) -> None:
-    """Between a restart with the setting switched off and the next refill the hot path skips the warm VM that booted
-    with the operator's root: deleted, and the session gets a fresh clone with `off`."""
-    harness.fake.lima_yaml = LIMA_YAML_OPERATOR_ROOT
-    harness.settings = dataclasses.replace(SETTINGS, operator_root=True)
-    harness.add_golden()
-    warm = harness.run(lambda manager: manager.pool.fill_one(GOLDEN_REF))
-    harness.settings = dataclasses.replace(SETTINGS, operator_root=False)
-
-    async def take(manager: VmManager) -> Any:
-        return await manager.pool.take(GOLDEN_REF, ORG, WG_A)
-
-    assert harness.run(take) is None  # the only warm VM was stale
-    assert ("vm.assign_failed", {"vm_id": warm.id, "code": "vm_operator_root_stale"}) in harness.logs
-    assert {vm["id"]: vm["state"] for vm in harness.vms()}[warm.id] == "deleted"
-    row = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
-    assert (row.state, harness.fake.operator_root[row.lima_name]) == ("running", "off")
-    # a warm VM of the current value is handed out as before
-    fresh = harness.run(lambda manager: manager.pool.fill_one(GOLDEN_REF))
-    taken = harness.run(lambda manager: manager.pool.take(GOLDEN_REF, ORG, WG_B))
-    assert taken is not None
-    assert taken.id == fresh.id
-
-
-def test_a_take_cancelled_during_the_check_leaves_no_half_assigned_vm(harness: Harness) -> None:
-    """The check runs after the row was taken (`assigning`, the workgroup's): a cancellation there deletes it like one
-    during the assignment, so it never holds the workgroup or a slot until the next start of the daemon."""
-    harness.fake.lima_yaml = LIMA_YAML_OPERATOR_ROOT
-    harness.add_golden()
-    warm = harness.run(lambda manager: manager.pool.fill_one(GOLDEN_REF))
-
-    async def body(manager: VmManager) -> None:
-        async def cancelled(_name: str) -> bool:
-            raise asyncio.CancelledError
-
-        manager.env.operator_root_stale = cancelled  # type: ignore[method-assign,assignment]
-        with pytest.raises(asyncio.CancelledError):
-            await manager.pool.take(GOLDEN_REF, ORG, WG_A)
-
-    harness.run(body)
-    assert {vm["id"]: vm["state"] for vm in harness.vms()}[warm.id] == "deleted"
-
-
-def test_a_pool_vm_of_an_older_golden_or_without_its_instance_is_not_judged(harness: Harness) -> None:
-    harness.settings = dataclasses.replace(SETTINGS, operator_root=True)
-    harness.add_golden()
-    row = harness.run(lambda manager: manager.pool.fill_one(GOLDEN_REF))
-    harness.settings = dataclasses.replace(SETTINGS, operator_root=False)
-    assert harness.run(lambda manager: manager.pool.purge(GOLDEN_REF)) == 0  # no parameter: nothing to compare
-
-    async def missing(manager: VmManager) -> Any:
-        return await manager.env.operator_root_stale(f"{PREFIX}arp-00000000")
-
-    assert harness.run(missing) is False
-    assert {vm["id"]: vm["state"] for vm in harness.vms()}[row.id] == "pool"
-
-
 def test_a_profile_is_taken_on_a_device_without_the_operators_root(
     harness: Harness, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -415,7 +283,7 @@ def test_a_profile_is_taken_on_a_device_without_the_operators_root(
     harness.add_golden()  # SETTINGS: the operator's root is off
 
     async def body(manager: VmManager) -> Any:
-        row = await manager.pool.fill_one(GOLDEN_REF)
+        row = await manager.ensure_vm(ORG, WG_A)
         before = len(harness.fake.calls)
         async with await manager.env.client(row) as guest:
             answer = await guest.profile({"process": "control", "mode": "dump"})
@@ -433,7 +301,7 @@ def test_a_profile_is_taken_on_a_device_without_the_operators_root(
 
 
 def test_a_restart_of_a_vm_of_an_older_golden_gets_no_parameter(harness: Harness) -> None:
-    harness.settings = dataclasses.replace(SETTINGS, operator_root=True, pool_size=0)
+    harness.settings = dataclasses.replace(SETTINGS, operator_root=True)
     harness.add_golden()
 
     async def stopped(manager: VmManager) -> Any:

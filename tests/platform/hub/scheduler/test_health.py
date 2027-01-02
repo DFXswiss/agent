@@ -277,15 +277,14 @@ RUNNER_WORKVM = ROOT / "src" / "agent_runner" / "workvm" / "manager.py"
 
 
 def test_the_counted_code_is_what_the_runner_answers_for_a_failed_work_vm_start() -> None:
-    """Tied to the runner's code (`agent_runner.workvm.manager`, read as a syntax tree): in every function that counts
-    a failed start (`self.start_times.failures += 1`), the operation answers raised after the count are
-    `health.WORKVM_START_FAILED` - in the clone and boot of a new VM and in the resume of a stopped one - and the
-    warm pool, which counts its own failed starts, answers no operation. Two exceptions answer `workvm_unavailable`, a
-    state of the device's setup the hub does not count (module docstring of `agent_hub.scheduler.health`): the resume
-    (`_start_stopped`), when its failed start is followed by the volume of the slot homes being away, or by an instance
-    that cannot be confirmed gone, and it keeps the VM stopped with its disk; and the boot of a new VM (`_boot`), when
-    the network boundary does not hold. Any other path that answers `workvm_unavailable` after a counted failure fails
-    this test."""
+    """Tied to the runner's code (`agent_runner.workvm.manager`, read as a syntax tree): in every function that counts a
+    failed start (`self.start_times.failures += 1`), the operation answers raised after the count are
+    `health.WORKVM_START_FAILED` - in the clone and boot of a new VM and in the resume of a stopped one. Two exceptions
+    answer `workvm_unavailable`, a state of the device's setup the hub does not count (module docstring of
+    `agent_hub.scheduler.health`): the resume (`_start_stopped`), when its failed start is followed by the volume of the
+    slot homes being away, or by an instance that cannot be confirmed gone, and it keeps the VM stopped with its disk;
+    and the boot of a new VM (`_boot`), when the network boundary does not hold. Any other path that answers
+    `workvm_unavailable` after a counted failure fails this test."""
     tree = ast.parse(RUNNER_WORKVM.read_text(encoding="utf-8"))
     found: dict[str, set[str]] = {}
     for function in ast.walk(tree):
@@ -313,7 +312,6 @@ def test_the_counted_code_is_what_the_runner_answers_for_a_failed_work_vm_start(
         }
     answering = {name: codes for name, codes in found.items() if codes}
     assert len(answering) >= 2, found
-    assert len(found) > len(answering), found  # the warm pool counts and answers nothing
     setup = {"_start_stopped", "_boot"}
     for name, codes in answering.items():
         allowed = {health.WORKVM_START_FAILED} | ({"workvm_unavailable"} if name in setup else set())

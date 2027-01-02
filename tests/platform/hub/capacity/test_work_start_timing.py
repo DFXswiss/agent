@@ -106,33 +106,36 @@ TRIES = 20
 HOLD_S = 1.5 * maximum.DEFAULT_SECONDS
 """How long another connection holds both locks around each request of the paths under a held lock: over the maximum, so
 a request that waits for them is seen."""
-MAINS = 9 * TRIES + 1
+MAINS = 8 * TRIES + 1
 """The idle main sessions on the caller: one for the renewal and the waiting poll (and the open grant beside which the
-tenth path is granted), one per admission of the nine admission paths of main sessions (the subagents of the ninth
-are children of the eighth's)."""
+ninth path is granted), one per admission of the eight admission paths of main sessions (the subagents of the eighth
+are children of the seventh's)."""
 _DISK = (
     "UPDATE hub.device SET capacity = capacity || jsonb_build_object('workvm_disk_room_mib', 8192,"
-    " 'workvm_disk_pool_mib', %s, 'workvm_disk_max_mib', CASE WHEN id = %%(caller)s THEN %s ELSE %s END)"
+    " 'workvm_disk_max_mib', CASE WHEN id = %%(caller)s THEN %s ELSE %s END)"
 )
-_DISK_LATER = _DISK % (0, 61440, 192512)
+_DISK_LATER = _DISK % (61440, 192512)
 """WORK-DISK: the caller gives one VM at most 60 GiB, every other device 188 GiB but has 8 GiB now."""
-_DISK_NEVER = _DISK % (0, 61440, 61440)
+_DISK_NEVER = _DISK % (61440, 61440)
 """Every device gives one VM at most 60 GiB: no device can ever hold 8 cores."""
-_DISK_YIELD = _DISK % (184320, 192512, 192512)
-"""The caller's ready agent pool adds 180 GiB: 8 cores fit with it."""
+_DISK_HERE = (
+    "UPDATE hub.device SET capacity = capacity || jsonb_build_object("
+    "'workvm_disk_room_mib', CASE WHEN id = %(caller)s THEN 1048576 ELSE 8192 END, 'workvm_disk_max_mib', 192512)"
+)
+"""Only the caller has the disk of a start now: it is granted there."""
 _DISK_ELSEWHERE = (
     "UPDATE hub.device SET features = array_remove(features, 'capacity.move'), capacity = capacity ||"
     " jsonb_build_object('workvm_disk_room_mib', CASE WHEN id = %(caller)s THEN 8192 ELSE 1048576 END,"
-    " 'workvm_disk_pool_mib', 0, 'workvm_disk_max_mib', 192512)"
+    " 'workvm_disk_max_mib', 192512)"
 )
 """ML-18: the caller has 8 GiB of disk now (it waits for the disk), every other device 1 TiB less what the hub granted
 there since it measured, and no device takes part in moves: only the record of room elsewhere weighs other devices."""
 _DISK_RESTORED = (
     "UPDATE hub.device SET features = array_append(array_remove(features, 'capacity.move'), 'capacity.move'),"
-    " capacity = capacity || jsonb_build_object('workvm_disk_room_mib', 8192, 'workvm_disk_pool_mib', 184320,"
-    " 'workvm_disk_max_mib', 192512)"
+    " capacity = capacity || jsonb_build_object("
+    "'workvm_disk_room_mib', CASE WHEN id = %(caller)s THEN 1048576 ELSE 8192 END, 'workvm_disk_max_mib', 192512)"
 )
-"""The disk and the features of the estate before the paths of ML-18 (the pool's disk path, every device with
+"""The disk and the features of the estate before the paths of ML-18 (`_DISK_HERE`, every device with
 `capacity.move`), for the due poll after them."""
 _SEVERAL = (
     "UPDATE hub.device SET features = array_remove(features, 'capacity.move'), capacity = capacity ||"
@@ -161,7 +164,7 @@ _ROLLOUT_ENDED = (
 CLOSED = 1_000_000
 """Closed tickets: the hub keeps every ticket (E-66); a million is months of starts of the whole fleet."""
 WAITING = 200
-"""Open waiting tickets of other devices, due at the measured time: the yield's query reads past them."""
+"""Open waiting tickets of other devices, due at the measured time: the query of the turn reads past them."""
 _BOOKED_FULL = """
 UPDATE hub.session s SET release_target = b.device_id, release_requested_at = %(now)s, release_closed_at = NULL,
   release_need_mib = 2000000, release_cut = false
@@ -178,7 +181,6 @@ keep no target and nothing would be weighed."""
 ROOMY = {
     "vm_memory_budget_mib": 1_048_576,
     "vm_memory_used_mib": 8192,
-    "pool_ready": 2,
     "memory_free_mib": 1_000_000,
 }
 """The capacity of every device of the estate (the copies take the caller's): room for the `MAINS` sessions."""
@@ -439,8 +441,6 @@ def test_the_central_admission_answers_within_the_maximum_at_production_volume( 
     admissions("admission, disk never here, later elsewhere", 3, frozenset({"waiting"}), _DISK_LATER, cpus=8)
     # nothing anywhere can ever hold it: the start ends at once and its ticket is closed
     admissions("admission, disk impossible", 4, frozenset({"impossible"}), _DISK_NEVER, cpus=8)
-    # the caller's ready agent pool VM closes the gap: a grant with the order to give its disk back
-    admissions("admission, grant with the pool's disk", 5, frozenset({"grant_yield"}), _DISK_YIELD, cpus=8)
     # ADR-2054: with the switch `work_vm_one_core_all` on, a start of the kind `work` above one core ends at once with
     # `impossible` and the reason `cap` (the suite's conftest leaves the switch off for the paths above)
     context = hub.app.state.hub
@@ -448,11 +448,11 @@ def test_the_central_admission_answers_within_the_maximum_at_production_volume( 
     switches = Switches(original.features.environment, original.features.on | {WORK_VM_ONE_CORE_ALL})
     object.__setattr__(context, "config", dataclasses.replace(original, features=switches))
     try:
-        admissions("admission, refused by the cap of every work VM", 6, frozenset({"impossible"}))
-        testing = mains[1 + 6 * TRIES : 1 + 7 * TRIES]
+        admissions("admission, refused by the cap of every work VM", 5, frozenset({"impossible"}), _DISK_HERE)
+        testing = mains[1 + 5 * TRIES : 1 + 6 * TRIES]
         with seeding(hub.pool) as connection:  # the test's own unmeasured step, off the hub's timed pool
             connection.execute(_TEST_RUNS, {"now": hub.clock(), "sessions": testing})
-        admissions("admission, test VM above the cap", 9, frozenset({"grant_yield"}), sessions=testing)
+        admissions("admission, test VM above the cap", 8, GRANT, sessions=testing)
         with seeding(hub.pool) as connection:
             connection.execute("UPDATE hub.operation SET state = 'succeeded' WHERE state = 'executing'")
     finally:
@@ -461,20 +461,20 @@ def test_the_central_admission_answers_within_the_maximum_at_production_volume( 
     # had room; every other device is booked full (`_BOOKED_FULL` still stands), so each record weighs exactly
     # `WEIGHED` devices in vain - the most it reads - for a main session and for a subagent
     reads = _counted_bookings(monkeypatch)
-    admissions("admission, no grant, room elsewhere weighed", 7, frozenset({"waiting"}), _DISK_ELSEWHERE)
-    subagents = _subagents(desk, mains[1 + 7 * TRIES : 1 + 8 * TRIES])
+    admissions("admission, no grant, room elsewhere weighed", 6, frozenset({"waiting"}), _DISK_ELSEWHERE)
+    subagents = _subagents(desk, mains[1 + 6 * TRIES : 1 + 7 * TRIES])
     admissions(
-        "admission of a subagent, no grant, room elsewhere weighed", 8, frozenset({"waiting"}), sessions=subagents
+        "admission of a subagent, no grant, room elsewhere weighed", 7, frozenset({"waiting"}), sessions=subagents
     )
     assert reads == [starts.WEIGHED] * (2 * TRIES), reads  # one batch of the bound per judgement
     monkeypatch.undo()
     monkeypatch.setattr(hub.app, "middleware_stack", hub_time)
     with hub.pool.connection() as connection, connection.transaction():
-        connection.execute(_DISK_RESTORED)
+        connection.execute(_DISK_RESTORED, {"caller": scene.device.id})
         recorded = connection.execute(
             "SELECT count(*) FILTER (WHERE room_elsewhere = false), count(*) FROM hub.work_start"
             " WHERE session_id = ANY(%s::uuid[]) AND caller = %s",
-            (mains[1 + 7 * TRIES : 1 + 8 * TRIES] + subagents, scene.device.id),
+            (mains[1 + 6 * TRIES : 1 + 7 * TRIES] + subagents, scene.device.id),
         ).fetchone()
     assert recorded == (2 * TRIES, 2 * TRIES), recorded  # every judgement recorded, false: all booked full
     # ML-15: the caller may hold several grants; each try is judged in full and granted beside the open grant of the
@@ -482,7 +482,7 @@ def test_the_central_admission_answers_within_the_maximum_at_production_volume( 
     with seeding(hub.pool) as connection:  # the test's own unmeasured step, off the hub's timed pool
         connection.execute(_SEVERAL, {"caller": scene.device.id})
     assert post(first, 5) == "grant"
-    admissions("admission, grant beside an open grant", 9, GRANT, sessions=mains[1 + 8 * TRIES : 1 + 9 * TRIES])
+    admissions("admission, grant beside an open grant", 8, GRANT, sessions=mains[1 + 7 * TRIES : 1 + 8 * TRIES])
     post(first, 5, "close")
     with seeding(hub.pool) as connection:
         connection.execute(_ONE_AT_A_TIME, {"caller": scene.device.id})
@@ -500,7 +500,7 @@ def test_the_central_admission_answers_within_the_maximum_at_production_volume( 
         hub.clock.advance(int(starts.RETRY.total_seconds()))
         post(first, 3)
 
-    assert post(first, 3) in {"grant", starts.GRANT_YIELD}  # the pool's disk of the last path still stands
+    assert post(first, 3) == "grant"
     assert post(first, 4) == "waiting"
     at_hub("due poll", lambda _index: post(first, 4), frozenset({"waiting"}), due)
     # PR 3021: the same judgement while a release request holds the caller closed reads and marks the rollout as well
@@ -571,7 +571,7 @@ def _under_a_held_lock(hub: Any, at_hub: Callable[..., None], post: Callable[...
         if index:
             assert judged(3) == starts.REFUSED
             is_due(3)
-        assert post(first, 3) in {"grant", starts.GRANT_YIELD}
+        assert post(first, 3) == "grant"
 
     at_hub("refuse under a held lock", lambda _index: held(3, "refuse"), waiting, granted_again)
     assert judged(3) == starts.REFUSED

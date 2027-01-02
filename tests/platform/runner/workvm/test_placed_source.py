@@ -218,7 +218,7 @@ def test_a_placed_start_waits_for_its_target_and_starts_nothing_here(world: Worl
 
         async def look() -> None:
             states.append((await records.placed(vms.deps.db))[0].state)
-            assert await records.disk_starting(vms.deps.db, 0) == 0  # its disk starts on the other device
+            assert await records.disk_starting(vms.deps.db) == 0  # its disk starts on the other device
 
         hub.on_poll = {3: look, 4: look}
         placed = wire(world, vms, hub)
@@ -236,7 +236,7 @@ def test_a_placed_start_waits_for_its_target_and_starts_nothing_here(world: Worl
             await records.used_slots(vms.deps.db),
             await records.vm_slots(vms.deps.db),
             await records.memory_in_use(vms.deps.db),
-            await records.disk_in_use(vms.deps.db, 0),
+            await records.disk_in_use(vms.deps.db),
             await records.disks(vms.deps.db),
         ]
         return made, vm, await records.remote_key(vms.deps.db, vm.id), here
@@ -249,8 +249,7 @@ def test_a_placed_start_waits_for_its_target_and_starts_nothing_here(world: Worl
     assert here == [[], set(), set(), 0, 0, []]
     assert world.calls == []  # no clone, start or deletion of Lima on this device
     assert [state for state, _ in events(world)].count("created") == 1
-    [phases] = [line for line in world.logs if line.startswith("runner.workvm start_phases")]
-    assert " pooled=0 " in phases
+    assert len([line for line in world.logs if line.startswith("runner.workvm start_phases")]) == 1
 
 
 def test_another_placement_of_the_hub_replaces_the_first_under_a_fresh_key(world: World) -> None:

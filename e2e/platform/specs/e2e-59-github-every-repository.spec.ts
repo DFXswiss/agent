@@ -27,15 +27,7 @@ import {
   storeGitHubToken,
 } from '../fixtures/github.ts';
 import { MD } from '../fixtures/nav.ts';
-import {
-  expectAnswerInChat,
-  home,
-  onboard,
-  platformDevice,
-  poolReady,
-  sendPrompt,
-  uuid,
-} from '../fixtures/platform.ts';
+import { expectAnswerInChat, home, onboard, platformDevice, sendPrompt, uuid } from '../fixtures/platform.ts';
 import { layoutProblems } from '../../../web/e2e/helpers/layout-checks.ts';
 
 const LOGIN = 'kz56-octo';
@@ -125,7 +117,6 @@ test('@E2E-59 @R-9.1 @R-9.4 @needs-vm the fork case with the GitHub App only is 
   await orchestrator.loadScenario('model', scenarioOf('e2e-59-fork-app'));
   await seedGitHub(orchestrator, world());
   await platformDevice(orchestrator);
-  await poolReady(orchestrator);
   await authenticator('platform');
   await onboard(page, orchestrator, 'Ada kz56-name-fork');
   // the GitHub App's sign-in: its token reaches only owners where the App is installed (not the own account)
@@ -169,7 +160,6 @@ test('@E2E-59 @R-9.1 @R-9.2 @R-9.4 @needs-vm one sign-in through the OAuth App r
   await orchestrator.loadScenario('model', scenarioOf('e2e-59-every-repository'));
   await seedGitHub(orchestrator, world());
   await platformDevice(orchestrator);
-  await poolReady(orchestrator);
   await authenticator('platform');
   await onboard(page, orchestrator, 'Ada kz56-name-every');
   await connectGitHub(page, orchestrator, LOGIN);
@@ -203,7 +193,6 @@ test('@E2E-59 @R-9.1 @R-9.4 @needs-vm an organisation that restricts OAuth Apps 
   await orchestrator.loadScenario('model', scenarioOf('e2e-59-restricted'));
   await seedGitHub(orchestrator, world());
   await platformDevice(orchestrator);
-  await poolReady(orchestrator);
   await authenticator('platform');
   await onboard(page, orchestrator, 'Ada kz56-name-strict');
   await connectGitHub(page, orchestrator, LOGIN);

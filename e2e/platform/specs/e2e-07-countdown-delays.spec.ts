@@ -1,10 +1,9 @@
 // E2E-07 (07-testing.md section 2.1, 06-web.md section 4.4, R-3.12): the countdown with real delays, T1 only.
-// (a) Empty pool: the first task of a new org starts on the clone path; while its start is held up (the runner's link
+// (a) The first task of a new org starts on the clone path; while its start is held up (the runner's link
 //     to the hub is cut after the VM assignment began) the countdown reaches 0 and shows "Delayed" with the current
 //     step and a live elapsed time; the steps fill once the link is back.
 // (b) Runner stopped: a further task shows the real reason `device_offline` with an elapsed time, no digits.
 // (c) Runner restarted: that task proceeds to working and is answered.
-// The pool is restored to its size afterwards.
 import { readFileSync } from 'node:fs';
 import { expect, test } from '../fixtures/test.ts';
 import {
@@ -14,7 +13,6 @@ import {
   mainSessions,
   onboard,
   platformDevice,
-  poolSize,
   sendPrompt,
   transitions,
 } from '../fixtures/platform.ts';
@@ -35,12 +33,8 @@ test('@E2E-07 @R-3.12 @R-P.5 @needs-vm the countdown shows the real status on th
   test.setTimeout(600_000);
   await orchestrator.loadScenario('model', scenario);
   await platformDevice(orchestrator);
-  const size = await poolSize(orchestrator);
   try {
-    // (a) clone path with an empty pool.
-    expect(Object.values(await orchestrator.drainPool(0)).every((runner) => runner.size === 0)).toBe(true);
-    await platformDevice(orchestrator);
-    expect(Object.values(await orchestrator.pool()).map((pool) => pool.ready)).toEqual([0]);
+    // (a) clone path: the new workgroup has no VM yet.
     await authenticator('platform');
     await onboard(page, orchestrator, 'Lise Meitner');
     const first = await sendPrompt(page, 'Summarize the current state of fusion research');
@@ -68,7 +62,7 @@ test('@E2E-07 @R-3.12 @R-P.5 @needs-vm the countdown shows the real status on th
          JOIN hub.session_transition r ON r.session_id = a.session_id AND r.state = 'vm_ready'
         WHERE a.session_id = '${session!.id}' AND a.state = 'vm_assigning'`,
     );
-    expect(clone!.seconds).toBeGreaterThan(2); // a clone boots; a pool VM is assigned in milliseconds
+    expect(clone!.seconds).toBeGreaterThan(2); // a clone boots
     await expectAnswerInChat(page, 'Fusion research summary.');
 
     // (b) runner stopped: the real reason instead of digits.
@@ -93,6 +87,5 @@ test('@E2E-07 @R-3.12 @R-P.5 @needs-vm the countdown shows the real status on th
   } finally {
     const runners = await orchestrator.runners();
     if (Object.values(runners).includes('stopped')) await orchestrator.startRunner('runner-1');
-    await orchestrator.drainPool(size);
   }
 });

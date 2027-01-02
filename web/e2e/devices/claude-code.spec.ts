@@ -29,7 +29,7 @@ async function openTask(page: Page, baseURL: string) {
       }
     }).observe(document, { childList: true, subtree: true });`,
   });
-  const user = await freshUser(page, baseURL, { poolReady: 2 });
+  const user = await freshUser(page, baseURL);
   const task = await sendPrompt(page, 'Sessions that expire during a request are still accepted.', 'terminal');
   const session = (await mainSession(task)).session_id;
   // the start shows as lines of the TUI, the input waits below
@@ -277,7 +277,7 @@ test('draws a queued message as Claude Code does, and a click on its text never 
   page,
   baseURL,
 }) => {
-  await freshUser(page, baseURL!, { poolReady: 2 });
+  await freshUser(page, baseURL!);
   const task = await sendPrompt(page, 'Long running work', 'terminal');
   await walk((await mainSession(task)).session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
   await expect(page.getByTestId('claude.spinner')).toBeVisible();

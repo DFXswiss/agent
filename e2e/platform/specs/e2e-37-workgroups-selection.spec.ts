@@ -13,7 +13,6 @@ import {
   mainSessions,
   onboard,
   platformDevice,
-  poolReady,
   sendPrompt,
   uuid,
 } from '../fixtures/platform.ts';
@@ -39,7 +38,6 @@ test('@E2E-37 @R-2.4 @R-2.5 @R-2.9 @R-P.5 @needs-vm a task runs in the selected 
   test.setTimeout(480_000);
   await orchestrator.loadScenario('model', scenario);
   const device = await platformDevice(orchestrator);
-  await poolReady(orchestrator, 1);
   await authenticator('platform');
   await anonymousBudget(COST.register);
   const onboarded = await onboard(page, orchestrator, 'Ada Workgroups');

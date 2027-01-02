@@ -16,7 +16,7 @@ async function call(method: string, path: string, body?: unknown): Promise<unkno
   return data;
 }
 
-/** A new certified platform device (online by default; `poolReady` 0 gives an 8 s estimate, more a 3 s one; `free` 0
+/** A new certified platform device (online by default, a start on it is estimated at 8 s; `free` 0
  *  leaves it without free memory; `cpuUsePct`: it reports that CPU use and its measured, promised and queued
  *  memory as a current runner does, CAPACITY-STATE and E-71; `cores` false: without its cores; `queued`: VMs of 8 GiB
  *  waiting in its queue; `promisedFull`: all memory for VMs promised while the RAM is free). Every online device of the
@@ -31,7 +31,6 @@ export async function newDevice(
   options: {
     features?: readonly string[];
     online?: boolean;
-    poolReady?: number;
     free?: number;
     cpuUsePct?: number;
     cores?: boolean;
@@ -41,7 +40,6 @@ export async function newDevice(
 ): Promise<string> {
   const answer = (await call('POST', '/devices', {
     online: options.online ?? true,
-    pool_ready: options.poolReady ?? 0,
     free: options.free ?? 8,
     ...(options.cpuUsePct !== undefined && { cpu_use_pct: options.cpuUsePct }),
     ...(options.cores !== undefined && { cores: options.cores }),

@@ -2,6 +2,8 @@
 
 Amended by [DISK-FREE](DISK-FREE.md) (ADR-2928): the free space with a reserve decides, no longer the growth, and what a
 start would take back or the pool would give back is no room.
+Amended by [ADR-5856](ADR-5856.md) (2027-01-02): no device keeps a VM in reserve, so every new VM is a clone and the hub
+drops `pool_ready`, `vm_pool_cpus` and `workvm_disk_pool_mib`.
 
 Owner order of 2026-12-19 (#1855): the runners report every usable disk to the hub, measured; the hub alone allocates.
 The aggregate disk quota of the work VMs (`WORKVM_DISK_QUOTA_GIB`, the APFS quota of the work volume) and every disk

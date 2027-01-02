@@ -32,11 +32,9 @@ def test_the_states_that_hold_ram_and_stopped_vms() -> None:
     # Stopped VMs give their RAM back (Spike A): four VMs hold theirs, each with its host share.
     assert result.room_mib == 10 * VM - (8192 * 3 + 4096 + 4 * HOST)
     assert result.used_mib == 8192 * 3 + 4096 + 4 * HOST
-    assert result.pool_ready == 1
     assert result.heartbeat() == {
         "vm_memory_budget_mib": 10 * VM,
         "vm_memory_used_mib": 28672 + 4 * HOST,
-        "pool_ready": 1,
     }
 
 
@@ -55,7 +53,7 @@ def test_capacity_low_is_true_only_when_the_host_is_really_short() -> None:
     not the CPU: the runner compares its CPU with no bound for the report (ADR-819 section 8)."""
 
     def low(room: int, budget: int = 100_000) -> bool:
-        return capacity.Capacity(budget_mib=budget, used_mib=0, pool_ready=0, room_mib=room).capacity_low
+        return capacity.Capacity(budget_mib=budget, used_mib=0, room_mib=room).capacity_low
 
     assert low(10_000) is False
     assert low(9_999) is True
@@ -230,28 +228,11 @@ def test_no_number_of_vms_ends_the_room_of_a_measured_host() -> None:
     assert found.measured_free_mib == 32768 - 4096
 
 
-def test_warm_vms_nobody_uses_count_as_free_for_the_hub_only() -> None:
-    """ADR-2928: a warm workgroup VM gives way to a VM the hub asks for (`VmManager._make_room`), so the reported free
-    RAM counts it, at most what the host really uses; the room a start is judged by here does not, so the runner makes
-    it really free first. A VM in use counts nowhere."""
-    vms = [("pool", 8192), ("running", 8192)]
-    used = 12 * 1024
-    found = compute(physical_mib=32768, reserve_mib=None, vm_memory_mib=8192, vms=vms, measured_used_mib=used)
-    real = 32768 - 4096 - used
-    assert (found.room_mib, found.measured_free_mib, found.memory_free_mib) == (real, real + VM, real + VM)
-    little = compute(physical_mib=32768, reserve_mib=None, vm_memory_mib=8192, vms=vms, measured_used_mib=1024)
-    assert (little.room_mib, little.measured_free_mib) == (32768 - 4096 - 1024, 32768 - 4096)
-    promised = compute(physical_mib=32768, reserve_mib=None, vm_memory_mib=8192, vms=vms)
-    assert promised.memory_free_mib == promised.room_mib + VM
-
-
 def test_every_started_vm_settles_in_the_admission_for_a_while() -> None:
     """Review of DFXswiss/agent#1313: a VM settles from its real start - a new VM and a stopped one started again alike,
     of every kind - for the window a booting VM holds its core in, `START_S` (`Admission.started`,
-    `Admission.settling_mib`; no window of its own, E-76); the warm pool entries of the work VMs, which start without
-    the admission, settle while they boot (`workvm.records.settling_mib`)."""
+    `Admission.settling_mib`; no window of its own, E-76)."""
     from agent_runner import admission  # noqa: PLC0415 - the device's admission, only here
-    from agent_runner.workvm import records as workvm_records  # noqa: PLC0415 - the work VM area, only here
 
     now = [1000.0]
     window = admission.START_S
@@ -274,22 +255,15 @@ def test_every_started_vm_settles_in_the_admission_for_a_while() -> None:
     assert gate.settling_mib(alive) == VM  # the first one settled
     now[0] += step
     assert gate.settling_mib(alive) == 0
-    gate.settle(VM, "vm-c")  # a warm pool VM handed to a session (`Pool.take`) or a new one (`Pool.fill_one`)
+    gate.settle(VM, "vm-c")  # a new workgroup VM from its `assigning` row on (`VmManager._new_vm`)
     gate.settle(0, "vm-c")
     now[0] += step
-    gate.settle(VM, "vm-c")  # handed over after it was added: one entry, from the newer start
+    gate.settle(VM, "vm-c")  # started again meanwhile: one entry, from the newer start
     assert gate.settling_mib(alive) == VM
     now[0] += window - 1
     assert gate.settling_mib(alive) == VM
     now[0] += 1
     assert gate.settling_mib(alive) == 0
-
-    def entry(state: str) -> SimpleNamespace:
-        return SimpleNamespace(state=state, created_at=NOW, memory_mib=8192)
-
-    pooled: Any = [entry("starting"), entry("running"), entry("starting")]
-    assert workvm_records.settling_mib(pooled) == 2 * VM
-    assert workvm_records.settling_mib([]) == 0
 
 
 def test_the_host_memory_is_read_from_vm_stat() -> None:

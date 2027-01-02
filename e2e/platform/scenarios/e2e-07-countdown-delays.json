@@ -1,6 +1,6 @@
 {
   "name": "e2e-07-countdown-delays",
-  "description": "E2E-07: (a) the first task of a new org starts on the clone path (empty pool) and is answered; (b)/(c) a second task waits while the runner is stopped and is answered once the runner is back. Background requests without tools get a short title.",
+  "description": "E2E-07: (a) the first task of a new org starts on a new VM and is answered; (b)/(c) a second task waits while the runner is stopped and is answered once the runner is back. Background requests without tools get a short title.",
   "steps": [
     {
       "id": "clone-path",

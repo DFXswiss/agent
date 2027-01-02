@@ -13,7 +13,6 @@ import {
   mainSessions,
   onboard,
   platformDevice,
-  poolReady,
   sendPrompt,
   uuid,
 } from '../fixtures/platform.ts';
@@ -59,7 +58,6 @@ test('@E2E-46 @R-P.14 @needs-vm usage is charged from the prepaid credit; used u
 }) => {
   test.setTimeout(900_000);
   await platformDevice(orchestrator);
-  await poolReady(orchestrator);
   await authenticator('platform');
   const { org } = await onboard(page, orchestrator, 'Ada E2E46');
   await orchestrator.loadScenario('model', SCENARIO);

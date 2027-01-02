@@ -1,4 +1,4 @@
-"""Integration on the runner device (marker `vm`): a real session in a real pool VM against the model double.
+"""Integration on the runner device (marker `vm`): a real session in a real VM against the model double.
 
 Collected only with `-m vm` (see `conftest.py`); run on the runner device from the repository root:
 
@@ -8,10 +8,10 @@ Collected only with `-m vm` (see `conftest.py`); run on the runner device from t
 With real `limactl`, the real guest of the golden and the runner's own code (store, sync runtime and verified logs of
 the RUN-03 rig, `VmManager` of VM-02, `SessionService` of RUN-04):
 
-1. the warm pool is filled with one VM (clone, start with the control token, sandbox self-test) and the model double
+1. the VM of the workgroup is created (clone, start with the control token) and the model double
    is started inside that VM on loopback (`--access openrouter`: it answers only requests that carry the platform key
    as bearer token, so the run proves the key injection of the guest gateway) - test setup, not measured;
-2. the hub schedules a session (desired state `requested`); `SessionService` starts it: pool assignment, health,
+2. the hub schedules a session (desired state `requested`); `SessionService` starts it in the running VM: health,
    platform access, `POST /v1/sessions` with the initial prompt "What is 2+2?", credential, agent start;
 3. the journal loop of the VM reads `prompt_delivering`, `working` (prompt accepted by the UserPromptSubmit hook),
    the answer (`session.output`) and the gateway's `usage` and turns them into transitions, events and usage items,
@@ -112,7 +112,7 @@ async def wait_for(check: Any, timeout: float = TIMEOUT_S) -> bool:
     return False
 
 
-def test_real_session_in_a_pool_vm_reaches_working(store_dsn: str) -> None:
+def test_real_session_in_the_workgroups_vm_reaches_working(store_dsn: str) -> None:
     golden = os.environ.get(GOLDEN_ENV, "")
     prefix = os.environ.get(PREFIX_ENV, "")
     if not golden or not prefix:
@@ -129,7 +129,7 @@ def test_real_session_in_a_pool_vm_reaches_working(store_dsn: str) -> None:
                 )
             machine = lima.Lima(lima.run_limactl, prefix=prefix)
             scratch = Path(tempfile.mkdtemp(prefix="run04-"))
-            settings = VmSettings(cpus=4, memory_mib=8192, disk_gib=20, pool_size=1, memory_reserve_mib=32768,
+            settings = VmSettings(cpus=4, memory_mib=8192, disk_gib=20, memory_reserve_mib=32768,
                                   vm_idle_seconds=1800)  # fmt: skip
             vm_env = VmEnv(
                 lima=machine,
@@ -138,7 +138,6 @@ def test_real_session_in_a_pool_vm_reaches_working(store_dsn: str) -> None:
                 tokens=TokenStore(scratch / "vm"),
                 physical_mib=physical_memory_mib,
                 log=lambda name, fields: lines.append(f"runner.{name} {fields}"),
-                warm_pool=lambda: True,  # the warm VM of this scenario (ADR-1824: the hub's switch on)
             )
             manager = VmManager(vm_env)
             try:
@@ -158,7 +157,7 @@ def test_real_session_in_a_pool_vm_reaches_working(store_dsn: str) -> None:
     assert result["transitions"][:6] == [
         "vm_assigning", "vm_ready", "sandbox_ready", "agent_starting", "prompt_delivering", "working"
     ]  # fmt: skip
-    assert result["path"] == "pool"
+    assert result["path"] == "running"  # the VM of the workgroup runs already
     # the runner logged its total to `working`; the figure is printed above and judged by no test (ADR-3753)
     assert result["total_ms"] is not None
 
@@ -166,9 +165,8 @@ def test_real_session_in_a_pool_vm_reaches_working(store_dsn: str) -> None:
 async def scenario(env: Any, manager: VmManager, machine: lima.Lima, scratch: Path, lines: list[str]) -> dict[str, Any]:
     await manager.reconcile()
     await verify_world(env)
-    assert await manager.refill() == 1
-    (pool_vm,) = [row for row in await _vms(env) if row["state"] == "pool"]
-    port = start_double(machine, pool_vm["lima_name"], _archive(scratch / "doubles.tgz"))
+    vm = await manager.ensure_vm(ORG, WG)  # before the session: the model double runs in the VM
+    port = start_double(machine, vm.lima_name, _archive(scratch / "doubles.tgz"))
     prompt = InitialPrompt(prompt_id=uuid7(), text="What is 2+2?")
 
     async def first_prompt(_context: Any, _session: LocalSession) -> InitialPrompt:

@@ -69,7 +69,7 @@ export function fill(scenario: unknown, values: Readonly<Record<string, string>>
 // -- E2E-06: first task -----------------------------------------------------------------------------------------------
 
 /**
- * The first task of a new private org on the warm pool (E2E-06): countdown, session transitions in order,
+ * The first task of a new private org (E2E-06): countdown, session transitions in order,
  * `first_working_at − created_at < 10 s`, `agent_kind = claude-code`, the answer in the chat. The model double's
  * scenario must be loaded. Returns the task ID.
  */

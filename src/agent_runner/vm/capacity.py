@@ -2,7 +2,7 @@
 ADR-364: the real host is the only limit).
 
     budget_mib   = physical RAM - host base need   (4 GiB measured, or MEMORY_RESERVE_MIB when set)
-    promised_mib = what the VMs of every kind were given: their memory plus their host share (pool, assigning,
+    promised_mib = what the VMs of every kind were given: their memory plus their host share (assigning,
                    running, stopping workgroup VMs, VMs in flight, the VMs other areas report as `Usage`)
     real room    = physical RAM - memory the host really uses now (`vm_stat`: anonymous - purgeable + wired +
                    compressor, what macOS counts as used; the file cache is free - ADR-953)
@@ -24,13 +24,11 @@ the room is never larger than without measurement, and a broken probe never refu
 bound `promise_max_mib` stay in the heartbeat as figures.
 Stopped VMs hold nothing (the host gets their RAM
 back on stop). VMs of other runner areas (e.g. work VMs) are reported by their `<area>/capacity.py:USAGE` providers as
-a `Usage`; the part they report as yielding (the work VM pool and the idle work VMs, ADR-059 addendum 4) is given back
-at once through the areas' `RECLAIM` when a VM needs the room, so it counts as room for a workgroup VM (`room_mib`)
-but not for a speculative start (`room_now_mib`: the pool refill). On a measured host that is an estimate - their
+a `Usage`; the part they report as yielding (the idle work VMs, ADR-059 addendum 4) is given back
+at once through the areas' `RECLAIM` when a VM needs the room, so it counts as room for a workgroup VM (`room_mib`),
+beside the room that is free without it (`room_now_mib`). On a measured host that is an estimate - their
 configured size, at most what the host really uses -, because stopping a VM frees its real use: after idle VMs gave way,
-a workgroup VM's start reads the room again and is refused when it is still short (`VmManager._room_given`). The
-workgroups' own warm pool VMs nobody uses give way the same way (`VmManager._make_room`), so the free RAM reported to
-the hub counts them as well (`measured_free_mib`, `memory_free_mib`, ADR-2928).
+a workgroup VM's start reads the room again and is refused when it is still short (`VmManager._room_given`).
 
 The heartbeat names no number of VM places (contracts/changes/VM-SLOTS.md): the capacity of a device is its RAM, CPU
 and disk. `vm_memory_used_mib` is the measured use. `capacity_low` is the runner's
@@ -65,7 +63,8 @@ from typing import Any
 from agent_runner import spawner
 from agent_runner.metrics.parsers import ProbeError, parse_vm_stat
 
-# VM states that occupy a slot (05 section 3.4).
+# VM states that occupy a slot (05 section 3.4); `pool`: a reserve VM of an earlier runner version, which holds its RAM
+# until it is deleted (`lifecycle.VmManager.reserve_pass`).
 SLOT_STATES = frozenset({"pool", "assigning", "running", "stopping"})
 LOW_FRACTION = 0.1
 MIB = 1024 * 1024
@@ -104,14 +103,14 @@ class Usage:
     """Their memory (part of `memory_mib`)."""
     disk_starting_gib: int = 0
     """The disk the area's VMs being started are charged (`diskfit.start_gib` each): the measured free space does not
-    show them yet (`Pool.disk_room_mib`, ADR-2928)."""
+    show them yet (`pool.Slots.disk_room_mib`, ADR-2928)."""
     settling_mib: int = 0
     """The memory and host share of the VMs not settled yet (still booting: started less than `admission.START_S` ago,
-    `admission.Admission.settling_mib`, or a work VM pool entry that boots): a guest touches its memory lazily, so the
+    `admission.Admission.settling_mib`): a guest touches its memory lazily, so the
     measurement does not show them yet and the real room is cut by them while the host is measured (ADR-364 addendum
     of 2026-12-15)."""
     keys: frozenset[str] = frozenset()
-    """The keys of the area's VMs that hold their memory (ids; a work VM pool entry: its Lima name): a settling entry of
+    """The keys of the area's VMs that hold their memory (ids): a settling entry of
     the device's admission counts only while its VM is among them (`admission.Admission.settling_mib`)."""
 
     def __add__(self, other: Usage) -> Usage:
@@ -133,7 +132,6 @@ NO_USAGE = Usage()
 class Capacity:
     budget_mib: int
     used_mib: int
-    pool_ready: int
     other_vms: int = 0
     """VMs of other runner areas (`work_vms_running`)."""
     room_mib: int = 0
@@ -149,7 +147,7 @@ class Capacity:
     """The RAM a new VM may take, at most `budget_mib`: `measured_free_mib` while the host is measured, without a
     measurement also bounded by the promise room (the heartbeat's `memory_free_mib`)."""
     measured_free_mib: int = 0
-    """The real room alone, counting what idle work VMs and the warm pool VMs nobody uses give back, whatever the
+    """The real room alone, counting what idle work VMs give back, whatever the
     promise, at most `budget_mib`: the RAM above the reserve the host really has free for a new VM (the heartbeat's
     `memory_measured_free_mib`)."""
     measured: bool = False
@@ -173,7 +171,6 @@ class Capacity:
         return {
             "vm_memory_budget_mib": self.budget_mib,
             "vm_memory_used_mib": self.used_mib,
-            "pool_ready": self.pool_ready,
         }
 
 
@@ -196,7 +193,6 @@ def compute(
     budget = max(physical_mib - reserve, 0)
     measured_used_mib = plausible_used_mib(measured_used_mib, physical_mib)
     occupying = [memory for state, memory in vms if state in SLOT_STATES]
-    pool_ready = sum(1 for state, _ in vms if state == "pool")
     flight = in_flight * vm_footprint_mib(vm_memory_mib)
     promised = sum(vm_footprint_mib(memory) for memory in occupying) + flight + other.memory_mib
     promised += other.vms * VM_HOST_MIB
@@ -205,9 +201,6 @@ def compute(
     if measured_used_mib is not None:
         # stopping idle VMs frees what they really use, never more than the host uses: their configured size is no room
         yielding = min(yielding, measured_used_mib)
-    # the warm workgroup VMs nobody uses give way to a VM the hub asks for as well (`VmManager._make_room`)
-    warm = sum(vm_footprint_mib(memory) for state, memory in vms if state == "pool")
-    reclaimed = yielding + warm if measured_used_mib is None else min(yielding + warm, measured_used_mib)
     # measured: the VMs admitted but not in the reading yet (clones in flight, VMs of other areas still settling)
     real = physical_mib - used - reserve - (0 if measured_used_mib is None else flight + other.settling_mib)
     # measured: the real room alone (module docstring); the promise bounds only a host whose memory is not measured
@@ -216,12 +209,11 @@ def compute(
     room_now = max(balance, 0)
     room = max(min(real + yielding, promise_room + yielding), 0)
     # what idle work VMs give back may count beyond what they really use: never more free than the RAM above the reserve
-    memory_free = min(max(min(real, promise_room) + reclaimed, 0), budget)
-    measured_free = min(max(real + reclaimed, 0), budget)
+    memory_free = min(room, budget)
+    measured_free = min(max(real + yielding, 0), budget)
     return Capacity(
         budget_mib=budget,
         used_mib=used,
-        pool_ready=pool_ready,
         other_vms=other.vms,
         room_mib=room,
         room_now_mib=room_now,

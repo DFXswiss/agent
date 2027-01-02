@@ -12,7 +12,7 @@ const output = (text: string) => ({
 });
 
 test('shows the session tree and the detail of a subagent', async ({ page, baseURL }) => {
-  const user = await freshUser(page, baseURL!, { poolReady: 2 });
+  const user = await freshUser(page, baseURL!);
   const task = await sendPrompt(page, 'Split the work');
   const main = await mainSession(task);
   await walk(main.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
@@ -65,7 +65,7 @@ test('every session that runs has "Start tmux" in its row menu with its own link
   page,
   baseURL,
 }) => {
-  await freshUser(page, baseURL!, { poolReady: 2 });
+  await freshUser(page, baseURL!);
   const task = await sendPrompt(page, 'Attach to every session');
   const main = await mainSession(task);
   await walk(main.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });

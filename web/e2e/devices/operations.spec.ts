@@ -12,7 +12,7 @@ import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 const SHA = 'c0ffee'.padEnd(40, '0');
 
 test('shows operation cards, duplicates, renames and the Operations tab', async ({ page, baseURL }) => {
-  const user = await freshUser(page, baseURL!, { poolReady: 2 });
+  const user = await freshUser(page, baseURL!);
   const task = await sendPrompt(page, 'Open a pull request for the fix');
   const main = await mainSession(task);
   await walk(main.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
@@ -121,7 +121,7 @@ test('shows operation cards, duplicates, renames and the Operations tab', async 
 test('shows a subagent the hub starts as a child with its purpose and chat', async ({ page, baseURL }) => {
   // the device reports its free memory as a current runner does (`cpuUsePct`): the hub places the child and the
   // grandchild only on a device whose free RAM covers them (switch `child_anywhere`, `capacity.room.has_room`)
-  await freshUser(page, baseURL!, { poolReady: 2, cpuUsePct: 10 });
+  await freshUser(page, baseURL!, { cpuUsePct: 10 });
   const task = await sendPrompt(page, 'Review the change with a helper');
   const main = await mainSession(task);
   await walk(main.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });

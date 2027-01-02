@@ -44,7 +44,7 @@ function device(online: boolean): Record<string, unknown> {
     online,
     last_seen_at: null,
     agent_version: '1',
-    capacity: { vm_memory_budget_mib: 8192, vm_memory_used_mib: 0, pool_ready: 1 },
+    capacity: { vm_memory_budget_mib: 8192, vm_memory_used_mib: 0 },
     capacity_low: false,
     // the hub's figures of that capacity: nothing short
     ...SMALL_FIGURES,

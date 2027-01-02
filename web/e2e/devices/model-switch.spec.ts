@@ -13,7 +13,7 @@ const CLOCK = /\d{2}:\d{2}/;
 
 test('a model switch shows in the task and in the notifications', async ({ page, baseURL }) => {
   test.setTimeout(120_000);
-  const user = await freshUser(page, baseURL!, { poolReady: 2 });
+  const user = await freshUser(page, baseURL!);
   const task = await sendPrompt(page, 'Switch the model');
   const main = await mainSession(task);
   await walk(main.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });

@@ -23,7 +23,7 @@ from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.records import VmRow
 
 from .guests import GOLDEN, NOW, ORG, WG_A, WG_B, Harness
-from .test_lifecycle import settings, stop_vm_of
+from .test_lifecycle import stop_vm_of
 
 
 class Checkpoints:
@@ -97,7 +97,6 @@ class Checkpoints:
 def outdated_stopped(harness: Harness, wg: str = WG_A) -> VmRow:
     """A stopped VM of the workgroup on golden `g1` while `g2` is the newest ready golden."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     stopped: VmRow = stop_vm_of(harness, wg)
     harness.add_golden("g2", minute=5)
     return stopped
@@ -179,7 +178,6 @@ def test_a_stopped_vm_with_paused_checkpointed_sessions_moves_and_the_new_vm_exi
 
 def test_a_running_vm_is_stopped_with_its_final_checkpoints_first(harness: Harness) -> None:
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     row: VmRow = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
     harness.add_golden("g2", minute=5)
     paused = harness.session(row.id, WG_A, "suspended")
@@ -194,7 +192,6 @@ def test_a_running_vm_is_stopped_with_its_final_checkpoints_first(harness: Harne
 
 def test_a_hold_found_after_the_final_checkpoints_leaves_the_vm_stopped_as_it_is(harness: Harness) -> None:
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     row: VmRow = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
     harness.add_golden("g2", minute=5)
     paused = harness.session(row.id, WG_A, "suspended")
@@ -287,7 +284,6 @@ def test_a_vm_that_is_current_again_reports_null(harness: Harness) -> None:
 
 def test_without_a_ready_golden_nothing_moves(harness: Harness) -> None:
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     stopped = stop_vm_of(harness)
     harness.sql("UPDATE runner.golden SET state = 'retired'")
     assert run_pass(harness, Checkpoints(harness)) == []
@@ -390,7 +386,6 @@ def test_a_failed_clone_keeps_the_old_vm_and_a_request_tries_again_at_once(harne
 
 def test_requested_vms_go_first_and_a_request_no_longer_listed_ends(harness: Harness) -> None:
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     first: VmRow = stop_vm_of(harness, WG_A)
     second: VmRow = stop_vm_of(harness, WG_B)
     harness.add_golden("g2", minute=5)
@@ -435,7 +430,6 @@ def test_a_vm_that_changed_meanwhile_and_a_stopping_daemon_are_left_alone(harnes
 
 def test_a_lima_failure_while_stopping_is_a_failed_switch(harness: Harness) -> None:
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     row: VmRow = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
     harness.add_golden("g2", minute=5)
     harness.session(row.id, WG_A, "suspended")
@@ -661,7 +655,7 @@ def test_the_reconcile_step_hands_requests_to_the_switch(harness: Harness) -> No
 
     async def body(manager: VmManager) -> None:
         woken: list[int] = []
-        manager.wake_refill = lambda: woken.append(1)  # type: ignore[method-assign]
+        manager.wake_upkeep = lambda: woken.append(1)  # type: ignore[method-assign]
         context = SimpleNamespace(**{tasks.MANAGER_KEY: manager})
         switch = manager.golden_switch
 
@@ -1024,7 +1018,6 @@ def test_holds_never_reported_are_not_covered_by_a_request(harness: Harness) -> 
 def outdated_running(harness: Harness) -> VmRow:
     """A running VM of WG_A on golden `g1` while `g2` is the newest ready golden."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     row: VmRow = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
     harness.add_golden("g2", minute=5)
     return row
@@ -1088,7 +1081,6 @@ def outdated_old_guest(harness: Harness, guest: str = "0.2.0", changes: tuple[st
     """A stopped VM of WG_A on golden `g1` with guest `guest` and `changes`; `g2` (guest 0.12.0 with the relay change)
     is the newest ready golden."""
     harness.add_golden(guest=guest, changes=changes)
-    harness.settings = settings(pool_size=0)
     stopped: VmRow = stop_vm_of(harness, WG_A)
     harness.add_golden("g2", minute=5, guest="0.12.0", changes=RELAY)
     return stopped
@@ -1109,7 +1101,6 @@ def test_a_vm_below_the_minimum_moves_when_its_sessions_rest_and_their_context_i
 
 def test_a_vm_below_the_minimum_pauses_its_idle_sessions_first(harness: Harness) -> None:
     harness.add_golden(guest="0.2.0")
-    harness.settings = settings(pool_size=0)
     row: VmRow = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
     harness.add_golden("g2", minute=5, guest="0.12.0", changes=RELAY)
     impossible = harness.session(row.id, WG_A, "suspended")

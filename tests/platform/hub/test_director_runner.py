@@ -132,22 +132,25 @@ def test_a_device_the_double_creates_runs_a_current_runner_offline_and_online(
 ) -> None:
     director = director_module.Director(TEST_PUBLIC_URL, hub.pool)
     director.http = hub.base  # the requests go to the test hub app
-    away = director.create_device(False, 0)
+    away = director.create_device(False)
     assert stored(hub.pool, away) == (runner_version.MINIMUM, vm_size.SOLD, True, True)
     assert presence(hub.pool, away) is None  # created offline: never connected
-    here = director.create_device(True, 2)
+    here = director.create_device(True)
     assert stored(hub.pool, here) == (runner_version.MINIMUM, vm_size.SOLD, True, True)
     online = presence(hub.pool, here)
     assert online is not None
     assert (online[0], online[1]) == (None, False)
 
 
-def test_a_refused_enrollment_creates_no_device(director_module: ModuleType, hub: HubHarness) -> None:
+def test_a_refused_enrollment_creates_no_device(
+    director_module: ModuleType, hub: HubHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
     director = director_module.Director(TEST_PUBLIC_URL, hub.pool)
     # a client without the harness's own contract check, so that the hub itself refuses the invalid capacity
     director.http = TestClient(hub.app, base_url=TEST_PUBLIC_URL)
+    monkeypatch.setattr(director_module, "HELD_VMS", -1)  # a negative memory breaks the enrollment's contract
     with pytest.raises(RuntimeError, match="enrollment refused"):
-        director.create_device(False, -1)  # a negative count of warm VMs breaks the enrollment's contract
+        director.create_device(False, 0)
     assert director.devices == []
     with hub.pool.connection() as connection:
         assert connection.execute("SELECT count(*) FROM hub.device").fetchone() == (0,)

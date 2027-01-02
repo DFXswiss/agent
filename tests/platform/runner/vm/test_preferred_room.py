@@ -24,7 +24,7 @@ from agent_runner.vm.room import UNMEASURED, Room
 from .guests import NOW, ORG, WG_A, Harness
 from .test_choice import add_row, rows_only
 from .test_golden_switch_store import StoreHook, accept, context_row
-from .test_placement import FULL, ROOM, measured, new_session, placements, settings
+from .test_placement import FULL, ROOM, measured, new_session, placements
 from .test_room import MIB
 from .test_room import measured as guest
 
@@ -83,7 +83,6 @@ def test_a_resume_leaves_its_full_vm_for_a_vm_with_room_with_its_complete_checkp
     VM with room and continues from its checkpoint there - the old code took the full VM (`reason=preferred
     fits=no`)."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     rooms: dict[str, Room] = {}
 
     async def body(manager: VmManager) -> Any:
@@ -123,7 +122,6 @@ def test_a_new_vm_takes_the_session_when_no_running_vm_has_room(harness: Harness
     """A new main session of a task whose previous session (`resume_from`) ran on a full VM: a new VM takes it; the
     context restore of every main-session start carries the task's state (`contexts.restore`)."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     rooms: dict[str, Room] = {}
 
     async def body(manager: VmManager) -> Any:
@@ -150,7 +148,6 @@ def test_a_new_vm_takes_the_session_when_no_running_vm_has_room(harness: Harness
 def test_a_second_preferred_vm_with_room_takes_the_session(harness: Harness) -> None:
     """The session's own VM is full (unmeasured: no answer in 2 s), the user's VM (`vm_id_pref`) has room."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     rooms: dict[str, Room] = {}
 
     async def body(manager: VmManager) -> Any:
@@ -174,7 +171,6 @@ def test_an_incomplete_checkpoint_waits_for_room_and_the_alert_says_why(harness:
     """A resume whose newest checkpoint is still due would lose work on another VM, and its own VM has no room: it is
     not started there (ADR-364 addendum 1, point 7) - refused with `vm_full`, nothing booked, logged and alerted."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     rooms: dict[str, Room] = {}
 
     async def body(manager: VmManager) -> Any:
@@ -208,7 +204,6 @@ def test_new_sessions_leave_a_full_vm_and_resumes_tied_to_it_wait(harness: Harne
     subagent (`subagent_resume`, no checkpoint) and a resumed main session of that working task (`task_active`) are tied
     to the VM: they wait (`vm_full`). An unmeasured VM (`fits=unknown`) counts the same."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     rooms: dict[str, Room] = {}
 
     async def body(manager: VmManager) -> Any:
@@ -248,7 +243,6 @@ def test_a_resume_tied_to_its_vm_takes_it_with_room_for_itself(harness: Harness)
     but room for the resume itself (`Room.takes_resume`) - a resumed subagent and a resumed main session of that task
     take it (`fits=no` with the reason why they are tied), no alert."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     rooms: dict[str, Room] = {}
     itself = Room(False, 3584, 3584, 0.25, 0.5, 0, 2048)  # 3.5 GiB left, the largest task 3.5 GiB, reserve 2 GiB
 
@@ -276,7 +270,6 @@ def test_a_resume_with_a_complete_checkpoint_stays_where_it_has_room_for_itself(
     """Second review of ADR-364 addendum 1: a resume with a complete checkpoint could leave its own VM, but that VM has
     room for the session itself (`Room.takes_resume`) - it resumes there, no move, no restore, no new VM."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     rooms: dict[str, Room] = {}
 
     async def body(manager: VmManager) -> Any:
@@ -301,7 +294,6 @@ def test_a_resume_with_a_complete_checkpoint_moves_away_from_its_working_task_an
     VM moves (its children reach it through the runner) instead of waiting; the VM it is placed on holds room for it
     (`VmEnv.held`) until its guest runs it, and the placement names the session."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     rooms: dict[str, Room] = {}
 
     async def body(manager: VmManager) -> Any:
@@ -325,7 +317,6 @@ def test_a_resume_drops_its_own_earlier_hold_and_old_holds_expire(harness: Harne
     """Fifth review of ADR-364 addendum 1: a hold of an earlier attempt of the same resume never counts against it,
     and holds older than `HOLD_S` go at the next placement, also on VMs no longer measured."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     rooms: dict[str, Room] = {}
 
     async def body(manager: VmManager) -> Any:
@@ -380,7 +371,6 @@ def test_on_a_vm_short_of_disk_a_resume_tied_to_it_waits_and_a_new_session_leave
     resumed child is tied to it (its conversation exists there only) but does not start there although the RAM has room
     for it (`Room.takes_resume`): it waits for the disk (`vm_full`) and is alerted."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     rooms: dict[str, Room] = {}
     short = Room(False, 4096, 480, 0.35, 0.4, 0, 2048, disk_free_mib=100, disk_low=True)
 
@@ -428,7 +418,6 @@ def test_a_resume_that_left_its_full_vm_and_found_none_waits(harness: Harness) -
     """A resume with a complete checkpoint leaves its full VM; when no other VM can take it (the other one full, no
     ready golden) it waits for room (`vm_full` with the code as its reason) instead of starting on the full VM."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     rooms: dict[str, Room] = {}
 
     async def body(manager: VmManager) -> Any:
@@ -457,7 +446,6 @@ def test_a_resume_without_a_size_whose_own_vm_is_full_waits(harness: Harness) ->
     complete checkpoint like any resume; with no size for another VM it waits for room (`vm_full`), never fails with
     `vm_size_invalid`."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     rooms: dict[str, Room] = {}
 
     async def body(manager: VmManager) -> Any:
@@ -480,7 +468,6 @@ def test_a_new_child_without_a_size_whose_parents_vm_is_full_is_placed_again(har
     """Review 1 of #1226: a new subagent whose size the hub named nowhere leaves its parent's full VM; without a size
     for another VM it is refused `capacity_exhausted` (the start is set up again), never `vm_size_invalid`."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     rooms: dict[str, Room] = {}
 
     async def body(manager: VmManager) -> Any:
@@ -503,7 +490,6 @@ def test_a_restart_after_an_agent_ended_on_a_full_vm_lands_in_a_vm_that_keeps_it
     on the VM that still keeps its reserve after it, never back into the full one. Both rooms are judged by `vm.room`
     from guest answers with the measured values."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     # 21:22: 1.0 of 7.7 GiB available, `some avg60` 0.13 %, the largest task 986 MiB; the VM beside it: 63 % available
     crowded = room.judge(guest(6.7, 3.0, [986 * MIB] * 6, total_gib=7.7, pressure=(0.13, 0.0)), 12, 0.85)
     spare = room.judge(guest(2.9, 0.8, [986 * MIB, 700 * MIB], total_gib=7.7, pressure=(0.0, 0.0)), 12, 0.85)

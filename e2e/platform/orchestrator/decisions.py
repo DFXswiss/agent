@@ -1,5 +1,5 @@
 """The hub's decisions of the run's devices (ADR-820, work package WP-00): what the runner used to take from its own
-environment (pool size, idle times, VM size, work VM pool, browser idle) the run now sets at the hub.
+environment (idle times, VM size, browser idle) the run now sets at the hub.
 
 A device decides nothing (rule E-76): every such value comes in the field `decisions` of the device state. The run
 writes it with the hub's own `agent_hub.device.decisions.write` - the write behind `PUT /v1/platform/decisions` and
@@ -8,10 +8,10 @@ writes it with the hub's own `agent_hub.device.decisions.write` - the write behi
 operator's browser session, so it writes beside the route, not through it, and no audit row `device.decision` is
 written (the E2E run is test mode; `agent_hub.device.decisions` stays the only writer of the table).
 
-- `platform(ctx, values)`: the platform defaults of the run, once after the migration (`pool.session` from
-  `E2E_POOL_SIZE`, `vm_size.cpus` from `E2E_VM_MEMORY_MIB`).
-- `Runner.decisions` holds the device overrides a route asked for (`pool.session`, `idle.session_s`, `idle.vm_s`,
-  `pool.workvm`, `idle.browser_s`); `override(ctx, runner, changes)` changes them (None withdraws one) and writes them
+- `platform(ctx, values)`: the platform defaults of the run, once after the migration (`vm_size.cpus` from
+  `E2E_VM_MEMORY_MIB`).
+- `Runner.decisions` holds the device overrides a route asked for (`idle.session_s`, `idle.vm_s`,
+  `idle.browser_s`); `override(ctx, runner, changes)` changes them (None withdraws one) and writes them
   at once when the runner is enrolled, else at its enrollment (`enrolled`).
 - `restart(runner)`: stop, forget the values the runner keeps in its home (`decisions.json`) and start again, so the
   daemon takes the hub's new values as its first ones instead of restarting itself once more for them

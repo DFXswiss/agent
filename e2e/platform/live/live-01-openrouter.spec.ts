@@ -16,7 +16,7 @@
 import { expect, test } from '../fixtures/test.ts';
 import { PLATFORM_MODEL, mainUsage } from '../fixtures/model.ts';
 import { auditRows, sessionState } from '../fixtures/guest.ts';
-import { mainSessions, onboard, platformDevice, poolReady, sendPrompt, taskBodies } from '../fixtures/platform.ts';
+import { mainSessions, onboard, platformDevice, sendPrompt, taskBodies } from '../fixtures/platform.ts';
 import { COST_CAP_USD, CostGuard, required, writeResult } from './helpers.ts';
 
 const PROMPT = 'LIVE01: What is 2+2? Answer with the number only.';
@@ -66,7 +66,6 @@ test('@LIVE-01 @R-4.5 @R-4.6 @R-4.7 @R-14.4 @R-P.6 @live @needs-vm platform Open
   let taskCost = 0;
   try {
     const device = await platformDevice(orchestrator);
-    await poolReady(orchestrator);
     await authenticator('platform');
     const onboarded = await onboard(page, orchestrator, 'Ada Live01');
 

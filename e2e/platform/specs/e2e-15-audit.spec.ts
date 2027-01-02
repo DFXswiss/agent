@@ -22,7 +22,6 @@ import {
   onboard,
   type Onboarded,
   platformDevice,
-  poolReady,
   sendPrompt,
   uuid,
 } from '../fixtures/platform.ts';
@@ -166,7 +165,6 @@ test('@E2E-15 @R-6.7 @R-8.9 @R-9.5 @R-10.12 @R-11.7 @R-P.5 @needs-vm audit rows 
   await orchestrator.loadScenario('model', scenario);
   await orchestrator.resetDouble('model');
   await platformDevice(orchestrator);
-  await poolReady(orchestrator);
   await authenticator('platform');
   const onboarded = await onboard(page, orchestrator, NAME);
   const org = onboarded.org;

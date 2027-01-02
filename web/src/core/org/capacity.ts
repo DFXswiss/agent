@@ -8,7 +8,6 @@ import { isRecord } from '../registry';
 export interface Capacity {
   readonly vm_memory_budget_mib: number;
   readonly vm_memory_used_mib: number;
-  readonly pool_ready: number;
   // optional counters of a runner that reports them (ADR-075 section 2)
   readonly cpus?: number;
   readonly memory_total_mib?: number;
@@ -32,7 +31,7 @@ export interface Capacity {
   readonly vms_queued?: number;
 }
 
-const CAPACITY_FIELDS = ['vm_memory_budget_mib', 'vm_memory_used_mib', 'pool_ready'];
+const CAPACITY_FIELDS = ['vm_memory_budget_mib', 'vm_memory_used_mib'];
 
 /** A non-negative safe integer. */
 export const count = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;

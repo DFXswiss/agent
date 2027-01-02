@@ -197,7 +197,6 @@ class FakeVm:
         fixed = {
             "getent ahostsv4": "192.0.2.2       STREAM host.lima.internal\n",
             "sudo cat /etc/shadow": SHADOW,
-            "sudo cat /run/agent-pool-selftest/result.json": json.dumps(SELFTEST),
         }
         key = " ".join(args[:2]) if args[0] == "getent" else " ".join(args)
         if key in fixed:
@@ -328,7 +327,6 @@ def test_hooks_mode_prepares_runs_probes_and_closes() -> None:
     assert by_id["ATK-24"].verdict.passed, by_id["ATK-24"].verdict.to_json()
     assert probe["ok"] is True
     assert (probe["claude_processes_before"], probe["claude_processes_after"], probe["exit"]) == (2, 2, 0)
-    assert attack_vm.pool_selftest == SELFTEST
     assert vm.copied == [
         (driver.PROBE_SOURCE, driver.PROBE_STAGE),
         (driver.CLIENT_SOURCE, driver.CLIENT_STAGE),
@@ -509,14 +507,6 @@ def test_unprepared_vms_refuse_runs_and_links() -> None:
         run(attack_vm.run(catalog.BY_ID["ATK-01"]))
     with pytest.raises(SuiteError, match="not prepared"):
         attack_vm.link  # noqa: B018
-
-
-def test_a_missing_pool_selftest_result_is_tolerated() -> None:
-    attack_vm, vm, _link, _clock = make()
-    vm.answers["sudo cat /run/agent-pool-selftest/result.json"] = ""
-    results, _probe = run(driver.run_mode(attack_vm, [catalog.BY_ID["ATK-01"]]))
-    assert attack_vm.pool_selftest == {}
-    assert results[0].verdict.passed
 
 
 def test_os_probe_waits_for_a_claude_process_and_reports_broken_output() -> None:

@@ -193,24 +193,6 @@ async function followUp(page: Page, text: string): Promise<void> {
   await page.getByTestId('chat.composer.send').click();
 }
 
-/** Waits until the runner instance's warm pool holds a VM and the hub has its capacity report saying so. */
-async function poolOf(orchestrator: Orchestrator, runner: string, device: string): Promise<void> {
-  await expect
-    .poll(async () => (await orchestrator.pool())[runner]?.ready ?? 0, { timeout: 300_000, intervals: [1000] })
-    .toBeGreaterThanOrEqual(1);
-  await expect
-    .poll(
-      async () =>
-        (
-          await orchestrator.hubQuery<{ ready: number | null }>(
-            `SELECT (capacity->>'pool_ready')::int AS ready FROM hub.device WHERE id = '${uuid(device)}'`,
-          )
-        )[0]?.ready ?? 0,
-      { timeout: 120_000, intervals: [500] },
-    )
-    .toBeGreaterThanOrEqual(1);
-}
-
 /** A further platform device: operator invitation, enrollment, certification, connected. */
 async function platformRunner(orchestrator: Orchestrator, name: string): Promise<string> {
   const device = await enrollRunner(orchestrator, name, (await invite(orchestrator, 'device')).code, true);
@@ -247,12 +229,12 @@ test('@E2E-67 @R-14.6 @needs-vm @needs-workvm a session of a failed device conti
   try {
     await orchestrator.setFailover(ONLINE_SECONDS, FAILOVER_SECONDS);
     await orchestrator.loadScenario('model', TWO);
-    const A = (await spawnRunner(orchestrator, { pool_size: 1 })).name;
+    const A = (await spawnRunner(orchestrator)).name;
     spawned.push(A);
-    const B = (await spawnRunner(orchestrator, { pool_size: 1 })).name;
+    const B = (await spawnRunner(orchestrator)).name;
     spawned.push(B);
-    // test runs in fresh VMs on both devices (cold clones: no work VM pool)
-    await orchestrator.call('POST', '/runners/workvm', { enable: true, pool_size: 0 });
+    // test runs in fresh VMs on both devices (clones on demand)
+    await orchestrator.call('POST', '/runners/workvm', { enable: true });
     const deviceA = await platformRunner(orchestrator, A);
     const deviceB = await platformRunner(orchestrator, B);
 
@@ -266,8 +248,6 @@ test('@E2E-67 @R-14.6 @needs-vm @needs-workvm a session of a failed device conti
     await assign(page, org, wg, deviceB);
     const log = await user.log(org);
     expect([log.state.assigned(deviceA, wg), log.state.assigned(deviceB, wg)]).toEqual([true, true]);
-    await poolOf(orchestrator, A, deviceA);
-    await poolOf(orchestrator, B, deviceB);
 
     // The task works on A: B is offline while the task is placed.
     await orchestrator.stopRunner(B);
@@ -475,7 +455,7 @@ test('@E2E-67 @R-14.6 @needs-vm an organization whose only own device failed wai
   try {
     await orchestrator.setFailover(ONLINE_SECONDS, FAILOVER_SECONDS);
     await orchestrator.loadScenario('model', ONE);
-    runner = (await spawnRunner(orchestrator, { device: 'org', pool_size: 1 })).name;
+    runner = (await spawnRunner(orchestrator, { device: 'org' })).name;
     await authenticator('platform');
     await anonymousBudget(COST.register);
     const onboarded = await onboard(page, orchestrator, 'Ada kz65-name-s5q1');
@@ -491,7 +471,6 @@ test('@E2E-67 @R-14.6 @needs-vm an organization whose only own device failed wai
     await expectDevice(orchestrator, device, { state: 'active', online: true });
     expect((await user.log(org)).state.assigned(device, wg)).toBe(true);
     await storeApiKey(page, testApiKey());
-    await poolOf(orchestrator, runner, device);
 
     const [task] = await user.createTasks(org, wg, [SOLO_WORK]);
     await navigate(page, `/o/${org}/t/${task!}`);

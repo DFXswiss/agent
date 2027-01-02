@@ -638,7 +638,6 @@
       "HEALTH_CALL_S": "transport",
       "HEALTH_POLL_S": "transport",
       "HEALTH_TIMEOUT_S": "physics",
-      "SELFTEST_POLL_S": "transport",
       "_admission": "format"
     },
     "agent_runner.vm_size": {

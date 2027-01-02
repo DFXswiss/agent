@@ -124,7 +124,7 @@ def test_device_socket_queue() -> None:
 def test_receive_loop_stops_when_the_socket_is_closed_meanwhile() -> None:
     frame = {
         "type": "heartbeat",
-        "capacity": dict.fromkeys(("vm_memory_budget_mib", "vm_memory_used_mib", "pool_ready"), 0),
+        "capacity": dict.fromkeys(("vm_memory_budget_mib", "vm_memory_used_mib"), 0),
         "sessions": [{"session_id": str(SESSION), "state": "working"}],
         "vms": [],
     }

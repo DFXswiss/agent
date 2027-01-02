@@ -1,8 +1,9 @@
 """``GET /v1/health`` of the control socket (03-api.md section 7.1, ``guest/health.response.json``).
 
-``state`` is ``broken`` once the VM was marked broken (sandbox self-test), else ``assigned`` with ``org_id``/``wg_id``
-or ``unassigned``. ``sessions`` lists every cached session (no cap, ADR-088 section 3); ``landlock_abi`` comes from
-``build.json`` (0 without it), ``claude_version`` from the Claude install record, ``boot_id`` from the kernel.
+``state`` is ``broken`` once the store marks the VM so (``State.mark_broken``, which no code of the guest calls),
+else ``assigned`` with ``org_id``/``wg_id`` or ``unassigned``. ``sessions`` lists every cached session (no cap,
+ADR-088 section 3); ``landlock_abi`` comes from ``build.json`` (0 without it), ``claude_version`` from the Claude
+install record, ``boot_id`` from the kernel.
 """
 
 from __future__ import annotations

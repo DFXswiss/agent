@@ -206,7 +206,6 @@ def _device(snapshot: Snapshot, spend: Mapping[str, float] | None) -> list[Metri
         "Memory the host really uses (vm_stat; the promise when unmeasured).",
         capacity.used_mib * MIB,
     )
-    single("agent_runner_device_pool_ready", "Warm pool VMs ready for assignment.", capacity.pool_ready)
     single(
         "agent_runner_device_capacity_low",
         "1 when a new VM is short of room: under 10 % of the RAM above the reserve free"
@@ -262,7 +261,7 @@ def _workvm_slots(snapshot: Snapshot) -> list[Metric]:
     memory.add((), slots.memory_free_mib * MIB)
     cpu = _gauge("agent_runner_workvm_cpu_load_ratio", "Host CPU load per core that admits new work VMs.")
     cpu.add((), round(slots.cpu_load, 3))
-    disk = _gauge("agent_runner_workvm_disk_used_bytes", "Disk allocated to work VMs and their pool.")
+    disk = _gauge("agent_runner_workvm_disk_used_bytes", "Disk allocated to work VMs.")
     disk.add((), slots.disk_used_gib * 1024 * MIB)
     active = _gauge("agent_runner_admission_active", "Active instances per kind in the device's admission.")
     queued = _gauge("agent_runner_admission_waiting", "Requests waiting per kind in the device's admission.")

@@ -1208,7 +1208,7 @@ def last_connect(device: Device, release: Path, timeout: float | None = None) ->
 
 def queue_moves(device: Device, fact: dict[str, object]) -> bool:
     """A failed `workvm_queue` of a queue that still moves (ADR-953): a request has waited longer than the runner's
-    alarm bound, but the queue granted a request its VM (new, pooled or resumed) within `QUEUE_MOVES_S` - normal load,
+    alarm bound, but the queue granted a request its VM (new or resumed) within `QUEUE_MOVES_S` - normal load,
     which stops no release. The device reports the facts (`granted_s` of the check's value); the judgement is the
     release's, not the device's (E-76). Such a check is logged and counted as a warning."""
     if fact.get("name") != "workvm_queue" or fact.get("detail") != "stuck":

@@ -10,6 +10,7 @@ import { createContext, type ReactNode, useContext, useId } from 'react';
 import { Link } from 'react-router-dom';
 import { costUsd, netRates, type Sampled } from '../../../core/monitoring/overview';
 import { vmMemory } from '../../../core/monitoring/memory';
+import { vmStateKey } from '../../../core/monitoring/vm-state';
 import { shownState } from '../../../core/sessions/shown';
 import { useI18n } from '../../i18n';
 import { NoName } from '../../names/names';
@@ -287,7 +288,7 @@ function VmView({ row }: { readonly row: VmRow }) {
             </span>
           )}
           <span className="rounded bg-gray-100 px-2 text-sm" data-testid="monitoring.vm.state" data-state={vm.state}>
-            {t(`monitoring.vm-state.${vm.state}`)}
+            {t(vmStateKey(vm.state))}
           </span>
           <Reachable sample={vm} prefix="monitoring.vm" />
           <MemoryBadge sample={vm.latest} prefix="monitoring.vm" />

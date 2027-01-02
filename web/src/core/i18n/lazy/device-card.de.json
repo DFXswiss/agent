@@ -4,7 +4,6 @@
   "network.rate": "Netzwerk: ↓ {rx} ↑ {tx}",
   "network.total": "Netzwerk: ↓ {rx} ↑ {tx} gesamt",
   "uptime": "Läuft seit {value}",
-  "pool": "Vorbereitete VMs: {count}",
   "sync-fatal": "Synchronisation gestoppt",
   "runner-below": "Veraltet",
   "runner-below.detail": "Runner {running}, Mindestversion {expected} – bekommt keine neuen Aufträge",

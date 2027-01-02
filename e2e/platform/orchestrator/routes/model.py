@@ -255,7 +255,7 @@ def post_credentials(ctx: Context, _params: dict[str, str], body: Any) -> tuple[
     findings: list[dict[str, Any]] = []
     scanned: dict[str, int] = {}
     for vm in guestvm.running_vms(ctx):
-        # a pool VM may still boot (SSH not up yet) or be deleted by its runner meanwhile
+        # a VM may still boot (SSH not up yet) or be deleted by its runner meanwhile
         done = guestvm.shell_when_up(ctx, vm, ["python3", "-I", "-c", SCAN_SCRIPT, argument, *VM_ROOTS])
         if done is None:
             continue

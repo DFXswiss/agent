@@ -161,7 +161,7 @@ export function candidate(
     platform_seq: t.platform.seqs.get(device.id),
     pub: device.identity.public(),
     online: true,
-    capacity: { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, pool_ready: 0 },
+    capacity: { vm_memory_budget_mib: 1, vm_memory_used_mib: 0 },
     capacity_low: false,
     ...SMALL_FIGURES,
     ...overrides,

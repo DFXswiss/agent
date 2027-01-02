@@ -2,8 +2,9 @@
 5.5 and 7).
 
 Budget rule (same as the runner's): memory of the running VMs of the device plus the VMs the run plans
-(runners * pool size * VM memory) must stay within the budget, by default the device memory minus the runner's
-memory reserve. Cleanup deletes every instance whose name starts with the run prefix and fails when one is left.
+(one VM per runner when a selected spec needs VMs) must stay within the budget, by default the device memory
+minus the runner's memory reserve. Cleanup deletes every instance whose name starts with the run prefix and fails when
+one is left.
 """
 
 from __future__ import annotations

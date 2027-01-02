@@ -29,7 +29,7 @@ from agent_runner.vm.capacity import vm_footprint_mib
 from agent_runner.vm.lima import Lima, LimaError, drain
 from agent_runner.workvm import manager, records, service
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
-from agent_runner.workvm.manager import NO_BOUNDARY_STOPPED, POOL_PROBE_ID, START_KEPT, CallFailed, WorkVms
+from agent_runner.workvm.manager import NO_BOUNDARY_STOPPED, START_KEPT, CallFailed, WorkVms
 from agent_runner.workvm.records import WorkVm
 
 from .kit import CHILD, ORG, SESSION, START, TASK, TASK_B, FakeLima, World, session
@@ -418,37 +418,6 @@ def test_the_cleanup_of_a_failed_start_leaves_a_newer_start_alone(world: World, 
     assert world.run(body) == ("running", "Running")
 
 
-def test_a_vm_assigned_from_the_pool_while_the_guard_begins_ends_too(
-    world: World, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Review 2 of #3112: the guard read the rows before the pool, so an entry that became a work VM between the two
-    reads was in neither and ran on without the boundary."""
-    world.settings = dataclasses.replace(world.settings, pool_size=1)
-    listed = records.pool
-
-    async def body(vms: WorkVms) -> tuple[list[str], str, list[str]]:
-        assert await vms.pool_pass() == 1
-        assigned: list[str] = []
-
-        async def assigned_meanwhile(db: Any) -> Any:
-            entries = await listed(db)
-            if entries and not world.boundary:
-                world.boundary = True
-                assigned.append((await vms.obtain(session(), scope="run", cpus=4)).id)
-                world.boundary = False
-            return entries
-
-        monkeypatch.setattr(records, "pool", assigned_meanwhile)
-        world.boundary = False
-        ended = await vms.guard_pass()
-        return ended, rows(world)[0]["state"], assigned
-
-    ended, state, assigned = world.run(body)
-    assert any("pooled=1" in line for line in world.logs)
-    assert (ended, state) == (assigned, "deleted")
-    assert "Running" not in world.instances.values()
-
-
 def test_a_guard_cancelled_while_it_ends_the_vms_ends_them_all(world: World) -> None:
     """Review 2 of #3112: the daemon stops while the guard waits for a VM's `sync`; the VMs end all the same, those the
     guard only began with too."""
@@ -512,13 +481,12 @@ def test_the_stop_of_the_daemon_never_cuts_a_guard_off_before_the_vms_end(world:
 def test_a_failed_read_of_the_guard_leaves_no_vm_running(
     world: World, monkeypatch: pytest.MonkeyPatch, unread: str
 ) -> None:
-    """Review 2 of #3112: when the live rows could not be read, the entries already taken out of the pool ran on without
+    """Review 2 of #3112: when the live rows could not be read, the reserve VMs already taken out ran on without
     the boundary and without a record. Review 2 of #3189: the VMs of the failed read end too, by what Lima lists."""
-    world.settings = dataclasses.replace(world.settings, pool_size=1)
 
     async def body(vms: WorkVms) -> list[str]:
         await vms.request(session(), {"cpus": 4})
-        assert await vms.pool_pass() == 1
+        world.reserve("wp-t-wvm-000000a1", 1)
         assert list(world.instances.values()) == ["Running", "Running"]
 
         async def failing(*_args: Any) -> Any:
@@ -534,13 +502,11 @@ def test_a_failed_read_of_the_guard_leaves_no_vm_running(
     assert world.run(body) == []
 
 
-def test_a_pool_entry_the_guard_cannot_take_out_ends_too(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_reserve_vm_the_guard_cannot_take_out_ends_too(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 2 of #3189: its removal failed, so the entry was in neither list and its VM ran on."""
-    world.settings = dataclasses.replace(world.settings, pool_size=1)
+    world.reserve("wp-t-wvm-000000a0", 0)
 
     async def body(vms: WorkVms) -> list[str]:
-        assert await vms.pool_pass() == 1
-
         async def failing(*_args: Any) -> bool:
             raise psycopg.OperationalError
 
@@ -696,17 +662,15 @@ def test_a_vm_that_ended_is_not_ended_again_when_the_store_fails_after_it(
     assert len(halts) == 1
 
 
-def test_a_pool_entry_whose_deletion_fails_is_stopped(world: World) -> None:
-    """Review 2 of #3189: `limactl delete` refused, the entry was out of the pool and its VM ran on."""
-    world.settings = dataclasses.replace(world.settings, pool_size=1)
+def test_a_reserve_vm_whose_deletion_fails_is_stopped(world: World) -> None:
+    """Review 2 of #3189: `limactl delete` refused, the entry was gone and its VM ran on."""
+    name = world.reserve("wp-t-wvm-000000a0", 0)
 
     async def body(vms: WorkVms) -> list[str]:
-        assert await vms.pool_pass() == 1
-        [entry] = await records.pool(vms.deps.db)
         world.boundary = False
         world.fail.add("delete")
         await vms.guard_pass()
-        return [world.instances[entry.lima_name]]
+        return [world.instances[name]]
 
     assert world.run(body) == ["Stopped"]
 
@@ -1032,14 +996,12 @@ def test_the_guard_ends_its_round_while_a_vm_it_ended_keeps_its_lock(
     assert world.run(body) == ["Stopped"]
 
 
-def test_the_guard_leaves_a_pool_entry_alone_that_was_made_since_it_began(world: World) -> None:
-    """Review 2 of #3189: an entry added after the boundary came back was taken out and deleted."""
-    world.settings = dataclasses.replace(world.settings, pool_size=1)
+def test_the_guard_leaves_a_reserve_vm_alone_that_was_started_since_it_began(world: World) -> None:
+    """Review 2 of #3189: an entry of a VM started after the boundary came back was taken out and deleted."""
+    name = world.reserve("wp-t-wvm-000000a0", 0)
 
     async def body(vms: WorkVms) -> int:
-        assert await vms.pool_pass() == 1
-        [entry] = await records.pool(vms.deps.db)
-        vms.started_since = {entry.lima_name}
+        vms.started_since = {name}
         taken: list[Any] = []
         await vms._take_pool(taken)
         assert taken == []
@@ -1477,12 +1439,12 @@ def test_an_alarm_that_hangs_holds_no_end_of_the_guard_up(world: World) -> None:
     assert [line for line in lines if line.startswith("runner.alert workvm_boundary ")] == lines
 
 
-def test_a_store_that_hangs_after_the_pool_was_read_holds_no_round_up(
+def test_a_store_that_hangs_after_the_reserve_was_read_holds_no_round_up(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review 1 of #3254: after the deletion of a pool entry the round asked the store for the bases of its slot without
+    """Review 1 of #3254: after the deletion of a reserve VM the round asked the store for the bases of its slot without
     a limit, so no later round looked at the boundary."""
-    world.settings = dataclasses.replace(world.settings, pool_size=1)
+    world.reserve("wp-t-wvm-000000a0", 0)
     live = records.live
 
     async def hanging(db: Any, *states: str) -> list[WorkVm]:
@@ -1491,7 +1453,6 @@ def test_a_store_that_hangs_after_the_pool_was_read_holds_no_round_up(
         return await live(db, *states)
 
     async def body(vms: WorkVms) -> None:
-        assert await vms.pool_pass() == 1
         world.boundary = False
         monkeypatch.setattr(records, "live", hanging)
         async with asyncio.timeout(10):
@@ -1502,31 +1463,29 @@ def test_a_store_that_hangs_after_the_pool_was_read_holds_no_round_up(
 
 
 @pytest.mark.parametrize("fails", ["pool", "pool_remove"])
-def test_a_pool_entry_nobody_names_is_looked_for_again(
+def test_a_reserve_vm_nobody_names_is_looked_for_again(
     world: World, monkeypatch: pytest.MonkeyPatch, fails: str
 ) -> None:
-    """Review 1 of #3254: the live rows were read, the pool was not, and Lima could not list the slot: its VM ran on
+    """Review 1 of #3254: the live rows were read, the reserve was not, and Lima could not list the slot: its VM ran on
     until the next round."""
     monkeypatch.setattr(manager, "END_AGAIN_SECONDS", 0.05)
     monkeypatch.setattr(manager, "HELD_SECONDS", 5.0)
-    world.settings = dataclasses.replace(world.settings, pool_size=1)
+    name = world.reserve("wp-t-wvm-000000a0", 0)
 
     async def failing(*_args: Any) -> Any:
         raise psycopg.OperationalError
 
     async def body(vms: WorkVms) -> None:
-        assert await vms.pool_pass() == 1
-        [entry] = await records.pool(vms.deps.db)
         world.boundary = False
-        world.fail_list = {entry.slot}
+        world.fail_list = {0}
         monkeypatch.setattr(records, fails, failing)
         guard = asyncio.create_task(vms.guard_pass())
         await asyncio.sleep(0.3)
-        assert world.instances[entry.lima_name] == "Running"
+        assert world.instances[name] == "Running"
         world.fail_list = set()
         with contextlib.suppress(psycopg.OperationalError):
             await guard
-        assert world.instances[entry.lima_name] == "Stopped"
+        assert world.instances[name] == "Stopped"
 
     world.run(body)
 
@@ -2350,21 +2309,6 @@ def test_a_failed_clone_is_made_again_only_once_and_only_from_a_new_image(
     assert any("start_failed" in line and "lima_failed" in line for line in world.logs)
 
 
-def test_a_pool_entry_whose_image_is_replaced_is_left_to_the_next_refill(
-    world: World, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    async def body(vms: WorkVms) -> list[str]:
-        created = await vms.request(session(), {"cpus": 4})
-        vm = await records.get(vms.deps.db, created["workvm_id"])
-        assert vm is not None
-        sources = replace_the_image(world, monkeypatch)
-        with pytest.raises(LimaError):
-            await vms._clone_and_start(dataclasses.replace(vm, id=POOL_PROBE_ID, lima_name="wp-t-wvm-pool"))
-        return sources
-
-    assert world.run(body) == ["wp-t-wimg-1"]
-
-
 def test_the_daemon_clears_the_templates_of_every_slot_once(world: World) -> None:
     cleared: list[tuple[int, bool]] = []
 
@@ -2414,10 +2358,10 @@ def test_the_sweep_deletes_orphan_instances_and_logs_a_failure(world: World) -> 
     assert any("base_delete_failed" in line for line in world.logs)
 
 
-@pytest.mark.parametrize("pooled", [False, True])
-def test_the_sweep_of_slots_that_share_one_lima_home_keeps_the_vms_of_the_others(world: World, pooled: bool) -> None:
-    """In self mode a slot without a VM lists the VMs of every slot: only an instance without a row or pool entry is
-    an orphan."""
+@pytest.mark.parametrize("reserve", [False, True])
+def test_the_sweep_of_slots_that_share_one_lima_home_keeps_the_vms_of_the_others(world: World, reserve: bool) -> None:
+    """In self mode a slot without a VM lists the VMs of every slot: only an instance without a row or reserve
+    entry is an orphan."""
     world.instances["wp-t-wvm-deadbeef"] = "Running"
 
     async def body(vms: WorkVms) -> tuple[int, str]:
@@ -2425,10 +2369,9 @@ def test_the_sweep_of_slots_that_share_one_lima_home_keeps_the_vms_of_the_others
         vm = await records.get(vms.deps.db, created["workvm_id"])
         assert vm is not None
         name = vm.lima_name
-        if pooled:  # the same instance as an entry of the pool
+        if reserve:  # the same instance as a reserve VM an earlier daemon left
             await records.update(vms.deps.db, vm.id, state="deleted", deleted_at=world.now)
-            entry = records.Pooled(name, vm.slot, vm.image, vm.memory_mib, "ready", world.now, vm.disk_gib)
-            await records.pool_add(vms.deps.db, entry)
+            world.reserve(name, vm.slot, image=vm.image)
         world.slot_of.clear()  # every slot lists every instance
         return await vms.sweep(), name
 
@@ -2483,35 +2426,29 @@ def test_a_request_starts_a_stopped_vm_again_and_pause_skips_a_vm_that_does_not_
     assert (resumed["workvm_id"], resumed["created"]) == (first[0], False)
 
 
-def test_a_work_vm_handed_over_from_the_pool_settles_under_its_id(world: World) -> None:
-    """Review of DFXswiss/agent#1313: a ready pool entry handed to a request (`_from_pool`) starts its work now, so it
-    settles in the device's admission under the work VM's id; once that VM is deleted it counts no more."""
-    world.settings = dataclasses.replace(world.settings, pool_size=1)
+def test_a_started_work_vm_settles_under_its_id(world: World) -> None:
+    """Review of DFXswiss/agent#1313: a new work VM settles in the device's admission under its own id; once it is
+    deleted it counts no more."""
 
     async def body(vms: WorkVms) -> tuple[int, int, int]:
-        assert await vms.pool_pass() == 1
         vm = await vms.obtain(session(), scope="run", cpus=4)
-        handed = vms.deps.admission.settling_mib({vm.id})
+        started = vms.deps.admission.settling_mib({vm.id})
         await vms.delete(vm, reason="idle")
         live = await records.live(vms.deps.db, *records.MEMORY_STATES)
-        return handed, vms.deps.admission.settling_mib(records.memory_keys(live, [])), vm.memory_mib
+        return started, vms.deps.admission.settling_mib(records.memory_keys(live, [])), vm.memory_mib
 
-    handed, after_delete, memory_mib = world.run(body)
-    assert any("pooled=1" in line for line in world.logs)
-    assert (handed, after_delete) == (vm_footprint_mib(memory_mib), 0)
+    started, after_delete, memory_mib = world.run(body)
+    assert (started, after_delete) == (vm_footprint_mib(memory_mib), 0)
 
 
-def test_a_run_vm_from_the_pool_writes_no_work_vm_event(world: World) -> None:
-    world.settings = dataclasses.replace(world.settings, pool_size=1)
+def test_a_run_vm_writes_no_work_vm_event(world: World) -> None:
 
     async def body(vms: WorkVms) -> WorkVm:
-        assert await vms.pool_pass() == 1
         return await vms.obtain(session(), scope="run", cpus=4)
 
     vm = world.run(body)
     assert vm.scope == "run"
     assert states(world) == []
-    assert any("pooled=1" in line for line in world.logs)
 
 
 def test_the_default_credit_check_never_refuses() -> None:

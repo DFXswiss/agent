@@ -25,7 +25,7 @@ const session = (page: Page, id: string) => page.locator(`[data-testid="monitori
 /** A user whose task runs on a fresh platform device, with a VM and samples of all three levels (`device`: what the
  *  device double reports, e.g. its CPU load). */
 async function running(page: Page, origin: string, prompt: string, device: { cpuUsePct?: number } = {}) {
-  const user = await freshUser(page, origin, { poolReady: 2, ...device });
+  const user = await freshUser(page, origin, device);
   const task = await sendPrompt(page, prompt);
   const main = await mainSession(task);
   await walk(main.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
@@ -193,7 +193,7 @@ test('shows a session without a VM only on the subpage of the unassigned entries
 }) => {
   const urls = streams(page);
   // a working session the hub has no VM for: not assigned to a listed device or VM
-  const user = await freshUser(page, baseURL!, { poolReady: 2 });
+  const user = await freshUser(page, baseURL!);
   const task = await sendPrompt(page, 'Waiting without a VM');
   const main = await mainSession(task);
   await walk(main.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });

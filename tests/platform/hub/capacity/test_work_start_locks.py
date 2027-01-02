@@ -363,18 +363,19 @@ def test_a_ticket_that_became_due_after_the_unlocked_read_is_judged(
 def test_a_poll_whose_ticket_another_transaction_holds_answers_only_a_wait_or_a_move(scene: Moves) -> None:
     """A judgement or a report of the ticket holds its row: a poll that judges nothing answers at once and changes
     nothing. A live grant it cannot renew is no answer: the ticket waits, the worker renews the grant once the row is
-    free, and the next poll answers it with its order."""
+    free, and the next poll answers it - as a plain grant, also where an earlier hub stored the order to give reserve
+    VMs back (`yield_pool`, contracts/changes/ADR-5856.md)."""
     _, session = scene.task(state="working")
     scene.desk.offline(scene.room)
     assert _post(scene, request(session)).json() == {"state": "grant"}
     columns = "expires_at, retry_at, target, yield_pool FROM hub.work_start"
-    for yields, state in ((False, "grant"), (True, "grant_yield")):
+    for yields in (False, True):
         scene.desk.execute("UPDATE hub.work_start SET yield_pool = %s", yields)
         assert _answer_of_a_held_ticket(scene, session, columns) == LEFT
         later.wait()
         renewed = scene.desk.rows("SELECT expires_at, target IS NOT NULL, yield_pool FROM hub.work_start")
         assert renewed == [(scene.now() + starts.LEASE, True, yields)]
-        assert _post(scene, request(session)).json() == {"state": state}
+        assert _post(scene, request(session)).json() == {"state": "grant"}
     scene.desk.execute("UPDATE hub.work_start SET target = NULL, granted_at = NULL, reason = 'busy'")
     assert _answer_of_a_held_ticket(scene, session, columns) == {"state": "waiting"}
     _held(scene, session)

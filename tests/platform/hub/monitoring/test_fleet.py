@@ -1,7 +1,7 @@
 """U-HUB-fleet: the platform overview of every device and VM for platform admins (`GET /v1/platform/fleet`, 03-api.md
 section 4.11, 08-monitoring.md section 6.2): only holders of the platform role `operator` or `inviter` read it (the
 switch `open_platform_invites` grants nothing), every read is in the audit, it lists the devices of every org with
-presence, version, capacity and the newest sample, their workgroup, pool, work, stopped and broken VMs with size,
+presence, version, capacity and the newest sample, their workgroup, unassigned, work, stopped and broken VMs with size,
 org, workgroup and sessions, and the orgs they name - IDs and operational values only, never a name or a task."""
 
 from __future__ import annotations
@@ -128,7 +128,7 @@ def scene(watch: Watch) -> dict[str, str]:
     default = watch.mine.default_wg
     found = {
         "agent": watch.vm(watch.own, default),
-        "pool": watch.vm(watch.shared, None, "pool"),
+        "unheld": watch.vm(watch.shared, None, fleet.UNHELD),
         "stopped": watch.vm(watch.own, watch.hidden, "stopped"),
         "broken": watch.vm(watch.own, default, "stopped"),
         "foreign": watch.vm(watch.shared, watch.other.default_wg),
@@ -199,7 +199,7 @@ def test_every_vm_of_every_device(watch: Watch) -> None:
     reader = admin(watch)
     ids = scene(watch)
     default, session = watch.mine.default_wg, ids["session"]
-    agent, pool, stopped, broken = ids["agent"], ids["pool"], ids["stopped"], ids["broken"]
+    agent, unheld, stopped, broken = ids["agent"], ids["unheld"], ids["stopped"], ids["broken"]
     found = read(reader)
     vms = {item["vm_id"]: item for item in found["vms"]}
     assert ids["gone"] not in vms
@@ -224,15 +224,18 @@ def test_every_vm_of_every_device(watch: Watch) -> None:
         "assignment": None,
     }
     assert vms[agent]["latest"]["mem_used_bytes"] == 8_200_000_000
-    assert vms[pool]["memory_share"] is None  # no sample: no share
-    assert (vms[pool]["kind"], vms[pool]["org_id"], vms[pool]["wg_id"], vms[pool]["sessions"]) == (
-        "pool",
-        None,
-        None,
-        0,
-    )
-    assert vms[pool]["latest"] is None
-    assert vms[pool]["stale"] is True
+    assert vms[unheld]["memory_share"] is None  # no sample: no share
+    # contracts/changes/ADR-5856.md: a VM an older runner keeps without a workgroup is listed, as an agent VM that runs
+    assert {key: vms[unheld][key] for key in ("kind", "group", "state", "org_id", "wg_id", "sessions")} == {
+        "kind": "agent",
+        "group": "agent",
+        "state": "running",
+        "org_id": None,
+        "wg_id": None,
+        "sessions": 0,
+    }
+    assert vms[unheld]["latest"] is None
+    assert vms[unheld]["stale"] is True
     assert (vms[broken]["state"], vms[broken]["broken"]) == ("stopped", True)
     assert (vms[stopped]["state"], vms[stopped]["broken"], vms[stopped]["wg_id"]) == ("stopped", False, watch.hidden)
     assert vms[ids["foreign"]]["org_id"] == watch.other.id
@@ -244,7 +247,7 @@ def test_every_vm_of_every_device(watch: Watch) -> None:
     assert "cpus" not in vms[OTHER_WVM]["latest"]  # a sample without them names none
     assert (vms[STOPPED_WVM]["state"], vms[STOPPED_WVM]["size"]["cpus"]) == ("stopped", 2)
     assert vms[OTHER_WVM]["org_id"] == watch.other.id
-    # device order (newest enrolment first), then agent, pool, work, ci, then ID
+    # device order (newest enrolment first), then agent, work, ci, then ID
     order = [devices_index(found, item["device_id"]) for item in found["vms"]]
     assert order == sorted(order)
     own_kinds = [item["kind"] for item in found["vms"] if item["device_id"] == watch.own.id]
@@ -339,11 +342,10 @@ def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkey
     assert devices[watch.shared.id]["cpu_share"] is None  # its sample is gone from the raw retention: none
     groups = {item["vm_id"]: item["group"] for item in found["vms"]}
     assert (groups[ids["agent"]], groups[ids["stopped"]], groups[ids["broken"]]) == ("agent", "stopped", "broken")
-    assert (groups[ids["pool"]], groups[WVM], groups[STOPPED_WVM]) == ("pool", "work", "stopped")
-    assert [item["group"] for item in fixture["vms"]] == ["agent", "pool", "stopped", "broken", "work"]
+    assert (groups[ids["unheld"]], groups[WVM], groups[STOPPED_WVM]) == ("agent", "work", "stopped")
+    assert [item["group"] for item in fixture["vms"]] == ["agent", "agent", "stopped", "broken", "work"]
     assert own["group_counts"] == {
         "agent": 1,
-        "pool": 0,
         "work": 1,
         "ci": 0,
         "test_run": 0,
@@ -354,8 +356,7 @@ def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkey
     assert own["work_starts"] is None
     assert set(fixture["devices"][0]["work_starts"]) == {"waiting", "oldest_since", "oldest_seconds", "reasons"}
     assert devices[watch.shared.id]["group_counts"] == {
-        "agent": 1,
-        "pool": 1,
+        "agent": 2,
         "work": 1,
         "ci": 0,
         "test_run": 0,
@@ -423,7 +424,6 @@ def test_the_hardware_total_sums_the_cores_and_ram_of_the_listed_devices() -> No
         "cpus_devices": 9,
         "memory_total_mib": 1376 * 1024,
         "memory_devices": 9,
-        "pool_ready": 0,  # no device reported a ready pool VM
         **no_disk,
     }
     unknown: list[dict[str, Any]] = [{"capacity": {}}, {"capacity": {"cpus": 0, "memory_total_mib": 0}}]
@@ -433,7 +433,6 @@ def test_the_hardware_total_sums_the_cores_and_ram_of_the_listed_devices() -> No
         "cpus_devices": 2,
         "memory_total_mib": 192 * 1024,
         "memory_devices": 2,
-        "pool_ready": 0,
         **no_disk,
     }
     assert fleet.hardware_total(unknown) == {
@@ -442,7 +441,6 @@ def test_the_hardware_total_sums_the_cores_and_ram_of_the_listed_devices() -> No
         "cpus_devices": 0,
         "memory_total_mib": None,
         "memory_devices": 0,
-        "pool_ready": 0,
         **no_disk,
     }
     assert fleet.hardware_total([]) == {
@@ -451,16 +449,31 @@ def test_the_hardware_total_sums_the_cores_and_ram_of_the_listed_devices() -> No
         "cpus_devices": 0,
         "memory_total_mib": None,
         "memory_devices": 0,
-        "pool_ready": 0,
         **no_disk,
     }
-    # the warm reserve: the ready pool VMs the online devices with a fresh newest sample report; a device without the
-    # figure, an offline one and one whose newest sample is stale add nothing (their capacity is an old heartbeat's)
-    fresh = {"capacity": {"pool_ready": 2}, "online": True, "stale": False}
-    offline = {"capacity": {"pool_ready": 3}, "online": False, "stale": False}
-    stale = {"capacity": {"pool_ready": 5}, "online": True, "stale": True}
-    assert fleet.hardware_total([fresh, {"capacity": {}}, offline, stale])["pool_ready"] == 2
-    assert fleet.hardware_total([offline, stale])["pool_ready"] == 0
+
+
+def test_the_fleet_names_no_reserve(watch: Watch) -> None:
+    """contracts/changes/ADR-5856.md: no kind, no group and no figure of reserve VMs, also while a capacity an earlier
+    hub stored and a VM an older runner reported still name them. That VM is counted and listed, never as work."""
+    assert "pool" not in fleet.KIND_ORDER
+    assert "pool" not in fleet.GROUPS
+    assert "pool_ready" not in fleet.hardware_total([{"capacity": {"pool_ready": 2}, "online": True, "stale": False}])
+    reader = admin(watch)
+    before = read(reader)["summary"]
+    watch.desk.set_capacity(watch.own, {"pool_ready": 2, "vm_pool_cpus": 4, "workvm_disk_pool_mib": 61440})
+    unheld = watch.vm(watch.own, None, fleet.UNHELD)
+    watch.sample("vm", unheld, watch.own, age=1)
+    found = read(reader, extensions={"contract": True})
+    own = next(item for item in found["devices"] if item["device_id"] == watch.own.id)
+    assert not {"pool_ready", "vm_pool_cpus", "workvm_disk_pool_mib"} & set(own["capacity"])
+    assert "pool_ready" not in found["hardware_total"]
+    assert set(found["summary"]["groups"]) == set(own["group_counts"]) == set(fleet.GROUPS)
+    assert found["summary"]["vms"] == before["vms"] + 1
+    assert found["summary"]["groups"]["agent"] == before["groups"]["agent"] + 1
+    assert found["summary"]["active_vms"] == before["active_vms"]
+    [listed] = [item for item in found["vms"] if item["vm_id"] == unheld]
+    assert (listed["kind"], listed["state"], listed["wg_id"], listed["stale"]) == ("agent", "running", None, False)
 
 
 def disk_sample(used: int | None, total: int | None) -> dict[str, Any]:
@@ -564,9 +577,9 @@ def test_the_free_disk_of_a_sample_of_an_older_runner_counts_dfs_used_column() -
 
 def test_active_work_is_apart_from_the_inventory(watch: Watch) -> None:
     """A device's `active` and the summary's active work count only VMs that carry work now: the agent VM with an
-    occupying session and a fresh sample, the running work VMs with a fresh sample; never the pool VM, the stopped or
-    the broken VM, the stopped work VM, an agent VM without a session, or a VM whose sample is stale. The inventory
-    (`group_counts`, `summary.vms`) keeps every VM."""
+    occupying session and a fresh sample, the running work VMs with a fresh sample; never the VM without a
+    workgroup, the stopped or the broken VM, the stopped work VM, an agent VM without a session, or a VM whose sample is
+    stale. The inventory (`group_counts`, `summary.vms`) keeps every VM."""
     reader = admin(watch)
     ids = scene(watch)
     watch.sample("vm", ids["agent"], watch.own, age=2)
@@ -576,9 +589,9 @@ def test_active_work_is_apart_from_the_inventory(watch: Watch) -> None:
     assert own["active"] == {"sessions": 1, "vms": 2, "tests": 0}  # the agent VM with its session, the running work VM
     # the other org's running work VM; not the idle agent VM
     assert shared["active"] == {"sessions": 0, "vms": 1, "tests": 0}
-    # the inventory keeps the stopped, the broken VM and the stopped work VM, the pool VM of the other device as well
+    # the inventory keeps the stopped, the broken VM and the stopped work VM, the unassigned VM of the other device too
     assert sum(own["group_counts"].values()) == 5
-    assert shared["group_counts"]["pool"] == 1
+    assert shared["group_counts"]["agent"] == 2
     summary = found["summary"]
     assert (summary["vms"], summary["active_vms"], summary["active_sessions"]) == (len(found["vms"]), 3, 1)
     # a second session on the agent VM counts; one that ended does not
@@ -704,8 +717,8 @@ def test_a_ci_vm_is_listed_and_counted_as_ci_never_as_work(watch: Watch) -> None
 
 def test_the_summary_of_the_lists_is_the_count_of_the_database(watch: Watch) -> None:
     """An answer that cuts no list counts its summary from the lists (`summary_of`); an answer that cuts one has the
-    database count it (`_summary`). Both give the same figures for the same platform: agent, pool, stopped, broken,
-    work and CI VMs, a fresh memory alarm and a stale one, a paused device."""
+    database count it (`_summary`). Both give the same figures for the same platform: agent, unassigned, stopped,
+    broken, work and CI VMs, a fresh memory alarm and a stale one, a paused device."""
     reader = admin(watch)
     ids = scene(watch)
     session = ids["session"]
@@ -1585,7 +1598,6 @@ def test_is_active_reads_the_group_the_state_and_the_freshness() -> None:
     assert not fleet.is_active(vm(stale=True))
     assert not fleet.is_active(vm(group="broken"))
     assert not fleet.is_active(vm(group="stopped"))
-    assert not fleet.is_active(vm(kind="pool", group="pool", sessions=0))
     assert fleet.is_active(vm(kind="work", group="work", sessions=None))
     assert not fleet.is_active(vm(kind="work", group="work", sessions=None, state="starting"))
     assert fleet.is_active(vm(kind="ci", group="ci", sessions=None))
@@ -1755,16 +1767,15 @@ def test_each_vm_read_is_bounded(watch: Watch, monkeypatch: pytest.MonkeyPatch) 
 
 
 def test_the_vm_read_is_cut_in_the_order_of_the_answer(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A cut inside one device keeps its agent VMs before its pool VMs, as the answer orders them, also when a pool
-    VM has the smaller ID."""
-    agent, pool = "vm-ffffff01", "vm-00000001"
+    """A cut inside one device keeps the VM with the smaller ID, as the answer orders them, also when it is the one
+    without a workgroup: an unassigned VM is an agent VM like every other."""
+    agent, unheld = "vm-ffffff01", "vm-00000001"
     watch.desk.execute("UPDATE hub.vm SET id = %s WHERE id = %s", agent, watch.vm(watch.own, watch.mine.default_wg))
-    watch.desk.execute("UPDATE hub.vm SET id = %s WHERE id = %s", pool, watch.vm(watch.own, None, "pool"))
+    watch.desk.execute("UPDATE hub.vm SET id = %s WHERE id = %s", unheld, watch.vm(watch.own, None, fleet.UNHELD))
     monkeypatch.setattr(fleet, "VMS_MAX", 1)
     with watch.hub.pool.connection() as connection:
         found, cut = fleet._vms(connection, [watch.own.id], watch.now())
-    assert ([vm["vm_id"] for vm in found], cut) == ([agent], True)
-    assert pool not in {vm["vm_id"] for vm in found}
+    assert ([vm["vm_id"] for vm in found], cut) == ([unheld], True)
 
 
 def test_the_combined_vms_are_cut(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1806,7 +1817,7 @@ def test_the_central_executor_is_no_device_of_the_list(
     )
     session = watch.session(watch.own, watch.mine.default_wg)[1]
     for device in (executor, named):
-        watch.vm(device, None, "pool")
+        watch.vm(device, None, fleet.UNHELD)
         watch.sample("device", device.id, device)
     watch.sample("workvm", "wvm-44444444", executor, session=session)
     if cut:

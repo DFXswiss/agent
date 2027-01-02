@@ -22,7 +22,7 @@ const device = (id: string, online: boolean) => ({
   online,
   last_seen_at: null,
   agent_version: '1',
-  capacity: { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, pool_ready: 0 },
+  capacity: { vm_memory_budget_mib: 1, vm_memory_used_mib: 0 },
   capacity_low: false,
   ...SMALL_FIGURES,
   assigned_wgs: [],
@@ -75,7 +75,7 @@ describe("devicePresence (the design's rings: online, limited, offline)", () => 
     ({
       online,
       capacity_low: low,
-      capacity: { vm_memory_budget_mib: 1000, vm_memory_used_mib: 1000 * share, pool_ready: 0 },
+      capacity: { vm_memory_budget_mib: 1000, vm_memory_used_mib: 1000 * share },
       memory_use: { share, short: false },
     }) as unknown as HubDevice;
 

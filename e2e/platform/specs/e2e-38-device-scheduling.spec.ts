@@ -8,13 +8,13 @@
 // `allowed` predicts that order from the database as it stood at the placement (the newest transition of every
 // session before it, the newest measurement before it); on a full tie both devices are allowed, since the turn is the
 // hub's own counter. Both runners measure the same host, so no step can give a device a score: a step reads the stored
-// scores while no measurement is due. The first task of the workgroup goes to an allowed device, estimate 3000 ms with a
-// ready pool VM. Only devices assigned to a workgroup are candidates – a workgroup with only the second device runs
-// there (3000 ms, pool VM). The estimate follows the workgroup's VM on the chosen device and nothing else: the next task
+// scores while no measurement is due. The first task of the workgroup goes to an allowed device, estimate 8000 ms for a
+// new VM. Only devices assigned to a workgroup are candidates – a workgroup with only the second device runs
+// there (8000 ms, new VM). The estimate follows the workgroup's VM on the chosen device and nothing else: the next task
 // of that workgroup runs in its running VM (2500 ms) and, once that VM has stopped (idle intervals of 60 s on that
 // device), in the restarted VM (6500 ms). A running VM attracts nothing: once the run's platform device is assigned to
 // that workgroup too, the next task goes to an allowed device by occupancy and score alone - on the platform device into
-// a new VM (3000 ms), although the workgroup's VM runs on the other device. Runs on T1.
+// a new VM (8000 ms), although the workgroup's VM runs on the other device. Runs on T1.
 import { readFileSync } from 'node:fs';
 import { expect, test } from '../fixtures/test.ts';
 import {
@@ -36,7 +36,6 @@ import {
   onboard,
   operator,
   platformDevice,
-  poolReady,
   sendPrompt,
   uuid,
 } from '../fixtures/platform.ts';
@@ -114,7 +113,6 @@ test('@E2E-38 @R-0.3 @R-0.4 @R-3.3 @R-7.8 @R-14.6 @R-P.5 @needs-vm the scheduler
     )[0]!;
   const RUNNER = (
     await spawnRunner(orchestrator, {
-      pool_size: 1,
       memory_reserve_mib: 0,
       session_idle_seconds: 60,
       vm_idle_seconds: 60,
@@ -196,14 +194,13 @@ test('@E2E-38 @R-0.3 @R-0.4 @R-3.3 @R-7.8 @R-14.6 @R-P.5 @needs-vm the scheduler
       await expect(page.getByTestId('devices.assign')).toHaveCount(0);
     };
 
-    // The fewest work units decide, then the lowest stored score, then the turn; estimate with a ready pool VM (the
-    // workgroup has no VM yet).
-    await poolReady(orchestrator, 1);
+    // The fewest work units decide, then the lowest stored score, then the turn; the estimate is the one of a new
+    // VM (the workgroup has none yet).
     await home(page);
     await settled();
     const first = await sendPrompt(page, 'E2E38-FIRST kz38-prompt-a2s4d6: hello');
     await expectAnswerInChat(page, 'Lowest score kz38-answer-f1g3h5.');
-    expect(await sessionOf(first)).toMatchObject({ estimate_ms: 3000 });
+    expect(await sessionOf(first)).toMatchObject({ estimate_ms: 8000 });
     expect(await allowed(first)).toContain((await sessionOf(first)).device_id);
 
     // Only assigned devices are candidates: a workgroup with only the second device assigned at its creation runs
@@ -216,14 +213,13 @@ test('@E2E-38 @R-0.3 @R-0.4 @R-3.3 @R-7.8 @R-14.6 @R-P.5 @needs-vm the scheduler
     const created = (await page.getByTestId('workgroups.item').filter({ hasText: WG_NAME }).getAttribute('data-wg'))!;
     const after = await user.log(org);
     expect([after.state.assigned(own, created), after.state.assigned(shared, created)]).toEqual([true, false]);
-    await poolReady(orchestrator, 1);
     await home(page);
     await page.getByTestId('home.wg').selectOption({ label: WG_NAME });
     await settled();
     const assigned = await sendPrompt(page, 'E2E38-ASSIGNED kz38-prompt-v5b7n9: hello');
     await expectAnswerInChat(page, 'Assigned device kz38-answer-p4q6r8.');
-    // on the only candidate: no VM of the new workgroup yet, a ready pool VM
-    expect(await sessionOf(assigned)).toMatchObject({ device_id: own, estimate_ms: 3000 });
+    // on the only candidate: no VM of the new workgroup yet, so a new one
+    expect(await sessionOf(assigned)).toMatchObject({ device_id: own, estimate_ms: 8000 });
     await expect.poll(async () => (await sessionOf(assigned)).vm_id, { timeout: 60_000 }).not.toBeNull();
     const vm = (await sessionOf(assigned)).vm_id;
 
@@ -244,7 +240,6 @@ test('@E2E-38 @R-0.3 @R-0.4 @R-3.3 @R-7.8 @R-14.6 @R-P.5 @needs-vm the scheduler
     // The workgroup's VM stops (both sessions suspended after 60 s idle, the VM 60 s later): the chosen device holds
     // the workgroup's stopped VM, which restarts, estimate 6500 ms.
     await expect.poll(() => vmState(vm), { timeout: 480_000, intervals: [5_000] }).toBe('stopped');
-    await poolReady(orchestrator, 1);
     await home(page);
     await page.getByTestId('home.wg').selectOption({ label: WG_NAME });
     const restarted = await sendPrompt(page, 'E2E38-STOPPED kz38-prompt-k2l4m6: hello');
@@ -253,7 +248,7 @@ test('@E2E-38 @R-0.3 @R-0.4 @R-3.3 @R-7.8 @R-14.6 @R-P.5 @needs-vm the scheduler
     expect(await sessionOf(restarted)).toMatchObject({ device_id: own, estimate_ms: 6500 });
 
     // A running VM attracts nothing: the run's platform device joins the workgroup, and the next task goes to a
-    // device the order allows by occupancy and score alone; on the platform device into a new VM (a ready pool VM),
+    // device the order allows by occupancy and score alone; on the platform device into a new VM,
     // although the workgroup's VM runs on the second device, on the second device into that running VM.
     await assign(shared, created);
     expect((await user.log(org)).state.assigned(shared, created)).toBe(true);
@@ -267,7 +262,7 @@ test('@E2E-38 @R-0.3 @R-0.4 @R-3.3 @R-7.8 @R-14.6 @R-P.5 @needs-vm the scheduler
     expect(await allowed(moved)).toContain(placed.device_id);
     await expect.poll(async () => (await sessionOf(moved)).vm_id, { timeout: 60_000 }).not.toBeNull();
     if (placed.device_id === shared) {
-      expect(placed.estimate_ms).toBe(3000);
+      expect(placed.estimate_ms).toBe(8000);
       expect((await sessionOf(moved)).vm_id).not.toBe(vm);
     } else {
       expect(placed).toMatchObject({ device_id: own, estimate_ms: 2500 });
@@ -322,8 +317,7 @@ test('@E2E-38 @R-0.3 @R-3.12 @R-7.8 @needs-vm a device without RAM for a VM take
   await anonymousBudget(COST.register);
   const onboarded = await onboard(page, orchestrator, 'Ada Capacity');
   const org = onboarded.org;
-  const RUNNER = (await spawnRunner(orchestrator, { pool_size: 0, session_idle_seconds: 60, vm_idle_seconds: 60 }))
-    .name;
+  const RUNNER = (await spawnRunner(orchestrator, { session_idle_seconds: 60, vm_idle_seconds: 60 })).name;
   try {
     const own = await enrollRunner(orchestrator, RUNNER, (await invite(orchestrator, 'device')).code, true);
     expect(await operator(orchestrator, ['certify-pending', '--device', own])).toContain(`certified ${own}`);

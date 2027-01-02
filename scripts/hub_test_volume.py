@@ -451,7 +451,7 @@ class DirectorLike(Protocol):
 
     def append(self, *bodies: Json) -> int: ...
 
-    def create_device(self, online: bool, pool_ready: int, free: int = ..., exclusive: bool = ...) -> str: ...
+    def create_device(self, online: bool, free: int = ..., exclusive: bool = ...) -> str: ...
 
     def certified_seq(self, device_id: str) -> int: ...
 
@@ -947,7 +947,7 @@ class Seeder:
         self.genesis(founder, org, "Volume")
         # platform access (operator) and the platform device of the sessions (offline: never a candidate of others)
         self.director.append({"type": "org_platform_access", "org": org.id, "granted": True})
-        device_id = self.director.create_device(False, 0, 0, exclusive=False)
+        device_id = self.director.create_device(False, 0, exclusive=False)
         self.device = Actor(device_id, "device", self.director.identities[device_id])
         first = len(org.entries)
         org.add(
@@ -3288,8 +3288,8 @@ class Seeder:
     def fleet(self, counts: Mapping[str, int]) -> None:
         """Once per hub: `fleet_devices` further platform devices (`FLEET_ONLINE` of them online), `fleet_orgs` foreign
         organizations with VMs, `fleet_device_orgs` that the volume device serves, and `fleet_vms` VMs over the devices
-        in five of the six groups of the platform overview (`agent_hub.platform.fleet.GROUPS`): of 20 VMs
-        10 run for a workgroup, 3 wait in the pool, 4 are work VMs of sessions (on the online devices: the hub lists a
+        in four of the six groups of the platform overview (`agent_hub.platform.fleet.GROUPS`): of 20 VMs
+        13 run for a workgroup, 4 are work VMs of sessions (on the online devices: the hub lists a
         work VM only while it is sampled), 2 are stopped and 1 is broken. No runner reports a CI
         VM (the group `ci` is reserved), so the data set has none. Every device has central work starts that wait for
         it (`work_starts`)."""
@@ -3302,13 +3302,13 @@ class Seeder:
             self.fleet_seeded = True
         devices = [own.id]
         for index in range(counts["fleet_devices"]):
-            devices.append(self.director.create_device(index < FLEET_ONLINE, 2, 0, exclusive=False))
+            devices.append(self.director.create_device(index < FLEET_ONLINE, 0, exclusive=False))
         online = devices[1 : 1 + FLEET_ONLINE]
         foreign = self.foreign_orgs(max(counts["fleet_orgs"], counts["fleet_device_orgs"]))
         self.serve(own.id, foreign[: counts["fleet_device_orgs"]])
         wgs = [org.wg, *(other.wg for other in foreign[: counts["fleet_orgs"]])]
         at = now()
-        vms: list[tuple[str, str, str | None, str, datetime, datetime]] = []
+        vms: list[tuple[str, str, str, str, datetime, datetime]] = []
         samples: list[Sample] = [("device", device, device, None, 3.2, 96 * GIB, "ready", 16, []) for device in devices]
         for index in range(counts["fleet_vms"]):
             kind = index % 20
@@ -3323,11 +3323,10 @@ class Seeder:
                 samples.append(("workvm", "wvm-" + secrets.token_hex(4), device, session, 0.8, used, "running", 4, []))
                 continue
             vm = "vm-" + secrets.token_hex(4)
-            pool = 10 <= kind <= 12
-            state = "pool" if pool else ("stopped" if kind == 17 else "stopping" if kind == 18 else "running")
-            vms.append((vm, device, None if pool else wgs[index % len(wgs)], state, at, at))
+            state = "stopped" if kind == 17 else "stopping" if kind == 18 else "running"
+            vms.append((vm, device, wgs[index % len(wgs)], state, at, at))
             sampled = "broken" if kind == 19 else state
-            samples.append(("vm", vm, device, None, 0.1 if pool else 0.6, used, sampled, 4, alarms))
+            samples.append(("vm", vm, device, None, 0.6, used, sampled, 4, alarms))
         with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
             cursor.executemany(VM_ROW, vms)
             # the first VM is one of the volume workgroup on its own device: it waits for the newest version, held

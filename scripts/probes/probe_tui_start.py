@@ -4,12 +4,12 @@ Run by hand on the runner device from the repository root (not part of `make pla
 
     python scripts/probes/probe_tui_start.py --golden <stopped golden> --prefix <vm prefix> [--runs 10] [--out DIR]
 
-It clones one probe VM `<prefix>tui-<hex>` from the golden (4 CPU / 8 GiB, token parameter like a pool clone) with
-a one-time Lima system provisioning step that runs `tui_guest.py` as root once the guest API is up. The guest half
-measures `--runs` starts of each variant (`landlock`: the real session unit with the Landlock launcher; `plain`:
-the same unit without the launcher) and leaves its JSON result in `/run/prb-tui/result.json`, which this script
-reads with `limactl shell`. Output: `<out>/tui-start.csv` (one row per start), `<out>/tui-start.json` (summary) and
-JSON lines on standard output. The VM is deleted at the end, also on failure.
+It clones one probe VM `<prefix>tui-<hex>` from the golden (4 CPU / 8 GiB, token parameter like the runner's clones)
+with a one-time Lima system provisioning step that runs `tui_guest.py` as root once the guest API is up. The guest half
+measures `--runs` starts of each variant (`landlock`: the real session unit with the Landlock launcher; `plain`: the
+same unit without the launcher) and leaves its JSON result in `/run/prb-tui/result.json`, which this script reads with
+`limactl shell`. Output: `<out>/tui-start.csv` (one row per start), `<out>/tui-start.json` (summary) and JSON lines on
+standard output. The VM is deleted at the end, also on failure.
 """
 
 from __future__ import annotations

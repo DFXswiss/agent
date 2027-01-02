@@ -70,18 +70,19 @@ def test_an_operator_sets_a_decision_per_platform_kind_and_device(
     assert _put(operator, body).json()["changed"] is False  # the same value again writes nothing
     assert _decisions(fleet, device)["idle"]["session_s"] == 900
     assert _put(operator, {"field": "idle.vm_s", "value": 1200, "scope": "kind", "kind": "org"}).status_code == 200
-    assert _put(operator, {"field": "pool.workvm", "value": 0, "scope": "platform"}).status_code == 200
+    assert _put(operator, {"field": "idle.workvm_s", "value": 900, "scope": "platform"}).status_code == 200
     url = {"field": "browser.search_url", "value": "https://search.example/?q={q}", "scope": "platform"}
     assert _put(operator, url).status_code == 200
     found = _decisions(fleet, device)
-    assert (found["idle"]["vm_s"], found["pool"]["workvm"], found["browser"]["search_url"]) == (1200, 0, url["value"])
+    assert (found["idle"]["vm_s"], found["idle"]["workvm_s"]) == (1200, 900)
+    assert found["browser"]["search_url"] == url["value"]
     assert _put(operator, {**body, "value": None}).json()["changed"] is True  # the override withdrawn
     assert _decisions(fleet, device)["idle"]["session_s"] == 1800
     rows = audit_rows(desk, "device.decision")
     assert [row[3] for row in rows] == [
         {"field": "idle.session_s", "scope": "device", "kind": None, "value": 900, "value_sha256": None},
         {"field": "idle.vm_s", "scope": "kind", "kind": "org", "value": 1200, "value_sha256": None},
-        {"field": "pool.workvm", "scope": "platform", "kind": None, "value": 0, "value_sha256": None},
+        {"field": "idle.workvm_s", "scope": "platform", "kind": None, "value": 900, "value_sha256": None},
         {
             "field": "browser.search_url",
             "scope": "platform",
@@ -99,7 +100,9 @@ def test_an_operator_sets_a_decision_per_platform_kind_and_device(
         {"field": "idle.vm_s", "value": None, "scope": "platform"},  # the platform default is never withdrawn
         {"field": "guest_operator_root", "value": None, "scope": "kind", "kind": "org"},  # no platform default
         # checked before the stored value is compared (Review 1 of #1966): never `200 {changed: false}`
-        {"field": "pool.session", "value": True, "scope": "device", "device_id": device.id},  # true is no 1
+        {"field": "log_max_mib", "value": True, "scope": "device", "device_id": device.id},  # true is no 1
+        # contracts/changes/ADR-5856.md: no reserve can be set, not even none
+        {"field": "pool.session", "value": 0, "scope": "device", "device_id": device.id},
         {"field": "nothing.known", "value": None, "scope": "device", "device_id": device.id},  # no such field
         {"field": "vm_size.memory_mib", "value": None, "scope": "kind", "kind": "org"},  # computed, never stored
     ):
@@ -183,12 +186,12 @@ def test_a_decision_runners_below_19_would_ignore_is_refused(
         assert (answer.status_code, answer.json()) == (409, _ignored("/device")), version
     for refused in (
         {"field": "idle.vm_s", "value": 900, "scope": "kind", "kind": "org"},
-        {"field": "pool.workvm", "value": 0, "scope": "platform"},
+        {"field": "idle.workvm_s", "value": 900, "scope": "platform"},
         {"field": "browser.search_url", "value": "https://search.example/?q={q}", "scope": "platform"},
         {"field": "workvm.max_size", "value": 4, "scope": "platform"},
         {"field": "guest_operator_root", "value": True, "scope": "platform"},  # the former default was per kind
         {"field": "guest_operator_root", "value": True, "scope": "kind", "kind": "org"},
-        {"field": "pool.session", "value": True, "scope": "platform"},  # true is no 1: the former 1 is an integer
+        {"field": "pool.session", "value": 1, "scope": "platform"},  # no decision any more (ADR-5856.md)
     ):
         answer = _put(scene.writer, refused, contract=False)
         expected = 400 if refused["field"] == "pool.session" else 409
@@ -203,7 +206,7 @@ def test_a_decision_runners_below_19_would_ignore_is_refused(
     # the former runner default passes: a new kind row with it, the seeded values unchanged, a withdrawal
     for allowed, changed in (
         ({"field": "idle.vm_s", "value": 1800, "scope": "kind", "kind": "org"}, True),
-        ({"field": "pool.workvm", "value": 1, "scope": "platform"}, False),
+        ({"field": "idle.workvm_s", "value": 600, "scope": "platform"}, False),
         ({"field": "guest_operator_root", "value": True, "scope": "kind", "kind": "platform"}, False),
         ({"field": "idle.vm_s", "value": None, "scope": "kind", "kind": "org"}, True),
     ):

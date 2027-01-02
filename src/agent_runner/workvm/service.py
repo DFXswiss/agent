@@ -85,7 +85,6 @@ from agent_runner.vm.capacity import (
     vm_footprint_mib,
 )
 from agent_runner.vm.lima import Lima, LimaError, blocking, settled
-from agent_runner.vm.pool import warm_pool_named, warm_pool_unreadable
 from agent_runner.workvm import (
     accounts,
     firewall,
@@ -316,8 +315,8 @@ def guest_links_named(desired: Mapping[str, Any] | None) -> bool:
 
 
 def guest_links_unreadable(desired: Mapping[str, Any] | None) -> bool:
-    """True when the device state names `guest_links` with a value that is no boolean (ADR-820 §4 and §5, as
-    `vm.pool.warm_pool_unreadable`): the device calls no guest link route, as for false, and says so visibly
+    """True when the device state names `guest_links` with a value that is no boolean (ADR-820 §4 and
+    §5): the device calls no guest link route, as for false, and says so visibly
     (`WorkVms._guest_links_switch`, logged with `cause=decision_missing`), never as a silent off. An absent field (the
     switch off, an organization's own device, an older hub) is no such value."""
     return desired is not None and GUEST_LINKS_FIELD in desired and not isinstance(desired[GUEST_LINKS_FIELD], bool)
@@ -433,8 +432,7 @@ class HubLink:
         (contracts/changes/WORK-DISK.md) ends the start at once with the hub's message: for good with the reason `disk`
         (no device the session may use can ever hold the VM's disk), retryable with `wait` (the hub's backstop ended
         this ticket's wait); it is raised as `manager.HubImpossible`, so a start that waits for another device alone
-        tells it from every other refusal (`WorkVms._ask_hub`, ML-18). The state `grant_yield` (`manager.GRANT_YIELD`)
-        is a grant with the hub's order to give the ready agent pool's disk to the start. An answer that names why the
+        tells it from every other refusal (`WorkVms._ask_hub`, ML-18). An answer that names why the
         start waits (`held_back`, ML-16), how soon to ask again (`poll_after_ms`, ML-19) or that a rollout holds the
         device closed (`rollout`, PR 3021) is handed on with its state and these fields alone (`manager._hub_held`,
         `manager.poll_after`, `WorkVms._central_start`), and the answer `placed` with its placement (ML-18,
@@ -1199,19 +1197,18 @@ def disk_measured_of(
     in_flight: Callable[[], int] = lambda: 0,
     slot_allocated: Callable[[int, Sequence[str]], Mapping[str, int | None]] | None = None,
     base_of: Callable[[str], str | None] = lambda _image: None,
-) -> Callable[[int], Awaitable[diskfit.Figures | None]]:
+) -> Callable[[], Awaitable[diskfit.Figures | None]]:
     """`Deps.disk_measured` of the device (`agent_runner.vm.diskfit`, #1855): the free bytes of the container of the
     session VMs' Lima home `home()` and, while it has a limit of its own, of the work volume at `work_root`; and every
     VM disk that is not deleted with its nominal size and its allocated blocks - the session VMs in the container, the
-    work VMs and the pool entries (each with the disk its clone really got, `Pooled.disk_gib`, else `pool_gib`) in
-    their slot's Lima home `work_home(slot)` (None: the
-    runner's own home in self mode), on the work volume when that is where their homes lie; and the session VMs' disk
-    in flight without a row (`in_flight`, `Admission.disk_in_flight`). Measured only; the hub computes the room (rule
-    E-76).
+    work VMs (and a reserve VM an earlier daemon left, until it is deleted) in their slot's Lima home
+    `work_home(slot)` (None: the runner's own home in self mode), on the work volume when that is where their homes lie;
+    and the session VMs' disk in flight without a row (`in_flight`, `Admission.disk_in_flight`). Measured only; the hub
+    computes the room (rule E-76).
 
     Each disk counts its nominal size less what it provably wrote on its own - its allocated blocks less those of the
     base it was cloned from, which bound what it shares (`diskfit.Disk.shared_bytes`) - so a written block counts once
-    (review 1 of #1855): a session VM beside its golden, a work VM or pool entry beside its slot's clone base of its
+    (review 1 of #1855): a session VM beside its golden, a work VM beside its slot's clone base of its
     image (`base_of`, the base's Lima name). A slot home is the slot account's (0700): `slot_allocated(slot, names)`
     answers the allocated bytes of those instance directories as the slot's wrapper last reported them
     (`SlotAllocations`: a read of what the daemon task `workvm_disk` measured, never a process, since this runs also
@@ -1220,11 +1217,10 @@ def disk_measured_of(
     measure = allocated or (lambda lima_home_dir, name: allocated_bytes_of(Path(lima_home_dir) / name))
 
     def read(
-        pool_gib: int,
         vms: list[dict[str, Any]],
         goldens: dict[str, str],
         works: list[dict[str, Any]],
-        pool: list[Any],
+        left: list[Any],
     ) -> diskfit.Figures | None:
         container = volume_bytes(home(), usage)
         work = volume_bytes(work_root, usage) if mounted(work_root) else None
@@ -1235,25 +1231,15 @@ def disk_measured_of(
         # the session VMs' disk in flight that no row shows yet (a clone, a restart): a transient reservation
         disks.append(diskfit.Disk(in_flight() * GIB_BYTES, None, work_volume=False))
         # the work VMs - also a stopped one, whose resume is judged by nobody else (`_resume_queued`), so what it
-        # may still take stays reserved for it - and the pool entries, each beside its slot's base of its image
+        # may still take stays reserved for it - each beside its slot's base of its image
         by_slot: dict[int, list[tuple[str, int, str | None, bool]]] = {}
         for slot, name, gib, of_image, boots in [
             *(
                 (int(w["slot"]), str(w["lima_name"]), int(w["disk_gib"]), w.get("image"), w["state"] == "starting")
                 for w in works
             ),
-            # a pool entry with the disk its clone really got (#1858: one of an older, larger base keeps it), as
-            # `records.disk_in_use` books it; `pool_gib` only for an entry made before the runner recorded it
-            *(
-                (
-                    entry.slot,
-                    entry.lima_name,
-                    pool_gib if entry.disk_gib is None else int(entry.disk_gib),
-                    entry.image,
-                    entry.state == "starting",
-                )
-                for entry in pool
-            ),
+            # the reserve VMs an earlier daemon left (`WorkVms.reconcile` deletes them); none of them starts any more
+            *((entry.slot, entry.lima_name, int(entry.disk_gib or 0), entry.image, False) for entry in left),
         ]:
             base = None if of_image is None else base_of(str(of_image))
             by_slot.setdefault(slot, []).append((name, gib, base, boots))
@@ -1284,12 +1270,12 @@ def disk_measured_of(
             starting,
         )
 
-    async def disk_measured_now(pool_gib: int) -> diskfit.Figures | None:
+    async def disk_measured_now() -> diskfit.Figures | None:
         vms = await vm_records.disks(db)
         goldens = await vm_records.golden_names(db)
         works = await records.disks(db)
-        pool = await records.pool(db)
-        return await asyncio.to_thread(read, pool_gib, vms, goldens, works, pool)
+        left = await records.pool(db)
+        return await asyncio.to_thread(read, vms, goldens, works, left)
 
     return disk_measured_now
 
@@ -1319,7 +1305,7 @@ class SlotAllocations:
     directories as the slot's wrapper last answered them (`SlotCommand.allocated`).
 
     Reading (`__call__`) never starts a process: the figures are asked also under the device's one admission lock
-    (`WorkVms._disk_fits`, `Pool.disk_room_mib` through `VmEnv.figures`, both inside `slot_lock`), where a `sudo` and a
+    (`WorkVms._disk_fits`, `Slots.disk_room_mib` through `VmEnv.figures`, both inside `slot_lock`), where a `sudo` and a
     `du` per slot would hold every start of the device. It answers the last known value - None for a name never
     answered, which counts in full - and notes the name as wanted. `refresh` asks the wrappers for the wanted names
     whose answer is older than `ttl`, outside every lock: the daemon task `workvm_disk` runs it every
@@ -1434,43 +1420,27 @@ def allocated_bytes_of(path: Path) -> int | None:
     return allocated_bytes(path)
 
 
-async def agent_pool_gib(context: Any) -> int:
-    """`Deps.agent_pool_gib`: the disk of the ready agent pool VMs of this daemon (`vm.pool.Pool.ready_disk_gib`)."""
-    from agent_runner.vm.tasks import manager_for  # noqa: PLC0415 - the VM area builds its manager on first use
-
-    return await manager_for(context).pool.ready_disk_gib()
-
-
-async def claim_agent_pool(context: Any) -> Callable[[], Awaitable[None]] | None:
-    """`Deps.claim_agent_pool`: claim one ready agent pool VM of this daemon on the hub's order
-    (`vm.pool.Pool.claim_ready`; the caller holds the slot lock, the device's one admission lock)."""
-    from agent_runner.vm.tasks import manager_for  # noqa: PLC0415 - the VM area builds its manager on first use
-
-    return await manager_for(context).pool.claim_ready()
-
-
 async def room_mib(db: Any, config: Any, device_admission: admission.Admission, *, settled: bool) -> int:
     """The RAM a new VM may take now (ADR-364), negative when the host is short: the memory the host really has free
-    beyond its base need, less the VMs of every kind still booting (`Admission.settling_mib`) and the pool entries that
-    boot (`records.settling_mib`; `vm.capacity.compute`, ADR-364 addendum of 2026-12-15; without a measurement the
-    bounded promise of the VMs of every kind counts), less a workgroup VM admitted and in flight
-    (`Deps.free_memory_mib`). `settled`: without the VMs still booting - the figure of the pressure pass
-    (`Deps.real_free_memory_mib`, `WorkVms.pressure_pass`), which stops idle VMs only while the memory really free is
-    under the reserve."""
+    beyond its base need, less the VMs of every kind still booting (`Admission.settling_mib`; `vm.capacity.compute`,
+    ADR-364 addendum of 2026-12-15; without a measurement the bounded promise of the VMs of every kind counts), less a
+    workgroup VM admitted and in flight (`Deps.free_memory_mib`). `settled`: without the VMs still booting - the figure
+    of the pressure pass (`Deps.real_free_memory_mib`, `WorkVms.pressure_pass`), which stops idle VMs only while the
+    memory really free is under the reserve."""
     live = await records.live(db, *records.MEMORY_STATES)
-    pooled = await records.pool(db)
+    left = await records.pool(db)
     settling = 0
     if not settled:
         # a settling entry counts while its VM holds memory: the work VMs here, the workgroup VMs of the VM area
         workgroup = {row.id for row in await vm_records.live(db, *VM_SLOT_STATES)}
-        alive = records.memory_keys(live, pooled) | workgroup
-        settling = records.settling_mib(pooled) + device_admission.settling_mib(alive)
+        alive = records.memory_keys(live, left) | workgroup
+        settling = device_admission.settling_mib(alive)
     found = compute(
         physical_mib=int(physical_memory_mib()),
         reserve_mib=config.memory_reserve_mib,
-        vm_memory_mib=config.vm_pool_memory_mib,
+        vm_memory_mib=config.vm_memory_mib,
         vms=await vm_records.slot_rows(db),
-        other=Usage(vms=len(live) + len(pooled), memory_mib=await records.memory_in_use(db), settling_mib=settling),
+        other=Usage(vms=len(live) + len(left), memory_mib=await records.memory_in_use(db), settling_mib=settling),
         measured_used_mib=await asyncio.to_thread(measured_used_mib),
     )
     return found.balance_mib - device_admission.pending()
@@ -1556,7 +1526,6 @@ def workvms_for(context: Any) -> WorkVms | None:
         queue_seconds=config.workvm_queue_seconds,
         ssh_port_base=config.workvm_ssh_port_base,
         test_mode=config.test_mode,
-        pool_size=config.workvm_pool_size,
         keep_stopped_seconds=config.workvm_keep_stopped_seconds,
         vm_class=config.vm_class,
         retired=frozenset()
@@ -1649,8 +1618,6 @@ def workvms_for(context: Any) -> WorkVms | None:
         ),
         footprints_mib=footprints_of(command.accounts),
         refresh_disk=refresh_disk,
-        agent_pool_gib=functools.partial(agent_pool_gib, context),
-        claim_agent_pool=functools.partial(claim_agent_pool, context),
         admission=device_admission,
         log=_logger(context),
         emit=emit,
@@ -1663,8 +1630,6 @@ def workvms_for(context: Any) -> WorkVms | None:
         hub_lease=lambda: lease.held(runtime_client(context), service.env.desired),
         default_cpus=lambda: vm_size.default_cpus(service.env.desired),
         test_rule=lambda: test_rule.of(service.env.desired),
-        warm_pool=lambda: warm_pool_named(service.env.desired),
-        warm_pool_unreadable=lambda: warm_pool_unreadable(service.env.desired),
         work_max_cpus=lambda: work_cap.of(service.env.desired),
         reports_purpose=lambda: work_cap.reports_purpose(service.env.desired),
         reports_assignment=lambda: work_cap.reports_assignment(service.env.desired),

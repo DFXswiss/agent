@@ -120,7 +120,7 @@ _ANNOUNCED = (
     f"UPDATE hub.device SET kind = 'platform', owner_org = NULL, vm_class = 'M6', runner_version = {KEPT_DISK_VERSION},"
     " features = array_append(array_remove(features, 'work.placed'), 'work.placed'),"
     " capacity = capacity || jsonb_build_object('workvm_disk_room_mib',"
-    " CASE WHEN id = %(caller)s THEN 8192 ELSE 1048576 END, 'workvm_disk_pool_mib', 0, 'workvm_disk_max_mib', 192512)"
+    " CASE WHEN id = %(caller)s THEN 8192 ELSE 1048576 END, 'workvm_disk_max_mib', 192512)"
 )
 """Every device takes part in placements; the caller cannot hold a work VM's disk now, every other device can."""
 _ONLY_OTHER = (

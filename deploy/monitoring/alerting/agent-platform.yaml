@@ -41,8 +41,8 @@
 # counts the VMs waiting in the device's queue (which this metric leaves out)
 # and names what is short (capacity_reasons, CAPACITY-STATE).
 #
-# agent-runner-vm-probe-failed (warning, 5m). A VM that should run (pool,
-# assigning, running) did not answer GET /v1/health on its control socket
+# agent-runner-vm-probe-failed (warning, 5m). A VM that should run
+# (assigning, running) did not answer GET /v1/health on its control socket
 # (agent_runner_vm_probe_ok 0). Its sessions cannot be reached.
 #
 # agent-runner-session-oom (warning, 0m). The kernel OOM-killed a process in a
@@ -706,7 +706,7 @@ groups:
           summary: A Lima VM of a runner device does not answer its health probe
           description: >-
             agent_runner_vm_probe_ok is 0 for 5 minutes for a VM that should run
-            (pool, assigning or running): GET /v1/health on its control socket
+            (assigning or running): GET /v1/health on its control socket
             fails. Sessions in this VM cannot be reached. Check limactl list and
             the runner log on the device; the label vm names the instance.
         data:

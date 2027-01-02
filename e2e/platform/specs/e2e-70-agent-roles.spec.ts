@@ -27,16 +27,7 @@ import {
   worldOf,
 } from '../fixtures/github.ts';
 import { navigate } from '../fixtures/identity.ts';
-import {
-  expectAnswerInChat,
-  home,
-  onboard,
-  openChat,
-  platformDevice,
-  poolReady,
-  sendPrompt,
-  uuid,
-} from '../fixtures/platform.ts';
+import { expectAnswerInChat, home, onboard, openChat, platformDevice, sendPrompt, uuid } from '../fixtures/platform.ts';
 
 const scenario: unknown = JSON.parse(
   readFileSync(new URL('../scenarios/e2e-70-agent-roles.json', import.meta.url), 'utf8'),
@@ -74,7 +65,6 @@ test('@E2E-70 @needs-vm agent roles keep work, review and release apart, restric
   await orchestrator.loadScenario('model', scenario);
   await seedGitHub(orchestrator, worldOf(LOGIN, OWNER, [repository(REPO)]));
   await platformDevice(orchestrator);
-  await poolReady(orchestrator);
   await authenticator('platform');
   const onboarded = await onboard(page, orchestrator, NAME);
   await connectGitHub(page, orchestrator, LOGIN);

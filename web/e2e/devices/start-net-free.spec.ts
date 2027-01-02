@@ -22,7 +22,7 @@ test('the start page shows net free of DFX Workspace and the two charts as "My s
 }, info) => {
   // a login, a task and two pages, each measured at three widths
   test.setTimeout(120_000);
-  const user = await freshUser(page, baseURL!, { poolReady: 2 });
+  const user = await freshUser(page, baseURL!);
   const api = await PageUser.open(page, user.recoveryCode);
   // a subscription of the user's own, logged in by the device double (as `devices/subscriptions.spec.ts` does)
   await page.goto('/subscriptions/access');

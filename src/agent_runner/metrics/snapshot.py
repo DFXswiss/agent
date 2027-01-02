@@ -22,9 +22,10 @@ from agent_runner.sync.http import LaneStats
 from agent_runner.vm.capacity import Capacity
 from agent_runner.workvm.manager import SlotState
 
-# VM states (02-data-model.md section 2.4 without `deleted`) and the ones in which the VM must answer its guest probe.
-VM_STATES = ("pool", "assigning", "running", "stopping", "stopped")
-PROBED_STATES = frozenset({"pool", "assigning", "running"})
+# VM states (02-data-model.md section 2.4 without `deleted` and `pool`, which no VM of this runner has) and the ones in
+# which the VM must answer its guest probe.
+VM_STATES = ("assigning", "running", "stopping", "stopped")
+PROBED_STATES = frozenset({"assigning", "running"})
 SESSION_STATES = (
     "requested",
     "vm_assigning",

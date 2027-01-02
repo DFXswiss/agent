@@ -31,7 +31,6 @@ def test_there_is_no_setting_of_the_role() -> None:
         with pytest.raises(RunnerError, match="config_invalid") as refused:
             load_config({"AGENT_RUNNER_CENTRAL_EXECUTOR": value}, platform="darwin", require=frozenset())
         assert refused.value.name == "CENTRAL_EXECUTOR"
-    assert load_config({}, platform="darwin", require=frozenset()).pool_size == 1
     assert not hasattr(load_config({}, platform="darwin", require=frozenset()), "central_executor")
 
 
@@ -52,7 +51,7 @@ def test_every_runner_announces_what_a_central_executor_takes() -> None:
 def test_the_capacity_follows_the_role(monkeypatch: pytest.MonkeyPatch) -> None:
     """While a valid certificate names this installation it reports no VM capacity, whatever the VM manager would
     say; otherwise the manager's report."""
-    reported = {"pool_ready": 3}
+    reported = {"vm_memory_used_mib": 3}
 
     class Manager:
         async def report(self, measure: bool) -> dict[str, object]:
@@ -63,14 +62,10 @@ def test_the_capacity_follows_the_role(monkeypatch: pytest.MonkeyPatch) -> None:
     acting = [True]
     monkeypatch.setattr(role, "current", lambda found: found is context and acting[0])
     found = asyncio.run(heartbeat.capacity(context))
-    assert found == {
-        "vm_memory_budget_mib": 0,
-        "vm_memory_used_mib": 0,
-        "pool_ready": 0,
-    }
+    assert found == {"vm_memory_budget_mib": 0, "vm_memory_used_mib": 0}
     assert found is not heartbeat.NO_CAPACITY
     acting[0] = False
-    assert asyncio.run(heartbeat.capacity(context, regular=False)) == {"pool_ready": 3, "measured": False}
+    assert asyncio.run(heartbeat.capacity(context, regular=False)) == {"vm_memory_used_mib": 3, "measured": False}
 
 
 def test_the_flag_of_the_desired_state() -> None:

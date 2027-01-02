@@ -48,7 +48,7 @@ def user_name(session_id: str) -> str:
 
 
 def running_vms(ctx: Context) -> list[str]:
-    """Names of the run's running instances (pool and workgroup VMs of every runner)."""
+    """Names of the run's running instances (the VMs of every runner)."""
     found = list_vms(ctx.runner_node) or []
     return sorted(vm.name for vm in found if vm.name.startswith(ctx.config.run_prefix) and vm.status == "Running")
 
@@ -68,7 +68,7 @@ def shell_when_up(
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
 ) -> dict[str, Any] | None:
-    """`shell` for a VM that may still be booting (a pool VM being filled: SSH answers 255 until it is up, then `sudo`
+    """`shell` for a VM that may still be booting (one being cloned: SSH answers 255 until it is up, then `sudo`
     refuses until the boot hardening has written the TEST_MODE grant): retried until `READY_TIMEOUT_S`; None when a
     command failed because the VM disappeared meanwhile (deleted by its runner)."""
     deadline = clock() + READY_TIMEOUT_S

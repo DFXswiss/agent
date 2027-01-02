@@ -37,7 +37,6 @@ import {
   openChat,
   operator,
   platformDevice,
-  poolReady,
   sendPrompt,
   uuid,
 } from '../fixtures/platform.ts';
@@ -219,7 +218,6 @@ test('@E2E-61 @needs-vm no approval as a precondition: switches, operator subscr
   await orchestrator.loadScenario('model', scenario);
   await seedGitHub(orchestrator, worldOf(LOGIN, 'octo-org', [repository(HELLO)]));
   const device = await platformDevice(orchestrator);
-  await poolReady(orchestrator, 1);
   const closeLater: [string, string][] = [];
   try {
     // Both switches start off (an explicit entry: the request rule's answer is any later switch entry).

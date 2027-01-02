@@ -157,7 +157,7 @@ tunnel hostname of its own and no address on the hub device's network.
   - Production value: a directory owned by the runner account; root links it into node_exporter's textfile directory (§6 S10)
 - Setting (`AGENT_RUNNER_*`): `VM_*`, `MEMORY_RESERVE_MIB`
   - Production value: sized for the device ([05 §3](spec/05-runner.md#3-vm-management-adr-009)); defaults are a safe start; `MEMORY_RESERVE_MIB` empty = the host's measured base need of 4 GiB, each VM adds about 0.2 GiB (05 §1.3.1); no fixed number of sessions or VMs - the free resources decide (ADR-075 addendum 2; a `SESSIONS_PER_VM` or `MAX_VMS` left over is ignored);
-    the warm pool is fixed at 1 and has no setting (remove a left-over `POOL_SIZE`, it is ignored)
+    a left-over `POOL_SIZE` is ignored as well: remove it
 - Setting (`AGENT_RUNNER_*`): `TEST_MODE`
   - Production value: `0` (doctor warns otherwise)
 
@@ -444,7 +444,7 @@ filled from the operators' private notes.
      --profile platform --user <runner account>` ([runner-installation.md §3](runbooks/runner-installation.md#3-install));
   5. operator compares the `device_id` and runs `agent-hub platform certify-pending --device <id>`.
 - **Check:** `agent-runner doctor` all `ok` (`os`, `lima`, `vz`, `postgresql`, `golden`, `landlock`, `login_cli`,
-  `hub`, `clock`, `textfile`, `test_mode`, `sync`); the `hub` line reads `active`; `agent-runner status` shows the hub connection and a filled pool.
+  `hub`, `clock`, `textfile`, `test_mode`, `sync`); the `hub` line reads `active`; `agent-runner status` shows the hub connection.
 - **Rollback:** `agent-hub platform decertify --device <id>`, then `agent-runner uninstall` on the device (removes the
   service, its VMs, the store and the identity).
   The legacy runner on that device is not affected.

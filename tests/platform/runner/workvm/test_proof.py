@@ -7,7 +7,6 @@
 | no slots, no image, no volume, no room, a VM that does not start, a daemon that still reconciles | that cause |
 | test runs that outlived the restart hold the missing RAM, disk or slot, the boundary holds | `test_runs`, no fault |
 | the CPU refuses the VM, their VMs hold too little or an unknown part, the shortage is over or not theirs | `no_room` |
-| warm reserve VMs are ready, but no new VM starts | `start` |
 | the VM cannot be deleted | `delete`; proven once the sweep deleted it |
 | the device settles meanwhile | asked again, then proven |
 | an old or unreadable request | dropped without an answer |
@@ -167,7 +166,7 @@ def test_only_test_runs_that_hold_the_missing_room_are_no_fault_of_the_device(
         assert list(slots) == [vm.slot]
         return {} if case == "unknown" else {vm.slot: 1024 if case == "untouched" else 32 * 1024}
 
-    async def disk_measured(_pool_gib: int) -> diskfit.Figures | None:
+    async def disk_measured() -> diskfit.Figures | None:
         """At the reserve while the disk is short, else with room; the VM wrote 30 GiB or 1 GiB beside its base."""
         if case == "unmeasured" and settled:
             return None
@@ -213,16 +212,14 @@ def test_only_test_runs_that_hold_the_missing_room_are_no_fault_of_the_device(
     assert world.logs[-1] == f"{FAILED_START} error=timeout held_back={settled[0]}"
 
 
-def test_a_ready_reserve_vm_is_no_proof_that_one_starts(world: World) -> None:
-    world.settings = dataclasses.replace(world.settings, pool_size=1, slots=3)
+def test_a_work_vm_that_does_not_start_is_no_proof(world: World) -> None:
+    world.fail = {"start"}
 
-    async def body(vms: WorkVms) -> tuple[int, str | None]:
+    async def body(vms: WorkVms) -> str | None:
         vms.reconciled = True
-        filled = await vms.pool_pass()
-        world.fail = {"start"}
-        return filled, await proof.prove(vms, REQUEST)
+        return await proof.prove(vms, REQUEST)
 
-    assert world.run(body) == (1, "start")
+    assert world.run(body) == "start"
 
 
 def test_the_proof_starts_a_vm_of_the_size_of_a_work_vm(world: World) -> None:

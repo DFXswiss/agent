@@ -89,7 +89,7 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
   controller asks again) unless the controller cancelled it as `superseded` (the head or the base's definition came
   back, so the check is wanted again) or `stopped` (`NOT_JOINED`), else the new check runs in its own task of the
   area:
-  1. a fresh VM (`WorkVms.obtain` with scope `ci` and kind `ci`: the warm pool, else the device's queue and admission
+  1. a fresh VM (`WorkVms.obtain` with scope `ci` and kind `ci`: the device's queue and admission
      and a cold clone; an organization without credit gets none). Its row names the owner, so its runtime is billed
      along the pull request's chain (decision D-13). The bearer is a stand-in of the owner's session (`bearer`). A
      refusal ends the check `error` with the refusal's own code (`upstream_error`, `device_short`, `timeout`, ...; the

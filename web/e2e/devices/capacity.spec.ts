@@ -37,7 +37,7 @@ test('a device card shows the load score with a CPU and a RAM bar; a CPU fully i
   baseURL,
 }) => {
   // a device whose CPU is fully in use while 48 of 64 GiB are free: its load score is 100, the larger of the two
-  const item = await assigned(page, baseURL!, { free: 6, poolReady: 0, cpuUsePct: 100 });
+  const item = await assigned(page, baseURL!, { free: 6, cpuUsePct: 100 });
   const load = item.getByTestId('devices.item.load');
   const cpu = item.getByTestId('devices.item.cpu');
   const ram = item.getByTestId('devices.item.ram');
@@ -74,7 +74,7 @@ test('a device card shows the load score with a CPU and a RAM bar; a CPU fully i
 
 test('a device that reports no figures of its own still shows the load the hub stored', async ({ page, baseURL }) => {
   // the double's default measurement: 10% CPU, 25% of its VM memory in use
-  const item = await assigned(page, baseURL!, { free: 6, poolReady: 0 });
+  const item = await assigned(page, baseURL!, { free: 6 });
   await expect(item.getByTestId('devices.item.load')).toHaveText(/^Load 25%$/);
   await expect(item.getByTestId('devices.item.cpu')).toHaveText(/^CPU 10% in use$/);
   await expect(item.getByTestId('devices.item.ram')).toHaveText(/^Memory of the device 25% in use$/);
@@ -86,7 +86,7 @@ test('VMs waiting in the queue of a device with free RAM: an amber badge that na
   baseURL,
 }) => {
   // 8 of 64 GiB free (not short), two VMs of 8 GiB waiting in its queue: they will take it
-  const item = await assigned(page, baseURL!, { free: 1, poolReady: 0, cpuUsePct: 10, queued: 2 });
+  const item = await assigned(page, baseURL!, { free: 1, cpuUsePct: 10, queued: 2 });
   await expect(item.getByTestId('devices.item.memory')).toHaveText('56 of 64 GiB memory in use');
   await expect(item.getByTestId('devices.item.memory')).toHaveAttribute('data-short', 'false');
   await expect(item.getByTestId('devices.item.memory.promise')).toHaveText(
@@ -108,7 +108,7 @@ test('VMs waiting in the queue of a device with free RAM: an amber badge that na
 });
 
 test('all memory for VMs promised while the RAM is free: an amber badge that says so', async ({ page, baseURL }) => {
-  const item = await assigned(page, baseURL!, { free: 6, poolReady: 0, cpuUsePct: 10, promisedFull: true });
+  const item = await assigned(page, baseURL!, { free: 6, cpuUsePct: 10, promisedFull: true });
   await expect(item.getByTestId('devices.item.memory')).toHaveAttribute('data-short', 'false');
   await expect(item.getByTestId('devices.item.memory.promise')).toHaveText('128 of at most 128 GiB promised to VMs');
   const badge = item.getByTestId('devices.item.capacity-low');

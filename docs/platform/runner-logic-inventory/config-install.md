@@ -149,16 +149,17 @@
 - risk: medium
 
 ### MI-05  Size of the warm pools
-- where: `src/agent_runner/config.py` `POOL_SIZE` (39), `Config.pool_size` (365), `_INTEGERS` `WORKVM_POOL_SIZE` (154), `TEST_POOL_EMPTY` (407-409); used in `vm/pool.py` (189-202, 635, 655), `vm/lifecycle.py` (1608), `workvm/service.py` (711), `workvm/manager.py` (333, 1873-1982), `lifecycle.py` (120)
-- names: `agent_runner.config:POOL_SIZE`, `agent_runner.config:Config.pool_size`, `agent_runner.config:Config.workvm_pool_size`, `agent_runner.config:Config.test_pool_empty`
+- where: removed on 2027-01-02 by #5856 (ADR-5856) with the warm pools; was: `src/agent_runner/config.py` `POOL_SIZE` (39), `Config.pool_size` (365), `_INTEGERS` `WORKVM_POOL_SIZE` (154), `TEST_POOL_EMPTY` (407-409);
+  used in `vm/pool.py` (189-202, 635, 655), `vm/lifecycle.py` (1608), `workvm/service.py` (711), `workvm/manager.py` (333, 1873-1982), `lifecycle.py` (120)
+- names: none since #5856
 - kind: choose, schedule, local-state
 - decides: How many ready session VMs (fixed 1) and ready work VMs (0-16, default 1) the device keeps prepared without an order.
 - inputs: the constant `POOL_SIZE`, `WORKVM_POOL_SIZE`, `TEST_POOL_EMPTY` (test mode only).
 - since ADR-1824 (2026-12-19): the hub's `warm_pool` of the device state keeps both pools empty while the switch `warm_vm_pool` is off.
 - hub knows today: The outcome (`pool_ready` in the capacity report).
 - two devices differ: Start times and held memory differ per device; the device spends resources on VMs nobody ordered.
-- verdict: moves
-- why: The hub should order pool VMs like any other VM (it knows the demand of all devices); the device only builds and holds what is ordered.
+- verdict: removed
+- why: the warm pools are gone (ADR-5856): a device clones every VM on demand and holds none nobody ordered.
 - since WP-00 (2026-12-21, #1966): the hub sends `decisions.pool` `{session, workvm}`; `POOL_SIZE`, `WORKVM_POOL_SIZE` and `TEST_POOL_EMPTY` are gone from the device.
 - adr538: none
 - risk: medium

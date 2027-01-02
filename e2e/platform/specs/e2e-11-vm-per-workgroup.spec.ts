@@ -12,7 +12,6 @@ import {
   mainSessions,
   onboard,
   platformDevice,
-  poolReady,
   sendPrompt,
   uuid,
 } from '../fixtures/platform.ts';
@@ -53,9 +52,6 @@ test('@E2E-11 @R-3.7 @R-P.5 @needs-vm two workgroups of one org get two VMs on t
   test.setTimeout(480_000);
   await orchestrator.loadScenario('model', scenario);
   const device = await platformDevice(orchestrator);
-  // The pool holds one VM: the first workgroup's task takes it, the second workgroup's task takes the clone path
-  // (05-runner.md section 3) — either way each workgroup gets its own VM.
-  await poolReady(orchestrator, 1);
   await authenticator('platform');
   const onboarded = await onboard(page, orchestrator, 'Ada kz11-name-e7w2q9r5');
 

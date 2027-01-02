@@ -627,7 +627,7 @@ def test_the_selection_kinds(writer: Connection) -> None:
     writer.execute("DELETE FROM hub.invite")
     [invite] = _history(writer, "invite")
     assert (invite[3], invite[4], "package_ct" in invite[2]) == ("hub", None, False)
-    # a VM of a workgroup by its workgroup, a pool VM by its device
+    # a VM of a workgroup by its workgroup, one without (an older runner's) by its device
     wg = uuid7()
     for vm, wg_id in (("vm-0000000a", wg), ("vm-0000000b", None)):
         writer.execute(

@@ -1,4 +1,4 @@
-"""ADR-953: every grant from the work VM queue - a new VM, a pool entry, a stopped VM started again - is recorded as
+"""ADR-953: every grant from the work VM queue - a new VM, a stopped VM started again - is recorded as
 `runner.sync_state` key `workvm_granted`, the fact the doctor reports and the runner release's preflight judges by
 (Review 1 of 7080a3e: a resume creates no `runner.workvm` row, so the age of the newest row proves nothing)."""
 

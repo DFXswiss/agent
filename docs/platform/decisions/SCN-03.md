@@ -1,5 +1,7 @@
 # SCN-03 – decisions (M2a scenarios: E2E-02/03/04/05/18/30/31/37/38/39)
 
+Amended by [ADR-5856](../adr/5856-no-warm-vm-pool.md) (2027-01-02): there is no warm pool, so the option `pool_size` is removed.
+
 1. **Expiry without a fake clock** (E2E-03): the hub has no clock hook (`agent_hub.clock` is injected in unit tests
    only; adding a test clock to the hub process would be a product change outside this package).
    The expiry case uses

@@ -68,12 +68,6 @@ disk; a main session that may move is
 impossible only while no other candidate of its task could ever hold it. Each ticket without a grant keeps the reason
 of its latest judgement (`REASONS`), which the device monitoring counts (`waiting`).
 
-Where only the disk of the caller's ready agent pool VMs (unassigned warm VMs of the sessions) closes the gap
-(`disk.YIELD`), a target of a move with headroom comes first; only when the start stays on the caller (no target, a
-subagent, a CI check, a cooldown, a `busy` release) does the hub grant it with the order to give that disk back
-(`GRANT_YIELD`): the reserve yields only when it alone blocks the start, nothing assigned is touched, the work VM quota
-still bounds the start, and the pool refills by itself once the disk is free again.
-
 Every wait for the disk or for a move has an end (`BACKSTOP`): a ticket that waited that long for either ends with
 `impossible` and the reason `wait`, also while another device could hold it later or while its task's release is
 answered `busy` again and again; after a `busy` the hub asks no new release for `BUSY_HOLD`. The answer is final for
@@ -214,10 +208,6 @@ order); neither a placed run (`NOT_PLACED_RUN`) nor a placed work VM (`workplace
 holds a turn."""
 IMPOSSIBLE = "impossible"
 """The final answer to a start that no device of its session can ever hold (module docstring)."""
-GRANT_YIELD = "grant_yield"
-"""The judgement of a grant on the caller's device whose disk fits only with its ready agent pool VMs' disk
-(`disk.YIELD`): the answer `{state: grant_yield}`, the hub's order to give that disk to the start (the runner claims
-only unassigned pool VMs, `agent_runner.vm.pool.Pool.claim_ready`)."""
 TURN, BUSY, DISK, MOVING, REFUSED = "turn", "busy", "disk", "moving", "refused"
 PENDING = "pending"
 """The answer's reason of a run ticket not judged yet (never stored)."""
@@ -439,7 +429,7 @@ def _admit(
         """`verdict` with the record of room elsewhere when it gives no grant; `eligible`: the candidates this
         judgement ranked already, else read now without taking a turn of the scheduler (it decides nothing)."""
         state, reason = verdict
-        if state in ("grant", GRANT_YIELD):
+        if state == "grant":
             return state, reason, None
         if eligible is None:
             eligible = _eligible(
@@ -457,9 +447,8 @@ def _admit(
 
     def stay(local: disk.Fit) -> Verdict:
         """The judgement on the caller's own device (the reason with the most to say first), whose disk judges as
-        `local`: a grant with the order to give the ready agent pool's disk back (`GRANT_YIELD`) where only that disk
-        lets the start fit."""
-        if local not in (disk.FITS, disk.YIELD):
+        `local`."""
+        if local != disk.FITS:
             return "waiting", DISK
         if not free:
             return "waiting", BUSY
@@ -467,9 +456,9 @@ def _admit(
             return "waiting", REFUSED
         if turn:
             return "waiting", TURN
-        if not _beside(db, caller, source.capacity, need=need, local=local, now=now, reserved=local_reserved()):
+        if not _beside(db, caller, source.capacity, need=need, now=now, reserved=local_reserved()):
             return "waiting", BUSY  # the grants open there hold the room this start needs
-        return (GRANT_YIELD if local == disk.YIELD else "grant"), None
+        return "grant", None
 
     if pinned:
         # Today's state, not a rule (module docstring, "Room elsewhere"): a CI check runs on its controller and, while
@@ -499,8 +488,7 @@ def _admit(
         now=now,
         source=source,
         eligible=eligible,
-        # the caller keeps its place only where its disk fits now: where it would need its warm agent pool, a target
-        # with headroom is weighed first, and the pool gives its disk only when no move is to be had (`stay`)
+        # the caller keeps its place only where its disk fits now
         stays=local == disk.FITS,
         need=need,
         online=online,
@@ -1113,25 +1101,22 @@ def _beside(
     capacity: Capacity,
     *,
     need: int,
-    local: disk.Fit,
     now: datetime,
     reserved: disk.Reserved,
 ) -> bool:
     """Whether the caller's own device takes this start beside the grants open there now (module docstring, "Several
-    grants per device"): always without an open grant - its runner's physical check decides, as before -, and beside
-    one only where the disk fits now with every grant counted (`local`, judged with the reservations) and the reported
-    RAM covers the start, everything booked there (`room.booked_many`, which holds the open grants) and the RAM of the
-    live image builds placed there that the report does not show yet (`reserved`, the caller's reservations this
-    judgement read after the placement lock), by the RAM test of every other device (`room.covers`, `room.has_room`).
-    A device that may not hold several grants never comes here with one open (`_offering`). Its statements only on a
-    device that may hold several: one probe, and only when a grant is open the bookings in a fixed number of
-    statements however many moves book the device (`room.booked_many`: the moves, their tasks' needs in one batch, the
-    open grants, the unstarted children; `room.booked_mib` reads each moving task's need on its own, ADR-1191); the
-    reservations are those the disk was judged with, read no second time."""
+    grants per device"): always without an open grant - its runner's physical check decides, as before -, and beside one
+    only where the disk fits now with every grant counted (the caller judged it with the reservations before it asks
+    here) and the reported RAM covers the start, everything booked there (`room.booked_many`, which holds the open
+    grants) and the RAM of the live image builds placed there that the report does not show yet (`reserved`, the
+    caller's reservations this judgement read after the placement lock), by the RAM test of every other device
+    (`room.covers`, `room.has_room`). A device that may not hold several grants never comes here with one open
+    (`_offering`). Its statements only on a device that may hold several: one probe, and only when a grant is open the
+    bookings in a fixed number of statements however many moves book the device (`room.booked_many`: the moves, their
+    tasks' needs in one batch, the open grants, the unstarted children; `room.booked_mib` reads each moving task's need
+    on its own, ADR-1191); the reservations are those the disk was judged with, read no second time."""
     if not several(capacity) or db.execute(OPEN_GRANT_SQL, (device, now)).fetchone() is None:
         return True
-    if local != disk.FITS:
-        return False  # the ready agent pool's disk is given back for one start at a time (`GRANT_YIELD`)
     return room.covers(capacity, reserved, need, room.booked_many(db, [device], now)[device])
 
 
@@ -1601,7 +1586,7 @@ ticket carries a placement of ML-18 (`placed`: a grant on another device than th
 `work_placement_live`) and whether its VM started on one (`work_placement_ticket`); both are false for every ticket the
 hub never placed, and a kind other than `work` is never placed."""
 TICKET_SQL = (
-    "SELECT seq,cpus,memory_mib,kind,target,granted_at,closed_at,expires_at,retry_at,created_at,yield_pool,"
+    "SELECT seq,cpus,memory_mib,kind,target,granted_at,closed_at,expires_at,retry_at,created_at,"
     f" EXISTS (SELECT 1 FROM hub.work_placement p WHERE p.work_start = seq AND p.state {_LIVE_PLACEMENT})"
     " FROM hub.work_start WHERE session_id=%s AND ticket=%s AND caller=%s AND kind=%s FOR UPDATE SKIP LOCKED"
 )
@@ -1649,7 +1634,7 @@ def _unoffered_placed(
     row = ticket(db, TICKET_SQL, key)
     if row is None:
         return None
-    seq, cpus, *_rest, closed, _expires, _retry, _created, _yielding, live_placement = row
+    seq, cpus, *_rest, closed, _expires, _retry, _created, live_placement = row
     if closed is not None or cpus != req.cpus:
         return None
     if live_placement:
@@ -1738,7 +1723,7 @@ def _unjudged_locked(
     disk_need = disk.need_mib(req.cpus, vm_class)
     row = ticket(db, TICKET_SQL, key)
     assert row is not None  # the unlocked read found it, and `hub.work_start` keeps its rows
-    seq, cpus, memory, kind, target, _granted, closed, expires, retry, created, yielding, live_placement = row
+    seq, cpus, memory, kind, target, _granted, closed, expires, retry, created, live_placement = row
     if (cpus, kind) != (req.cpus, req.kind) or (memory != need and req.kind != "work"):
         raise HubError("request_invalid")
     if closed is not None:
@@ -1747,7 +1732,7 @@ def _unjudged_locked(
         raise _Judge  # placed by the hub meanwhile: judged anew under the lock, as the unlocked read would have
     if target is not None and not held and expires > now:
         db.execute("UPDATE hub.work_start SET expires_at=%s WHERE seq=%s", (now + LEASE, seq))
-        return {"state": GRANT_YIELD if yielding else "grant"}
+        return {"state": "grant"}
     if not held and retry <= now:
         # due after all (another request of the ticket changed it since the unlocked read): judged under the lock
         raise _Judge
@@ -2047,7 +2032,7 @@ def _dispatch_legacy(  # the built admission of kinds `work` and `ci`, unchanged
         retry, created = now, now  # a new ticket has no grant, so no order to renew
     refused = req.action == "refuse"
     if row is not None:
-        seq, cpus, memory, kind, target, granted, closed, expires, retry, created, yielding, live_placement = row
+        seq, cpus, memory, kind, target, granted, closed, expires, retry, created, live_placement = row
         if (cpus, kind) != (req.cpus, req.kind) or (memory != need and req.kind != "work"):
             raise HubError("request_invalid")
         if closed is not None:
@@ -2059,10 +2044,9 @@ def _dispatch_legacy(  # the built admission of kinds `work` and `ci`, unchanged
             # withdrawn - its target deletes the VM - and the ticket is judged anew below in the caller's class
             work.withdraw(db, seq, now)
         if target is not None and not refused and not held and expires > now and not foreign:
-            # a live grant: the poll renews its lease, so a long physical check does not lose it; it answers the
-            # grant's own kind, so a lost `grant_yield` is not repeated as a grant without the order
+            # a live grant: the poll renews its lease, so a long physical check does not lose it
             db.execute("UPDATE hub.work_start SET expires_at=%s WHERE seq=%s", (now + LEASE, seq))
-            return {"state": GRANT_YIELD if yielding else "grant"}
+            return {"state": "grant"}
         # A lapsed lease that nobody closed (a slow check, a hub that did not answer) is taken up again: its grant is
         # void (another start may hold the device now), and the ticket keeps its place in the order.
     # a ticket of before migration 20261218034512_work_start_reason learns its disk at its next poll
@@ -2155,7 +2139,7 @@ def _judged(
     if result == IMPOSSIBLE:
         answer = impossible(source_max(db, device), disk_need, req.cpus)
         return _end(db, seq, reason, answer, now, elsewhere=elsewhere, held=held)
-    granted = result in ("grant", GRANT_YIELD)
+    granted = result == "grant"
     rollout, counted_from = ({}, created) if granted else _rollout(db, seq, created, now)
     if not granted and reason in BOUNDED and now - counted_from >= BACKSTOP:
         answer = waited(
@@ -2174,14 +2158,13 @@ def _judged(
     # measurement holds it (release review of #1895); a ticket without a grant keeps its class disk
     reserve = disk.clone_mib(source.capacity, disk_need) if granted else disk_need
     db.execute(
-        "UPDATE hub.work_start SET target=%s,granted_at=%s,retry_at=%s,reason=%s,yield_pool=%s,disk_mib=%s,"
+        "UPDATE hub.work_start SET target=%s,granted_at=%s,retry_at=%s,reason=%s,disk_mib=%s,"
         f"{COUNTED_SQL},{ELSEWHERE_SQL},{HELD_SQL} WHERE seq=%s",
         (
             device if granted else None,
             now if granted else None,
             now + RETRY,
             reason,
-            result == GRANT_YIELD,
             reserve,
             counted(reason, counted_from, now),
             elsewhere,

@@ -8,7 +8,7 @@ test('on time: digits count down, the steps fill with device time and elapsed ti
   page,
   baseURL,
 }) => {
-  await freshUser(page, baseURL!, { poolReady: 0 });
+  await freshUser(page, baseURL!);
   const task = await sendPrompt(page, 'What is 2+2?');
   const digits = page.getByTestId('countdown.digits');
   await expect(digits).toBeVisible();
@@ -43,7 +43,7 @@ test('delayed: at 0 the digits give way to "Delayed" with the current step and a
   baseURL,
 }) => {
   test.setTimeout(60_000);
-  await freshUser(page, baseURL!, { poolReady: 0 });
+  await freshUser(page, baseURL!);
   const task = await sendPrompt(page, 'Summarize the current state of fusion research');
   const session = await mainSession(task);
   await walk(session.session_id, ['vm_assigning', 'vm_ready', 'sandbox_ready', 'agent_starting']);
@@ -62,7 +62,7 @@ test('offline: the real reason instead of digits; the task starts when the devic
   page,
   baseURL,
 }) => {
-  const user = await freshUser(page, baseURL!, { online: false, poolReady: 2 });
+  const user = await freshUser(page, baseURL!, { online: false });
   const task = await sendPrompt(page, 'Explain this repository: agent-core');
   const reason = page.getByTestId('countdown.reason');
   await expect(reason).toHaveAttribute('data-reason', 'device_offline');
@@ -87,7 +87,7 @@ test('no room for a VM: "All execution devices are full"', async ({ page, baseUR
 });
 
 test('failed: the catalog error and "Retry" sends the prompt again as a follow-up', async ({ page, baseURL }) => {
-  await freshUser(page, baseURL!, { poolReady: 2 });
+  await freshUser(page, baseURL!);
   const task = await sendPrompt(page, 'Retry me');
   const first = await mainSession(task);
   // a failure the platform does not start again by itself (ADR-371 §1 starts `vm_start_failed` again, so the task never

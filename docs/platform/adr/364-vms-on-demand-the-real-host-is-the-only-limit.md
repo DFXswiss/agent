@@ -7,6 +7,7 @@ Amended by the [addendum of 2026-12-15](#addendum-2026-12-15-while-the-memory-is
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the settings below (`VM_POOL_CPUS`, `VM_CPUS`, `VM_MEMORY_MIB`, `POOL_SIZE`, `WORKVM_POOL_SIZE`, `WORKVM_IDLE_SECONDS`, `WORKVM_MAX_CPUS`, `WORKVM_MAX_SIZE`) are the hub's `vm_size`, `pool.session`, `pool.workvm`, `idle.workvm_s` and `workvm.max_size`, sent in the device state's `decisions`.
 Amended by [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md) and DFXswiss/agent#3088 (2026-12-27, `contracts/changes/VM-SLOTS.md`): §5 and the addendum of 2026-12-04: `vm_slots_total`, `vm_slots_free`, `session_limit` and the reason `slots` are gone, which ends the last part of step F1; a runner that reports no free memory has the reason `unreported`.
 Amended by [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (2027-01-02, rule [E-109](../KONZEPT.md#e-109)): addendum 1, point 7: the refusal `vm_full` and the wait of a resume tied to its VM fall away with the last suspend (step 9 of ADR-5806), because no session is resumed on its own VM any more.
+Amended by [ADR-5856](5856-no-warm-vm-pool.md) (2027-01-02): both warm pools are removed, so no VM is started ahead of demand, and only idle VMs give way to a start that needs room.
 
 - [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3), [§5](../KONZEPT.md#k-5), [§8](../KONZEPT.md#k-8)
 - Deviates from DESIGN.md: no

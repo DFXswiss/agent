@@ -146,7 +146,6 @@ describe('operations and devices', () => {
     const capacity = {
       vm_memory_budget_mib: 1,
       vm_memory_used_mib: 0,
-      pool_ready: 0,
       macs_total: 3,
       macs_free: 1,
       macs_assigned: 1,

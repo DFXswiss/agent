@@ -68,8 +68,8 @@ def ctx(tmp_path: Path) -> Context:
         "AGENT_RUNNER_HOME": "/scratch/runner-1",
         "AGENT_RUNNER_VM_PREFIX": f"{PREFIX}r1-",
     }
-    # runner-1's pool held empty: a device override at the hub (ADR-820)
-    context.runners["runner-1"] = Runner(node, "runner-1", "/agent/python", env, decisions={"pool.session": 0})
+    # a device override at the hub (ADR-820), which a further runner copies
+    context.runners["runner-1"] = Runner(node, "runner-1", "/agent/python", env, decisions={"idle.browser_s": 60})
     node.alive_names.add("runner-1")
     return context
 
@@ -88,10 +88,9 @@ def node_of(ctx: Context) -> InstanceNode:
 
 
 def test_spawn_copies_runner_1_with_own_home_prefix_and_capacity(ctx: Context) -> None:
-    ctx.notes += ["pool size 0", "golden image cache-golden-abc"]
+    ctx.notes += ["another note", "golden image cache-golden-abc"]
     options = {
         "memory_reserve_mib": 0,
-        "pool_size": 1,
         "session_idle_seconds": 60,
         "vm_idle_seconds": 90,
     }
@@ -110,10 +109,10 @@ def test_spawn_copies_runner_1_with_own_home_prefix_and_capacity(ctx: Context) -
     assert "AGENT_RUNNER_SESSIONS_PER_VM" not in env  # no fixed number (ADR-075 addendum 2)
     assert "AGENT_RUNNER_MAX_VMS" not in env
     assert env["AGENT_RUNNER_MEMORY_RESERVE_MIB"] == "0"
-    # pool_size 1: the runner's own fixed pool, so the template's hold is not copied (ADR-009 addendum); pool and
-    # idle times are device overrides at the hub, written at the enrollment (ADR-820), never variables of the runner
-    assert ctx.runners["runner-2"].decisions == {"pool.session": 1, "idle.session_s": 60, "idle.vm_s": 90}
-    moved = ("TEST_POOL_EMPTY", "POOL_SIZE", "SESSION_IDLE_SECONDS", "VM_IDLE_SECONDS")
+    # the idle times are device overrides at the hub beside those of runner-1, written at the enrollment (ADR-820),
+    # never variables of the runner
+    assert ctx.runners["runner-2"].decisions == {"idle.browser_s": 60, "idle.session_s": 60, "idle.vm_s": 90}
+    moved = ("SESSION_IDLE_SECONDS", "VM_IDLE_SECONDS")
     assert not any(f"AGENT_RUNNER_{name}" in env for name in moved)
     assert ctx.runners["runner-1"].env["AGENT_RUNNER_HOME"] == "/scratch/runner-1"
     adopt = [argv for argv, _ in node.runs if argv[3:5] == ["image", "adopt"]]
@@ -132,13 +131,10 @@ def test_spawn_defaults_without_golden(ctx: Context) -> None:
     assert env["AGENT_RUNNER_OPENROUTER_KEY_FILE"] == "/scratch/platform-openrouter.key"
     assert "AGENT_RUNNER_MEMORY_RESERVE_MIB" not in env
     assert "AGENT_RUNNER_VM_IDLE_SECONDS" not in env
-    assert ctx.runners["runner-3"].decisions == {"pool.session": 0}  # runner-1's held pool
+    assert ctx.runners["runner-3"].decisions == {"idle.browser_s": 60}  # runner-1's
     assert node.runs == []
     assert call(ctx, "POST", "/runners/runner-4/spawn", {"device": "org"})[0] == 200
     assert "AGENT_RUNNER_OPENROUTER_KEY_FILE" not in node.spawned["runner-4"]
-    ctx.runners["runner-1"].decisions.clear()
-    assert call(ctx, "POST", "/runners/runner-5/spawn", {"pool_size": 0})[0] == 200
-    assert ctx.runners["runner-5"].decisions == {"pool.session": 0}
 
 
 @pytest.mark.parametrize(
@@ -152,10 +148,9 @@ def test_spawn_defaults_without_golden(ctx: Context) -> None:
         ("runner-2", {"device": "hub"}, "device must be platform or org"),
         ("runner-2", {"memory_reserve_mib": -1}, "memory_reserve_mib must be 0..4194304 or null"),
         ("runner-2", {"memory_reserve_mib": True}, "memory_reserve_mib must be 0..4194304 or null"),
-        ("runner-2", {"pool_size": 2}, "pool_size must be 0..1 or null"),
-        ("runner-2", {"pool_size": "1"}, "pool_size must be 0..1 or null"),
+        ("runner-2", {"pool_size": 1}, "unknown spawn option pool_size"),
         ("runner-2", {"sessions_per_vm": 1}, "unknown spawn option sessions_per_vm"),
-        ("runner-2", {"max_vms": 2, "pool_size": 1}, "unknown spawn option max_vms"),
+        ("runner-2", {"max_vms": 2}, "unknown spawn option max_vms"),
     ],
 )
 def test_spawn_refusals(ctx: Context, name: str, body: Any, detail: str) -> None:

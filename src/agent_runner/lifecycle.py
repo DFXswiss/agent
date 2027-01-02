@@ -113,11 +113,11 @@ def _remove(path: Path) -> None:
 
 def _announce(config: Config, announce: Callable[[str, dict[str, str | int]], None]) -> None:
     """The settings of an older device configuration, once per start: a retired one is not read (`VM_DISK_GIB`: the
-    disk follows the cores, ADR-1085 D3; `POOL_SIZE`: the hub's `pool`; `CENTRAL_BUILDS`: the hub's switch
-    `central_builds`, ADR-538 section 4c; the settings of the operator's token files, `config.TOKEN_FILE_NAMES`: a
-    token file is no subscription any more, ADR-538, and the line names what replaces it); a former setting the hub
-    decides now (`config.MOVED_TO_HUB`) is not read either - a warning at every start until the device configuration
-    drops it, so an operator sees that the value set there no longer counts (ADR-820)."""
+    disk follows the cores, ADR-1085 D3; `POOL_SIZE`: no device holds a VM ready any more; `CENTRAL_BUILDS`: the hub's
+    switch `central_builds`, ADR-538 section 4c; the settings of the operator's token files,
+    `config.TOKEN_FILE_NAMES`: a token file is no subscription any more, ADR-538, and the line names what replaces it);
+    a former setting the hub decides now (`config.MOVED_TO_HUB`) is not read either - a warning at every start until the
+    device configuration drops it, so an operator sees that the value set there no longer counts (ADR-820)."""
     for name in config.ignored:
         if name == "VM_DISK_GIB":
             announce("config_ignored", {"name": name, "disk_gib_per_core": vm_size.GIB_PER_CPU})

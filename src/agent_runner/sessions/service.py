@@ -380,7 +380,7 @@ class SessionService:
     # -- journal loops -------------------------------------------------------------------------------------------
 
     async def vms_ready(self) -> None:
-        """Until the startup reconciliation of the VM area ran (task `vm-pool`), so no loop reads a stale VM."""
+        """Until the startup reconciliation of the VM area ran (task `vm-upkeep`), so no loop reads a stale VM."""
         await self.env.vms.wait_reconciled()
 
     def watch(self, row: VmRow) -> None:

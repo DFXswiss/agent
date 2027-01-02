@@ -235,10 +235,6 @@
           ],
           "description": "ADR-2488 (the switch test_run_files): the limits of the result files a test.run hands over (files) and how long the device of its session keeps them for a later run of the task (files_from); null while the switch is off and absent from an older hub, and then a run that names either is refused (params_invalid); a value the runner cannot read refuses such a run visibly (decision_missing test_run_files), never limits of the device's own"
         },
-        "warm_pool": {
-          "type": "boolean",
-          "description": "ADR-1824 (the switch warm_vm_pool): true, the device keeps its warm reserve VMs - the warm session VM and the warm work VMs - ready before any demand; false, it creates a VM only for a request, clones, refills and pre-starts no reserve and gives back the ready reserve VMs it holds (goldens, work VM bases and assigned VMs stay); absent from an older hub, which the runner reads as false; a value that is no boolean is kept off and reported visibly (decision_missing), never ignored"
-        },
         "guest_links": {
           "type": "boolean",
           "const": true,
@@ -376,7 +372,7 @@
             },
             "vm_size": {
               "type": "object",
-              "description": "the cores of the session-VM warm pool and of the golden image, with the RAM and disk of that size in the table of the device's class (agent_hub.vm_size); absent for a device without a class",
+              "description": "the cores of the golden image of the session VMs, with the RAM and disk of that size in the table of the device's class (agent_hub.vm_size); absent for a device without a class",
               "properties": {
                 "cpus": {
                   "$ref": "../common.json#/$defs/vm_cpus"
@@ -456,16 +452,17 @@
             },
             "pool": {
               "type": "object",
+              "description": "tolerated for an older runner only (contracts/changes/ADR-5856.md, roll-out step 1): a runner from before it starts no work VM without these two values, so the hub names them, always 0; no device keeps reserve VMs",
               "properties": {
                 "session": {
                   "type": "integer",
                   "minimum": 0,
-                  "maximum": 1
+                  "maximum": 0
                 },
                 "workvm": {
                   "type": "integer",
                   "minimum": 0,
-                  "maximum": 16
+                  "maximum": 0
                 }
               },
               "additionalProperties": false

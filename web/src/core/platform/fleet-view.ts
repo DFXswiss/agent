@@ -1,6 +1,6 @@
 // How the platform overview of devices and VMs (`fleet.ts`, 06-web.md section 7.6) is presented as a calm page
-// (ADR-796): the figures the page opens with, what makes a device, a VM or a group of VMs need attention, the catalog
-// key of a VM's state, and the orders of the devices. Only presentation: every count, share and group is the hub's
+// (ADR-796): the figures the page opens with, what makes a device, a VM or a group of VMs need attention, and the
+// orders of the devices. Only presentation: every count, share and group is the hub's
 // (rule E-58).
 import { vmMemory } from '../monitoring/memory';
 import { isHostHint } from '../org/name-hint';
@@ -14,14 +14,6 @@ import {
   type VmGroupEntry,
 } from './fleet';
 import { type Resource, type StateCounts, statePlace } from './fleet-status';
-
-/** The states of a VM the monitoring names (`monitoring.vm-state.*`); any other state is named as "another state",
- *  never shown as its code. */
-export const VM_STATES = ['pool', 'assigning', 'running', 'stopping', 'stopped', 'deleted'] as const;
-
-/** The catalog key of a VM's state in words. */
-export const vmStateKey = (state: string): string =>
-  (VM_STATES as readonly string[]).includes(state) ? `monitoring.vm-state.${state}` : 'platform-fleet.vm.state.other';
 
 /** A VM needs attention: it was set aside after a failed restart, or its fresh memory sample raised an alarm (below
  *  the reserve, memory pressure, a process ended for lack of memory: 08-monitoring.md section 1.1). VM monitoring: it

@@ -18,7 +18,7 @@ from agent_hub.workplace import store as work
 from tests.platform.hub.capacity.test_moves import Moves
 from tests.platform.hub.capacity.test_run_placement import REPORT
 from tests.platform.hub.capacity.test_work_start import waits
-from tests.platform.hub.capacity.test_work_start_disk import M6_WITH_POOL, MINI_FULL, rollout
+from tests.platform.hub.capacity.test_work_start_disk import MINI_FULL, rollout
 from tests.platform.hub.capacity.test_work_start_later import (
     GRANTED,
     KINDS,
@@ -110,7 +110,7 @@ def test_a_refusal_is_judged_after_its_answer_although_every_lock_is_free(scene:
 @pytest.mark.parametrize(
     ("kind", "short", "room", "cpus", "state"),
     [
-        ("work", M6_WITH_POOL, MINI_FULL, 8, "grant_yield"),
+        ("work", ROOMY, MINI_FULL, 8, "grant"),
         ("work", MINI_FULL, ROOMY, 1, "moving"),
         ("work", NEVER, NEVER, 1, starts.IMPOSSIBLE),
         ("run", NEVER, NEVER, 1, starts.IMPOSSIBLE),

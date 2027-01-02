@@ -65,7 +65,7 @@ test('a platform admin sees every device and its VMs, nobody else does', async (
       /^(Offline|Paused|Restricted|Online)$/,
     );
     await expect(shown.first().getByTestId('platform-fleet.device.load-use')).toHaveCount(1);
-    // the VMs of a device are on its page: the seven groups of `GROUPS` (the test VMs of #1836 among them), each closed
+    // the VMs of a device are on its page: the six groups of `GROUPS` (the test VMs of #1836 among them), each closed
     // unless it needs attention
     await shown.first().getByTestId('platform-fleet.device.link').click();
     await expect(page).toHaveURL(/\/platform\/fleet\/[0-9a-f-]{36}$/);
@@ -75,7 +75,7 @@ test('a platform admin sees every device and its VMs, nobody else does', async (
       page.getByTestId('platform-fleet.device').or(page.getByTestId('platform-fleet.device.gone')),
     ).toBeVisible();
     if ((await page.getByTestId('platform-fleet.device').count()) > 0) {
-      await expect(page.getByTestId('platform-fleet.group')).toHaveCount(7);
+      await expect(page.getByTestId('platform-fleet.group')).toHaveCount(6);
       const foreign = fleet.orgs.find((item) => item.org_id !== ada.org);
       const label = page.locator(`[data-testid="platform-fleet.org"][data-org="${foreign?.org_id ?? ''}"]`).first();
       if (foreign !== undefined && (await label.count()) > 0) {

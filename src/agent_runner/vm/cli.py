@@ -6,13 +6,12 @@
 | `image list` | one fact per registered golden, with the state of its Lima instance |
 | `image retire VERSION` | delete a non-current golden no VM references |
 | `image adopt LIMA_NAME` | register a stopped shared golden cache `cache-golden-<sha12>` as the ready golden |
-| `pool status` | pool VMs, refill state and capacity (`cli_pool.py`, VM-02) |
 | `vm replace VM_ID` | checkpoint, stop, delete; a stopped new VM only for paused sessions (`cli_replace.py`) |
 | `vm cordon VM_ID` / `vm uncordon VM_ID` | close a workgroup VM for new sessions, or open it again (`cli_cordon.py`) |
 
 `--tag` replaces `<claude>-<guest>-<yyyymmdd>` in the instance name, so `AGENT_RUNNER_VM_PREFIX=cache-` and
 `--tag <sha12>` build the shared cache `cache-golden-<sha12>` of `tools/wp/golden-cache.sh` (ADR-027 section 7).
-`adopt` (TEST_MODE only) lets a test runner (E2E, ADR-027 section 7) start its pool from the shared cache of the same
+`adopt` (TEST_MODE only) lets a test runner (E2E, ADR-027 section 7) clone its VMs from the shared cache of the same
 tree instead of building (`golden.Builder.adopt`); the cache itself is never changed or deleted by the runner.
 `--test-model-port` (TEST_MODE only) builds a golden whose sessions may reach the model double on that port of
 the Lima host (images/README.md).
@@ -41,7 +40,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.identity import ensure_private_dir
 from agent_runner.store.cluster import start_store, stop_if_unused, store_exists, store_user
 from agent_runner.store.migrate import migrate
-from agent_runner.vm import building, cli_cordon, cli_pool, cli_replace, golden, lima
+from agent_runner.vm import building, cli_cordon, cli_replace, golden, lima
 
 EXIT_OK = 0
 IMAGE_LOG = "image.log"
@@ -70,7 +69,6 @@ def register(subparsers: Any) -> None:
     adopt = actions.add_parser("adopt", help="register a stopped shared golden cache as the ready golden")
     adopt.add_argument("lima_name")
     adopt.set_defaults(handler=cmd_adopt)
-    cli_pool.register(subparsers)
     cli_cordon.register(cli_replace.register(subparsers))
 
 
@@ -142,10 +140,10 @@ def cmd_build(args: argparse.Namespace, ctx: Any) -> int:
     if args.test_model_port is not None and not config.test_mode:
         raise RunnerError("test_mode_required", "test-model-port")
     source = golden.load_source(config.golden_template)
-    # the golden has the session-VM pool's size, the hub's `decisions.vm_size` (ADR-820): read before anything starts,
+    # the golden has the size of the hub's `decisions.vm_size` (ADR-820): read before anything starts,
     # so a device without the hub's first device state is refused at once (`decision_missing decisions`) - the
     # daemon keeps the decisions in the home once the hub named them (runner-installation.md section 3)
-    cpus, memory_mib = config.vm_pool_cpus, config.vm_pool_memory_mib
+    cpus, memory_mib = config.vm_cpus, config.vm_memory_mib
     _prepare(config)
     with (
         building.building(config.home),

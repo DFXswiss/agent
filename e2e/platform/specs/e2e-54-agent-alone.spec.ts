@@ -21,7 +21,7 @@ import {
 import { expectNoPlaintext } from '../fixtures/guest.ts';
 import { agentTool, agentToolRun } from '../fixtures/agent-tool.ts';
 import { CLAUDE_MODEL, loadModelScenario, testApiKey } from '../fixtures/model.ts';
-import { invite, platformDevice, poolReady, uuid } from '../fixtures/platform.ts';
+import { invite, platformDevice, uuid } from '../fixtures/platform.ts';
 import type { Orchestrator } from '../fixtures/orchestrator.ts';
 
 const scenario: unknown = JSON.parse(
@@ -79,7 +79,6 @@ test('@E2E-54 @R-1.14 @needs-vm an agent alone registers, works, invites an agen
   const apiKey = testApiKey();
   await loadModelScenario(orchestrator, scenario, { kind: 'api_key', token: apiKey });
   const device = await platformDevice(orchestrator);
-  await poolReady(orchestrator, 1);
 
   // 1. The operator's platform invitation goes to the agent on stdin; the agent creates its account alone.
   const invitation = await invite(orchestrator, 'user');

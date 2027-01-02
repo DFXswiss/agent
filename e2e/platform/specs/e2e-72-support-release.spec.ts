@@ -25,7 +25,6 @@ import {
   openChat,
   operator,
   platformDevice,
-  poolReady,
   sendPrompt,
   uuid,
 } from '../fixtures/platform.ts';
@@ -69,7 +68,6 @@ test('@E2E-72 @R-8.5 @R-8.6 @R-8.9 @R-5.4 @needs-vm a workgroup released to supp
   test.setTimeout(1_200_000);
   await orchestrator.loadScenario('model', scenario);
   await platformDevice(orchestrator);
-  await poolReady(orchestrator);
   await authenticator('platform');
   const onboarded = await onboard(page, orchestrator, 'Ada kz69-name-a7b1');
   const org = onboarded.org;

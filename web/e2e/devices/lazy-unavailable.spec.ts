@@ -8,7 +8,7 @@ import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 
 test('a lazy chunk that cannot be fetched leaves its plain fallback, not an error page', async ({ page, baseURL }) => {
   await page.route(/\/assets\/(Markdown|BrowserTab)-[\w-]+\.js$/, (route) => route.abort('connectionreset'));
-  const user = await freshUser(page, baseURL!, { poolReady: 2 });
+  const user = await freshUser(page, baseURL!);
   const task = await sendPrompt(page, 'Explain the plan');
   const main = await mainSession(task);
   await walk(main.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });

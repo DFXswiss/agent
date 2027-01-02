@@ -489,9 +489,7 @@ class PlacedSource:
         if running is None:
             raise _ended()
         waiter.boot_seconds = time.monotonic() - waiter.placed_since
-        self.log(
-            f"runner.workvm created workvm_id={running.id} slot=none cpus={running.cpus} scope={running.scope} pooled=0"
-        )
+        self.log(f"runner.workvm created workvm_id={running.id} slot=none cpus={running.cpus} scope={running.scope}")
         return running
 
     async def _record(self, vms: WorkVms, waiter: Waiter, placement: str, target: str) -> None:

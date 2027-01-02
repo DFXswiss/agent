@@ -25,7 +25,7 @@
     "agent_runner.vm.tasks": {
       "HEALTH_INTERVAL_S": "VM-25",
       "IDLE_INTERVAL_S": "VM-24",
-      "POOL_INTERVAL_S": "VM-37"
+      "UPKEEP_INTERVAL_S": "VM-37"
     }
   },
   "settings": {}

@@ -107,7 +107,7 @@ the list, since they copy the context."""
 
 
 def note(error: BaseException) -> str:
-    """`describe(error)` of a failure a pass caught itself (per VM, pool entry or instance), noted for the alarm of the
+    """`describe(error)` of a failure a pass caught itself (per VM or instance), noted for the alarm of the
     running pass (`guarded`); outside a pass only the text."""
     cause = describe(error)
     caught = _CAUGHT.get()

@@ -1,5 +1,7 @@
 # HOT-38 – Decisions
 
+Amended by [ADR-5856](../adr/5856-no-warm-vm-pool.md) (2027-01-02): there is no warm pool, and the task `vm-pool` is `vm-upkeep` now.
+
 Workgroup VMs follow the golden although sessions rest on them, a runner refuses guests it no longer supports, and
 unused goldens are removed.
 Design: ADR-093 addendum HOT-38.

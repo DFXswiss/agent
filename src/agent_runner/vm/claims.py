@@ -111,7 +111,7 @@ class Claims:
             work.done.set()
 
     def claim(self, vm_id: str) -> None:
-        """The work of the current task holds the new VM `vm_id` as well; nothing outside a work (the pool's refill)."""
+        """The work of the current task holds the new VM `vm_id` as well; nothing outside a work."""
         work = _WORK.get()
         if work is not None:
             work.vms.add(vm_id)
