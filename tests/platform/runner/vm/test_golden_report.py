@@ -27,8 +27,8 @@ def put(dsn: str, version: str, state: str = "ready") -> None:
     """A golden as `agent-runner image build` writes it: on a connection of its own, as another process does."""
     with psycopg.connect(dsn, autocommit=True) as conn:
         conn.execute(
-            "INSERT INTO runner.golden (version, lima_name, claude_version, guest_version, image_digest, state, built_at)"
-            " VALUES (%s, %s, '1', '1', 'sha256:0', %s, %s)"
+            "INSERT INTO runner.golden (version, lima_name, claude_version, guest_version, image_digest, state,"
+            " built_at) VALUES (%s, %s, '1', '1', 'sha256:0', %s, %s)"
             " ON CONFLICT (version) DO UPDATE SET state = excluded.state",
             (version, f"arp-golden-{version}", state, None if state == "building" else BUILT),
         )

@@ -68,8 +68,8 @@ HUB_FIELDS = (
 """What the device list prints of the hub's row: presence, version, the reported capacity with the hub's figures of it
 (what is short, `capacity_reasons`, as the web's device card names it, the memory use; 03-api.md section 4.5), the
 device's load (`load`: `score_pct`, `cpu_pct`, `memory_pct`, `measured_at` and `fresh` -
-the hub judges the age, the tool does not), state and VMs, each with its `stand`: what keeps it on the device and what it
-costs there (contracts/changes/VM-STAND.md)."""
+the hub judges the age, the tool does not), state and VMs, each with its `stand`: what keeps it on the device and what
+it costs there (contracts/changes/VM-STAND.md)."""
 
 
 def device_label(text: str) -> str:

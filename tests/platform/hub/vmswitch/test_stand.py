@@ -1,6 +1,6 @@
-"""U-HUB-vmstand: what keeps a workgroup VM on its device and what it costs there (`agent_hub.vmswitch.stand`), the golden
-images of a device (`agent_hub.vmswitch.goldens`, outbox item `goldens`) and how a report reaches an open overview
-(contracts/changes/VM-STAND.md, ADR-093 addendum VM-STAND)."""
+"""U-HUB-vmstand: what keeps a workgroup VM on its device and what it costs there (`agent_hub.vmswitch.stand`), the
+golden images of a device (`agent_hub.vmswitch.goldens`, outbox item `goldens`) and how a report reaches an open
+overview (contracts/changes/VM-STAND.md, ADR-093 addendum VM-STAND)."""
 
 from __future__ import annotations
 
@@ -60,7 +60,7 @@ def stopped_at(outbox: Outbox, vm: str) -> Any:
 
 
 def test_a_stopped_vm_shows_its_suspended_sessions_in_every_answer(outbox: Outbox) -> None:
-    """The defect: `sessions` counts the sessions that take a place and reads 0 here; `stand` names all that are bound."""
+    """The defect: `sessions` counts the sessions that take a place and reads 0 here; `stand` names every bound one."""
     reader, vm = operator(outbox), new_vm()
     since = outbox.now(-3600)
     hold = {"reason": "subagent", "since": since}
@@ -150,7 +150,8 @@ def test_the_newest_report_of_the_goldens_is_shown_with_what_keeps_each(outbox: 
     assert shown[outbox.scene.other_device.id] is None
     # the last VM of the retired golden is gone: nothing keeps it any more
     outbox.ok(outbox.vm(5, old, state="deleted"))
-    [_, _, retired] = {row["device_id"]: row["goldens"] for row in overview(reader)["devices"]}[outbox.device.id]["items"]
+    shown = {row["device_id"]: row["goldens"] for row in overview(reader)["devices"]}
+    [_, _, retired] = shown[outbox.device.id]["items"]
     assert (retired["state"], retired["kept_by"], retired["kept_by_total"]) == ("retired", [], 0)
 
 

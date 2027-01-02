@@ -3,8 +3,8 @@
 VM-STAND).
 
 The count `sessions` of a VM in those answers holds only the sessions that take a place on it
-(`agent_hub.scheduler.load.OCCUPYING`). A suspended session takes none on purpose, so a stopped VM whose sessions are all
-suspended reads 0 there although each of them comes back to it and its work lies on its disk. `sessions` keeps that
+(`agent_hub.scheduler.load.OCCUPYING`). A suspended session takes none on purpose, so a stopped VM whose sessions are
+all suspended reads 0 there although each of them comes back to it and its work lies on its disk. `sessions` keeps that
 meaning, because the placement and the active work follow from it; `stand.sessions` counts every session that is bound
 to the VM and has not ended, per state.
 

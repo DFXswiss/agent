@@ -1,5 +1,5 @@
-"""The report of the golden images on this device (outbox item `goldens`, contracts/changes/VM-STAND.md, ADR-093 addendum
-VM-STAND).
+"""The report of the golden images on this device (outbox item `goldens`, contracts/changes/VM-STAND.md, ADR-093
+addendum VM-STAND).
 
 The task `vm-goldens` sends the whole set - version, state, when each was built, the written blocks of its instance
 directory - when the set, a state or a size in whole GiB changed since the last report. Every write of `runner.golden`

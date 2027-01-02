@@ -61,11 +61,11 @@ and no request counts it (KONZEPT E-101). The same is done after the commit of a
 the later one finds the other: none is lost.
 
 **A reported change at once.** When a device reported another state of a VM or another set of goldens
-(`agent_hub.outbox.handlers_vm.CHANGED`), the builder builds while a reader's span lasts as soon as the newest build began
-`CHANGE_TICK_SECONDS` before, not only with its next renewal (`changed`, `Builds.hurry`), and tells every platform admin
-with the empty frame `FRAME` once a build that began after the change is stored: an open page then reads the answer
-again (rule E-105). However many devices report at once, the builds stay that far apart, one frame each. Without a
-reader nothing is built and nobody is told. The hub that takes the report is the one that serves the readers (one hub
+(`agent_hub.outbox.handlers_vm.CHANGED`), the builder builds while a reader's span lasts as soon as the newest build
+began `CHANGE_TICK_SECONDS` before, not only with its next renewal (`changed`, `Builds.hurry`), and tells every platform
+admin with the empty frame `FRAME` once a build that began after the change is stored: an open page then reads the
+answer again (rule E-105). However many devices report at once, the builds stay that far apart, one frame each. Without
+a reader nothing is built and nobody is told. The hub that takes the report is the one that serves the readers (one hub
 process per database); beside it the page's own poll stays as the safety net.
 
 **Never a value known to be wrong.** `lay` runs after the commit, so it can fail while the change stands, and it lays

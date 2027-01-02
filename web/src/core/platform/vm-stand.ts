@@ -45,7 +45,8 @@ const isTimeOrNull = (value: unknown): value is string | null => value === null 
 /** `stand` of a VM; null when absent (an older hub, a work or test VM) or malformed: nothing of it is shown then. */
 export function vmStandOf(value: unknown): VmStand | null {
   if (!isRecord(value) || typeof value.golden_version !== 'string' || typeof value.outdated !== 'boolean') return null;
-  if (!isRecord(value.sessions) || !isTimeOrNull(value.stopped_at) || !isCountOrNull(value.disk_used_bytes)) return null;
+  if (!isRecord(value.sessions) || !isTimeOrNull(value.stopped_at) || !isCountOrNull(value.disk_used_bytes))
+    return null;
   const sessions = Object.entries(value.sessions);
   if (!sessions.every((entry): entry is [string, number] => isCount(entry[1])) || !Array.isArray(value.holds)) {
     return null;

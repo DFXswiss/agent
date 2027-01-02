@@ -4665,7 +4665,9 @@ describe('platform overview: what keeps a VM and a golden image on a device (VM-
     expect(within(vm).getByTestId('platform-fleet.vm.golden')).toHaveTextContent('2026.12.20-1');
     expect(within(vm).getByTestId('platform-fleet.vm.disk-used')).toHaveTextContent('40 GiB');
     expect(within(vm).getByTestId('platform-fleet.vm.stopped-at.time')).toBeVisible();
-    expect(within(vm).getByTestId('platform-fleet.vm.hold')).toHaveTextContent(/^Subagent not ended: 2 · oldest since ./);
+    expect(within(vm).getByTestId('platform-fleet.vm.hold')).toHaveTextContent(
+      /^Subagent not ended: 2 · oldest since ./,
+    );
 
     openDeviceValues();
     const images = screen.getAllByTestId('platform-fleet.golden');

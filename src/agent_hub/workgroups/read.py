@@ -28,7 +28,8 @@
   without a stored contact, `agent_hub.stream.presence`), agent version, capacity, `capacity_low`
   with `capacity_reasons` (`scheduler.core.Capacity.warning`, also in `workgroup` and `candidates`), the workgroups it
   is assigned to, `assigned_org` (assigned to the whole organization) and `vms` (live VMs of the
-  workgroups the user can read, with workgroup, occupying sessions and `stand` as above, ordered by VM ID), `name_hint` (as above) and
+  workgroups the user can read, with workgroup, occupying sessions and `stand` as above, ordered by VM ID),
+  `name_hint` (as above) and
   `host_name` (the host name of a platform device, `agent_hub.device.host_name`, ADR-3033; absent while none is known
   and always for an org device); newest enrolment first. A platform device also carries `serves` (ADR-471, rule
   E-50): the number of organizations it serves (it joins every organization with platform access by itself; one
