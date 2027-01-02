@@ -29,4 +29,7 @@ No new route, no new field, no new audit action, no new error code, and no featu
 - A fully configured device announces 80 tokens with these three, so the bound of 80 has no room for a further one.
   The hub keeps up to 88 (`MAX_FEATURES`), and `devices[].features`, `extra` (88) and `missing` (176) follow; the fixtures at and over the bound too.
 - A hub of 80 keeps all 80 tokens of today, so hub and runners can be updated in any order.
+- A hub of 80 refuses no connection for a longer list: it keeps the first 80 tokens in sorted order and cuts the rest (`parse_features` in `src/agent_hub/device/features.py`, read at the connection in `src/agent_hub/stream/routes.py`).
+  A cut token reads as a feature the device has not announced, so a runner that announces more than 80 tokens comes after the hub of 88.
+- `tests/platform/test_runner_features.py` counts every token the runner's announcing code names and fails before the count reaches the bound.
 - The stored fleet answer keeps its form as before.
