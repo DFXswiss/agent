@@ -74,8 +74,7 @@ final class AppTests: XCTestCase {
         controller.open(.tasks)
         let window = try XCTUnwrap(controller.window)
         XCTAssertEqual(window.title, "DFX Agent")
-        XCTAssertEqual(window.frame.size, WindowController.initialSize)
-        XCTAssertEqual(window.minSize, WindowController.minimumSize)
+        assertSize(of: window, WindowController.initialSize)
         XCTAssertTrue(window.isVisible)
         controller.open(.tasks, .stuck)
         XCTAssertTrue(controller.window === window)
@@ -87,8 +86,26 @@ final class AppTests: XCTestCase {
         XCTAssertEqual(store.counts.value?.questions, 120)
         controller.open(.settings)
         XCTAssertTrue(controller.window === window)
-        XCTAssertEqual(window.frame.size, CGSize(width: 840, height: 565))
+        assertSize(of: window, CGSize(width: 840, height: 565))
         XCTAssertEqual(controller.state?.page, .settings)
+    }
+
+    /// The window has the size asked for. Where the screen has no room for it, macOS makes the window smaller, but never
+    /// smaller than the app allows. The layout comes first: it is what could replace the smallest size.
+    private func assertSize(of window: NSWindow, _ asked: CGSize, line: UInt = #line) {
+        window.layoutIfNeeded()
+        let smallest = WindowController.minimumSize
+        let size = window.frame.size
+        let screen = (window.screen ?? NSScreen.main)?.visibleFrame.size ?? .zero
+        let found = "window \(size), screen \(screen)"
+        XCTAssertEqual(window.minSize, smallest, found, line: line)
+        XCTAssertEqual(window.contentView?.subviews.first?.frame, window.contentView?.bounds, found, line: line)
+        if screen.width >= asked.width, screen.height >= asked.height {
+            XCTAssertEqual(size, asked, found, line: line)
+        } else {
+            XCTAssertTrue((smallest.width...asked.width).contains(size.width), found, line: line)
+            XCTAssertTrue((smallest.height...asked.height).contains(size.height), found, line: line)
+        }
     }
 
     func testMainMenuGivesTheSearchFieldItsKeyCommands() {

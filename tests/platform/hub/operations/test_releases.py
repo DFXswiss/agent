@@ -68,8 +68,7 @@ def test_a_session_is_not_refused_for_being_a_session(ops: Ops) -> None:
     operation, answer = decide(ops, session, facts())
     assert answer == {"state": "accepted", "merge_request": {"error": "not_found"}}
     assert ops.operation(operation)[:2] == ("accepted", None)
-    (audit,) = ops.audit(operation)
-    assert audit[:2] == ("operation.accepted", "ok")
+    assert ops.audit(operation) == []  # a plain acceptance: the one audit row comes with the operation's end
     assert ops.desk.rows("SELECT count(*) FROM hub.merge_request") == [(0,)]
 
 

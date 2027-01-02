@@ -902,6 +902,25 @@ describe('VaultSection', () => {
     expect(within(menu).getByTestId('vault.item.revoke')).toBeVisible();
   });
 
+  it('puts an item that does not open behind the named ones of the full list', async () => {
+    const stranger = await actor('vault ui stranger');
+    const { router } = await page({
+      seed: async (h) => {
+        await h.add(TWELVE[0]!, { body: { ...LOGIN, name: 'Beta' } });
+        await h.add(ITEM, { author: stranger });
+        await h.add(TWELVE[1]!, { body: { ...LOGIN, name: 'Alpha' } });
+      },
+    });
+    await act(() => router.navigate(`/settings/connections/vault?collection=&sort=name`));
+    const rows = await screen.findByTestId('vault.all.rows');
+    await waitFor(() => expect(rows).toHaveAttribute('data-total', '3'));
+    expect(screen.getByTestId(`vault.item.${ITEM}`)).toHaveAttribute('data-status', 'unverifiable');
+    const order = [...rows.querySelectorAll('[data-testid^="vault.item."][data-status]')];
+    expect(order.map((item) => item.getAttribute('data-testid'))).toEqual(
+      [TWELVE[1]!, TWELVE[0]!, ITEM].map((id) => `vault.item.${id}`),
+    );
+  });
+
   it('lists the first ten items and the rest on request', async () => {
     const { t, hub, router } = await page({
       seed: async (h, w) => {

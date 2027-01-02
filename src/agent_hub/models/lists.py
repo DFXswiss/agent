@@ -122,7 +122,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -178,10 +178,24 @@ OLD = 2
 _PAIRS = (
     " FROM hub.org_member m LEFT JOIN hub.org_model_list l ON l.org_id = m.org_id AND l.user_id = m.principal_id"
     " WHERE m.kind = 'user' AND m.removed_seq IS NULL"
-    " AND NOT (m.org_id::text || '/' || m.principal_id::text = ANY(%(failed)s::text[])) AND "
+    " AND (m.org_id, m.principal_id) NOT IN (SELECT o.org_id, o.user_id"
+    " FROM unnest(%(left_orgs)s::uuid[], %(left_users)s::uuid[]) AS o(org_id, user_id)) AND "
 )
 """The active human members of every organization with the row each has, without those that failed within the last
-`EVERY`."""
+`EVERY` (`left_out`). The pairs that are left out are read once into a set and every member is looked up in it, so
+the time of the statement does not grow with their number times the members, whether the statement is planned with
+the values of a call or, as a prepared statement of a connection of the pool, for any values."""
+MOST_LEFT_OUT = round(INTERVAL_SECONDS / PAUSE_SECONDS)
+"""The most pairs a job leaves out of its passes at a time: as many as the pauses of one `EVERY` allow it to compute.
+Beyond it the pair that failed longest ago is left out no more and is simply due again (`_left`)."""
+
+
+def left_out(pairs: Iterable[tuple[UUID, UUID]]) -> dict[str, list[UUID]]:
+    """The values by which `DUE` and `NAMED` leave `pairs` out: their organizations and their people, in one order."""
+    found = list(pairs)
+    return {"left_orgs": [org for org, _user in found], "left_users": [user for _org, user in found]}
+
+
 _NOT_VALID = "(l.computed_at IS NULL OR l.failed_at IS NOT NULL OR l.joined_seq IS DISTINCT FROM m.joined_seq)"
 """A pair without a row that stands (module docstring, "Who reads it"): it has none, a computation of it failed since,
 or its row was computed for another membership."""
@@ -227,7 +241,7 @@ organization's log, because the verdict on a record is judged by the logs of its
 _NAMED_ORGS = "(SELECT id FROM named)"
 NAMED = (
     _NAMED_WITH
-    + "SELECT m.org_id, m.principal_id, l.computed_at"
+    + "SELECT m.org_id, m.principal_id, l.computed_at, l.due_at"
     + _PAIRS
     + "(((l.computed_at IS NULL OR l.computed_at < %(asked)s::timestamptz)"
     " AND (m.principal_id = ANY(%(users)s::uuid[]) OR l.access_keys ?| %(keys)s::text[]"
@@ -635,6 +649,16 @@ class Owed:
 OWED = Owed()
 
 
+def _left(failed: Failed, org: UUID, user: UUID, at: datetime) -> None:
+    """Leave a pair that failed at `at` out of the passes of the next `EVERY`, as the newest of at most
+    `MOST_LEFT_OUT`: beyond that the pair that failed longest ago is dropped and is due again like any pair whose row
+    says that a computation failed, so nothing is lost with it."""
+    failed.pop((org, user), None)
+    failed[org, user] = at
+    while len(failed) > MOST_LEFT_OUT:
+        del failed[next(iter(failed))]
+
+
 def _stored(context: Any, org: UUID, user: UUID, shared: Shared, failed: Failed) -> Stored | None:
     """`put` of one pair of a pass: what it found (`NOT_STORED` where a later computation stands), None for a pair
     that failed (logged, and left out of the passes of the next `EVERY`). The row of such a pair says from then on
@@ -644,7 +668,7 @@ def _stored(context: Any, org: UUID, user: UUID, shared: Shared, failed: Failed)
     try:
         return put(context, org, user, shared) or NOT_STORED
     except Exception as error:
-        failed[org, user] = shared.now
+        _left(failed, org, user, shared.now)
         LOG.warning("models.lists_failed org=%s user=%s error=%s", org, user, type(error).__name__)
         OWED.add(org, user, shared.now)
         try:
@@ -717,7 +741,7 @@ class Pass:
         named = {
             "before": now - EVERY,
             "everyone": self.asked if self.everyone else None,
-            "failed": [f"{org}/{user}" for org, user in self.failed],
+            **left_out(self.failed),
             "count": PAIRS,
         }
         with context.pool.connection() as connection, connection.transaction():
@@ -794,8 +818,8 @@ class Named:
         were taken at until a round finds no more of it."""
         self.turn = 0
         """The pairs computed so far, over all passes: every `OLDEST_EVERY`-th is of the oldest batch."""
-        self.done: dict[tuple[UUID, UUID], datetime | None] = {}
-        """The pairs the running pass stored, each with the time its new row names."""
+        self.done: set[tuple[UUID, UUID]] = set()
+        """The pairs the running pass stored."""
 
     @property
     def names(self) -> Names:
@@ -848,11 +872,17 @@ class Named:
             "keys": sorted(names.keys),
             "devices": list(names.devices),
             "margin": MARGIN,
-            "failed": [f"{org}/{user}" for org, user in self.failed],
+            **left_out(self.failed),
             "count": count,
         }
         with context.pool.connection() as connection, connection.transaction():
-            return [(org, user, computed) for org, user, computed in connection.execute(NAMED, named).fetchall()]
+            rows = connection.execute(NAMED, named).fetchall()
+        if batch is None:
+            # a pair this pass stored is urgent again only when the time its stored row names has come, whichever job
+            # stored that row last: a kept change counts for `MARGIN` after the row's time, and the pass that follows
+            # after `FOLLOW_SECONDS` is the one for it
+            rows = [row for row in rows if row[:2] not in self.done or _come(row[3], now)]
+        return [(org, user, computed) for org, user, computed, _due_at in rows]
 
     def _due(self, context: Any, now: datetime, most: int | None = None) -> list[Due]:
         """The pairs of one round in their order, at most `most` (`PAIRS` without one), with the time of the row each
@@ -897,10 +927,8 @@ class Named:
             seen.update(row[:2] for row in found)
             return found
 
-        # a pair this pass computed is urgent again only when the time its new row names has come: a kept change
-        # counts for `MARGIN` after the row's time, and the pass that follows after `FOLLOW_SECONDS` is the one for it
-        urgent = self._rows(context, now, None, max(1, most // 2) + len(self.done))
-        front = new([row for row in urgent if row[:2] not in self.done or _come(self.done[row[:2]], now)])
+        # the urgent pairs, without those this pass stored whose time has not come (`_rows`)
+        front = new(self._rows(context, now, None, max(1, most // 2) + len(self.done)))
         for newer in self.batches[:0:-1][: MOST_ASKED - 1]:  # the newest first, without the oldest
             left = most - len(front)
             if left <= 0:
@@ -952,7 +980,7 @@ class Named:
         now, stored, computed = context.clock(), 0, 0
         last: datetime | None = None
         self.failed = _lasting(self.failed, now)
-        self.done = {}
+        self.done = set()
         while computed < PAIRS:
             now = context.clock()
             NEAREST.taken(now)
@@ -968,7 +996,7 @@ class Named:
                 self.turn += 1
                 if kept is not None:
                     stored += 1
-                    self.done[org, user] = kept.due
+                    self.done.add((org, user))
                     if kept.due is not None:
                         NEAREST.note(kept.due)
                 sleep(NEAREST.within(context.clock(), PAUSE_SECONDS))

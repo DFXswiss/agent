@@ -1356,14 +1356,16 @@ describe('task page', () => {
     expect(placement).toHaveAttribute('data-device', '0190f000-0000-7000-8000-0000000000d1');
     expect(placement).toHaveAttribute('data-vm', 'vm-1a2b3c4d');
     expect(placement).toHaveTextContent('On Device without a name · vm-1a2b3c4d');
-    act(() => putSession(t.store, sessionRow(t, { state: 'working', vm_id: null }) as never, [], 0));
+    // a session never loses its VM or its device (`staleSession`, ADR-048, ADR-2431): only a new main session has none
+    const follow = (id: string, fields: Record<string, unknown>) =>
+      act(() => {
+        putSession(t.store, sessionRow(t, { session_id: id, vm_id: null, ...fields }) as never, [], 0);
+        putTasks(t.store, [{ ...row, main_session_id: id } as TaskRow]);
+      });
+    follow('0190f000-0000-7000-8000-0000000000a2', { state: 'vm_assigning' });
     expect(screen.getByTestId('task.placement')).toHaveAttribute('data-vm', '');
-    // a session never loses its device (`staleSession`, ADR-2431): only a new main session waits without one
-    const next = '0190f000-0000-7000-8000-0000000000a2';
-    act(() => {
-      putSession(t.store, sessionRow(t, { session_id: next, state: 'requested', device_id: null }) as never, [], 0);
-      putTasks(t.store, [{ ...row, main_session_id: next } as TaskRow]);
-    });
+    expect(screen.getByTestId('task.placement')).toHaveTextContent(/^On Device without a name$/);
+    follow('0190f000-0000-7000-8000-0000000000a3', { state: 'requested', device_id: null });
     expect(screen.queryByTestId('task.placement')).toBeNull();
   });
 

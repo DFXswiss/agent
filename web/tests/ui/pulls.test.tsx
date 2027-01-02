@@ -2633,6 +2633,17 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     expect(screen.queryByTestId('pulls.all.count')).toBeNull();
   });
 
+  it('says that no linked pull request is without a person, and asks the hub for none', async () => {
+    const t = await taskWorld();
+    base(t, []);
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null }));
+    const features = { pulls_one_page: true, pulls_stale_by_person: true };
+    t.store.update('config', (config) => ({ ...config, config: { ...config.config, features } as never }));
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls/all?person=none`);
+    expect(await screen.findByTestId('pulls.list.nobody')).toBeVisible();
+    expect(t.client.of(`GET /v1/workgroups/${t.wg}/pr-links`)).toHaveLength(0);
+  });
+
   it('names a person of the address who is no member, never by the ID (C9, Review 2)', async () => {
     const t = await taskWorld();
     base(t, [taskRow(t, { task_id: TASK, assignee_id: t.me.id }) as TaskRow]);

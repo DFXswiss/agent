@@ -1,19 +1,26 @@
 """U-HUB-scheduler (timing, ADR-1191 sections 2 and 6): the readings of the job `scheduler.delivery` - the prompts that
-wait too long (`delivery.measure`), how far the reports of the devices run behind (`delivery.behind`) and the prompts
-delivered late since the last measurement (`delivery.delivered`) - answer within the maximum each at a volume like
+wait too long (`delivery.measure`), the reports that are missing (`watchdog.unheard`), how far the reports of the
+devices run behind (`delivery.behind`) and the prompts delivered late since the last measurement
+(`delivery.delivered`) - answer within the maximum each at a volume like
 production's, all their statements together, each single call. So does the statement that stores the steps with
 `ready_since` (`sessions.transitions`), for one session and for `CROWD` at once.
 
 The estate is that of the scheduler's timing test (100,000 tasks, 520,000 main sessions on 300 devices); `CROWD`
 resting sessions of it stand on one connected device, more than the largest device held on 2026-12-26 (128), every
 second one suspended for model quota with platform access, each with `STEPS` transitions, so the statement reads the
-newest of many. Every step to `working` names since when its session could have taken a prompt, as the hub stores it.
+newest of many. The heartbeat of every device names all of its open sessions and when each worked last; those
+of the crowd it names further on than the hub reads, so a report of each is missing. Every step to `working` names
+since when its session could have taken a prompt, as the hub stores it.
 For `delivered` every one of them took a turn up just before, after a long rest, and `LONG` of them have the longest
 history of production (933 steps on 2026-12-25).
 
 `delivery.behind` reads every connected device in one statement and, for each of its open sessions, the newest step the
 device reported. So every open session of the estate has `STEPS` reported steps, and one device reports late. Its figure
 is the row `WORK delivery.behind` of the response times (`measured-work.csv`), which the list alone judges.
+
+`watchdog.unheard` reads every connected device in one statement as well and, for each session its heartbeats name, the
+row of the session: here every open session of the estate twice, by its state and by when it last worked. Its figure is
+the row `WORK delivery.unheard`.
 
 Two calls that store such steps are measured as a whole at the hub (ADR-1191 section 2, `HubTime`), each call for
 another session with such a history: `POST /v1/device/outbox` with a paused session's step to `resuming`, which reads
@@ -170,6 +177,25 @@ def _called(
     return figures
 
 
+def _named(owner: psycopg.Connection[Any], crowd: list[UUID], now: datetime) -> None:
+    """The heartbeats of every device name its open sessions, those of the crowd at work and the others as the hub reads
+    them, each at work once before the hub's last report; every device has sent a sample."""
+    owner.execute(
+        "UPDATE hub.device_presence p SET reported_states = n.named, worked_at = n.worked FROM (SELECT s.device_id,"
+        " jsonb_object_agg(s.id::text, jsonb_build_array(CASE WHEN s.id = ANY(%(crowd)s) THEN 'working'"
+        " ELSE s.state END, %(at)s::float8)) AS named,"
+        " jsonb_object_agg(s.id::text, extract(epoch FROM s.active_at)::float8 - 60) AS worked FROM hub.session s"
+        " WHERE s.device_id IS NOT NULL AND s.state NOT IN ('stopped', 'failed') GROUP BY s.device_id) n"
+        " WHERE n.device_id = p.device_id",
+        {"crowd": crowd, "at": now.timestamp()},
+    )
+    owner.execute(
+        "INSERT INTO hub.device_vm_queue (device_id, ts, counts, entries)"
+        " SELECT p.device_id, %s, '{}', '[]' FROM hub.device_presence p ON CONFLICT (device_id) DO NOTHING",
+        (now,),
+    )
+
+
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_the_late_prompts_are_measured_within_the_maximum_at_production_volume(
@@ -218,7 +244,8 @@ def test_the_late_prompts_are_measured_within_the_maximum_at_production_volume(
     now = desk.hub.clock()
     _credited(owner, [*crowd, UUID(session)], now)
     _reported(owner, UUID(desk.scene.other_device.id), now)
-    quiet(migrated_db, *SEEDED, "hub.session_transition")
+    _named(owner, crowd, now)
+    quiet(migrated_db, *SEEDED, "hub.session_transition", "hub.device_vm_queue")
     with desk.hub.pool.connection() as connection:
         after = load.online_after(now, 30)
         assert delivery.measure(connection, now, after) == {str(device): delivery.Waits(1, 60.0)}
@@ -226,10 +253,16 @@ def test_the_late_prompts_are_measured_within_the_maximum_at_production_volume(
         # every device of the estate counts as connected, so one reading covers all of them; timed before it is
         # checked, so the first call is among the figures
         every = now - timedelta(hours=1)
-        found = _slowest(lambda: delivery.behind(connection, now, every))
+        owed = _slowest(lambda: watchdog.unheard(connection, every, {}))
+        measured("delivery.unheard", max(owed), f"{DEVICES} devices, {RESTING} open sessions, each named twice")
+        missing = watchdog.unheard(connection, every, {})
+        assert set(missing) == {str(item) for item in crowd}
+        assert {owes.device for owes in missing.values()} == {str(device)}
+        found = _slowest(lambda: delivery.behind(connection, now, every, missing))
         measured("delivery.behind", max(found), f"{DEVICES} devices, {RESTING} open sessions, {STEPS} steps each")
         assert len(watchdog.report_lags(connection, now, every)) >= DEVICES
-        assert delivery.behind(connection, now, every) == {desk.scene.other_device.id: LATE_SECONDS}
+        # the reports of the crowd are missing since just now, so only the late device is behind
+        assert delivery.behind(connection, now, every, missing) == {desk.scene.other_device.id: LATE_SECONDS}
     # the steps between: every session's last one before the turn, all of them for the long histories
     owner.execute(
         "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, ready_since)"

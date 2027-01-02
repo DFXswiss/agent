@@ -4,10 +4,12 @@
 from __future__ import annotations
 
 import logging
+import shutil
 import threading
 import time
 from dataclasses import replace
 from datetime import timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -17,11 +19,14 @@ import pytest
 from agent_hub.contexts import jobs, store
 from agent_hub.crypto import context
 from agent_hub.crypto.encoding import b64u_encode, format_time
+from agent_hub.db import migrate
+from agent_hub.db.migrate import load_migrations, run_migrate
 from agent_hub.device.access import device_view
 from tests.platform.hub.agents.support import agent_client
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, Limits, error
 from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.sessions.test_routing_indexes import _reads
 from tests.platform.hub.tasks.support import audit_rows
 
 
@@ -336,6 +341,73 @@ def test_the_organisation_quota_counts_every_object_of_the_org(checkpoints: Chec
     )
     limits(context_org_bytes=used + len(sealed.chunks[0]))
     assert checkpoints.put(sealed.object_id, 0, other_session, sealed.chunks[0]).status_code == 200
+
+
+def test_the_sum_of_the_organisation_reads_no_log(checkpoints: Checkpoints, migrated_db: HubDatabase) -> None:
+    """`store.USED_SQL` reads the contexts of the organization from `context_object_counted`, also in a plan kept for
+    every value: none of the 2,000 logs beside them, and the sum is that of the contexts."""
+    task, session = checkpoints.outbox.session()
+    saved = checkpoints.saved(task, session)
+    with migrated_db.admin(autocommit=False) as admin:  # rolled back
+        admin.execute("SET LOCAL session_replication_role = replica")
+        [(org,)] = admin.execute("SELECT org_id FROM hub.context_object").fetchall()
+        admin.execute(
+            "INSERT INTO hub.context_object (id, org_id, wg_id, task_id, session_id, author_id, state, size,"
+            " created_at, updated_at, kind) SELECT gen_random_uuid(), org_id, wg_id, task_id, session_id, author_id,"
+            " 'uploading', 7, created_at, updated_at, 'log' FROM hub.context_object CROSS JOIN generate_series(1, 2000)"
+        )
+        admin.execute("ANALYZE hub.context_object")
+        admin.execute("SET LOCAL plan_cache_mode = force_generic_plan")
+        admin.execute(f"PREPARE used (uuid) AS {store.USED_SQL.replace('%s', '$1')}")
+        row = admin.execute(f"EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) EXECUTE used ('{org}')").fetchone()
+        assert row is not None
+        kinds, removed, _buffers = _reads(row[0][0]["Plan"], "context_object")
+        assert ({index for _kind, index in kinds}, removed) == ({"context_object_counted"}, 0)
+        assert admin.execute(f"EXECUTE used ('{org}')").fetchone() == (sum(map(len, saved.chunks)),)
+        admin.rollback()
+
+
+COUNTED = "20270102075500_context_object_counted"
+COUNTED_INDEX = (
+    "CREATE INDEX context_object_counted ON hub.context_object USING btree (org_id) INCLUDE (size)"
+    " WHERE (kind = 'context'::text)"
+)
+
+
+def _counted(db: HubDatabase) -> tuple[bool, str] | None:
+    with db.admin() as admin:
+        row = admin.execute(
+            "SELECT i.indisvalid, pg_get_indexdef(i.indexrelid) FROM pg_index i"
+            " JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_namespace n ON n.oid = c.relnamespace"
+            " WHERE n.nspname = 'hub' AND c.relname = 'context_object_counted'"
+        ).fetchone()
+    return None if row is None else (bool(row[0]), str(row[1]))
+
+
+def test_the_index_of_the_sum_is_built_outside_a_transaction_and_again(hub_db: HubDatabase, tmp_path: Path) -> None:
+    """The migration holds only the drop and the concurrent build, so no writer of `hub.context_object` waits for it.
+    What an interrupted build left under the name (here an index of another definition, its version unrecorded) is
+    dropped and built anew by the next run, and a run after that changes nothing."""
+    [ours] = [item for item in load_migrations() if item.stem == COUNTED]
+    assert migrate.outside_transaction(ours)
+    assert [part.text.partition(" ON ")[0] for part in migrate.statements(ours)] == [
+        "DROP INDEX CONCURRENTLY IF EXISTS hub.context_object_counted;",
+        "CREATE INDEX CONCURRENTLY context_object_counted",
+    ]
+    before = tmp_path / "before"
+    before.mkdir()
+    for path in Path(migrate.__file__).with_name("migrations").glob("*.sql"):
+        if path.stem != COUNTED:
+            shutil.copy(path, before / path.name)
+    count = len(load_migrations())
+    assert run_migrate(hub_db.migrate_env(), directory=before) == (f"applied {count - 1}", 0)
+    assert _counted(hub_db) is None
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        owner.execute("CREATE INDEX context_object_counted ON hub.context_object (org_id)")
+    assert run_migrate(hub_db.migrate_env()) == (f"applied {count}", 0)
+    assert _counted(hub_db) == (True, COUNTED_INDEX)
+    assert run_migrate(hub_db.migrate_env()) == (f"unchanged {count}", 0)
+    assert _counted(hub_db) == (True, COUNTED_INDEX)
 
 
 # --- pruning and order ------------------------------------------------------------------------------------------------
