@@ -16,7 +16,7 @@ from collections.abc import Iterable
 from datetime import datetime, timedelta
 
 from agent_hub.pulls.derive import storable
-from agent_hub.pulls.list_entries import DEFAULT_MAX_MS
+from agent_hub.pulls.list_entries import DEFAULT_MAX_MS, outgrown
 from agent_hub.pulls.lists import MAX_DURATION, RUN, Row, one_line
 
 LISTING, MEASURING, ENTERING, PUBLISHING = "listing", "measuring", "entering", "publishing"
@@ -106,6 +106,25 @@ def good(row: Row | None) -> bool:
     if row is None or row.state != RUN:
         return False
     return row.result == "pass" if row.duration is None or row.result else row.duration <= limit(row)
+
+
+def has_left(row: Row | None) -> bool:
+    """Whether a row holds a response time that was an overrun when its ignore was given and is within its maximum now
+    (`list_entries.outgrown`): that ignore holds no later overrun. A test run never does."""
+    if row is None or row.state != RUN or row.duration is None or row.result:
+        return False
+    return outgrown(row.duration, limit(row))
+
+
+def at_most(at: datetime, ended: datetime) -> datetime:
+    """The time `at` a VM named for its run, never later than `ended`, the end of the run by the hub's own clock: that
+    of a VM may be ahead."""
+    return min(at, ended)
+
+
+def ignored(row: Row, ended: datetime) -> bool:
+    """Whether the ignore of a row reaches beyond its run (`at_most`). One that had come before then holds nothing."""
+    return row.ignored_until is not None and (row.at is None or row.ignored_until > at_most(row.at, ended))
 
 
 def replaces(was: str, becomes: str) -> bool:

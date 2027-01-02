@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
 
 import pytest
 
@@ -18,24 +18,21 @@ RUNS = HEAD + "a,fail\nb,pass\n"
 FILES = {TESTS: RUNS, TIMES: TIME_HEAD + "x\n", "README.md": "of develop"}
 A = Change("test-results", "a", "a,fail", "a,pass")
 B = Change("test-results", "b", "b,pass", "b,fail")
+ENDED = datetime(2026, 12, 27, 5, tzinfo=UTC)
 
 
-def text(
-    newer: Mapping[str, tuple[str, ...]],
-    refused: Sequence[Change],
-    unreadable: Sequence[Change],
-    gone: Sequence[Change],
-) -> tuple[str, str]:
-    out = f", refused: {[one.entry for one in refused]}" if refused else ""
-    out += f", unreadable: {[one.entry for one in unreadable]}" if unreadable else ""
-    out += f", gone: {[one.entry for one in gone]}" if gone else ""
-    return "a title", f"newer: {sorted(entry for entries in newer.values() for entry in entries)}{out}"
+def text(outcome: writer.Outcome) -> tuple[str, str]:
+    out = ""
+    for kind in ("refused", "unreadable", "gone", "moved"):
+        if found := [one.entry for one in getattr(outcome, kind)]:
+            out += f", {kind}: {found}"
+    return "a title", f"newer: {sorted(entry for entries in outcome.newer.values() for entry in entries)}{out}"
 
 
 def write(github: GitHub, *changes: Change) -> writer.Written:
     """One pass of a run; the stand-in keeps the commit of the last pass, as the hub does with the run."""
     repository = github.repository("org", CORE)
-    proposal = writer.Proposal("Enter the results.", text, github.own, github.keep)
+    proposal = writer.Proposal("Enter the results.", text, github.own, github.keep, ENDED)
     return repository.write(repository.standing(), {TESTS: changes}, proposal)
 
 
@@ -90,7 +87,7 @@ def test_a_run_of_both_lists_sends_at_most_the_requests_of_the_inventory() -> No
     for tests in ([A], [A, B]):
         github.asked.clear()
         repository = github.repository("org", CORE)
-        proposal = writer.Proposal("Enter the results.", text, github.own, github.keep)
+        proposal = writer.Proposal("Enter the results.", text, github.own, github.keep, ENDED)
         repository.write(repository.standing(), {TESTS: tests, TIMES: [slow]}, proposal)
     assert github.branch().files[TIMES] == TIME_HEAD + "x,120\n"
     assert len(github.asked) == 12, github.asked
@@ -154,7 +151,8 @@ def test_the_hub_keeps_the_commit_its_client_checked(monkeypatch: pytest.MonkeyP
 
 @pytest.mark.parametrize("moved", [False, True])
 def test_a_refresh_that_broke_off_is_finished_without_a_read(moved: bool) -> None:
-    """Whether the branch is at the kept commit already or not."""
+    """Whether the branch is at the kept commit already or not. `moved` hears of it between the two writes."""
+    heard: list[tuple[str, list[str]]] = []
     github = GitHub(FILES)
     first = write(github, A).commit
     github.develop({**FILES, TESTS: HEAD + "a,pass by hand\nb,pass\n"})
@@ -163,7 +161,10 @@ def test_a_refresh_that_broke_off_is_finished_without_a_read(moved: bool) -> Non
     assert github.own is not None
     assert (github.refs[BRANCH] == github.own, github.own == first) == (moved, False)
     github.asked.clear()
-    github.repository("org", CORE).finish(7, github.own, "a title", github.text)
+    github.repository("org", CORE).finish(
+        7, github.own, "a title", github.text, moved=lambda commit: heard.append((commit, list(github.asked)))
+    )
+    assert heard == [(github.own, [f"PATCH git/refs/heads/{BRANCH}"])]
     assert github.asked == [f"PATCH git/refs/heads/{BRANCH}", "PATCH pulls/7"]
     assert (github.refs[BRANCH], github.pulls[0]["body"]) == (github.own, "newer: ['a']")
 
@@ -172,9 +173,10 @@ def test_a_refresh_is_not_finished_onto_a_commit_of_somebody_else() -> None:
     github = GitHub(FILES)
     own = write(github, A).commit
     github.refs[BRANCH] = other = github._commit(FILES, (own,), "somebody")
+    heard: list[str] = []
     with pytest.raises(writer.NotWritten) as raised:
-        github.repository("org", CORE).finish(7, own, "a title", "another text")
-    assert (raised.value.code, github.refs[BRANCH]) == ("branch_http_422", other)
+        github.repository("org", CORE).finish(7, own, "a title", "another text", moved=heard.append)
+    assert (raised.value.code, github.refs[BRANCH], heard) == ("branch_http_422", other, [])
     assert github.pulls[0]["body"] == "newer: []"
 
 

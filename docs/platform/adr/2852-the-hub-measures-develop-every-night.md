@@ -24,6 +24,7 @@ Amended on 2027-01-01 ([#4984](https://github.com/DFXswiss/agent/pull/4984)): a 
 Amended on 2027-01-01 ([#5062](https://github.com/DFXswiss/agent/pull/5062)): the transaction that writes a standstill also sends its frames, every event counts by its own time, the named reason is that of the run itself, and an error while the hub writes one is shown at the run (point 20).
 Amended on 2027-01-01 ([#5257](https://github.com/DFXswiss/agent/pull/5257)): a line that no reported duration covers is judged by the maximum it is written with, and the header of a list is no row (point 8).
 Amended on 2027-01-01 ([#5325](https://github.com/DFXswiss/agent/pull/5325)): a value without a reported duration enters a line with another maximum only while the row still says the same, and the header of a list is no row (point 8).
+Amended on 2027-01-02 ([#5619](https://github.com/DFXswiss/agent/pull/5619)): the reported and the written duration are both judged by the maximum of the line, the text counts by the line it wrote, a row an entry took out is named as gone, and an ignore ends with the failure it was given for (point 8); a row the pull request does not hold is measured again ("The renewal between the nights").
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -72,6 +73,7 @@ Amended on 2027-01-01 ([#5325](https://github.com/DFXswiss/agent/pull/5325)): a 
    A test run can also end red because its VM failed, not the repository (amendment of 2027-01-01, [#4984](https://github.com/DFXswiss/agent/pull/4984)).
    So `.agent/measuring.json` may name a command `ready`, which the VM runs once after a red test run, for at most 30 seconds.
    When it fails or takes longer, the row gets no result and the VM counts as lost with the reason `setup_failed`, so the rule above for a lost VM holds, with no count of its own.
+   A command that is too long for the system to start is no failure of the VM: the definition is wrong, and the job ends with the reason `definition_invalid`.
    When it passes, or the repository names none, the red result stands; a green test run and an endpoint are never asked.
    So a `ready` that always fails, or a test run that breaks its own VM every time, never gives a red row: the row stays as it was and is named as not finished.
 7. A run with at least one result opens a pull request; a run without any, or whose rows are all newer on develop by then or stay out (point 8), fails and opens none.
@@ -91,6 +93,8 @@ Amended on 2027-01-01 ([#5325](https://github.com/DFXswiss/agent/pull/5325)): a 
    A row without a readable line there stays out, is named as not finished with the reason that the line needs repair, and is not counted as entered: nobody renewed it, so it is not named as newer on develop.
    Below a header that is none the hub knows for the list, by its columns and their order, nothing can be compared: no line is entered, and every row of the run there is named in the same way, none as newer on develop or as gone.
    A row that left the list on develop while the run went on does not come back; it is named as not finished with this reason, not as newer on develop.
+   In a list with entries an entry takes the row out and its line may stay in the file, so the hub knows it from its last reading of the list and enters no line for it.
+   Until the hub has read develop's files of now, the line enters and counts, and the entry keeps the row gone.
    The end of a line, LF or CRLF, is no part of it and makes neither a line nor a header unreadable; a list keeps the line ends it has.
    A line that says more, or has more columns than the header on develop, stays out, and its row is named as not finished and not counted as entered.
    A line is exactly one readable record without a line break or another control character; the hub keeps no other one.
@@ -99,13 +103,24 @@ Amended on 2027-01-01 ([#5325](https://github.com/DFXswiss/agent/pull/5325)): a 
    A line somebody renewed on develop meanwhile stays, so the commit never takes a newer result back.
    A row counts as renewed there only when a column of the run differs from the line as it was: `duration_ms` and `measured_at` of a response time, `last_run`, `duration_seconds`, `cpu_cores` and `result` of a test run.
    When anything else of the line changed on develop, such as new columns of the list, the new values of the run enter develop's line, which keeps its name, its maximum with the reason and its number of columns.
-   A duration the VM reported is then judged by the maximum of develop's line.
-   That maximum also decides whether a line enters that no reported duration covers: an endpoint whose VM reported a verdict alone is within or over it as the verdict says, and a value of production a row takes back (point 18) is over it; else the row is not finished.
-   Such a line also enters only while the row is good or not good as in the VM's own line; else the line stays out and the row is named as not finished.
+   Every response time is judged by the maximum of the line as it is written, which somebody may have changed on develop during the run.
+   The line enters only when its duration and what the VM found are both within that maximum or both over it; else it stays out and the row is named as not finished.
+   What the VM found is the duration it reported, which a script may have rounded by less than 1 ms in the line.
+   Without a reported duration it is the verdict, and a value of production a row takes back (point 18) is always one over the maximum, also when the VM reported the same duration.
+   The text counts a response time by that maximum as well, and not by the one the VM saw; it judges the row from before the run by the same one.
+   Its totals, also that of the rows of earlier runs, count only the rows the commit holds; one that is newer on develop is in none of them and is named apart.
    The header of a list is no row and never the line of one, also not for a test run named like its first column.
    A good result ends the ignore of that line; with any other one a list without entries keeps the ignore of develop's line, and a list with them takes that of the new line, because an entry may have taken back what develop's line still says.
    The hub judges the line as it enters it: one with an ignore the row does not have on develop, or with a later end, stays out, and the row is named as not finished.
-   Beside entries it knows the ignores from its last reading of the list; where develop's files are others by now, every line with an ignore stays out.
+   Beside entries it knows the ignores from its last reading of the list; where develop's files are others by now, every line with an ignore stays out, and its row is named as not finished with this reason.
+   An ignore never holds a newer failure of another kind than the one it was given for ([ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) point 3), so the hub takes it off the line of a new overrun whose row had left the overrun before, and takes a line whose script left it out already.
+   A good run that only the file holds has ended the ignore an older entry still says, and it stays ended.
+   When a bad run takes the place of that line, the hub writes the time of the bad run into its `ignored_until`: a time that has come holds nothing, every reader knows it, and it stands for a newer run than the entry.
+   The time of the run comes from the clock of the test VM, so the hub writes the end of the measuring run by its own clock instead when that is earlier: a row never counts as ignored because of the time its own run names.
+   It writes none while the row has an ignore in force on develop, and the next good run empties the column.
+   An ignore of an overrun the row has left by the maximum it has now is not in force, so there the hub writes the time as well, whichever entry still says that ignore.
+   A line whose script left out such a time that has come is taken, also when somebody changed the maximum of the row meanwhile.
+   Where develop's files are others than those the hub read last, it writes the time too: the failure then counts until somebody ignores it again.
    The hub reads the two files from GitHub for that moment and keeps neither.
 9. Only the hub of production opens a real pull request, the first one from a run an administrator starts by hand (owner's decision).
    No other environment gets a real credential for it: there a run ends with its results and the reason `github_not_configured`, at once, and only tests write against the stand-in for GitHub.
@@ -198,7 +213,7 @@ Amended on 2027-01-01 ([#5325](https://github.com/DFXswiss/agent/pull/5325)): a 
     A refresh that a version of the hub before this one left open has no kept text: its text comes with the next commit, at the latest that of the next night.
 16. A person merges the pull request.
     The hub orders no review and no fix for it, never takes it out of draft and never asks for its merge, because those need a model or a person's decision (`agent_hub.prflow.measured`).
-    It knows the pull request by its own row of the finished run alone: repository, number and head.
+    It knows the pull request by its own row of the run alone: repository, number and head.
     No title, label, branch or author makes another pull request one, and a commit somebody adds ends the exemption.
 17. The light checks of such a head start without a review, by the hub's own dispatch, so they can turn green while every model provider is down.
     The hub builds the facts the dispatch decides on for every pull request a measuring run wrote (amendment of 2026-12-30, [#4486](https://github.com/DFXswiss/agent/pull/4486)): before, only a task, a review, a merge request or a release made them due, so no check ever started.
@@ -335,6 +350,13 @@ The job `measuring.renew` does so every five minutes (`agent_hub.measuring.renew
   With 24 hours a whole day and night lie before the expiry, of which a small run and its pull request take about 2 hours (an assumption).
   The pages still mark a row as soon too old from 12 hours before its end on.
 - Nothing starts for a row that is renewed already: while a run of the repository is under way, while the run of an open window is still to start, while its fresh result stands in an open pull request of a run or in one merged within the last hour, and while an open pull request is named as its repair.
+  A pull request of a run stands for a row only when its newest commit holds the row's new line (amendment of 2027-01-02, [#5619](https://github.com/DFXswiss/agent/pull/5619)).
+  The hub keeps with the run which rows that commit does not hold (`measuring_run.left_out`), so such a row gets its next run and is not named as waiting for the merge.
+  Among them are the rows only an earlier run has that no longer counts for the pull request (point 7).
+  They are all rows a run of the pull request has a new line for but for those the lists got, so also a row whose line did not fit when the commit was written and would fit develop's list later.
+  When the hub writes a commit, for a new run or anew, these rows of the new commit count from the moment GitHub moved the branch to it; until then those of the commit before do.
+  The text of the pull request has no part in it: a new run belongs to the open pull request from that moment on, also when GitHub refuses the text until the run fails (`measuring_run.number`), and the next run keeps its rows.
+  The hub asks for the head of the branch at the begin of every pass and once more before such a run fails, so a move whose answer was lost counts as well.
 - A row is left to the coming night only when it ends at least 36 hours after the window opens: the last limit of a run, 24 hours, within which its results are entered however slow the devices are, and 12 hours for the merge.
   So at the default no row is left to a night that has not begun; that needs a lead time above 36 hours.
 - From 04:45 on the night takes over from a renewal that still runs: it ends that run and measures its rows with all the others, once its own run can start, and the run it ended counts as no try of its rows.

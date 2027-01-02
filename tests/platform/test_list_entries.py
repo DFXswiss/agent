@@ -956,6 +956,80 @@ def test_a_failure_the_measuring_run_folds_never_hides_behind_an_overrun(tmp_pat
     assert entries.merged(TESTS, base | {"a": ran(20, "fail")}, task).rows["a"] == ran(20, "fail", UNTIL)
 
 
+@pytest.mark.parametrize("beside", [False, True], ids=["file", "entry"])
+@pytest.mark.parametrize(
+    ("first", "second", "kept"),
+    [("OVER", "", False), ("TASK", "", True), ("", "", True), ("OVER", "TASK", True), ("OVER", "OVER", False)],
+)
+def test_a_newer_failure_that_repeats_the_time_of_an_overrun_counts(
+    first: str, second: str, kept: bool, beside: bool
+) -> None:
+    """Whoever carried the time onto the failure said no reason for it, so the one of the overrun is all there is. A
+    task among the reasons of that time holds the failure as well, and so does a time from before the reasons."""
+    why = {"OVER": OVER, "TASK": TASK, "": ""}
+    files = {
+        file(6): entries.text_of(TESTS, MARK, {"a": ran(5, "fail", UNTIL)}, {"a": why[first]}),
+        file(11): entries.text_of(TESTS, MARK, {"a": ran(10, "fail", UNTIL)}, {"a": why[second]}),
+    }
+    newer = {"a": ran(20, "fail", UNTIL)}
+    base = {} if beside else newer
+    found = entries.merged(TESTS, base, files | ({file(21): text(TESTS, **newer)} if beside else {}))
+    assert found.rows["a"] == ran(20, "fail", UNTIL if kept else "")
+    if not kept:  # without these entries the time would hold the failure again
+        assert {name for name, content in files.items() if OVER in content} <= found.used
+
+
+@pytest.mark.parametrize("folded", [10, 20], ids=["the run of the task", "a newer failure"])
+def test_a_task_beside_an_overrun_of_the_same_time_holds_while_the_folder_is_tidied(
+    tmp_path: Path, folded: int
+) -> None:
+    """The measuring run writes the failure with the time into the file, which says no reason. The short line of the
+    task stays as long as the long one of the overrun does."""
+    made = Tests(tmp_path)
+    for name, minutes, why in ((file(6), 5, LONG_OVER), (file(11), 10, TASK)):
+        content = entries.text_of(TESTS, MARK, {"a": ran(minutes, "fail", UNTIL)}, {"a": why})
+        (entries.folder(made.file) / name).write_text(content, encoding="utf-8")
+    assert made.held()["a"] == ran(10, "fail", UNTIL)
+    results.store(made.file, results.file_rows(made.file) | {"a": results.Run(*ran(folded, "fail", UNTIL))})
+    for minutes in (25, 26, 27):
+        made.renew("b", minutes)
+        assert made.held()["a"] == ran(folded, "fail", UNTIL)
+        said = "".join(entries.held(made.file).values())
+        assert (TASK in said, LONG_OVER in said) == (True, True)
+    made.renew("a", 30, bad=True)
+    assert made.held()["a"] == ran(30, "fail", UNTIL)
+    made.renew("a", 40)
+    assert made.held()["a"] == ran(40)
+
+
+@pytest.mark.parametrize(
+    ("before", "limit", "kept"),
+    [
+        ("185.5", 500.0, False),  # over the former bound when its time was set, and within its maximum now
+        ("630.0", 900.0, False),  # somebody raised the maximum since
+        ("630.0", 500.0, True),
+        ("100.0", 500.0, True),  # never an overrun: whoever ignored the row meant what comes after it
+    ],
+)
+def test_the_time_of_an_overrun_the_row_has_left_holds_no_later_one(before: str, limit: float, kept: bool) -> None:
+    form = TIMES.limited({"a": limit})
+    held, newer = ((ms, ran(minutes)[0], "") for ms, minutes in ((before, 5), ("950.0", 20)))
+    ignored = {"a": (*held[:-1], UNTIL)}
+    expected = (*newer[:-1], UNTIL if kept else "")
+    assert entries.merged(form, ignored, {file(21): text(TIMES, a=newer)}).rows["a"] == expected
+    assert entries.merged(form, {"a": newer}, {file(6): text(TIMES, **ignored)}).rows["a"] == expected
+
+
+def test_a_time_that_has_come_in_the_list_file_ends_what_an_older_entry_says() -> None:
+    """So the hub writes it with a failure in place of the good run that had ended the time (ADR-2852 point 8)."""
+    older = {file(6): text(TESTS, a=ran(5, "fail", UNTIL))}
+    assert entries.merged(TESTS, {"a": ran(20, "fail")}, older).rows["a"] == ran(20, "fail", UNTIL)
+    ended = {"a": ran(20, "fail", ran(20)[0])}
+    assert entries.merged(TESTS, ended, older).rows == ended
+    again = {file(31): text(TESTS, a=ran(20, "fail", UNTIL))}  # somebody ignores this failure
+    assert entries.merged(TESTS, ended, older | again).rows["a"] == ran(20, "fail", UNTIL)
+
+
 @pytest.mark.parametrize(("days", "kept"), [(2, True), (4, False)])
 def test_a_task_named_after_a_long_overrun_keeps_only_a_near_time_for_a_newer_run(
     tmp_path: Path, days: int, kept: bool

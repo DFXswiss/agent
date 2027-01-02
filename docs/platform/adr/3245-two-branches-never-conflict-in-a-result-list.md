@@ -5,6 +5,7 @@ It amends [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)
 [ADR-3037](3037-the-platform-merges-the-generated-lists-by-their-rows.md) stays for the lists of other repositories and for branches from before this decision.
 Amended by [ADR-3374](3374-a-new-ignore-of-a-test-row-names-its-repair-task.md) (2026-12-27): the first field of a line may name a task or an overrun beside the mark, an entry with tasks whose times have all come is tidied although its lines are long, and a time given for an overrun counts for its run alone (points 4 and 5).
 Amended on 2026-12-30 ([#4536](https://github.com/DFXswiss/agent/pull/4536)): a row that came back holds the run of the CSV file again when that is its value of production (points 3 and 6).
+Amended on 2027-01-02 ([#5619](https://github.com/DFXswiss/agent/pull/5619)): an ignored time never holds a newer failure of another kind than the one it was given for (point 3).
 Amended on 2027-01-02 ([#5718](https://github.com/DFXswiss/agent/pull/5718)): the first line of a new entry has random characters behind its mark, because git took a removed entry and a new one for one renamed file by the chance of its hash alone, and two branches then did conflict (points 4 and 5).
 Amended on 2027-01-02 ([#5797](https://github.com/DFXswiss/agent/pull/5797)): each line of a new entry has its own random characters, because all of them behind the mark of the first line made that field longer than a CSV reader takes once an entry had some hundred long lines (point 4).
 Amended on 2027-01-02 ([#5863](https://github.com/DFXswiss/agent/pull/5863)): all entries of one call have the time of the call in their names and marks in ascending order, because a later second for a later entry took a run of that second for an older one, and pieces of an entry that are the same count as one (points 1 and 4).
@@ -47,6 +48,18 @@ The rows of one call are several entries where their lines are more than 65,536 
    A bad run leaves it and repeats it in its own line, so an older good run of another branch does not take it back.
    For the same reason a time taken back by hand comes back with a newer bad run that another branch entered while the row was still ignored.
    Whoever still wants the row to count then takes it back once more; until then every check names it as ignored.
+   A time never holds a newer failure of another kind than the one it was given for (amendment of 2027-01-02, [#5619](https://github.com/DFXswiss/agent/pull/5619)); every reader decides that from the rows and entries alone:
+   - One given for an overrun of a test run ([ADR-3374](3374-a-new-ignore-of-a-test-row-names-its-repair-task.md) point 2) holds no newer run, also when that run repeats the time and no line names a task for it.
+   - One of a response time that was an overrun, over 100 ms, and is within the maximum of its row by now holds no later overrun.
+     A response time of 100 ms or less was never an overrun: whoever ignored its row meant what comes after it, so that time stays until it comes.
+     Where the line of the later overrun itself repeats that time, a reader takes it as set for this run and the row is ignored: a response time names no reason, so the line of a person who ignores the new overrun until the same time looks the same.
+     So whoever enters a run leaves the time out: `scripts/response_times.py` does, and the hub takes it off the line of a repository whose script carried it.
+
+   In the CSV file `ignored_until` may hold a time that is not after the row's own run (amendment of 2027-01-02, [#5619](https://github.com/DFXswiss/agent/pull/5619)).
+   It is no ignore: the nightly measuring run writes it with a bad run in the place of a good one, to end a time an older entry still says ([ADR-2852](2852-the-hub-measures-develop-every-night.md) point 8).
+   It is the time of the run, or the end of the measuring run by the hub's own clock when that is earlier, so it has always come when it is written, whatever clock the test VM had.
+   It stays a time and is no word of its own, because every reader and every older release of the hub reads a time there, and would call a word unreadable and count the row as broken.
+   A person tells the two apart by the row itself: an ignore ends after the run, and this time is equal to the one in the column of the run or before it.
    `new` in that column gives a row that never ran, `gone` takes a row away.
    The row then stays gone, also when a branch that still had it renews it later or the measuring run writes it into the CSV file.
    Only an entry with `new` brings it back, and the scripts write one before the first run of such a row.

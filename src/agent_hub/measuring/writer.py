@@ -21,6 +21,7 @@ import base64
 import binascii
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Protocol
 
 from agent_hub.coordinator.writes import Coordination
@@ -34,8 +35,8 @@ from agent_hub.pulls import lists
 ROLE, OPERATION = "coordinator", "measuring.results"
 NOTHING_CHANGED = "nothing_changed"
 """The code of a run with nothing to propose: each of its rows is newer on develop, stands there in a line nobody can
-read, is no longer in the list there, does not fit there, or came back without a sound new line
-(`agent_hub.measuring.publish.sound`)."""
+read, is no longer in the list there, does not fit there, has an ignore nobody can judge, or came back without a sound
+new line (`agent_hub.measuring.publish.sound`)."""
 
 
 class NotWritten(Exception):
@@ -76,10 +77,23 @@ class Written:
     text: str
 
 
-Text = Callable[[Mapping[str, tuple[str, ...]], Sequence[Change], Sequence[Change], Sequence[Change]], tuple[str, str]]
-"""Makes the title and the text of the pull request from the rows of each file that are newer on develop, from the
-changes no list takes (`rows.Carried.refused`), from those a line nobody can read holds back (`unreadable`) and from
-those of a row that is no longer in its list (`gone`)."""
+@dataclass(frozen=True)
+class Outcome:
+    """What became of the changes of a run in the lists of develop, over all files (`rows.Carried`): the rows that are
+    newer there by the path of their file, the changes no list takes, those a line nobody can read holds back, those of
+    a row that left its list, those whose ignore nobody can judge, and the lines the lists got."""
+
+    newer: Mapping[str, tuple[str, ...]]
+    refused: Sequence[Change] = ()
+    unreadable: Sequence[Change] = ()
+    gone: Sequence[Change] = ()
+    moved: Sequence[Change] = ()
+    entered: Sequence[Change] = ()
+
+
+Text = Callable[[Outcome], tuple[str, str]]
+"""Makes the title and the text of the pull request from what became of the changes; asked once, before the commit is
+kept (`Proposal.keep`)."""
 
 
 @dataclass(frozen=True)
@@ -89,14 +103,19 @@ class Proposal:
     own, whoever else could write one that looks the same, and can say what it holds. `refreshes` is the open pull
     request of a run that has ended: its new commit is then in the hub's record of pending refreshes, and is brought
     there as one that broke off is (`Repository.finish`), so the record is asked again before both writes. `ignored`
-    says by the name of a list what its rows are ignored until on develop, as the hub read it last."""
+    says by the name of a list what its rows are ignored until on develop, and which rows left it, as the hub read it
+    last. `ended` is the end of the run by the hub's own clock, the same in every pass, so a repeated one writes the
+    same files. `moved` takes a new commit once GitHub confirmed that the branch is there, before the text of the pull
+    request is written."""
 
     message: str
     text: Text
     commit: str | None
     keep: Callable[[str, str], None]
+    ended: datetime
     refreshes: int | None = None
     ignored: Mapping[str, Ignored] = field(default_factory=dict)
+    moved: Callable[[str], None] | None = None
 
 
 def _verified(commit: Mapping[str, Any]) -> bool:
@@ -157,16 +176,15 @@ class Repository:
 
     def write(self, standing: Standing, changes: Mapping[str, Sequence[Change]], proposal: Proposal) -> Written:
         """Write the commit and the pull request with the changed lines of each file (module docstring)."""
-        texts, newer, refused, unreadable, gone = self._carried(standing.base, changes, proposal.ignored)
-        out = sum(map(len, newer.values())) + len(refused) + len(unreadable) + len(gone)
-        if out == sum(map(len, changes.values())):
+        texts, outcome = self._carried(standing.base, changes, proposal)
+        if not outcome.entered:
             raise NotWritten(NOTHING_CHANGED)
         files = [{"path": path, "mode": "100644", "type": "blob", "content": text} for path, text in texts.items()]
         tree = str(self._ask("tree", "POST", "git/trees", json={"base_tree": standing.base, "tree": files})["sha"])
-        title, body = proposal.text(newer, refused, unreadable, gone)
+        title, body = proposal.text(outcome)
         commit = self._commit(standing, tree, proposal, body)
         if proposal.refreshes is not None:
-            self.finish(proposal.refreshes, commit, title, body)
+            self.finish(proposal.refreshes, commit, title, body, moved=proposal.moved)
             return Written(commit, proposal.refreshes, body)
         said = {"title": title, "body": body}
         if standing.number is not None:
@@ -175,37 +193,45 @@ class Repository:
         opened = self._ask("pull", "POST", "pulls", json={**said, "head": BRANCH, "base": BASE, "draft": False})
         return Written(commit, int(opened["number"]), body)
 
-    def finish(self, number: int, commit: str, title: str, body: str) -> None:
+    def finish(
+        self, number: int, commit: str, title: str, body: str, *, moved: Callable[[str], None] | None = None
+    ) -> None:
         """Bring the branch to `commit`, a commit of the hub's own that follows its head or is it already, and then
         write the text of the open pull request `number`. GitHub refuses the first step when somebody else's commit is
         the head or the branch is gone, so no text is ever written for another head, and nothing is read for it. The
-        provider looks at the hub's record before each step and refuses it when no such refresh is pending."""
+        provider looks at the hub's record before each step and refuses it when no such refresh is pending. `moved`
+        takes the commit between the two steps, when GitHub confirmed that the branch is there."""
         self.client.recover(commit, number)
         self._move(commit)
+        if moved is not None:
+            moved(commit)
         self._ask("pull", "PATCH", f"pulls/{number}", json={"title": title, "body": body})
 
     def _carried(
-        self, base: str, changes: Mapping[str, Sequence[Change]], ignored: Mapping[str, Ignored]
-    ) -> tuple[dict[str, str], dict[str, tuple[str, ...]], list[Change], list[Change], list[Change]]:
-        """The text of each file with its changed lines on this head of develop, the rows that are newer there, the
-        changes a file does not take, those a line nobody can read holds back, and those of a row that left the file.
-        What the hub knows of the ignores (`ignored`) counts only while it is of exactly these files: an entry may have
-        taken one back since."""
-        texts, newer = {}, {}
-        refused: list[Change] = []
-        unreadable: list[Change] = []
-        gone: list[Change] = []
+        self, base: str, changes: Mapping[str, Sequence[Change]], proposal: Proposal
+    ) -> tuple[dict[str, str], Outcome]:
+        """The text of each file with its changed lines on this head of develop, and what became of every change. What
+        the hub knows of the ignores and of the rows that left a list (`Proposal.ignored`) counts only while it is of
+        exactly these files: an entry may have taken one back since."""
+        found, ended = {}, proposal.ended
         for path, lines in changes.items():
             name = lines[0].list
             held, entries, mark = self._list(name, path, base)
-            known = ignored.get(name)
-            until = known.until if known is not None and known.mark == mark else None
-            carried = carry(held, lines, entries=entries, ignored=until)
-            texts[path], newer[path] = carried.text, carried.newer
-            refused += carried.refused
-            unreadable += carried.unreadable
-            gone += carried.gone
-        return texts, newer, refused, unreadable, gone
+            known = proposal.ignored.get(name)
+            if known is not None and known.mark == mark:
+                found[path] = carry(held, lines, entries=entries, ended=ended, ignored=known.until, left=known.left)
+            else:
+                found[path] = carry(held, lines, entries=entries, ended=ended)
+        every = found.values()
+        outcome = Outcome(
+            newer={path: one.newer for path, one in found.items()},
+            refused=[change for one in every for change in one.refused],
+            unreadable=[change for one in every for change in one.unreadable],
+            gone=[change for one in every for change in one.gone],
+            moved=[change for one in every for change in one.moved],
+            entered=[change for one in every for change in one.entered],
+        )
+        return {path: one.text for path, one in found.items()}, outcome
 
     def _move(self, commit: str) -> None:
         """Move the branch forward to the commit, never by force."""
@@ -230,6 +256,8 @@ class Repository:
             self._ask("branch", "POST", "git/refs", json={"ref": f"refs/heads/{BRANCH}", "sha": commit})
         else:
             self._move(commit)
+        if proposal.moved is not None:
+            proposal.moved(commit)
         return commit
 
 

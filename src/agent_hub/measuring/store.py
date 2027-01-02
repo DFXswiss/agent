@@ -23,6 +23,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 import psycopg
+from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.measuring import rules
@@ -92,17 +93,15 @@ class Report:
 @dataclass(frozen=True)
 class Change:
     """A line of a list as the measured commit has it (`was`) and as the repository's script wrote it (`becomes`).
-    `measured` is whether its duration is the one the VM that measured the row reported
-    (`agent_hub.measuring.publish.marked`).
-    `good` is what the line the list gets has to be by the maximum it has there, None where the VM reported the value
-    itself (`agent_hub.measuring.publish.changes`); the hub stores neither."""
+    `judged` is the duration in ms the maximum of the line the list gets is held against, beside the one the line says:
+    both are within it or both are over it (`agent_hub.measuring.publish.judged`). None where nobody said one, as for a
+    test run: then that line is good exactly when `becomes` is. The hub does not store it."""
 
     list: str
     entry: str
     was: str
     becomes: str
-    measured: bool = False
-    good: bool | None = None
+    judged: float | None = None
 
 
 @dataclass(frozen=True)
@@ -466,38 +465,82 @@ def settle(connection: Connection, now: datetime) -> list[UUID]:
     return [run[0] for run in runs]
 
 
-def wrote(connection: Connection, run_id: UUID, commit_sha: str) -> None:
-    """Keep the commit the hub wrote for a run whose pull request is not there yet, so that the next pass knows it
-    (`writer.Proposal`)."""
+LeftOut = Mapping[str, Sequence[str]]
+"""The rows a pull request does not hold although a run of it has a new line for them, by the name of their list."""
+
+
+def wrote(connection: Connection, run_id: UUID, commit_sha: str, left_out: LeftOut) -> None:
+    """Keep the commit the hub wrote for a run that has not ended, before the branch moves to it, so that the next pass
+    knows it (`writer.Proposal`). `left_out` are the rows it does not hold, which count from `on_branch` on."""
     connection.execute(
-        "UPDATE hub.measuring_run SET commit_sha = %s WHERE id = %s AND state = 'publishing'", (commit_sha, run_id)
+        "UPDATE hub.measuring_run SET commit_sha = %s, left_next = %s WHERE id = %s AND state = 'publishing'",
+        (commit_sha, _kept(left_out), run_id),
     )
 
 
 def published(
-    connection: Connection, run_id: UUID, commit_sha: str, number: int, now: datetime, *, text: str, again: datetime
+    connection: Connection,
+    run_id: UUID,
+    commit_sha: str,
+    number: int,
+    now: datetime,
+    *,
+    text: str,
+    again: datetime,
+    left_out: LeftOut | None = None,
 ) -> bool:
     """The hub wrote the commit and the pull request of the run; False when the run does not wait for them. The `text`
-    of the pull request is kept to be sent once more from `again` on (`told`)."""
+    of the pull request is kept to be sent once more from `again` on (`told`), and `left_out` are the rows of this and
+    the earlier runs of the pull request the commit does not hold (`publish.carried`)."""
     done = connection.execute(
         "UPDATE hub.measuring_run SET state = %s, commit_sha = %s, number = %s, ended_at = %s, text_sha = %s,"
-        f" open_text = %s, text_again_at = %s WHERE id = %s AND state = 'publishing' {_STOOD}",
-        (rules.DONE, commit_sha, number, now, commit_sha, text, again, run_id),
+        " open_text = %s, text_again_at = %s, left_out = %s, left_next = NULL"
+        f" WHERE id = %s AND state = 'publishing' {_STOOD}",
+        (rules.DONE, commit_sha, number, now, commit_sha, text, again, _kept(left_out), run_id),
     )
     _ended_still(connection, done, run_id, now)
     return done.rowcount == 1
 
 
-def refreshed(connection: Connection, run_id: UUID, commit_sha: str, text: str, *, follows: str, base: str) -> bool:
+def _kept(left_out: LeftOut | None) -> Jsonb | None:
+    return None if left_out is None else Jsonb({name: list(entries) for name, entries in left_out.items()})
+
+
+def refreshed(
+    connection: Connection,
+    run_id: UUID,
+    commit_sha: str,
+    text: str,
+    *,
+    follows: str,
+    base: str,
+    left_out: LeftOut | None = None,
+) -> bool:
     """Keep the newer commit the hub wrote for the open pull request of an ended run, before the branch moves to it: by
     it the pull request stays the hub's own (`agent_hub.prflow.measured`). `follows` is the head of the branch it
     follows and `base` the head of develop it is written on; `text`, what the pull request has to say of exactly this
-    commit, is open until `told`. False, and nothing kept, when the run no longer has `follows` as its commit: another
-    pass kept one meanwhile, and the branch may be there already."""
+    commit, is open until `told`, and `left_out` are the rows this commit does not hold (`published`), which count from
+    `on_branch` on. False, and nothing kept, when the run no longer has `follows` as its commit: another pass kept one
+    meanwhile, and the branch may be there already."""
     done = connection.execute(
         "UPDATE hub.measuring_run SET commit_sha = %s, follows_sha = %s, text_base = %s, text_sha = %s, open_text = %s,"
-        " text_again_at = NULL WHERE id = %s AND state = 'done' AND commit_sha = %s",
-        (commit_sha, follows, base, commit_sha, text, run_id, follows),
+        " text_again_at = NULL, left_next = %s WHERE id = %s AND state = 'done' AND commit_sha = %s",
+        (commit_sha, follows, base, commit_sha, text, _kept(left_out), run_id, follows),
+    )
+    return done.rowcount == 1
+
+
+def on_branch(connection: Connection, run_id: UUID, commit_sha: str, number: int) -> bool:
+    """GitHub has this commit at the head of the branch, so it is that of the open pull request `number`, whatever
+    becomes of its text: the run belongs to that pull request, also when it fails afterwards, and the rows `wrote` or
+    `refreshed` kept with the commit are now those the pull request does not hold. False when nothing changed: a pass
+    before did it already, or the run has a newer commit by now. An earlier version of the hub kept no rows with its
+    commit, which then changes nothing."""
+    done = connection.execute(
+        "UPDATE hub.measuring_run SET left_out = coalesce(left_next, left_out), left_next = NULL, number = %s"
+        " WHERE id = %s AND commit_sha = %s"
+        " AND (left_next IS NOT NULL OR (left_out IS NOT NULL AND number IS DISTINCT FROM %s))",
+        (number, run_id, commit_sha, number),
     )
     return done.rowcount == 1
 
@@ -520,8 +563,8 @@ def told(connection: Connection, run_id: UUID, commit_sha: str, now: datetime, a
 
 
 def unpublished(connection: Connection, run_id: UUID, reason: str, now: datetime) -> bool:
-    """The hub gave up writing the pull request of the run, which fails and so holds no later start; its results stay.
-    False when the run does not wait for it."""
+    """The hub gave up writing the pull request of the run, which fails and so holds no later start; its results stay,
+    and so does the pull request whose branch has its commit (`on_branch`). False when the run does not wait for it."""
     failed = connection.execute(
         "UPDATE hub.measuring_run SET state = %s, reason = %s, ended_at = %s WHERE id = %s AND state = 'publishing'"
         f" {_STOOD}",

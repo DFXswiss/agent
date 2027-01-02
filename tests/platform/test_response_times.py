@@ -505,6 +505,14 @@ def test_a_measurement_within_its_maximum_takes_the_time_back(tmp_path: Path, ms
     assert text == held
 
 
+@pytest.mark.parametrize(("before", "until"), [("185.5", ""), ("500.0", ""), ("500.1", UNTIL), ("100.0", UNTIL)])
+def test_an_overrun_the_row_has_left_hands_its_time_to_no_later_one(tmp_path: Path, before: str, until: str) -> None:
+    """Over the former bound of 100 ms when its time was set, and within the maximum of the row now."""
+    held = HEADER + f"GET /v1/me,{before},{AT},{UNTIL}\n"
+    _, text, _ = run(tmp_path, held, line("2026-12-24T10:00:00Z", "GET", "/v1/me", "630.0"))
+    assert text == HEADER + f"GET /v1/me,630.0,2026-12-24T10:00:00.000Z,{until}\n"
+
+
 @pytest.mark.parametrize(
     ("maximum", "ms", "budget", "entered"),
     [
@@ -549,10 +557,10 @@ def test_a_flagged_request_is_entered_over_the_maximum_of_its_own_row_at_every_m
     tmp_path: Path, maximum: str, ms: str, entered: str
 ) -> None:
     """The hub names the maximum with ten digits and the duration with one decimal: the entered duration is over the
-    maximum the row itself says, so the log counts the request as over it and the row keeps its time."""
+    maximum the row itself says, so the log counts the request as over it and a row that was over it keeps its time."""
     fixed = f"{maximum},It waits."
     path = tmp_path / "response-times.csv"
-    path.write_text(FULL + f"GET /v1/me,860.9,{AT},{UNTIL},{fixed}\n", encoding="utf-8")
+    path.write_text(FULL + f"GET /v1/me,{entered},{AT},{UNTIL},{fixed}\n", encoding="utf-8")
     said = f"{ms} max_ms={float(maximum):.10g}"  # as `agent_hub.http.timing` writes both
     good = line("2026-12-24T09:59:59Z", "GET", "/v1/me", said)
     flagged = line("2026-12-24T10:00:00Z", "GET", "/v1/me", said, budget="over")

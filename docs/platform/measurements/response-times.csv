@@ -1843,6 +1843,10 @@ WORK hubfacts.due_renew,0,0,,500,
 
 WORK hubfacts.due_told,0,0,,500,
 
+WORK measuring.carried,0,0,,500,
+
+WORK measuring.changes,0,0,,500,
+
 WORK measuring.conflicts,0,0,,500,
 
 WORK measuring.pending,0,0,,500,
@@ -1850,6 +1854,8 @@ WORK measuring.pending,0,0,,500,
 WORK measuring.refreshed,0,0,,500,
 
 WORK measuring.told,0,0,,500,
+
+WORK measuring.tried,0,0,,500,
 
 WORK merge_owners.answer,0,0,,500,
 
@@ -1956,6 +1962,8 @@ WORK pulls.linked_tied,0,0,,500,
 WORK pulls.lives,0,0,,500,
 
 WORK pulls.open_history,0,0,,500,
+
+WORK pulls.red_entries,0,0,,500,
 
 WORK pulls.red_notices,0,0,,500,
 
