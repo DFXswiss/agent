@@ -92,9 +92,10 @@ pass writes the entries of its reviews alone into the view it kept (`review_afte
 The names are kept in memory only, at most `ASKED_MAX`. None is ever dropped: where more come, the next pass begins at
 once and goes through every pull request a name can stand for (`_Pass.everything`), the open ones and the ended ones
 with a kept view, in pages of `BATCH`, with what is named meanwhile before the next one. One whose own transaction
-failed, and one a pass that broke off did not reach, is named again at the end of that pass (`_Pass.close`) and decided
-with the next one, `RETRY_SECONDS` later at the latest. An event that changes for many pull requests whether their facts
-decide names none and calls `outdated`.
+failed, one a pass that broke off did not reach, and an ended one whose decision it did not end yet, is named again at
+the end of that pass (`_Pass.close`) and decided with the next one, `RETRY_SECONDS` later at the latest; that one also
+repeats a look of the ageing step that failed (`_LOOK_AGAIN`). An event that changes for many pull requests whether
+their facts decide names none and calls `outdated`.
 
 **When a pass begins** (`run`): the batch and the end of the ended decisions run once per `INTERVAL_SECONDS`, whatever
 woke the job. Between them a pass runs the ageing step and what `again` named alone: at once after `again`, when the
@@ -570,6 +571,9 @@ _monotonic = time.monotonic
 """The clock of the spacing and of the batch (a test replaces it)."""
 _OUTDATED = [False]
 """Whether `outdated` woke the job and no pass began since (under `_ASKED_LOCK`)."""
+_LOOK_AGAIN = [False]
+"""Whether a look of the ageing step failed and no pass began since (`_Pass.unseen`, under `_ASKED_LOCK`): apart from
+`_OUTDATED`, since no wake came with it, so an `outdated` meanwhile still begins its pass at once."""
 _BEGAN = [-SPACING_SECONDS]
 """When the last pass began, by `_monotonic` (under `_ASKED_LOCK`)."""
 NO_LOOK: tuple[float, datetime | None] = (float("-inf"), None)
@@ -1039,22 +1043,33 @@ def _marked(what: str, repo_id: UUID, number: int, view: Mapping[str, Any]) -> J
     return None if marked is None else Jsonb(marked)
 
 
+class _Unfinished(Exception):
+    """A look failed after batches it had committed: what those marked and found, which no later look finds again."""
+
+    def __init__(self, count: int, found: list[tuple[UUID, int]]) -> None:
+        super().__init__(f"{count} views were marked and {len(found)} pull requests found before it")
+        self.count, self.found = count, found
+
+
 def age(pool: Any, now: datetime) -> tuple[int, list[tuple[UUID, int]]]:
     """The ageing step (module docstring): the number of views it stored as being read again, and the pull requests
     among them whose newer facts the hub already keeps. `AGED_BATCH` views per transaction, which reads them, marks them
     in one statement and ends; after it the frame `pulls` tells their pages. Each batch begins after the key of the one
-    before, so the step always ends."""
+    before, so the step always ends. Where one fails, `_Unfinished` names what the ones before it did."""
     oldest, after, count = now - timedelta(seconds=hubfacts.MAX_AGE_S), FIRST, 0
     renewed: list[tuple[UUID, int]] = []
     while True:
         keys = {"oldest": oldest, "repo": after[0], "number": after[1], "most": AGED_BATCH}
         marked = 0
-        with transaction(pool) as connection:
-            rows = connection.execute(_AGED, keys).fetchall()
-            if rows:
-                views = [_marked("aged view", row[0], row[1], row[3]) for row in rows]
-                params = ([row[0] for row in rows], [row[1] for row in rows], [row[2] for row in rows], views)
-                marked = connection.execute(_MARK_AGED, params).rowcount
+        try:
+            with transaction(pool) as connection:
+                rows = connection.execute(_AGED, keys).fetchall()
+                if rows:
+                    views = [_marked("aged view", row[0], row[1], row[3]) for row in rows]
+                    params = ([row[0] for row in rows], [row[1] for row in rows], [row[2] for row in rows], views)
+                    marked = connection.execute(_MARK_AGED, params).rowcount
+        except Exception as error:
+            raise _Unfinished(count, renewed) from error
         if marked:
             frames.send({row[5] for row in rows})
         count += marked
@@ -1082,22 +1097,24 @@ def _readable(
     repository changed (`_READABLE`), for the pass to decide. Before that, each view of the very same facts is stored
     unmarked, `AGED_BATCH` per transaction in one statement, and the frame `pulls` tells their pages: so all pages of a
     repository follow the event within a second however long its decisions take (KONZEPT E-105). `ages` gets the time of
-    the facts of the restored views after their commit."""
+    the facts of the restored views after their commit. Where a batch fails, `_Unfinished` names what the ones before it
+    found."""
     oldest, after = now - timedelta(seconds=hubfacts.MAX_AGE_S), FIRST
+    before = partial(_restored, now=now, records=records)
     found: list[tuple[UUID, int]] = []
     while True:
         keys = {"oldest": oldest, "repo": after[0], "number": after[1], "most": AGED_BATCH}
         restored = 0
-        with transaction(pool) as connection:
-            rows = connection.execute(_READABLE, keys).fetchall()
-            made = [
-                (row, _for_page("restored view", str(row[0]), row[1], partial(_restored, row, now, records=records)))
-                for row in rows
-            ]
-            views = [(row, view) for row, view in made if view is not None]
-            if views:
-                params = (*([row[at] for row, _view in views] for at in (0, 1, 2)), [view for _row, view in views])
-                restored = connection.execute(_MARK_AGED, params).rowcount
+        try:
+            with transaction(pool) as connection:
+                rows = connection.execute(_READABLE, keys).fetchall()
+                made = [(row, _for_page("restored view", str(row[0]), row[1], partial(before, row))) for row in rows]
+                views = [(row, view) for row, view in made if view is not None]
+                if views:
+                    params = (*([row[at] for row, _view in views] for at in (0, 1, 2)), [view for _row, view in views])
+                    restored = connection.execute(_MARK_AGED, params).rowcount
+        except Exception as error:
+            raise _Unfinished(0, found) from error
         if restored:
             frames.send({row[4] for row, _view in views})
             if ages is not None:
@@ -1230,9 +1247,9 @@ def _name(keys: Iterable[tuple[UUID, int]]) -> None:
 
 
 def _left() -> bool:
-    """Whether a name waits for the next pass."""
+    """Whether a name or a look that failed waits for the next pass."""
     with _ASKED_LOCK:
-        return bool(_ASKED) or _EVERY[0]
+        return bool(_ASKED) or _EVERY[0] or _LOOK_AGAIN[0]
 
 
 def _overrun() -> bool:
@@ -1261,7 +1278,8 @@ def outdated() -> None:
 def _asked(*, begins: bool = True) -> tuple[list[tuple[UUID, int]], bool]:
     """The pull requests `again` named since the last call, taken, and whether every view is to be looked at because of
     `outdated`: taken too when a pass `begins`, else, in a running one, `SPACING_SECONDS` after the last such look at
-    the earliest, so a stream of events costs no look each."""
+    the earliest, so a stream of events costs no look each. A pass that begins also repeats a look that failed
+    (`_LOOK_AGAIN`)."""
     with _ASKED_LOCK:
         found = sorted(_ASKED)
         _ASKED.clear()
@@ -1269,6 +1287,8 @@ def _asked(*, begins: bool = True) -> tuple[list[tuple[UUID, int]], bool]:
         if begins or look:
             _OUTDATED[0] = False
             _BEGAN[0] = _monotonic()
+        if begins:
+            look, _LOOK_AGAIN[0] = look or _LOOK_AGAIN[0], False
     return found, look
 
 
@@ -1278,8 +1298,8 @@ def run(context: Any) -> dict[str, int]:
     what is left of `SPACING_SECONDS` since the last look, so the time the decisions or a statement took is no wait on
     top. The times are read before the first pass of the process and after every other one, unless a view aged
     already: then the next pass begins with its look. A view stored meanwhile (`stored`) begins the next pass sooner.
-    After a failure - of this pass, or of a pull request it keeps the name of - the next one begins `RETRY_SECONDS`
-    later at the latest."""
+    After a failure - of this pass, of a look or of a pull request it keeps the name of - the next one begins
+    `RETRY_SECONDS` later at the latest."""
     on, knew = context.config.features.enabled(E93_AGENT_DB_AUTHORITY), _KNOWN[0]
     with _ASKED_LOCK:
         _BEGINS[0] = float("-inf")
@@ -1323,6 +1343,8 @@ class _Pass:
         self.owed: dict[tuple[UUID, int], None] = {}
         """Those an event named or the ageing step found, until they are decided: what is left at the end of the pass is
         named again (`close`). Nothing else would find one again: its view is marked already, or it ended."""
+        self.ending: set[tuple[UUID, int]] = set()
+        """Those of `owed` that are not open any more: they stay owed until the end of their decision is committed."""
 
     def close(self) -> None:
         """The end of the pass, also of one that broke off: the pages of what it committed are told, and the names it
@@ -1333,25 +1355,35 @@ class _Pass:
     def age(self, *, look: bool) -> list[tuple[UUID, int]]:
         """The ageing step, whose failure never stops the decisions; the pull requests to decide after it: those beside
         newer facts and, with `look`, those whose facts can decide again. Views that aged while it ran are looked at
-        before anything else follows, so none waits for a decision or a statement after a look as well."""
+        before anything else follows, so none waits for a decision or a statement after a look as well. What a step that
+        failed had found before is decided too, and the next pass repeats it (`unseen`)."""
         found = self._looked()
         if look:
             try:
                 records = self.switches.enabled(RECORDS_DECIDE)
                 ages = partial(_keep_age, clock=self.context.clock)
                 restored = _readable(self.context.pool, self.context.clock(), records=records, ages=ages)
-                self.owed |= dict.fromkeys(restored)
-                found += restored
-            except Exception:
+            except Exception as error:
                 LOG.exception("evaluation.decide restoring the stored views failed")
+                restored = self.unseen(error)[1]
+            self.owed |= dict.fromkeys(restored)
+            found += restored
             if _passed():
                 found += self._looked()
         return found
 
+    def unseen(self, error: Exception) -> tuple[int, list[tuple[UUID, int]]]:
+        """A look failed: the next pass looks at every view again (`_asked`), `RETRY_SECONDS` later at the latest. What
+        the batches before the failure marked and found."""
+        with _ASKED_LOCK:
+            _LOOK_AGAIN[0] = True
+        return (error.count, error.found) if isinstance(error, _Unfinished) else (0, [])
+
     def _looked(self) -> list[tuple[UUID, int]]:
         """Looks at every view until none aged since the last one began. Each takes out the times that had passed when
-        it began, at least the one that brought it, and adds none, so this ends."""
+        it began, at least the one that brought it, and adds none, so this ends; so does a look that failed."""
         found: list[tuple[UUID, int]] = []
+        failed = False
         while True:
             begins_at, now = _monotonic(), self.context.clock()
             with _ASKED_LOCK:
@@ -1360,14 +1392,14 @@ class _Pass:
             _LOOKED[0] = (begins_at, now)
             try:
                 aged, renewed = age(self.context.pool, now)
-            except Exception:
+            except Exception as error:
                 LOG.exception("evaluation.decide ageing of the stored views failed")
-                return found
+                failed, (aged, renewed) = True, self.unseen(error)
             if aged:
                 self.counted[AGED] = self.counted.get(AGED, 0) + aged
             self.owed |= dict.fromkeys(renewed)
             found += renewed
-            if not _passed():
+            if failed or not _passed():
                 return found
 
     def ahead(self) -> None:
@@ -1379,13 +1411,15 @@ class _Pass:
     def decide(self, key: tuple[UUID, int], *, named: bool = False) -> None:
         """Decide one pull request, `named` by an event, else by the ageing step or the cycle, in its own transaction,
         and tell its pages when that changed what they show, at most every `TELL_SECONDS`. Before it the ageing step
-        looks again when that is due (`_look_due`). A named one that failed stays owed (`owed`); the cycle comes to the
-        others again."""
+        looks again when that is due (`_look_due`). A named one that failed stays owed (`owed`), and one that is not
+        open any more until its decision ended (`ending`); the cycle comes to the others again."""
         if _look_due():
             self.renewed += self.age(look=False)
         changed: list[Decision] = []
         reviewed: UUID | None = None
         repo_id, number = key
+        named = named or key in self.owed  # the cycle may come to one that is still owed
+        self.ending.discard(key)
         try:
             with transaction(self.context.pool) as connection:
                 connection.execute(_DERIVED)
@@ -1396,7 +1430,10 @@ class _Pass:
                 if self.switches.enabled(RECORDS_DECIDE):
                     with transaction(self.context.pool) as connection:  # no cycle writes these again: it waits
                         reviewed = review_after_end(connection, repo_id, number, now)
-            self.owed.pop(key, None)
+                self.owed[key] = None
+                self.ending.add(key)
+            else:
+                self.owed.pop(key, None)
         except Exception:  # one pull request's failure never stops the pass
             LOG.exception("evaluation.decide repo=%s number=%d failed", repo_id, number)
             outcome, changed, reviewed = "failed", [], None
@@ -1451,6 +1488,19 @@ class _Pass:
             with _ASKED_LOCK:
                 _EVERY[0] = True
             raise
+
+    def end(self) -> None:
+        """Step 4 in a transaction of its own; after its commit the ended ones an event named are owed no longer
+        (`ending`), unless a full batch may have left some of them: then the next pass goes on."""
+        orgs: set[UUID] = set()
+        with transaction(self.context.pool) as connection:
+            ended = end(connection, self.context.clock(), orgs)
+        self.orgs |= orgs
+        if ended < ENDED_BATCH:
+            for key in self.ending:
+                self.owed.pop(key, None)
+        if ended:
+            self.counted[ENDED] = self.counted.get(ENDED, 0) + ended
 
     def tell(self) -> None:
         """Send the frame `pulls` of the organizations whose pages show something else since the last call, and begin
@@ -1516,9 +1566,4 @@ def _sweep(work: _Pass, named: Sequence[tuple[UUID, int]], *, batch: bool, look:
         if not work.renewed:
             break
     if batch or work.over:
-        over: set[UUID] = set()
-        with transaction(context.pool) as connection:
-            ended = end(connection, context.clock(), over)
-        work.orgs |= over
-        if ended:
-            work.counted[ENDED] = work.counted.get(ENDED, 0) + ended
+        work.end()

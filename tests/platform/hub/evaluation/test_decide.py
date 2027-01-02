@@ -39,6 +39,7 @@ from agent_hub.mergepolicy.inputs import KEY, config_subset
 from agent_hub.merging import freeze
 from agent_hub.merging.policy import Pinned
 from agent_hub.openpulls import jobs as openpulls
+from agent_hub.pulls.review_source import HOLD_JOB
 from agent_hub.registry import JOBS as JOB_POINT
 from agent_hub.registry import discover
 from tests.platform.hub.mergepolicy.corpus import HEAD, NOW, REPOS, feature_facts
@@ -63,6 +64,7 @@ def fresh_position() -> Iterator[None]:
         decide._ASKED.clear()
         decide._EVERY[0], decide._OUTDATED[0], decide._BATCH_AT[0] = False, False, 0.0
         decide._BEGAN[0] = -decide.SPACING_SECONDS
+        decide._LOOK_AGAIN[0] = False
         decide._LOOKED[0] = decide.NO_LOOK
         decide._BEGINS[0] = float("-inf")
         forget()
@@ -414,7 +416,7 @@ def test_what_the_pages_before_a_failed_one_committed_is_told(monkeypatch: pytes
         decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY), batch=False)
     assert decide._EVERY == [True]
     assert sent == [{ORG_ID}] * 4, "the named one, then the three pages of the open ones"
-    assert woken == [decide.HOLD_JOB] * 4
+    assert woken == [HOLD_JOB] * 4
 
 
 def test_a_pass_that_breaks_off_tells_what_it_committed_and_keeps_what_it_did_not_reach(
@@ -427,7 +429,7 @@ def test_a_pass_that_breaks_off_tells_what_it_committed_and_keeps_what_it_did_no
     pool.ended = None
     with pytest.raises(TypeError):
         decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY))
-    assert (decided, sent, woken) == ([42], [{ORG_ID}], [decide.HOLD_JOB])
+    assert (decided, sent, woken) == ([42], [{ORG_ID}], [HOLD_JOB])
     pool = FakePool([], {})
     pool.opened = None
     pool.aged = [(REPO_ID, 43, NOW, VIEW, True, ORG_ID)]
@@ -489,11 +491,83 @@ def test_after_a_failure_the_next_pass_begins_soon(monkeypatch: pytest.MonkeyPat
     with pytest.raises(TypeError):
         decide.run(context(pool, E93_AGENT_DB_AUTHORITY))
     assert waits[2:] == [(decide.JOB, decide.RETRY_SECONDS)]
-    assert decide._BEGINS == [at[0] + decide.RETRY_SECONDS], "a view stored meanwhile that ages sooner begins it"
+    assert decide._BEGINS[0] == at[0] + decide.RETRY_SECONDS, "a view stored meanwhile that ages sooner begins it"
     decide._AGES[:] = [at[0] + 2.0]
     with pytest.raises(TypeError):
         decide.run(context(pool, E93_AGENT_DB_AUTHORITY))
     assert waits[3:] == [(decide.JOB, 2.0)], "the view that ages first is not left waiting for the retry"
+
+
+@pytest.mark.parametrize("step", ["_AGED", "_READABLE"])
+def test_a_look_that_fails_after_a_batch_loses_nothing_of_it(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, step: str
+) -> None:
+    """Review 1 of #5439. Red before: the pull requests the first batch found were lost with the failure of the second,
+    and the look waited for the 60-second batch. It is repeated within `RETRY_SECONDS`, and no wake begins it."""
+    at, waits = [1000.0], list[float]()
+    monkeypatch.setattr(decide, "_monotonic", lambda: at[0])
+    monkeypatch.setattr(decide, "next_pass", lambda _name, seconds: waits.append(seconds))
+    monkeypatch.setattr(decide, "AGED_BATCH", 1)
+    frames_of(monkeypatch)
+    woken, decided = wakes_of(monkeypatch), telling(monkeypatch)
+    statement = getattr(decide, step)
+    rows = {
+        "_AGED": [(REPO_ID, 42, NOW, VIEW, True, ORG_ID)],
+        "_READABLE": [(REPO_ID, 42, NOW, None, ORG_ID, *(None,) * 11)],
+    }
+    broken = [True]
+
+    class Breaks(FakePool):
+        """The step finds one row, and its second batch fails while `broken`."""
+
+        @contextmanager
+        def connection(self) -> Iterator[Any]:
+            with super().connection() as inner:
+
+                def execute(sql: str, params: Any = None) -> Any:
+                    found = inner.execute(sql, params)
+                    if sql != statement:
+                        return found
+                    if params["number"] and broken[0]:
+                        raise RuntimeError("lost connection")
+                    return SimpleNamespace(fetchall=lambda: [] if params["number"] or not broken[0] else rows[step])
+
+                yield SimpleNamespace(transaction=inner.transaction, execute=execute)
+
+    decide._BATCH_AT[0], decide._OUTDATED[0] = at[0] + decide.INTERVAL_SECONDS, True
+    running = context(Breaks([], {}), E93_AGENT_DB_AUTHORITY)
+    decide.run(running)
+    assert "lost connection" in caplog.text
+    assert (decided, decide._ASKED, decide._LOOK_AGAIN, decide._OUTDATED) == ([42], {}, [True], [False])
+    assert waits == [pytest.approx(decide.RETRY_SECONDS)]
+    assert decide.JOB not in woken
+    broken[0] = False
+    at[0] += decide.RETRY_SECONDS
+    running.pool.asked.clear()
+    decide.run(running)
+    assert [sql for sql, _params in running.pool.asked if sql == decide._READABLE], "the whole look is repeated"
+    assert decide._LOOK_AGAIN == [False]
+    assert waits[1:] == [pytest.approx(decide.INTERVAL_SECONDS - decide.RETRY_SECONDS)]
+
+
+def test_an_ended_pull_request_stays_named_until_its_decision_ended(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #5439. Red before: its name was settled before the end of the ended decisions failed, so the next
+    pass, which ends them only where an event named one, left it to the 60-second batch. A full batch keeps it too."""
+    pool: Any = FakePool([], {}, ended=0)
+    key = (REPO_ID, 42)
+    decide._ASKED[key] = None
+    for ended, left in ((None, {key: None}), (decide.ENDED_BATCH, {key: None}), (1, {})):
+        pool.ended = ended
+        pool.asked.clear()
+        if ended is None:
+            with pytest.raises(TypeError):
+                decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY), batch=False)
+        else:
+            frames_of(monkeypatch)
+            counted = decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY), batch=False)
+            assert counted == {"not_open": 1, decide.ENDED: ended}
+        assert [sql for sql, _params in pool.asked].count(decide._END) == 1
+        assert left == decide._ASKED
 
 
 def test_a_new_review_record_begins_the_next_pass_with_its_pull_request(monkeypatch: pytest.MonkeyPatch) -> None:
