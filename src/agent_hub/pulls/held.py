@@ -59,6 +59,10 @@ TIED: LiteralString = (
 )
 """Whether every tie of a link of the group says the pull request `{pull}` (organization, repository, number); null
 where none of its links is tied."""
+TIES_OF: LiteralString = "(SELECT DISTINCT tr.org_id, tr.full_name, x.number" + _TIES + ")"
+"""The pull requests `(org_id, full_name, number)` the ties of the links of the group say, each once; no row where none
+of its links is tied. `TIED` of a pull request is null without a row here, true where every row is that pull request and
+false else - for a statement that asks it of many names of one group and reads the group's ties once."""
 TIED_APART: LiteralString = "(SELECT count(DISTINCT (tr.org_id, tr.full_name, x.number)) > 1" + _TIES + ")"
 """Whether the ties of the links of the group name more than one pull request."""
 TIED_PULL: LiteralString = (

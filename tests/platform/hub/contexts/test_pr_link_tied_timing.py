@@ -2,8 +2,10 @@
 (`agent_hub.pulls.held.TIE`), at the volume of `test_pr_link_pull_timing.seed`: 1000 tasks, 620 open links and 6000
 that ended, every link named in the clear, 20 involvement rows per link. On top of that seed the 20 repositories are
 core ones a reader keeps (`hub.core_repo`), 200 open links of closed tasks are marked same with a link that ended
-(`groups`), and every link has a watch row that names the pull request of its group's root, which `hub.core_pull_task`
-ties to the link's task - but the roots in `Tied.untied`, which stay without a tie.
+(`groups`) - in two distributions, each test once with either (`DISTRIBUTIONS`): 200 pairs, and one pull request of all
+200 links with one root, whose links each find 200 others -, and every link has a watch row that names the pull
+request of its group's root, which `hub.core_pull_task` ties to the link's task - but the roots in
+`Tied.untied`, which stay without a tie.
 
 - `WORK pulls.linked_tied`: the transactions of `agent_hub.pulls.linked` that read the ties of a group, each from its
   begin to the end of its commit - `spread` naming `SETTLE_MAX` links (`_SPREAD_FOUND`, `_SPREAD`), `settle` settling
@@ -21,6 +23,7 @@ from __future__ import annotations
 import contextlib
 import itertools
 import time
+from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -113,6 +116,14 @@ READ_MERGED = (
     "UPDATE hub.pr_link_pull SET state = 'merged', github_at = %s, read_at = %s WHERE wg_id = %s AND tag = ANY(%s)"
 )
 """The names `spread` stored, read as merged."""
+UNADOPTED = (
+    "DELETE FROM hub.pr_involvement i USING hub.task t WHERE t.id = i.task_id AND t.state <> 'closed'"
+    " AND i.wg_id = %s AND i.tag = ANY(%s)"
+)
+"""No open task watches the given links any more (the seed's adopted ones, `ADOPTED_EVERY`): as the test database's
+superuser, the hub's own role deletes no involvement row."""
+READ_OPEN = "UPDATE hub.pr_link_pull SET state = 'open' WHERE wg_id = %s AND number <= %s AND state = 'merged'"
+"""The names the seed gave the open links, read as open again: such a link is not settled."""
 ENDED_AGAIN = "UPDATE hub.pr_link_watch SET state = 'merged' WHERE wg_id = %s AND tag = ANY(%s)"
 """The ends a rename took back, stored again."""
 ROOTS = (
@@ -123,57 +134,83 @@ ROOTS = (
 """The states of the watch rows of the roots of the given links, each with its number."""
 
 
+DISTRIBUTIONS = ("pairs", "one group")
+"""How the 200 links marked same are spread (`tie`): each with a root of its own, or all of them with one root, so one
+pull request of 201 links, whose links each find 200 others where a pair finds one."""
+
+
 @dataclass(frozen=True)
 class Tied:
-    """The groups of `tie`: the tags of the 200 links marked same, those of them a member renames, and the roots of
-    every second of these, which no record of the hub ties to a pull request."""
+    """The groups of `tie`: the tags of the 200 links marked same, those of them a member renames, the roots of every
+    second of these, which no record of the hub ties to a pull request, and the root of each of the 200 links."""
 
     members: list[str]
     renamed: list[str]
     untied: list[str]
+    roots: dict[str, str]
+
+    def ends_taken_back(self) -> list[tuple[str, int]]:
+        """What `ROOTS` gives for `renamed` after a rename: `checking` for each link whose root has no tie and whose
+        group has no link that keeps the old name, so the root's end was taken back, and `merged` for each other one:
+        a root the hub's records tie to its pull request keeps its end, and so does the root of the one large group,
+        whose other links still say that pull request."""
+        stays = {self.roots[tag] for tag in self.members if tag not in self.renamed}
+        states = Counter(
+            "checking" if self.roots[tag] in self.untied and self.roots[tag] not in stays else "merged"
+            for tag in self.renamed
+        )
+        return sorted(states.items())
 
 
-def tie(checkpoints: Checkpoints, database: HubDatabase) -> Tied:
-    """The seed's repositories as core ones, 200 groups marked same (`groups`, their links unnamed), and for every link
-    a watch row with the pull request of its group's root, tied to the link's task (`TASKS_TIED`) but for the roots of
-    `Tied.untied`. The test's own SQL, run inside the marker of a fixture's setup."""
+def tie(checkpoints: Checkpoints, database: HubDatabase, distribution: str) -> Tied:
+    """The seed's repositories as core ones, 200 links marked same (`groups`, unnamed) as `distribution` says
+    (`DISTRIBUTIONS`), and for every link a watch row with the pull request of its group's root, tied to the link's
+    task (`TASKS_TIED`) but for the roots of `Tied.untied`. The test's own SQL, run inside the marker of a fixture's
+    setup."""
     scene, desk, now = checkpoints.scene, checkpoints.outbox.desk, checkpoints.outbox.hub.clock()
     members = sorted(groups(checkpoints, database))
+    marks = "SELECT tag, same_tag FROM hub.pr_link WHERE wg_id = %s AND tag = ANY(%s)"
+    if distribution == "one group":
+        one = min(str(root) for _tag, root in desk.rows(marks, scene.wg, members))
+        desk.execute("UPDATE hub.pr_link SET same_tag = %s WHERE wg_id = %s AND tag = ANY(%s)", one, scene.wg, members)
+        desk.execute("ANALYZE hub.pr_link")
+    roots = {str(tag): str(root) for tag, root in desk.rows(marks, scene.wg, members)}
+    groups_made = len(members) if distribution == "pairs" else 1
+    assert (sorted(roots), len(set(roots.values()))) == (members, groups_made)  # the affected tags and their groups
     renamed = members[: linked.NAMES_MAX]
-    rows = desk.rows("SELECT same_tag FROM hub.pr_link WHERE wg_id = %s AND tag = ANY(%s)", scene.wg, renamed[::2])
-    untied = sorted(str(row[0]) for row in rows)
+    untied = sorted({roots[tag] for tag in renamed[::2]})
     desk.execute(CORE_REPOS, scene.org, now, REPOS - 1)
     desk.execute(WATCHED, now, now, scene.wg)
     desk.execute(TASKS_TIED, scene.org, now, scene.wg, untied)
     assert desk.rows("SELECT count(*) FROM hub.pr_link_watch WHERE wg_id = %s", scene.wg) == desk.rows(
         "SELECT count(*) FROM hub.pr_link WHERE wg_id = %s", scene.wg
     )
-    return Tied(members, renamed, untied)
+    return Tied(members, renamed, untied, roots)
 
 
-@pytest.fixture
-def tied(checkpoints: Checkpoints, migrated_db: HubDatabase) -> Tied:
-    """The seed with every open link's pull request read as merged, then tied (`tie`)."""
+@pytest.fixture(params=DISTRIBUTIONS)
+def tied(checkpoints: Checkpoints, migrated_db: HubDatabase, request: pytest.FixtureRequest) -> Tied:
+    """The seed with every open link's pull request read as merged, then tied (`tie`), in each distribution."""
     task = checkpoints.outbox.session()[0]  # requests: never inside the marker of fixture setup
     with statement_budget.fixture_setup("tied"):
         seed(checkpoints, task)
         checkpoints.outbox.desk.execute("UPDATE hub.pr_link_pull SET state = 'merged' WHERE number <= %s", OPEN)
-        found = tie(checkpoints, migrated_db)
+        found = tie(checkpoints, migrated_db, str(request.param))
     quiet(migrated_db, *SEEDED, *KEPT)
     return found
 
 
-@pytest.fixture
-def closed(checkpoints: Checkpoints, migrated_db: HubDatabase) -> Tied:
-    """The seed with about every second ended link closed (`CLOSED`, `READ_BEFORE`), then tied (`tie`), and the
-    reader's open row of each closed link's pull request (`HELD_OPEN`)."""
+@pytest.fixture(params=DISTRIBUTIONS)
+def closed(checkpoints: Checkpoints, migrated_db: HubDatabase, request: pytest.FixtureRequest) -> Tied:
+    """The seed with about every second ended link closed (`CLOSED`, `READ_BEFORE`), then tied (`tie`) in each
+    distribution, and the reader's open row of each closed link's pull request (`HELD_OPEN`)."""
     task = checkpoints.outbox.session()[0]  # requests: never inside the marker of fixture setup
     desk, wg = checkpoints.outbox.desk, checkpoints.scene.wg
     with statement_budget.fixture_setup("closed"):
         seed(checkpoints, task)
         desk.execute(CLOSED, wg)
         desk.execute(READ_BEFORE)
-        found = tie(checkpoints, migrated_db)
+        found = tie(checkpoints, migrated_db, str(request.param))
         desk.execute(HELD_OPEN, SHA, SHA, SHA, wg)
     quiet(migrated_db, *SEEDED, *KEPT)
     return found
@@ -216,17 +253,34 @@ def test_the_transactions_of_the_link_job_with_tied_groups_are_measured(
 
     figures("spread naming 200 links of tied groups", spread, lambda: unname(migrated_db, wg, tied.members))
     assert set(named) == {linked.SETTLE_MAX}
+    # exactly the links marked same were named, each as the root of its group
+    as_root = (
+        "SELECT p.tag FROM hub.pr_link_pull p JOIN hub.pr_link l ON l.wg_id = p.wg_id AND l.epoch = p.epoch"
+        " AND l.tag = p.tag JOIN hub.pr_link_pull r ON r.wg_id = l.wg_id AND r.epoch = l.same_epoch"
+        " AND r.tag = l.same_tag WHERE p.wg_id = %s AND (p.org_id, p.repo, p.number) = (r.org_id, r.repo, r.number)"
+    )
+    assert sorted(str(row[0]) for row in desk.rows(as_root, wg)) == tied.members
 
-    # 2. `settle`: the named pull requests read merged, each link's name the one its group is tied to
+    # 2. `settle`: the named pull requests read merged, each link's name the one its group is tied to; the links
+    # marked same are the only ones to settle (no open task watches one, the other open links read open again)
+    with migrated_db.admin() as admin:
+        admin.execute(UNADOPTED, (wg, tied.members))
+    desk.execute(READ_OPEN, wg, OPEN)
     desk.execute(READ_MERGED, hub.clock(), hub.clock(), wg, tied.members)
     settled: list[int] = []
+    written: list[tuple[str, str]] = []
 
     def settle() -> None:
         with transaction(hub.pool) as connection:
-            settled.append(len(linked.settle(connection, hub.clock())))
+            found = linked.settle(connection, hub.clock())
+        settled.append(len(found))
+        written[:] = [(tag, state) for _wg, _epoch, tag, state in found]
 
     figures("settling 200 links, tied groups among them", settle, lambda: desk.execute(UNSETTLED, wg))
     assert set(settled) == {linked.SETTLE_MAX}
+    # the links settled: each once and as merged, and they are exactly the 200 links marked same
+    assert (len({tag for tag, _state in written}), {state for _tag, state in written}) == (len(written), {"merged"})
+    assert sorted(tag for tag, _state in written) == tied.members
 
     # 3. a member's rename of links whose old name put its end on the group's root: taken back where no tie holds it
     desk.execute(
@@ -262,8 +316,7 @@ def test_the_transactions_of_the_link_job_with_tied_groups_are_measured(
     def taken_back() -> None:
         assert found[-1]["named"] == len(tied.renamed)
         # the end of a root without a tie is taken back; a root the hub's records tie to its pull request keeps it
-        kept = len(tied.renamed) - len(tied.untied)
-        assert desk.rows(ROOTS, wg, tied.renamed) == [("checking", len(tied.untied)), ("merged", kept)]
+        assert desk.rows(ROOTS, wg, tied.renamed) == tied.ends_taken_back()
 
     figures("a member's rename of 50 links of tied groups", rename, old_names, taken_back)
 
@@ -285,10 +338,10 @@ def test_the_transactions_of_the_link_job_with_tied_groups_are_measured(
 
 
 class Timed:
-    """A connection of the job, each statement timed with its text."""
+    """A connection of the job, each statement timed with its text and kept with the number of its rows."""
 
-    def __init__(self, connection: Any, taken: list[tuple[float, str]]) -> None:
-        self._connection, self._taken = connection, taken
+    def __init__(self, connection: Any, taken: list[tuple[float, str]], rows: list[tuple[str, int]]) -> None:
+        self._connection, self._taken, self._rows = connection, taken, rows
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._connection, name)
@@ -298,6 +351,7 @@ class Timed:
         answer = self._connection.execute(*values, **named)
         text = values[0] if values and isinstance(values[0], str) else ""
         self._taken.append((time.perf_counter() - began, text))
+        self._rows.append((text, int(answer.rowcount)))
         return answer
 
 
@@ -305,12 +359,16 @@ class Pool:
     """The hub's pool, whose connections are `Timed`."""
 
     def __init__(self, pool: Any) -> None:
-        self._pool, self.taken = pool, list[tuple[float, str]]()
+        self._pool, self.taken, self.rows = pool, list[tuple[float, str]](), list[tuple[str, int]]()
 
     @contextlib.contextmanager
     def connection(self) -> Iterator[Any]:
         with self._pool.connection() as connection:
-            yield Timed(connection, self.taken)
+            yield Timed(connection, self.taken, self.rows)
+
+    def found(self, statement: str) -> list[int]:
+        """The number of rows of each run of `statement`."""
+        return [rows for text, rows in self.rows if text == statement]
 
     def of(self, statement: str) -> list[float]:
         """The seconds of each run of `statement`."""
@@ -341,6 +399,15 @@ def test_the_statements_of_the_link_states_with_tied_groups_are_measured(
     ended = "SELECT count(*) FROM hub.pr_link_state WHERE wg_id = %s AND state = 'ended' AND reason = 'closed'"
     [(stored,)] = desk.rows(ended, wg)
     assert stored >= linkstates.WALK, "more links stored as closed than a pass looks at again"
+    # the one pull request of all the links marked same was worked out in a batch of its own, the pairs in common ones
+    largest = max(pool.found(linkstates._facts_sql()))
+    print(f"the facts of the largest batch: {largest} links, {len(set(closed.roots.values()))} groups marked same")
+    assert (largest > linkstates.PASS_BATCH) == (len(set(closed.roots.values())) == 1)
+    rows = "SELECT count(*) FROM hub.pr_link_state WHERE wg_id = %s AND tag = ANY(%s)"
+    assert desk.rows(rows, wg, closed.members) == [(len(closed.members),)]
+    with hub.pool.connection() as connection:  # the test's own count of what the look would find without its limit
+        eligible = len(connection.execute(linkstates._REOPENED, {"most": len(keys)}, prepare=False).fetchall())
+    assert eligible > linkstates.WALK, "no more links opened again than a pass looks at"
 
     # a pass: the links that go on, and the look for the links opened again among the closed ones, whose pull request
     # the reader holds as open since before their end - so every one of them is found in every pass
@@ -348,7 +415,10 @@ def test_the_statements_of_the_link_states_with_tied_groups_are_measured(
     changed = linkstates.LinkStates()(SimpleNamespace(pool=pool, clock=lambda: now, config=CONFIG))
     reopened = pool.of(linkstates._REOPENED)
     assert len(reopened) == 1
-    measured(STATES, reopened[0], f"the look for the links opened again among {stored} closed ones")
+    assert pool.found(linkstates._REOPENED) == [linkstates.WALK]  # a full look, of more links than it takes
+    measured(
+        STATES, reopened[0], f"the look for {linkstates.WALK} of {eligible} links opened again, {stored} closed ones"
+    )
     facts = pool.of(linkstates._facts_sql())
     assert facts
     measured(STATES, max(facts), f"the facts of a batch in a pass, the slowest of {len(facts)} statements")

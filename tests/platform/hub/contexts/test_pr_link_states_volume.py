@@ -6,14 +6,17 @@ every open pull request crosses an age bound. The slowest statement is the row `
 with its wait for the job's locks, is the row `WORK contexts.link_writes_beside_fill`. And
 `POST /v1/device/pr-outcomes` with as many reported ends as a request may hold, each of a link with a stored row: the
 slowest request at the hub is the row `WORK pr_outcomes.page_at_volume`, the slowest statement or wait the row
-`WORK pr_outcomes.statement_at_volume`."""
+`WORK pr_outcomes.statement_at_volume`. And one pull request of `GROUP` links, all marked same: the job works it out
+with the statements of a pull request of two links, however many links it has, and the slowest of them is the row
+`WORK contexts.link_states_one_group`."""
 
 from __future__ import annotations
 
 import contextlib
 import threading
 import time
-from collections.abc import Iterator
+from collections import Counter
+from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -212,6 +215,88 @@ def test_full_reports_of_ends_in_a_large_workgroup(
     measured("pr_outcomes.page_at_volume", max(timer.seen), what)
     measured("pr_outcomes.statement_at_volume", longest.largest, f"of {len(kept)} shapes: {longest.shape.text[:60]!r}")
     print(f"storing the ends: median {sorted(storing)[len(storing) // 2]:.1f} ms, slowest {max(storing):.1f} ms")
+
+
+GROUP = 200
+"""The links of the one large pull request."""
+ONE_GROUP = "contexts.link_states_one_group"
+"""The row `WORK contexts.link_states_one_group` of the response times (`measured-work.csv` names the test)."""
+STATEMENTS = 19
+"""The statements of `linkstates.refresh` for one pull request asked by one of its links, at most: those that plan the
+batch, the snapshot with its facts and what its rows show, and the write with the figures."""
+
+
+class Named(Timed):
+    """A connection of the job, each statement timed and kept with its text."""
+
+    def __init__(self, connection: Any) -> None:
+        self.seconds, self.texts = list[float](), list[str]()
+        super().__init__(connection, self.seconds)
+
+    def execute(self, *values: Any, **named: Any) -> Any:
+        self.texts.append(values[0] if values and isinstance(values[0], str) else "")
+        return super().execute(*values, **named)
+
+
+def test_one_pull_request_of_200_links_takes_the_statements_of_one_of_two(checkpoints: Checkpoints, large: int) -> None:
+    """Two links marked as one pull request and `GROUP` links marked as another, each worked out by
+    `linkstates.refresh` as a pass of the job does it: asked by one link when its rows change and when nothing changes,
+    then asked by every link. The large pull request runs exactly the statements of the small one, so none of them runs
+    once per link; asked by every link, only the look for the links of the pull requests runs again, once per
+    `PASS_BATCH` links asked. The slowest statement for the large one is measured."""
+    hub, desk, scene = checkpoints.outbox.hub, checkpoints.outbox.desk, checkpoints.scene
+    wg, now = UUID(scene.wg), datetime.now(UTC)  # the seed's links are made at the database's time
+    linkstates.fill(SimpleNamespace(pool=hub.pool, clock=lambda: now, config=CONFIG))
+    assert stored(checkpoints, 0) == [(large,)]
+    going = "SELECT tag FROM hub.pr_link WHERE wg_id = %s AND outcome IS NULL AND linked_by IS NULL ORDER BY tag"
+    going += " LIMIT %s"
+    links = [str(row[0]) for row in desk.rows(going, scene.wg, GROUP + 2)]
+    assert len(links) == GROUP + 2
+    pair, group = links[:2], links[2:]
+    for members in (pair, group):  # the first link is the root of its pull request
+        marked = "UPDATE hub.pr_link SET same_epoch = 1, same_tag = %s WHERE wg_id = %s AND tag = ANY(%s)"
+        desk.execute(marked, members[0], scene.wg, members[1:])
+
+    def worked_out(asked: Sequence[str], what: str) -> tuple[int, list[str]]:
+        """The rows `refresh` changed for the links `asked`, and its statements."""
+        with hub.pool.connection() as connection:
+            job: Any = Named(connection)
+            keys = [(1, link) for link in asked]
+            changed, _ends = linkstates.refresh(job, wg, keys, now, CONFIG.device_online_seconds)
+        texts: list[str] = job.texts
+        print(f"{what}: {len(texts)} statements, {sum(job.seconds) * 1000:.1f} ms, {changed} rows changed")
+        slow = sorted(zip(job.seconds, texts, strict=True), reverse=True)[:3]
+        print("  the slowest:", [(round(seconds * 1000, 1), text[:70]) for seconds, text in slow])
+        if asked[0] == group[0]:
+            seconds, text = slow[0]
+            measured(ONE_GROUP, seconds, f"{what}: the slowest of {len(texts)} statements, {text[:60]!r}")
+        return int(changed), texts
+
+    # asked by one link: the rows change, the pull request counts once from now on
+    few, small = worked_out(pair[:1], "a pull request of 2 links, asked by one")
+    many, big = worked_out(group[:1], f"a pull request of {GROUP} links, asked by one")
+    assert (few > 0, many > 0) == (True, True)
+    assert big == small
+    assert len(big) <= STATEMENTS
+    assert stored(checkpoints, 0) == [(large - GROUP,)]  # 202 links, two pull requests
+    rows = "SELECT count(*) FROM hub.pr_link_state WHERE wg_id = %s AND tag = ANY(%s)"
+    assert desk.rows(rows, scene.wg, group) == [(GROUP,)]
+
+    # asked by one link again: nothing changes
+    few, small = worked_out(pair[:1], "a pull request of 2 links again")
+    many, big = worked_out(group[:1], f"a pull request of {GROUP} links again")
+    assert (few, many) == (0, 0)
+    assert big == small
+    assert len(big) <= STATEMENTS
+
+    # asked by every link: the plan looks for the links of the pull requests once per `PASS_BATCH` links asked
+    _few, each = worked_out(pair, "a pull request of 2 links, asked by both")
+    _many, every = worked_out(group, f"a pull request of {GROUP} links, asked by every one")
+    assert each == small
+    more = -(-GROUP // linkstates.PASS_BATCH) - 1
+    assert Counter(every) - Counter(big) == {linkstates._GROUPS: more}
+    assert Counter(big) - Counter(every) == {}
+    assert stored(checkpoints, 0) == [(large - GROUP,)]
 
 
 def test_members_write_beside_the_fill(checkpoints: Checkpoints, large: int) -> None:

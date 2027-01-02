@@ -1045,8 +1045,10 @@ _UNKEPT_OFF = _OFF_LINK.format(key="fl") + " AND fs.repo_id IS NULL WHERE fl.out
 _UNNAMED_OFF = _UNKEPT_OFF + _UNKNOWN_PULL
 """The link `fl` is set `off`, not `merged`, and nothing says which pull request it is: no name, no task link and no tie
 by its watch row."""
-_TIED_OR_UNNAMED_OFF = f"{_UNKEPT_OFF}((fl.epoch, fl.tag) = (fm.epoch, fm.tag) OR ({_UNKNOWN_PULL}))"
-"""`_UNNAMED_OFF` beside the tied link `fm`, which counts itself whatever its name says: the tie goes before the name
+_TIED_ITSELF_OFF = (
+    " JOIN hub.pr_link fl ON fl.wg_id = fm.wg_id AND fl.epoch = fm.epoch AND fl.tag = fm.tag" + _UNKEPT_OFF + "true"
+)
+"""The tied link `fm` itself is set `off` and not `merged`, whatever its name says: the tie goes before the name
 (`tie_allows`)."""
 _NAMED = (
     "hub.pr_link_pull fn JOIN hub.pr_link fm ON fm.wg_id = fn.wg_id AND fm.epoch = fn.epoch AND fm.tag = fn.tag"
@@ -1078,10 +1080,25 @@ TIE = held.TIE.format().replace("{newest}", _TIE_OF)
 """The pull request `(repo_id, number)` the link `g` is tied to (`held.TIE`)."""
 TIED_LINKS = held.TIED_LINKS.replace("{{newest}}", _TIE_OF)
 """The links tied to the pull request `{pull}`, with or without a name (`held.TIED_LINKS`)."""
-_SAME = f" JOIN hub.pr_link fl ON fl.wg_id = fm.wg_id AND ({_ROOT.format(a='fl')}) = ({_ROOT.format(a='fm')})"
+_GROUPS_OF = (
+    f"(SELECT DISTINCT fm.wg_id, {_ROOT.format(a='fm')} FROM {{links}}) fr(wg_id, root_epoch, root_tag)"
+    f" JOIN hub.pr_link fl ON fl.wg_id = fr.wg_id AND ({_ROOT.format(a='fl')}) = (fr.root_epoch, fr.root_tag)"
+)
+"""The links `fl` of the groups of the links `fm` of `{links}`, each group read once: many links of one group (every
+link of a pull request of 200 links has its name after `agent_hub.pulls.linked.spread`) are one group here and not one
+read of the group each - joined link by link, the 200 links named as a pull request met the 200 links of their group
+40,000 times for every link asked, 4.5 to 5.0 s for the 200 links of one call
+(`tests/platform/hub/automerge/test_links_one_group_timing.py`)."""
+_TIED = (
+    "WITH ft AS MATERIALIZED (SELECT tl.wg_id, tl.epoch, tl.tag, tl.same_epoch, tl.same_tag FROM "
+    + TIED_LINKS.format(pull="p")
+    + " tl)"
+)
+"""The links `ft` tied to the pull request `p`, their ties read once for both questions of `_MARKED_OFF`."""
 _MARKED_OFF = (
-    f"(EXISTS (SELECT 1 FROM {_NAMED}{_SAME}{_UNNAMED_OFF})"
-    f" OR EXISTS (SELECT 1 FROM {TIED_LINKS.format(pull='p')} fm{_SAME}{_TIED_OR_UNNAMED_OFF}))"
+    f"(EXISTS (SELECT 1 FROM {_GROUPS_OF.format(links=_NAMED)}{_UNNAMED_OFF})"
+    f" OR EXISTS ({_TIED} SELECT 1 FROM ft fm{_TIED_ITSELF_OFF}"
+    f" UNION ALL SELECT 1 FROM {_GROUPS_OF.format(links='ft fm')}{_UNNAMED_OFF}))"
 )
 """An unnamed link marked same as one named as the pull request `p`, or as one tied to it, or the tied one itself by its
 watch row alone, whatever its name says, is set `off`."""
@@ -1164,6 +1181,85 @@ GROUP_TIE = (
 )
 """The pull request of a link without a name or a tie of its own by the ties of the links marked same with it: nothing,
 and no tie read, for a link marked same with no other one."""
+_READ_ROOT = {"wg": "r.wg_id", "root": "(r.root_epoch, r.root_tag)"}
+
+
+def read_groups(asked: str) -> str:
+    """The `WITH` of a statement that reads many links `l` of `hub.pr_link` at once (`asked`: the condition that holds
+    for them): `named_pull`, the rows of `NAMED_PULL` of each of these links by its key, `group_tie`, the row of
+    `GROUP_TIE` of each of their groups by its root (`READ_NAMED_PULL`, `READ_GROUP_TIE`), and `links_off`, the pull
+    requests of these links for which `LINKS_OFF` holds (`READ_LINKS_OFF`). What holds for a group - the
+    name its links agree on, whether a tie contradicts a name, the pull request its ties say - is worked out once per
+    group and name and not once per link: the ties of a group are read for all its links, so asked for each of 200
+    links of one pull request they took 1.3 s (`tests/platform/hub/contexts/test_pr_link_tied_timing.py`)."""
+    root = "coalesce(l.same_epoch, l.epoch) AS root_epoch, coalesce(l.same_tag, l.tag) AS root_tag"
+    names = (
+        held.MEMBERS.format(**_READ_ROOT)
+        + " JOIN hub.pr_link_pull n ON n.wg_id = g.wg_id AND n.epoch = g.epoch AND n.tag = g.tag"
+    )
+    roots = "SELECT DISTINCT wg_id, root_epoch, root_tag FROM asked"
+    same_root = "d.wg_id = a.wg_id AND d.root_epoch = a.root_epoch AND d.root_tag = a.root_tag"
+    return (
+        # the links asked for, each with its group's root and its own name
+        f"WITH asked AS MATERIALIZED (SELECT l.wg_id, l.epoch, l.tag, l.task_id, {root}, n.tag IS NOT NULL AS named,"
+        " n.org_id,"
+        " n.repo, n.number FROM hub.pr_link l LEFT JOIN hub.pr_link_pull n ON n.wg_id = l.wg_id AND n.epoch = l.epoch"
+        f" AND n.tag = l.tag WHERE {asked}),"
+        # the one name the links of a group agree on, for the groups of the links without a name of their own
+        " agreed AS MATERIALIZED (SELECT r.wg_id, r.root_epoch, r.root_tag, min(n.org_id::text)::uuid AS org_id,"
+        f" min(n.repo) AS repo, min(n.number) AS number FROM ({roots} WHERE NOT named) r"
+        f" CROSS JOIN LATERAL (SELECT n.org_id, n.repo, n.number FROM {names}) n"
+        " GROUP BY r.wg_id, r.root_epoch, r.root_tag HAVING count(DISTINCT (n.org_id, n.repo, n.number)) = 1),"
+        # what each link says by a name: its own one, else the one of its group
+        " said AS MATERIALIZED (SELECT a.wg_id, a.epoch, a.tag, a.root_epoch, a.root_tag, a.org_id, a.repo, a.number"
+        " FROM asked a WHERE a.named UNION ALL SELECT a.wg_id, a.epoch, a.tag, a.root_epoch, a.root_tag, d.org_id,"
+        f" d.repo, d.number FROM asked a JOIN agreed d ON {same_root} WHERE NOT a.named),"
+        # the pull requests the ties of each group say, read once per group: a pull request of 200 links with a name
+        # of their own each has 200 names, and its ties read for each of them took 0.9 to 1.1 s for one call
+        " ties AS MATERIALIZED (SELECT r.wg_id, r.root_epoch, r.root_tag, z.org_id, z.repo, z.number"
+        " FROM (SELECT DISTINCT wg_id, root_epoch, root_tag FROM said) r CROSS JOIN LATERAL "
+        + held.TIES_OF.format(**_READ_ROOT).replace("{newest}", _TIE_OF)
+        + " z(org_id, repo, number)),"
+        # no name that a tie of the group contradicts (`held.TIED` of the name is not false): once per group and name
+        " allowed AS MATERIALIZED (SELECT r.* FROM (SELECT DISTINCT wg_id, root_epoch, root_tag, org_id, repo, number"
+        " FROM said) r WHERE NOT EXISTS (SELECT 1 FROM ties z WHERE z.wg_id = r.wg_id"
+        " AND z.root_epoch = r.root_epoch AND z.root_tag = r.root_tag"
+        " AND (z.org_id, z.repo, z.number) IS DISTINCT FROM (r.org_id, r.repo, r.number))),"
+        " named_pull AS MATERIALIZED (SELECT a.wg_id, a.epoch, a.tag, a.org_id, a.repo, a.number FROM said a"
+        f" JOIN allowed d ON {same_root} AND (d.org_id, d.repo, d.number) = (a.org_id, a.repo, a.number)),"
+        # the pull request the ties of a group say, for the groups of more than one link and without a name; `OFFSET 0`
+        # keeps the ties from being read for the other groups
+        f" group_tie AS MATERIALIZED (SELECT r.wg_id, r.root_epoch, r.root_tag, z.org_id, z.repo, z.number FROM"
+        f" (SELECT r.* FROM ({roots}) r WHERE (SELECT count(*) FROM (SELECT 1 FROM {held.MEMBERS.format(**_READ_ROOT)}"
+        f" LIMIT 2) two) > 1 AND NOT EXISTS (SELECT 1 FROM {names}) OFFSET 0) r CROSS JOIN LATERAL "
+        + held.TIED_PULL.format(**_READ_ROOT).replace("{newest}", _TIE_OF)
+        + " z(org_id, repo, number)),"
+        # every pull request one of these links may be - the one its own tie says in a repository off the list, the
+        # one the ties of its group say, the one it says by a name - once each, and which of them a link set `off`
+        # holds: `LINKS_OFF` rests on the pull request alone, so it is asked once per pull request and not once per
+        # link (200 links of one pull request each read its 200 tied links and their ties, 1.0 s for one call)
+        " pulls AS MATERIALIZED (SELECT u.org_id, u.full_name AS repo, mp.number FROM asked g CROSS JOIN LATERAL ("
+        + TIE
+        + ") mp(repo_id, number) JOIN hub.core_repo u ON u.id = mp.repo_id AND u.unlisted_at IS NOT NULL"
+        " UNION SELECT a.org_id, a.repo, a.number FROM group_tie a"
+        " UNION SELECT a.org_id, a.repo, a.number FROM named_pull a),"
+        f" links_off AS MATERIALIZED (SELECT p.org_id, p.repo, p.number FROM pulls p WHERE {LINKS_OFF})"
+    )
+
+
+READ_NAMED_PULL = (
+    "(SELECT a.org_id, a.repo, a.number FROM named_pull a"
+    " WHERE a.wg_id = {link}.wg_id AND a.epoch = {link}.epoch AND a.tag = {link}.tag)"
+)
+"""`NAMED_PULL` of the link `{link}` in a statement that begins with `read_groups`."""
+READ_GROUP_TIE = (
+    "(SELECT a.org_id, a.repo, a.number FROM group_tie a"
+    f" WHERE a.wg_id = {{link}}.wg_id AND (a.root_epoch, a.root_tag) = ({_ROOT.format(a='{link}')}))"
+)
+"""`GROUP_TIE` of the link `{link}` in a statement that begins with `read_groups`."""
+READ_LINKS_OFF = "EXISTS (SELECT 1 FROM links_off o WHERE (o.org_id, o.repo, o.number) = (p.org_id, p.repo, p.number))"
+"""`LINKS_OFF` of the pull request `p` in a statement that begins with `read_groups`: `p` is one of the pull requests a
+link asked for may be, each of which `links_off` was asked once."""
 _AMONG = f"(fm.wg_id, {_ROOT.format(a='fm')}) IN (SELECT o.wg_id, o.root_epoch, o.root_tag FROM offs o)"
 _ITSELF_OFF = (
     "(fm.outcome IS DISTINCT FROM 'merged' AND EXISTS (SELECT 1 FROM hub.pr_link_auto_merge fs"
