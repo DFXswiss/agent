@@ -47,6 +47,7 @@ There is no feature switch.
    One the session started itself is tied to no head by a job, so it holds the first job for at most four hours after its creation while it waits (ADR-3486 point 10).
    One created before the result of Review 1 is no Review 2: it holds neither Review 2 nor the job for migrations in its place, however long it waits.
    A Review 1 that runs on after its result hides no Review 2 that waits for a device: the newest review after that result decides.
+   The list of open pull requests names the waiting review also beside a test run or other work of the session on that pull request.
 4. **A review a limit refused is no try.**
    The job comes again after 15, 30, 60 and then every 120 minutes, and the number of tries stays.
    Until then the wait is named `review_refused`, never as a review that runs.
@@ -81,10 +82,15 @@ There is no feature switch.
     A delivered job whose session ended came again at once only while no other main session of the task existed.
     With a successor nothing saw the loss, and a review job waited its four hours behind any work the hub can tie to no pull request.
     - The successor may go on with what it took over, so the job is left to it for the first 15 minutes of its first turn (`DELIVERY_BOUND`).
-    - Within those 15 minutes nothing else orders it again either, also when the successor works on another pull request: a review run does not count as ended, which would cost a try.
+    - Until then nothing else orders it again either, also when the successor works on another pull request: a review run does not count as ended, which would cost a try (`machine._left`).
+      That holds for every job, also for `ask` and for one that was offered twice already, and no other job takes its place.
+    - A successor that has not begun its first turn has the job too (`Facts.starting`), because its 15 minutes have not begun.
+      A start that never ends holds the job no longer than the longest wait of its step: `REVIEW_WAIT` for a review, `CHECKS_WAIT` for every other job.
     - After that the job is offered again as an interrupted one: at most twice (`REOFFERS`), without a new round and without a try of the review.
     - A job `rerun` is not offered again once its retry has shown: the newest run passed, or a later attempt failed and gets its fix.
-      It names only the runs that are still red, and ends also when that result comes before a session got it again.
+      It names only the runs that are still red, and ends also when that result comes before a session confirmed it, on its first offer as well.
+      A red head whose triage names no run proves no retry: a read that failed or another red check leaves it empty too.
+    - While a job `rerun` is left to the successor, or waits for a check run before it is offered again, `fix_checks` does not take its place (`machine._rerun_left`).
     - A review that may be its answer still holds a review job, and 15 minutes after its end: one the hub ties to the pull request, or one it can tie to none that was created before those first 15 minutes were over.
     - A review created until the result of Review 1 is no answer to a job for Review 2, so neither one that runs on nor its operations hold a lost Review 2; the list of open pull requests shows the same.
     - A job that writes the head waits for the work of its pull request, for a subagent started for it and for a turn of the successor that may be on it.
@@ -99,6 +105,7 @@ There is no feature switch.
     - It holds no job that already began a subagent of its own, and none when the session itself wrote another pull request last.
     - It holds a job for at most two hours after the delivery (`FIX_WAIT`), and 15 minutes after its own end within them, so a job the session dropped still comes again.
     - It holds a job lost with its session (point 10) in the same way, whenever within those two hours the successor started it.
+      The 15 minutes after its end stop at those two hours there too, and the list names that time.
     - The list of open pull requests shows the end of those two hours, not the six hours of point 8.
 
 ## Consequences
