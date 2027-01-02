@@ -248,7 +248,7 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
 - Table: `support_people_due` **(new, ADR-096 §5, ADR-1191)**
   - Columns: `id` PK, `joined_ids` uuid[], `left_ids` uuid[] (together at least one), `org_ids` uuid[] (at least one), `at` (the time of the append)
   - Notes: since hub migration `20270102014000_support_people_due`: the organizations still to be told that a person joined or left support, one row per platform-log append that changed the roster, written in its transaction.
-    The job `support.tell_people` (woken by the append, else every 5 s) tells one organization per transaction (owed rotations, audit, notifications), takes it off the row and removes the row with the last one.
+    The job `support.tell_people` (woken by the append, else every 5 s) tells up to 50 organizations per transaction (owed rotations, audit, notifications), takes them off the row and removes the row with the last ones.
 - Table: `platform_policy` [P]
   - Columns: `name` PK (`open_platform_access`, `open_platform_invites`), `on` bool, `seq`
   - Notes: the switches of the platform log (ADR-079, migration 0023); a switch without a row is off
