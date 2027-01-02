@@ -24,7 +24,7 @@ the guest's `prompt_id`. The rows hold no text (the prompt is the operation's pa
   `Instruction.not_taken`), so the next one is handed over. An acceptance that follows after all (the runner
   restarted and registered it again before it read the refusal) opens it again (`accepted`);
 - `result_message` (`turns.Turns._turn_ended`): the `message_id` of the result, kept once the end was handled;
-- `keep_text` (`results.keep`, with that end or the child's own): the result text itself, sealed with the key of the child's task
+- `keep_text` (`results.keep`, with that end or the child's own): the result text, sealed with the key of its task
   (`final_text`, migration `20270102123400_subagent_kept_result`), so the answer outlasts the outbox drafts and the
   child. It is the only text of a row and is read by `kept_text` alone, never with `COLUMNS`: the passes that read the
   instructions of every child each second carry no text.

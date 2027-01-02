@@ -324,8 +324,8 @@ class Turns:
         if child is None or child.state in FINAL or child.state == "stopping" or self.ends(child_id):
             # also one whose end the hub ordered and a job still keeps (`end_ordered`): it ends, it takes no more work
             raise OperationFailed("not_found", message=ENDED)
-        # before the first device state of this daemon nothing says whether the hub ends the child: the instruction waits
-        # for the hub's word, however long the hub is away (as `controller.Subagents._named_again`)
+        # before the first device state of this daemon nothing says whether the hub ends the child: the instruction
+        # waits for the hub's word, however long the hub is away (as `controller.Subagents._named_again`)
         unknown = self.env.desired is None
         if unknown or (not delivered and (blocked or child.state not in HANDABLE | SUSPENDED)):
             return None
@@ -873,9 +873,9 @@ class Turns:
         without a prompt) and this controller suspends it again after the idle time once nobody is on it. The resume's
         outcome; None when there is nothing to wake (no child, not `suspended`/`resuming`) or when it must stay paused
         - the organization's credit is used up or a model pause holds it (`billing.pause.deferred`, as for a main
-        session, `Deliverer.wake_session`), or the hub ends it (`ends`). A wake that must be tried again puts the child back to `suspended` only when
-        this process moved it to `resuming` and no request went to a guest since, by any attempt (`Resumer.wake`, the
-        same for a main session)."""
+        session, `Deliverer.wake_session`), or the hub ends it (`ends`). A wake that must be tried again puts the
+        child back to `suspended` only when this process moved it to `resuming` and no request went to a guest since,
+        by any attempt (`Resumer.wake`, the same for a main session)."""
         async with self.lock(child_id):
             async with store_session(self.env.db) as conn:
                 child = await records.get(conn, child_id)
