@@ -1336,6 +1336,27 @@ def test_the_device_is_told_again_of_the_word_also_while_something_runs(ops: Ops
     assert len(_notices(ops)) == 1
 
 
+@pytest.mark.parametrize("ended", [True, False], ids=["a wait ended", "something runs"])
+def test_a_device_that_does_not_take_the_word_is_silent_after_the_hour(ops: Ops, *, ended: bool) -> None:
+    """Nothing keeps the word that the hub stopped leading back. Red before: a wait of the pull request was taken off
+    its time on offer all the same, so the silent device was shown up to ten minutes late, or only once nothing ran."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft")
+    at = scene.ended + LATER
+    _left_by_the_hub(ops, scene, at)
+    assert _sweep(ops, at) == {"notice": 1}
+    _shown(ops, scene, "draft", "merge_state")
+    assert _sweep(ops, at + timedelta(minutes=50)) == {"told": 1}
+    assert len(_notices(ops)) == 1  # still on offer
+    if ended:
+        _shown(ops, scene, "draft")
+    assert _sweep(ops, at + timedelta(minutes=55)) == {"told": 1}
+    assert _record(ops, scene) != UNHEARD
+    assert _sweep(ops, at + store.REPEAT_AFTER) == {"unheard": 1}
+    assert _record(ops, scene) == UNHEARD
+    assert ops.desk.rows("SELECT silent_since FROM hub.core_pull_order WHERE kind = 'unheard'") == [(at,)]
+
+
 @pytest.mark.parametrize("waits", ["person", "runs"])
 def test_a_refused_row_waits_for_a_person_or_a_run_as_well(ops: Ops, waits: str) -> None:
     """Red before: an order beyond the limit skipped these checks too, so the session was woken for a row while only a

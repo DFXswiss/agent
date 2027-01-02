@@ -127,7 +127,8 @@ of the session's own wait and the end of its last turn, so a turn of the session
 again after it is recorded again. A notice of a closed pull request is not on offer, so the silence begins at the
 earliest when the pull request was opened again (`wakes.reopened`). A notice of a new head is on offer for `GUARD_AFTER`
 first, since its device may take it at once. The time a wait kept it back does not count, and the times before, between
-and after such waits count together (`wakes.Known.free`). The notice stays listed while it holds, and once it was handed
+and after such waits count together (`wakes.Known.free`); the word that the hub stopped leading is never kept back, so
+all its time counts. The notice stays listed while it holds, and once it was handed
 the next wake follows as before. A retired one counts for the silence only when it was on offer for `GUARD_AFTER`.
 
 **Counted** (the same order: a real blocker is commented and counted, never kept silent). A pull request rule 1 leaves
@@ -1200,13 +1201,15 @@ def _unheard(
     order: tuple[datetime, bool],
     effects: Effects,
     review2_model: str | None,
+    word: bool,
 ) -> Step:
     """The step while the newest order of the session holds the next one back: `told`, or for an own pull request whose
     notice the device did not take within `REPEAT_AFTER` - of the first order it did not take, of the end of the
     session's own wait, of the end of its last turn and of the last time the pull request was opened again, the latest
     of them - the order `unheard`, once per silence and head (module docstring, "A silent device"), and never before the
-    present notice was on offer for `GUARD_AFTER`, without the waits that kept it back (`_kept_back`). A session
-    already silent keeps the beginning of that silence."""
+    present notice was on offer for `GUARD_AFTER`, without the waits that kept it back (`_kept_back`). Nothing
+    keeps back a notice with the `word` that the hub stopped leading (`_word_waits`), so it was on offer since it was
+    ordered. A session already silent keeps the beginning of that silence."""
     ordered_at, delivered = order
     if not pull.own or delivered:
         return Step("told", due=ordered_at + REPEAT_AFTER if delivered else None)
@@ -1227,7 +1230,7 @@ def _unheard(
     if recorded is not None and recorded[0] > since:
         return Step("left", why=wakes.UNHEARD)
     found = _known(pull, review2_model)
-    kept_back = _kept_back(pull, now, found)
+    kept_back = None if word else _kept_back(pull, now, found)
     if kept_back is not None:
         return kept_back
     began = wakes.silent_since(connection, task.id, newest[0]) or offered
@@ -1280,12 +1283,22 @@ def _notice(
     at_once = _told_at_once(connection, pull, newest)
     order = None if at_once else _newest_order(connection, pull, (NOTICE, START), newest[0])
     if order is not None and not _due(order, now, delivered=True):
-        waits = _unheard(connection, pull, task, newest, now, order=order, effects=effects, review2_model=review2_model)
-        if order[1]:
-            return waits
-        if pull.own and _word_waits(connection, pull, newest[0]):  # whoever has the step, it is never kept back
+        # whoever has the step, the word is never kept back
+        word = pull.own and not order[1] and _word_waits(connection, pull, newest[0])
+        waits = _unheard(
+            connection,
+            pull,
+            task,
+            newest,
+            now,
+            order=order,
+            effects=effects,
+            review2_model=review2_model,
+            word=word,
+        )
+        if word:
             return replace(waits, device=newest[2])
-        return _told_again(pull, waits, newest[2], now, review2_model)
+        return waits if order[1] else _told_again(pull, waits, newest[2], now, review2_model)
     found = _known(pull, review2_model)
     # the word that the hub stopped leading waits for no step either ("Left by the hub")
     left = at_once and _left_by_hub(connection, pull)

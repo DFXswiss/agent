@@ -73,7 +73,8 @@ head: a head somebody else moves does not make the device less silent), the end 
 its last turn (`turn_ended`) and the last time the pull request was opened again (`reopened`): while it is closed, its
 notice is not on offer. It is recorded only once the notice of the present head was on offer for
 `store.GUARD_AFTER`, so a device that is back takes that one first; where waits kept the notice back (`offer`), the
-times between them count together (`Known.free`). It ends once the session works again or the notice was handed; a
+times between them count together (`Known.free`), and the word that the hub stopped leading, which nothing keeps back,
+counts from its order on (`store._unheard`). It ends once the session works again or the notice was handed; a
 device that is silent again after such a turn is recorded again. The record shows only an order of the present head.
 
 This module imports nothing of the guard, since the attention record reads `limited` and `silent`.
