@@ -237,14 +237,15 @@ def test_the_limit_lends_the_rest_unprepared_and_counts_them_and_the_hub_starts(
     app = create_app(fleet.hub.config, clock=fleet.hub.clock, jobs=[], run_jobs=False)
     with TestClient(app, base_url=fleet.hub.config.public.origin) as client:
         level, fields = written(lines)
+        rest = DEVICE_POOL_MAX - 3
         assert level == "WARNING"
         assert fields == {
-            "prepared": "3", "unprepared": str(DEVICE_POOL_MAX - 3), "failed": "0", "devices": "1", "ms": "5000", "error": "-"
+            "prepared": "3", "unprepared": str(rest), "failed": "0", "devices": "1", "ms": "5000", "error": "-"
         }  # fmt: skip
         assert reads[0] == 4  # no read after the limit
         plans = lane_plans(app.state.hub.pool)
         assert len(plans) == DEVICE_POOL_MAX  # all of them are lent
-        assert sorted(len(found) > STATEMENTS for found in plans.values()) == [False] * (DEVICE_POOL_MAX - 3) + [True] * 3
+        assert sorted(len(found) > STATEMENTS for found in plans.values()) == [False] * rest + [True] * 3
         with app.state.hub.pool.lane(10) as connections:
             for connection in connections:
                 lent_as_before(connection)
