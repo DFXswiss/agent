@@ -188,7 +188,8 @@ this are dropped (`reconcile`); its `runner.remote_child` row stays, one small r
 `get_subagent_result` answers its final state for good and `store.counts` keeps counting it. As long as the outbox
 keeps the event items of a local child (`sync.outbox.RETAIN_S`, an hour, ADR-038) and as long as the hub lists an ended
 child (`agent_hub.operations.remote.RECENT`). The result text of a turn stays readable after that: it is kept with its
-instruction (`results.keep`); only a turn that ended without one is read from these events."""
+instruction (`results.keep`) when its turn is closed, and at the latest when these events are dropped
+(`keep_dropped`)."""
 MISSING_CODE = "timeout"
 """The code of step `refused` for a listed instruction whose `operation.params` this device does not hold within the
 bounds of a missing request (`PARAMS_WAIT_S` after a drained pull, `PARAMS_CEILING_S`): it never arrived, or it was
@@ -579,23 +580,46 @@ async def _outputs(
 async def final_text(
     conn: AsyncConnection[Any], storage_key: bytes, child: RemoteChild, newest: instructions.Instruction | None = None
 ) -> str:
-    """The result of the child's instruction `newest`: the text `tick` kept with the instruction when it closed its
-    turn (`results.kept`, which outlasts the kept outputs and the child, ADR-088 amendment PR-5819), else
-    `results.text_of` of its kept outputs: the message `tick` kept then (`result_message`), else the last message of
-    that turn as far as it arrived (`turn_message`; `""` for a turn without one), so a turn a person typed into the
-    child's pane afterwards is never the instruction's result (KONZEPT E-56, as `turns.Turns._text` for a local child).
-    Without an instruction, or without a mark naming it, the child's newest message."""
-    message = None
+    """The result of the child's instruction `newest`: `results.text_of` of its kept outputs - the message `tick` kept
+    when it closed the turn (`result_message`), else the last message of that turn as far as it arrived
+    (`turn_message`; `""` for a turn without one), so a turn a person typed into the child's pane afterwards is never
+    the instruction's result (KONZEPT E-56, as `turns.Turns._text` for a local child) - or the text kept with the
+    instruction (`results.kept`, which outlasts the kept outputs and the child, ADR-088 amendment PR-5819), whichever
+    is the fuller one: records of that message that arrive after the turn was closed (`settle_max_s`) still count, and
+    outputs that are gone take nothing away. Without an instruction, or without a mark naming it, the child's newest
+    message."""
+    message, kept = None, None
     if newest is not None:
         kept = await results.kept(conn, child.task_id, newest.operation_id)
-        if kept is not None:
-            return kept
         message = newest.result_message
         if message is None:
+            if kept is not None:
+                return kept
             marked, message = await turn_message(conn, storage_key, child, newest.operation_id)
             if marked and message is None:
                 return ""
-    return await results.text_of(_outputs(conn, storage_key, child), message)
+    text = await results.text_of(_outputs(conn, storage_key, child), message)
+    return text if kept is None or len(text) > len(kept) else kept
+
+
+async def keep_dropped(conn: AsyncConnection[Any], storage_key: bytes, before: datetime) -> None:
+    """Keep the result of every `stopped` child that ended before `before` with its newest instruction, in the
+    transaction that drops the child's kept events (`Remote.reconcile`): the answer of that moment (`final_text`), also
+    of a turn the child was stopped in before `tick` closed it, and with every record that arrived later. A turn without
+    a message keeps nothing."""
+    cursor = conn.cursor(row_factory=dict_row)
+    await cursor.execute(
+        f"SELECT {COLUMNS} FROM runner.remote_child WHERE ended_at < %s AND state = 'stopped'"
+        " AND EXISTS (SELECT 1 FROM runner.remote_child_event e WHERE e.session_id = remote_child.session_id)",
+        (before,),
+    )
+    children = [RemoteChild(**row) for row in await cursor.fetchall()]
+    newest = await instructions.newest_delivered(conn, [child.session_id for child in children])
+    for child in children:
+        found = newest.get(child.session_id)
+        text = "" if found is None else await final_text(conn, storage_key, child, found)
+        if found is not None and text:
+            await results.keep(conn, child.task_id, found.operation_id, text, renew=True)
 
 
 async def turn_message(
@@ -1026,6 +1050,7 @@ class Remote:
                     self.released.add(child.session_id)
                 if state in FINAL:
                     ended.append(replace(child, state=state, ended_at=now))
+            await keep_dropped(conn, self.env.storage_key, now - MAX_ENDED_AGE)
             await conn.execute(
                 "DELETE FROM runner.remote_child_event e USING runner.remote_child c"
                 " WHERE e.session_id = c.session_id AND c.ended_at < %s",

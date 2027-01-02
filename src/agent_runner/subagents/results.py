@@ -18,7 +18,8 @@ numbered item and are read first; both are read in one snapshot.
   instruction and read again (`message`).
 - `keep` / `kept`: the drafts last only until the retention prunes them, an hour after the hub acknowledged them
   (`sync.outbox.prune`). So the result text of an instruction is kept with the instruction once the end of its turn
-  was handled (`turns.Turns._turn_ended`; for a child on another device `remote.Remote.tick`): the text as the answer
+  was handled (`turns.Turns._turn_ended`; for a child on another device `remote.Remote.tick`), or once the end of a
+  child stopped before that settled (`turns.Turns.keep_ended`; elsewhere `remote.keep_dropped`): the text as the answer
   carries it (cut to 64 KiB), sealed with the key of the child's task (`taskseal.wrap_text`,
   `runner.subagent_instruction.final_text`). `get_subagent_result` reads it from there at any later time, also after
   the child ended; the wipe of the closed task deletes the row and destroys the key (ADR-776). A turn that ended
@@ -52,11 +53,11 @@ KEPT = "result:"
 """Prefix of the name a kept result text is sealed under (`keep`): the instruction's ID follows."""
 
 
-async def keep(conn: AsyncConnection[Any], task_id: str, operation_id: str, text: str) -> None:
+async def keep(conn: AsyncConnection[Any], task_id: str, operation_id: str, text: str, *, renew: bool = False) -> None:
     """Keep `text` as the result of the instruction `operation_id` of a child of the task (module docstring); the
-    first kept text stays."""
+    first kept text stays, unless `renew` puts the fuller one in its place (`remote.keep_dropped`)."""
     sealed = taskseal.wrap_text(task_id, KEPT + operation_id, cut_text(text))
-    await instructions.keep_text(conn, operation_id, sealed)
+    await instructions.keep_text(conn, operation_id, sealed, renew=renew)
 
 
 async def kept(conn: AsyncConnection[Any], task_id: str, operation_id: str) -> str | None:

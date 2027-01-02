@@ -3007,11 +3007,61 @@ def test_the_result_of_a_closed_remote_turn_outlasts_its_kept_events_and_the_chi
     run(rig, body)
 
 
+@pytest.mark.parametrize("message", [True, False])
+def test_records_that_arrive_after_a_remote_turn_closed_renew_its_kept_text(rig: Rig, message: bool) -> None:
+    """A record of the result's message that arrives after the turn was closed is part of the answer, and of the text
+    kept when the events are dropped; one that arrives after that takes nothing away. A turn without a message keeps
+    nothing."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        state(found, remote_children=[listed(child, parent)])
+        remote_ = found.controller.remote
+        desired = found.ops.kit.session_env
+        await remote_.reconcile(desired.desired)
+        await events.mark(child, request)
+        if message:
+            await events.output(child, "The first part.", "msg_a")
+        await events.end(child, request)
+        await settle_remote(found)
+
+        async def text() -> str:
+            answer = await found.read(parent, {"session_id": child})
+            assert answer["status"] == "ok", answer
+            return str(answer["result"]["final_text"])
+
+        assert await text() == ("The first part." if message else "")
+        if message:
+            await events.output(child, "The second part.", "msg_a-2")
+        whole = "The first part.\n\nThe second part." if message else ""
+        assert await text() == whole
+        state(found, remote_children=[listed(child, parent, "stopped")])
+        await remote_.reconcile(desired.desired)
+        await settle_remote(found)
+        await sql(env, "UPDATE runner.remote_child SET ended_at = ended_at - interval '65 minutes'")
+        await remote_.reconcile(desired.desired)
+        assert await env.rows("SELECT session_id::text FROM runner.remote_child_event") == []
+        [(sealed,)] = await env.rows(
+            "SELECT final_text FROM runner.subagent_instruction WHERE operation_id = %s", request
+        )
+        assert (sealed is not None) == message
+        assert await text() == whole
+        if message:
+            await events.output(child, "Too late.", "msg_a-3")
+            await remote_.reconcile(desired.desired)
+            assert await text() == whole
+
+    run(rig, body)
+
+
 def test_a_remote_child_that_ended_an_hour_ago_keeps_its_row_and_drops_its_events(rig: Rig) -> None:
     """Review 2 of #675: `runner.remote_child_event` never grows without bound on the parent's device; the kept events
     of a child that ended longer ago than `MAX_ENDED_AGE` are dropped, a younger end's and a running child's stay. The
-    child's own row stays (ADR-631 section 7.4): `get_subagent_result` answers its final state for good, with an empty
-    `final_text` once the events are gone, never `requested`, and `store.counts` keeps counting it."""
+    child's own row stays (ADR-631 section 7.4): `get_subagent_result` answers its final state for good, never
+    `requested`, and `store.counts` keeps counting it. It was stopped within its turn, which was never closed: its
+    `final_text` is kept when the events are dropped (ADR-088 amendment PR-5819)."""
 
     async def body(env: Any) -> None:
         found = await setup(env)
@@ -3055,7 +3105,7 @@ def test_a_remote_child_that_ended_an_hour_ago_keeps_its_row_and_drops_its_event
         # restart of the daemon)
         assert child not in found.controller.remote.done
         stopped = await view()
-        assert (stopped["state"], stopped["final_text"], stopped["instruction_id"]) == ("stopped", "", request)
+        assert (stopped["state"], stopped["final_text"], stopped["instruction_id"]) == ("stopped", "Done.", request)
         assert await counted() == before
         await sql(env, "UPDATE runner.remote_child SET state = 'failed' WHERE session_id = %s", child)
         failed = await view()
