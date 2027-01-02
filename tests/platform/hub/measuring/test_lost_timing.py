@@ -95,7 +95,8 @@ _LISTED = (
 def test_the_queue_of_the_repositories_at_volume(scene: Moves, migrated_db: HubDatabase) -> None:
     """The read of the waiting VMs, as each pass of `measuring.place` asks it, and the end of a run that lacks a source:
     `REPOS` runs under way with `JOBS` VMs and `ROWS` rows each, five times what production has, beside the nights
-    before. The slowest read is the row `WORK measuring.waiting` (`tests.platform.hub.measured`)."""
+    before. The slowest read is the row `WORK measuring.waiting`, the end the row `WORK measuring.unsourced`
+    (`tests.platform.hub.measured`)."""
     repos, now = [UUID(uuid7()) for _ in range(REPOS)], scene.now()
     values = {"org": UUID(scene.desk.org), "repo": UUID(uuid7()), "repos": repos, "device": UUID(scene.room.id)}
     counts = {"now": now, "nights": NIGHTS, "jobs": JOBS, "rows": ROWS}
@@ -117,7 +118,7 @@ def test_the_queue_of_the_repositories_at_volume(scene: Moves, migrated_db: HubD
         assert placed is not None
         started = time.perf_counter()
         told = store.unsourced(connection, placed.job_id, placed.number, repos[1], "source_http_404", now=now)
-        print("ADR-1191 store.unsourced ms:", round((time.perf_counter() - started) * 1000, 1))
+        measured("measuring.unsourced", time.perf_counter() - started, f"a run with {JOBS} VMs lacks a source")
         assert told == [UUID(scene.room.id)]
 
 
