@@ -523,6 +523,16 @@ def _named_all(connection: Connection, wg_id: UUID, items: Sequence[Naming]) -> 
 
 
 @dataclass
+class Renamed:
+    """What the renames of a member's request leave to the caller after its commit (`named_by_member`)."""
+
+    ends: list[End] = field(default_factory=list)
+    """The ends of the old names whose rows another transaction holds, for `LEFT`."""
+    pulls: list[tuple[UUID, str, int]] = field(default_factory=list)
+    """The pull requests the links were named as until then (`agent_hub.contexts.linkstates.LEFT_PULLS`)."""
+
+
+@dataclass
 class _Plan:
     """A member's request's names, decided item by item in the request's order as `name` decides one (a device's name
     stays, a member's other number replaces a member's name), written at the end in one statement each."""
@@ -534,6 +544,8 @@ class _Plan:
     """The other links `write` took an end of an old name back from (`_TAKEN_BACK`)."""
     left: list[End] = field(default_factory=list)
     """Such ends whose watch rows another transaction holds."""
+    old: list[tuple[str, int]] = field(default_factory=list)
+    """The stored names `write` replaces."""
 
     @classmethod
     def of(cls, connection: Connection, wg_id: UUID, items: Sequence[Naming]) -> _Plan:
@@ -553,6 +565,8 @@ class _Plan:
         self.stored[key] = (*pull, "member")
         if key not in self.renamed:
             self.renamed.append(key)
+            if key in self.original:
+                self.old.append(found[:2])
         return "named"
 
     def write(self, connection: Connection, wg_id: UUID, org_id: UUID, user: UUID, now: datetime) -> None:
@@ -588,7 +602,7 @@ def named_by_member(
     effects: Effects | None = None,
     online_seconds: int = 0,
     named: list[tuple[int, str]] | None = None,
-    left: list[End] | None = None,
+    left: Renamed | None = None,
 ) -> dict[str, int]:
     """`POST /v1/workgroups/{wg}/pr-links/pulls` (module docstring, "Naming"; `wg:write` checked by the route): the
     counts `{named, unchanged, kept, no_link}` of the items. Its locks in the one order (module docstring, "Locks"):
@@ -603,7 +617,8 @@ def named_by_member(
     the old name put on other links of the group back (`_TAKEN_BACK`): the `pr_watch` frame of each of these links,
     with the link's `untold` as the list shows it (`watch.untold`, `online_seconds` its device presence), goes into
     `effects`, sent after the commit. Those whose rows another transaction holds go into `left`: the caller hands them
-    to `LEFT` after the commit, never before, because until then the old name would settle its end again."""
+    to `LEFT` after the commit, never before, because until then the old name would settle its end again. The pull
+    requests of the old names go there as well: an `off` of a renamed link holds them no longer."""
     found = connection.execute("SELECT org_id FROM hub.wg WHERE id = %s", (wg_id,)).fetchone()
     if found is None:
         raise HubError("not_found")
@@ -647,7 +662,8 @@ def named_by_member(
             )
     plan.write(connection, wg_id, org_id, user, now)
     if left is not None:
-        left.extend(plan.left)
+        left.ends.extend(plan.left)
+        left.pulls.extend((org_id, *pull) for pull in plan.old)
     if audits:
         append_audits(connection, audits)
     if effects is not None and plan.renamed:

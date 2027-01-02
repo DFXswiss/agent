@@ -610,7 +610,11 @@ PULL_OFF = (
     + merge_requests.NAMED_PULL
     + " np OFFSET 0) p(org_id, repo, number) WHERE "
     + merge_requests.LINKS_OFF
-    + "))"
+    # found by a name or a mark alone while the repository is listed: what holds the core pull request, unless asked above
+    + " OR EXISTS (SELECT 1 FROM hub.core_repo nr WHERE nr.org_id = p.org_id AND nr.full_name = p.repo"
+    " AND nr.unlisted_at IS NULL AND nr.id IS DISTINCT FROM mp.repo_id AND "
+    + merge_requests.off_at("v", "nr.id", "p.number")
+    + ")))"
 )
 """Whether any link of the pull request the `hub.pr_link` row aliased `{link}` names is set `off` (`_link`):
 the link's pull request (the one its setting row keeps, else that of its newest involvement row with a task link among
@@ -618,9 +622,10 @@ its `NEWEST_ROWS` newest, else the one its watch row names and its task worked o
 link not `merged` set `off` of any session, task and workgroup the hub keeps for the same core pull request, under every
 key epoch (`merging.requests.off_at`, the pull request's side of `merging.requests.PULL_OFF`), or, for that pull
 request once the organization took its repository off the list, for the one the links marked same with a link without a
-tie are tied to then (`merging.requests.GROUP_TIE`), or for the one the
+tie are tied to (`merging.requests.GROUP_TIE`), or for the one the
 link or the links marked same with it name (`merging.requests.NAMED_PULL`), a link named as it or tied to it or an
-unnamed one marked same with such a link (`merging.requests.LINKS_OFF`), which is how the links of a repository outside
+unnamed one marked same with such a link (`merging.requests.LINKS_OFF`, for a listed repository the same `off_at`), which
+is how the links of a repository outside
 the core list are found for the merge as well (`merging.requests.OUTSIDE_OFF`, which also holds for an unnamed link that
 only shares a task: that one may be another pull request's, so no other link shows it); false for a link with neither a
 core pull request nor a name. An opt-out holds for the pull request, the strictest setting wins (incident of

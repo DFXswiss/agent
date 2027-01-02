@@ -76,7 +76,7 @@ LINKS_SIGNAL = "task.links"
 """A task changed in what the stored rows of its pull request links are worked out from (`agent_hub.contexts.signals`,
 `task_id`): it closed or opened again (`_write_states`), another person is responsible for it
 (`agent_hub.tasks.fields.update`), an obligation of it opened or moved on (`agent_hub.tasks.completion.report`), or a
-device's replay of its link marked links same (`agent_hub.contexts.store.link_pr`)."""
+device's link of it marked links same (`agent_hub.contexts.store.link_pr`)."""
 RULE_RUN: ContextVar[tuple[UUID, UUID] | None] = ContextVar("taskstate_rule_run", default=None)
 """The rule and the run whose actions the job `automation.rules` carries out (`agent_hub.automation.engine`), None
 outside them."""

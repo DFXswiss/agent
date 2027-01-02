@@ -956,8 +956,8 @@ def link_pr(
     if changes:
         actor = same.Actor("device", device, session.org_id, session_id=session.session_id, device_id=device)
         same.audit(connection, session.wg_id, actor, changes, now=now)
-        if replayed and effects is not None:  # no new link, but fewer rows and other figures: the pass begins
-            effects.signal(LINKS_SIGNAL, task_id=session.task_id)
+        if effects is not None:  # fewer rows, other figures, and an `off` of one of them holds the others' pull request
+            effects.signal(LINKS_SIGNAL, task_id=session.task_id, wg_id=session.wg_id, epoch=epoch, tag=tag)
     return replayed
 
 

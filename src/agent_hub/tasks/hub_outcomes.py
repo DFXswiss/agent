@@ -545,6 +545,8 @@ def _book(connection: Connection, decisions: Sequence[Decision], now: datetime, 
             completion.link_ended(*decision.book[0])
         effects.flush()
         if booked:
+            wg, epoch, tag = decision.book[0]
+            linkstates.HOLDING.leave(wg, [(epoch, tag)])
             linkstates.wake()
         done.booked += booked
 

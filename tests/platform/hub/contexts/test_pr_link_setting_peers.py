@@ -35,6 +35,8 @@ def nothing_asked(monkeypatch: pytest.MonkeyPatch) -> None:
     """No link another test of this process left to the next pass."""
     monkeypatch.setattr(linkstates, "ASKED", linkstates.Asked())
     monkeypatch.setattr(linkstates, "SETTINGS", linkstates.Asked())
+    monkeypatch.setattr(linkstates, "HOLDING", linkstates.Asked())
+    monkeypatch.setattr(linkstates, "LEFT_PULLS", linkstates.Pulls())
 
 
 @dataclass(frozen=True)
@@ -177,6 +179,135 @@ def test_the_pass_asks_for_the_links_of_that_pull_request_alone(
     }
     assert {str(wg): sorted(links) for wg, links in found.items()} == expected
     assert linkstates.SETTINGS.take() == {}
+
+
+def _outcome(checkpoints: Checkpoints, scene: Scene, value: str) -> None:
+    """A device's committed report of the own link's outcome, as `POST /v1/device/pr-outcomes` stores it after its
+    commit."""
+    hub = checkpoints.outbox.hub
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.pr_link SET outcome = %s, outcome_at = now(), outcome_seen_at = now() WHERE tag = %s",
+        *(value, scene.own),
+    )
+    linkstates.store_report(hub.pool, {UUID(scene.wg): {(1, scene.own): True}}, now=hub.clock(), online=120)
+
+
+@pytest.mark.parametrize("how", ["involved", "watched", "named"])
+def test_every_ended_link_shows_that_the_off_of_a_merged_link_holds_no_more(
+    checkpoints: Checkpoints,
+    ops: Ops,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    how: str,
+) -> None:
+    """Red before: a reported merge ends the hold of the link's `off`, and the ended links of the pull request kept
+    showing it until the walk came to them."""
+    scene = _scene(checkpoints, ops, how)
+    monkeypatch.setattr(linkstates, "WALK", 1)
+    _put(checkpoints, scene.own, "off")
+    link_pass(checkpoints)
+    assert _answered(checkpoints, scene) == dict.fromkeys(scene.peers, "off")
+    _outcome(checkpoints, scene, "merged")
+    link_pass(checkpoints)
+    assert _answered(checkpoints, scene) == dict.fromkeys(scene.peers, "inherit")
+    _outcome(checkpoints, scene, "closed")  # a close is no merge: its `off` holds again
+    link_pass(checkpoints)
+    assert _answered(checkpoints, scene) == dict.fromkeys(scene.peers, "off")
+
+
+@pytest.mark.parametrize("ends", ["renamed", "removed"])
+def test_every_ended_link_of_the_pull_request_a_link_was_shows_that_its_off_holds_no_more(
+    checkpoints: Checkpoints,
+    ops: Ops,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    ends: str,
+) -> None:
+    """Red before: nothing stored leads from the link to the pull request it was named as, so its other ended links
+    kept showing the `off`. Named as it again, the link's `off` shows there again."""
+    scene, desk = _scene(checkpoints, ops, "named"), checkpoints.outbox.desk
+    monkeypatch.setattr(linkstates, "WALK", 1)
+    desk.execute("UPDATE hub.pr_link_pull SET source = 'member' WHERE tag = %s", scene.own)
+    browser = checkpoints.scene.writer.browser
+
+    def name(number: int) -> None:
+        item = {"epoch": 1, "tag": scene.own, "repo": NAMED, "number": number}
+        status, answer = error(browser.post(f"{path(checkpoints)}/pulls", json={"items": [item]}))
+        assert (status, answer["named"]) == (200, 1)
+
+    _put(checkpoints, scene.own, "off")
+    link_pass(checkpoints)
+    assert _answered(checkpoints, scene) == dict.fromkeys(scene.peers, "off")
+    if ends == "renamed":
+        name(8)
+    else:
+        # a person removes only a link a person made
+        desk.execute(
+            "UPDATE hub.pr_link SET linked_by = %s, session_id = NULL WHERE tag = %s",
+            *(checkpoints.scene.writer.id, scene.own),
+        )
+        assert error(browser.delete(f"{path(checkpoints)}/1/{scene.own}"))[0] == 200
+    link_pass(checkpoints)
+    assert _answered(checkpoints, scene) == dict.fromkeys(scene.peers, "inherit")
+    assert linkstates.LEFT_PULLS.take() == []
+    if ends == "renamed":
+        name(7)
+        link_pass(checkpoints)
+        assert _answered(checkpoints, scene) == dict.fromkeys(scene.peers, "off")
+
+
+def test_every_ended_link_shows_the_off_of_a_link_marked_same_with_one_of_its_pull_request(
+    checkpoints: Checkpoints,
+    ops: Ops,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Red before: a mark alone makes the `off` of the first link, which nothing else ties, hold the pull request, and
+    only the links of the marked group showed it."""
+    scene = _scene(checkpoints, ops, "named")
+    monkeypatch.setattr(linkstates, "WALK", 1)
+    _put(checkpoints, scene.first, "off")
+    link_pass(checkpoints)
+    assert _answered(checkpoints, scene) == dict.fromkeys(scene.peers, "inherit")
+    places = [{"epoch": 1, "tag": link} for link in (scene.first, scene.own)]
+    checkpoints.outbox.desk.execute("UPDATE hub.pr_link SET outcome = 'closed' WHERE tag = %s", scene.first)
+    answer = error(checkpoints.scene.writer.browser.post(f"{path(checkpoints)}/same", json={"places": places}))
+    assert answer == (200, {"changed": 1})
+    link_pass(checkpoints)
+    assert _answered(checkpoints, scene) == dict.fromkeys(scene.peers, "off")
+
+
+def test_a_change_of_a_link_without_an_off_asks_for_no_other_link(
+    checkpoints: Checkpoints,
+    ops: Ops,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Names, marks, ties and ends are many, and only an `off` shows on other links. What a statement that fails was
+    asked for is left to the next pass."""
+    scene = _scene(checkpoints, ops, "named")
+    job, wg, own = LinkStates(), UUID(scene.wg), (1, scene.own)
+    pool = checkpoints.outbox.hub.pool
+    with pool.connection() as connection:
+        linkstates.HOLDING.leave(wg, [own])
+        assert job._peers(connection) == {}
+        assert linkstates.held_pulls(connection, wg, own) == []
+    _put(checkpoints, scene.own, "off")
+    linkstates.SETTINGS.take()
+    linkstates.HOLDING.leave(wg, [own])
+    with pool.connection() as connection, monkeypatch.context() as broken:
+        pull = (UUID(str(ops.scene.org)), NAMED, 7)
+        assert linkstates.held_pulls(connection, wg, own) == [pull]
+        linkstates.LEFT_PULLS.leave([pull])
+        for statement in ("_PEERS_OFF", "_LEFT_PEERS"):
+            broken.setattr(linkstates, statement, "SELECT 1 / 0")
+        with caplog.at_level(logging.ERROR, logger="agent_hub.contexts"):
+            assert job._peers(connection) == {}
+    assert [record.getMessage() for record in caplog.records] == [
+        f"{linkstates.JOB} looks for the links a setting of workgroup {scene.wg} holds: failed",
+        f"{linkstates.JOB} looks for the links of 1 pull requests a link was: failed",
+    ]
+    assert linkstates.LEFT_PULLS.waiting()
+    with pool.connection() as connection:
+        assert {str(each) for each in job._peers(connection)} == set(scene.peers)
+    assert not linkstates.LEFT_PULLS.waiting()
 
 
 def test_a_run_without_the_lock_comes_again_soon_while_a_setting_waits(

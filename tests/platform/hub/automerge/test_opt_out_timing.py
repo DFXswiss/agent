@@ -60,6 +60,9 @@ OTHER_WORKGROUPS = 5
 """The workgroups that hold the links of `ENDED_OFF` and `HELD_UNMAPPED`: a few with many links each."""
 MARKED = 100
 """Open links marked with the older open link of their pull request (`same_epoch`, `same_tag`; PR-LINK-SAME)."""
+HELD_MARKED = 100
+"""Links of `HELD_UNMAPPED` marked same with another one of them, which is named as a pull request of the listed
+repository: their `off` holds that one by the mark alone (`merging.requests.MARKED_PULLS`)."""
 CALLS, WARM = 200, 20
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 SEEDED = (
@@ -180,6 +183,18 @@ def seed(checkpoints: Checkpoints, owner: psycopg.Connection[Any]) -> int:
         " FROM generate_series(1, %s) i",
         (others, OTHER_WORKGROUPS, tasks, TASKS, HELD_UNMAPPED),
     )
+    # the first `HELD_MARKED` of them are marked with the link `HELD_MARKED` after them, of the same workgroup
+    root = TAG.format(i=f"(i + {2_000_000 + HELD_MARKED})")
+    owner.execute(
+        f"UPDATE hub.pr_link l SET same_epoch = 1, same_tag = m.root FROM (SELECT {TAG.format(i='(i + 2000000)')} AS tag,"
+        f" {root} AS root FROM generate_series(1, %s) i) m WHERE l.epoch = 1 AND l.tag = m.tag",
+        (HELD_MARKED,),
+    )
+    owner.execute(
+        "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_at)"
+        f" SELECT (%s::uuid[])[1 + i %% %s], 1, {root}, %s, %s, i, 'device', now() FROM generate_series(1, %s) i",
+        (others, OTHER_WORKGROUPS, org, REPO, HELD_MARKED),
+    )
     owner.execute(
         "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
         f" SELECT {V7}, l.wg_id, l.epoch, l.tag, l.task_id, l.session_id, 'pushed', repeat('A', 379),"
@@ -225,19 +240,28 @@ def test_the_links_of_a_settings_pull_request_are_found_beside_many_links_of_its
         (scene.wg, rows[0][2], MANY_LINKS),
     )
     quiet(migrated_db, *SEEDED)
+    pulls = desk.rows("SELECT org_id, repo, number FROM hub.pr_link_pull ORDER BY number, tag LIMIT %s", len(rows))
+    over: dict[str, float] = {}
     for some in (rows[:1], rows):
-        asked = {"wg": scene.wg, "epochs": [int(row[0]) for row in some], "tags": [str(row[1]) for row in some]}
-        found: list[int] = []
+        keys = {"wg": scene.wg, "epochs": [int(row[0]) for row in some], "tags": [str(row[1]) for row in some]}
+        left = {name: [row[at] for row in pulls] for at, name in enumerate(("orgs", "repos", "numbers"))}
+        for name in ("_PEERS", "_PEERS_OFF", "_HELD_PULLS", "_LEFT_PEERS"):
+            asked = left if name == "_LEFT_PEERS" else keys
+            found: list[int] = []
 
-        def peers(asked: dict[str, Any] = asked, found: list[int] = found) -> None:
-            with desk.hub.pool.connection() as connection, connection.transaction():
-                connection.execute(NO_JIT)
-                found.append(len(connection.execute(linkstates._PEERS, asked, prepare=False).fetchall()))
+            def peers(name: str = name, asked: dict[str, Any] = asked, found: list[int] = found) -> None:
+                statement = getattr(linkstates, name)
+                with desk.hub.pool.connection() as connection, connection.transaction():
+                    connection.execute(NO_JIT)
+                    found.append(len(connection.execute(statement, asked, prepare=False).fetchall()))
 
-        durations = timed(peers)
-        print(f"ms max/p99/median the links of {len(some)} settings", [round(each, 1) for each in figures(durations)])
-        assert min(found) >= len(some)
-        assert max(durations) < BOUND_SECONDS
+            durations = timed(peers)
+            print(f"ms max/p99/median {name} of {len(some)}", [round(each, 1) for each in figures(durations)])
+            if name in ("_PEERS", "_LEFT_PEERS"):
+                assert min(found) >= len(some)
+            if max(durations) >= BOUND_SECONDS:
+                over[f"{name} of {len(some)}"] = round(max(durations) * 1000, 1)
+    assert over == {}
 
 
 def timed(call: Any) -> list[float]:

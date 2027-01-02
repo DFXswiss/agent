@@ -139,6 +139,7 @@ def pr_watch_outcomes(context: Any) -> int:
         with transaction(context.pool) as connection:
             settles = completion.settle_watched(connection, link, now, effects) is not None
         if settles:
+            linkstates.HOLDING.leave(link[0], [(link[1], link[2])])  # an `off` of a merged link holds nothing any more
             linkstates.wake()  # before the next link, whose task another transaction may hold
             booked += 1
         effects.flush()

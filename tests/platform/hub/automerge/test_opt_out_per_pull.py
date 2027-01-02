@@ -406,6 +406,89 @@ def test_an_off_of_a_link_its_watch_row_ties_elsewhere_holds_not_the_listed_one_
     assert setting_of(checkpoints, key) == "off"
 
 
+def marked(checkpoints: Checkpoints, key: tuple[str, int, str], root: tuple[int, str]) -> None:
+    """The link `key` marked same with the link `root` of its workgroup."""
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.pr_link SET same_epoch = %s, same_tag = %s WHERE wg_id = %s AND epoch = %s AND tag = %s",
+        *root,
+        *key,
+    )
+
+
+@pytest.mark.parametrize("by", ["the scene's link", "another tied link", "a named link"])
+def test_an_off_of_a_link_known_by_its_mark_alone_holds_a_listed_pull_request(
+    checkpoints: Checkpoints, by: str
+) -> None:
+    """Nothing but the mark says which pull request of a listed repository the link is: a link marked same with it is
+    tied to it or named as it. Red before: its `off` held nothing. Now the other link shows it, the executor refuses a
+    request queued before, the hub orders nothing, and a person's `inherit` on the other link takes it back."""
+    engine, writer = Engine(), Writer()
+    merging_policy_configure(engine)
+    task = covered(checkpoints)
+    key = other_link(checkpoints, task, epoch=2, value="off", mapped=False)
+    [found] = decided(checkpoints, merge_item(facts(**UNCLASSED)))
+    assert found["state"] == "merging", found  # nothing says yet which pull request it is
+    root = (1, TAG)
+    if by != "the scene's link":
+        beside = other_link(checkpoints, task, epoch=3, value=None, mapped=by == "another tied link")
+        if by == "a named link":
+            named(checkpoints, beside)
+        root = beside[1:]
+    marked(checkpoints, key, root)
+    hub = checkpoints.outbox.hub
+    executor.run_pass(hub.pool, hub.clock, assessor=engine, writer=writer)
+    assert (writer.calls, requests(checkpoints)) == ([], [("refused", "opt_out")])
+    [held] = decided(checkpoints, merge_item(facts(**UNCLASSED)))
+    assert held == {"state": "waiting", "reason": None, "attempt": None}
+    answer = shown(checkpoints)
+    assert (answer["setting"], answer["effective"]) == ("off", False)
+    assert setting(checkpoints, "inherit")[0] == 200
+    assert setting_of(checkpoints, key) == "inherit"
+    [after] = decided(checkpoints, merge_item(facts(**UNCLASSED)))
+    assert after["state"] == "merging", after
+
+
+@pytest.mark.parametrize("known", ["named", "marked"])
+def test_a_link_without_a_tie_shows_and_takes_back_the_off_of_a_tied_one_of_a_listed_pull_request(
+    checkpoints: Checkpoints, known: str
+) -> None:
+    """Red before: a link known by its name or its mark alone did not show the `off` of a tied link without a name,
+    which held the pull request all the same."""
+    task = covered(checkpoints)
+    key = other_link(checkpoints, task, epoch=2, value=None, mapped=False)
+    off = other_link(checkpoints, task, epoch=3, value="off")
+    assert link_of(checkpoints, key).setting == "inherit"
+    if known == "named":
+        named(checkpoints, key)
+    else:
+        marked(checkpoints, key, (1, TAG))
+    shows = link_of(checkpoints, key)
+    assert (shows.setting, shows.candidate) == ("off", False)
+    path = f"/v1/workgroups/{key[0]}/pr-links/{key[1]}/{key[2]}/auto-merge"
+    assert setting(checkpoints, "inherit", path=path)[0] == 200
+    assert setting_of(checkpoints, off) == "inherit"
+    assert (link_of(checkpoints, key).setting, shown(checkpoints)["setting"]) == ("inherit", "inherit")
+
+
+def test_an_off_marked_same_with_links_of_two_listed_pull_requests_holds_both(checkpoints: Checkpoints) -> None:
+    """In doubt it holds: a link marked same with it is tied to this pull request, another one named as the next. A
+    person's `inherit` of the tied link leaves the `off`, which may be the other pull request's."""
+    task = covered(checkpoints)
+    key = other_link(checkpoints, task, epoch=2, value="off", mapped=False)
+    beside = other_link(checkpoints, task, epoch=3, value=None, mapped=False)
+    named(checkpoints, beside, NUMBER + 1)
+    marked(checkpoints, key, (1, TAG))
+    marked(checkpoints, beside, (1, TAG))
+    asks = f"SELECT {merge_requests.off_at('q', '%(repo)s::uuid', '%(number)s')}"
+    with checkpoints.outbox.hub.pool.connection() as connection:
+        for number in (NUMBER, NUMBER + 1):
+            params = {"repo": _mapped(checkpoints, TAG), "number": number}
+            assert connection.execute(asks, params).fetchone() == (True,)
+    assert setting(checkpoints, "inherit")[0] == 200
+    assert setting_of(checkpoints, key) == "off"
+    assert shown(checkpoints)["setting"] == "off"
+
+
 def test_the_conditions_of_a_watched_link_count_for_the_pull_request(checkpoints: Checkpoints) -> None:
     """The conditions of a link known by its watch row alone hold the merge the orchestration handed over and the
     owner's merge (`merging.requests.CONDITIONS`), as those of every other link."""

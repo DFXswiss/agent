@@ -616,6 +616,8 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
             # what the report changed of a link is in the lists after the next pass: begin it now; the lists' pages
             # learn of a new reason, event or not. A link that moved may show its `off` on a link of any pull request
             named = None if moved else [(UUID(item.wg_id), (item.epoch, item.tag)) for item in items]
+            for wg, epoch, tag in moved:
+                linkstates.HOLDING.leave(UUID(wg), [(epoch, tag)])
             linkstates.wake_to_tell(renamed, named)
         if moved:
             outside_hold.wake()  # an `off` of a link without a name holds only the pull request its watch row says now
@@ -983,6 +985,8 @@ def _same(context: HubContext, user: UUID, wg: UUID, places: list[tuple[int, str
             linkstates.tell(connection, wg, effects)
         else:
             unchanged()
+    if changed:
+        linkstates.HOLDING.leave(wg, places)  # before the pass the caller wakes
     effects.flush()
     return changed
 
@@ -1008,8 +1012,10 @@ def _unlink(context: HubContext, user: UUID, link: tuple[UUID, int, str], now: d
     with transaction(context.pool) as connection:
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
         online = context.config.device_online_seconds
+        held = linkstates.held_pulls(connection, wg, (epoch, tag))
         store.unlink(connection, user, wg, epoch=epoch, tag=tag, now=now, effects=effects, online_seconds=online)
         linkstates.tell(connection, wg, effects)
+    linkstates.LEFT_PULLS.leave(held)  # before the pass the caller wakes
     effects.flush()
 
 
@@ -1062,7 +1068,7 @@ async def put_pr_link_assignee(
 def _name_pulls(context: HubContext, user: UUID, wg: UUID, body: NamingRequest, now: datetime) -> dict[str, int]:
     items = [linked.Naming(item.epoch, item.tag, item.repo, item.number) for item in body.items]
     effects, online, named = Effects(), context.config.device_online_seconds, list[tuple[int, str]]()
-    left: list[linked.End] = []
+    left = linked.Renamed()
     with transaction(context.pool) as connection:
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
         found = linked.named_by_member(
@@ -1070,7 +1076,10 @@ def _name_pulls(context: HubContext, user: UUID, wg: UUID, body: NamingRequest, 
         )
         if found["named"] == 0:
             unchanged()
-    linked.LEFT.add(left)  # after the commit, before the pass `store_later` wakes
+    # after the commit, before the pass `store_later` wakes
+    linked.LEFT.add(left.ends)
+    linkstates.LEFT_PULLS.leave(left.pulls)
+    linkstates.HOLDING.leave(wg, named)
     linkstates.store_later(context.pool, wg, named, now=now, online=online)
     effects.flush()  # the frames of renamed links, after the commit and once the lists hold what they say
     outside_hold.wake()  # an `off` of a named link holds the pull request it is named as, and no other one any more

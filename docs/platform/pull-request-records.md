@@ -1133,7 +1133,8 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   A head the hub asked for before turns `held:asked` then, since the hub asks once per head and a person merges it.
   A person's `on` or `inherit` of a link takes back the `off` of the other links named as the same pull request, tied to it or marked same in the workgroup, also when the link itself has no name.
   Where the names of links marked same contradict each other, or the hub's own records tie one of them to another pull request or several of them to different ones, a link without a name is no pull request for certain, so its setting reaches no other link (`requests.LINK_PULL`).
-  While no link of such a group has a name, their common tie to a pull request of a repository the organization took off its list names it.
+  While no link of such a group has a name, their common tie names it, whether or not the organization still lists the repository.
+  In a listed repository the same marks count: an `off` of an unnamed and untied link holds every pull request a link marked same with it is tied to or named as (`requests.MARKED_PULLS`), and every link of the pull request shows it, also one known by its name alone.
   Every link of the pull request shows an `off` that holds through names, ties or marks as its own setting.
   It leaves the `off` of a link without a name that only shares the task: a person sets that link itself, or names it first (`agent-platform pr name`).
   The merge executor asks the same again right before every send of its write, also after it renewed its token, and refuses with `opt_out`; the hub asks once per head, so a person merges that head then.
