@@ -13,6 +13,7 @@ export const ALERT_REASONS = [
   'device_first_only',
   'device_sync_stopped',
   'ci_controller',
+  'git_mirror',
   'figures_old',
   'no_series',
   'no_history',

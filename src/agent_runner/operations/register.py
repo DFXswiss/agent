@@ -144,6 +144,9 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   tickets (`limits.git_mirror` true; `github.gitmirror_facts`). The hub answers `{url, ticket}` of the Git mirror for a
   repository it covers (`Decision.git_mirror`), which the pipeline keeps with the checks; without it the executor reads
   from GitHub.
+- `git_session` (ADR-5951): in the same way for the session's own git data in that mirror, of those three types and of
+  `github.commit` and `github.push`, only towards a hub with `limits.api` 26 or more; the same answer
+  (`Decision.git_session`); without it the executor sends the mirror nothing and reads nothing of the session there.
 
 `attribution(context, session, operation, params)` runs after the pre-checks of every operation: for
 `subagent.request` with `github_identity`, the check that the task (its owner, ADR-636) may use that identity
@@ -369,6 +372,9 @@ class Decision:
     git_mirror: dict[str, str] | None = None
     """`github.checkout`, `github.bundle`, `github.merge_base` (ADR-4717): the address of the Git mirror and the ticket
     for the operation's repository, `{url, ticket}`; None when the hub answers none."""
+    git_session: dict[str, str] | None = None
+    """Those types, `github.commit` and `github.push` (ADR-5951): the same for the session's own git data in the Git
+    mirror; None when the hub answers none."""
     mac_refused: str | None = None
     """A refusal `workvm_unavailable` of a `mac.request` by the hub's step 5c (`mac_booking_refused`,
     contracts/changes/MAC-BOOKING-REFUSED.md): `pending` or `elsewhere`, whose sentence the session reads
@@ -485,6 +491,7 @@ async def build(
     rerun_targets: bool = False,
     review_pulls: bool = False,
     git_mirror: bool = False,
+    git_session: bool = False,
 ) -> Built:
     """The registration body (`NoKey` while the device holds no workgroup key); `label_facts`: the hub takes
     `label_ci` (`github.label_ci.hub_takes_facts`); `label_person`: it takes `person` in it
@@ -503,8 +510,8 @@ async def build(
     (`github.rights.hub_takes`, ADR-2032); `rerun_targets`: the hub takes `rerun_target`
     (`github.rerun_facts.hub_takes`, ADR-3800); `review_pulls`: the hub takes `review_pull`
     (`operations.review_pull.hub_takes`, ADR-4487); `git_mirror`: the hub answers tickets of the Git mirror
-    (`github.gitmirror_facts.hub_takes`, ADR-4717); `taken`: the kinds of record whose facts the hub
-    takes now (`operations.record_fields.taken`), each named by its kind's field (`record_fields.fields`)."""
+    (`github.gitmirror_facts.hub_takes`, ADR-4717); `git_session`: also for a session's own git data
+    (`github.gitmirror_facts.hub_keeps`, ADR-5951); `taken`: the kinds of record whose facts the hub takes now (`operations.record_fields.taken`), each named by its kind's field (`record_fields.fields`)."""
     noted = attribution or {}
     # the limit of the parameters stays the one of the whole parameters; the event carries their stored form, without
     # file contents (`contentfree.params`, owner decision of 2026-12-12)
@@ -604,6 +611,7 @@ async def build(
             | rights.field(op.type, params, enabled=mirror_targets)
             | rerun_facts.field(op.type, noted, enabled=rerun_targets)
             | gitmirror_facts.field(op.type, params, enabled=git_mirror)
+            | gitmirror_facts.session_field(op.type, params, enabled=git_session)
         )
         body.update(await _read_field(conn, op, params, body) if record_fields.REVIEW_READ in taken else {})
         body.update(
@@ -937,6 +945,7 @@ DECISION_FIELDS = frozenset(
         release_record.DATA,
         pull_page.DATA,
         gitmirror_facts.DATA,
+        gitmirror_facts.SESSION_DATA,
         rerun_facts.DATA,
         OUTDATED,
         REVIEW_ENDED,
@@ -1089,6 +1098,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             release_record=release_record.parse(data.get(release_record.DATA)),
             pull_page=pull_page.parse(data.get(pull_page.DATA)),
             git_mirror=gitmirror_facts.parse(data.get(gitmirror_facts.DATA)),
+            git_session=gitmirror_facts.parse(data.get(gitmirror_facts.SESSION_DATA)),
         )
     if state == "duplicate":
         original = data.get("original")

@@ -719,6 +719,35 @@
       ],
       "description": "why the Git mirror did not give a commit GitHub then gave (ADR-4717); absent when the mirror was not asked or gave every commit"
     },
+    "session_mirror": {
+      "type": "object",
+      "description": "how far the Git mirror is behind this session in this repository (ADR-5951); the operation itself succeeded whatever it says. Absent when the hub gave no ticket for the session's git data and in results of older runners",
+      "properties": {
+        "behind": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "the commits of the session the mirror did not confirm; they are sent again with the session's next commit or push"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "unreachable",
+            "slow",
+            "refused",
+            "busy",
+            "invalid",
+            "full",
+            "rejected",
+            "large",
+            "unreadable"
+          ],
+          "description": "why the first of them is not there; only while behind is not 0"
+        }
+      },
+      "required": [
+        "behind"
+      ],
+      "additionalProperties": false
+    },
     "result_github_get_pull_request": {
       "type": "object",
       "description": "patches at most 1 MiB in total; truncated when patches were left out; the result stays within 48 KiB of JSON, what a session reads in one answer: the body is cut first, to a part of at least one character that body_next_offset continues (not truncated), then the newest comments are left out and the last one is cut instead of left out, then the last files and the title (truncated); mergeable and mergeable_state as GitHub computes them (KOR-48, ADR-084 section 2): null while GitHub still computes it (read once per operation, ADR-2032; a session reads it again with a later operation), false = conflict with the base; absent in results of older runners",
@@ -988,6 +1017,9 @@
         "fork": {
           "$ref": "#/$defs/repo",
           "description": "the fork of the acting identity the commit was created in (HOT-33); absent for the repository itself"
+        },
+        "session_mirror": {
+          "$ref": "#/$defs/session_mirror"
         }
       },
       "required": [
@@ -1017,6 +1049,9 @@
         "fork_of": {
           "$ref": "#/$defs/repo",
           "description": "with fork: the repository the operation named, which the fork's branch belongs to (HOT-33 addendum of 2026-12-31, point 12); absent from runners before it"
+        },
+        "session_mirror": {
+          "$ref": "#/$defs/session_mirror"
         },
         "commits": {
           "type": "array",

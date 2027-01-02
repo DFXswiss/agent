@@ -15,6 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from agent_runner.github import gitmirror_sessions
 from agent_runner.reconcile.engine import Run
 from agent_runner.registry import ReconcileStep
 from agent_runner.sessions.service import service_for
@@ -55,11 +56,13 @@ def wiper_for(run: Run) -> Wiper:
     built = Wiper(
         pool=context.pool,
         enqueue=run.sync.enqueue,
-        # with the result files of the task's test runs (ADR-2488), named by the task
+        # with the result files of the task's test runs (ADR-2488) and its commits the Git mirror did not confirm
+        # (ADR-5951), both named by the task
         roots=(
             context.config.tmp_dir,
             context.config.contexts_dir,
             resultfiles.directory(context.config.tmp_dir),
+            gitmirror_sessions.directory(context.config.tmp_dir),
         ),
         blobs=Path(context.config.contexts_dir) / "blobs",  # `ContextEnv.blobs`
         purge=purge,

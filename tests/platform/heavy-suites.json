@@ -2564,6 +2564,14 @@
     "src/agent_gitmirror/apptoken.py": [
       "tests/platform/gitmirror/test_apptoken.py"
     ],
+    "src/agent_gitmirror/pack.py": [
+      "tests/platform/gitmirror/test_pack.py",
+      "tests/platform/gitmirror/test_sessions.py"
+    ],
+    "src/agent_gitmirror/sessions.py": [
+      "tests/platform/gitmirror/test_sessions.py",
+      "tests/platform/runner/github/test_gitmirror_service.py"
+    ],
     "src/agent_gitmirror/settings.py": [
       "tests/platform/gitmirror/test_settings.py",
       "tests/platform/runner/github/test_gitmirror_service.py"

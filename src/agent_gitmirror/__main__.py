@@ -20,7 +20,7 @@ from agent_gitmirror.settings import SettingsError, load
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="agent-gitmirror", description="The read-only Git mirror.")
+    parser = argparse.ArgumentParser(prog="agent-gitmirror", description="The Git mirror.")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.parse_args(argv)
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")

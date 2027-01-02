@@ -121,6 +121,8 @@ CARRIER = {
     "plain_comment": "github.comment",
     # ADR-4717: without it the hub answers no ticket of the Git mirror and the device reads GitHub
     "git_mirror": "github.checkout",
+    # ADR-5951: without it the hub answers no ticket for the session's own git data
+    "git_session": "github.commit",
 }
 """For every `OPTIONAL` and `GATED` field, a type whose registration carries it."""
 WINDOW = sorted(name for name, fact in compat.FACTS.items() if fact.when_missing in (compat.OPTIONAL, compat.GATED))

@@ -829,13 +829,13 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "github.create_branch": ("repo branch from github_identity", "branch sha fork fork_notice", "repo branch", 86400),
     "github.commit": (
         "repo branch message paths github_identity author committer co_authors signing merge decisions allow_empty",
-        "commit_sha parent_sha tree_sha files_changed merge_parent fork",
+        "commit_sha parent_sha tree_sha files_changed merge_parent fork session_mirror",  # ADR-5951: the last one
         "repo branch parent_sha tree_sha",
         86400,
     ),
     "github.push": (
         "repo branch commit_sha github_identity",
-        "branch sha url fork fork_of commits before boundaries base",
+        "branch sha url fork fork_of commits before boundaries base session_mirror",
         "repo branch commit_sha",
         86400,
     ),

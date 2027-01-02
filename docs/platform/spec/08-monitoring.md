@@ -477,6 +477,15 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
 - Metric: `agent_hub_git_mirror_signals_total` (signals to the Git mirror that a covered repository changed, since the start of the hub process that runs the relay; `failed` is no alert, the mirror compares itself with GitHub; hub textfile, ADR-4717, `agent_hub.gitmirror.signal`)
   - Type: counter
   - Labels: `outcome` (`sent`, `failed`)
+- Metric: `gitmirror_disk_size_bytes` / `gitmirror_disk_free_bytes` (size and free space of the data volume of the Git mirror; the mirror's own listener, not a textfile; [ADR-5951](../adr/5951-the-git-data-of-a-session-lies-in-the-git-mirror.md), Grafana rule `agent-git-mirror-volume-low`)
+  - Type: gauge / gauge
+  - Labels: –
+- Metric: `gitmirror_session_disk_bytes` (bytes of the git data of a workgroup's sessions on the mirror's disk, measured at its start and with every comparison with GitHub; the sum over `wg` is that of the organization; the mirror's own listener)
+  - Type: gauge
+  - Labels: `org`, `wg` (IDs)
+- Metric: `gitmirror_session_requests_total` / `gitmirror_session_bytes_received_total` (requests about the git data of sessions by route and answer / bytes of the packs taken; the mirror's own listener)
+  - Type: counter / counter
+  - Labels: `repo`, `action` (`missing`, `keep`, `git-upload-pack`), `result` / `repo`
 - Metric: `agent_hub_pull_facts_waiting` (open heads whose facts of auto-merge are older than their newest change, or than 780 s without one, as the pull reader last measured them) / `agent_hub_pull_facts_wait_seconds` (how long the oldest of them waits) /
   `agent_hub_pull_facts_lag_seconds` (seconds from a change of an open head, or from when it became due, to its kept facts) / `agent_hub_pull_facts_late_total` (facts kept more than 120 s after the change); kept in the hub process, hub textfile, `agent_hub.pulls.metrics.Facts`
   - Type: gauge / gauge / histogram / counter
@@ -989,6 +998,7 @@ Where each rule counts under §1.2:
   - inside a VM or session: `agent-runner-vm-probe-failed`, `agent-runner-vm-memory`, `agent-runner-vm-disk-low`, `agent-runner-guest-memory-high`, `agent-runner-guest-memory-growing`, `agent-runner-session-oom`, `agent-runner-agent-start-timeout`;
   - the VM lifecycle alerts counted at the device of §1.2: `agent-runner-vm-start-failed`, `agent-runner-workvm-steps-failing`, `agent-runner-workvm-unresponsive`, `agent-runner-vm-broken`, `agent-hub-device-start-failing`.
 - Hub alerts (no device): every other `agent-hub-*` rule.
+- The Git mirror (no device): `agent-git-mirror-volume-low`.
 
 The rules:
 
@@ -1072,6 +1082,9 @@ The rules:
 - Rule: `agent-hub-github-deliveries-fill-disk` (warning, ADR-2032 S0, W4 of ADR-1937 section 4.8)
   - Expression (sketch): `max by (server) (agent_hub_data_volume_free_bytes) / clamp_min(sum by (server) (rate(agent_hub_github_delivery_bytes_total[6h])) * 86400, 1) < 30` - the free disk lasts fewer than 30 days at the stored deliveries' bytes per day of the last six hours (the hub deletes no delivery); the operator sizes the disk (ADR-1937 section 4.8)
   - For: 60m
+- Rule: `agent-git-mirror-volume-low` (warning, [ADR-5951](../adr/5951-the-git-data-of-a-session-lies-in-the-git-mirror.md))
+  - Expression (sketch): `min by (server) (gitmirror_disk_free_bytes / gitmirror_disk_size_bytes) < 0.2` - the mirror's own metrics; it removes no git data of a session, and below 2 GiB free it refuses new data
+  - For: 10m
 - Rule: `agent-hub-github-hook-unhealthy` (warning, ADR-2032 S1)
   - Expression (sketch): `max by (server, hook, reason) (agent_hub_github_hook_unhealthy) > 0` - a compared GitHub webhook is not healthy for the reason in the labels; `GET /v1/platform/github-mirror` names the hook and its gaps (runbook `hub-operation.md`)
   - For: 5m
@@ -1647,7 +1660,7 @@ A sample counts for these rules while it is fresh; a device without one has no v
 `agent-hub-database-growth` is `no_data` until the hub has kept the size of the database for a day.
 `agent-hub-mirror-process-gone` is `no_data` while no mirror process was seen and the hub has watched for less than a day.
 
-**The rules that are `no_data` (35).**
+**The rules that are `no_data` (36).**
 
 | Reason | Rules |
 |---|---|
@@ -1656,6 +1669,7 @@ A sample counts for these rules while it is fresh; a device without one has no v
 | `device_first_only` | `agent-runner-task-wipe-failed` |
 | `device_sync_stopped` | `agent-runner-sync-fatal` |
 | `ci_controller` | the six rules `ci-*` |
+| `git_mirror` | `agent-git-mirror-volume-low` |
 
 - `device_only`: the value stands only in the textfile of the runner; the hub is not told of it.
 - `device_similar`: the hub holds a figure with another meaning.
@@ -1663,6 +1677,7 @@ A sample counts for these rules while it is fresh; a device without one has no v
 - `device_first_only`: the audit row `runner.task_wiped` names the first failure of a wipe only, and none says that it is over.
 - `device_sync_stopped`: a runner whose sync stopped sends the hub nothing, also not that it stopped.
 - `ci_controller`: only the textfile of the CI controller has the value.
+- `git_mirror`: only the metrics of the Git mirror have the value; the hub does not read them.
 
 None of these is judged by a similar figure under its name, because the page would then say something else than the alert.
 An audit row `runner.alert` marks only the beginning of a condition and never its end, so no rule is judged by it.

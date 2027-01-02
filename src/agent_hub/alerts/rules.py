@@ -15,6 +15,7 @@ A `measure` raises `NoData` when its input is absent or too old. A series of a m
 | `device_first_only` | the hub is told of the first failure only and never that it is over |
 | `device_sync_stopped` | the device that has it no longer sends its samples to the hub |
 | `ci_controller` | only the CI controller's own file carries the value |
+| `git_mirror` | only the Git mirror's own metrics carry the value |
 | `figures_old` | the hub's own figures, or those of its mirror process the rule needs, are older than two minutes |
 | `no_series` | the hub measures nothing for the rule now |
 | `no_history` | the hub does not hold the past values yet that the rule compares with |
@@ -46,6 +47,7 @@ DEVICE_SIMILAR = "device_similar"
 DEVICE_FIRST_ONLY = "device_first_only"
 DEVICE_SYNC_STOPPED = "device_sync_stopped"
 CI_CONTROLLER = "ci_controller"
+GIT_MIRROR = "git_mirror"
 FIGURES_OLD = "figures_old"
 NO_SERIES = "no_series"
 NO_HISTORY = "no_history"
@@ -56,6 +58,7 @@ REASONS = (
     DEVICE_FIRST_ONLY,
     DEVICE_SYNC_STOPPED,
     CI_CONTROLLER,
+    GIT_MIRROR,
     FIGURES_OLD,
     NO_SERIES,
     NO_HISTORY,
@@ -653,6 +656,16 @@ RULES = (
         30,
         60 * MINUTE,
         _days_left,
+    ),
+    _rule(
+        "agent-git-mirror-volume-low",
+        "Git mirror volume below 20 percent free",
+        "warning",
+        PLATFORM,
+        "lt",
+        0.2,
+        10 * MINUTE,
+        GIT_MIRROR,
     ),
     _hub(
         "github-hook-unhealthy",

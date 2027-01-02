@@ -45,6 +45,9 @@ request of another ID whose head names no repository, Review 2 of #4454). Only t
 keeps both (`records.DEVICE_ONLY`): the session's answer and the event never name it. `contexts.involvement` finds
 the push's pull request by it where the pull request's row names one too - a rename of the fork changes its name, never
 its ID -, else by the names as before.
+
+With the hub's ticket for the session's own git data the commits the Git mirror still lacks go there once the branch
+moved, and the result says how many it did not confirm (`session_mirror`, `gitmirror_sessions`, ADR-5951).
 """
 
 from __future__ import annotations
@@ -57,7 +60,19 @@ from urllib.parse import quote
 
 from agent_runner import bulkio
 from agent_runner.contexts import gittree
-from agent_runner.github import access, app, branch_home, fork, gitdata, gitsend, identity, merge_prep, objects, ops
+from agent_runner.github import (
+    access,
+    app,
+    branch_home,
+    fork,
+    gitdata,
+    gitmirror_sessions,
+    gitsend,
+    identity,
+    merge_prep,
+    objects,
+    ops,
+)
 from agent_runner.github.client import GitHubClient, GitHubError, refused_here
 from agent_runner.operations import results
 from agent_runner.operations.extensions import OperationContext, OperationFailed, PrecheckRequest, PrecheckResult
@@ -428,7 +443,9 @@ async def push(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
         result["head_repo_id"] = moved  # the repository the branch moved in, device-only (`records.DEVICE_ONLY`)
         if kept:
             result["head_repo_id_kept"] = True  # from the response cache, device-only as well
-    return result if forked is None else {**result, "fork": forked, "fork_of": str(ctx.params["repo"])}
+    if forked is not None:
+        result |= {"fork": forked, "fork_of": str(ctx.params["repo"])}
+    return result | await gitmirror_sessions.flush(ctx, github)
 
 
 BOUNDARIES_MAX = 4

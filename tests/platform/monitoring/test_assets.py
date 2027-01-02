@@ -196,6 +196,7 @@ SPEC_RULES = {
     "agent-hub-data-volume-warning": "10m",  # ADR-111 addendum 2026-12-07
     "agent-hub-data-volume-critical": "5m",  # ADR-111 addendum 2026-12-07
     "agent-hub-github-deliveries-fill-disk": "60m",  # ADR-2032 S0: W4 of ADR-1937, the growth of the deliveries
+    "agent-git-mirror-volume-low": "10m",  # ADR-5951: the mirror removes no git data of a session
     "agent-hub-github-hook-unhealthy": "5m",  # ADR-2032 S1: a webhook not compared, failing or with gaps
     "agent-hub-github-deliveries-lost": "0m",  # ADR-2032 S1: a delivery GitHub no longer sends
     "agent-hub-github-redelivery-refused": "0m",  # ADR-2032 S1c: GitHub refused a redelivery of the hub

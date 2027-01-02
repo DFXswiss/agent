@@ -100,6 +100,8 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
   `github.create_pull_request` (HOT-33 addendum of 2026-12-31): `without_fork_notice(answer)` leaves it out.
   A guest before `FORK_OF` knows no `fork_of` in the result of `github.push` (the same addendum, point 12):
   `without_fork_of(answer)` leaves it out.
+  A guest before `SESSION_MIRROR` knows no `session_mirror` in the results of `github.commit` and `github.push`
+  (ADR-5951): `without_session_mirror(answer)` leaves it out.
   `answer_for(db, vm_id, answer)` applies every older form the guest of the VM needs.
 """
 
@@ -319,7 +321,7 @@ async def answer_for(
     `APP_LOGINS`, `task_scope` before `MAC_BOOKING`, `without_body_window` before `READABLE`, `without_merge_request`
     without `MERGE_REQUESTS`, `without_hub_read_at` before `HUB_PULL_STATE`, `without_todo_texts` before `TODO_TEXTS`,
     `without_mirror_source` before `MIRROR_SOURCE`, `without_fork_notice` before `FORK_NOTICE`, `without_fork_of`
-    before `FORK_OF`), in the order of `older_forms`; `without_outdated_codes` names `runner_outdated` by
+    before `FORK_OF`, `without_session_mirror` before `SESSION_MIRROR`), in the order of `older_forms`; `without_outdated_codes` names `runner_outdated` by
     `op_type`."""
     out = dict(answer)
     for feature, form in older_forms(op_type):
@@ -369,6 +371,7 @@ def older_forms(
         (MIRROR_SOURCE, without_mirror_source),
         (FORK_NOTICE, without_fork_notice),
         (FORK_OF, without_fork_of),
+        (SESSION_MIRROR, without_session_mirror),
     )
 
 
@@ -749,6 +752,21 @@ def without_mirror_source(answer: Mapping[str, Any]) -> dict[str, Any]:
     result = out.get("result")
     if isinstance(result, dict) and "repo" in result and result.get("source") in ("mirror", "github"):
         out["result"] = {key: value for key, value in result.items() if key not in MIRROR_FIELDS}
+    return out
+
+
+SESSION_MIRROR = Change("ADR-5951")
+"""The guest change that knows `session_mirror` in the results of `github.commit` and `github.push`: how many commits of
+the session the Git mirror did not confirm (`github.gitmirror_sessions`, ADR-5951)."""
+
+
+def without_session_mirror(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest before `SESSION_MIRROR` accepts: a result without `session_mirror`; every
+    other answer stays as it is."""
+    out = dict(answer)
+    result = out.get("result")
+    if isinstance(result, dict) and "session_mirror" in result:
+        out["result"] = {key: value for key, value in result.items() if key != "session_mirror"}
     return out
 
 

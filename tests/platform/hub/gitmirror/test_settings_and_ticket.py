@@ -22,6 +22,7 @@ from tests.platform.hub.conftest import hub_environ
 ORIGIN = "https://mirror.example:8443"
 SIGNER = HubSigner.from_seed_hex("hub-test", "07" * 32)
 DEVICE, OPERATION = "01a2cb43-0000-7000-8000-0000000000d1", "01a2cb43-0000-7000-8000-0000000000e1"
+HOLDER = {key: f"01a2cb43-0000-7000-8000-0000000000f{n}" for n, key in enumerate(("org", "wg", "task", "session"))}
 NOW = datetime(2026, 12, 31, 12, tzinfo=UTC)
 MIRROR = GitMirror(ORIGIN, frozenset({"example-org/one"}))
 
@@ -138,6 +139,22 @@ def test_the_service_accepts_exactly_the_tickets_the_hub_signs() -> None:
         service.verify(SIGNER.public_key, signal, use=service.FETCH, repo="example-org/one", now=1000)
 
 
+@pytest.mark.parametrize("use", [ticket.SESSION_WRITE, ticket.SESSION_READ])
+def test_a_ticket_for_the_git_data_of_a_session_names_its_whole_namespace(use: str) -> None:
+    text = ticket.session(
+        SIGNER, use, "example-org/one", holder=HOLDER, device=DEVICE, operation=OPERATION, now=1000.9
+    )
+    found = {"v": 1, "use": use, "repo": "example-org/one", "device": DEVICE, "op": OPERATION, "exp": 1300, **HOLDER}
+    assert claims(text) == found
+    assert len(text) <= 2048
+    assert service.verify(SIGNER.public_key, text, use=use, repo="example-org/one", now=1000) == found
+    for other in {service.FETCH, service.SYNC, service.SESSION_WRITE, service.SESSION_READ} - {use}:
+        with pytest.raises(service.TicketError, match="ticket_repo"):
+            service.verify(SIGNER.public_key, text, use=other, repo="example-org/one", now=1000)
+    with pytest.raises(service.TicketError, match="ticket_repo"):
+        service.verify(SIGNER.public_key, text, use=use, repo="example-org/two", now=1000)
+
+
 # -- the answer of a registration -------------------------------------------------------------------------------------
 
 
@@ -185,6 +202,53 @@ def test_a_covered_repository_of_a_platform_device_gets_a_ticket() -> None:
 )
 def test_nothing_is_answered_when_a_condition_is_missing(changes: dict[str, Any]) -> None:
     assert answer(**changes) == {}
+
+
+def session_answer(**changes: Any) -> dict[str, Any]:
+    options: dict[str, Any] = {
+        "mirror": MIRROR,
+        "facts": grant.GitMirrorFacts(repo="Example-Org/One"),
+        "decided": {"state": "accepted"},
+        "kind": "platform",
+        "operation_type": "github.commit",
+        **changes,
+    }
+    return grant.session_answer(
+        options.pop("mirror"),
+        SIGNER,
+        options.pop("facts"),
+        options.pop("decided"),
+        holder=HOLDER,
+        device=UUID(DEVICE),
+        operation=OPERATION,
+        now=NOW,
+        **options,
+    )
+
+
+@pytest.mark.parametrize("op_type", sorted(grant.SESSION_USES))
+def test_a_session_writes_with_a_commit_or_a_push_and_reads_with_a_read(op_type: str) -> None:
+    found = session_answer(operation_type=op_type)["git_session"]
+    assert found["url"] == ORIGIN
+    named = claims(found["ticket"])
+    write = op_type in ("github.commit", "github.push")
+    assert named["use"] == ("session.write" if write else "session.read")
+    assert {key: named[key] for key in HOLDER} == HOLDER
+    assert (named["repo"], named["device"], named["op"]) == ("example-org/one", DEVICE, OPERATION)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"mirror": None},
+        {"facts": None},
+        {"facts": grant.GitMirrorFacts(repo="example-org/other")},
+        {"kind": "org"},
+        {"decided": {"state": "denied", "error_code": "rights_denied"}},
+    ],
+)
+def test_no_ticket_for_git_data_of_a_session_when_a_condition_is_missing(changes: dict[str, Any]) -> None:
+    assert session_answer(**changes) == {}
 
 
 def test_only_a_platform_device_of_a_hub_with_a_mirror_is_told_to_name_repositories() -> None:

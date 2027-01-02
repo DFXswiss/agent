@@ -6,9 +6,9 @@
 - **Missing commit** (`ensure`): exactly the wanted SHA is fetched, once for all who wait for it, within
   `MISS_FETCH_SECONDS` for the request. A SHA the fetch did not bring is not asked for again for `ABSENT_SECONDS`.
 - **Maintenance** (`maintain`): packs the refs, repacks with a reachability bitmap, drops unreachable objects older
-  than `KEEP_DAYS` and writes the commit graph. Reads and the fetch of a missing commit go on meanwhile: git never
-  removes a pack before its replacement is in place, and what a new commit builds on is reachable from the refs, which
-  no other fetch moves during the maintenance.
+  than `KEEP_DAYS` and writes the commit graph. What sessions still need is copied out first (`secure`). Reads and the
+  fetch of a missing commit go on meanwhile: git never removes a pack before its replacement is in place, and what a
+  new commit builds on is reachable from the refs, which no other fetch moves during the maintenance.
 
 `schedule` runs at most one of `sync` and `maintain` per repository at a time. A lock file found by `sync` after a
 failure, or at the first fetch of the process, is therefore the rest of a killed child and is removed.
@@ -84,6 +84,8 @@ class Store:
         self.metrics = metrics
         self.tokens = tokens
         self.clock = clock
+        self.secure: Callable[[str], bool] = lambda _repo: True
+        """Runs before a maintenance, which drops nothing when it answers False (`sessions.Sessions.secure`)."""
         self._lock = threading.Lock()
         self._flights: dict[tuple[str, str], Future[bool]] = {}
         self._absent: dict[tuple[str, str], float] = {}
@@ -114,7 +116,7 @@ class Store:
         `miss` when one is still missing or is no commit. Everything it does shares the one bound
         `MISS_FETCH_SECONDS`: the look at the objects, the fetch and the look after the fetch each get what is left."""
         deadline = time.monotonic() + self.settings.miss_fetch_seconds
-        kinds = self._kinds(repo, wants, deadline)
+        kinds = self.kinds(repo, wants, deadline)
         if any(kind not in (None, COMMIT) for kind in kinds.values()):
             return "miss"
         missing = [sha for sha, kind in kinds.items() if kind is None]
@@ -122,7 +124,7 @@ class Store:
             return "miss"
         return "fetched" if missing else "hit"
 
-    def _kinds(self, repo: str, shas: Iterable[str], deadline: float) -> dict[str, str | None]:
+    def kinds(self, repo: str, shas: Iterable[str], deadline: float) -> dict[str, str | None]:
         """The type of each object of `shas`, None for one that is not here; `OSError` when they cannot be read before
         `deadline` (`time.monotonic`)."""
         names = list(shas)
@@ -178,7 +180,7 @@ class Store:
             LOG.info("miss repo=%s sha=%s failed: %s", repo, sha, done.reason())
             return False
         try:
-            return self._kinds(repo, [sha], deadline)[sha] == COMMIT
+            return self.kinds(repo, [sha], deadline)[sha] == COMMIT
         except OSError as error:  # the look after the fetch ran out of the bound too: not here in time
             LOG.info("miss repo=%s sha=%s failed: %s", repo, sha, error)
             return False
@@ -214,10 +216,7 @@ class Store:
         path.mkdir(mode=0o700, parents=True, exist_ok=True)
         if not (path / "HEAD").is_file():
             (path / SYNCED).unlink(missing_ok=True)
-            args = ["init", "--bare", "--quiet", "--template=", "--object-format=sha1", "--initial-branch=main"]
-            done = self.git.run([*args, "--end-of-options", str(path)], timeout=READ_SECONDS)
-            if not done.ok:
-                raise OSError(f"the repository cannot be created: {done.reason()}")
+            create(self.git, path)
         for lock in [*path.glob("*.lock"), *(path / "refs").rglob("*.lock"), *(path / "objects/info").rglob("*.lock")]:
             lock.unlink(missing_ok=True)
 
@@ -239,6 +238,9 @@ class Store:
             ("commit-graph", "write", "--reachable", "--no-progress"),
         )
         try:
+            if not self.secure(repo):
+                LOG.warning("maintenance repo=%s skipped: the data of sessions is not secured", repo)
+                return False
             for step in steps:
                 done = self.git.run([f"--git-dir={path}", *step], timeout=MAINTAIN_SECONDS)
                 if not done.ok:
@@ -253,10 +255,19 @@ class Store:
 
     def measure(self, repo: str) -> None:
         """Take the size of `repo` on the disk for the metrics."""
-        self.metrics.disk(repo, sum(_sizes(self.path(repo))))
+        self.metrics.disk(repo, sum(sizes(self.path(repo))))
 
 
-def _sizes(path: Path) -> Iterator[int]:
+def create(git: Git, path: Path) -> None:
+    """An empty bare repository in the directory `path`."""
+    args = ["init", "--bare", "--quiet", "--template=", "--object-format=sha1", "--initial-branch=main"]
+    done = git.run([*args, "--end-of-options", str(path)], timeout=READ_SECONDS)
+    if not done.ok:
+        raise OSError(f"the repository cannot be created: {done.reason()}")
+
+
+def sizes(path: Path) -> Iterator[int]:
+    """The space each file below `path` takes on the disk."""
     for directory, _names, files in os.walk(path):
         for name in files:
             try:

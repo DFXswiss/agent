@@ -1136,6 +1136,26 @@ tests:
         exp_alerts:
           - exp_labels: { severity: warning, component: agent-platform, server: hub-host }
 
+  # The volume of the Git mirror (ADR-5951): a tenth free fires at minute 10, half of it free never does.
+  - interval: 15s
+    input_series:
+      - series: 'gitmirror_disk_free_bytes{server="mirror-host"}'
+        values: '10000000000x80'
+      - series: 'gitmirror_disk_size_bytes{server="mirror-host"}'
+        values: '100000000000x80'
+      - series: 'gitmirror_disk_free_bytes{server="healthy-mirror"}'
+        values: '50000000000x80'
+      - series: 'gitmirror_disk_size_bytes{server="healthy-mirror"}'
+        values: '100000000000x80'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: agent-git-mirror-volume-low
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: agent-git-mirror-volume-low
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: mirror-host }
+
   # The ledger of GitHub's deliveries (ADR-2032 S1): app:1 has deliveries refused for their signature from the start and
   # fires after the 5 minutes the rule waits, naming the reason; its gap of missing deliveries closes after a minute
   # (a person redelivered it from GitHub's list) and never fires; app:2 is healthy.

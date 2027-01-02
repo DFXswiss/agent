@@ -29,6 +29,7 @@
 - `src/agent_runner/github/gitfiles.py` | none - reads files and directories by path and names the paths two trees differ in; who asks decides
 - `src/agent_runner/github/gitmirror.py` | none - reads commits from the Git mirror with the hub's ticket and falls back to GitHub; the hub decides whether an operation gets a ticket (ADR-4717)
 - `src/agent_runner/github/gitmirror_facts.py` | none - names the operation's repository to the hub and reads the form of the hub's answer (ADR-4717)
+- `src/agent_runner/github/gitmirror_sessions.py` | none - sends a session's new commits to the Git mirror with the hub's ticket, each once per ticket; the hub decides whether and when a ticket is given (ADR-5951)
 - `src/agent_runner/github/gitobj.py` | none - hashing and parsing
 - `src/agent_runner/github/gitsend.py` | GA-21
 - `src/agent_runner/github/gitwhole.py` | none - checks that a pack holds everything its commits reach (ADR-4717)

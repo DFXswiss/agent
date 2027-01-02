@@ -1,0 +1,8 @@
+{
+  "state": "rejected",
+  "error_code": "params_invalid",
+  "git_session": {
+    "url": "https://mirror.example.org",
+    "ticket": "eyJ2IjoxfQ.BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBA"
+  }
+}

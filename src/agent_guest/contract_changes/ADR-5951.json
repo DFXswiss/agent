@@ -1,0 +1,8 @@
+{
+  "summary": "github.commit and github.push name how many commits of the session the Git mirror did not confirm and why (session_mirror) (ADR-5951).",
+  "parts": [
+    "contracts/ops/objects.json#/$defs/result_github_commit",
+    "contracts/ops/objects.json#/$defs/result_github_push",
+    "contracts/ops/objects.json#/$defs/session_mirror"
+  ]
+}

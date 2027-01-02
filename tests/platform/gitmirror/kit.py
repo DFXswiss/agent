@@ -22,7 +22,7 @@ from agent_gitmirror import settings as settings_module
 from agent_gitmirror import ticket
 from agent_gitmirror.service import Service
 from agent_gitmirror.settings import PREFIX, Settings
-from agent_runner.github import gitwire
+from agent_runner.github import gitobj, gitsend, gitwire
 
 REPO = "acme/widgets"
 SIGNING_KEY = bytes(range(32))
@@ -121,9 +121,42 @@ class Answer:
 def payload(use: str = ticket.FETCH, repo: str = REPO, *, life: int = 600, **changes: Any) -> dict[str, Any]:
     """The payload of a valid ticket, with `changes`."""
     made: dict[str, Any] = {"v": 1, "use": use, "repo": repo, "exp": int(time.time()) + life}
-    if use == ticket.FETCH:
+    if use != ticket.SYNC:
         made |= {"device": str(uuid.uuid4()), "op": str(uuid.uuid4())}
+    if use in (ticket.SESSION_WRITE, ticket.SESSION_READ):
+        made |= {name: str(uuid.uuid4()) for name in ("org", "wg", "task", "session")}
     return made | changes
+
+
+@dataclass(frozen=True)
+class Made:
+    """A commit no repository holds yet: its ID and its objects as a pack takes them, the commit last."""
+
+    sha: str
+    objects: list[tuple[str, bytes]]
+
+    @property
+    def ids(self) -> list[str]:
+        return [gitobj.object_sha(kind, content) for kind, content in self.objects]
+
+    @property
+    def pack(self) -> bytes:
+        return gitsend.pack(self.objects)
+
+
+def commit_of(files: Mapping[str, str], *parents: str, message: str = "") -> Made:
+    """A commit of the flat tree `files`."""
+    blobs = {name: text.encode() for name, text in sorted(files.items())}
+    tree = b"".join(b"100644 %b\0%b" % (name.encode(), _raw("blob", data)) for name, data in blobs.items())
+    head = [f"tree {_raw('tree', tree).hex()}", *(f"parent {parent}" for parent in parents)]
+    who = "Test <test@example.com> 1800000000 +0000"
+    text = "\n".join([*head, f"author {who}", f"committer {who}", "", message or f"commit {uuid.uuid4()}"]).encode()
+    found = [("blob", data) for data in dict.fromkeys(blobs.values())]
+    return Made(gitobj.object_sha("commit", text), [*found, ("tree", tree), ("commit", text)])
+
+
+def _raw(kind: str, content: bytes) -> bytes:
+    return bytes.fromhex(gitobj.object_sha(kind, content))
 
 
 @dataclass

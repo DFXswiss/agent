@@ -41,6 +41,7 @@ UIDS = [
     "agent-hub-data-volume-warning",
     "agent-hub-data-volume-critical",
     "agent-hub-github-deliveries-fill-disk",
+    "agent-git-mirror-volume-low",
     "agent-hub-github-hook-unhealthy",
     "agent-hub-github-deliveries-lost",
     "agent-hub-github-redelivery-refused",

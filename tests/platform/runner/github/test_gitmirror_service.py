@@ -24,15 +24,25 @@ from agent_core.signing import HubSigner
 from agent_doubles.github import gitpack
 from agent_gitmirror.service import Service
 from agent_hub.config import GitMirror, HubConfig
-from agent_hub.gitmirror import grant, signal
-from agent_runner.github import gitmirror, gitmirror_facts, gitwire, merge_base, objects
+from agent_hub.gitmirror import grant, signal, ticket
+from agent_runner.github import (
+    gitmirror,
+    gitmirror_facts,
+    gitmirror_sessions,
+    gitobj,
+    gitwire,
+    merge_base,
+    objects,
+)
 from tests.platform.gitmirror import kit
 from tests.platform.gitmirror.kit import Bench, Upstream, until
 
+from ..operations.kit import ORG, TASK, WG
 from .conftest import REPO, GitHub
 from .mirror_kit import attempts, lines
 from .run10_kit import R10, no_fetch, run10, world
 from .test_bundle import clone, git, needs_git, sha
+from .test_commit_base import made, on
 from .test_gitmirror import files, store_of
 from .test_merge_base import advance, files_of
 
@@ -351,6 +361,112 @@ def test_without_a_valid_ticket_the_mirror_gives_nothing(store_dsn: str, start_g
         hub(r, bench)
         assert await checkout(r, sid, github, main) == ("mirror", None)
         assert main in kit.objects(bench.fetch([main], repo=REPO, filtered=gitwire.COMMITS_ONLY))
+
+    with mirrored(github, tmp_path) as bench:
+        run10(store_dsn, github, tmp_path, body)
+
+
+def session_hub(r: R10, bench: Bench) -> None:
+    """A hub that answers both tickets of ADR-4717 and ADR-5951, the second for the session the registration names."""
+
+    def decide(body: dict[str, Any]) -> dict[str, Any] | None:
+        if gitmirror_facts.SESSION_DATA not in body:
+            return None
+        holder = {"org": ORG, "wg": body["wg_id"], "task": body["task_id"], "session": body["session_id"]}
+        signed = grant.session_answer(
+            GitMirror(origin(bench), frozenset({REPO})),
+            SIGNER,
+            grant.GitMirrorFacts(**body[gitmirror_facts.SESSION_DATA]),
+            {"state": "accepted"},
+            holder=holder,
+            device=DEVICE,
+            kind="platform",
+            operation=body["operation_id"],
+            operation_type=body["type"],
+            now=datetime.now(UTC),
+        )
+        read = ticket_of(bench, body) if gitmirror_facts.DATA in body else {}
+        return {"state": "accepted", **read, **signed}
+
+    r.ok.hub.decider = decide
+    r.ok.pipeline.env.desired = {"limits": {"api": gitmirror_facts.SESSION_API, gitmirror_facts.DATA: True}}
+
+
+def own(bench: Bench, r: R10, sid: str, shas: list[str]) -> Any:
+    """A read of the session's own git data, as the hub's ticket for it allows."""
+    holder = {"org": ORG, "wg": WG, "task": TASK, "session": sid}
+    signed = ticket.session(
+        SIGNER, ticket.SESSION_READ, REPO, holder=holder, device=str(DEVICE), operation=str(DEVICE), now=time.time()
+    )
+    named = {"Git-Protocol": "version=2", "Content-Type": "application/x-git-upload-pack-request"}
+    body = gitwire.fetch_request(shas, depth=1)
+    return bench.post(f"/{REPO}.git/session/git-upload-pack", body, signed, named)
+
+
+def test_a_commit_is_readable_from_the_mirror_before_it_is_pushed(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule E-112 point 5: the commit of a session is in the mirror as soon as it is made, with every object it
+    brought, for this session alone; the route of the mirrored repository never has it. A later checkout of it by the
+    session comes from there."""
+    github = start_github(world=world())
+
+    async def body(r: R10) -> None:
+        sid, other = await r.session(1), await r.session(2)
+        session_hub(r, bench)
+        root = await on(r, sid, "feature")
+        (root / "docs").mkdir(exist_ok=True)
+        (root / "docs/new.md").write_text("new\n", "utf-8")
+        result = await made(r, sid, "feature")
+        commit = result["commit_sha"]
+        assert result["session_mirror"] == {"behind": 0}
+        assert commit not in bench.refs(REPO).values()
+        assert bench.fetch([commit], repo=REPO).error == "commit_missing"
+        found = kit.objects(own(bench, r, sid, [commit]))
+        assert found[commit][0] == "commit"
+        assert ("blob", b"new\n") in found.values()
+        assert gitobj.object_sha("commit", found[commit][1]) == commit
+        assert own(bench, r, other, [commit]).error == "commit_missing"
+        assert await checkout(r, sid, github, commit) == ("mirror", None)
+        assert [line.endswith(" from=session") for line in lines(r)[-2:]] == [False, True]
+        waiting = gitmirror_sessions.directory(r.tmp)
+        assert [path for path in waiting.rglob("*") if path.is_file()] == []
+        pushed = await r.run(sid, "github.push", {"repo": REPO, "branch": "feature", "commit_sha": commit})
+        assert pushed.result is not None, pushed.answer
+        assert pushed.result["session_mirror"] == {"behind": 0}
+
+    with mirrored(github, tmp_path) as bench:
+        run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_mirror_that_is_down_fails_no_commit_and_gets_it_with_the_push(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github = start_github(world=world())
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        session_hub(r, bench)
+        root = await on(r, sid, "feature")
+        commits = []
+        with monkeypatch.context() as patch:
+            patch.setattr(bench.service.store, "ready", lambda _repo: False)
+            for number in (1, 2):
+                (root / "README.md").write_text(f"{number}\n", "utf-8")
+                result = await made(r, sid, "feature", **({} if number == 1 else {"message": "Again."}))
+                assert result["session_mirror"] == {"behind": number, "reason": "busy"}
+                commits.append(result["commit_sha"])
+                if number == 1:
+                    first = await r.run(
+                        sid, "github.push", {"repo": REPO, "branch": "feature", "commit_sha": commits[0]}
+                    )
+                    assert first.result is not None, first.answer
+                    assert first.result["session_mirror"] == {"behind": 1, "reason": "busy"}
+        assert own(bench, r, sid, commits[:1]).error == "commit_missing"
+        pushed = await r.run(sid, "github.push", {"repo": REPO, "branch": "feature", "commit_sha": commits[1]})
+        assert pushed.result is not None, pushed.answer
+        assert pushed.result["session_mirror"] == {"behind": 0}
+        assert set(commits) <= set(kit.objects(own(bench, r, sid, commits)))
 
     with mirrored(github, tmp_path) as bench:
         run10(store_dsn, github, tmp_path, body)

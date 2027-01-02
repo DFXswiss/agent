@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "the runner sends each commit of a session to the Git mirror as soon as it is made and says how far the mirror is behind; with an older runner a commit is nowhere in the local network before its push"}

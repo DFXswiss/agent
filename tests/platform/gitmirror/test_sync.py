@@ -188,7 +188,7 @@ def test_the_maintenance_beside_reads(upstream: Upstream, start: Start) -> None:
     for file in path.glob("objects/pack/*.mtimes"):
         file.unlink()
     assert bench.service.store.maintain(REPO)
-    found = bench.service.store._kinds(REPO, [loose, head], time.monotonic() + store.READ_SECONDS)
+    found = bench.service.store.kinds(REPO, [loose, head], time.monotonic() + store.READ_SECONDS)
     assert found == {loose: None, head: "commit"}
 
 

@@ -85,6 +85,37 @@ def test_the_ticket_is_kept_with_the_checks_of_its_operation() -> None:
     assert gitmirror_facts.kept(None) is None
 
 
+def test_the_ticket_for_the_sessions_own_git_data_has_its_own_field() -> None:
+    """ADR-5951: the same form under another name, for the types that make or push commits too, from API 26."""
+    for api, keeps in ((26, True), (27, True), (25, False)):
+        assert gitmirror_facts.hub_keeps({"limits": {"api": api, "git_mirror": True}}) is keeps
+    assert gitmirror_facts.hub_keeps({"limits": {"api": 26, "git_mirror": False}}) is False
+    for op_type in ("github.commit", "github.push", "github.checkout", "github.bundle", "github.merge_base"):
+        assert gitmirror_facts.session_field(op_type, REPO, enabled=True) == {"git_session": REPO}
+        assert gitmirror_facts.session_field(op_type, REPO, enabled=False) == {}
+    assert gitmirror_facts.session_field("github.rebase", REPO, enabled=True) == {}
+    assert gitmirror_facts.session_field("github.commit", {"repo": "one"}, enabled=True) == {}
+    found = register.parse_decision({"state": "accepted", "git_session": GRANTED})
+    assert (found.git_session, found.git_mirror) == (GRANTED, None)
+    with pytest.raises(ValueError, match="decision"):
+        register.parse_decision({"state": "accepted", "git_session": {"url": GRANTED["url"]}})
+    commit, comment = (cast(Any, SimpleNamespace(type=name)) for name in ("github.commit", "github.comment"))
+    kept = pipeline._answered(commit, found)
+    assert kept == {"git_session": GRANTED}
+    assert gitmirror_facts.kept(kept, gitmirror_facts.SESSION_DATA) == GRANTED
+    assert gitmirror_facts.kept(kept) is None
+    assert pipeline._answered(comment, found) == {}
+
+
+def test_a_guest_before_the_session_mirror_gets_the_result_without_it() -> None:
+    result = {"commit_sha": "a" * 40}
+    answer = {"status": "ok", "result": {**result, "session_mirror": {"behind": 1, "reason": "busy"}}}
+    assert guest_features.without_session_mirror(answer) == {"status": "ok", "result": result}
+    for other in ({"status": "ok"}, {"result": result}):
+        assert guest_features.without_session_mirror(other) == other
+    assert (guest_features.SESSION_MIRROR, guest_features.without_session_mirror) in guest_features.older_forms()
+
+
 def test_a_guest_before_the_fields_gets_the_result_without_them() -> None:
     result = {"repo": "example-org/one", "commit_sha": "a" * 40}
     answer = {"status": "ok", "result": {**result, "source": "github", "mirror_fallback": "miss"}}

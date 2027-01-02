@@ -96,11 +96,71 @@ def test_the_field_belongs_to_a_passed_read_of_a_commit(
     assert response.status_code == 400, response.text
 
 
+@pytest.mark.parametrize("op_type", sorted(grant.SESSION_USES))
+def test_the_ticket_for_git_data_names_the_session_of_the_hubs_own_row(mirrored: Ops, op_type: str) -> None:
+    """ADR-5951: the namespace comes from the session's row, and a repetition opens the same one."""
+    task, session = mirrored.session()
+    body = {**mirrored.request(session, op_type), "git_session": NAMED}
+    first = mirrored.register(body)
+    assert first.status_code == 200, first.text
+    row = mirrored.desk.rows(
+        "SELECT w.org_id, w.id, s.task_id, s.id FROM hub.session AS s JOIN hub.task AS t ON t.id = s.task_id"
+        " JOIN hub.workgroup AS w ON w.id = t.wg_id WHERE s.id = %s",
+        session,
+    )[0]
+    assert str(row[2]) == str(task)
+    signer, now = mirrored.hub.config.signer(), int(mirrored.hub.clock().timestamp())
+    found = claims(first.json()["git_session"]["ticket"], signer)
+    assert found == {
+        "v": 1,
+        "use": grant.SESSION_USES[op_type],
+        "repo": "example-org/one",
+        "device": mirrored.device.id,
+        "op": body["operation_id"],
+        "exp": now + 300,
+        **dict(zip(("org", "wg", "task", "session"), map(str, row), strict=True)),
+    }
+    assert "git_mirror" not in first.json()  # each ticket only to a registration that asked for it
+    mirrored.hub.clock.advance(30)
+    again = mirrored.register(body).json()
+    assert again["replayed"] is True
+    assert claims(again["git_session"]["ticket"], signer) == {**found, "exp": now + 330}
+
+
+def test_a_session_gets_no_ticket_for_git_data_outside_its_conditions(mirrored: Ops) -> None:
+    def answered(named: Any, device: Actor | None = None, **options: Any) -> Any:
+        _task, session = mirrored.session(device)
+        body = mirrored.request(session, "github.commit", device=device, **options)
+        return mirrored.register(body if named is None else {**body, "git_session": named}, device).json()
+
+    assert answered(None) == {"state": "accepted"}
+    assert answered({"repo": "example-org/other"}) == {"state": "accepted"}
+    assert answered(NAMED, mirrored.scene.other_device) == {"state": "accepted"}
+
+
+@pytest.mark.parametrize(
+    ("op_type", "named", "options"),
+    [
+        ("github.rebase", NAMED, {}),
+        ("github.commit", NAMED, {"local_check": "rejected", "error_code": "not_found"}),
+        ("github.commit", {"repo": "one"}, {}),
+        ("github.commit", {**NAMED, "session": "01a2cb43-0000-7000-8000-0000000000f1"}, {}),
+    ],
+)
+def test_the_field_for_git_data_names_a_repository_and_nothing_else(
+    ops: Ops, op_type: str, named: dict[str, Any], options: dict[str, Any]
+) -> None:
+    _task, session = ops.session()
+    body = {**ops.request(session, op_type, **options), "git_session": named}
+    response = ops.register(body, extensions=NOT_CONTRACT)
+    assert response.status_code == 400, response.text
+
+
 def test_the_desired_state_says_whether_this_device_gets_tickets(mirrored: Ops) -> None:
     def limits(device: Actor) -> dict[str, Any]:
         found = mirrored.fleet.client(device).get("/v1/device/state").json()["limits"]
         return {key: found[key] for key in ("api", "git_mirror")}
 
-    assert API >= 24  # the runner names `git_mirror` only to a hub with `limits.api` 24 or more
+    assert API >= 26  # the runner names `git_mirror` to a hub with `limits.api` 24 or more, `git_session` from 26
     assert limits(mirrored.device) == {"api": API, "git_mirror": True}
     assert limits(mirrored.scene.other_device) == {"api": API, "git_mirror": False}

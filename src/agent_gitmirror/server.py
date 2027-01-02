@@ -3,6 +3,12 @@
 **Main listener** (HTTPS with `TLS_DIR`, else plain HTTP):
 
 - `POST /<owner>/<name>.git/git-upload-pack`: one fetch of Git's protocol version 2 against a ticket `git.fetch`;
+- `POST /<owner>/<name>.git/session/missing`, body `{"objects": [<sha>, ...]}`, against a ticket `session.write`: those
+  of the objects the mirrored repository does not hold, `{"missing": [...]}`;
+- `POST /<owner>/<name>.git/session/keep`, body one pack with one commit, against a ticket `session.write`: keep it as
+  git data of the ticket's session (`sessions`), `{"commit": "<sha>"}`;
+- `POST /<owner>/<name>.git/session/git-upload-pack`: the same fetch, of commits the ticket's session kept, against a
+  ticket `session.read`;
 - `POST /v1/sync`, body `{"repo": "owner/name"}`: the hub's signal against a ticket `git.sync`, `202`;
 - `GET /health`: `200`, or `503` while no covered repository was fetched within three reconcile periods.
 
@@ -12,8 +18,9 @@ that depends on the repository, so a client without one learns nothing about it.
 **Metrics listener** (plain HTTP): `GET /metrics`.
 
 Every connection carries one request. The request line, the headers and the body have one time limit together, a body
-at most `BODY_BYTES`, a connection at most `HEAD_BYTES` more, and at most `CONNECTIONS` are open at a time. One log
-line per request names the route, the covered repository and the result, never the ticket or a text of the client.
+at most `BODY_BYTES`, a connection at most `HEAD_BYTES` more; only a request with a valid ticket `session.write` may
+send more (`pack.PACK_BYTES`), within `SEND_SECONDS`. At most `CONNECTIONS` are open at a time. One log line per request
+names the route, the covered repository and the result, never the ticket or a text of the client.
 """
 
 from __future__ import annotations
@@ -34,12 +41,14 @@ import threading
 import time
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 
-from agent_gitmirror import ticket, wire
+from agent_gitmirror import pack, sessions, ticket, wire
 from agent_gitmirror.git import Git
 from agent_gitmirror.metrics import OTHER, Metrics, Reading
 from agent_gitmirror.schedule import SIGNAL, Scheduler
+from agent_gitmirror.sessions import Scope
 from agent_gitmirror.settings import NAME, OWNER, Settings
 from agent_gitmirror.store import Store
 
@@ -55,11 +64,19 @@ WRITE_SECONDS = 30.0
 SERVE_SECONDS = 900.0
 """The time limit of one `git upload-pack`."""
 EXIT_SECONDS = 10.0
+SEND_SECONDS = 60.0
+"""The time a client has for the body of a request of `session.write`."""
+NAMES_BYTES = 5 * 1024 * 1024
+"""The most bytes of a list of object IDs: `pack.OBJECTS` of them fit."""
+WRITES = 4
+"""How many packs of sessions are taken at a time; each is held in memory."""
 UNREAD_SECONDS = 2.0
 """How long the rest of a refused request is read, so the client gets the refusal and no reset connection."""
 CHUNK = 64 * 1024
 STALE_PERIODS = 3
 FETCH_PATH = re.compile(rf"/({OWNER}/{NAME})\.git/git-upload-pack")
+SESSION_PATH = re.compile(rf"/({OWNER}/{NAME})\.git/session/(missing|keep|git-upload-pack)")
+SHA = re.compile(r"[0-9a-f]{40}")
 BEARER = re.compile(r"[Bb]earer +(\S+)")
 REQUEST_TYPE = "application/x-git-upload-pack-request"
 RESULT_TYPE = "application/x-git-upload-pack-result"
@@ -92,9 +109,11 @@ class Site:
         self.git = git
         self.store = store
         self.scheduler = scheduler
+        self.sessions = scheduler.sessions
         self.metrics = metrics
         self.clock = clock
         self.slots = threading.BoundedSemaphore(settings.max_serves)
+        self.writes = threading.BoundedSemaphore(WRITES)
 
     def health(self) -> tuple[int, dict[str, object]]:
         oldest = self.clock() - STALE_PERIODS * self.settings.reconcile_seconds
@@ -107,16 +126,23 @@ class Site:
         readings = [
             Reading(repo, self.store.last_sync(repo), self.store.last_maintenance(repo)) for repo in self.settings.repos
         ]
-        return self.metrics.render(readings, shutil.disk_usage(self.settings.root).free, self.clock())
+        disk = shutil.disk_usage(self.settings.root)
+        return self.metrics.render(readings, disk.free, disk.total, self.clock())
 
 
 class _Request(io.RawIOBase):
-    """The bytes a client sends: at most `HEAD_BYTES + BODY_BYTES` in all, within `REQUEST_SECONDS` in all."""
+    """The bytes a client sends: at most `HEAD_BYTES + BODY_BYTES` in all, within `REQUEST_SECONDS` in all, unless
+    `allow` gives it more."""
 
     def __init__(self, connection: socket.socket) -> None:
         self._connection = connection
         self._deadline = time.monotonic() + REQUEST_SECONDS
         self._left = HEAD_BYTES + BODY_BYTES
+
+    def allow(self, size: int, seconds: float) -> None:
+        """Let the client send `size` bytes more, and give it `seconds` from now."""
+        self._left += size
+        self._deadline = time.monotonic() + seconds
 
     def readable(self) -> bool:
         return True
@@ -231,7 +257,8 @@ class Handler(BaseHTTPRequestHandler):
         super().setup()
         self.site = self.server.site
         self.rfile.close()
-        self.rfile = io.BufferedReader(_Request(self.connection))
+        self.source = _Request(self.connection)
+        self.rfile = io.BufferedReader(self.source)
         self.unread = False
         """Whether a part of the request may be left on the connection."""
 
@@ -346,6 +373,10 @@ class MainHandler(Handler):
             self.route = "sync"
             self._sync()
             return
+        named = SESSION_PATH.fullmatch(self.path)
+        if named is not None:
+            self._session(named.group(1).lower(), named.group(2))
+            return
         match = FETCH_PATH.fullmatch(self.path)
         if match is None:
             raise Refused(404, "not_found")
@@ -379,8 +410,10 @@ class MainHandler(Handler):
         except Refused as refused:
             self.site.metrics.refused(refused.code)
             raise
-        if use == ticket.FETCH:
+        if use != ticket.SYNC:
             self.subject = f" device={payload['device']} op={payload['op']}"
+        if "session" in payload:
+            self.subject += f" session={payload['session']}"
         return payload
 
     def _body(self, most: int) -> bytes:
@@ -396,6 +429,8 @@ class MainHandler(Handler):
         length = int(lengths[0])
         if length > most:
             raise Refused(413, "too_large")
+        if most > BODY_BYTES:
+            self.source.allow(length, SEND_SECONDS)
         body = self.rfile.read(length)
         if len(body) != length:
             raise Refused(400, "request_invalid")
@@ -427,11 +462,74 @@ class MainHandler(Handler):
         self._ticket(ticket.FETCH, repo)
         if not covered:
             raise Refused(404, "not_covered")
+        outcome = self._answered(repo, self.site.store.path(repo), lambda wants: self.site.store.ensure(repo, wants))
+        self.site.metrics.served(repo, self.sent, time.monotonic() - started)
+        return outcome
+
+    def _session(self, repo: str, action: str) -> None:
+        """Answer a request for the git data of the session its ticket names."""
+        covered = repo in self.site.settings.repos
+        self.route, self.repo = f"session-{action}", repo if covered else OTHER
+        outcome = "error"
+        try:
+            reads = action == "git-upload-pack"
+            scope = Scope.of(self._ticket(ticket.SESSION_READ if reads else ticket.SESSION_WRITE, repo))
+            if not covered:
+                raise Refused(404, "not_covered")
+            if reads:
+                kept = self.site.sessions
+                self._answered(repo, kept.path(scope), lambda wants: "hit" if kept.holds(scope, wants) else "miss")
+            else:
+                self._ready(repo)
+                self.answer(200, self._missing(scope) if action == "missing" else self._keep(scope))
+            outcome = "ok"
+        except Refused as refused:
+            outcome = refused.code
+            raise
+        finally:
+            self.site.metrics.session(self.repo, action, outcome)
+        self.result = outcome
+
+    def _missing(self, scope: Scope) -> dict[str, object]:
+        """Which of the objects the body names the mirrored repository lacks."""
+        try:
+            named = json.loads(self._body(NAMES_BYTES))
+        except (ValueError, RecursionError):
+            raise Refused(400, "request_invalid") from None
+        shas = named["objects"] if isinstance(named, dict) and named.keys() == {"objects"} else None
+        if (
+            not isinstance(shas, list)
+            or not 0 < len(shas) <= pack.OBJECTS
+            or not all(isinstance(sha, str) and SHA.fullmatch(sha) for sha in shas)
+        ):
+            raise Refused(400, "request_invalid")
+        return {"missing": self.site.sessions.missing(scope, list(dict.fromkeys(shas)))}
+
+    def _keep(self, scope: Scope) -> dict[str, object]:
+        """Take the pack of the body."""
+        if not self.site.writes.acquire(blocking=False):
+            raise Refused(503, "busy")
+        try:
+            body = self._body(pack.PACK_BYTES)
+            commit = self.site.sessions.keep(scope, body)
+        except sessions.Refused as refused:
+            raise Refused(507 if refused.code == "no_space" else 422, refused.code) from None
+        finally:
+            self.site.writes.release()
+        self.site.metrics.received(scope.repo, len(body))
+        return {"commit": commit}
+
+    def _ready(self, repo: str) -> None:
+        if not self.site.store.ready(repo):
+            raise Refused(503, "not_ready")
+
+    def _answered(self, repo: str, path: Path, look: Callable[[list[str]], str]) -> str:
+        """Answer a fetch of `repo` from the repository at `path` once `look` finds every wanted commit; what it
+        found."""
         kind = self.headers.get("Content-Type", "").strip().lower()
         if self.headers.get("Git-Protocol", "").strip() != "version=2" or kind != REQUEST_TYPE:
             raise Refused(400, "request_invalid")
-        if not self.site.store.ready(repo):
-            raise Refused(503, "not_ready")
+        self._ready(repo)
         body = self._body(BODY_BYTES)
         try:
             wants = wire.wants(body)
@@ -441,21 +539,20 @@ class MainHandler(Handler):
             raise Refused(503, "busy")
         self.site.metrics.running(1)
         try:
-            outcome = self.site.store.ensure(repo, wants)
+            outcome = look(wants)
             if outcome == "miss":
                 raise Refused(404, "commit_missing")
-            self._serve(repo, body)
+            self._serve(path, body)
         finally:
             self.site.metrics.running(-1)
             self.site.slots.release()
-        self.site.metrics.served(repo, self.sent, time.monotonic() - started)
         return outcome
 
-    def _serve(self, repo: str, body: bytes) -> None:
+    def _serve(self, path: Path, body: bytes) -> None:
         """Stream the answer of `git upload-pack`. An answer that ends early, for a child that failed or a client that
         is gone, raises `ConnectionError` after it began: its last chunk never comes, so the client sees the loss."""
         chunked = self.request_version == "HTTP/1.1"
-        args = ["upload-pack", "--stateless-rpc", "--strict", str(self.site.store.path(repo))]
+        args = ["upload-pack", "--stateless-rpc", "--strict", str(path)]
         with tempfile.TemporaryFile(dir=self.site.git.home.parent) as request:
             request.write(body)
             request.seek(0)

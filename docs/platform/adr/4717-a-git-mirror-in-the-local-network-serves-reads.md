@@ -1,6 +1,7 @@
 # ADR-4717: A Git mirror in the local network serves the reads of whole commits, GitHub stays the source
 
 Status: Accepted (2026-12-31)
+Amended by [ADR-5951](5951-the-git-data-of-a-session-lies-in-the-git-mirror.md) (2027-01-02): the mirror also takes the git data of sessions, in repositories of their own, so it is no longer read-only and no longer only a cache; see [Amendment of 2027-01-02](#amendment-of-2027-01-02).
 
 - [KONZEPT](../KONZEPT.md): [E-67](../KONZEPT.md#e-67), [E-96](../KONZEPT.md#e-96), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
@@ -172,7 +173,7 @@ They are its fetches of the Git objects and refs of the covered repositories - a
 Until 2027-01-02 this record named them a gap of the built state against E-93, because only the owner decides an exception (point 9).
 The owner decided on 2027-01-02 that exactly these reads are no violation: point 12 of E-93 allows the mirror's fetches of the Git objects and refs of the covered repositories and its requests for the access token for them, and nothing else.
 The refs of pull request heads it fetches (`refs/pull/*/head`) are Git refs that name commits, not data about a pull request.
-The decision does not switch the mirror on.
+A further decision of 2027-01-02 switches the mirror on in production; its VM, volume, port and settings are rolled out from the infrastructure repository.
 The reads of whole commits the runners make at GitHub today remain a gap; they stand in the row "E-93" of the open deviations of [KONZEPT](../KONZEPT.md#d-offen).
 Those stay: as the fallback, and as the only path for a repository that is not covered, for a device of an organization and for a hub without an origin of the mirror.
 The mirror reads while its service runs, also after the hub no longer names its origin; only a stopped service reads nothing.
@@ -265,3 +266,18 @@ The share of the local network is therefore missing, and the two compete for the
 - Believe the mirror's bundle unread: a broken mirror could make an operation succeed with a bundle that does not clone.
 - Check a bundle in the shared worker processes of the checkpoints: a checkpoint would wait for a check of up to minutes.
 - The system's trust store for this one client: the runner has one TLS context for all its connections (HOT-63).
+
+## Amendment of 2027-01-02
+
+[ADR-5951](5951-the-git-data-of-a-session-lies-in-the-git-mirror.md) extends the mirror for rule [E-112](../KONZEPT.md#e-112) point 5.
+What this record says about the mirrored repositories stays as it is.
+These statements no longer hold for the whole service:
+
+- "It holds only what GitHub holds and serves it only for reads": beside the mirrored repositories it keeps the commits of sessions that are not pushed yet, and takes them with a ticket of their own.
+- "It is a cache that is rebuilt from nothing and needs no backup": that holds for the mirrored repositories.
+  The git data of sessions cannot be fetched again, so the data volume has to outlive a rebuild of the VM.
+- "It keeps nothing else": it also keeps the session repositories, and deletes nothing of them.
+- What a stolen TLS key is worth grows by the packs the runners send while its holder can pose as the mirror.
+- A read for which a ticket for the session's own data is there asks for a missing commit in that data before it asks GitHub.
+
+Unchanged: the mirror reads nothing from GitHub but the Git objects and refs of the covered repositories and the access token for them, and it holds no data about pull requests, reviews or checks.

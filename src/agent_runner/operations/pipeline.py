@@ -258,7 +258,8 @@ def _answered(op: Operation, decision: register.Decision) -> dict[str, Any]:
     carries each out. Of a `review.verdict` whether the hub stored its review record (check H3f), which the verdict's
     result names; of an update with `notice` the reason the hub kept no notice record (check H3h), which its result
     names; of a `github.comment` the hub's answer to its release record, by which the executor posts the comment or
-    not. Of a type that reads whole commits the ticket of the Git mirror (ADR-4717)."""
+    not. Of a type that reads whole commits the ticket of the Git mirror (ADR-4717), and of those and the types that
+    make or push commits the one for the session's own git data there (ADR-5951)."""
     kept: dict[str, Any] = {}
     if decision.milestone is not None:
         kept[register.MILESTONE_ANSWER] = decision.milestone
@@ -284,6 +285,8 @@ def _answered(op: Operation, decision: register.Decision) -> dict[str, Any]:
         kept[pull_page.DATA] = decision.pull_page  # PR-2279: the executor puts the page address first in the text
     if decision.git_mirror is not None and op.type in gitmirror_facts.TYPES:
         kept[gitmirror_facts.DATA] = decision.git_mirror  # ADR-4717: the executor reads the commits there first
+    if decision.git_session is not None and op.type in gitmirror_facts.SESSION_TYPES:
+        kept[gitmirror_facts.SESSION_DATA] = decision.git_session  # ADR-5951: the session's own git data there
     # H3f, H3g, H3h: what the hub answered to the record of the registration, by its kind; the result names it
     kept.update(record_fields.kept(op.type, decision))
     return kept
@@ -1146,6 +1149,7 @@ class Pipeline:
                         rerun_targets=rerun_facts.hub_takes(desired),
                         review_pulls=review_pull.hub_takes(desired),
                         git_mirror=gitmirror_facts.hub_takes(desired),
+                        git_session=gitmirror_facts.hub_keeps(desired),
                     )
                     if built.size_exceeded and error is None:
                         error = {"code": "size_exceeded", "message": "The parameters are too large."}
