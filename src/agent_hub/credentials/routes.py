@@ -169,7 +169,7 @@ from agent_hub.errors import HubError
 from agent_hub.features import ORG_KAS, ORG_SUBSCRIPTIONS
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
-from agent_hub.models import candidate_rows, occasions, pending
+from agent_hub.models import candidate_rows, listnames, occasions, pending
 from agent_hub.modes.choice import session_agent
 from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs import rights
@@ -450,6 +450,9 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
         if words_only:
             if change.stored:
                 claims.carry(connection, [UUID(str(body.record["header"]["id"]))])
+                # a new version of the record all the same: the owner's stored model lists read its version and the
+                # time of its write, so they are computed again after the commit (ADR-5092; no statement)
+                effects.signal(listnames.SIGNAL, user=user)
             return change, account, effects  # the login is the one the last decisions were made on
         if change.stored and not logout:
             # E-05 (ADR-079): tasks that failed for want of model access continue by themselves; a repeat of the stored

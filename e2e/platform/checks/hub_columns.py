@@ -682,6 +682,7 @@ ci_wait: cichecks | source_id:uuid wg_id:uuid cpus:number asked_at:time
 context_start_failure: contexts | session_id:uuid task_id:uuid object_id:uuid failed_at:time
 coordinator_figures: modes | id:uuid org_id:uuid wg_id:uuid question:code tasks:uuids since:time until:time
   asked_by:uuid asked_at:time state:code attempts:number computed_at:time figures:json
+core_base_move: corepulls | repo_id:uuid name:clear org_id:uuid moved:number moved_at:time
 core_branch: corepulls | id:uuid org_id:uuid repo_id:uuid name:clear listed_at:time unlisted_at:time head_sha:code
   ci:code ci_counts:json read_at:time pushed_sha:code linear_since:time lists_sha:code light_state:code
   light_since:time delivered_pushes:number
@@ -1218,6 +1219,7 @@ session_figure_delta: metrics | id:number session_id:uuid requests:number input_
 task_figure: metrics | task_id:uuid wg_id:uuid tokens:number value_micro_usd:number core_ms:number
   memory_peak_bytes:number runtime_ms:number equivalent_micro_usd:number
 model_name: tasks | model_id:word label:clear
+org_model_list: tasks | org_id:uuid user_id:uuid listed:json due_at:time computed_at:time access_keys:json
 session_open_count: tasks | wg_id:uuid vm_id:code sessions:number
 session_open_delta: tasks | id:number wg_id:uuid vm_id:code sessions:number
 step_confirmation: auth | id:uuid user_id:uuid agent_id:uuid method:code route:clear target:clear request_sha256:bytes

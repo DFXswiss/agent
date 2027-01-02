@@ -615,7 +615,11 @@ configured central executor.
 
 Since `notice.checks_unread` (ADR-695 as amended on 2027-01-01) every runner announces one more, so the largest valid
 announcement is 77 tokens and 80 leaves room for three. A hub of 72 or less cuts one more token for it, only of a fully
-configured central executor."""
+configured central executor.
+
+Since `browser.operate` (ADR-5285) every runner announces one more: counted as `test_features.py` does, the largest
+valid announcement is 79 tokens, so the next feature has to raise the bound. The token sorts early and stays; a hub of
+72 or less cuts one more token for it, only of a fully configured central executor."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

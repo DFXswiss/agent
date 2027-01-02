@@ -15,16 +15,18 @@ runs behind (KONZEPT E-106). Whose prompts a failed start hands on the hub reads
 (`agent_hub.sessions.prompts`, "Withdrawal"), so the runner leaves `failed` in the queue while a withdrawal or a refusal
 of a prompt waits there before it (`agent_runner.sync.outbox.start_steps`).
 
-- **Nothing of the queue changes.** The push neither reads nor moves the stream position, writes no receipt and never
-  asks for an item that is missing before it: the order check of `agent_hub.outbox.process` (rule 1) holds for the
-  queue as before. The device's stream row is not locked, so neither push waits for the other.
+- **Nothing of the queue changes.** The push does not move the stream position, writes no receipt and never asks for an
+  item that is missing before it: the order check of `agent_hub.outbox.process` (rule 1) holds for the queue as before.
+  It reads the position only to name it in its answer (`POSITION`), without a lock on the device's stream row, so
+  neither push waits for the other.
 - **The order within the session stays.** `process` takes the steps of one session in the order of their `origin_seq`
   through the same handlers as the queue, in one transaction; the runner leaves out none that the hub has not
   acknowledged.
 - **Nothing counts twice.** When a step comes again - with the queue, or because the answer of this push was lost - the
   hub finds it among the session's transitions by its state and its device time and changes nothing
-  (`agent_hub.sessions.transitions.taken`). It is then answered `replayed`, which says only that the hub has it: the
-  session may have ended since, and the runner reads its state (`agent_runner.sync.confirm`).
+  (`agent_hub.sessions.transitions.taken`). While the session is still in the state of the step it is answered `ok`,
+  else `replayed`, which says only that the hub has it: the session may have ended since, and the runner reads its state
+  (`agent_runner.sync.confirm`).
 - **Only a start fails ahead.** A `failed` of a session the hub does not read in a state of the start chain is refused
   here and comes with the queue.
 - **A withdrawn session stays withdrawn.** The state machine refuses the step of a session the hub ended, or placed on

@@ -15,9 +15,9 @@ rotations the releases now owe are added to those orgs' `rotation_pending` under
 A batch is stored as a whole (ADR-1191): its rules are read, and its rows, projections and audit rows written, in a
 number of statements that does not grow with its entries. Before, each invitation took six statements, and a batch of
 500 of them 3,007 and about nine tenths of the request's time. The first entry that fails still decides the refusal,
-whether the log's verification or a rule of the hub refuses it. The two signatures of a device's enrollment are verified
-when it enrolls (`POST /v1/device/enroll`) and not again by the certification that repeats them
-(`agent_hub.platform.enrollments.verified_before`); any other certification is checked whole.
+whether the log's verification or a rule of the hub refuses it. Every signature of every entry is verified here: that
+of the root and, for a certification, the two of the device's enrollment. With three of them a certification takes the
+longest to verify, so a batch holds at most `rules.MAX_CERTIFICATIONS` of them.
 
 Lock order of the transaction: `PLATFORM_LOG_LOCK`, the rows of the organizations, those of the agents, and last the
 audit lock, which every writer of the chain waits for; so an append waits for no row while it holds that one.
@@ -49,7 +49,7 @@ from agent_hub.log.entries import Head
 from agent_hub.log.platform import AppliedEntry, PlatformState, apply_batch
 from agent_hub.notifications.rules import Notification
 from agent_hub.orgs import logs as org_logs
-from agent_hub.platform import enrollments, projection, rules
+from agent_hub.platform import projection, rules
 from agent_hub.support import notify as support_notify
 from agent_hub.support import store as support
 
@@ -119,6 +119,7 @@ def append(
     """Append a root-signed batch inside the connection's open transaction (all or nothing)."""
     if not entries:
         raise HubError("log_empty")
+    rules.check_size(entries)
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (PLATFORM_LOG_LOCK,))
     before = org_logs.platform_state(connection, root)
     next_seq = 0 if before is None else before.seq + 1
@@ -136,8 +137,7 @@ def _append(
     now: datetime,
 ) -> AppendResult:
     """`append` under its lock, on top of the verified state `before` the batch."""
-    known = enrollments.verified_before(connection, entries)
-    state, verified, refused = apply_batch(before, entries, b64u_encode(root), known)
+    state, verified, refused = apply_batch(before, entries, b64u_encode(root))
     bodies = [item.body for item in verified]
     rules.check(connection, bodies, now)  # an entry before the refused one may break a rule: it decides then
     if refused is not None:

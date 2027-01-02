@@ -209,7 +209,8 @@ def test_session_order_heartbeat_and_hint_dispatch(
             assert env.hub.ws_features == [
                 "run.placed,run.relay,log.admit,log.org_assign,log.platform_join,log.policy,log.support,log.trust,"
                 "log.agents_alongside,vm.choice,github.ways,github.identities,github.enablement,github.app,prompt.withdraw,subscriptions,"
-                "agent.profiles,platform.analysis,subscriptions.parallel,vnc,terminal,terminal.files,task.model,telegram,"
+                "agent.profiles,platform.analysis,subscriptions.parallel,vnc,terminal,terminal.files,browser.operate,"
+                "task.model,telegram,"
                 "code.runner_outdated,model.access_order,orchestrator.lookups,model.relay,profile.tools,"
                 "mac.booking,vm.cpus,capacity.move,review.once,subagent.retry,model.admin_private,"
                 "model.program_records,model.program_personal,subscriptions.own,ready.hub,review.ended,"
