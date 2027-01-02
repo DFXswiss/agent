@@ -177,7 +177,8 @@ Decision:
    The hub moves no stream position for them, writes no receipt and asks for no missing item, so the gap rule, the replay and every other item are untouched.
 3. The order within a session stays the outbox's: both steps go together, and a start with any other transition still waiting goes with the outbox alone.
 4. The hub knows a step again by session, state, device time and device.
-   The second copy changes nothing; once the session has gone on it is `replayed`, which says only that the hub has it, and the runner then reads the session's state.
+   The second copy changes nothing but the VM of an open session: it names the one the session lacks (#5730), and the copy of the step the session is still in, when the queue brings it, also corrects a former one (#5765).
+   Once the session has gone on it is `replayed`, which says only that the hub has it, and the runner then reads the session's state.
    So a lost answer never turns into a confirmation of a session the hub ended meanwhile.
    Nor does a late one: once the device state or a refusal names the end of the session, no `ok` confirms it, in whichever order they come.
    After a `replayed` an `ok` counts only once the device state was read since then; a read that fails leaves the start waiting.

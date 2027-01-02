@@ -19,8 +19,9 @@ sealed anew, as a retry does, or under a newer epoch with the stored tag among i
 role `created`, `adopted` or `resolved_conflicts` (`LINKING`) for a tag no link names yet links it to the session's
 task with the row's body, as the device's link would (`store.new_link`, audited `session.pr_linked`; ADR-608
 amendment of 2026-12-12), so the task has its counts, its badge and its conflict watch with this request. A tag linked
-already - to whichever task - stays as it is, but for one case: the place of an adoption's link is the creator's, so a
-`created` row takes it over in this transaction (`store.take_adopted`). For a core repository (ADR-1137
+already - to whichever task - stays as it is, but for one case: the place of a link that an adoption or a
+`github.merge_base` of another session made is the creator's, so a `created` row takes it over in this transaction
+(`store.take_adopted`), whichever row came first. For a core repository (ADR-1137
 section 6) the row carries `pull {repo, number}` in the clear besides the tag, and the hub writes the pull request's
 task link with the new row (`agent_hub.pulls.tasks.link_operation`): only for a repository it lists; for every
 repository the hub keeps the pull request with the row's tag (`agent_hub.pulls.linked.name`, ADR-1316 D-2: the device's
@@ -122,10 +123,9 @@ the row made or marked no link and named no pull request, so nothing shows on a 
 LINKING = frozenset({"created", "adopted", "resolved_conflicts"})
 """The roles of `github.create_pull_request` and `github.merge_base` whose new row links a tag nothing links yet to the
 row's task (module docstring, "A device's row"; ADR-608 amendment of 2026-12-12): a pull request a task continues
-without any link is watched like a link, never only on the device."""
-OPENED = frozenset({"created", "adopted"})
-"""The roles of `github.create_pull_request`: an `adopted` row links until the creator's comes, which takes the link
-over. Both take the workgroup's lock of `same` before they read the link, so neither misses the other's."""
+without any link is watched like a link, never only on the device. An `adopted` or `resolved_conflicts` row links until
+the creator's comes, which takes the link over: all of them take the workgroup's lock of `same` before they read the
+link, so neither misses the other's."""
 UNFINISHED = frozenset({"received", "accepted", "executing"})
 """States of an operation whose end has not reached the hub yet: its row is answered `not_found` (retried)."""
 _COLUMNS = "id, task_id, session_id, user_id, role, sealed, at, epoch, tag"
@@ -315,11 +315,11 @@ def register(
         return True
     # the rows of the pull request's links are locked before the audit lock (the lock order of the link writers,
     # `watch._reread`); under the audit lock only the link this request inserted is marked (`same.join`, the row the
-    # insert holds) or an adoption's link locked here is taken over (`store.take_adopted`), no other link is locked
+    # insert holds) or another session's link locked here is taken over (`store.take_adopted`), no other is locked
     links: same.Recorded | None = None
     if aliases:
         links = same.marked(connection, session.wg_id, [(epoch, tag), *aliases])
-    elif role in OPENED:
+    elif role in LINKING:
         links = same.group(connection, session.wg_id, (epoch, tag))
     # the audit lock before the link: the link of a working role takes its task's lock and the repository's lock
     # (migration `20261214231556_core_pull_claimed`, its lock order), which a close or reopen of the task takes after
@@ -418,7 +418,7 @@ def _link(
 ) -> bool:
     """The link of a new row of `register` under the audit lock: a role in `LINKING` links the tag of the request (the
     first of `tags`, its aliases after it) nothing links yet to the session's task, a `created` one takes over the link
-    of an adoption - its own, which an adoption of the session sealed as adopted, gets the body of this row (`raised`:
+    of a session that did not create it - its own, sealed as adopted until now, gets the body of this row (`raised`:
     the row itself was that adoption) -, and with `links` (the pull request's links `same.marked` or `same.group`
     locked) a new link is marked with their oldest one and each changed mark audited. Whether it may have changed a
     link: a role in `LINKING`, or a changed mark."""

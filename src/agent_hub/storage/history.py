@@ -1116,6 +1116,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the newest move of a branch (ADR-3826, 20261231205000_core_base_move): a count and its time, which no earlier
         # one explains
         "core_base_move": (Kept(ORG, ("repo_id", "name"), bumped=("moved", "moved_at")),),
+        # the check results the pull readers still wait for (ADR-4716, 20270102084109_core_pull_awaited): what a
+        # reader goes on from after a restart, which an answer of GitHub settles; no earlier one explains anything
+        "core_pull_awaited": (Kept(ORG, ("repo_id", "number"), bumped=("head_sha", "runs", "unordered", "at")),),
         # the stages of a merged core pull request (TASK-GLANCE, 20261214173809_core_pull_stages): the job
         # `glance.stages` overwrites the current row; a re-check that changes only its time and the branch head it saw
         # keeps nothing; `core_pull_revert` is append-only
