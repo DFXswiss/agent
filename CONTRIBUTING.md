@@ -1088,7 +1088,7 @@ It is posted only once every one of these runs has its row: while a run is still
 **No automatic CI on staging that is not automatic on develop** (ADR-1921): no CI run may start automatically for `staging` unless it also starts automatically for `develop`.
 `tests/platform/test_staging_ci_parity.py` compares the triggers of every workflow event by event and fails on an automatic event that starts a workflow for `staging` but not for `develop`.
 Only `platform-release-source.yml`, which runs no test and fails a pull request into `staging` that the release bot did not open, is allowed by name, and the test asserts that it still needs the entry.
-Light means format, lint, types, build and unit tests without a service, database, browser or Docker build, normally under about five minutes; everything else is heavy, and borderline is heavy.
+Light means format, lint, types, build and unit tests without a service, database, browser or Docker build, in a run of at most 3 minutes ([ADR-3816](docs/platform/adr/3816-every-a38-repository-has-a-ci-workflow-table.md)); everything else is heavy, and borderline is heavy.
 The fast consistency tests are light: a test file that checks repository files (closed lists, contracts, ADR anchors, documentation, hygiene, pins), alone, together with the code they describe or through a double on the loopback interface, needs no PostgreSQL, browser, Docker or internet and passes in at most 20 s in one process.
 Such a test runs in a part of `platform-pr-check` whose token only reads: a platform test in `platform consistency tests 1 of 2`, `2 of 2` or `platform tests`, a web test in `web checks and release build`.
 The job `check` runs no test itself; it is red unless every part is green, and every merge the platform makes into develop requires it, so the platform does not merge a pull request that breaks one.
@@ -1155,7 +1155,7 @@ A run whose red result is known in advance proves nothing and holds a test VM th
 The platform checks of `.agent/ci.json` follow the same rule while the CI controller serves this repository.
 The file names only `static`, which is light and starts by itself.
 No heavy check runs in the platform's CI, in no repository and on no order ([ADR-4552](docs/platform/adr/4552-no-heavy-check-runs-in-the-ci.md)); the CI only checks the rows of the heavy runs.
-`PLATFORM_CI` in `tests/platform/ci_workflows.py` says whether it does: while that is `False`, as it is today, the controller does not start it here, and [docs/ci-workflows.md](docs/ci-workflows.md) shows `—` for it.
+`PLATFORM_CI` in `tests/platform/ci_workflows.py` says whether it does: while that is `False`, as it is today, the controller does not start it here, and [docs/ci-workflows.md](docs/ci-workflows.md) names it in the line of those that start nothing by themselves.
 A person with write access starts a light check again with a comment on the pull request:
 
 ```text
@@ -1231,8 +1231,10 @@ The limits, the sum of each event and the seconds of each of its automatic jobs,
 The figure of a job is its longest measured run: a longer measurement replaces it, and a shorter one lowers it only when the job itself changed in kind.
 A pull request that changes which automatic jobs an event starts, or a figure, changes `tests/platform/test_ci_budget.py` and that document together ([ADR-3413](docs/platform/adr/3413-every-a38-repository-states-its-ci-runner-budget.md)).
 `tests/platform/test_ci_budget.py` sums every automatic job of every automatic workflow per event, fails above the budget, checks that it names exactly the automatic jobs the workflow files run for each event, and fails when the document is missing or says otherwise.
-What starts each workflow and platform check by itself on each long-lived branch, and its mean measured runtime, is in the table [docs/ci-workflows.md](docs/ci-workflows.md) alone.
-A pull request that adds, removes or renames a workflow or a platform check, or changes what starts one, changes `tests/platform/ci_workflows.py` and that table together ([ADR-3816](docs/platform/adr/3816-every-a38-repository-has-a-ci-workflow-table.md), rule 8 of the [pull request quality rules](docs/a38.md#pull-request-quality-rules)).
+How long a run of each workflow takes from its start to its end, on a pull request and on each long-lived branch, is in the table [docs/ci-workflows.md](docs/ci-workflows.md) alone, with the total of each column.
+No run takes longer than 3 minutes and no total is more than 10 minutes; only the time of a deployment stands in round brackets and counts in neither.
+`scripts/ci_workflow_table.py` makes the table from `docs/ci-workflow-runs.json` and renews its times from recorded runs; nobody writes them by hand.
+A pull request that adds, removes or renames a workflow or a platform check, or changes what starts one, changes `tests/platform/ci_workflows.py`, that record and the table together ([ADR-3816](docs/platform/adr/3816-every-a38-repository-has-a-ci-workflow-table.md), rule 8 of the [pull request quality rules](docs/a38.md#pull-request-quality-rules)).
 `tests/platform/test_ci_workflows.py` fails when the table, the records of that module and the workflow files differ.
 The job `check` of `platform-pr-check` compares the whole event with the budget ([ADR-2775](docs/platform/adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
 It sums the running time of the jobs of its run, the static checks included, the jobs of the run of `platform-static` for the same head and event, and the longest measured other automatic work of a dispatch or of a push.
