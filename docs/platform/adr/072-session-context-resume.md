@@ -11,6 +11,7 @@ the device holds no default of its own.
 Amended by [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (2027-01-02, rule [E-109](../KONZEPT.md#e-109)): §§1, 4 and 6: every agent gets a final archive at the hub, a subagent included, and the archive is kept per conversation and no longer one per task.
 The fast path of an idle or suspended session on its own VM falls away, because no agent rests.
 §§1, 4 and 6 mark the three sentences this replaces, and they describe the built state until steps 4, 5 and 8 of ADR-5806 are merged.
+Pointed by [ADR-5855](5855-no-large-data-in-a-database.md) (2027-01-02, rule [E-111](../KONZEPT.md#e-111)) to pull request #5846: §5: where the bytes of a context object lie is decided there, and §5 describes the built state until it is merged.
 
 - [KONZEPT](../KONZEPT.md): [Idee 39](../KONZEPT.md#k-idee-39), [Idee 40](../KONZEPT.md#k-idee-40), [Idee 43](../KONZEPT.md#k-idee-43), [Idee 44](../KONZEPT.md#k-idee-44), [§16](../KONZEPT.md#k-16)
 - Deviates from DESIGN.md: no
@@ -159,6 +160,7 @@ Every subagent gets a final archive at the hub before its device removes anythin
   cascade** - a checkpoint is deleted with its task) and `hub.context_chunk` (object, index, ciphertext `bytea`,
   SHA-256).
   PostgreSQL keeps chunks transactional and inside the existing backup.
+  (Noted 2027-01-02 by [ADR-5855](5855-no-large-data-in-a-database.md), rule [E-111](../KONZEPT.md#e-111):) a chunk in a `bytea` column is content in a database; pull request #5846 moves the bytes to a store outside it and leaves reference, hash and state in the row.
 - Device API (signed; upload and commit: the calling device is assigned to the session's workgroup **and** the main
   session runs or ran on it, rule E7):
   `PUT /v1/device/contexts/{object}/chunks/{index}` `{session_id, ct}` (idempotent for identical bytes, `409

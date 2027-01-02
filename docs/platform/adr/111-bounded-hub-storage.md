@@ -11,6 +11,9 @@ hand, each with a placeholder.
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the bound of the runner's log (`LOG_MAX_MIB`) is the hub's `log_max_mib` and the checkpoint interval (`CONTEXT_INTERVAL_SECONDS`) the hub's `context.interval_s`, sent in the device state's `decisions`.
 Amended by [ADR-3022](3022-what-the-hub-stops-keeping.md) (2026-12-26): the archive of removed context chunks keeps 72 hours, and `session.hook` and `platform.read` stay 14 days.
 Corrected 2026-12-27 (pull request #3401): the token files of the operator are no subscriptions any more ([ADR-538](538-a-runner-is-only-hardware.md) section 5a), so they add no readings and no samples.
+Amended by [ADR-5855](5855-no-large-data-in-a-database.md) (2027-01-02, rule [E-111](../KONZEPT.md#e-111)): section 4: a bound per table is no longer enough.
+Every column that can hold large data declares its largest value, the hub database stays within 2 GB, and a table of kind `record` is history that belongs in a store outside the database.
+Section 4 marks the sentence this changes, and the tables keep their kinds until the move of each is merged.
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67)
 - Deviates from DESIGN.md: no
@@ -247,6 +250,9 @@ Since [ADR-3022](3022-what-the-hub-stops-keeping.md) the archived context chunks
   Since E-66 `retention` bounds what readers load (the
   live table), not what is stored; `agent_hub.storage.history` names for every table how what the hub removes or
   overwrites is kept (section 7), and its guard test fails for a table without an entry.
+  (Amended 2027-01-02 by [ADR-5855](5855-no-large-data-in-a-database.md), rule [E-111](../KONZEPT.md#e-111):) a named bound per table is one of two declarations.
+  Each column of a type without a fixed width also declares its largest value in the table's file, and `tests/platform/test_column_sizes.py` derives from both whether the column's total has a bound.
+  A table of kind `record` is kept by decision here; under E-111 it is history that belongs in the store, and it stands on the list of deviations until its move.
 - **Database size per active task**: the job `storage.textfile` writes `agent_hub.prom` every minute into
   `AGENT_HUB_TEXTFILE_DIR` (the hub host's node_exporter textfile directory, like the runner's file) with the database
   and table sizes, the active (not closed) tasks and `agent_hub_database_bytes_per_active_task`.

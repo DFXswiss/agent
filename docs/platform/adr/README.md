@@ -38,3 +38,7 @@ Limits of a session or subagent without full access are not affected.
 Rule [E-109](../KONZEPT.md#e-109) (2027-01-02, [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md)) amends every ADR that lets an agent rest after its job, suspends or resumes a session, ties a follow-up to the VM of a resting session, or keeps something of an ended agent on a device.
 Such a passage describes the built state until the step of ADR-5806 that changes it is merged, and it is no permission for new code to let an agent rest.
 The ADRs that state the old rule themselves carry an amendment of 2027-01-02.
+
+Rule [E-111](../KONZEPT.md#e-111) (2027-01-02, [ADR-5855](5855-no-large-data-in-a-database.md)) amends every ADR that puts content, history or a series into a column or a table of a database of the platform.
+Such a passage describes the built state until the move of that column or table is merged, and it is no permission for a new column or table of that kind.
+ADR-5855 lists the cases that are not decided (section 8) and the rules a move touches (section 9).

@@ -1938,6 +1938,12 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     The rule holds for every agent, a subagent and a main session alike.
   - Status: offen
   - Where: [ADR-5806](../adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (the readings, the ten ordered steps, the open points); the built state is in [KONZEPT part D](../KONZEPT.md#d-offen)
+- ID: E-111
+  - Ref: [E-111](../KONZEPT.md#e-111)
+  - Rule (short): A database of the platform holds only small live state; content, history and series live in a store outside it, measured by the bytes a column holds in total.
+    The hub database stays within 2 GB with its indexes, and every endpoint and statement keeps its maximum.
+  - Status: offen
+  - Where: [ADR-5855](../adr/5855-no-large-data-in-a-database.md) (the measure, the measured state, the order of the moves, the open cases); the guard `tests/platform/test_column_sizes.py`; the built state is in [KONZEPT part D](../KONZEPT.md#d-offen)
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 
