@@ -1274,9 +1274,9 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     A person ends it with the auto-merge setting `on` or `inherit`; the row stays with its end (a choice of this design), its earlier state in the row history.
 - Table: `core_pull_order` **(new, ADR-1517)**
   - Columns: `id` uuid PK, `org_id`, `repo_id` → `core_repo`, `number`, `head_sha` (40 or 64 lower-case hex), `task_id` NULL (null exactly for `no_task`), `kind` (`notice`, `start`, `gave_up`, `waits`, `no_task`, `limit`, `unheard`),
-    `session_id` NULL (set exactly for `notice`, `start` and `unheard`), `ordered_at`, `delivered_at` NULL, `delivered_by` NULL (both or neither, only on `notice` and `start`),
+    `session_id` NULL (this or `retired_session` is set exactly for `notice`, `start` and `unheard`, CHECK `core_pull_order_session_check`), `ordered_at`, `delivered_at` NULL, `delivered_by` NULL (both or neither, only on `notice` and `start`),
     `review2_model` NULL (only on `notice` and `start`, a model number of at most 64 characters, CHECK `core_pull_order_review2_model`), `refused` text[] NULL (CHECK `core_pull_order_refused`), `next_step` text NULL (CHECK `core_pull_order_next_step`), `silent_since` NULL (set exactly for `unheard`, CHECK `core_pull_order_silent_since`),
-    `retired_at` NULL (only on `notice` and `start`, CHECK `core_pull_order_retired_at`)
+    `retired_at` NULL (only on `notice` and `start`, CHECK `core_pull_order_retired_at`), `retired_session` uuid NULL (only while `retired_at` is set and `session_id` and `delivered_at` are not, CHECK `core_pull_order_retired_session`)
   - Keys: UNIQUE (`repo_id`, `number`, `head_sha`, `kind`) WHERE `kind` IN (`gave_up`, `waits`, `no_task`) (`core_pull_order_once`), index (`repo_id`, `number`, `head_sha`, `kind`, `ordered_at` DESC) (`core_pull_order_head`), index (`session_id`, `ordered_at`) WHERE `delivered_at` IS NULL
   - Notes: the orders of the guard of open pull requests (ADR-1517, hub migrations `20261217203000_core_pull_orders` and `20261219185000_open_pull_counts`, `agent_hub.openpulls.store`): a notice to the responsible task's newest main session, a new main session of the task (each again after `REPEAT_AFTER`), or once per head the record that a session the hub started ended again.
     Once per head it also counts a pull request that waits for a person (`waits`) or has no responsible task (`no_task`).
@@ -1293,6 +1293,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     Such an order is listed no more, and its audit row names the task it was made for.
     A `notice` with it woke nobody and counts as no wake (`agent_hub.openpulls.wakes.gone`), unless the device reports after all that it handed it: then `delivered_at` is set as well and it counts.
     A `start` with it always counts as a wake, handed or not, since its session ran; the comment of that migration speaks of a `notice` alone.
+    `retired_session` (hub migration `20270101222500_core_pull_order_retired_session`): the session a retired order was for, moved there from `session_id`, by which every release of the hub finds the orders to list; such a late report moves it back.
     The device of the session reports a notice delivered (`agent_hub.notices.pull`); never deleted (E-66), every overwrite is kept by `hub.keep_row()`.
 - Table: `core_pull_wait` **(new, ADR-1517 section 10)**
   - Columns: `pull_id` PK (the ID of a `core_pull` row, no foreign key), `org_id`, `head_sha` (40 or 64 lower-case hex), `awaited` text NULL (a word of `agent_hub.openpulls.wakes.STEPS`, or the ID of the session or operation that has the step), `since` NULL (set exactly with `awaited`), `outdated_since` NULL; writer grants SELECT, INSERT, UPDATE
@@ -3208,6 +3209,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: the repositories of the setting and whether each has a current count; `size` is their number, `uncounted` the number of those without one, and `known` says that at least one has one, so the totals are known.
     The entry's own `uncounted` says whether the entry is one of that number, so `GET /v1/orgs/{org}/pulls/open-counts?show=uncounted` names exactly these from the stored row (contracts/changes/PULLS-UNCOUNTED-REPOS.md).
     An entry that stands after the setting's only for the pull requests the platform created is none of them, and an entry a hub from before stored has no such key until the next pass of the job.
+    A row without that key names none of them, and the answer to `show=uncounted` says so (`uncounted_named` false) instead of an empty list that would read as none.
     A repository gets a current count from a pass that worked out every open pull request of it while its read is current; `worked_at` is the time of the last such pass, null before the first one.
     It keeps the count while its read is current and `worked_at` is at most 10 minutes back; once lost, only such a pass gives it back.
     So the last facts of a pull request the hub cannot work out again are shown as present ones no longer than that.
@@ -3328,10 +3330,15 @@ The backup exports none of them: a restored hub projects its audit again.
     `unreadable` and `pending` (jsonb arrays of `{name, reason}`, default empty) are the first ones by name, at most as many as the contracts of `open-counts` and `states` allow.
     A request only reads these four values (ADR-1191); a restored hub works them out again with the job's next pass.
 - Table: `core_pull_overview` **(new, ADR-1516)**
-  - Columns: `org_id` PK (no FK), `repos` text[] (the ordered `owner/name` as an admin wrote them, at most 50), `set_by`, `set_at`, `size` integer (>= 0, the number of entries of `repos`); writer grants SELECT, INSERT, UPDATE; history trigger `core_pull_overview_history`; trigger `core_pull_overview_size` (before every insert and update, enabled always)
+  - Columns: `org_id` PK (no FK), `repos` text[] (the ordered `owner/name` as an admin wrote them, at most 50), `set_by`, `set_at`, `size` integer (>= 0, the number of entries of `repos`), `unsettled` jsonb (one entry per name of `repos`); writer grants SELECT, INSERT, UPDATE; history trigger `core_pull_overview_history`
+    Two further triggers set the derived columns, each before every insert and update and enabled always: `core_pull_overview_size` and `core_pull_overview_unsettled`.
   - Notes: an organization's setting of the open pull request overview (hub migration `20261217195912_pull_overview`): no default row, written by `PUT /v1/orgs/{org}/pull-overview`; an admin's change overwrites the row and `hub.keep_row()` keeps the old one (E-66).
     `size` is set by its trigger in the statement that writes `repos`, whichever code writes it (hub migration `20261231082400_pull_overview_size`, which filled it for the existing rows without a version in `hub.row_history`).
     The reads of the page "Pull Requests" answer it as the setting's size and `uncounted` until the organization's row of `core_pull_counted` exists, and count nothing (KONZEPT E-101).
+    `unsettled` is set the same way by its trigger (hub migration `20270101235000_pull_overview_unsettled`, which filled it for the existing rows without a version in `hub.row_history`).
+    It holds the entry of each name (`[{name, id, current, worked_at, uncounted}]`, in the order of `repos`) as `core_pull_counted.repos` holds it before a pass settled the setting.
+    Each is not counted (`id` and `worked_at` null, `current` false) and marked as without a current count (`uncounted` true).
+    Those reads answer these stored entries until the organization's row of `core_pull_counted` exists, so `show=uncounted` of `open-counts` marks no repository at the request.
 - Table: `core_merge_rule` **(new, ADR-1153, amendment of 2026-12-26)**
   - Columns: PK (`org_id`, `repo`, `base`) (no FK; `repo` the `owner/name` in lower case, `base` never `staging`), `merge_after` (`review1`, `both`; `release_gate` for `main` alone), `pulls` (`all`, `admins`; `admins` only with `review1`), `set_by` NULL (null: a migration), `set_at`, `repair_ignores`, `verified_rows`, `database_notice` (each default false)
     The writer has the grants SELECT, INSERT, UPDATE; the history trigger is `core_merge_rule_history`.

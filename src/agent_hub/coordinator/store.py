@@ -883,6 +883,8 @@ class Work:
     """The delivered job of the pull request was lost with its session (`_lost`)."""
     lost_at: datetime | None = None
     """From when it counts as lost while nothing changes; None while something may still answer it."""
+    starting: bool = False
+    """The main session that took the place of the one with that job has not begun its first turn (`_starting`)."""
 
 
 CHECK_WAITS = ("test.run", "github.get_checks")
@@ -1364,6 +1366,7 @@ def work_on(
         may_until=may_until,
         lost=lost_at is not None and working.now > lost_at,
         lost_at=lost_at,
+        starting=_starting(working, pull, main, worked),
     )
 
 
@@ -1384,18 +1387,32 @@ def _worked(connection: Connection, working: Working, main: Newest, once: Once) 
     return once(first_worked, connection, main[0])
 
 
+def _taken_over(working: Working, pull: str, main: Newest) -> Touch | None:
+    """The delivered job of `pull` that went to a main session `main` took the place of since; None for every other."""
+    job = next((touch for touch in reversed(working.touches.jobs) if touch.pull == pull), None)
+    if job is None or job.session is None or main is None or main[0] == job.session:
+        return None
+    return job
+
+
+def _starting(working: Working, pull: str, main: Newest, worked: datetime | None) -> bool:
+    """`main` took the place of the session with the delivered job of `pull` and has not begun its first turn
+    (`worked`), nor ended without one: its `DELIVERY_BOUND` to go on with the job has not begun (`_lost`)."""
+    return worked is None and main is not None and main[1] not in QUIET and _taken_over(working, pull, main) is not None
+
+
 def _lost(
     working: Working, pull: str, main: Newest, worked: datetime | None, reviewed: datetime | None
 ) -> datetime | None:
     """From when the delivered job of `pull` counts as lost with its session (ADR-4700 point 10): it went to a main
     session `main` took the place of since. `main` may go on with what it took over, so the job is left to it for
     `DELIVERY_BOUND` of its first turn (`worked`; of its rest, where it never had one), and so it is to what may answer
-    the job (`_answers`) while that runs and as long after it. None for every other job, while such work runs, while
-    `main` still starts, and for a job that writes the head while a turn of `main` may be on it. Other work of the task
-    counts for nothing here: in a task where something always runs a lost review came again only after
-    `machine.REVIEW_WAIT`. `reviewed` is the time of the result of Review 1 (`work_on`)."""
-    job = next((touch for touch in reversed(working.touches.jobs) if touch.pull == pull), None)
-    if job is None or job.session is None or main is None or main[0] == job.session:
+    the job (`_answers`) while that runs and as long after it as it holds the job (`_holds_until`). None for every other
+    job, while such work runs, while `main` still starts (`_starting`), and for a job that writes the head while a turn
+    of `main` may be on it. Other work of the task counts for nothing here: in a task where something always runs a lost
+    review came again only after `machine.REVIEW_WAIT`. `reviewed` is the time of the result of Review 1 (`work_on`)."""
+    job = _taken_over(working, pull, main)
+    if job is None or main is None:
         return None
     rests = main[1] in QUIET
     began = worked or (main[3] if rests else None)
@@ -1406,7 +1423,7 @@ def _lost(
         on = working.touches.on(main[0], None)
         if on == pull or (on is None and main[3] is not None and main[3] <= until):
             return None
-    ends: list[datetime | None] = []
+    ends = [until]
     before = reviewed if job.second else None
     for item in working.items:
         if before is not None and item.subagent is not None and item.subagent.at <= before:
@@ -1420,8 +1437,17 @@ def _lost(
             runs, end = item.ended is None, item.ended
         if runs:
             return None
-        ends.append(end)
-    return max([until, *(at + DELIVERY_BOUND for at in ends if at is not None)])
+        if end is not None:
+            ends.append(_holds_until(working, item, pull, end))
+    return max(ends)
+
+
+def _holds_until(working: Working, item: Item, pull: str, end: datetime) -> datetime:
+    """Until when the work `item`, which ended at `end`, still holds the delivered job of `pull`: for `DELIVERY_BOUND`,
+    and where it may as well have been for another job never past the bound of that (`Touches.may_fix`), after which it
+    holds nothing."""
+    bound = working.touches.may_fix(item.session, pull)
+    return end + DELIVERY_BOUND if bound is None else min(end + DELIVERY_BOUND, bound)
 
 
 def _answers(working: Working, item: Item, job: Touch, pull: str, until: datetime) -> bool:
@@ -1464,8 +1490,7 @@ def _may_work(working: Working, pull: str, main: Newest) -> tuple[bool, datetime
         if runs:
             return True, None
         if end is not None:
-            bound = working.touches.may_fix(item.session, pull)
-            ends.append(end + DELIVERY_BOUND if bound is None else min(end + DELIVERY_BOUND, bound))
+            ends.append(_holds_until(working, item, pull, end))
     until = max(ends, default=None)
     return (False, None) if until is None or until < working.now else (True, until)
 
@@ -1917,6 +1942,7 @@ def _led(
         "untied": work.untied,
         "lost": work.lost,
         "lost_at": work.lost_at,
+        "starting": work.starting,
         "held": personwaits.waits(connection, pull[0]),
         "timed_out": timed_out_of(connection, pull[10], str(pull[4]), str(pull[23]), failed),
         "first_loss": failed is not None and check_details.first_loss(failed),
