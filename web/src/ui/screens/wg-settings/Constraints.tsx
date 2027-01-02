@@ -245,8 +245,8 @@ export function ConstraintsNotice({
         : null;
   if (failure === null && warned === null && unread === null) return null;
   // somebody else's settings are published by a new save of this person alone, as the text beside says; they are the
-  // ones in question only while the hub's newest event is the one held here
-  const theirs = foreign !== null && kept.kind === 'known' && kept.newestSeq === foreign;
+  // ones in question unless the hub is known to hold a later event as the newest
+  const theirs = foreign !== null && !(kept.kind === 'known' && kept.newestSeq > foreign);
   const own = writer && !theirs;
   const publishable = own && (byState ? unpublished : !NEEDS_SAVE.has(failure) && state !== 'disputed');
   return (

@@ -238,9 +238,10 @@ class PromptRequest(BaseModel):
 
 
 class CloseRequest(BaseModel):
-    """Body of `POST /v1/tasks/{task}/close` (empty)."""
+    """Body of `POST /v1/tasks/{task}/close` (`unprompted`: `agent_hub.tasks.service` module docstring)."""
 
     model_config = ConfigDict(extra="forbid")
+    unprompted: StrictBool = False
 
 
 class WithdrawRequest(BaseModel):
@@ -1087,7 +1088,8 @@ async def post_prompt(context: Context, principal: CurrentPrincipal, task: str, 
 @router.post("/v1/tasks/{task}/close", auth="browser", right="task:write")
 async def close_task(context: Context, principal: CurrentPrincipal, task: str, body: CloseRequest) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(_run, context, service.close, user, path_id(task))
+    close = functools.partial(service.close, unprompted=body.unprompted)
+    return await asyncio.to_thread(_run, context, close, user, path_id(task))
 
 
 def _outcomes(context: HubContext, device: UUID, items: list[completion.Item]) -> dict[str, Any]:

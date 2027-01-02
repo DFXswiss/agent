@@ -466,6 +466,7 @@ class FakeHelper:
         packed = self.pack
         if command == "packfile":
             self.world.packed.append(args[0])
+            self.world.packed_as.append(args[1])
             answer = self.world.packfile
             packed = pack_tar({args[1]: b"\x89PNG"}) if answer is None else answer
         if isinstance(out, Path):
@@ -735,6 +736,8 @@ class World:
     """Work VMs that answer no shell call (a killed VM)."""
     packed: list[str] = field(default_factory=list)
     """VM paths `workvm-job packfile` brought out of a VM."""
+    packed_as: list[str] = field(default_factory=list)
+    """The names it gave them in its pack."""
     timelines: dict[str, Any] = field(default_factory=dict)
     """`workvm-job memory ID` answers per job, `*` for every job (JOB-TIMELINE); else `not_found`."""
     disk_record: dict[str, Any] = field(default_factory=lambda: {"error": "not_found"})

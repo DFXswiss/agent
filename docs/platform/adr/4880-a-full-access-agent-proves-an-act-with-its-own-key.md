@@ -50,8 +50,9 @@ Everybody else gets the refusals of today: `401 key_revoked` for a revoked agent
 
 The order of the locks is fixed: the rows of the act, the audit lock, the agent's row, the rows of the proof.
 A revocation takes the same order, so it comes either before the act, which is then refused, or after it.
-The revocation by the person and the report of a device that its orchestrator is lost (`agents.orchestrator.report_claim`) keep it.
-Two other ways that revoke an agent, `platform.log.append` and `tasks.service._end_parked`, do not take the locks in this order yet; they are brought into it before the first step is opened.
+Every statement of the hub that locks or changes an agent's row comes after the audit lock, whether it ends the agent or not.
+The one exception is the time of the agent's last use (`agents.keys.touch`): a single update in a transaction of its own, which waits for nothing while it holds the row.
+`tests/platform/hub/contexts/test_row_locks.py` lists these statements with their order (`AGENT_WRITES`) and fails for a new one.
 
 ### 3. The agent's own signature
 

@@ -942,6 +942,10 @@
       "group": "read"
     },
     {
+      "action": "read.me.attention.organizations",
+      "group": "read"
+    },
+    {
       "action": "read.me.attention.summary",
       "group": "read"
     },
@@ -2171,6 +2175,14 @@
     },
     {
       "action": "vnc.close",
+      "group": "device_request"
+    },
+    {
+      "action": "browser_operate.connect",
+      "group": "device_request"
+    },
+    {
+      "action": "browser_operate.close",
       "group": "device_request"
     },
     {

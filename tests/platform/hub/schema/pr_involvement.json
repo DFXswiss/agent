@@ -23,6 +23,9 @@
     "(created_at, id) WHERE (role = ANY (ARRAY['created'::text, 'adopted'::text]))"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "triggers": [
+    ["pr_involvement_task_part", "A", ["row", "insert", "delete", "update"], "pr_task_part_keep"]
+  ],
   "notes": {
     "columns": [
       "ADR-650, migration 0081_pr_involvement: who took part in a pull request"
@@ -37,6 +40,9 @@
       "who pushed to a pull request last (ADR-4487, migration 20261230123107_review1_implementer)",
       "the sessions that made a pull request, in their order (LISTS-TOOK-PART-MADE, migration 20261229033300_pr_involvement_made)",
       "the pull requests the platform created, in the order they reached the hub (ADR-4675, migration 20261231064600_pr_involvement_created)"
+    ],
+    "triggers": [
+      "the tasks that took part and their number follow every change at its commit (migration 20270102011538_pr_task_part)"
     ]
   }
 }

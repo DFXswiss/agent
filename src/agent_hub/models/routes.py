@@ -10,9 +10,13 @@
 - `PUT /v1/tasks/{task}/model` (`task:write`, the task's owner only, KONZEPT E-65, ADR-641 section 1): `{model_id}`
   chooses the task's model or clears it (null: the owner's default); `agent_hub.models.choice.set_task_model`. Answer
   `{}`.
-- `GET /v1/orgs/{org}/models` (`org:member`, read resource `org.models`, ADR-641 section 4):
-  `agent_hub.models.choice.org_models` with the hub's model catalog, the verified platform log and the online window;
-  while the feature `multi_agent` is on also with the families of every model and the relayed families' models.
+- `GET /v1/orgs/{org}/models` (`org:member`, read resource `org.models`, ADR-641 section 4): the row the job
+  `models.lists` keeps for the organization and the caller (`agent_hub.models.lists.served`, KONZEPT E-101, ADR-5092)
+  with the time of its computation, `computed_at`. The request computes nothing: the job computes the list
+  (`agent_hub.models.choice.org_models` with the hub's model catalog, the verified platform log and the online window;
+  while the feature `multi_agent` is on also with the families of every model and the relayed families' models).
+  Without a row of the last five minutes the answer holds the caller's stored default, no model and `computed_at`
+  null.
 
 A given consent and a changed model are occasions to decide the access of the task's live sessions again (ADR-818
 section 6): the request keeps the open decision with its time and trigger, and the hub makes it right after the
@@ -33,10 +37,10 @@ from agent_hub.auth.fields import Empty, ModelId, Strict
 from agent_hub.db import snapshot
 from agent_hub.db.pool import transaction
 from agent_hub.events import ordered
-from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT
+from agent_hub.features import ADMIN_PRIVATE_ACCESSES
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
-from agent_hub.models import access, choice, pending
+from agent_hub.models import access, choice, lists, pending
 from agent_hub.models.quotas import PARTS, org_quotas
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
@@ -151,22 +155,10 @@ async def put_task_model(context: Context, principal: CurrentPrincipal, task: st
 
 
 def models(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]:
-    """`GET /v1/orgs/{org}/models` (module docstring)."""
+    """`GET /v1/orgs/{org}/models` (module docstring): the right and one read of the stored row."""
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
-        platform = platform_state(connection, context.config.platform_root_key)
-        return choice.org_models(
-            connection,
-            org,
-            user,
-            now=context.clock(),
-            window=context.config.device_online_seconds,
-            platform=platform,
-            catalog=context.config.model_catalog,
-            families=context.config.features.enabled(MULTI_AGENT),
-            root_key=context.config.platform_root_key,
-            admin_on=context.config.features.enabled(ADMIN_PRIVATE_ACCESSES),
-        )
+        return lists.served(connection, org, user, context.clock())
 
 
 @router.get("/v1/orgs/{org}/models", auth="browser", right="org:member", read_resource="org.models")

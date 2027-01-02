@@ -248,6 +248,7 @@ def test_a_read_never_waits_for_a_hub_that_stores_the_turn(
     answers while that transaction is open, and the turn is stored by the next read. Red before: the request waited for
     the other transaction, however long it took. Here it would wait for ever; the bound of its statements ends it."""
     _waiting(hub, _session(board.scene, state="idle")[1], "wake", 20)
+    _as_written(hub)
     monkeypatch.setattr(pings, "STATE_LIMIT", PAGE)
     client, device = Fleet(board.scene.world).client(board.scene.device), board.scene.device.id
     if not first:

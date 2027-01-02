@@ -11,7 +11,9 @@ from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from agent_runner.credentials.acting import RETRIES, Retry
+from psycopg.types.json import Jsonb
+
+from agent_runner.credentials.acting import RETRIES, Retry, sent_with
 from agent_runner.crypto.ids import uuid7, uuid7_ms
 from agent_runner.github import events
 from agent_runner.modes import drivers
@@ -69,6 +71,9 @@ COVERS_KEPT = JOBS | STORED
 """The kinds whose hand-over keeps the notice's `covers` with its platform prompt (`notice_covers`, `_keeping`): one
 prompt holds several jobs, and a second hand-over of one starts a second review or fix (#4699); and the report of a
 notice of an open pull request names exactly the rows the session got, whatever the hub lists by then."""
+HOLDS = frozenset({"id_conflict", "state_conflict"})
+"""The guest's refusals of a registration after which it may hold the prompt of an earlier one: another text of it, or
+this one, which it accepted (`_keeping`)."""
 PENDING_S = 900.0
 """How long a notice waits, by the rest of its session added up over its turns, for a registered prompt that holds one
 of its jobs and that the guest neither accepted nor refused (`pending`): the bound of the hub for a job not confirmed
@@ -183,8 +188,12 @@ class Answer:
     covers: list[str]
     """The jobs the prompt at the guest holds."""
     earlier: tuple[str | None, bool] | None = None
-    """Only when the guest did not take the registration: the attempt bound before it, and whether the guest's refusal
-    of that one was stored before it. None after `2xx`."""
+    """Only when the guest did not take the registration: the attempt to bind now, and whether the guest's refusal of
+    the registration before was stored and still counts after this answer. The attempt is that of the registration
+    before or, where none was bound and the guest may hold the prompt, this one's own (`HOLDS`). None after `2xx`."""
+    attempts: list[dict[str, Any]] = field(default_factory=list)
+    """Only when the guest did not take the registration: what each registration before it named (`notice_attempts`),
+    without this one, which the guest can no longer accept."""
 
 
 @dataclass
@@ -418,7 +427,11 @@ def _keeping(context: Any, notice: Notice) -> dict[str, Any]:
 
     Until the answer, and when it is lost, the guest may hold an earlier text or this one: only the jobs both name are
     kept (`sending`), so a job the session may not have got is handed again, never lost. A job only one of them names
-    can then be done twice (ADR-3486, consequences).
+    can then be done twice (ADR-3486, consequences). What each registration named is kept beside it with its attempt
+    (`notice_attempts`, `acting.sent_with`): the acceptance names the one the guest took, and from then on the prompt
+    holds that one's jobs, also after a restart (`acting.prompt_accepted`, #5547). A registration the guest refused
+    leaves that list again, whatever the code: the guest took nothing of it, so its attempt is never accepted, and any
+    number of refused retries makes the runner forget nothing. A guest that names no attempt leaves the shorter list.
 
     A new prompt is stored with an empty list (`acting.continuation`, `holds_jobs`): nothing of it was sent, so the
     first registration's jobs are kept whole. A list counts as empty too once the refusal of the attempt bound with it
@@ -428,12 +441,18 @@ def _keeping(context: Any, notice: Notice) -> dict[str, Any]:
     whatever its code, it still holds nothing, so no job waits. A prompt stored without a list is an older runner's,
     which may have registered it with a list nobody knows: only the job that names the prompt was surely in it.
 
+    While none was bound, `id_conflict` tells that the guest holds a registration of the prompt, and `state_conflict`
+    that it may have accepted one whose acceptance is unread (`HOLDS`). Nothing tells which registration a refusal
+    without an attempt was of, so none counts then, whether it was read before this registration, while it was under way
+    or is read later: the attempt of this registration stays bound, which no refusal names, as the guest took nothing of
+    it. The jobs wait for the acceptance or for `PENDING_S` of rest, also where the refusal was of the text held.
+
     The runner may read the refusal of an earlier registration only after this one, and that refusal must not release
     the jobs. So each registration gets an identity (`_attempt`), bound before it is sent and named by a guest of
     `guest_features.JOBS_ATTEMPT` in its refusal; only that one marks the prompt refused
     (`credentials.acting.prompt_refused`, #4786). An older guest names none: the first registration, also the first
     after a refusal that was read, binds none, so its refusal counts, and a later one binds one that no refusal names,
-    so its jobs wait for the acceptance or for `PENDING_S` of rest. A registration the guest refused itself leaves the
+    so its jobs wait for the acceptance or for `PENDING_S` of rest. A registration the guest refused itself leaves an
     identity bound before it: the guest took nothing of it. The refusal of that earlier one may arrive while the guest
     answers this registration, when another identity is bound: it is kept until then (`credentials.acting.RETRIES`) and
     bound again with it, so its jobs are handed at once (#5236).
@@ -446,27 +465,31 @@ def _keeping(context: Any, notice: Notice) -> dict[str, Any]:
     (`notice_unreported`, `STORED`), which counts once the guest accepted the prompt (`unreported`)."""
     covers = list(notice.covers)
     unreported_id = notice.id if notice.kind in STORED else None
-    # the jobs kept before, those kept until the answer, the attempt bound before, and whether the guest refused it
-    earlier: list[tuple[list[str], list[str], str | None, bool]] = []
+    # the jobs kept before, those kept until the answer, the attempt bound before, whether the guest refused it, the
+    # attempt of this registration, and what each one before it named
+    earlier: list[tuple[list[str], list[str], str | None, bool, str, list[dict[str, Any]]]] = []
 
     async def sending(conn: Any, vm_id: str) -> str | None:
         row = await (await conn.execute(_KEPT, (notice.prompt_id, notice.session_id))).fetchone()
         if row is None:
             return None  # accepted already: what it holds is known
-        listed, bound, refused = row
+        listed, bound, refused, known = row
         before = [notice.id] if listed is None else list(listed)
         # a refusal that named no attempt may be of an earlier registration than the one the guest holds
         emptied = not before or (refused and bound is not None)
         both = covers if emptied else [item for item in before if item in covers]
-        earlier.append((before, both, bound, refused))
+        # later than every attempt sent before: one the guest did not take is bound no longer, but still known
+        before_it = [one for one in (bound, known[-1]["last"] if known else None) if one is not None]
+        attempt = _attempt(max(before_it, default=None))
+        earlier.append((before, both, bound, refused, attempt, list(known or ())))
         # before the commit: a refusal read from now on waits for this row
         RETRIES[notice.prompt_id] = Retry(notice.session_id, bound)
-        attempt = _attempt(bound)
         named = await current_guest(conn, vm_id, JOBS_ATTEMPT)
         # as a first registration: nothing was sent, or the guest refused the list the runner knows
         first = bound is None and (not before or (listed is not None and refused))
         sends = None if first and not named else attempt
-        await conn.execute(_SEND, (both, sends, unreported_id, notice.prompt_id, notice.session_id))
+        named_so_far = Jsonb(sent_with(known, attempt if named else None, covers))
+        await conn.execute(_SEND, (both, sends, unreported_id, named_so_far, notice.prompt_id, notice.session_id))
         return attempt if named else None
 
     def sent() -> None:
@@ -475,11 +498,14 @@ def _keeping(context: Any, notice: Notice) -> dict[str, Any]:
     async def answered(refusal: str | None) -> None:
         if not earlier:
             return
-        before, both, bound, refused = earlier[0]
+        before, both, bound, refused, attempt, known = earlier[0]
         if refusal is None:
             answer = Answer(covers)
         else:
-            answer = Answer(both if before and refusal == "state_conflict" else before, (bound, refused))
+            # the guest may hold an earlier registration, and a refusal that named no attempt may be of another one
+            unproven = bound is None and bool(before) and refusal in HOLDS
+            stays = (attempt, False) if unproven else (bound, refused)
+            answer = Answer(both if before and refusal == "state_conflict" else before, stays, known)
         # before any transaction is opened: that can fail as well, and the guest tells this only once
         memory(context).unstored[notice.prompt_id, notice.session_id] = answer
         await _store_answers(context)
@@ -637,27 +663,36 @@ _BOUND_LISTED = (
 _FIRST = ("-infinity", "00000000-0000-0000-0000-000000000000")
 """Where the first page starts (`Memory.bound_after` None): before every platform prompt."""
 _KEPT = (
-    "SELECT notice_covers::text[], notice_attempt::text, refused_at IS NOT NULL FROM runner.platform_prompt"
-    " WHERE prompt_id = %s AND session_id = %s AND accepted_at IS NULL FOR UPDATE"
+    "SELECT notice_covers::text[], notice_attempt::text, refused_at IS NOT NULL, notice_attempts"
+    " FROM runner.platform_prompt WHERE prompt_id = %s AND session_id = %s AND accepted_at IS NULL FOR UPDATE"
 )
-"""The jobs kept with the prompt about to be registered, the attempt bound with it and whether the guest refused that
-one, while the guest has not accepted the prompt (`_keeping`; the primary key)."""
+"""The jobs kept with the prompt about to be registered, the attempt bound with it, whether the guest refused that one
+and what each registration before named, while the guest has not accepted the prompt (`_keeping`; the primary key)."""
 _SEND = (
     "UPDATE runner.platform_prompt SET notice_covers = %s::uuid[], notice_attempt = %s::uuid, refused_at = NULL,"
-    " notice_unreported = %s::uuid WHERE prompt_id = %s AND session_id = %s"
+    " notice_unreported = %s::uuid, notice_attempts = %s WHERE prompt_id = %s AND session_id = %s"
 )
-"""The registration about to be sent (`_keeping`; the primary key), with its open report (`STORED`). The refusal of an
-earlier one, which `_KEPT` read, goes with the attempt it named."""
+"""The registration about to be sent (`_keeping`; the primary key), with its open report (`STORED`) and what it names.
+The refusal of an earlier one, which `_KEPT` read, goes with the attempt it named."""
 _LOCK = "SELECT xmin::text FROM runner.platform_prompt WHERE prompt_id = %s AND session_id = %s FOR UPDATE"
 """Waits for a refusal the journal is storing (`acting.prompt_refused`), before it is read (`_store_answers`; the
 primary key), and answers the version of the row, which tells whether that refusal was stored (`acting.RETRIES`)."""
 _BACK = (
-    "UPDATE runner.platform_prompt SET notice_covers = %s::uuid[], notice_attempt = %s::uuid,"
-    " refused_at = CASE WHEN %s AND accepted_at IS NULL THEN COALESCE(refused_at, now()) ELSE refused_at END"
-    " WHERE prompt_id = %s AND session_id = %s"
+    "UPDATE runner.platform_prompt SET notice_covers = CASE WHEN accepted_at IS NOT NULL AND notice_attempts IS NULL"
+    " THEN notice_covers ELSE %(covers)s::uuid[] END, notice_attempt = %(attempt)s::uuid,"
+    " notice_attempts = CASE WHEN notice_attempts IS NOT NULL THEN %(attempts)s::jsonb END,"
+    " refused_at = CASE WHEN %(refused)s AND accepted_at IS NULL THEN COALESCE(refused_at, now())"
+    " WHEN notice_attempt IS NOT DISTINCT FROM %(attempt)s::uuid THEN refused_at END"
+    " WHERE prompt_id = %(prompt)s AND session_id = %(session)s"
 )
-"""The guest refused the registration: the attempt before it is bound again, with its refusal (`_keeping`; the primary
-key)."""
+"""The guest refused the registration: the attempt before it is bound again, with its refusal where that still counts,
+or the registration's own one without any, also without one that marked the row while none was bound (`_keeping`,
+`HOLDS`; the primary key). What the refused registration named leaves `notice_attempts` again. While that
+attempt is bound already, a refusal the row carries stays: the answer was stored before and only the reply to its
+commit was lost, and the journal may have read that refusal since (Review 2 of #5599). Where none is bound before and
+after, as for a guest that names none, this holds in a first run too, and releases no job: the list is empty, or the
+refusal counts anyway. An acceptance read meanwhile that named its registration told what the prompt holds and ended
+the list of attempts (`acting._MATCHED`), which this answer does not change."""
 _KEEP = "UPDATE runner.platform_prompt SET notice_covers = %s::uuid[] WHERE prompt_id = %s AND session_id = %s"
 """The jobs the prompt holds (`_keeping`; the primary key), also when its acceptance was stored before the guest's
 answer to the registration."""
@@ -994,9 +1029,10 @@ async def _store_answers(context: Any) -> None:
     hand-over (`_listed`). So no job the guest may hold is handed under another prompt ID meanwhile.
 
     A refusal read while the registration was under way (`acting.RETRIES`) is stored with the guest's answer to it, only
-    once the journal committed it: one rolled back counts for nothing, and the journal may read it again. The journal
-    marked no row then and sent no `NOTIFY` (`session_state`), so the fetch is woken here, once per such refusal: one
-    stored before the registration woke it already."""
+    once the journal committed it: one rolled back counts for nothing, and the journal may read it again. Where the
+    attempt before is not bound again, its refusal counts for nothing either (`HOLDS`). The journal marked no row
+    then and sent no `NOTIFY` (`session_state`), so the fetch is woken here, once per such refusal: one stored before
+    the registration woke it already."""
     kept = memory(context)
     deliverer = deliverer_for(context) if kept.unstored else None
     if deliverer is None:
@@ -1011,8 +1047,12 @@ async def _store_answers(context: Any) -> None:
                 # a refusal being stored comes first, and one that was rolled back left no version of the row
                 row = await (await conn.execute(_LOCK, (prompt, session))).fetchone()
                 retry = RETRIES.get(prompt)
-                late = not refused and row is not None and retry is not None and row[0] in retry.refused
-                await conn.execute(_BACK, (answer.covers, attempt, refused or late, prompt, session))
+                read = retry is not None and retry.bound == attempt and row is not None and row[0] in retry.refused
+                late = read and not refused
+                counts = refused or late
+                values = {"covers": answer.covers, "attempt": attempt, "refused": counts, "prompt": prompt}
+                attempts = Jsonb(answer.attempts)
+                await conn.execute(_BACK, {**values, "attempts": attempts, "session": session})
         del kept.unstored[prompt, session]
         RETRIES.pop(prompt, None)
         if late:

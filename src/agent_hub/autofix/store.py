@@ -24,11 +24,13 @@ device reads GitHub for this decision. Per pull request, in one transaction (`de
     task: audited once per pull request and head, and nobody is told;
   - a fork whose owner has not installed the platform's App (`pulls.APP_SLUG`, I-6): `blocked/fork_unwritable` before
     any order, with the install link as its step (`blocked.step`);
-  - while the hub leads the pull requests of the responsible task's workgroup (`agent_hub.coordinator.hubleads`), one
-    whose conflict its coordinator orders for that task: no order here, since the coordinator orders the base merge at
-    once (`_led`); one the coordinator drives but gives no conflict job (a head without a change, or a question to the
-    person that a conflict does not end) is ordered here as before; a conflict the coordinator ordered on this very
-    head while the hub led gets no order here either once the setting is off, and every new one is ordered here;
+  - while the hub leads the pull requests of a workgroup (`agent_hub.coordinator.hubleads`), one whose conflict its
+    coordinator orders for a task of it, the responsible one or, once that one is closed or out of the mode, another
+    task in the mode: no order here and no `no_task`, since the coordinator orders the base merge at once (`_led`); one
+    the coordinator drives but gives no conflict job (a head without a change, or a question to the person that a
+    conflict does not end) is ordered here as before; a conflict the coordinator ordered on this very head while the
+    hub led gets no order here either once the setting is off, and every new one is ordered here; once the task is out
+    of the mode or closed, such a job counts only while its session may still work on it (`still_fixing`);
   - a head the session's own operation found unwritable (`OPERATION_CODES`, read by the sweep, `blocked.refusals`) or
     whose wake failed (`wake_failed`, `wake.wake`): no new order for that head (`HEAD_BLOCKED`);
   - else an order (`hub.pr_fix`, `ordered`, priority 1, the text the hub builds with `autofix.instruction`)
@@ -618,14 +620,16 @@ def decide(
     _conflict(decision, pull, tasks, found, installed)
 
 
-def _led(decision: Decision, task_id: UUID, pull: port.Pull) -> bool:
-    """The hub's coordinator drives the pull request for its responsible task `task_id` and orders the conflict at once,
-    while the hub leads the pull requests of that task's workgroup (`agent_hub.coordinator.hubleads`), or it ordered
-    the conflict of this very head while the hub led, whatever the setting says since - read in the one statement of
-    `agent_hub.coordinator.store.leading`."""
+def _led(decision: Decision, pull: port.Pull) -> bool:
+    """The hub's coordinator drives the pull request - for its responsible task, or for another open task in the mode
+    once that one is out of it - and orders the conflict at once, while the hub leads the pull requests of the driving
+    task's workgroup (`agent_hub.coordinator.hubleads`), or it ordered the conflict of this very head while the hub led,
+    whatever the setting says since - read in the one statement of `agent_hub.coordinator.store.leading`. Or a session
+    may still work on the job it got on this head before its task left the mode or was closed (`still_fixing`)."""
     from agent_hub.coordinator import store as coordinator  # noqa: PLC0415 - the coordinator reads this module
 
-    return coordinator.leading(decision.connection, task_id, pull.id)
+    connection = decision.connection
+    return coordinator.leading(connection, pull.id) or coordinator.still_fixing(connection, pull.id, decision.now)
 
 
 def _conflict(
@@ -645,9 +649,11 @@ def _conflict(
     # cleared: its task no longer fetches it, and it must neither block the responsible task's order nor hold its key
     moved = {o.id for o in found if o.state in OPEN and o.task_id != task_id and o.id not in stale}
     reason = NO_TASK if task_id is None else FORK_UNWRITABLE if pull.head_is_fork and installed is False else None
-    if reason is None and _led(decision, cast(UUID, task_id), pull):
+    if reason != FORK_UNWRITABLE and _led(decision, pull):
         # the coordinator orders the base merge itself (ADR-1417 addendum of 2026-12-24): never a second order here
         end(decision, found, (ORDERED,), OUTDATED)
+        if task_id is None:  # an order handed to a closed task: nobody works on it, so the coordinator waits for none
+            end(decision, [o for o in found if o.id in moved], OPEN, OUTDATED, clear=True)
         return
     if reason is not None:
         end(decision, [o for o in found if o.id in stale], OPEN, OUTDATED)

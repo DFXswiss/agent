@@ -76,7 +76,8 @@ and until then `pull_undecided` is true.
 read (`_START`). A refresh of a record reads at most `PAGES` of them. For a task with still more it keeps what the
 record said when that is further from the merge, and the minute job (`agent_hub.attention.jobs`), which reads every link
 (`every`), corrects it. While the record names no pull request - before the job's first read, and again after a turn of
-work - such a task is at best `pull_unread`.
+work - such a task is at best `pull_unread`. The record of a failed task names its failure, so what it says of the pull
+requests is its `need` (`_said`): with it an agent has the next step at one of them, without it at none.
 """
 
 from __future__ import annotations
@@ -91,7 +92,16 @@ from uuid import UUID
 import psycopg
 
 from agent_hub import personwaits
-from agent_hub.attention.derive import MERGE, PULL_LACKS, PULL_LATE, PULL_REPEATS, RESTS
+from agent_hub.attention.derive import (
+    FAILED_DEFAULT,
+    FAILED_REASONS,
+    MERGE,
+    PULL_LACKS,
+    PULL_LATE,
+    PULL_REPEATS,
+    PULLS_UNFINISHED,
+    RESTS,
+)
 from agent_hub.mergepolicy.contract import BY_A_PERSON, OPEN_CODES, OPEN_TO_A_PERSON
 
 Connection = psycopg.Connection[Any]
@@ -330,6 +340,18 @@ def _settled(code: str, row: Mapping[str, Any], *, alone: bool) -> str:
     return HUB_MERGE if hub else code
 
 
+_FAILURES = frozenset(reason for _category, reason in (*FAILED_REASONS.values(), FAILED_DEFAULT))
+"""The reasons of the record of a failed task."""
+
+
+def _said(row: Mapping[str, Any]) -> str | None:
+    """What the task's record says of the pull requests a refresh does not read: its reason. That of a failed task is
+    its failure, so its `need` says it: that an agent has the next step at one of them, else that none has it."""
+    if not (row["failed"] and row["stored"] in _FAILURES):
+        return cast(str | None, row["stored"])
+    return UNREAD if row["need"] == PULLS_UNFINISHED[1] else MERGE[1]
+
+
 _START = (datetime(9999, 12, 31, tzinfo=UTC), 0, "")
 """The place before a task's newest link: its time, key epoch and tag, the order in which a statement reads them."""
 
@@ -358,8 +380,8 @@ def _outside_request(column: str) -> str:
 
 
 def _columns() -> dict[str, str]:
-    """The columns of the statement after `coordinated` (`_query`) by the names `_pull`, `_outside` and `_settled` read
-    them with."""
+    """The columns of the statement after `coordinated` (`_query`) by the names `_pull`, `_outside`, `_settled` and
+    `_said` read them with."""
     from agent_hub.automerge import holds, mergerules, orders  # noqa: PLC0415 - the automerge area reaches this package
     from agent_hub.mergepolicy.engine import HEAD_BLOCKERS  # noqa: PLC0415 - as above
     from agent_hub.merging.requests import off_at  # noqa: PLC0415 - as above
@@ -440,6 +462,8 @@ def _columns() -> dict[str, str]:
         "last_verdict": "d.verdict",
         "link_older": "l.created_at <= a.updated_at",
         "stored": "a.reason",
+        "need": "a.need",
+        "failed": "t.state = 'failed'",
     }
 
 
@@ -570,7 +594,7 @@ def lacks_sent(
     (`agent_hub.attention.store.read_inputs_all`), which reads the next `LINKS` links of the tasks that have more, a
     statement a page, until all are read, a late start is found (nothing else is further from its merge) or, unless
     `every`, `PAGES` were read. Of a task with still more, `known` is what a read of every link just found; without it
-    the record's own reason holds (module docstring)."""
+    what the record says holds (`_said`, module docstring)."""
     if not task_ids:
         return dict
     from agent_hub.automerge import review_columns  # noqa: PLC0415 - the automerge area reaches this package
@@ -600,14 +624,14 @@ def lacks_sent(
 
     def answer() -> dict[UUID, str]:
         found: dict[UUID, str] = {}
-        stored: dict[UUID, str | None] = {}
+        said: dict[UUID, str | None] = {}
         page, rows = 1, sent.fetchall()
         while True:
             links = Counter(cast(UUID, task) for task, *_rest in rows)
             places: dict[UUID, tuple[datetime, int, str]] = {}
             for task, *values in rows:
                 row = dict(zip(names, values, strict=True))
-                stored[task] = row["stored"]
+                said[task] = _said(row)
                 places[task] = _later(places.get(task), (row["created_at"], row["epoch"], row["tag"]))
                 if row["state"] in ("merged", "closed"):
                     continue
@@ -622,7 +646,7 @@ def lacks_sent(
                 return found
             if page >= PAGES and not every:
                 for task in more:
-                    last = (known or {}).get(task) or stored[task]
+                    last = (known or {}).get(task) or said[task]
                     if last in RESTS and task not in found:
                         continue  # every one of them ended
                     last = last if last in ORDER else UNREAD

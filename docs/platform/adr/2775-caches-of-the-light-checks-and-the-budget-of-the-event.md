@@ -6,6 +6,8 @@ It amends [ADR-902](902-no-ci-before-review-1.md) (the pinned actions of the lig
 It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) (`platform-pr-check` posts the status `platform-static / static (workflow_dispatch)`, whose `pending` names no usual time, since the usual time of the script is that of whole runs of the workflow).
 Changed by [ADR-3794](3794-a-run-that-is-running-shows-as-running.md): that status is `pending` only over an earlier result of the same head, while a run repeats it; a first run posts only its result.
 Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md#amendment-of-2026-12-27-both-lists-are-judged-early) point 3: the parts run code of the branch and hold no token that writes, so the job `begin` takes an earlier result off and the job `check` posts the result.
+Changed by the [amendment of ADR-1998 of 2027-01-02](1998-only-light-checks-run-automatically-on-a-push.md#amendment-of-2027-01-02-the-platform-consistency-tests-run-in-two-jobs-of-their-own): the platform consistency tests run in the parts `tests1` and `tests2` beside the static checks.
+These two parts install the same extras and read the environment the part `platform` saves, as the part `web` does (points 4 and 5), and the figures of `platform tests` below are from when it ran these tests itself.
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
