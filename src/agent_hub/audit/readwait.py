@@ -144,6 +144,10 @@ So do those of a device's registration of an operation and of its question for t
 answered `queued` has appended nothing yet, and its request must not wait for the lock it was answered early for. The
 row `operation.*` of its decision is appended as before.
 
+So do those of a device's report of its automatic sign-ins (`SIGN_IN_PLACES_ROUTE`, the check widened in migration
+`20270102113500_audit_wait_sign_in_places`); the route writes no audit row of its own (what it decides is
+`hub.sign_in_place`, `agent_hub.requests.places`).
+
 `status` is what `GET /v1/orgs/{org}/audit/verify` tells of these rows (`agent_hub.audit.verification`): how many wait
 and since when, together with the windows of accepted pieces that are over and whose row no sweep has written yet
 (`agent_hub.audit.pieces.unwritten`).
@@ -291,6 +295,9 @@ CI_REPORTS_ROUTE = ("POST", "/v1/device/github-mirror/{owner}/{name}/ci-reports"
 REGISTRATION_ROUTES = (("POST", "/v1/device/operations"), ("POST", "/v1/device/operations/answer"))
 """The registration of an operation and the question for its decision, whose write log rows wait here (ADR-5802,
 `agent_hub.operations.later`, migration `20270102120500_audit_wait_registrations`)."""
+SIGN_IN_PLACES_ROUTE = ("POST", "/v1/device/sign-in-places")
+"""A device's report of its automatic sign-ins, whose write log rows wait here (05-runner.md section 11.3,
+`agent_hub.requests.places`, migration `20270102113500_audit_wait_sign_in_places`)."""
 ROUTES = (
     ROUTE,
     HEAD_READ_ROUTE,
@@ -315,6 +322,7 @@ ROUTES = (
     *SEARCH_ROUTES,
     CI_REPORTS_ROUTE,
     *REGISTRATION_ROUTES,
+    SIGN_IN_PLACES_ROUTE,
 )
 """Exactly the write routes whose write log rows wait here, method and route template each (their own rows: `ORDERED`
 and `TARGETED`; the routes of a placed CI check write none)."""

@@ -21,18 +21,19 @@ Effects: the operation row (`state`, `error_code`, `retryable`, `result_event_id
 `executing`, `finished_at` = receive time of a final state), an `operation_transition` row (`at` = device clock,
 `by_id` = device), the release of the operation's dedupe slot on `failed` and `expired` (02-data-model.md section
 2.5), on `succeeded` of a push or rebase the head it published in a core repository (`written`,
-`agent_hub.automerge.heads`; auto-merge decides that repository's pull requests again after the commit), the audit
-row `operation.<state>` (actor: the operation's session as `main_agent`/`subagent` on behalf of the operation's
-stored `triggered_by` while it names an active member of the org, else nobody - `steps.on_behalf_of`,
-ADR-095 section 4, ADR-636; `device_id` the device; with the operation's `github_identity` and `triggered_by`), on a
-final state the durable wake of the task that waits for it (`agent_hub.notifications.steps.operation_ended`, ADR-4685;
-before the attention record is refreshed, so the record shows the wake and never a finished task in between), the
-task's state, which follows its running operations (`agent_hub.sessions.taskstate.settle_all`, ADR-4581: the task row is
-taken after the operation row, under the audit lock this handler takes), with the refresh of the
-task's attention record (`agent_hub.attention.store`, ADR-076) - once for all steps of a part, after its last item
-(`ItemContext.settles`) -
-and the `operation` frame for the org's browsers after the commit. Pings to the
-requesting session and other reactions are added by later areas as handlers of the same kind (ADR-030).
+`agent_hub.automerge.heads`; auto-merge decides that repository's pull requests again after the commit), on a final
+state the one audit row `operation.<state>` of the operation, which also names when it was accepted and started
+(`agent_hub.operations.steps`; `executing` leaves its transition row alone; actor: the operation's session as
+`main_agent`/`subagent` on behalf of the operation's stored `triggered_by` while it names an active member of the org,
+else nobody - `steps.on_behalf_of`, ADR-095 section 4, ADR-636; `device_id` the device; with the operation's
+`github_identity` and `triggered_by`), on a final state the durable wake of the task that waits for it
+(`agent_hub.notifications.steps.operation_ended`, ADR-4685; before the attention record is refreshed, so the record
+shows the wake and never a finished task in between), the task's state, which follows its running operations
+(`agent_hub.sessions.taskstate.settle_all`, ADR-4581: the task row is taken after the operation row, under the audit
+lock this handler takes), with the refresh of the task's attention record (`agent_hub.attention.store`, ADR-076) -
+once for all steps of a part, after its last item (`ItemContext.settles`) - and the `operation` frame for the org's
+browsers after the commit. Pings to the requesting session and other reactions are added by later areas as handlers of
+the same kind (ADR-030).
 
 Lock order: the handler takes the global audit lock (`agent_hub.audit.chain.AUDIT_LOCK`) first, then the operation row
 (`FOR UPDATE`), then the dedupe slot - the order of a registration (`agent_hub.operations.register`: audit lock, then
@@ -58,7 +59,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.notifications import steps
 from agent_hub.operations import reviews, waiting
-from agent_hub.operations.steps import identity_detail, on_behalf_of
+from agent_hub.operations.steps import end_detail, identity_detail, on_behalf_of
 from agent_hub.outbox.base import Connection, ItemContext, moment
 from agent_hub.outbox.bodies import OperationTransitionBody
 
@@ -194,7 +195,8 @@ def handle(item: ItemContext, body: OperationTransitionBody) -> None:
         connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
         locking = connection.execute(
             "SELECT o.id, o.org_id, o.wg_id, o.task_id, o.session_id, o.device_id, o.type, o.state, o.duplicate_of,"
-            " o.github_identity, o.triggered_by, s.depth, o.executor_id, o.test_vm, o.decided_at FROM hub.operation o"
+            " o.github_identity, o.triggered_by, s.depth, o.executor_id, o.test_vm, o.decided_at, o.started_at"
+            " FROM hub.operation o"
             " JOIN hub.session s ON s.id = o.session_id WHERE o.id = %s FOR UPDATE OF o",
             (body.operation_id,),
         )
@@ -217,6 +219,7 @@ def handle(item: ItemContext, body: OperationTransitionBody) -> None:
         executor,
         test_vm,
         decided_at,
+        started_at,
     ) = found
     _check_reporter(item.device, device, executor, body.state)
     if body.test_vm is not None and kind != TEST_RUN:
@@ -263,31 +266,33 @@ def handle(item: ItemContext, body: OperationTransitionBody) -> None:
             " %s, %s)",
             (operation, operation, body.state, body.error_code, at, item.device),
         )
-        hold(  # with the rows of the part's other steps in one append (`agent_hub.outbox.process`, rule 3c)
-            connection,
-            AuditRow(
-                at=item.now,
-                actor_kind=agent_kind(depth),
-                actor_id=session,
-                action=f"operation.{body.state}",
-                result="ok",
-                org_id=org,
-                wg_id=wg,
-                task_id=task,
-                session_id=session,
-                device_id=item.device,
-                target_kind="operation",
-                target_id=str(operation),
-                detail={
-                    "type": kind,
-                    "error_code": body.error_code,
-                    "duplicate_of": None if duplicate_of is None else str(duplicate_of),
-                    "local_check": None,
-                    **identity_detail(github_identity, triggered_by),
-                },
-                on_behalf_of=person,
-            ),
-        )
+        if final:  # one row per operation, the one of its end (`agent_hub.operations.steps`)
+            hold(  # with the rows of the part's other steps in one append (`agent_hub.outbox.process`, rule 3c)
+                connection,
+                AuditRow(
+                    at=item.now,
+                    actor_kind=agent_kind(depth),
+                    actor_id=session,
+                    action=f"operation.{body.state}",
+                    result="ok",
+                    org_id=org,
+                    wg_id=wg,
+                    task_id=task,
+                    session_id=session,
+                    device_id=item.device,
+                    target_kind="operation",
+                    target_id=str(operation),
+                    detail={
+                        "type": kind,
+                        "error_code": body.error_code,
+                        "duplicate_of": None if duplicate_of is None else str(duplicate_of),
+                        "local_check": None,
+                        **identity_detail(github_identity, triggered_by),
+                        **end_detail(decided_at, started_at),
+                    },
+                    on_behalf_of=person,
+                ),
+            )
         read_row = operation_row_sent(connection, operation)
         if final:
             asking = steps.asker_sent(connection, operation)

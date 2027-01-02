@@ -192,6 +192,12 @@ def opened_addresses(body: Json) -> tuple[str, dict[str, str]]:
     return email, orgs
 
 
+def every_place(body: Json) -> tuple[int, Json]:
+    """The answer of a hub that lets every reported sign-in run (`POST /v1/device/sign-in-places`)."""
+    free = {"admitted": True, "place": None, "expires_at": None}
+    return 200, {"places": [{"id": item["id"], **free} for item in body["sign_ins"]]}
+
+
 @dataclass
 class Stored:
     envelope: Json
@@ -224,6 +230,10 @@ class CredHub(PlatformHub):
     renewers: set[str]
     """The owners whose subscription login this device renews (the hub names them in `quota_poll_owners`): the only
     owners a write with `renewal: true` is accepted for."""
+    places: Callable[[Json], tuple[int, Json]]
+    """What the hub answers a report of the automatic sign-ins."""
+    place_reports: list[Json]
+    """Every report of the automatic sign-ins that arrived, in order."""
 
     def setup(self) -> None:
         self.stored_requests, self.listed, self.records, self.changed = {}, None, {}, []
@@ -231,6 +241,7 @@ class CredHub(PlatformHub):
         self.bot_ids, self.renewers = {}, set()
         self.writes, self.addressed = [], []
         self.judge = lambda: (403, {"error": "forbidden"})
+        self.places, self.place_reports = every_place, []
 
     def add_request(self, envelope: Json) -> str:
         self.check("api/device-request-get.response.json", {"envelope": envelope})
@@ -278,7 +289,18 @@ class CredHub(PlatformHub):
                 return self.put(owner, kind, body)
         if parts == ["v1", "device", "subscription-addresses"] and method == "GET":
             return 200, {"addresses": list(self.addressed)}
+        if parts == ["v1", "device", "sign-in-places"] and method == "POST":
+            return self.reported(body)
         return super().route(method, target, body)
+
+    def reported(self, body: Any) -> tuple[int, dict[str, Any]]:
+        """`POST /v1/device/sign-in-places`: `places` decides, both sides checked by the contract."""
+        self.check("api/device-sign-in-places.request.json", body)
+        self.place_reports.append(body)
+        status, answer = self.places(body)
+        if status == 200:
+            self.check("api/device-sign-in-places.response.json", answer)
+        return status, answer
 
     def response(self, request_id: str, body: Any) -> tuple[int, dict[str, Any]]:
         self.check("api/device-request-responses.request.json", body)

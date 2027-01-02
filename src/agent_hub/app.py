@@ -56,7 +56,7 @@ from agent_hub.http.context import HubContext
 from agent_hub.http.headers import SecurityHeaders
 from agent_hub.http.limits import RateLimiter
 from agent_hub.http.pipeline import HubPipeline
-from agent_hub.http.readlog import READ_WINDOW_SECONDS, ReadLog
+from agent_hub.http.readlog import READ_COUNT_SECONDS, ReadLog
 from agent_hub.http.routing import HubRouter, install_routes, route_spec, served_routes
 from agent_hub.jobs import Job, check_jobs
 from agent_hub.loki import pending as log_answers
@@ -338,7 +338,6 @@ def create_app(
     resolvers: Mapping[str, KeyResolver] | None = None,
     jobs: Iterable[Job] | None = None,
     run_jobs: bool = True,
-    read_log_window: float = READ_WINDOW_SECONDS,
     freeze_heap: bool = False,
 ) -> FastAPI:
     """The hub app; the defaults discover every extension point (tests pass their own). With `freeze_heap` (the
@@ -355,7 +354,7 @@ def create_app(
     @asynccontextmanager
     async def serving(app: FastAPI) -> AsyncIterator[None]:
         active, own_pool = await _pools(pool, config, clock)
-        read_log = ReadLog(active, window=read_log_window, clock=clock)
+        read_log = ReadLog(active, read_window=READ_COUNT_SECONDS, clock=clock)
         context = HubContext(
             config=config,
             pool=active,

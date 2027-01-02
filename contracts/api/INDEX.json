@@ -6868,6 +6868,23 @@
       "owner": "PR-3714"
     },
     {
+      "method": "POST",
+      "path": "/v1/device/sign-in-places",
+      "name": "device-sign-in-places",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device_eligible"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-sign-in-places.request.json",
+      "response": "api/device-sign-in-places.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "PR-5741"
+    },
+    {
       "method": "GET",
       "path": "/v1/device/subscription-addresses",
       "name": "device-subscription-addresses-list",

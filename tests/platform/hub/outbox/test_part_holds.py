@@ -65,11 +65,11 @@ def counted(pushes: parts.Pushes) -> dict[int, int]:
     return {number: count for number, count in pushes.snapshot()[0].items() if count}
 
 
-def steps(ops: Ops, count: int) -> tuple[list[str], list[Json]]:
+def steps(ops: Ops, count: int, **step: str) -> tuple[list[str], list[Json]]:
     session = ops.session()[1]
     names = [ops.decide(session)[0] for _ in range(count)]
     return names, [
-        item(at, "operation_transition", {"operation_id": name, "state": "executing", "at": ops.outbox.now(-0.01)})
+        item(at, "operation_transition", {"operation_id": name, "at": ops.outbox.now(-0.01), "state": "executing"} | step)
         for at, name in enumerate(names, 1)
     ]
 
@@ -141,11 +141,11 @@ def test_the_audit_rows_of_the_steps_of_a_part_are_appended_once_in_their_order(
         appended.extend([len(rows)] if rows else [])
         return append(connection, rows, wait=wait)
 
-    names, items = steps(ops, 3)
+    names, items = steps(ops, 3, state="expired", error_code="timeout")  # only its end leaves a row of an operation
     monkeypatch.setattr(chain, "_append", counting)
     assert ops.outbox.ok(*items)["acked_through"] == 3
     assert appended == [3]
-    rows = ops.outbox.desk.rows("SELECT target_id FROM hub.audit WHERE action = 'operation.executing' ORDER BY seq")
+    rows = ops.outbox.desk.rows("SELECT target_id FROM hub.audit WHERE action = 'operation.expired' ORDER BY seq")
     assert [target for (target,) in rows] == names
 
 

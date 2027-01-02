@@ -31,6 +31,8 @@ PENDING = frozenset(
     {
         "audit_wait_lock_order",
         "audit_wait_registrations",
+        "audit_wait_sign_in_places",
+        "sign_in_places",
         "core_check_lock_order",
         "core_pull_wait_lock_order",
         "release_lock_name_order",

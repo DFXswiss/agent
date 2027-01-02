@@ -1,12 +1,12 @@
 -- 20270102120500_audit_wait_registrations: the request of a registration never waits for the audit lock (ADR-5802)
--- requires: 20270101103000_audit_wait_operations_search
+-- requires: 20270102113500_audit_wait_sign_in_places
 --
 -- `POST /v1/device/operations` with `later` is answered before its registration is decided, and the device asks for the
 -- decision at `POST /v1/device/operations/answer` (`agent_hub.operations.later`). Such a request has appended no audit
 -- row, so its audit is the write log's row `request.write` (ADR-063 section 1), and an append of that row would wait
 -- while another transaction holds the global audit lock. The check of `hub.audit_read_wait` admits the rows of both
 -- routes too (`agent_hub.audit.readwait.REGISTRATION_ROUTES`), so they wait for their place instead. The rest is the
--- check of 20270101103000_audit_wait_operations_search; it stays `NOT VALID` as before, so no stored row is read.
+-- check of 20270102113500_audit_wait_sign_in_places; it stays `NOT VALID` as before, so no stored row is read.
 --
 -- Additive: the previous hub code stores no such row, and leaves one it does not know waiting.
 
@@ -96,6 +96,7 @@ ALTER TABLE hub.audit_read_wait ADD CONSTRAINT audit_read_wait_action_check
         )
         OR (detail->>'method' = 'POST' AND detail->>'route' = '/v1/device/loki/query')
         OR (detail->>'method' = 'POST' AND detail->>'route' = '/v1/device/pr-watch')
+        OR (detail->>'method' = 'POST' AND detail->>'route' = '/v1/device/sign-in-places')
         OR (detail->>'method' = 'POST' AND detail->>'route' = '/v1/me/pr-involvement')
         OR (
           detail->>'method' = 'POST'

@@ -9,6 +9,9 @@ A route belongs here only when a success may leave nothing worth a row of its ow
 * it takes a short-lived claim: `POST /v1/device/renewal-claims`, a device's word before it renews a subscription login
   at the provider, good for 15 minutes and asked for about once per renewal (ADR-092 section 2); the renewal itself is a
   new version of the record and writes `credential.put`;
+* it reports what the device holds and asks what may run: `POST /v1/device/sign-in-places`, the automatic sign-ins of a
+  device and its free memory, every 15 seconds while there are any (05-runner.md section 11.3); the transitions of a
+  login's request and the write of its record are the trace;
 * it carries data whose own records are their trace: `POST /v1/device/outbox` (telemetry items - usage, metrics,
   quotas, VM states - stored with the outbox receipt; events, transitions and audit items write their own rows) and
   `POST /v1/device/requests/{id}/responses` (encrypted response parts; the state changes write `device_request.*`), and
@@ -138,6 +141,7 @@ GENERIC: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/v1/vnc/{request}/passes"),
         ("POST", "/v1/device/outbox"),
         ("POST", "/v1/device/renewal-claims"),
+        ("POST", "/v1/device/sign-in-places"),
         ("POST", "/v1/device/work-start"),
         ("POST", "/v1/device/launcher/report"),
         ("POST", "/v1/device/work-placements/report"),
