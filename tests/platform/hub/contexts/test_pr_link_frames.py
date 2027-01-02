@@ -645,7 +645,7 @@ def test_a_merge_order_shows_on_an_ended_link_with_an_obligation_at_once(
     """The order names no link, so the pass it begins works out every ended one that owes an obligation: the row shows
     the order from then on and no more once it ended, and the readers are told of both."""
     _session, looked = owing
-    tied(checkpoints, TAG, repo=merge_orders.REPO, state="merged")
+    tied(checkpoints, TAG, repo=merge_orders.REPO.lower(), state="merged")
     looked(linkstates.WALK_SECONDS)
 
     def shown() -> Any:

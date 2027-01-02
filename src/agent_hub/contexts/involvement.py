@@ -117,8 +117,8 @@ ROLES: dict[str, frozenset[str]] = {
 """The roles each operation type may register (module docstring)."""
 INVOLVED_SIGNAL = "link.involved"
 """The internal signal (`wg_id`, `epoch`, `tag`, `alone`) after a device's new row: its task may be the watching one of
-the link from then on, also of one that ended and owes an obligation (`agent_hub.contexts.signals`). `alone`: the row
-made or marked no link and named no pull request, so nothing shows on a link of another pull request."""
+the link from then on, also of one that ended and owes an obligation (`agent_hub.contexts.signals`). `alone`: 1 when
+the row made or marked no link and named no pull request, so nothing shows on a link of another pull request."""
 LINKING = frozenset({"created", "adopted", "resolved_conflicts"})
 """The roles of `github.create_pull_request` and `github.merge_base` whose new row links a tag nothing links yet to the
 row's task (module docstring, "A device's row"; ADR-608 amendment of 2026-12-12): a pull request a task continues
@@ -398,7 +398,7 @@ def register(
         alone = alone and named != "named"
     if effects is not None:
         alone = alone and not task_linked
-        effects.signal(INVOLVED_SIGNAL, wg_id=session.wg_id, epoch=epoch, tag=tag, alone=alone)
+        effects.signal(INVOLVED_SIGNAL, wg_id=session.wg_id, epoch=epoch, tag=tag, alone=int(alone))
     return False
 
 
