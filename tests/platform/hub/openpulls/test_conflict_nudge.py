@@ -10,7 +10,6 @@ request of a task woke the session on its own.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -27,6 +26,7 @@ from tests.platform.hub.openpulls.test_openpulls import (
     NEXT_HEAD,
     NUMBER,
     REPO,
+    _delivered,
     _notices,
     _post,
     _pull,
@@ -39,7 +39,6 @@ from tests.platform.hub.openpulls.test_wakes import (
     APP,
     Scene,
     _base_moved,
-    _delivered,
     _head,
     _idle,
     _kinds,
@@ -54,11 +53,10 @@ KEY = "B" * 42 + "Q"
 
 
 @pytest.fixture(autouse=True)
-def _first_pass() -> Iterator[None]:
+def _first_pass() -> None:
     """Every test starts the sweep at the first pull request (the position is the process's own)."""
     jobs._after[0] = store.FIRST
     jobs.LEFT.clear()
-    yield
 
 
 def _other(ops: Ops, scene: Scene, name: str) -> Scene:

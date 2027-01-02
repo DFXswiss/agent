@@ -1149,7 +1149,7 @@ def _conflict_told(
         "first": GUARD_AFTER,
         "now": now,
     }
-    return {key: until for key, until in connection.execute(_CONFLICT_TOLD, named).fetchall()}
+    return dict(connection.execute(_CONFLICT_TOLD, named).fetchall())
 
 
 def on_offer(connection: Connection, offered: Sequence[Offered], now: datetime) -> set[UUID]:

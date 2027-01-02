@@ -24,9 +24,9 @@
   session and not delivered yet) are delivered with it, each audited as well. It is audited `pr.unattended` with the
   step `delivered` by the device, in whatever state the session is by then (it starts its turn with the prompt);
   `held` and `refused` change nothing - the order stays listed while it holds. An order that is not of the session and
-  device, or whose session is no longer its open task's newest main session, is `404 not_found`; a repeated `delivered` of a
-  delivered one changes nothing. Only the first `delivered` takes the order's row: an outcome that changes nothing
-  writes nothing, so its commit waits for no flush of the write-ahead log (ADR-1191).
+  device, or whose session is no longer its open task's newest main session, is `404 not_found`; a repeated `delivered`
+  of a delivered one changes nothing. Only the first `delivered` takes the order's row: an outcome that changes
+  nothing writes nothing, so its commit waits for no flush of the write-ahead log (ADR-1191).
 """
 
 from __future__ import annotations
@@ -340,9 +340,7 @@ def listed(connection: Any, device: UUID, limit: int, switches: Switches, now: d
     return _merged(found, rows, recorded=deciding)
 
 
-def _merged(
-    found: list[dict[str, Any]], rows: Sequence[Sequence[Any]], *, recorded: bool
-) -> list[dict[str, Any]]:
+def _merged(found: list[dict[str, Any]], rows: Sequence[Sequence[Any]], *, recorded: bool) -> list[dict[str, Any]]:
     """The notices `found` of the orders `rows`, with those of one session that only name a conflict as one prompt in
     the place of the oldest (module docstring). One that says more - a new session, a Review 2 of another model, a
     refused row, that the hub stopped leading - keeps a prompt of its own."""

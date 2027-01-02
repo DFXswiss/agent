@@ -70,10 +70,10 @@ every watching session in every live state itself, and computes nothing of a con
    branch keeper's name and rows), without a file list. A conflict is a session, a pull request and a head since the
    pull request was last read `clean`. A commit of the base is never a new conflict: the row keeps the base tip it was
    first read on, which is part of its key, its prompt ID and its text, so however often the base moves, the session
-   gets one notice, and no time starts anew. New is a head without a row, once the session's agent took the prompt of the
-   head before (while that one waits, only the row's head moves), and a conflict that returns after a clean read. That
-   read ends the rows of the pull request in the store (`_clean`, outcome `stale`), so a restart of the daemon tells
-   nothing twice and loses nothing; a clean read only the hub knows of counts by its time (`_clean_since`).
+   gets one notice, and no time starts anew. New is a head without a row, once the session's agent took the prompt of
+   the head before (while that one waits, only the row's head moves), and a conflict that returns after a clean read.
+   That read ends the rows of the pull request in the store (`_clean`, outcome `stale`), so a restart of the daemon
+   tells nothing twice and loses nothing; a clean read only the hub knows of counts by its time (`_clean_since`).
 4. **Delivery** of a row that was not told, by the state of the session:
    - `idle`: handed over at once (`_hand`); `suspended`: resumed, and handed over by the round that finds it `idle`;
    - `working` and the start states after the agent came up (`agent_starting`, `prompt_delivering`): handed to the
@@ -1309,9 +1309,7 @@ async def _remind(deliverer: Any, session_id: str, named: list[Stands]) -> bool:
     """Hand the prompt that names `named`; True when it was handed, or taken already in a round whose report the hub did
     not get."""
     env: SessionEnv = deliverer.env
-    pulls_ = ", ".join(
-        f"{one.link.repo}#{one.link.number} (branch {one.branch} into {one.base_ref})" for one in named
-    )
+    pulls_ = ", ".join(f"{one.link.repo}#{one.link.number} (branch {one.branch} into {one.base_ref})" for one in named)
     text = speaker.inline(REMINDER.format(pulls=pulls_))
     # what the hub named, last told at the same times: the same prompt, until the hub took the report of it
     told = ";".join(one.told_at.isoformat() for one in named)
