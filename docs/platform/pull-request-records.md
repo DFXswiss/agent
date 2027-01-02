@@ -1190,7 +1190,8 @@ Once the organization lists a repository as a core repository, the rows of the c
 The job `records.takeover` hands each open pull request over (`agent_hub.records.takeover`, [ADR-5847](adr/5847-the-hub-coordinates-the-repositories-of-dfxserver.md)), while `pull_records`, `pull_records_all_repositories` and `records_decide` are on.
 
 - When: right after the commit that wrote the pull request into `hub.core_pull` for the first time or changed a link, its setting or its task (`outside_hold.wake`), and after one that changed the list or GitHub's ID of a repository (`outside_hold.wake_takeover`).
-  A pass every minute is the safety net; what it alone finds is logged as a defect of the event path.
+  The ID changes with the first read of the core repository, which a delivery of a pull request can come before, and with what the hub learns of the covered one.
+  A pass every minute is the safety net; what it alone finds is logged as a defect of the event path, also of a pull request that was left aside before.
 - Whose records: a name is not the repository.
   Nothing is taken over before GitHub's ID of the covered repository (`hub.covered_repo`) is known and equal to that of the core repository.
   Nothing counts that was said before the repository took its name (`name_taken_at`) or before GitHub created the pull request.

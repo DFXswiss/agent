@@ -429,6 +429,8 @@ class Reader:
 
     async def reconcile(self, context: Any, repo: store.Repo, budget: Budget) -> None:
         """Compare every open pull request GitHub lists with the stored ones (module docstring)."""
+        from agent_hub.records import outside_hold  # noqa: PLC0415 - the records area imports the pulls area
+
         started = context.clock()
         with transaction(context.pool) as connection:
             mark = store.turn(connection)  # before GitHub is asked: what a delivery writes from here on is above it
@@ -465,6 +467,8 @@ class Reader:
                 store.write_incomplete(connection, repo, started)
             else:
                 store.write_reconciled(connection, repo, started, interval)
+        if repo.github_id != facts.github_id:  # the row names a repository of GitHub the pass did not read there
+            outside_hold.wake_takeover()
         self.outside_due = True  # the answered list ends a refusal or a failure, and may be the first complete one
         if new:
             listed_new = {number: nodes[number] for number in new}

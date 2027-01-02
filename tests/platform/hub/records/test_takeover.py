@@ -387,7 +387,101 @@ def test_a_repository_that_is_not_proven_the_same_takes_nothing_over(
     )
     assert takeover.sweep(hub) == 1
     assert from_admin(writer, scene)
+    # no event said so here, and that the pull request was left aside before is no excuse
+    assert takeover.LOST % (NAME, NUMBER) in caplog.messages
+
+
+def test_a_pull_request_written_before_the_first_read_of_its_repository_is_taken_over_by_that_read(
+    writer: psycopg.Connection[Any], scene: Scene, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A delivery finds a listed repository by its name, before GitHub's ID of it is known: the read that writes the ID
+    says so, and the reader wakes the job (`tests/platform/hub/pulls/test_pull_reader.py`)."""
+    recorded(writer, scene, before(writer, scene))
+    writer.execute("UPDATE hub.core_repo SET github_id = NULL WHERE id = %s", (scene.repo,))
+    hub = Hub(writer, scene.org)
+    assert [takeover.sweep(hub), takeover.sweep(hub)] == [0, 0]
+    (repo,) = [repo for repo in pulls.listed(writer) if repo.id == scene.repo]
+    facts: dict[str, Any] = {"private": False, "default_branch": "develop", "open_issues": 0, "one_review_authors": ()}
+    with writer.transaction():
+        assert pulls.write_repo(writer, repo, github_id=GITHUB_ID, now=LATER, **facts).identified
+    with writer.transaction():
+        assert not pulls.write_repo(writer, repo, github_id=GITHUB_ID, now=LATER, **facts).identified
+    outside_hold.wake_takeover()
+    assert takeover.sweep(hub) == 1
+    assert len(reviews(writer, scene)) == 1
     assert takeover.LOST % (NAME, NUMBER) not in caplog.messages
+
+
+CHANGED = [
+    pytest.param("UPDATE hub.covered_repo SET github_id = 72 WHERE org_id = %s", id="covered-id"),
+    pytest.param("UPDATE hub.core_repo SET github_id = 72 WHERE org_id = %s", id="core-id"),
+    pytest.param("UPDATE hub.covered_repo SET name_taken_at = now() WHERE org_id = %s", id="name"),
+    pytest.param("UPDATE hub.core_pull SET created_at = now() WHERE org_id = %s", id="number"),
+    pytest.param("UPDATE hub.core_pull SET state = 'closed' WHERE org_id = %s", id="closed"),
+    pytest.param("UPDATE hub.core_repo SET coordinated = false WHERE org_id = %s", id="not-coordinated"),
+]
+"""What another writer can commit between the search and a write of the job: the pull request or its repository is
+another one now, or none the hub decides."""
+
+
+@pytest.mark.parametrize("change", CHANGED)
+def test_a_pull_request_that_changed_after_the_search_is_left_aside_before_anything_is_written(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], scene: Scene, change: str
+) -> None:
+    pull = before(writer, scene)
+    recorded(writer, scene, pull)
+    involve(writer, scene)
+    waits(writer, scene, pull)
+    (item,) = takeover.find(writer, scene.org)
+    assert (item.same, item.ties, item.waits, item.reviews) == (True, True, True, True)
+    owner.execute(change, (scene.org,))
+    assert takeover._take(Hub(writer, scene.org), scene.org, item) == takeover.Taken(aside=takeover.IDENTITY)
+    assert (ties(writer, scene), reviews(writer, scene), waiting(writer, scene)) == (set(), [], [])
+
+
+@pytest.mark.parametrize("change", CHANGED)
+def test_a_pull_request_that_changed_after_its_ties_gets_no_copy_of_a_review(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], scene: Scene, change: str
+) -> None:
+    """The reviews have a transaction of their own, so it asks again under the lock of the pull request's row."""
+    recorded(writer, scene, before(writer, scene))
+    (item,) = takeover.find(writer, scene.org)
+    owner.execute(change, (scene.org,))
+    with writer.transaction():
+        done = takeover._reviews(writer, scene.org, item, switches=ON, now=LATER)
+    assert done == takeover.Taken(aside=takeover.IDENTITY)
+    assert (reviews(writer, scene), store.head_records(writer, scene.org, scene.repo, NUMBER, HEAD)) == ([], [])
+
+
+def test_a_pull_request_of_another_organization_or_without_its_row_gets_no_copy_of_a_review(
+    writer: psycopg.Connection[Any], scene: Scene
+) -> None:
+    recorded(writer, scene, before(writer, scene))
+    (item,) = takeover.find(writer, scene.org)
+    for org, asked_for in ((uuid7(), item), (scene.org, replace(item, number=NUMBER + 1))):
+        with writer.transaction():
+            assert takeover._reviews(writer, org, asked_for, switches=ON, now=LATER) == takeover.Taken()
+    assert (reviews(writer, scene), store.head_records(writer, scene.org, scene.repo, NUMBER, HEAD)) == ([], [])
+
+
+def test_a_review_another_hub_copied_meanwhile_is_neither_copied_nor_counted_again(
+    writer: psycopg.Connection[Any], scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    given = recorded(writer, scene, before(writer, scene), Finding("hint"))
+    (item,) = takeover.find(writer, scene.org)
+    first = uuid7()
+
+    def beside(connection: Any, _item: takeover.Due) -> bool:
+        """The copy of another hub, between the read of the records and this one's copy."""
+        connection.execute(takeover.COPY, {"id": first, "repo": scene.repo, "record": given.record.id})
+        return True
+
+    monkeypatch.setattr(takeover, "_same", beside)
+    with writer.transaction():
+        assert takeover._reviews(writer, scene.org, item, switches=ON, now=LATER) == takeover.Taken()
+    assert [one.id for one in store.head_records(writer, scene.org, scene.repo, NUMBER, HEAD)] == [first]
+    assert store.findings(writer, scene.org, first) == []  # the writer of a copy writes its findings, no one else
+    assert reviews(writer, scene) == []
 
 
 @pytest.mark.parametrize(
@@ -528,6 +622,21 @@ def test_a_full_pass_asks_for_the_next_one(
     monkeypatch.setattr(takeover, "PER_PASS", 0)
     heard = jobs.wakes(outside_hold.TAKEOVER_JOB)
     assert takeover.sweep(Hub(writer, scene.org)) == 0
+    assert jobs.wakes(outside_hold.TAKEOVER_JOB) == heard + 1
+
+
+def test_a_full_pass_asks_for_the_next_one_for_those_left_aside_before_as_well(
+    writer: psycopg.Connection[Any], scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An ID that became known ends the reason of every pull request of the repository at once."""
+    recorded(writer, scene, before(writer, scene))
+    writer.execute("UPDATE hub.covered_repo SET github_id = NULL WHERE org_id = %s", (scene.org,))
+    hub = Hub(writer, scene.org)
+    assert takeover.sweep(hub) == 0
+    writer.execute("UPDATE hub.covered_repo SET github_id = %s WHERE org_id = %s", (GITHUB_ID, scene.org))
+    monkeypatch.setattr(takeover, "PER_PASS", 0)
+    heard = jobs.wakes(outside_hold.TAKEOVER_JOB)
+    assert takeover.sweep(hub) == 0
     assert jobs.wakes(outside_hold.TAKEOVER_JOB) == heard + 1
 
 

@@ -63,7 +63,8 @@ def wake() -> None:
 
 def wake_takeover() -> None:
     """Let the core take over what the hub kept of a pull request outside it (`records.takeover`), after a commit that
-    changed the list of the core repositories or what is known of a repository's identity."""
+    changed the list of the core repositories or what is known of a repository's identity: GitHub's ID of the core
+    repository (the reader, `pulls.store.write_repo`) or of the covered one (`pulls.covered`)."""
     wake_job(TAKEOVER_JOB)
 
 

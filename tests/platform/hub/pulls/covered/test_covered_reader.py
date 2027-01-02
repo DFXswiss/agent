@@ -21,12 +21,12 @@ from psycopg.types.json import Jsonb
 
 from agent_doubles.github import webhooks
 from agent_doubles.github.repos import Pull, Repo
-from agent_hub import github_access
+from agent_hub import github_access, jobs
 from agent_hub.pulls import review_source, shown
 from agent_hub.pulls import store as core_store
 from agent_hub.pulls.covered import created, delivery, reader, repos, store
 from agent_hub.pulls.github_app import AppCredentials, GitHubApp, GitHubAppError, RateGuard
-from agent_hub.records import outside
+from agent_hub.records import outside, outside_hold
 from tests.platform.fixtures.a38_review_comments import generate as comments
 from tests.platform.hub.conftest import FIXED_NOW
 from tests.platform.hub.pulls.covered.support import HOME, ORG, World, fact
@@ -677,6 +677,22 @@ def test_a_failed_first_read_does_not_store_its_list_over_a_close_that_found_no_
     assert world.pull(12, "state, due_at, updated_at") == ("closed", None, datetime.fromtimestamp(at, UTC))
     assert world.pull(12, "generation") > (mark,)
     assert world.one("SELECT count(*) FROM hub.covered_pull WHERE state = 'open'") == (1,)
+
+
+def test_a_list_that_names_another_id_of_the_repository_wakes_the_take_over(scene: Scene) -> None:
+    """The take-over of a pull request waits for GitHub's ID of the covered repository (ADR-5847, points 7 and 9)."""
+
+    def wakes(seconds: float = 300) -> int:
+        heard = jobs.wakes(outside_hold.TAKEOVER_JOB)
+        scene.run(seconds)
+        assert ("reconcile", "app", None) in scene.asked()
+        return jobs.wakes(outside_hold.TAKEOVER_JOB) - heard
+
+    assert wakes(0) == 2  # the first ID of both repositories
+    assert wakes() == 0
+    scene.github.repos[NAME].github_id = 75
+    assert wakes() == 1
+    assert scene.world.one("SELECT github_id FROM hub.covered_repo WHERE full_name = %s", NAME) == (75,)
 
 
 def test_a_pull_request_with_the_number_of_one_of_the_repository_that_had_the_name_is_read(scene: Scene) -> None:

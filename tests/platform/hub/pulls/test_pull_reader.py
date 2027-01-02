@@ -1904,6 +1904,29 @@ def test_a_read_that_finds_an_opening_or_an_end_begins_the_pass_of_the_links_sta
         assert woken == ([] if task is None else every), task
 
 
+def test_a_read_that_learns_githubs_id_of_the_repository_wakes_the_take_over_after_its_commit(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A delivery can write a pull request of a listed repository before its first read: its take-over waits for the ID
+    (ADR-5847, point 9). A read that finds the ID the row has wakes nothing."""
+    woken: list[tuple[str, Any]] = []
+    stored = "SELECT github_id FROM hub.core_repo WHERE full_name = %s"
+
+    def heard(job: str) -> bool:
+        woken.append((job, scene.one(stored, NAME)[0]))  # on another connection: what is committed
+        return True
+
+    scene.run()
+    monkeypatch.setattr(outside_hold, "wake_job", heard)
+    scene.run(61)
+    assert woken == []
+    for known in (None, 4243):
+        scene.writer.execute("UPDATE hub.core_repo SET github_id = %s WHERE full_name = %s", (known, NAME))
+        scene.run(61)
+        assert woken == [(outside_hold.TAKEOVER_JOB, 4242)], known
+        woken.clear()
+
+
 def test_a_pull_request_first_seen_ended_is_stored_with_its_state(scene: Scene) -> None:
     scene.github.repos[NAME].pulls[14] = FakePull(14, OTHER, state="CLOSED", closed_at="2026-11-21T10:00:00Z")
     scene.run()

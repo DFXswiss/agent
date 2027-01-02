@@ -20,8 +20,10 @@ from psycopg.types.json import Jsonb
 from agent_hub import github_access
 from agent_hub.dfx_app import shared
 from agent_hub.dfx_app.provider import RepositoryFacts
+from agent_hub.jobs import wakes as job_wakes
 from agent_hub.pulls import jobs, shown
 from agent_hub.pulls.covered import created, delivery, reader, repos, store
+from agent_hub.records import outside_hold
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.dfx_app.support import GitHub as AppGitHub
 from tests.platform.hub.dfx_app.support import provider as app_provider
@@ -68,6 +70,31 @@ def test_every_reached_repository_of_every_owner_but_the_core_ones_is_covered(co
     # a second pass changes nothing, also when GitHub names no default branch this time
     covered.facts = {"second-org/app": fact(github_id=71, default_branch=None)}
     assert covered.pass_(60) == 0
+
+
+def test_a_pass_that_learns_of_a_repository_wakes_the_take_over(covered: World) -> None:
+    """The take-over of a pull request waits for GitHub's ID of the covered repository (ADR-5847, points 7 and 9),
+    which the installations and a stored delivery name."""
+
+    def wakes(seconds: float = 60) -> int:
+        heard = job_wakes(outside_hold.TAKEOVER_JOB)
+        covered.pass_(seconds)
+        return job_wakes(outside_hold.TAKEOVER_JOB) - heard
+
+    known = "SELECT github_id FROM hub.covered_repo WHERE full_name = %s"
+    assert wakes(0) == 1  # the first rows
+    assert wakes() == 0
+    covered.facts = {"second-org/app": fact(github_id=71)}
+    assert wakes() == 1
+    assert covered.one(known, "second-org/app") == (71,)
+    assert wakes() == 0
+    hook = covered.one("SELECT id FROM hub.github_hook WHERE owner = 'second-org'")[0]
+    covered.delivered(hook, "second-org/hidden")
+    assert wakes() == 1  # its row, without an ID
+    covered.delivered(hook, "second-org/hidden", github_id=99)
+    assert wakes() == 1
+    assert covered.one(known, "second-org/hidden") == (99,)
+    assert wakes() == 0
 
 
 def test_a_new_repository_and_a_fifth_owner_are_covered_without_a_code_change(covered: World) -> None:
@@ -689,7 +716,7 @@ def test_a_row_another_hub_adds_late_from_an_older_batch_does_not_outlive_the_de
     covered.delivered(hook, name)
     with monkeypatch.context() as other:  # the other hub reads the batch and is held up before it adds the row
         other.setattr(repos, "add_seen", lambda _pool, _org, rows, _now: stale.extend(rows))
-        other.setattr(repos, "note", lambda *_given: False)
+        other.setattr(repos, "note", lambda *_given: (False, False))
         covered.pass_(60)
     assert [(row["name"], row["state"]) for row in stale] == [(name, "not_installed")]
     assert name not in covered.states()

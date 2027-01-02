@@ -49,6 +49,7 @@ It extends [ADR-2869](2869-a-core-repository-of-a-second-organization-counts-onc
    Without the task and the reviews the hub neither marks the pull request ready nor merges it by itself.
    Naming the link (`agent-platform pr name`) or another setting ends that.
 9. An event wakes the job: the commit that writes a pull request for the first time, changes a link, its setting or its task, changes the list, or changes what the hub knows of a repository's identity.
+   That is GitHub's ID of the core repository, which its first read writes, or of the repository the hub covered.
    Its timed pass is the safety net and logs what it alone finds as a defect of the event path.
    A pull request it leaves aside is logged once with the reason (`identity`, `off` or `review2`).
 10. There is no feature switch: the job runs under the existing switches of the records.

@@ -13,9 +13,10 @@ The job `records.takeover` closes that gap. It compares what is kept, not when t
 organization listed for the overview before keeps its old `listed_at`), so it heals itself after a stop of the hub and
 does nothing twice (`FIND`). An event begins it (KONZEPT E-105): the commit that wrote a pull request for the first
 time, by the reader or a delivery, one that changed a link, its setting or its task (`outside_hold.wake`), and one that
-changed the list or GitHub's ID of a repository (`outside_hold.wake_takeover`). Its timed pass is only the safety net,
-and what that pass alone takes over is logged as a defect of the event path (`LOST`), except in the first pass of a
-process, which takes over what changed while the hub was stopped. Per pull request, in two transactions:
+changed the list or GitHub's ID of a repository (`outside_hold.wake_takeover`): of the core repository, which its first
+read writes and a delivery can come before, or of the covered one. Its timed pass is only the safety net, and what that
+pass alone takes over is logged as a defect of the event path (`LOST`), except in the first pass of a process, which
+takes over what changed while the hub was stopped. Per pull request, in two transactions:
 
 1. `_ties`: the involvement rows of the links a device named, in every role, as `agent_hub.pulls.tasks.link_operation`
    would have written them, and a person's open wait. Only the role `created` can prove whose pull request it is. A name
@@ -32,7 +33,7 @@ process, which takes over what changed while the hub was stopped. Per pull reque
    does not grow. A carried review is not copied: the head is compared again and the copied review carried over.
 
 The ties and the wait come first, so no clean review ever stands without the hold beside it. What is left aside (`Kept`)
-is logged once and looked at again in every pass:
+is logged once and looked at again in every pass; the event that ends the reason wakes the job as well:
 
 - `identity`: **a name is not the repository** (`agent_hub.pulls.covered.store`). Everything above names a pull request
   by the repository's name and its number, and GitHub gives the name of a renamed or deleted repository to another one.
@@ -100,7 +101,16 @@ _TIED: LiteralString = (
     " AND (SELECT true FROM hub.core_pull_task t WHERE t.id = i.id) IS NULL"
 )
 """The involvement rows `i` to write as task links: every one of a link a device named, and a creation of a link a
-member named beside one a device named; without those that have their task link."""
+member named beside one a device named; without those that have their task link.
+
+Two kinds stay out, also where a creation a member named would speak against an admin's pull request:
+
+- A row older than the pull request or the repository's name (`_SINCE`). No operation creates a pull request that does
+  not exist yet, so its creation is that of an earlier pull request of this name and number. It says nothing of the
+  present one, neither for it nor against it.
+- A row without a session. That is a person's request that the task works on the pull request (role `asked`, constraint
+  `pr_involvement_asked`), never a creation: a creation always has the session of its operation. The core keeps task
+  links of operations and titles alone, so it has no row for such a request."""
 _DECIDING: LiteralString = (
     "x.pull_id = {before} AND x.kind = 'review' AND x.at >= {since}"
     " AND (SELECT true FROM hub.pull_record k WHERE k.repo_id = p.repo_id AND k.number = p.number"
@@ -322,16 +332,15 @@ def run_pass(context: Any, org: UUID, kept: Kept) -> int:
     unheard, kept.wakes = heard == kept.wakes, heard
     with transaction(context.pool) as connection:
         found = find(connection, org)
-    # one tried before is no news: it failed or waited then
-    again = {*kept.failed, *kept.aside}
+    # one that failed before is no news; for one left aside an event ends the reason, so it is one without a wake
+    again = set(kept.failed)
     kept.failed = {pull: at for pull, at in kept.failed.items() if at > now}
     before, kept.aside = kept.aside, {item.pull: kept.aside[item.pull] for item in found if item.pull in kept.aside}
     due = sorted((item for item in found if item.pull not in kept.failed), key=lambda item: item.pull in before)
     taken = tried = 0
     for item in due:
         if tried >= PER_PASS:
-            if item.pull not in before:
-                wake(TAKEOVER_JOB)
+            wake(TAKEOVER_JOB)  # also for those left aside before: what ended the reason may be true of all of them
             break
         kept.aside.pop(item.pull, None)
         try:
