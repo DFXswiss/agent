@@ -4072,7 +4072,7 @@ covers that.
   - Decides: which commit counts as the base of a repository directory (the newest pushed one this device recorded) and which unpushed commit after it a checkpoint names (`tips`, the reference a checkpoint carries instead of the workspace);
     the tree of a commit whose parent this device recorded none of is the parent's listing at GitHub with the commit's changes (`_record`, `checked_out`), else unknown (`record_unknown`), and a checkpoint naming an unknown tree counts nothing (`Checkpointer._trees`);
     and that the record of a session that ended or that the runner no longer has is deleted after 30 days untouched - never the record of a session that has not ended, however long it is idle or suspended;
-    every checkpoint refreshes the rows it names (`touch`), and a session whose rows are still gone adopts the references of its newest checkpoint again (`Checkpointer._readopt`, `context_session.checkpoint_refs`).
+    every checkpoint refreshes the rows of the directories it names that are older than a day, in the order they have (`touch`), and a session whose rows are still gone adopts the references of its newest checkpoint again (`Checkpointer._readopt`, `context_session.checkpoint_refs`).
   - Package: WP-11
 - ID: CT-29
   - Risk: low

@@ -479,6 +479,44 @@ def test_a_push_while_a_checkpoint_refreshes_the_rows_keeps_their_order(
     run(rig, body)
 
 
+@pytest.mark.parametrize(("first", "second"), [(FIRST, SECOND), (SECOND, FIRST)], ids=["rising", "falling"])
+def test_a_checkpoint_between_the_two_saves_of_a_push_keeps_their_order(rig: Rig, *, first: str, second: str) -> None:
+    """Two unpushed commits of a branch, older than a day. A push of the second saves it, a checkpoint refreshes the
+    rows, and only then the push saves the first (`push._save_under`). Red before with the rising IDs: the refresh left
+    the rows one microsecond apart, so the first got the time of the second and the directory stood on it again."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await clean_session(ck)
+        start_at = "3" * 40
+        await checked_out(ck, sid, start_at)
+        pool = ck.pk.env.pool
+        async with pool.connection() as conn:
+            for parent, commit in ((start_at, first), (first, second)):
+                assert await gittree.record_commit(
+                    conn, sid, directory=REPO_DIR, repo="example-org/example-repo", branch="feature", parent=parent,
+                    commit=commit, entries=[],
+                )  # fmt: skip
+            for commit, minutes in ((start_at, 3), (first, 2), (second, 1)):
+                await conn.execute(
+                    "UPDATE runner.git_tree SET updated_at = now() - make_interval(days => 2, mins => %s)"
+                    " WHERE commit_sha = %s",
+                    (minutes, commit),
+                )
+        async with pool.connection() as conn:
+            assert await push_of_task(ck, conn, second) == [sid]
+        async with pool.connection() as conn:
+            assert await gittree.touch(conn, sid, await gittree.tips(conn, sid)) == 3
+        async with pool.connection() as conn:
+            assert await push_of_task(ck, conn, first) == [sid]
+        async with pool.connection() as conn:
+            [tip] = await gittree.tips(conn, sid)
+            assert (tip.base.commit, tip.head, tip.unpushed) == (second, None, False)
+            assert await gittree.stands_on(conn, sid, REPO_DIR) == [second]
+
+    run(rig, body)
+
+
 async def push_of_task(ck: Any, conn: Any, commit: str, *, task: str = TASK, wg: str = WG) -> list[str]:
     return await gittree.record_push_of_task(conn, task, "feature", [commit], wg_id=wg, at=ck.contexts.now())
 

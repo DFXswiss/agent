@@ -430,15 +430,17 @@ async def touch(conn: AsyncConnection[Any], session_id: str, found: Iterable[Tip
     """Refresh the rows of the directories a checkpoint names, so `prune` does not drop the reference of a session that
     made no git operation for `KEEP_DAYS` days before it ended; returns how many it moved. The times also say which
     commit a directory stands on (`tips`, `stands_on`), and a push can change them while a checkpoint runs. So only rows
-    older than a day move, to a day ago and in the order they have: they stay before every newer row, and a push between
-    the reading of `found` or of their order and this update changes none of it. Rows an earlier runner gave the same
-    time get the order `tips` reads them in: the unpushed commit after its base."""
+    older than a day move - all of these directories, at every checkpoint - to just over a day ago and in the order they
+    have: they stay before every newer row, and a push between the reading of `found` or of their order and this update
+    changes none of it. They stand two microseconds apart: a push can still move one of them by a single microsecond
+    (`record_push_of_task`), which must not give it the time of the next one. Rows an earlier runner gave the same time
+    get the order `tips` reads them in: the unpushed commit after its base."""
     dirs = sorted({tip.base.dir for tip in found})
     if not dirs:
         return 0
     cur = await conn.execute(
         "UPDATE runner.git_tree t SET"
-        " updated_at = now() - interval '1 day 1 second' + n.place * interval '1 microsecond'"
+        " updated_at = now() - interval '1 day 1 second' + n.place * interval '2 microseconds'"
         f" FROM (SELECT dir, commit_sha, row_number() OVER (PARTITION BY dir ORDER BY updated_at, {_BASE} DESC,"
         " commit_sha DESC) AS place FROM runner.git_tree WHERE session_id = %(session)s AND dir = ANY(%(dirs)s::text[])"
         " AND updated_at < now() - interval '1 day') n"
