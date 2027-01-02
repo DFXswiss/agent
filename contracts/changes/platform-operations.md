@@ -37,6 +37,7 @@ Only platform admins get it, the people who may read the endpoint.
 
 Migration `20261231113500_ops_item`: the table `hub.ops_item`, structure only.
 Migration `20270102165100_ops_item_latest_at`: the column `latest_at`, the newest time an item was found from; no answer has it.
+Migration `20270101060003_ops_item_lock_order`: takes the locks of this release's migrations together, with the table `hub.ops_item`; it changes no schema.
 Migration `20270101103000_audit_wait_operations_search`: the check of `hub.audit_read_wait` admits the write log's rows of the search.
 
 Rollout: the hub with its migration, then the web client and the agent tool, which need the endpoint.
