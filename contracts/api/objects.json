@@ -3360,7 +3360,8 @@
                 "invite_created",
                 "device_request",
                 "agent_paired_remote",
-                "passkey_added"
+                "passkey_added",
+                "agent_act"
               ]
             },
             "agent": {
