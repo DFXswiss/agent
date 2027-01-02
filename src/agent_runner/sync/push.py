@@ -60,40 +60,64 @@ Answer handling:
 - A push that holds a combined `runtime` item says so (`needs`, `resync.NEEDS`). A hub gone back to one that takes no
   such item does not know the field either and refuses the whole push (`400 request_invalid`) without a receipt: no
   item was refused alone, so no lost answer leaves open whether it was charged. The runner then asks for the hub's
-  position (`GET /v1/device/state`, `_divide`). A combined item at or below it was stored by the hub that took it: the
-  next push names it without `needs`, to be answered `replayed`. One above it is divided (`outbox.divide`): its first
-  measurement goes under its number, and only once the hub acknowledged that one do the others follow as new items,
-  in the transaction of the acknowledgement (`outbox.follow`).
+  position (`GET /v1/device/state`, `_divide`). A combined item at or below it was stored by the hub that took it: it is
+  only compared. One above it is divided (`outbox.divide`): its first measurement goes under its number, and only once
+  the hub acknowledged that one do the others follow as new items, in the transaction of the acknowledgement
+  (`outbox.follow`).
+- A combined item never goes without `needs` where a hub could store it: restored from a backup since it named its
+  position, an older hub would refuse the item alone, and a lost answer would leave that open. So the item is compared
+  (`_Batch.compare`): alone in a push that ends with a number no outbox reaches (`NEVER`), which the hub refuses as a
+  whole. `409 origin_seq_conflict`: another body has the receipt. `409 origin_seq_gap`: none has, and
+  `detail.expected` names the hub's position in the same answer. At the item or beyond it, this is the answer
+  `replayed` (`_compared`); before it, the hub was restored, and the item goes with `needs` again (`_gap`).
 - While the two hubs change places, a push that was still under way may store a combined item behind the position the
   older one named. The first measurement then meets `409 origin_seq_conflict`, found with single items as below. None
-  of the others was written yet, so the item gets its combined body back (`outbox.undivide`) and is sent once more:
-  `replayed` proves that the hub charged it, and nothing follows. All of this stands in the item's row, so a restart
+  of the others was written yet, so the item gets its combined body back (`outbox.undivide`) and the runner asks
+  whether the hub has that one, as below; then nothing follows. All of this stands in the item's row, so a restart
   changes nothing.
 - The hub compares a resend only while it has the receipt, and deletes one after an hour, except the receipt at its
   position. So a first measurement answered `replayed` alone proves nothing. A push therefore ends at a divided item,
-  and nothing behind it is sent before the hub acknowledged it. After `replayed` the runner asks for the hub's position
-  (`_first_stored`). At the item, its receipt was there and compared: the hub has the first measurement, and the others
-  follow. Beyond it, another push stored the item, which can only be the one with the combined body: the item gets that
-  body back, counts as acknowledged, and nothing follows.
+  and nothing behind it is sent before the hub acknowledged it. The position in the same answer (`acked_through`)
+  decides, never one asked for later, since the hub may be restored in between. At the item, its receipt was there and
+  compared: the hub has the first measurement, and the others follow. Beyond it, another push stored the item, which
+  can only be the one with the combined body: the item gets that body back, counts as acknowledged, and nothing follows.
 - A power cut may cost the store the commit that divided an item whose first measurement the hub has. The combined item
   then meets `409 origin_seq_conflict`. Before this is taken for a lost tail, which would charge the measurements again
-  under new numbers, the runner asks with the item's first measurement (`_asked`; the store keeps the combined body). A
-  further conflict is one like any other: the hub has a foreign item there. `replayed` with the hub's position at the
-  item proves the first measurement, as above: the item is divided and the others follow. With a position beyond it the
-  hub may have deleted the receipt since the conflict, so the combined item is sent once more. A conflict says that
-  the receipt is still there, so the first measurement was compared and the hub has it: which of the others it has
-  cannot be proved, and nothing follows (`_taken`). `replayed` says that the receipt is gone and nothing was compared
-  (`_unproven`). An item written less than `RECEIPT_S` ago cannot be the one it belonged to, since the hub keeps a
-  receipt twice as long: the conflict was a foreign item's, and is one like any other. For an older item nothing proves
-  either, and the conflict is fatal (`unproven`), so nothing is left out or charged twice unseen. `replayed` by a hub
-  whose position is the item was compared: it has the body that was sent.
-- The receipt may also go between a conflict of several items and the push of the combined one alone, which is then
-  answered `replayed` by a hub beyond it. When the item is younger than `RECEIPT_S`, its first measurement is sent as
-  well (`CHECK`): a conflict proves that the hub has the combined item, and `replayed` is unproven as above. An older
-  one may have lost its receipt long before and counts as acknowledged, like any other item. After an answered push of
-  this process a conflict asks nothing and is fatal: the store lost nothing since then.
-- The question is stored (`outbox.ASKED`), so a restart goes on with it. It holds while the item is the first one after
-  `pushed_origin_seq`; a restored hub and a fatal condition end it.
+  under new numbers, the runner asks which body the hub has (`_asked`; the store keeps the combined body): in turn with
+  the first measurement and with the combined item, each only compared as above, so no question is ever stored.
+  `replayed` by a hub whose position is the item was compared: it has the body that was sent. The combined item is then
+  acknowledged; after the first measurement the item is divided and the others follow.
+- Any other single answer proves nothing: the hub may delete the receipt between two of them, or be restored, and a late
+  push may then store the item. Three answers in a row that agree decide (`_weigh`; the middle one is the other
+  body's), when no more than `SERIES_S` lie between the start of each push and the answer to the next: no hub is
+  restored in that time, so both are about the same state of it. Else the runner goes on asking, until `PATIENCE`
+  answers in a row agreed, each request following the answer before within `SERIES_S` and none failing. A hub that is
+  away for longer meets one of them, which then fails, or is held and answered late: so the first answer that comes
+  more than `SERIES_S` after the one before starts the count anew (`_held`). Later ones count, or a hub that always
+  needs so long would be asked without end; only when such a hub is restored in just the last of these requests may a
+  late push make the runner give a charged item another number. Three
+  conflicts: the hub has a foreign item there, and the conflict is one like any other; the hub's position, which the
+  repair needs, must come as soon after the last of them, or after `PATIENCE` answers as above, of which it is then the
+  last (`position_late`: the runner asks on). A conflict between
+  two `replayed`: the receipt is there, so the hub has the body that was `replayed`. Nothing follows (`_taken`), since
+  nobody knows which of the others it has when that is the first measurement. Three `replayed`: the receipt is gone and
+  nothing was compared (`_unproven`). When the combined item met a conflict (`_met`), alone or as one of several, and
+  was written less than `RECEIPT_S` ago, it cannot be the one the receipt belonged to, since the hub keeps one twice as
+  long: the conflict was a foreign item's, and is one like any other. For an older one nothing proves either, and this
+  is fatal (`unproven`), so nothing is left out or charged twice unseen. When it met none, only its receipt is
+  gone, as after any hour without a connection: it
+  counts as acknowledged, whatever its age. That holds also when its first measurement met one, which mostly is the
+  combined item of a late push; a foreign item there cannot be told from it any more, and the item then stays uncharged.
+- The receipt may also go between a conflict of several items and the next push. So the store keeps the last number of
+  such a push (`outbox.NARROWED`) until the conflict is settled: up to it also a later process sends single items and
+  asks for a combined one younger than `RECEIPT_S` that is answered `replayed` by a hub beyond it. An older one may have
+  lost its receipt long before and counts as acknowledged, and so does every item `replayed` without a conflict that
+  this runner saw: a missing receipt alone is no proof against it, since the hub's clock may have been set forward and
+  back. After an answered push of this process a conflict asks nothing and is fatal: the store lost nothing since then.
+- The number of the item that is asked for is stored (`outbox.ASKED`) with whether it met a conflict, so a later process
+  asks for it as well, from the beginning. When that write fails, or the one of a conflict of several items, it goes
+  with the next batch, before anything else is sent (`_questions`). It holds while the item is the first one
+  after `pushed_origin_seq`; a restored hub that no longer has the item and a fatal condition end it.
 - When a power cut takes the commit that wrote the other measurements after some item behind them was pushed, the
   position lies beyond the item as if the hub had the combined one. Which of the others the hub has cannot be proved, so
   nothing follows: those not pushed before stay uncharged, and none is charged twice. The log line
@@ -150,6 +174,7 @@ import time
 from collections import deque
 from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass, field
+from itertools import pairwise
 from typing import Any, TextIO
 
 import psycopg
@@ -199,19 +224,36 @@ RECEIPT_S = 1800.0
 """The hub keeps the receipt of an item for an hour. Half of it is the age up to which an item without one was surely
 never taken by the hub; the other half allows for a clock that was set meanwhile (`_unproven`)."""
 FIRST = "first"
-"""The combined item met a conflict: its first measurement is sent."""
-AGAIN = "again"
-"""The first measurement was answered `replayed` by a hub beyond it: the combined item is sent once more."""
-CHECK = "check"
-"""The combined item was answered so after a conflict of several items: its first measurement is sent."""
-BACK = "back"
-"""The first measurement of a divided item met a conflict: the item is sent with its combined body again."""
-PROVED = (AGAIN, CHECK)
-"""The questions whose conflict proves the `replayed` before it, as the other body is compared with the same receipt."""
+"""The question whether the hub has the first measurement of a combined item under its number."""
+COMBINED = "combined"
+"""The question whether it has the combined item there."""
+OTHER = {FIRST: COMBINED, COMBINED: FIRST}
+PATIENCE = 12
+"""After so many agreeing answers in a row, without a failed request or a pause above `SERIES_S`, the time the answers
+take no longer counts, so a hub that needs more than half of `SERIES_S` for each does not hold the outbox back for
+good. The first answer that took longer than `SERIES_S` starts the count anew (`_held`)."""
+UNPROVEN = "unproven"
+"""The log's word for an item that met no conflict and whose receipt is gone (`_taken`)."""
+DIFFERS = "conflict"
+"""The answer that the hub has another body: its receipt is there."""
+MAYBE = "replayed"
+"""The answer `replayed` of a hub beyond the item: it has this body, or no receipt any more."""
+SERIES_S = 10.0
+"""The longest time from the start of a request to the answer of the next one for both to count as being about the same
+state of the hub: one that is stopped, restored from a backup and started again is away for longer. At the usual pace
+of the pushes it is a fraction of a second; answers that take up to half of it each still decide."""
+NEVER = 2**53 - 1
+"""The highest `origin_seq` of the contract: behind an item that is only compared it makes the hub refuse the push."""
 STATUSES = frozenset({"ok", "replayed", "rejected", "reseal"})
 AGAIN_NAMES = ("session_id", "placement_id", "vm_id")
 """The ID the log line of a repeated item names (`resync.as_before`): the first of these its body has."""
 _ENVELOPE_BYTES = len(encode_body({"items": [], "needs": [resync.NEEDS]}))
+
+
+def awake_or_not() -> float:
+    """Seconds of a clock that goes on while the host sleeps, which `time.monotonic` does not: `CLOCK_BOOTTIME` on
+    Linux, `CLOCK_MONOTONIC` on macOS."""
+    return time.clock_gettime(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC))
 
 
 class SyncFatal(Exception):
@@ -239,6 +281,8 @@ class _Batch:
     divided: int | None = None
     """The number of the divided item the batch ends at, whose other measurements are still to follow
     (`outbox.divide`)."""
+    compare: bool = False
+    """The batch is one combined item the hub must only compare, never store (module docstring)."""
     waiting: str | None = None
     unsealable: outbox.StoredItem | None = None
 
@@ -271,6 +315,7 @@ class Pusher:
         hedge_timer: Callable[[float], Awaitable[None]] = asyncio.sleep,
         monotonic: Callable[[], float] = time.monotonic,
         wall: Callable[[], float] = time.time,
+        elapsed: Callable[[], float] = awake_or_not,
     ) -> None:
         self.pool = pool
         self.client = client
@@ -290,6 +335,8 @@ class Pusher:
         self.hedge_timer = hedge_timer
         self.monotonic = monotonic
         self.wall = wall
+        # tells whether the hub may have been restored between two answers (`SERIES_S`)
+        self.elapsed = elapsed
         # items the hub acknowledged as `rejected` since the daemon started (metric and alert, HOT-44)
         self.rejected = 0
         # whether the hub takes a null model and version of a session transition (`SyncRuntime.take`)
@@ -311,11 +358,26 @@ class Pusher:
         self.conflict_repairable = True
         # after a conflict on a batch of several items: push single items until one meets it (module docstring)
         self.probe = False
-        # the hub just said that it has every item up to this one; for the next push only (`_body`)
+        # the hub said that it has every item up to this one: a combined one of them is only compared (`_walk`)
         self._hub_has = 0
-        # the number of the combined item that is asked for, alone in its push, and the question (`FIRST` to `BACK`)
-        self._asked: tuple[int, str] | None = None
-        # whether the question an earlier process left in the store was read (`outbox.asked`)
+        # the number of the combined item that is asked for, alone in its push, and the question (`_weigh`)
+        self._asked: int | None = None
+        self._question = FIRST
+        # its last answers, at most three, each behind the start of its push and the time it came (`elapsed`)
+        self._answers: list[tuple[float, float, str]] = []
+        self._begun = 0.0
+        # how many answers in a row agreed, without a failed request or a pause in between (`PATIENCE`)
+        self._row = 0
+        # when the last answer about it came, also the one with the hub's position, and whether one took too long
+        self._came = 0.0
+        self._slow = False
+        # whether the combined item itself met a conflict, or is suspected after one of several items
+        self._met = outbox.UNMET
+        # the last number of those items that met a conflict together: one of them has it (`outbox.NARROWED`)
+        self._narrowed: int | None = None
+        # whether the store may not have one of the two, because the write failed (`_questions`)
+        self._unsaved = False
+        # whether what an earlier process left in the store about both was read (`outbox.asked`, `outbox.narrowed`)
         self._asked_read = False
         self.wake = asyncio.Event()
         self.lock = asyncio.Lock()
@@ -408,16 +470,22 @@ class Pusher:
     async def _walk(self, conn: Any, pushed: int) -> _Batch:
         """Seal and size one batch after `pushed`; stops at the first event that cannot be sealed."""
         batch = _Batch()
-        items = await outbox.load_batch(conn, self.storage_key, pushed, 1 if self.probe else self.batch_items)
+        if self._asked != pushed + 1:
+            self._asked = None  # its repair was stored, only the confirmation of the commit was lost
+        single = self.probe or (self._narrowed or 0) > pushed
+        items = await outbox.load_batch(conn, self.storage_key, pushed, 1 if single else self.batch_items)
         size = _ENVELOPE_BYTES
-        number, question = self._asked or (None, BACK)
         for item in items:
             body = await self._wire_body(conn, item, batch)
             if body is None:
                 break
-            asked = item.origin_seq == number
-            if asked and question in (FIRST, CHECK):
+            asked = item.origin_seq == self._asked
+            if asked and self._question == FIRST:
                 body = resync.per_tick(body)[0]
+            had = item.origin_seq <= self._hub_has
+            compare = asked or (had and resync.combined(item.item_kind, body))
+            if compare and batch.wire:
+                break  # it is compared alone
             entry = {"origin_seq": item.origin_seq, "item_kind": item.item_kind, "body": body}
             grow = len(encode_body(entry)) + (1 if batch.wire else 0)
             if batch.wire and size + grow > self.max_bytes:
@@ -426,7 +494,8 @@ class Pusher:
             size += grow
             if item.divided:
                 batch.divided = item.origin_seq
-            if item.divided or asked:
+            batch.compare = compare
+            if item.divided or compare:
                 break  # nothing behind it goes before its answer (module docstring)
         if not items:
             batch.waiting = "idle"
@@ -451,8 +520,7 @@ class Pusher:
                 await conn.commit()
                 pushed = await outbox.pushed_origin_seq(conn)
                 assert pushed is not None
-            if not self._asked_read:
-                self._asked, self._asked_read = await outbox.asked(conn, pushed), True
+            await self._questions(conn, pushed)
             try:
                 await self._release(conn)
                 batch = await self._walk(conn, pushed)
@@ -466,7 +534,7 @@ class Pusher:
             if corrupt:
                 await conn.rollback()
                 raise await self._fail(CORRUPT)
-        self._acked = None  # committed with the batch
+        self._acked, self._unsaved = None, False  # committed with the batch
         return pushed, batch
 
     async def _store_acked(self) -> bool:
@@ -551,22 +619,31 @@ class Pusher:
             if self._acked is not None:
                 await outbox.acknowledge(conn, self._acked)
             await outbox.set_state(conn, outbox.FATAL, code)
-            await outbox.delete_state(conn, outbox.ASKED)
+            await outbox.forget_questions(conn)
         # an operator who clears the marker has settled the question, also for the flush when this process ends
-        self._acked = self._asked = None
+        self._acked = self._asked = self._narrowed = None
         self.line(f"alert code={code}")
         self.log.write(f"runner.alert {code}\n")
         self.log.flush()
         return SyncFatal(code)
 
     def _body(self, batch: _Batch) -> dict[str, Any]:
-        """The request body of a batch, with `needs` when it holds a combined item the hub may not have yet. What the
-        hub said it has counts for one push: after a lost answer it is asked again, as it may be another one."""
-        has, self._hub_has = self._hub_has, 0
-        needs = any(
-            entry["origin_seq"] > has and resync.combined(entry["item_kind"], entry["body"]) for entry in batch.wire
-        )
+        """The request body of a batch: with `needs` when it holds a combined item, or in a form no hub stores when that
+        one is only compared (module docstring)."""
+        if batch.compare:
+            [entry] = batch.wire
+            return {"items": [entry, entry | {"origin_seq": NEVER, "body": resync.per_tick(entry["body"])[0]}]}
+        needs = any(resync.combined(entry["item_kind"], entry["body"]) for entry in batch.wire)
         return {"items": batch.wire} | ({"needs": [resync.NEEDS]} if needs else {})
+
+    @staticmethod
+    def _compared(refusal: HubRefusal, batch: _Batch) -> dict[str, object] | None:
+        """The answer `replayed` with the hub's position, as the refusal of a compared item gives it; None for any
+        other refusal, also of a restored hub that no longer has the item."""
+        expected, number = _int(refusal.detail.get("expected")), batch.wire[0]["origin_seq"]
+        if not batch.compare or refusal.code != GAP or expected is None or expected <= number:
+            return None
+        return {"acked_through": expected - 1, "results": [{"origin_seq": number, "status": "replayed"}]}
 
     async def _divide(self) -> PushOutcome:
         """The hub takes no combined item and stored nothing of the push (module docstring): divide those it does not
@@ -577,11 +654,6 @@ class Pusher:
             self.line("divide_unconfirmed")
             raise HubTransportError("position_unconfirmed")
         divided = await self._divide_stored(last)
-        if self._asked is not None and last < self._asked[0]:
-            # the hub was restored and has nothing under that number any more
-            async with self.pool.connection() as conn:
-                await outbox.delete_state(conn, outbox.ASKED)
-            self._asked = None
         self._hub_has = last
         self.line(f"runtime_divided hub={last} items={divided}")
         return PushOutcome(more=True)
@@ -594,50 +666,122 @@ class Pusher:
                 await conn.rollback()
         raise await self._fail(CORRUPT)
 
-    async def _ask(self, origin_seq: int, question: str) -> PushOutcome:
-        """Ask what the hub holds under the number of a combined item (module docstring). The question is stored, so a
-        later process goes on with it: the hub may have deleted the receipt whose conflict it stands for."""
+    async def _ask(self, pushed: int, origin_seq: int, body: str, answer: str, met: str) -> PushOutcome:
+        """Ask which body of a combined item the hub has under its number (module docstring), after its `answer` to this
+        one. The number is stored, so a later process asks as well: the hub may have deleted the receipt by then. This
+        one knows it before, so it asks also when the store fails."""
+        self._asked, self._question, self._answers, self._row, self._slow = origin_seq, body, [], 0, False
+        await self._remember(origin_seq, met)
+        return await self._weigh(pushed, origin_seq, answer)
+
+    async def _remember(self, origin_seq: int, met: str) -> None:
+        self._met, self._unsaved = met, True
         async with self.pool.connection() as conn:
-            await outbox.set_state(conn, outbox.ASKED, f"{origin_seq} {question}")
-        self._asked = origin_seq, question
-        self._hub_has = origin_seq  # an older hub refuses the combined item unread otherwise
-        self.line(f"runtime_asked origin_seq={origin_seq} question={question}")
+            await outbox.set_asked(conn, origin_seq, met)
+        self._unsaved = False
+
+    async def _questions(self, conn: Any, pushed: int) -> None:
+        """Read once what an earlier process left about an item in conflict, and write in the transaction of the batch
+        what this one could not store before (`_unsaved`): nothing is sent until a later process knows it as well."""
+        if not self._asked_read:
+            left, self._narrowed = await outbox.asked(conn, pushed), await outbox.narrowed(conn, pushed)
+            self._asked_read = True  # only now: a failed read is repeated
+            if left is not None:
+                self._asked, self._met = left
+        if self._unsaved and self._asked == pushed + 1:
+            await outbox.set_asked(conn, self._asked, self._met)
+        if self._unsaved and self._narrowed is not None:
+            await outbox.set_narrowed(conn, self._narrowed)
+
+    async def _weigh(self, pushed: int, origin_seq: int, answer: str) -> PushOutcome:
+        """The next step after `answer` to the open question (module docstring): three answers in a row that agree
+        settle it, else the other body is asked for."""
+        paused = bool(self._answers) and self._begun - self._came > SERIES_S
+        # a pause of the runner says nothing about how long the hub needs
+        anew = self._held(self._came if self._answers and not paused else self._begun) or paused
+        if answer == DIFFERS and self._question == COMBINED and self._met != outbox.MET:
+            await self._remember(origin_seq, outbox.MET)
+        self._answers = [*self._answers[-2:], (self._begun, self._came, answer)]
+        body, self._question = self._question, OTHER[self._question]
+        given = [one for _begun, _came, one in self._answers]
+        near = all(later[1] - one[0] <= SERIES_S for one, later in pairwise(self._answers))
+        agree = len(given) == 3 and given[0] == answer
+        self._row = 1 if anew or (len(given) == 3 and not agree) else self._row + 1
+        if agree and (near or self._row >= PATIENCE):
+            if given[1] == answer:
+                return await (self._repair if answer == DIFFERS else self._unproven)(pushed, origin_seq)
+            if answer == MAYBE:
+                return self._taken(origin_seq, body)
+        self.line(f"runtime_asked origin_seq={origin_seq} question={self._question}")
         return PushOutcome(more=True)
 
+    def _held(self, before: float) -> bool:
+        """Note that an answer came now, the one before it at `before`, and tell whether it is the first of this item
+        that took longer than `SERIES_S`: its request may have been held while the hub was restored. Once one did,
+        this is how the hub answers, and the next ones count (`PATIENCE`)."""
+        self._came = self.elapsed()
+        late = self._came - before > SERIES_S
+        first, self._slow = late and not self._slow, self._slow or late
+        return first
+
+    def _failed(self) -> None:
+        """A request got no answer, or a refusal that says nothing about the item: the hub may have been away, so the
+        answers that agree count anew (`PATIENCE`)."""
+        self._row, self._came = 0, self.elapsed()
+
     async def _answered_asked(
-        self, pushed: int, batch: _Batch, replayed: bool, beyond: bool
+        self, pushed: int, batch: _Batch, replayed: bool, position: int
     ) -> PushOutcome | tuple[int, bool] | None:
         """What the hub's answer to a batch says about a combined item that is asked for (module docstring): the next
-        step, `(its number, True)` when its other measurements follow, or None for an answer like any other. `beyond`:
-        the hub's position lies behind the batch."""
-        entry = batch.wire[0]
-        number = entry["origin_seq"]
-        gone = replayed and beyond  # the receipt may be: the one at the hub's position never is
+        step, `(its number, True)` when its other measurements follow, or None for an answer like any other.
+        `position`: the hub's, as the answer names it."""
+        number = batch.wire[0]["origin_seq"]
         if self._asked is None:
-            narrowed = self.probe and len(batch.wire) == 1 and resync.combined(entry["item_kind"], entry["body"])
-            # an item old enough may have lost its receipt long before the conflict: it is `replayed` like any other
-            suspect = narrowed and gone and await self._young(number)
-            return await self._ask(number, CHECK) if suspect else None
-        question = self._asked[1]
-        if question in PROVED and gone:
-            return await self._unproven(pushed, number)
-        if question in (AGAIN, BACK):
+            return await self._suspected(pushed, batch, position) if replayed else None
+        if replayed and position > number:
+            return await self._weigh(pushed, number, MAYBE)
+        if self._question == COMBINED:
             return None  # the hub has the combined item
-        if question == FIRST and replayed and not await self._first_stored(number):
-            return await self._ask(number, AGAIN)
         await self._divide_stored(number - 1, number)  # what the lost commit had written
         return number, True
 
-    def _taken(self, origin_seq: int, question: str) -> PushOutcome:
-        """The conflict proves that the receipt is there, so the `replayed` before it was compared: the hub has the
-        combined item (`CHECK`), or its first measurement and nobody knows which others (`AGAIN`). The item counts as
-        acknowledged and nothing follows (module docstring)."""
+    async def _suspected(self, pushed: int, batch: _Batch, position: int) -> PushOutcome | None:
+        """Whether a `replayed` item may be the one of several that met a conflict, its receipt deleted since (module
+        docstring): the next step for a young combined one below the hub's `position`, else None."""
+        entry = batch.wire[0]  # alone in its push while a conflict is narrowed (`_walk`)
+        number = entry["origin_seq"]
+        if self._narrowed is None or not number <= self._narrowed or number >= position:
+            return None  # the receipt at the hub's position is never deleted
+        # an item old enough may have lost its receipt long before: it is `replayed` like any other
+        if not resync.combined(entry["item_kind"], entry["body"]) or not await self._young(number):
+            return None
+        return await self._ask(pushed, number, COMBINED, MAYBE, outbox.SUSPECTED)
+
+    async def _narrow(self, last: int | None) -> None:
+        """Keep in the store that one of the items up to `last` met a conflict, or that this is settled. While the
+        store fails, this process goes on as if one did."""
+        self._narrowed, self._unsaved = last or self._narrowed, True
+        async with self.pool.connection() as conn:
+            await outbox.set_narrowed(conn, last)
+        self._narrowed, self._unsaved = last, False
+
+    async def _end_narrowing(self, replayed: bool) -> None:
+        """Once the hub stored something of this process, an earlier conflict of several items is settled."""
+        if not replayed and self._narrowed is not None:
+            await self._narrow(None)
+
+    def _taken(self, origin_seq: int, body: str) -> PushOutcome:
+        """The hub has `body`: the combined item, or its first measurement and nobody knows which others, or an item
+        without a conflict whose receipt is gone (`UNPROVEN`). It counts as acknowledged and nothing follows (module
+        docstring)."""
         self._asked, self._acked = None, origin_seq
-        self.line(f"runtime_taken origin_seq={origin_seq} as={'combined' if question == CHECK else 'first'}")
+        self.line(f"runtime_taken origin_seq={origin_seq} as={body}")
         return PushOutcome(sent=1, acked_through=origin_seq, more=True)
 
     async def _unproven(self, pushed: int, origin_seq: int) -> PushOutcome:
-        """The hub deleted the receipt of the item in conflict before it said which one it is (module docstring)."""
+        """The hub deleted the receipt of the item before it said which one it is (module docstring)."""
+        if self._met == outbox.UNMET:
+            return self._taken(origin_seq, UNPROVEN)
         if await self._young(origin_seq):
             return await self._repair(pushed, origin_seq)
         self.line("conflict_fatal reason=unproven")
@@ -648,23 +792,13 @@ class Pusher:
         async with self.pool.connection() as conn:
             return await outbox.written_within(conn, origin_seq, RECEIPT_S)
 
-    async def _undivide(self, origin_seq: int) -> PushOutcome:
+    async def _undivide(self, pushed: int, origin_seq: int) -> PushOutcome:
         """The hub holds another body under the number of a divided item (module docstring): give the item back the one
-        it had and ask with it. `replayed` says that the hub charged it; a further conflict is one like any other."""
+        it had and ask whether the hub has that one."""
         async with self.pool.connection() as conn:
             await outbox.undivide(conn, self.storage_key, origin_seq)
         self.line(f"runtime_undivided origin_seq={origin_seq}")
-        return await self._ask(origin_seq, BACK)
-
-    async def _first_stored(self, origin_seq: int) -> bool:
-        """Whether the hub, which answered the first measurement of a divided item `replayed`, has that one and not
-        the combined item (module docstring): its position is still the item. Unconfirmed, the push is retried."""
-        state = await self.client.request("GET", STATE_TARGET)
-        last = _int(state.get("last_origin_seq"))
-        if state.get("state") != "active" or last is None or last < origin_seq:
-            self.line("replayed_unconfirmed")
-            raise HubTransportError("position_unconfirmed")
-        return last == origin_seq
+        return await self._ask(pushed, origin_seq, FIRST, DIFFERS, outbox.UNMET)
 
     async def _gap(self, refusal: HubRefusal, pushed: int) -> PushOutcome:
         expected = _int(refusal.detail.get("expected"))
@@ -680,7 +814,7 @@ class Pusher:
                 fatal, missing = False, expected
         if fatal:
             raise await self._fail(GAP)
-        self._asked = None  # the hub was restored: what it held under that number may be gone
+        self._asked, self._narrowed, self._hub_has = None, None, 0  # the hub was restored: what it held may be gone
         if missing is not None:
             return await self._realign(missing)
         self.line(f"gap pushed={pushed} expected={expected}")
@@ -716,23 +850,36 @@ class Pusher:
         one that was divided before, or a lost tail, else fatal."""
         entry = batch.wire[0]
         first = entry["origin_seq"]
-        if self._asked is not None and self._asked[0] == first:  # alone in its batch (`_walk`)
-            return self._taken(*self._asked) if self._asked[1] in PROVED else await self._repair(pushed, first)
+        if self._asked == first:  # alone in its batch (`_walk`)
+            return await self._weigh(pushed, first, DIFFERS)
         divided = batch.divided is not None
         if len(batch.wire) > 1 and (divided or (self.conflict_repairable and first == pushed + 1)):
             self.probe = True
+            # a divided item, always the last one, finds out by itself whether the conflict is its own (`_undivide`)
+            await self._narrow(batch.wire[-2 if divided else -1]["origin_seq"])
             self.line(f"conflict_probe pushed={pushed} items={len(batch.wire)}")
             return PushOutcome(more=True)
         if divided:
-            return await self._undivide(first)
+            return await self._undivide(pushed, first)
         if self.conflict_repairable and resync.combined(entry["item_kind"], entry["body"]):
-            return await self._ask(first, FIRST)
+            return await self._ask(pushed, first, COMBINED, DIFFERS, outbox.MET)
         return await self._repair(pushed, first)
 
     async def _repair(self, pushed: int, first: int) -> PushOutcome:
         """The hub has a foreign item under the number `first`: repaired when it is a lost tail, else fatal."""
         self.probe = False
-        reason, hub_last = await self._conflict_reason(pushed, first)
+        try:
+            reason, hub_last = await self._conflict_reason(pushed, first)
+        except (HubTransportError, HubRefusal):
+            self._failed()
+            raise
+        if self._held(self._came):
+            self._row = 0
+        late = self._came - self._begun > SERIES_S and self._row < PATIENCE
+        if self._asked is not None and late:
+            # the hub may have been restored since its last answer, and may have taken the item from a late push
+            self.line(f"position_late origin_seq={first}")
+            return PushOutcome(more=True)
         if reason is None:
             async with self.pool.connection() as conn:
                 try:
@@ -749,7 +896,7 @@ class Pusher:
             self.line(f"conflict_fatal reason={reason}")
             raise await self._fail(CONFLICT)
         self.conflict_repairable = False
-        self._asked = None
+        self._asked = self._narrowed = None
         self.reseal.clear()  # numbers moved: a pending reseal named an item that has another number now
         self.log.write(f"runner.alert {outbox.CONFLICT_ALERT} pushed={pushed} hub={hub_last} lost={lost}\n")
         self.log.flush()
@@ -789,18 +936,25 @@ class Pusher:
         pushed, batch = await self._prepare()
         if not batch.wire:
             return PushOutcome(waiting=batch.waiting)
-        self._last_start = self.clock()
+        self._last_start, self._begun = self.clock(), self.elapsed()
         body = self._body(batch)
         try:
             answer = await self._post(body)
-        except HubRefusal as refusal:
-            if "needs" in body and (refusal.status, refusal.code) == (400, resync.SCHEMA_REFUSAL):
-                return await self._divide()
-            if refusal.code == CONFLICT:
-                return await self._conflict(pushed, batch)
-            if refusal.code == GAP:
-                return await self._gap(refusal, pushed)
+        except HubTransportError:
+            self._failed()
             raise
+        except HubRefusal as refusal:
+            compared = self._compared(refusal, batch)
+            if compared is None:
+                if "needs" in body and (refusal.status, refusal.code) == (400, resync.SCHEMA_REFUSAL):
+                    return await self._divide()
+                if refusal.code == CONFLICT:
+                    return await self._conflict(pushed, batch)
+                if refusal.code == GAP:
+                    return await self._gap(refusal, pushed)
+                self._failed()
+                raise
+            answer = compared
         return await self._apply(answer, pushed, batch)
 
     def hedge_after(self) -> float | None:
@@ -866,16 +1020,12 @@ class Pusher:
             raise HubTransportError("response_invalid")
         # a batch the hub had already: it names its own position, which may lie beyond what the store still holds after
         # a power cut (HOT-25); only the batch counts as acknowledged
-        beyond, acked = acked > last, min(acked, last)
-        rest = await self._answered_asked(pushed, batch, replayed, beyond) if acked == last else None
+        position, acked = acked, min(acked, last)
+        rest = await self._answered_asked(pushed, batch, replayed, position) if acked == last else None
         if isinstance(rest, PushOutcome):
             return rest
         if rest is None and batch.divided is not None and batch.divided <= acked:
-            again_sent = any(
-                isinstance(r, dict) and (r.get("origin_seq"), r.get("status")) == (batch.divided, "replayed")
-                for r in results
-            )
-            rest = batch.divided, not again_sent or await self._first_stored(batch.divided)
+            rest = batch.divided, position == acked  # beyond it, the hub has the combined item (module docstring)
         resealed = False
         follow_ups: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
         again: list[tuple[str, dict[str, Any]]] = []
@@ -909,6 +1059,7 @@ class Pusher:
         self._follow_ups, self._again = follow_ups, again
         self._rest = rest
         reported = await self._store_acked() if follow_ups or again or rest else False
+        await self._end_narrowing(replayed)  # last, so a failure of the store loses nothing of the answer
         more = resealed or reported or (acked > pushed and batch.waiting is None)
         return PushOutcome(sent=len(batch.wire), acked_through=acked, more=more)
 
