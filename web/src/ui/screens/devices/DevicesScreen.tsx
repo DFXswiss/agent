@@ -11,15 +11,15 @@
 // its list page (section 12.3c C3): the newest devices (`/devices/all`), the open device invitations
 // (`/devices/invites`) and the retired devices (`/devices/all?state=retired`). The hub names the devices, the verified
 // log confirms each of them (labels from `device.profile`, kind, assigned workgroups); once both lists of the hub are
-// whole, a device of the log that neither names stands here as well, with its presence unknown. A device a platform
-// operator retired (ADR-1006) is in no card and no count; for an admin a card names each retired org device that is
-// still a member, with "Remove from the organization" - the unpair dialog.
+// whole, a device of the log that neither names stands here as well, with its presence unknown. A retired device
+// (ADR-1006) is in no card and no count; for an admin a card names each retired org device that is still a member,
+// with "Remove from the organization" - the unpair dialog.
 //
 // Admins get the controls: add an org device (the page head's one primary action, a dialog), assign a platform device
 // (the secondary action beside it, only with platform access, ADR-026 – else the reason from the error catalog,
 // `platform_access_denied`, above the list), and in each device's row menu: assign an org device to a further workgroup,
 // assign a device to the whole organization and remove it from there (rotation batch), unassign (rotation batch), unpair
-// (rotation batch) and rename. Controls the user's verified rights do not allow are not rendered (section 1.2).
+// (rotation batch), rename and retire one of the organization's own devices for good (ADR-5845). Controls the user's verified rights do not allow are not rendered (section 1.2).
 import '../../../core/i18n/lazy/devices';
 import { useCallback, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
@@ -170,7 +170,8 @@ export function DevicesScreen() {
   const view = useDeviceOrg(org);
   const { state, verified, labels, admin, context, setOpen } = view;
   const newest = useHubDevices(org, view.head, NEWEST, true);
-  // whom nobody expects back has no presence to poll: read again only when the log changes, and after a failure
+  // whom nobody expects back has no presence to poll: read again when the log changes, on the live frame of a
+  // retirement, after a reconnect and after a failure
   const gone = useHubDevices(org, view.head, RETIRED, false);
   const serves = useMemo(() => state !== null && hasPlatformDevice(state), [state]);
   const leaving = useHubDevices(org, serves ? view.head : null, LEAVING, false);

@@ -2,13 +2,16 @@
 // the pages the hub reads on scroll, the retired devices of an admin, the open device invitations, their orders over the
 // whole list, and every VM on one device (`/o/:org/devices/:device/vms`); and the detail of a device, at most ten
 // entries of each opened level with one link to that list.
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { PlatformConfig } from '../../src/core/config/check';
 import type { DeviceNode, MonitoredSession, VmNode } from '../../src/core/monitoring/overview';
+import { applyFrame } from '../../src/core/net/frames';
 import { HubError } from '../../src/core/net/signedFetch';
 import { createInvite } from '../../src/core/org/invites';
 import { pageTotal } from '../../src/core/org/pages';
 import type { DeviceRow, HubDevice } from '../../src/core/org/devices';
+import { setConfig } from '../../src/core/store/slices/config';
 import { EMPTY_DIRECTORY } from '../../src/core/tasks/directory';
 import { AllDevicesScreen } from '../../src/ui/screens/devices/AllDevicesScreen';
 import { detailRows } from '../../src/ui/screens/devices/DeviceDetail';
@@ -27,6 +30,8 @@ const routes = [
   { path: '/o/:org/devices/:device', element: <DeviceScreen /> },
   { path: '/o/:org/devices/:device/vms', element: <DeviceVmsScreen /> },
 ];
+
+afterEach(() => vi.useRealTimers());
 
 const hubDevice = (id: string, extra: Partial<HubDevice> = {}): HubDevice => ({
   device_id: id,
@@ -216,6 +221,29 @@ describe('every device', () => {
     ]);
   });
 
+  it('follows a retirement by another person in the full list and in that of the retired ones', async () => {
+    const mark = { at: '2026-12-01T10:00:00.000Z', by: '01930003-0000-7000-8000-000000000009', reason: 'sold' };
+    for (const [below, shown, after] of [
+      ['all', 'devices.item', ['dev2']],
+      ['all?state=retired', 'devices.retired.item', ['dev1']],
+    ] as const) {
+      const { w, dev1, dev2 } = await world();
+      vi.useFakeTimers({ toFake: ['setInterval'] });
+      let first = hubDevice(dev1);
+      w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({ devices: [first, hubDevice(dev2)], next_before: null }));
+      mount(w, below);
+      const ids = () => screen.queryAllByTestId(shown).map((node) => node.dataset.device);
+      await waitFor(() => expect(targets(w, 'devices').length).toBeGreaterThan(0));
+      await waitFor(() => expect(ids()).toHaveLength(below === 'all' ? 2 : 0));
+      await act(async () => undefined);
+      first = hubDevice(dev1, { online: false, retired: mark });
+      act(() => void applyFrame(w.store, 'device_retired', { device_id: dev1 }, 0));
+      await waitFor(() => expect(ids()).toEqual(after.map((name) => ({ dev1, dev2 })[name])));
+      cleanup();
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps the retired devices from a member who is no admin', async () => {
     const { w, dev1, dev2 } = await world('bob');
     w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({
@@ -346,6 +374,47 @@ describe('one device', () => {
     expect(await screen.findByTestId('devices.vms.none')).toBeInTheDocument();
     const read = w.client.of('GET /v1/monitoring/overview').map((call) => call.target);
     expect(read.some((target) => target.includes('part=device') && target.includes(`device=${dev1}`))).toBe(true);
+  });
+
+  it('shows what the retirement of the device affected once the page has it no more (ADR-5845)', async () => {
+    const { w, dev1 } = await world();
+    setConfig(w.store, { features: { device_retirement: true } } as unknown as PlatformConfig);
+    const mark = { at: '2026-12-01T10:00:00.000Z', by: w.me.id, reason: 'sold' };
+    let row = hubDevice(dev1);
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({ devices: [row], next_before: null }));
+    w.client.on(`POST /v1/platform/devices/${dev1}/retire`, () => {
+      row = hubDevice(dev1, { online: false, retired: mark });
+      const owed = { platform_decertify: false, org_removal: [w.org] };
+      const counts = { sessions: 1, vms: 4 };
+      return { device_id: dev1, changed: true, retired: mark, kind: 'org', owner_org: w.org, owed, ...counts };
+    });
+    mount(w, dev1);
+    fireEvent.click(await screen.findByTestId('devices.item.menu.more'));
+    fireEvent.click(await screen.findByTestId('devices.item.retire'));
+    fireEvent.change(screen.getByTestId('platform-fleet.retire.reason'), { target: { value: 'sold' } });
+    fireEvent.click(screen.getByTestId('platform-fleet.retire.understood'));
+    fireEvent.click(screen.getByTestId('platform-fleet.retire.dialog.confirm'));
+    expect(await screen.findByTestId('devices.device.retired')).toHaveTextContent('This device was retired for good.');
+    expect(screen.queryByTestId('devices.device.not-found')).toBeNull();
+    expect(screen.getByTestId('platform-fleet.retired.vms')).toHaveTextContent('VMs affected: 4');
+  });
+
+  it.each(['', '/vms'])('says at once that another person retired the device it shows: page "%s"', async (below) => {
+    const { w, dev1 } = await world('bob');
+    vi.useFakeTimers({ toFake: ['setInterval'] }); // no poll: the live frame alone brings the change
+    let row = hubDevice(dev1);
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({ devices: [row], next_before: null }));
+    mount(w, `${dev1}${below}`);
+    await screen.findByTestId(below === '' ? 'devices.device' : 'devices.vms.title');
+    await waitFor(() => expect(targets(w, 'devices')).toHaveLength(1));
+    await act(async () => undefined);
+    row = hubDevice(dev1, {
+      online: false,
+      retired: { at: '2026-12-01T10:00:00.000Z', by: w.me.id, reason: 'sold' },
+    });
+    act(() => void applyFrame(w.store, 'device_retired', { device_id: dev1 }, 0));
+    expect(await screen.findByTestId('devices.device.retired')).toBeInTheDocument();
+    expect(targets(w, 'devices')).toHaveLength(2);
   });
 
   it.each(['unknown', 'unknown/vms'])(

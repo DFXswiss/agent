@@ -2,11 +2,13 @@
 // with the viewer's rights and the device labels, the hub's device list read page by page, the dialogs of an admin's
 // actions, and what stands in place of a page while the log is not read or the viewer is no member.
 //
-// The hub's list is read again whenever the verified log changes (a device enrolled live, an assignment), after every
-// reconnect of the live channel and - where a page shows presence - every `POLL_MS`, only while the tab is visible (a hidden tab spends no requests of the rate
-// limit); it reads again when it is shown. A re-read covers the pages loaded so far. A list whose last read failed is
+// The hub's list is read again whenever the verified log changes (a device enrolled live, an assignment), at once on
+// every live frame `device_retired` and after every reconnect of the live channel (`useDeviceRound`) and - where a page
+// shows presence - every `POLL_MS`, only while the tab is visible (a hidden tab spends no requests of the rate limit); it
+// reads again when it is shown. A re-read covers the pages loaded so far. A list whose last read failed is
 // read again at the same pace also where no presence is shown, so one failure never stays on the page.
 import '../../../core/i18n/lazy/devices';
+import '../../../core/i18n/lazy/platform-fleet';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { keyRing, submitBatch } from '../../../core/org/batch';
 import { labelUnnamedDevicesOnce } from '../../../core/org/device-names';
@@ -24,17 +26,22 @@ import {
   unassignPlan,
   unpairPlan,
 } from '../../../core/org/devices';
+import { DEVICE_RETIREMENT, type Retired } from '../../../core/platform/fleet';
 import { pullOnce } from '../../../core/tasks/pull';
+import { featureOn } from '../../../core/work/features';
+import { useDeviceRound } from '../../hooks/useDeviceRound';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { ActionDialog } from '../members/ActionDialog';
+import { Dialog } from '../members/Dialog';
 import { type PagedList, usePagedList } from '../members/usePagedList';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { AddDeviceDialog } from './AddDevice';
 import type { CardContext, Open } from './DeviceCard';
 import { AssignOrgDialog, AssignPlatformDialog, AssignToWorkgroupDialog, RenameDialog } from './dialogs';
 import { deviceName } from './parts';
+import { RetireDialog, RetiredCounts } from './RetireDialog';
 
 /** Presence is re-read this often (the hub's online window is 30 s). */
 export const POLL_MS = 15_000;
@@ -71,8 +78,7 @@ export function useHubDevices(
   const [failed, setFailed] = useState(false);
   const tick = useTick(poll || failed);
   const read = useCallback((before: string | null) => loadOrgDevices(app.tasks, org, before, query), [app, org, query]);
-  // each new round of the live channel (a reconnect, a resync): the frames missed meanwhile are not sent again
-  const round = useStore((state) => state.connection.round, app.store);
+  const round = useDeviceRound(app.store);
   const list = usePagedList(read, hubKey, `${head}/${round}/${tick}`, head !== null);
   // the tick stands before the list it reads: the state follows the outcome of the last read in the same render
   if (failed !== (list.code !== null)) setFailed(list.code !== null);
@@ -104,23 +110,36 @@ export function useDeviceOrg(org: string, label = false) {
   const member = state !== null && userId !== null && state.member(userId) !== null;
   const admin = member && canManageDevices(state, userId!);
   const toOrg = admin && canAssignToOrg(state!, keyRing(app.store, org));
+  const retirement = useStore((s) => featureOn(s.config.config, DEVICE_RETIREMENT), app.store);
+  const retire = admin && retirement;
   const names = directory.workgroups;
-  const context = useMemo((): CardContext => ({ admin, toOrg, names, onOpen: setOpen }), [admin, toOrg, names]);
-  return { org, state, head: state?.head ?? null, directory, labels, verified, member, admin, context, open, setOpen };
+  const context = useMemo(
+    (): CardContext => ({ admin, toOrg, retire, names, onOpen: setOpen }),
+    [admin, toOrg, retire, names],
+  );
+  // a retirement changes the hub's lists and not the log: with each one of this page its lists are read again at once,
+  // also while its live channel is down; every other open page learns of it by the frame (`useHubDevices`)
+  const [retirements, setRetirements] = useState(0);
+  const onRetired = useCallback((name: string, result: Retired) => {
+    setRetirements((n) => n + 1);
+    setOpen({ kind: 'retired', name, result });
+  }, []);
+  const head = state === null ? null : `${state.head}/${retirements}`;
+  return { org, state, head, directory, labels, verified, member, admin, context, open, setOpen, onRetired };
 }
 
 export type DeviceOrg = ReturnType<typeof useDeviceOrg>;
 
 const NO_HUB: readonly HubDevice[] = [];
 
-/** The device `id` of the verified log with what the hub's list says of it (null: the organization has none), and why
- *  the last read failed. The hub is asked for that one device alone (`device`), however long ago it was enrolled.
- *  Nothing is read while `active` is false (no row then). */
+/** The device `id` of the verified log with what the hub's list says of it (null: the organization has none, or it is
+ *  `retired`), and why the last read failed. The hub is asked for that one device alone (`device`), however long ago it
+ *  was enrolled. Nothing is read while `active` is false (no row then). */
 export function useOneDevice(
   view: DeviceOrg,
   id: string,
   active = true,
-): { readonly row: DeviceRow | null; readonly code: string | null } {
+): { readonly row: DeviceRow | null; readonly retired: boolean; readonly code: string | null } {
   const { org, state, verified, labels } = view;
   const query = useMemo((): DeviceQuery => ({ device: id, limit: 1 }), [id]);
   const hub = useHubDevices(org, active ? view.head : null, query, active);
@@ -132,7 +151,8 @@ export function useOneDevice(
         : (deviceRows(state, verified, hubRows, labels).find((found) => found.id === id) ?? null),
     [state, verified, hubRows, labels, id, active],
   );
-  return { row, code: hub.code };
+  const retired = hubRows.some((found) => found.device_id === id && (found.retired ?? null) !== null);
+  return { row, retired, code: hub.code };
 }
 
 /** Why the hub's list of the devices could not be read. */
@@ -146,10 +166,14 @@ export function HubFailure({ code }: { readonly code: string | null }) {
   );
 }
 
-/** What stands in place of a page of one device the organization does not have. */
-export function DeviceGone() {
+/** What stands in place of a page of one device the organization does not have, or that was `retired`. */
+export function DeviceGone({ retired }: { readonly retired: boolean }) {
   const { t } = useI18n();
-  return (
+  return retired ? (
+    <p className="p-4" role="status" data-testid="devices.device.retired">
+      {t('devices.device.retired')}
+    </p>
+  ) : (
     <p className="p-4" data-testid="devices.device.not-found">
       {t('devices.device.not-found')}
     </p>
@@ -233,6 +257,34 @@ export function DeviceDialogs({ view }: { readonly view: DeviceOrg }) {
         >
           <p>{t('devices.unpair.body')}</p>
         </ActionDialog>
+      );
+    case 'retire': {
+      const name = deviceName(t, open.row);
+      return (
+        <RetireDialog
+          device={open.row.id}
+          kind={open.row.kind}
+          name={name}
+          onRetired={(result) => view.onRetired(name, result)}
+          onClose={onClose}
+        />
+      );
+    }
+    case 'retired':
+      return (
+        <Dialog
+          title={t(open.result.changed ? 'platform-fleet.retired.done' : 'platform-fleet.retired.already', {
+            name: open.name,
+          })}
+          testId="devices.retire.result"
+          onClose={onClose}
+          dismiss={t('devices.close')}
+        >
+          <RetiredCounts result={open.result} />
+          {open.result.owed.org_removal.length > 0 && (
+            <p data-testid="devices.retire.result.owed">{t('platform-fleet.retired.org')}</p>
+          )}
+        </Dialog>
       );
   }
 }

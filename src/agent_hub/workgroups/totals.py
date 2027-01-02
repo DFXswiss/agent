@@ -48,7 +48,7 @@ OUTDATED, CANDIDATES, DEVICES = "outdated_vms", "device_candidates", "org_device
 """The lists (`list` of both tables)."""
 RETIRED: dict[str, LiteralString] = {"none": " AND d.retired_at IS NULL", "only": " AND d.retired_at IS NOT NULL"}
 """The values of the query parameter `retired` of `GET /v1/orgs/{org}/devices` and the condition of each: the list
-without the devices a platform operator retired, or only those (ADR-1006)."""
+without the retired devices, or only those (ADR-1006)."""
 KINDS: dict[str, LiteralString] = {"org": " AND d.kind = 'org'", "platform": " AND d.kind = 'platform'"}
 """The values of the query parameter `kind` of `GET /v1/orgs/{org}/devices` and the condition of each: the
 organization's own devices, or the platform devices that serve it."""

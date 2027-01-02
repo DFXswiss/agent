@@ -1,6 +1,6 @@
 // What the detail of a device reads while it is open (06-web.md section 7.3, section 12.3c C3): the device with its
 // first ten VMs and, of each opened VM alone, its first ten sessions with ten work VMs of each
-// (`core/monitoring/device.ts`); each again every `POLL_MS`. Live: the `metrics` frames of the org's channel reach what
+// (`core/monitoring/device.ts`); each again every `POLL_MS`, when a device was retired and after a reconnect. Live: the `metrics` frames of the org's channel reach what
 // was read through the store (`showEntities`).
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { loadDevice, loadVmSessions, withSessions } from '../../../core/monitoring/device';
@@ -8,6 +8,7 @@ import type { Entities } from '../../../core/monitoring/overview';
 import { showEntities } from '../../../core/store/slices/monitoring';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { OVERVIEW_LIMIT } from '../../calm/Overview';
+import { useRetirements } from '../../hooks/useDeviceRound';
 import { useFreshReload } from '../../hooks/useFreshReload';
 import { useStore } from '../../hooks/useStore';
 import { useAppEnv } from '../../shell/context';
@@ -77,11 +78,12 @@ export function useShownTree(org: string, entities: Entities | null): TreeData &
 
 export function useDeviceDetail(org: string, device: string): DeviceDetailData {
   const { app } = useAppEnv();
-  const [turn, setTurn] = useState(0);
+  const [again, setAgain] = useState(0);
+  const turn = again + useRetirements(app.store);
   const [read, setRead] = useState<Entities | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const { sessions, codes, onSessions, onFailed } = useOpenSessions();
-  useFreshReload(app.store, () => setTurn((value) => value + 1), POLL_MS);
+  useFreshReload(app.store, () => setAgain((value) => value + 1), POLL_MS);
   useEffect(() => {
     let current = true;
     loadDevice(app.tasks, org, device, OVERVIEW_LIMIT).then(

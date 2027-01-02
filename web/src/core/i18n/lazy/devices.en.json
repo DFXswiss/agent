@@ -89,8 +89,9 @@
   "invites.truncated": "The hub sent only the newest device invitations of a longer list.",
   "truncated": "The hub sent the status of the newest devices only; for the others it is unknown.",
   "assign.truncated": "The hub sent only part of the available platform devices.",
+  "retire.open": "Retire",
   "retired.title": "Retired devices",
-  "retired.body": "The platform operator retired these devices: they no longer connect and are not listed.",
+  "retired.body": "A platform operator or an admin of this organization retired these devices: they no longer connect and are not listed.",
   "retired.remove-each": "Remove each device so that it cannot read new content.",
   "retired.reason": "Reason: {reason}",
   "retired.remove": "Remove from the organization",
@@ -117,5 +118,6 @@
   "vms.sessions.none": "No session runs on this VM.",
   "vms.workvms": "Every work VM of one session",
   "vms.failed": "The list could not be read. {reason}",
-  "device.not-found": "This device was not found."
+  "device.not-found": "This device was not found.",
+  "device.retired": "This device was retired for good."
 }

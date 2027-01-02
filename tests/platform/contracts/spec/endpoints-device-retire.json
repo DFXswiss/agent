@@ -1,7 +1,8 @@
 {
-  "description": "Endpoint of a platform operator who retires a device that will not return (03-api.md section 4.11, ADR-1006).",
+  "description": "Endpoint of a platform operator, or of an admin of the organization that owns the device, who retires a device for good, online or offline (03-api.md section 4.11, ADR-1006, ADR-5845).",
   "rights": [
-    "platform:operator"
+    "platform:operator",
+    "org:admin"
   ],
   "auth": [
     "browser"
@@ -11,7 +12,8 @@
       "method": "POST",
       "path": "/v1/platform/devices/{device}/retire",
       "rights": [
-        "platform:operator"
+        "platform:operator",
+        "org:admin"
       ],
       "section": "4.11"
     }

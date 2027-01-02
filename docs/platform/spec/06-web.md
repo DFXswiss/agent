@@ -4941,6 +4941,7 @@ Die VM bleibt auf ihrer Fassung, bis du von Hand wechselst; die Session macht da
 lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the messages of its task".
 A row shows at most ten outdated VMs and ten holds of each, the confirmation at most ten sessions of each kind; "Show all {n}" leads to `/o/:org/workgroups/:wg/vms`, filtered to the VM and the kind.
 While a hub names no number of the outdated VMs, the link stands without one, "Show all", as long as the hub says there are more (`outdated_more`).
+The row and the list page read again at once when a device was retired and after a reconnect (§7.3).
 The row reads no more than it shows (`outdated=10`); the list page reads all of them and offers "Switch now" of each VM as well, on its first row that the filters and the search leave.
 
 ### 7.3 Devices (`/o/:org/devices`)
@@ -5046,13 +5047,21 @@ The measured values open by themselves only for the warnings of the host beside 
   row in the hub's list carries `retired` is not in the list, in no count and in no device choice (composer, default
   device, assignment).
   For an admin, a notice above the list names the retired **org** devices that are still members, the ten newest with "Show all {n}" to the list page (`?state=retired`; the hub filters, `retired=only`):
-  its name, "Retired by the platform operator", the time (relative, the exact time on demand) and the operator's
-  reason, with the one action "Remove from the organization" - the "Unpair" above with its confirmation and rotation
+  its name, the time (relative, the exact time on demand) and the reason, with the one action "Remove from the organization" - the "Unpair" above with its confirmation and rotation
   batch.
   One visible sentence says to remove each device, so that it cannot read new content (`devices.retired.remove-each`); why they are here stands behind the i symbol (`devices.retired.info`).
   A retired platform device is only left out (the root's decertification takes it out of the log, and the
   rotation job unassigns it).
   Members who are no admins see nothing of it.
+- **Retire** one of the organization's own devices for good, online or offline ([ADR-5845](../adr/5845-a-device-is-retired-online-or-offline.md); admin, while `device_retirement` is on in `features` of `GET /v1/config`).
+  It is the last entry of the destructive group in the row menu of the device, in the lists and in its detail; a platform device has none there.
+  It opens the confirmation of §7.6, and after it a dialog names the sessions and VMs the hub counted and the removal the organization still owes.
+  The lists of the page are read again at once, so the device moves to the retired ones.
+- **Every other open page** learns of a retirement by the live frame `device_retired` (03-api.md §5, [KONZEPT E-105](../KONZEPT.md#e-105)), which names the device alone.
+  On each such frame, and after every reconnect or resync of the live channel, each view that shows devices reads its lists again at once, with the reader's own rights (`ui/hooks/useDeviceRound.ts`).
+  These are the active and the retired list of this section, the page of one device with its VMs, the workgroups with their device counts and outdated VMs (§7.2), the presence beside a session, the platform overview (§7.6) and the monitoring (§9.1).
+  The intervals of these views are only the net for a lost frame, and the retired list has none.
+  The page of a device that was retired, and the list page of its VMs, say in its place "This device was retired for good."
 - Rename (admin, `device.profile`).
 - **Runner below the minimum version (KONZEPT E-89).**
   The card of a device whose `runner_version` the hub judged `below_minimum_version` shows the red badge "Outdated" / "Veraltet" followed by the running and the minimum version, "Runner 1, minimum version 2 – gets no new work" / "Runner 1, Mindestversion 2 – bekommt keine neuen Aufträge".
@@ -5304,13 +5313,13 @@ all still shown, in these places:
   code; "Another state" for one it does not know), the memory light and the age of its values – and its values
   (size, CPU, memory, uptime, organization, workgroup, sessions, network) open below the line on request.
 - **Retire a device** ([ADR-1006](../adr/1006-retiring-a-device-that-will-not-return.md); only while `features` of
-  `GET /v1/config` has `device_retirement` on, and only for a user whose verified platform log grants the role
-  `operator`): the one place of the action is the page of one device `/platform/fleet/:device`, at its end and apart
+  `GET /v1/config` has `device_retirement` on, and there only for a user whose verified platform log grants the role
+  `operator`; [ADR-5845](../adr/5845-a-device-is-retired-online-or-offline.md)): the one place of the action on the platform pages is the page of one device `/platform/fleet/:device`, at its end and apart
   from every harmless control (§12.3c C13); not on the landing page or the full list.
-  For an online device it is
-  disabled with the sentence that only an offline device can be retired.
-  Its confirmation dialog says in words that the
-  device leaves every list, that its sessions end, that it can never connect again under this identity, that nothing is
+  An admin of an organization retires its own devices on the pages of the organization's devices with the same dialog (§7.3).
+  It is the same for an online and an offline device.
+  Its confirmation dialog says in words that the connection of the device ends at once, that its running sessions and VMs end there while the tasks continue on another device where one is free, that the
+  device leaves every list, that it can never connect again under this identity, that nothing is
   deleted, and what stays owed for its kind; it asks for the reason (one line of 1-200 characters, the hub's rule) and a
   confirmation box ("I understand that this cannot be undone"), and only both enable "Retire for good".
   The request is
@@ -5319,9 +5328,11 @@ all still shown, in these places:
   goes to `/platform/fleet` with a notice that names the hub's `owed`: for a platform device that the platform root
   must still decertify it (the command in a copyable code block next to that sentence, C11), for an org device that an
   admin of its organization must still remove it.
-  A refusal is a catalog sentence (`403`, `404`, `409` `device_online`,
-  `400`), its code a detail on request.
+  The notice also names the hub's `sessions` and `vms` ("Sessions affected: 3", "VMs affected: 2"), each only when the answer carries it and the call changed something.
+  A refusal is a catalog sentence (`403`, `404`, `400`), its code a detail on request.
   A retired device is in none of the three pages (the hub lists it no more).
+  Every other open page of the overview reads again at once on the live frame `device_retired` and after a reconnect (§7.3), and once more 2 s later, because the first answer may be older than the change.
+  The open page of the retired device then says that the hub's overview has it no more.
 - No ID is on any of these pages: an organization the admin cannot name is "a private organization of another
   person" or "an organization without a readable name", a workgroup "Workgroup without a readable name", the session
   of a work VM "one session", each with the copy control of its ID.
@@ -6314,6 +6325,7 @@ the client shows nothing of this section and sends no `handling`.
 ### 9.1 Monitoring (`/o/:org/monitoring`)
 
 - Overview (`GET /v1/monitoring/overview?org=`, live via SSE with `monitoring=1`).
+  It is read again at once on the live frame `device_retired` and after a reconnect (§7.3), and every minute as the net for a lost frame.
   The devices are not shown here
   (ADR-760): each device is shown once, as its card on the page "Devices" (§7.3), which holds its measured values,
   the drill-down to the VMs of own workgroups, then sessions (CPU, memory, tasks, workspace size, state, usage: tokens,

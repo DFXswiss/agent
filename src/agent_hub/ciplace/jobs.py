@@ -13,10 +13,11 @@ target has been offline past their bound) and decides each in a transaction of i
 while it holds nothing, and waits in its queue for at most `occupancy.TRY_WAIT_MS`; then it locks its row without
 waiting (`FOR UPDATE SKIP LOCKED`: a row another hub process or a request holds is left to the next round). It takes the
 global audit lock nowhere: it appends no audit row, and a try of that lock fails as long as any writer waits for it, so
-under load no check would ever be placed. While another placement holds the lock longer, or a row the step refers to
-stays locked, the step is rolled back and tried again after `RETRY_PAUSE_SECONDS`, for at most `STEP_RETRY_SECONDS` per
-step and `ROUND_RETRY_SECONDS` for the round; one that still gets no lock is skipped (`Skipped`) - counted (`SKIPPED`,
-the log line `metric agent_ciplace_skipped_total`) - and the next round, `INTERVAL_SECONDS` later, takes it again. A
+under load no check would ever be placed. While another placement holds the lock longer, a row the step refers to stays
+locked, or the chosen device was retired meanwhile (`occupancy.hold_device`), the step is rolled back and tried again
+after `RETRY_PAUSE_SECONDS`, for at most `STEP_RETRY_SECONDS` per step and `ROUND_RETRY_SECONDS` for the round; one that
+still gets no lock is skipped (`Skipped`) - counted (`SKIPPED`, the log line `metric agent_ciplace_skipped_total`) -
+and the next round, `INTERVAL_SECONDS` later, takes it again. A
 skipped request is then stepped once more without placing (`store.decide` with `place` false, no placement lock): once
 it waited `store.UNPLACED_AFTER` it ends `gone` `unplaced` and its source runs it (E-76: the hub's bound, not the
 device's). The pause is no statement and holds no lock or connection.
@@ -100,7 +101,7 @@ def step(
                 return store.decide(
                     connection, ident, clock(), online_seconds, place=place, unplaced_after=unplaced_after
                 )
-        except (occupancy.PlacementHeld, psycopg.errors.LockNotAvailable):
+        except (occupancy.PlacementHeld, occupancy.DeviceGone, psycopg.errors.LockNotAvailable):
             if time.monotonic() + RETRY_PAUSE_SECONDS > until:
                 _skip()
                 raise Skipped from None

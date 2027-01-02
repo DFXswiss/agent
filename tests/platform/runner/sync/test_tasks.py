@@ -134,6 +134,65 @@ def test_ws_task_connects_and_stops(harness: Harness) -> None:
     run(body)
 
 
+def test_both_tasks_end_for_good_once_the_device_is_revoked(harness: Harness) -> None:
+    """ADR-5845: after the teardown of a revoked device neither the push nor the WebSocket asks the hub again."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            env.clock.real[HEARTBEAT_S] = 0.05
+            running = [asyncio.ensure_future(task(env.context)) for task in (tasks.run_sync, tasks.run_ws)]
+            await until(lambda: len(env.hub.frames) >= 1)
+            assert not any(task.done() for task in running)
+            sync = runtime(env.context)
+            assert sync is not None
+            sync.revoked.set()
+            await asyncio.wait_for(asyncio.gather(*running), 10)
+            assert not env.context.stopping.is_set()
+            for name in ("sync", "ws"):
+                assert env.log().count(f"runner.sync revoked task={name}\n") == 1
+            # a task started again (the daemon restarts one that raised) ends at once and asks nothing
+            asked = len(env.hub.requests)
+            await asyncio.wait_for(tasks.run_ws(env.context), 10)
+            assert len(env.hub.requests) == asked
+
+    run(body)
+
+
+def test_until_revoked_passes_on_how_its_work_ended(harness: Harness) -> None:
+    async def body() -> None:
+        async with harness.env() as env:
+            sync = runtime(env.context)
+            assert sync is not None
+            cancelled: list[str] = []
+
+            async def done() -> None:
+                return None
+
+            async def broken() -> None:
+                raise RunnerError("hub_unreachable")
+
+            async def endless(name: str) -> None:
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    cancelled.append(name)
+                    raise
+
+            await tasks.until_revoked(env.context, sync, "sync", done())
+            with pytest.raises(RunnerError):
+                await tasks.until_revoked(env.context, sync, "sync", broken())
+            # the daemon's own cancellation reaches the work and is no revocation
+            waiting = asyncio.ensure_future(tasks.until_revoked(env.context, sync, "sync", endless("stopped")))
+            await asyncio.sleep(0.05)
+            waiting.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await waiting
+            assert cancelled == ["stopped"]
+            assert "revoked task=" not in env.log()
+
+    run(body)
+
+
 def test_shutdown_flush(harness: Harness) -> None:
     async def body() -> None:
         async with harness.env() as env:

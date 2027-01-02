@@ -247,11 +247,11 @@ const VIEWS: Readonly<Record<string, string>> = {
   DeviceCard: 'src/ui/screens/devices/DeviceDetail.tsx',
   // ADR-1006: the removals the admins of an organization owe for retired org devices, above the device list only
   RetiredNotices: 'src/ui/screens/devices/DevicesScreen.tsx',
-  // ADR-1006 C9: the one place of the retirement is the page of one device of the platform overview, at its end, with
-  // its confirmation; the landing page of the overview shows what the retirement left owed, once, after it
+  // ADR-1006 C9: the one place of the retirement on the platform pages is the page of one device, at its end; the
+  // landing page of the overview shows what the retirement affected and left owed, once, after it (its confirmation,
+  // `RetireDialog`, is kept below: an admin of an organization retires its own devices with the same one)
   RetireSection: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
-  RetireDialog: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
-  RetireError: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
+  RetireError: 'src/ui/screens/devices/RetireDialog.tsx',
   RetiredNotice: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
   // WORK-DISK: the central work starts that wait for the devices (`WorkStarts.tsx`), scheduling apart from the host
   // values, at two levels of one presentation (§12.3b): the section of the landing page with its sub-page
@@ -645,6 +645,18 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
       "and the hub's facts no other view shows (branches, the A38 review comments on the head, CI, ready to merge, " +
       'stages, revert); while the head shows the card, the row on the tab leaves the state word and the conflict ' +
       'state out, so each stands once on the page',
+  },
+  // ADR-5845: the confirmation of a retirement and the counts of its answer (`devices/RetireDialog.tsx`)
+  RetireDialog: {
+    modules: ['src/ui/screens/devices/device-org.tsx', 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx'],
+    reason:
+      'the one confirmation of a retirement: for a platform operator at the end of the page of one device of the ' +
+      'platform overview, and for an admin of an organization, who may not open that page, in the row menu of its own ' +
+      'devices - the same request with the same warning',
+  },
+  RetiredCounts: {
+    modules: ['src/ui/screens/devices/device-org.tsx', 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx'],
+    reason: 'the sessions and VMs the hub counted, in the one notice each of these two pages shows after a retirement',
   },
   // TASK-GLANCE: the text of a waiting question or approval for a reader of the task, beside the answer form
   Question: {

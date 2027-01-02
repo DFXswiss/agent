@@ -693,6 +693,7 @@ def decide(  # noqa: PLR0911 - one answer per state of the row
         # an unplaced request: its source is told, it runs the check (module docstring, "Lifecycle")
         return found.told if reason == UNPLACED else [] if found.target is None else [found.target]
     target, vm_class = targets[0]
+    occupancy.hold_device(db, target)  # retired since it was judged (ADR-5845): `DeviceGone`, the step is taken again
     db.execute(
         "UPDATE hub.ci_placement SET state = 'placed', target_id = %s, memory_mib = %s, refused = %s::uuid[],"
         " placed_at = %s, waits = CASE WHEN waits->>'why' = 'room' THEN waits END WHERE id = %s",

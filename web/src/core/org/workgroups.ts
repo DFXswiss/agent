@@ -50,8 +50,8 @@ export interface WorkgroupRow {
 const NO_RETIRED: ReadonlySet<string> = new Set();
 
 /**
- * Every workgroup of the org: the default one first, then active ones, then archived, each by ID. A device a platform
- * operator retired (`retired`, the IDs the hub's device list marks, ADR-1006 C6) is in no count of its devices.
+ * Every workgroup of the org: the default one first, then active ones, then archived, each by ID. A retired device
+ * (`retired`, the IDs the hub's device list marks, ADR-1006 C6) is in no count of its devices.
  */
 export function workgroupRows(
   state: OrgState,

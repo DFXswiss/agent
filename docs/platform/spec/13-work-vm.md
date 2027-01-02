@@ -1417,7 +1417,7 @@ machine-id at first boot (cloud-init new instance-id).
   Without a link - an older hub or work image, no answer of the hub - nothing changes; a link is asked for while the hub names no enrolled link of a running VM and no code handed to it is within its lifetime, never again for a VM whose image has no program or whose hub has no route for it, and a VM that resumes reports again because the unit starts at its boot.
   The link ends with the VM (D-2020-9): when the device deletes the VM it ends the VM's links at the hub (`POST /v1/device/guest-links/end`), and the hub refuses every later report of them (`401 key_revoked`), also of a copied key.
   The device sends that end in a task of its own beside the deletion, so a deletion never waits for the hub, and only while its device state names `guest_links` when the task sends it.
-  A link older than 7 days ends as well, and the unit stops without failure when the hub answers that its link ended.
+  A link older than 7 days and every link of a retired device ([ADR-5845](../adr/5845-a-device-is-retired-online-or-offline.md)) end as well, and the unit stops without failure when the hub answers that its link ended.
   It then removes the kept link while that still names the ended link (under a lock file in its state, so a link a newer sign-in wrote meanwhile stays), so the VM keeps no ended link and its unit starts at no boot.
   A kept link that is gone already is logged (`link_gone`), one that cannot be read stays and is logged (`link_kept`) until the unit's next start removes it or logs that it cannot, and the unit stops all the same.
 

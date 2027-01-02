@@ -190,6 +190,35 @@ def test_decertified_hint_closes_the_socket(hub: HubHarness, live: LiveHub) -> N
     assert client.close_code() == 1008
 
 
+def test_the_retirement_of_a_connected_device_ends_its_connection_for_good(
+    scene: Scene, hub: HubHarness, live: LiveHub, emitted: Emitted
+) -> None:
+    """ADR-5845: the retirement ends the presence row and its audit once, the hint closes the socket, and every later
+    connect is refused. That the device is offline is announced once, by the retirement and not again by its socket."""
+    key = device_key(hub.keys, scene.device, scene.org)
+    device = uuid.UUID(scene.device.id)
+    client = live.device(key)
+    assert client.hint() == HELLO
+    body = {"reason": "sold", "confirm": scene.device.id}
+    response = scene.admin.browser.post(f"/v1/platform/devices/{device}/retire", json=body)
+    assert response.status_code == 200, response.text
+    assert _presence(hub, device) == []
+    assert client.hint() == {"type": "decertified"}
+    assert client.close_code() == 1008
+    assert wait_for(lambda: device not in live.service.devices)
+    for _attempt in range(2):
+        with pytest.raises(InvalidStatus) as error:
+            live.device(key)
+        assert error.value.response.status_code == 403
+    actions = [action for action, _ in _audit(hub, device)]
+    assert [action for action in actions if action.startswith("device.")] == [
+        "device.connect",
+        "device.retire",
+        "device.disconnect",
+    ]
+    assert [ids["online"] for name, ids in emitted if name == "device.presence"] == [1, 0]
+
+
 def test_a_device_that_is_no_longer_active_is_closed_at_its_heartbeat(hub: HubHarness, live: LiveHub) -> None:
     key = hub.keys.device()
     client = live.device(key)

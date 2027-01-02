@@ -25,6 +25,7 @@ import { FullListPage } from '../../calm/FullListPage';
 import { ReadState, StaleFailure } from '../../calm/ReadState';
 import { RowMenu } from '../../calm/RowMenu';
 import { useQueryParam } from '../../calm/useQuery';
+import { useDeviceRound } from '../../hooks/useDeviceRound';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
@@ -149,6 +150,8 @@ export function OutdatedVmsScreen() {
   const [chosen, setChosen] = useState<{ readonly vm: OutdatedVm; readonly address: string } | null>(null);
   // changes after a switch was asked for: the VMs are read again
   const [version, setVersion] = useState(0);
+  // and so they are when a device was retired, whose VMs are gone, and after a reconnect of the live channel
+  const round = useDeviceRound(app.store);
   useEffect(() => {
     let current = true;
     loadWorkgroupDevices(app.tasks, wg).then(
@@ -165,7 +168,7 @@ export function OutdatedVmsScreen() {
     return () => {
       current = false;
     };
-  }, [app, wg, version]);
+  }, [app, wg, version, round]);
   const found = read?.wg === wg ? read : null;
   const vms = found?.vms ?? null;
   const [kind] = useQueryParam(KIND_KEY);

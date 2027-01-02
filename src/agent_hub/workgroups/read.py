@@ -34,7 +34,7 @@
   that excludes it for lack of platform access does not count), whether it joined this one by itself
   (`agent_hub.platformjoin.sql.self_joined`), and its occupying sessions and live VMs over every organization - counts
   only, nothing about other organizations.
-  Every row carries `retired` (ADR-1006, `retirement_json`): a device a platform operator retired stays in this list
+  Every row carries `retired` (ADR-1006, `retirement_json`): a device that was retired stays in this list
   while its org membership is active, with state `removed` and `{at, by, reason}`, so that the clients, which build the
   org's device list from the verified log, leave it out and show its admins the owed removal; null for every other row.
   Every row carries `runner_version` (KONZEPT E-89, `agent_hub.device.runner_version.state_json`): the running and the

@@ -743,7 +743,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Request → Response: `?after=` → platform log entries
 - Endpoint: `POST /v1/platform/log`
   - Right: entry signed by the platform root (operator CLI `agent-hub platform …`; no session needed)
-  - Request → Response: `{expected_seq,entries[]}` → `{head}`; types of `04-crypto.md` §4.8 incl. `device_decertify` (hub then refuses the device, sets `decertified`, marks affected scopes `rotation_pending`, sends `decertified` hint; a device a platform operator retired stays `removed`: the projections of `device_certify` and `device_decertify` leave a retired device as it is, ADR-1006);
+  - Request → Response: `{expected_seq,entries[]}` → `{head}`; types of `04-crypto.md` §4.8 incl. `device_decertify` (hub then refuses the device, sets `decertified`, marks affected scopes `rotation_pending`, sends `decertified` hint; a retired device (§4.11) stays `removed`: the projections of `device_certify` and `device_decertify` leave a retired device as it is, ADR-1006);
     at most 1 000 entries and among them at most 250 `device_certify`, else `400 request_invalid` (the operator CLI sends more certifications in several requests)
 - Endpoint: `GET /v1/platform/enrollments`
   - Right: root-signed request (§1)
@@ -1342,7 +1342,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Right: org:member
   - Request → Response: `?before=&limit=&retired=none|only&kind=org|platform&device=` (all optional) → devices of the org and platform devices assigned to its workgroups:
     `{device_id,kind,state,online,last_seen_at,agent_version,capacity,assigned_wgs,assigned_org,vms:[{vm_id,wg_id,state,sessions}],retired}` (`assigned_org`: assigned to the whole organization, ADR-075 §5; `vms` only of workgroups the caller may read;
-    `retired`: null, or `{at,by,reason}` for a device a platform operator retired, ADR-1006 - its row stays with `state: "removed"` and no VMs while it is still an active member of the org, and the clients leave it out of their device lists and show its owed removal to the org's admins); without paging at most 10 000 (`truncated`);
+    `retired`: null, or `{at,by,reason}` for a device that was retired (§4.11), ADR-1006 - its row stays with `state: "removed"` and no VMs while it is still an active member of the org, and the clients leave it out of their device lists and show its owed removal to the org's admins); without paging at most 10 000 (`truncated`);
     `retired=none` leaves the retired devices out, `retired=only` keeps them alone, `kind` keeps the organization's own or the platform's devices, `device` the one of that ID, any other value is `400 request_invalid`;
     every page (`before` or `limit`) also names `total`, the devices the filters leave, counted up to 10 001, which means more than 10 000; it does not depend on the cursor, but may change between two requests;
     without `device` it is the number the hub counted last (`agent_hub.workgroups.totals`, KONZEPT E-101), absent between a change and its count
@@ -2708,7 +2708,7 @@ stays.
 - **Queue.**
   `GET /v1/tasks/{task}/queue`: `waiting_for_device` when the session holding the prompt has no device
   or its device is offline (the author of a follow-up gets the notification `prompt.waiting_for_device` once, also when
-  the device goes offline later; a new task's first prompt shows its reason in the countdown instead); `withdrawing` while a requested withdrawal is open.
+  the device goes offline later, but not when it is retired, for it never returns; a new task's first prompt shows its reason in the countdown instead); `withdrawing` while a requested withdrawal is open.
   A prompt that is not being withdrawn and still waits 5 minutes after the hub received it (the watchdog's
   `PROMPT_SECONDS`, `agent_hub.failover.watchdog`, HOT-51) carries `undelivered {since, reason}` (`device_offline`, `session_held`,
   `session_working`, `session_paused`, `session_starting`, `not_taken`, `session_ending`), shown on the task in the
@@ -2775,8 +2775,8 @@ A device whose runner stays below the minimum version (KONZEPT E-89) is the poin
   A restarted device that reports an interrupted main session `failed`
   (`device_shutdown`, `guest_unreachable`) gets the successor on any device, itself included.
 - **Retired device (ADR-1006).**
-  A device a platform operator retired (`device.retired_at`, §4.11) is failed at once,
-  whatever its `offline_since` and the failover seconds say (`offline_since` of `session.interrupted` is its
+  A retired device (`device.retired_at`, §4.11) is failed at once,
+  whatever its presence, its `offline_since` and the failover seconds say (`offline_since` of `session.interrupted` is its
   `offline_since`, else the retirement time).
   Its tasks move as above; a task whose main session finds no other
   device does **not** wait: its sessions there end `stopped` (`device_failed`) with their operations `failed`
@@ -4812,7 +4812,7 @@ Follow-up requests
     computed on read, so older samples have them too), `mem_share`/`disk_share`/`guest_mem_available_share` (used over present, null without both, without a positive present value or when the used value exceeds it, `agent_hub.monitoring.read.share`) and `stale_at` (60 s after `ts`: a client greys the sample once its clock is past it);
     `context_share` is the share of the context window the session's newest request used (null without usage or a window, `agent_hub.consumption.totals.context_share`); `vm_id` is the VM the session row names;
     `summary` counts, over every entity the member sees and before the session cap, the devices with `capacity_low`, the VMs and work VMs whose fresh memory sample raised an alarm, and the entries assigned to no listed device or VM (`agent_hub.monitoring.read`); `cpu_state` (CPU-HEALTH: `ok`, `tight`, `full` or null) as in 08-monitoring.md §6;
-    the devices a platform operator retired (`retired` of the org's device list, ADR-1006) are left out
+    the retired devices (`retired` of the org's device list, ADR-1006) are left out
   - One page of a device or a VM (contracts/changes/LISTS-ADMIN.md): `?org=&part=device&device=<id>` gives that device with its newest sample and the VMs on it, newest first, without their sessions; `?org=&part=vm&vm=<id>` gives the sessions on that VM, the most recently active first, with at most `limit` work VMs of each.
     `?org=&part=session&session=<id>` gives that session and its work VMs, by ID (contracts/changes/LISTS-WORKVMS.md).
     `before`, `limit`, `total` (exact) and `next_before` as below; a device that is not in the organization's list, and a VM or a session the member does not see, are `404 not_found`.
@@ -5158,17 +5158,27 @@ row a reader does not see.
     would keep the former one; setting the former default and withdrawing a kind default stay allowed.
     `403 forbidden` without the platform role `operator`, `404 not_found` for an unknown or removed device,
     `400 request_invalid` for anything else.
-- Endpoint: `POST /v1/platform/devices/{device}/retire` **(ADR-1006, feature `device_retirement`)**
-  - Right: platform:operator
-  - Request → Response: `{reason,confirm}` → `{device_id,changed,retired:{at,by,reason},kind,owner_org,owed:{platform_decertify,org_removal:[org_id]}}`: retires a device that will not return, a platform device or a device of any organization (also one the operator is no member of).
+- Endpoint: `POST /v1/platform/devices/{device}/retire` **(ADR-1006, ADR-5845, feature `device_retirement`)**
+  - Right: platform:operator / org:admin
+  - Request → Response: `{reason,confirm}` → `{device_id,changed,retired:{at,by,reason},kind,owner_org,owed:{platform_decertify,org_removal:[org_id]},sessions,vms}`: retires a device for good, online or offline.
+    A platform operator retires every device: a platform device and a device of any organization (also one the operator is no member of).
+    An admin of an organization retires the devices that organization owns.
     `reason` as for the pause; `confirm` is the path's device ID again.
-    The hub, in one transaction: `state = removed` with `retired_at`/`retired_by`/`retire_reason` (the row stays, E-66; final, no route clears it), every live VM row of the device `deleted`, every open device request `failed`, its DFX key revoked, audit `device.retire {kind,state_before,vms,requests,dfx_keys}` (actor: the operator;
-    `org_id` the owning org of an org device) and, for every failed request, `device_request.failed {kind,error_code:"device_not_assigned"}` (actor: the hub, as for a device that is no longer eligible; every request transition is audited).
-    After the commit the hint `decertified` to the device and the signal `device.retired`, which runs the device-failure sweep at once (§4.6.5: a retired device is failed at once and its sessions end also without another device) and the scheduler for the waiting sessions of its workgroups.
-    From the commit on the device is refused (`401 key_revoked`) and in no device list.
+    The device takes no step and is not asked.
+    `sessions` counts its sessions that had not ended (resting ones included), `vms` its VM rows this retirement marked deleted; both are 0 with `changed: false`, and an older hub sends neither.
+    The hub, in one transaction: `state = removed` with `retired_at`/`retired_by`/`retire_reason` (the row stays, E-66; final, no route clears it), the presence row of a connection that has not ended `disconnected_at`, every live VM row of the device `deleted`, every open device request `failed`, its DFX key revoked;
+    audit `device.retire {kind,state_before,sessions,vms,requests,dfx_keys}` (actor: the user; `org_id` the owning org of an org device), `device.disconnect` for an ended connection and, for every failed request, `device_request.failed {kind,error_code:"device_not_assigned"}` (actor: the hub, as for a device that is no longer eligible; every request transition is audited).
+    After the commit the hint `decertified` to the device, which closes its socket (1008), the signal `device.presence` when the retirement ended a connection, and the signal `device.retired`, which runs the device-failure sweep at once (§4.6.5: a retired device is failed at once and its sessions end also without another device) and the scheduler for the waiting sessions of its workgroups.
+    The sessions end after the answer: `GET /v1/tasks/{task}` shows each of them `stopped` with `device_failed`.
+    Then the frame `device_retired` goes to the open pages that list the device (§5, [KONZEPT E-105](../KONZEPT.md#e-105)); a repeat sends none.
+    From the commit on the device is in no device list and the hub refuses everything signed with its key:
+    a signed HTTP request is `401 key_revoked`, the upgrade of a new WebSocket is refused with HTTP 403 without an error code, and an open socket is closed with 1008.
+    The guest links of its VMs count as ended: a report is `401 key_revoked`, an unused code `404 not_found` (§6.1).
+    A request the signature gate let in before the commit registers no operation after it (`401 key_revoked`), and no work is placed on the device any more.
+    The refusal does not undo what already runs outside the hub, such as a command in a VM of the device: its runner ends its VMs once it confirmed the refusal, about 60 to 90 seconds later (05-runner.md §3.5).
     `owed` names what only a key holder can do: `platform_decertify` (a platform device the verified platform log still certifies: the root's `agent-hub platform decertify`, then `agent-hub platform key`) and `org_removal` (an org device still an active member of its org: an admin of that org removes it with the rotation, "Unpair" or `agent-platform member remove`).
     Idempotent: a retired device answers `changed: false` with the stored values and no audit row.
-    `400 request_invalid` (pointers `/reason`, `/confirm`; also a `confirm` that is not the path's ID), `403 forbidden` without the role `operator`, `404 not_found` for an unknown device (and while the feature is off), `409 conflict` `{reason: "device_online"}` for an online device.
+    `400 request_invalid` (pointers `/reason`, `/confirm`; also a `confirm` that is not the path's ID), `403 forbidden` without the right (for an admin of an organization a platform device, another organization's device and an unknown one alike), `404 not_found` for an operator who names an unknown device (and for everybody while the feature is off).
     CLI: `agent-platform device retire --device <id> --reason <text>`
 
 Usage billing and prepaid credit (KOR-31) are specified in `12-billing.md`: the endpoints `GET /v1/orgs/{org}/billing`
@@ -6839,6 +6849,9 @@ A refused client waits the
 - Frame: `device_waiting`
   - Data: `{device_id, operations_waiting}`: the operations of the device that wait for their start changed (§4.5), to the browsers of each organization that lists the device and to the user channel of each person who reads the platform overview.
     Of this value and that of a list the newer `at` counts; after a reconnect the client reads its list again
+- Frame: `device_retired`
+  - Data: `{device_id}`: a device was retired (§4.11, ADR-5845), after the commit, to the browsers of each organization that lists the device and to the user channel of each person who reads the platform overview.
+    It names nothing but the device; the client reads its device lists again (`GET /v1/platform/fleet`, `GET /v1/orgs/{org}/devices`, `GET /v1/workgroups/{wg}`, `GET /v1/monitoring/overview`), and after a reconnect it reads them again as well
 - Frame: `org_models`
   - Data: `{org_id, computed_at}`: the hub stored the model list of the organization anew for the person (`GET /v1/orgs/{org}/models`, ADR-5092), to the user channel of that person alone, after the commit of the job that stored it (`models.lists_named`, `models.lists`).
     Sent for the person's first list of the organization, for one that says something else than the one before and for one that takes the place of a list too old to be answered; a list computed again with the same content sends none.
@@ -7601,7 +7614,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
 - Endpoint: `POST /v1/guest/enroll` **(ML-06)**
   - Right: anon (rate class `guest`: 3 000 per minute and source), proven by the single-use code and a signature of the new key; only while `guest_hub_link` is on
   - Request → Response: body `{schema, code, public_key, proof}` (`guest-enroll/v1`; `proof` the guest's Ed25519 signature over `agent-guest-enroll/v1`, the code and the public key, each on a line of its own) → `{link, report_s}`.
-    The code signs in once and only before it ends; a wrong, used or ended code is `404 not_found`, a wrong proof `401 signature_invalid`.
+    The code signs in once and only before it ends; a wrong, used or ended code and one of a retired device is `404 not_found`, a wrong proof `401 signature_invalid`.
     A guest that keeps a link the hub names no more signs in with a new code as well, and the sign-in ends the VM's other live links (`superseded`).
     Two sign-ins of one VM, and a sign-in and the VM's end, change the VM's rows one after the other under the VM's link lock, which is never waited for: the one that finds it held is `429 rate_limited` with `Retry-After: 1`, and the guest asks again after it within its sign-in's deadline.
     Each of them reads the hub's time only once it holds that lock, so a sign-in that takes the lock after its code ended is `404 not_found`, also when the VM's end or a newer link's sign-in came between.
@@ -7610,7 +7623,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
   - Right: anon (rate class `guest`), proven by the guest's own signature; only while `guest_hub_link` is on
   - Request → Response: body `{schema, link, seq, sent_at, uptime_s, helper_ok, jobs_running, sig}` (`guest-health/v1`; `sig` over `agent-guest-health/v1` and the fields in that order, each on a line of its own) → `{report_s}`.
     An unknown or not enrolled link is `401 key_unknown`, a wrong signature `401 signature_invalid`, a `sent_at` more than 120 s from the hub's time `401 time_skew`, a `seq` not above the last one `401 nonce_replayed`.
-    A link that ended - its VM deleted, superseded by a newer link of the VM that signed in, or older than 7 days (`store.LINK_AGE_MAX`) - is `401 key_revoked` and its report refreshes nothing; a `sent_at` of the contract's form that is no date (February 31) is `400 request_invalid`.
+    A link that ended - its VM deleted, superseded by a newer link of the VM that signed in, its device retired (§4.11), or older than 7 days (`store.LINK_AGE_MAX`) - is `401 key_revoked` and its report refreshes nothing; a `sent_at` of the contract's form that is no date (February 31) is `400 request_invalid`.
     The report writes under the VM's link lock, which the VM's sign-ins and its end hold as well and which is never waited for: while another request holds it, the report is `429 rate_limited` with `Retry-After: 1`, and a link that ended after the report first read it is `401 key_revoked`, never `nonce_replayed`.
     The report replaces the one before in `hub.guest_link` (no audit row of its own: the generic `request.write`); no content of the VM is sent or stored.
 - Endpoint: `GET /v1/device/images` **(ML-05)**

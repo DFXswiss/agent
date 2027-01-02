@@ -768,6 +768,13 @@ class StreamService:
             if previous is not None:
                 previous.close(POLICY)
             try:
+                # a retirement or decertification between `_came` and the entry above sent its closing hint to no socket
+                # (ADR-5845); one after this read finds the entry, so none leaves the device its connection. The `hello`
+                # only waits in the queue until `_serve`, so a device that is refused here never gets it
+                if device_id not in await asyncio.to_thread(self._transaction, presence.usable, [device_id]):
+                    self._end_relayed(device_id)
+                    await websocket.close(POLICY)
+                    return
                 await self._serve(socket, self.context.config.device_online_seconds)
             finally:
                 if self.devices.get(device_id) is socket:

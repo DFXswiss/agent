@@ -89,8 +89,9 @@
   "invites.truncated": "Der Hub hat nur die neuesten Geräte-Einladungen einer längeren Liste gesendet.",
   "truncated": "Der Hub hat nur den Status der neuesten Geräte gesendet; für die übrigen ist er unbekannt.",
   "assign.truncated": "Der Hub hat nur einen Teil der verfügbaren Plattform-Geräte gesendet.",
+  "retire.open": "Stilllegen",
   "retired.title": "Stillgelegte Geräte",
-  "retired.body": "Der Plattform-Operator hat diese Geräte stillgelegt: Sie verbinden sich nicht mehr und werden nicht mehr aufgeführt.",
+  "retired.body": "Ein Plattform-Operator oder ein Admin dieser Organisation hat diese Geräte stillgelegt: Sie verbinden sich nicht mehr und werden nicht mehr aufgeführt.",
   "retired.remove-each": "Entferne jedes Gerät, damit es neue Inhalte nicht lesen kann.",
   "retired.reason": "Grund: {reason}",
   "retired.remove": "Aus der Organisation entfernen",
@@ -117,5 +118,6 @@
   "vms.sessions.none": "Auf dieser VM läuft keine Sitzung.",
   "vms.workvms": "Alle Arbeits-VMs einer Session",
   "vms.failed": "Die Liste konnte nicht gelesen werden. {reason}",
-  "device.not-found": "Dieses Gerät wurde nicht gefunden."
+  "device.not-found": "Dieses Gerät wurde nicht gefunden.",
+  "device.retired": "Dieses Gerät wurde endgültig stillgelegt."
 }

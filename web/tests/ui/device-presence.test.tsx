@@ -3,7 +3,9 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { applyFrame } from '../../src/core/net/frames';
 import type { HubDevice } from '../../src/core/org/devices';
+import { createStore } from '../../src/core/store';
 import { devicePresence } from '../../src/ui/screens/devices/DeviceCard';
 import { AT_ONCE, readPresence, useDevicePresence } from '../../src/ui/screens/devices/presence';
 import { AppEnvProvider } from '../../src/ui/shell/context';
@@ -90,8 +92,8 @@ describe("devicePresence (the design's rings: online, limited, offline)", () => 
 });
 
 describe('useDevicePresence', () => {
-  const wrapper = (client: FakeClient) => {
-    const env = { app: appStandIn({ tasks: { client } }), credentials: {} as never, origin: 'https://h' };
+  const wrapper = (client: FakeClient, store = createStore()) => {
+    const env = { app: appStandIn({ store, tasks: { client } }), credentials: {} as never, origin: 'https://h' };
     return ({ children }: { children: ReactNode }) => <AppEnvProvider value={env}>{children}</AppEnvProvider>;
   };
 
@@ -115,6 +117,21 @@ describe('useDevicePresence', () => {
     await waitFor(() => expect(client.of(ROUTE).length).toBeGreaterThan(reads));
     rerender({ devices: [] });
     expect(result.current).toBeNull();
+  });
+
+  it.each([
+    ['device_retired', { device_id: 'd0' }],
+    ['resync', { reason: 'buffer_overflow' }],
+  ])('reads again at once on the frame %s, without its timer', async (type, data) => {
+    const client = new FakeClient();
+    const store = createStore();
+    devicesOf(client, 1);
+    const { result } = renderHook(() => useDevicePresence(ORG_ID, ['d0']), { wrapper: wrapper(client, store) });
+    await waitFor(() => expect(result.current?.get('d0')).toBe(true));
+    devicesOf(client, 0);
+    act(() => void applyFrame(store, type, data, 0));
+    await waitFor(() => expect(result.current?.has('d0')).toBe(false));
+    expect(client.of(ROUTE)).toHaveLength(2);
   });
 
   it('forgets a failed read and drops an answer for devices no longer asked for', async () => {

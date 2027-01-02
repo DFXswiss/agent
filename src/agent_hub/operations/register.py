@@ -2691,11 +2691,19 @@ def _held_state(connection: Connection, request: RegistrationRequest, task: Task
     """The state of the registering session, read under AUDIT_LOCK and the task lock, once the task is not moving
     (ADR-631: the mark is read again under these locks, so no operation slips past a release request); for a
     `subagent.request` the row of the parent's device is read with it and kept for every check of that device
-    (`_one_read`). The reads go out before the first answer is read: one wait in the pipeline."""
-    state_sent = connection.execute("SELECT state FROM hub.session WHERE id = %s", (request.session_id,))
+    (`_one_read`). The reads go out before the first answer is read: one wait in the pipeline. A device retired since
+    the signature gate let the request in registers nothing more (`key_revoked`, ADR-5845): a retirement commits under
+    the audit lock, so none comes between this read and the commit."""
+    state_sent = connection.execute(
+        "SELECT s.state, d.retired_at IS NOT NULL FROM hub.session s JOIN hub.device d ON d.id = s.device_id"
+        " WHERE s.id = %s",
+        (request.session_id,),
+    )
     device_sent = device_row.sent(connection, device) if request.type == SUBAGENT_REQUEST else None
     marks.refuse_operation(connection, task.id)
-    state = cast(tuple[str], state_sent.fetchone())[0]
+    state, retired = cast(tuple[str, bool], state_sent.fetchone())
+    if retired:
+        raise HubError("key_revoked")
     if device_sent is not None:
         device_row.keep(device_sent())
     return state

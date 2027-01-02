@@ -645,7 +645,8 @@ Keep this order; the checks pause for the 5 minutes of step 4 and for nothing el
    Delete what is left in `/var/agent-ci/registry` and revoke those tokens at Docker Hub (the strip check of "Build rule" above).
    The key is never copied or moved to the hub, which has one of its own ([ADR-1759](../adr/1759-one-github-app-for-dfx-agent.md) section 5).
 7. **Alerts**: remove the directory of the metrics uninstall kept, `/var/agent-ci/metrics`, or its file `agent_ci.prom` in the exporter's directory; else the rule `ci-controller-stale` reports the controller that is gone.
-8. **Switch the device off**: `agent-platform device pause --device <id>`, wait until it carries no session, then `agent-platform device retire --device <id> --reason <text>` ([device-certification.md](device-certification.md)).
+8. **Switch the device off**: `agent-platform device retire --device <id> --reason <text>` ([device-certification.md](device-certification.md)), also while it is online and carries sessions: each task moves to another device.
+   To let the running work end there first, `agent-platform device pause --device <id>` and wait until it carries no session.
 
 **The way back**, until step 6: put the kept configuration back and run `install` with the values of section 2.
 The hub falls silent with the first question of the controller.

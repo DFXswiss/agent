@@ -6,6 +6,8 @@ sessions end also when no other device can take them), ADR-075 addendum 11 (the 
 to the pause) and the projections of the platform log (`device_certify` and `device_decertify` leave a retired device
 as it is).
 Behind the feature switch `device_retirement` (ADR-906 §11).
+Amended by [ADR-5845](5845-a-device-is-retired-online-or-offline.md) (2027-01-02): a device is retired online or offline, and an admin of the organization that owns it may retire it too.
+§2 and, in the contract, C2 (the right, check 7, the error `409`, the effects, the answer), C8, C9, C10 and C11 apply as amended there.
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-62](../KONZEPT.md#e-62), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
@@ -124,9 +126,7 @@ control over what may connect to it, the same reach as the pause; it reads and d
 An org admin keeps the org's own way for its devices ("Unpair", `member remove`), which already removes a device
 completely.
 
-Only an **offline** device can be retired (`409 conflict`, reason `device_online`): the order is for devices that
-will not come back, and a running device is ended by its owner (`agent-runner uninstall`), by the root's
-`decertify` or by the org's `remove`, which each also tear the device down.
+Superseded by [ADR-5845](5845-a-device-is-retired-online-or-offline.md): until then only an **offline** device could be retired (`409 conflict`, reason `device_online`), and only by a platform operator.
 
 ### 3. What the hub does itself
 

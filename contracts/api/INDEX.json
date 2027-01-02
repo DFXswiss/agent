@@ -5905,7 +5905,8 @@
       "section": "4.11",
       "auth": "browser",
       "rights": [
-        "platform:operator"
+        "platform:operator",
+        "org:admin"
       ],
       "path_params": {
         "device": "uuid"

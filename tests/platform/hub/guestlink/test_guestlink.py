@@ -254,6 +254,25 @@ def test_a_newer_enrolled_link_of_the_vm_supersedes_the_older(bench: Bench) -> N
     assert [(item["link"], item["state"]) for item in found] == [(newer.link, "live")]
 
 
+def test_the_links_of_a_retired_device_end_with_it(bench: Bench) -> None:
+    """ADR-5845: no VM of a retired device reports or signs in any more; another device's VMs do."""
+    guest, unused = bench.enrolled(), bench.linked("wvm-00000007")
+    elsewhere = bench.enrolled("wvm-00000008", client=bench.other_client)
+    assert bench.guest_client.post(HEALTH, json=guest.health_body(bench.hub)).status_code == 200
+    with bench.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "UPDATE hub.device SET state = 'removed', retired_at = %s, retired_by = %s, retire_reason = 'gone'"
+            " WHERE id = %s",
+            (bench.hub.clock(), bench.world.user().id, bench.device.id),
+        )
+    refused = bench.guest_client.post(HEALTH, json=guest.health_body(bench.hub))
+    assert (refused.status_code, refused.json()["error"]) == (401, "key_revoked")
+    assert bench.rows("SELECT seq FROM hub.guest_link WHERE id = %s::uuid", guest.link) == [(1,)]
+    late = bench.guest_client.post(ENROLL, json=unused.enroll_body())
+    assert (late.status_code, late.json()["error"]) == (404, "not_found")
+    assert bench.guest_client.post(HEALTH, json=elsewhere.health_body(bench.hub)).status_code == 200
+
+
 def test_a_link_older_than_its_age_bound_reports_no_more(bench: Bench) -> None:
     guest = bench.enrolled()
     bench.hub.clock.advance(store.LINK_AGE_MAX.total_seconds() - 1)

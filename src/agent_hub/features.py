@@ -49,7 +49,8 @@ LOCAL = "local"
 ENVIRONMENTS = ("dev", "stg", "prd", LOCAL)
 WORK_MANAGEMENT = "work_management"
 DEVICE_RETIREMENT = "device_retirement"
-"""A platform operator retires a device that will not return (ADR-1006): the route of `agent_hub.platform.retire`."""
+"""A platform operator, or an admin of the organization that owns it, retires a device for good (ADR-1006, ADR-5845):
+the route of `agent_hub.platform.retire`."""
 REPO_OVERVIEW = "repo_overview"
 """The central repository overview (ADR-1035)."""
 WORKSPACE_USAGE = "workspace_usage"

@@ -201,9 +201,9 @@ def store(context: Any) -> int:
         if changed:
             values = {"devices": list(changed), "waiting": [json.dumps(value) for value in changed.values()]}
             stored = {str(row[0]) for row in connection.execute(STORE_SQL, values).fetchall()}
-        orgs, readers = _audience(connection, stored)
+        viewers = device_viewers(connection, stored)
         next_change = _next_change(connection, [decided for _, _, decided in rows], now)
-    announce({device: changed[device] for device in sorted(stored)}, orgs, readers)
+    announce({device: changed[device] for device in sorted(stored)}, viewers)
     if len(stored) < len(changed):
         _begin_in(GATHER_SECONDS)
     elif next_change is not None:
@@ -211,25 +211,38 @@ def store(context: Any) -> int:
     return len(stored)
 
 
-def _audience(connection: Connection, devices: Collection[str]) -> tuple[dict[str, list[UUID]], list[UUID]]:
-    """The organizations that list each of the devices, and the people who read the platform overview."""
+@dataclass(frozen=True)
+class Viewers:
+    """Whose open pages show some devices: the organizations that list each of them, by its ID, and the people who read
+    the platform overview."""
+
+    orgs: Mapping[str, list[UUID]]
+    readers: list[UUID]
+
+
+NOBODY = Viewers({}, [])
+
+
+def device_viewers(connection: Connection, devices: Collection[str]) -> Viewers:
+    """Whose open pages show the devices: the audience of a frame about a device (`announce`, and
+    `agent_hub.platform.retire.announce`)."""
     from agent_hub.platform.fleet import ADMIN_ROLES  # noqa: PLC0415 - the overview shows this module's figures
 
-    orgs: dict[str, list[UUID]] = {}
     if not devices:
-        return orgs, []
+        return NOBODY
+    orgs: dict[str, list[UUID]] = {}
     for device, org in connection.execute(ORGS_SQL, (sorted(devices),)).fetchall():
         orgs.setdefault(str(device), []).append(org)
-    return orgs, [row[0] for row in connection.execute(READERS_SQL, (list(ADMIN_ROLES),)).fetchall()]
+    return Viewers(orgs, [row[0] for row in connection.execute(READERS_SQL, (list(ADMIN_ROLES),)).fetchall()])
 
 
-def announce(values: Mapping[str, Mapping[str, Any]], orgs: Mapping[str, list[UUID]], readers: list[UUID]) -> None:
+def announce(values: Mapping[str, Mapping[str, Any]], viewers: Viewers) -> None:
     """Send the stored values to the open pages that show them (after the commit)."""
     for device, value in values.items():
         frame = {"device_id": device, "operations_waiting": dict(value)}
-        for org in orgs.get(device, []):
+        for org in viewers.orgs.get(device, []):
             publish(Audience("org", org), FRAME, frame)
-        for user in readers:
+        for user in viewers.readers:
             publish(Audience("user", user), FRAME, frame)
 
 

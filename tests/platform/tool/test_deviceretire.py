@@ -1,9 +1,9 @@
-"""`agent-platform device retire` and the retired devices of `device list` (ADR-1006 C1, C2, C6, C10): a platform
-operator retires an offline device through `POST /v1/platform/devices/{device}/retire`; the arguments are checked
+"""`agent-platform device retire` and the retired devices of `device list` (ADR-1006 C1, C2, C6, C10, ADR-5845): a
+device is retired through `POST /v1/platform/devices/{device}/retire`, online or offline; the arguments are checked
 before the hub is asked, the hub's switch `features.device_retirement` of `GET /v1/config` before the route is, the
-hub's refusals are passed on (an online device as `device_online`), an answer that does not fit the contract is not
-taken, and the result names what a key holder still owes (`next`). The device list leaves a retired device out and
-shows an admin the owed removal of a retired org device."""
+hub's refusals are passed on, an answer that does not fit the contract is not taken, and the result counts the sessions
+and VMs the retirement ended and names what a key holder still owes (`next`). The device list leaves a retired device
+out and shows an admin the owed removal of a retired org device."""
 
 from __future__ import annotations
 
@@ -64,6 +64,8 @@ def org_answer(device: str, by: str, org: str, *, changed: bool = True, owed: bo
         "kind": "org",
         "owner_org": org,
         "owed": {"platform_decertify": False, "org_removal": [org] if owed else []},
+        "sessions": 3 if changed else 0,
+        "vms": 2 if changed else 0,
     }
 
 
@@ -75,6 +77,8 @@ def platform_answer(device: str, by: str, *, owed: bool = True) -> dict[str, Any
         "kind": "platform",
         "owner_org": None,
         "owed": {"platform_decertify": owed, "org_removal": []},
+        "sessions": 0,
+        "vms": 0,
     }
 
 
@@ -205,21 +209,14 @@ def test_the_hubs_refusals_are_passed_on(tool: Tool, hub: HubFake, account: User
     assert "reason" not in shown
 
 
-def test_an_online_device_is_refused_as_device_online(tool: Tool, hub: HubFake, account: User) -> None:
+def test_an_older_hub_sends_no_counts(tool: Tool, hub: HubFake, account: User) -> None:
+    """A hub from before ADR-5845: the counts are unknown, not 0."""
     device = uuid7()
-    hub.features = {"device_retirement": True}
-    hub.hooks[route(device)] = answering(409, {"error": "conflict", "detail": {"reason": "device_online"}})
+    answer = org_answer(device, account.id, uuid7())
+    del answer["sessions"], answer["vms"]
+    hub.hooks[route(device)] = answering(200, answer)
     shown = retire(tool, device)
-    assert (shown["error"], shown["hub_error"], shown["status"], shown["reason"]) == (
-        "hub_refused",
-        "conflict",
-        409,
-        "device_online",
-    )
-    assert "only an offline device" in shown["next"]
-    # the same reason under another code is not the online refusal
-    hub.hooks[route(device)] = answering(400, {"error": "request_invalid", "detail": {"reason": "device_online"}})
-    assert "reason" not in retire(tool, device)
+    assert (shown["ok"], shown["sessions"], shown["vms"]) == (True, None, None)
 
 
 def test_a_network_error_stays_what_it_is(
@@ -262,6 +259,10 @@ def wrong_answers(device: str, by: str, org: str) -> list[tuple[str, dict[str, A
         ("org device owes a decertification", {**good, "owed": {**owed, "platform_decertify": True}}),
         ("org device owed in another org", {**good, "owed": {**owed, "org_removal": [uuid7()]}}),
         ("org device owed twice", {**good, "owed": {**owed, "org_removal": [org, org]}}),
+        ("sessions below 0", {**good, "sessions": -1}),
+        ("sessions null", {**good, "sessions": None}),
+        ("sessions a flag", {**good, "sessions": True}),
+        ("VMs not whole", {**good, "vms": 1.5}),
         ("platform device with an owner", {**platform, "owner_org": org}),
         ("platform device owes a removal", {**platform, "owed": {"platform_decertify": True, "org_removal": [org]}}),
     ]

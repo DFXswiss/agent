@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChunkUnavailable } from '../../src/core/assets/integrity';
 import { withEntry } from '../../src/core/log/state';
 import { VerifiedLog } from '../../src/core/log/verify';
+import { applyFrame } from '../../src/core/net/frames';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setLog } from '../../src/core/store/slices/orgs';
 import { setProfile } from '../../src/core/store/slices/me';
@@ -73,6 +74,25 @@ function outdatedAnswer(device: string, vms: readonly { readonly upgrade: Record
   const first = vms.slice(0, count).map((vm) => ({ ...vm, upgrade: shown(vm.upgrade, count) }));
   return most === null ? answer(first) : { ...answer(first), outdated_total: vms.length, members: [] };
 }
+
+const RETIRED = { at: '2026-12-12T10:15:30.123Z', by: '01930003-0000-7000-8000-000000000009', reason: 'broken' };
+
+/** A row of the hub's device list with its retirement mark (null: not retired). */
+const hubDevice = (id: string, retired: unknown) => ({
+  device_id: id,
+  kind: 'org',
+  state: retired === null ? 'active' : 'removed',
+  online: false,
+  last_seen_at: null,
+  agent_version: '0.1.0',
+  capacity: { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, pool_ready: 0 },
+  capacity_low: false,
+  capacity_reasons: [],
+  memory_use: { used_mib: 0, budget_mib: 1, share: 0, short: false, low_below_mib: 0.1 },
+  load: null,
+  assigned_wgs: [],
+  retired,
+});
 
 const at = [
   { path: '/o/:org/workgroups', element: <WorkgroupsScreen /> },
@@ -873,24 +893,8 @@ describe('workgroup screen', () => {
   it('leaves a retired device out of the device counts and the device choices (ADR-1006 C6)', async () => {
     const { w, one } = await wgWorld({ private: true });
     const { dev1, pdev } = w.others;
-    const retired = { at: '2026-12-12T10:15:30.123Z', by: '01930003-0000-7000-8000-000000000009', reason: 'broken' };
-    const device = (id: string, mark: unknown) => ({
-      device_id: id,
-      kind: 'org',
-      state: mark === null ? 'active' : 'removed',
-      online: false,
-      last_seen_at: null,
-      agent_version: '0.1.0',
-      capacity: { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, pool_ready: 0 },
-      capacity_low: false,
-      capacity_reasons: [],
-      memory_use: { used_mib: 0, budget_mib: 1, share: 0, short: false, low_below_mib: 0.1 },
-      load: null,
-      assigned_wgs: [],
-      retired: mark,
-    });
     w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({
-      devices: [device(dev1.id, retired), device(pdev.id, null)],
+      devices: [hubDevice(dev1.id, RETIRED), hubDevice(pdev.id, null)],
     }));
     mount(w, at, `/o/${w.org}/workgroups`);
     const row = (wg: string) => screen.getAllByTestId('workgroups.item').find((item) => item.dataset.wg === wg)!;
@@ -909,6 +913,50 @@ describe('workgroup screen', () => {
     await waitFor(() => expect(w.client.of(`GET /v1/orgs/${w.org}/devices`)).toHaveLength(2));
     await act(async () => undefined);
     expect(within(row(one)).getByTestId('workgroups.item.devices')).toHaveTextContent(/^0\b/);
+  });
+
+  it.each([
+    ['device_retired', (id: string): unknown => ({ device_id: id })],
+    ['resync', (): unknown => ({ reason: 'buffer_overflow' })],
+  ])('counts a device another person retired no more at once on the frame %s', async (type, data) => {
+    const { w, one } = await wgWorld();
+    const { dev1 } = w.others;
+    let mark: unknown = null;
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({ devices: [hubDevice(dev1.id, mark)] }));
+    for (const wg of [one, w.world.defaultWg])
+      w.client.on(`GET /v1/workgroups/${wg}`, () => ({ devices: [], placement: null }));
+    mount(w, at, `/o/${w.org}/workgroups`);
+    const row = () => screen.getAllByTestId('workgroups.item').find((item) => item.dataset.wg === one)!;
+    const reads = () => w.client.of(`GET /v1/workgroups/${one}`).length;
+    await waitFor(() => expect(w.client.of(`GET /v1/orgs/${w.org}/devices`)).toHaveLength(1));
+    await act(async () => undefined);
+    expect(within(row()).getByTestId('workgroups.item.devices')).toHaveTextContent(/^1\b/);
+    const before = reads();
+    mark = RETIRED;
+    act(() => void applyFrame(w.store, type, data(dev1.id), 0));
+    await waitFor(() => expect(within(row()).getByTestId('workgroups.item.devices')).toHaveTextContent(/^0\b/));
+    // the workgroup's own devices and VMs are read again as well
+    expect(reads()).toBe(before + 1);
+  });
+
+  it('drops the outdated VMs of a device another person retired from their list page at once', async () => {
+    const { w, one } = await wgWorld();
+    const upgrade = {
+      golden_version: 'g2',
+      golden_built_at: '2026-11-25T10:00:00.000Z',
+      state: 'waiting',
+      holds: [],
+      sessions: [],
+      status: 'moves',
+      without_state: [],
+    };
+    let vms = [{ vm_id: 'vm-aaaaaaaa', state: 'stopped', sessions: 0, upgrade }];
+    w.client.on(`GET /v1/workgroups/${one}`, (_body, target) => outdatedAnswer(w.others.dev1.id, vms, String(target)));
+    mount(w, at, `/o/${w.org}/workgroups/${one}/vms`);
+    expect(await screen.findByTestId('workgroups.vms.item')).toBeInTheDocument();
+    vms = [];
+    act(() => void applyFrame(w.store, 'device_retired', { device_id: w.others.dev1.id }, 0));
+    expect(await screen.findByTestId('workgroups.vms.empty')).toBeVisible();
   });
 
   it('hides nothing while the device list cannot be read', async () => {

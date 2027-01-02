@@ -4,7 +4,7 @@
 // whose quiet link leads here: the hub's pages of these entries alone (`core/monitoring/unassigned.ts`), read on while
 // the list is scrolled, with the same rows and charts as below the open card of a device on the page "Devices"
 // (`tree.ts`, `rows.tsx`). Live: the `metrics` frames of the org's channel reach the loaded entries through the store
-// (`showEntities`); the loaded pages are read again every `POLL_MS`. The hub gives the newest or the oldest first
+// (`showEntities`); the loaded pages are read again when a device was retired, after a reconnect and every `POLL_MS`. The hub gives the newest or the oldest first
 // (`useHubView`): the VMs by their creation, then the sessions by their last activity. The search covers the IDs and
 // the names of an entry and of its opened rows; the titles are sealed, so the browser searches them.
 import '../../../core/i18n/lazy/monitoring';
@@ -17,6 +17,7 @@ import { FullListPage } from '../../calm/FullListPage';
 import { Info } from '../../calm/Info';
 import { ListFailed } from '../../calm/ReadState';
 import { type AskedView, useHubView } from '../../calm/useHubView';
+import { useRetirements } from '../../hooks/useDeviceRound';
 import { useFreshReload } from '../../hooks/useFreshReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -38,7 +39,7 @@ function useUnassigned(org: string, { view, took }: AskedView) {
     (before: string | null) => loadUnassigned(app.tasks, org, before, LIMIT, view).then(took),
     [app, org, view, took],
   );
-  const pages = usePagedList(read, entryKey, turn);
+  const pages = usePagedList(read, entryKey, turn + useRetirements(app.store));
   const { rows } = pages;
   useEffect(() => showEntities(app.store, org, rows === null ? null : loadedEntities(rows)), [app, org, rows]);
   useEffect(() => () => showEntities(app.store, org, null), [app, org]);

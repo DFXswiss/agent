@@ -1952,7 +1952,7 @@ def judge_start(
             if not occupancy.try_alone(db):
                 raise Held
             with without_audit_lock(db):
-                return _under_lock(
+                answer = _under_lock(
                     db,
                     device,
                     req,
@@ -1964,8 +1964,26 @@ def judge_start(
                     placed=placed,
                     key=key,
                 )
+            _hold_target(db, key)
+            return answer
     except psycopg.errors.LockNotAvailable as met:
         raise Held from met
+
+
+TARGET_SQL = (
+    "SELECT d.retired_at IS NOT NULL FROM hub.work_start w JOIN hub.device d ON d.id = w.target"
+    " WHERE w.session_id=%s AND w.ticket=%s AND w.caller=%s AND w.kind=%s AND w.closed_at IS NULL FOR SHARE OF d"
+)
+"""The device an open ticket was granted on, its row held in share mode until the commit (`_hold_target`)."""
+
+
+def _hold_target(db: room.Connection, key: tuple[Any, ...]) -> None:
+    """The last step of a judgement: no start is granted on a device that was retired since the judgement read it
+    (ADR-5845, `agent_hub.scheduler.occupancy`, "A device that is retired meanwhile"). `Held` when it was, so the
+    savepoint takes the grant back and the worker judges the start again without that device."""
+    row = db.execute(TARGET_SQL, key).fetchone()
+    if row is not None and row[0]:
+        raise Held
 
 
 def _under_lock(

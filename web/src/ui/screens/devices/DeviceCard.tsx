@@ -23,6 +23,7 @@ import '../../../core/i18n/lazy/device-card';
 import { deviceSection } from '../../../core/calm/collapse';
 import { type MonitoredDevice, netRates } from '../../../core/monitoring/overview';
 import { capacityDetails, type DeviceRow, type HubDevice, runnerBelow } from '../../../core/org/devices';
+import type { Retired } from '../../../core/platform/fleet';
 import { Disclosure } from '../../calm/Disclosure';
 import { Info } from '../../calm/Info';
 import { useNow } from '../../countdown/useNow';
@@ -50,7 +51,10 @@ export type Open =
   | { readonly kind: 'unpair'; readonly row: DeviceRow }
   | { readonly kind: 'assign-org'; readonly row: DeviceRow }
   | { readonly kind: 'unassign-org'; readonly row: DeviceRow }
-  | { readonly kind: 'unassign'; readonly row: DeviceRow; readonly wg: string };
+  | { readonly kind: 'unassign'; readonly row: DeviceRow; readonly wg: string }
+  | { readonly kind: 'retire'; readonly row: DeviceRow }
+  // what the hub answered to the retirement of a device, under the name the page showed
+  | { readonly kind: 'retired'; readonly name: string; readonly result: Retired };
 
 /** What a card shows besides its device: the viewer's rights, the workgroup names, the dialog opener (one object for
  *  the list, so a row compares by identity). */
@@ -58,6 +62,8 @@ export interface CardContext {
   readonly admin: boolean;
   /** The user may give devices to the whole organization (admin holding the current `OK`). */
   readonly toOrg: boolean;
+  /** The user may retire the organization's own devices (an admin, while the hub offers the retirement; ADR-5845). */
+  readonly retire?: boolean;
   readonly names: ReadonlyMap<string, string>;
   readonly onOpen: (open: Open) => void;
   /** The page of the device: the first VMs always follow the card, which has no drill-down to them of its own. */
@@ -341,9 +347,10 @@ export function DeviceCard({ card }: { readonly card: CardRow }) {
 type T = (key: string, params?: Record<string, string>) => string;
 
 /** The admin's actions on a device (its row menu): assign to a workgroup or the organization, rename, and the
- *  destructive ones - remove from the organization or a workgroup, unpair. None for a member who is no admin. */
+ *  destructive ones - remove from the organization or a workgroup, unpair, and retire one of the organization's own
+ *  devices for good, online or offline. None for a member who is no admin. */
 export function deviceActions(t: T, row: DeviceRow, context: CardContext): RowMenuItem[] {
-  const { admin, toOrg, names, onOpen } = context;
+  const { admin, toOrg, retire, names, onOpen } = context;
   const wgName = (wg: string) => names.get(wg) ?? t('devices.wg.unnamed');
   const items: RowMenuItem[] = [];
   if (admin) {
@@ -391,6 +398,15 @@ export function deviceActions(t: T, row: DeviceRow, context: CardContext): RowMe
       danger: true,
       testId: 'devices.item.unpair',
     });
+    // a platform device is the platform operator's to retire (the page of the device in the platform overview)
+    if (retire === true && row.kind === 'org')
+      items.push({
+        id: 'retire',
+        label: t('devices.retire.open'),
+        onSelect: () => onOpen({ kind: 'retire', row }),
+        danger: true,
+        testId: 'devices.item.retire',
+      });
   }
   return items;
 }

@@ -119,6 +119,10 @@
           "data": "ws/sse/device_waiting.json"
         },
         {
+          "type": "device_retired",
+          "data": "ws/sse/device_retired.json"
+        },
+        {
           "type": "org_models",
           "data": "ws/sse/org_models.json"
         }

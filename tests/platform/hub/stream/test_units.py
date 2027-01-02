@@ -967,6 +967,35 @@ def test_an_older_connection_that_is_accepted_late_ends_itself_and_not_the_newer
     asyncio.run(body())
 
 
+def test_a_device_retired_before_its_socket_is_registered_keeps_no_connection(
+    hub: HubHarness, emitted: Emitted, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-5845: the presence row is committed, the socket is not registered yet, and the closing hint of the
+    retirement finds none. The connection ends by itself and is never served."""
+
+    async def body() -> None:
+        door = _Door(hub, emitted, monkeypatch)
+
+        def retire() -> None:
+            with hub.pool.connection() as connection, connection.transaction():
+                connection.execute("UPDATE hub.device SET state = 'removed' WHERE id = %s", (door.device,))
+                assert presence.end(connection, door.device, hub.clock())
+
+        async def retired() -> None:
+            await asyncio.to_thread(retire)
+            assert door.service.devices == {}
+            door.service._deliver(Published(Audience("device", door.device), "decertified", {}))
+
+        upgrade = _Upgrade(retired)
+        await asyncio.wait_for(door.connect(upgrade), 20)  # a served one would stay until `door.leave`
+        assert upgrade.closed == [1008]
+        assert door.service.devices == {}
+        assert not door.online()
+        assert door.told() == [CAME]  # its end is the retirement's to announce (`platform.routes`)
+
+    asyncio.run(body())
+
+
 def test_a_device_that_became_unusable_after_the_gate_is_refused(
     hub: HubHarness, live: LiveHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:

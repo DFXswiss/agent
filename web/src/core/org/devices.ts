@@ -11,9 +11,9 @@
 // (`pages.ts`); while older pages are not read the rows end with the last device they name (`listedRows`). Labels come from the newest verified
 // `device.profile` event of each device (org scope, `ref` = device, written by an admin).
 //
-// A device a platform operator retired (ADR-1006) carries the mark `retired` in the hub's row: it leaves the list, its
-// counts and its choices (`deviceRows`), and the admins see each retired org device that is still a member as the
-// removal they owe (`retiredOrgDevices`). Display only: the key recipients still come from the verified log.
+// A retired device (ADR-1006, ADR-5845) carries the mark `retired` in the hub's row: it leaves the list, its counts
+// and its choices (`deviceRows`), and the admins see each retired org device that is still a member as the removal they
+// owe (`retiredOrgDevices`). Display only: the key recipients still come from the verified log.
 //
 // Changes (admin only: `device_assign`, `device_unassign` and `remove` are admin entries of the log, 04-crypto.md
 // section 4.7; in a private org the single member is the admin):

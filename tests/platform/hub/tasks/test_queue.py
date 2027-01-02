@@ -664,6 +664,30 @@ def test_a_device_going_offline_notifies_the_authors_of_its_waiting_prompts(desk
         notification_signals.bind(None)
 
 
+def test_a_retired_device_notifies_no_author_that_a_prompt_waits_for_it(desk: Desk) -> None:
+    """ADR-5845: the retirement announces the end of the connection, but the device never returns."""
+    device, writer = desk.scene.device, desk.scene.writer
+    desk.offline(desk.scene.other_device)
+    notification_signals.bind(desk.hub.app.state.hub)
+    try:
+        task, _session = desk.started()
+        first_prompt(desk, task)
+        desk.offline(device)
+        desk.execute(
+            "UPDATE hub.device SET state = 'removed', retired_at = %s, retired_by = %s, retire_reason = 'sold'"
+            " WHERE id = %s",
+            desk.hub.clock(),
+            UUID(writer.id),
+            device.id,
+        )
+        notification_signals.on_presence("device.presence", {"device_id": UUID(device.id), "online": 0})
+        notification_signals.wait()
+        assert _waiting(desk) == []
+    finally:
+        notification_signals.wait()
+        notification_signals.bind(None)
+
+
 def test_a_prompt_of_the_own_agent_is_its_users(desk: Desk) -> None:
     """An agent is never more and never less than its user (11-agent-access.md section 6, ADR-082): the prompt of a
     user's own-identity agent (its author is the agent's ID) is withdrawn by the user and by the agent, a new main

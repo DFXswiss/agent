@@ -3,8 +3,8 @@
 Subscribers of `device.presence` (`device_id`, `online`) and `device.capacity` (`device_id`) from the stream area
 (HUB-07) and of `wraps.stored` (`device_id`, a key reached a device: ADR-075 `keys_pending`) re-run the scheduler
 for the waiting sessions of the device's workgroups, and so does `device.pause` (`device_id`: a platform operator
-opened a closed device again, `agent_hub.platform.pause`). `device.retired` (`device_id`: a platform operator retired
-the device, `agent_hub.platform.retire`, ADR-1006) first runs one pass of the device-failure sweep
+opened a closed device again, `agent_hub.platform.pause`). `device.retired` (`device_id`: the device was retired
+for good, online or offline, `agent_hub.platform.retire`, ADR-1006) first runs one pass of the device-failure sweep
 (`agent_hub.failover.sweep.sweep`: the sessions of a retired device move or end at once) and then queues the same
 re-scheduling. `log.appended` (`org_id`, `seq`) from the orgs area does it
 for the org's workgroups (a `device_assign` makes a device a candidate), and so does `credit.changed` (`org_id`) from

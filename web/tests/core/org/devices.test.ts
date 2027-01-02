@@ -64,7 +64,7 @@ const FIGURES = {
   load: null,
 } as const;
 
-/** The retirement mark of a device a platform operator retired (ADR-1006). */
+/** The retirement mark of a retired device (ADR-1006). */
 const RETIRED = { at: '2026-12-12T10:15:30.123Z', by: '01930003-0000-7000-8000-000000000009', reason: 'broken' };
 
 const hubRow = (id: string, extra: Partial<HubDevice> = {}): HubDevice => ({

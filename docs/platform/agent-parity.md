@@ -1205,7 +1205,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `platform operations [--order] [--search]`
   - State: done
 - Action: platform-device-retire
-  - Screen: screens/platform-fleet (retire an offline device that will not return, for platform operators, at the end of `/platform/fleet/:device`, confirmed with a reason; ADR-1006, feature `device_retirement`)
+  - Screen: screens/platform-fleet (retire a device for good, online or offline, for platform operators, at the end of `/platform/fleet/:device`, confirmed with a reason; the same route and command serve an admin of the organization that owns the device; ADR-1006, ADR-5845, feature `device_retirement`)
   - Command: `device retire --device --reason`
   - State: done
 - Action: task-model-access

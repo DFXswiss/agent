@@ -5,12 +5,15 @@
 import { useEffect, useState } from 'react';
 import { PREVIEW } from '../../core/org/pages';
 import { loadWorkgroupDevices, type WorkgroupDevices } from '../../core/tasks/placement';
+import { useDeviceRound } from '../hooks/useDeviceRound';
 import { useAppEnv } from '../shell/context';
 
 /** What a row of the workgroups and its placement dialog show of `wg` (null while loading or after a failure): the
- *  placement, and of the devices the first ten outdated VMs alone. */
+ *  placement, and of the devices the first ten outdated VMs alone. Read again with `refresh`, when a device was retired
+ *  and after a reconnect of the live channel. */
 export function useWorkgroupDevices(wg: string, refresh = 0): WorkgroupDevices | null {
   const { app } = useAppEnv();
+  const round = useDeviceRound(app.store);
   const [loaded, setLoaded] = useState<{ wg: string; devices: WorkgroupDevices | null } | null>(null);
   useEffect(() => {
     let current = true;
@@ -21,6 +24,6 @@ export function useWorkgroupDevices(wg: string, refresh = 0): WorkgroupDevices |
     return () => {
       current = false;
     };
-  }, [app, wg, refresh]);
+  }, [app, wg, refresh, round]);
   return loaded?.wg === wg ? loaded.devices : null;
 }

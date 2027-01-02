@@ -50,21 +50,23 @@ WebSocket (`agent_hub.stream.ws`) writes the rows:
   the row was taken over or had ended already by `expire`);
 - `expire` (job of this area, every few seconds in every hub process): rows of connections that have not ended and
   whose heartbeat is older than the online window get `disconnected_at` - a hub process that died leaves rows behind, a
-  socket that stopped sending is closed by its own process - and `device.disconnect` is audited.
+  socket that stopped sending is closed by its own process - and `device.disconnect` is audited;
+- `end` (the retirement of a device, `agent_hub.platform.retire`): the row of a connection that has not ended gets
+  `disconnected_at` in the transaction that retires the device, and `device.disconnect` is audited (`audit_end`).
 
-When a device goes offline by `disconnect` or `expire`, `device.offline_since` gets the hub time (only when unset:
-the first moment counts); the failover of ADR-087 measures its deadline from there (`agent_hub.failover`).
+When a device goes offline by `disconnect`, `expire` or `end`, `device.offline_since` gets the hub time (only when
+unset: the first moment counts); the failover of ADR-087 measures its deadline from there (`agent_hub.failover`).
 
 Audit rows carry the device as actor and target and, for org devices, the owning org.
 
-Every change of the online state or of the capacity is announced after the commit as the internal signal
-`device.presence` (`device_id`, `online` 1/0) or `device.capacity` (`device_id`) through `agent_hub.signals`; the
-scheduler (HUB-09) subscribes in `scheduler/signals.py` to re-run placement. A heartbeat whose measurement gives the
-device a fresh load score again (it had none, or one older than `LOAD_FRESH_SECONDS` when the heartbeat is recorded)
-announces `device.capacity` as well, also when the capacity did not change: the device became eligible by it. A
-connection that takes the place of another one while the device is still online changes no online state; it may store
-another runner version, host name or hardware name, so it is announced as `device.renewed` (`device_id`), which the
-operations page follows (ADR-4753). A
+Every change of the online state (the one by `end` by its caller) or of the capacity is announced after the commit as
+the internal signal `device.presence` (`device_id`, `online` 1/0) or `device.capacity` (`device_id`) through
+`agent_hub.signals`; the scheduler (HUB-09) subscribes in `scheduler/signals.py` to re-run placement. A heartbeat whose
+measurement gives the device a fresh load score again (it had none, or one older than `LOAD_FRESH_SECONDS` when the
+heartbeat is recorded) announces `device.capacity` as well, also when the capacity did not change: the device became
+eligible by it. A connection that takes the place of another one while the device is still online changes no online
+state; it may store another runner version, host name or hardware name, so it is announced as `device.renewed`
+(`device_id`), which the operations page follows (ADR-4753). A
 heartbeat that clears an offline time its connect had left (a connect through a hub process of an older release)
 announces `device.presence` as a connect does (`Heartbeat.returned`): for everything that reads the device row the
 device is back by it, and the tasks that depend on the device follow by that event and not by an interval (ADR-4581,
@@ -85,7 +87,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from agent_hub import signals
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AuditRow, hold
 from agent_hub.device import runner_version
 from agent_hub.device.features import MODEL_ACCESS_ORDER, announced, record_features
 from agent_hub.device.host_name import record_host
@@ -242,7 +244,7 @@ def _audit(connection: Connection, action: str, device_id: UUID, now: datetime) 
         target_id=str(device_id),
         detail=CHANNEL_DETAIL,
     )
-    append_audit(connection, row)
+    hold(connection, row)  # at once, but for the retirement, which appends all its rows together
 
 
 def _fresh(last_heartbeat_at: datetime | None, now: datetime, window: int) -> bool:
@@ -468,6 +470,28 @@ def disconnect(connection: Connection, device_id: UUID, instance: str, connected
     went_offline(connection, [device_id], now)
     _audit(connection, "device.disconnect", device_id, now)
     return True
+
+
+def end(connection: Connection, device_id: UUID, now: datetime) -> bool:
+    """End whatever connection of the device has not ended, fresh or not, for a caller that holds the device row
+    (`agent_hub.platform.retire`): the row gets `disconnected_at` and the device its offline time. True when a row
+    ended; the caller then audits it with `audit_end` after its other row locks, because that takes the audit lock, and
+    announces the change after its commit (`announce_presence`). The socket of that connection finds its row ended and
+    audits and announces nothing (`disconnect`), so both happen once."""
+    ended = connection.execute(
+        "UPDATE hub.device_presence SET disconnected_at = %s WHERE device_id = %s AND disconnected_at IS NULL"
+        " RETURNING 1",
+        (now, device_id),
+    ).fetchone()
+    if ended is None:
+        return False
+    went_offline(connection, [device_id], now)
+    return True
+
+
+def audit_end(connection: Connection, device_id: UUID, now: datetime) -> None:
+    """The audit row `device.disconnect` of a connection ended by `end`."""
+    _audit(connection, "device.disconnect", device_id, now)
 
 
 def went_offline(connection: Connection, device_ids: Sequence[UUID], now: datetime) -> None:

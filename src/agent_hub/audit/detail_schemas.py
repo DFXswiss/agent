@@ -841,6 +841,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "kind": [{"type": "string", "enum": ["platform", "org"]}],
             "state_before": [{"type": "string", "enum": ["pending_certification", "active", "decertified"]}],
+            "sessions": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
             "vms": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
             "requests": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
             "dfx_keys": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],

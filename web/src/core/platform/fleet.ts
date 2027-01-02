@@ -923,12 +923,13 @@ export function mergeNames(parts: readonly KnownNames[]): KnownNames {
 
 export const NO_NAMES: KnownNames = { orgs: new Map(), workgroups: new Map(), members: new Map(), devices: new Map() };
 
-// --- retirement (ADR-1006) ---
+// --- retirement (ADR-1006, ADR-5845) ---
 //
-// A platform operator retires a device that will never return: `POST /v1/platform/devices/{device}/retire` with the
-// reason and the device ID again as `confirm`. Only an offline device can be retired (`409 conflict` with the reason
-// `device_online`, read here as the code `device_online`). The answer names what the hub cannot sign itself (`owed`):
-// the platform root's decertification of a platform device, or the removal of an org device by an admin of its org.
+// A platform operator retires any device for good, an admin of an organization the devices that organization owns:
+// `POST /v1/platform/devices/{device}/retire` with the reason and the device ID again as `confirm`. Whether the device
+// is online is no condition: the hub ends its connection. The answer counts the sessions and VMs that were on the
+// device and names what the hub cannot sign itself (`owed`): the platform root's decertification of a platform device,
+// or the removal of an org device by an admin of its org.
 
 /** The feature switch of the retirement (`GET /v1/config`, `features`). */
 export const DEVICE_RETIREMENT = 'device_retirement';
@@ -963,6 +964,10 @@ export interface Retired {
   readonly kind: 'platform' | 'org';
   readonly owner_org: string | null;
   readonly owed: RetireOwed;
+  /** The sessions that had not ended on the device when it was retired (absent from an older hub). */
+  readonly sessions?: number;
+  /** The VMs of the device the retirement ended (absent from an older hub). */
+  readonly vms?: number;
 }
 
 function owedOf(value: unknown): RetireOwed | null {
@@ -971,12 +976,14 @@ function owedOf(value: unknown): RetireOwed | null {
   return { platform_decertify: value.platform_decertify, org_removal: value.org_removal };
 }
 
-/** The answer of the retirement when it is well-formed, else null. */
+/** The answer of the retirement when it is well-formed, else null; the counts may be absent (an older hub). */
 export function readRetired(body: unknown): Retired | null {
   if (!isRecord(body) || !isText(body.device_id) || typeof body.changed !== 'boolean') return null;
   if (!isDeviceRetirement(body.retired) || (body.kind !== 'platform' && body.kind !== 'org')) return null;
   const owed = owedOf(body.owed);
   if (!isTextOrNull(body.owner_org) || owed === null) return null;
+  const { sessions, vms } = body;
+  if (!(sessions === undefined || count(sessions)) || !(vms === undefined || count(vms))) return null;
   return {
     device_id: body.device_id,
     changed: body.changed,
@@ -984,31 +991,19 @@ export function readRetired(body: unknown): Retired | null {
     kind: body.kind,
     owner_org: body.owner_org,
     owed,
+    ...(sessions !== undefined && { sessions }),
+    ...(vms !== undefined && { vms }),
   };
 }
 
 /**
- * Retires `device` for good with the operator's reason; the hub's answer. A refusal keeps its code (`forbidden`,
- * `not_found`, `request_invalid`), an online device is `device_online`, an answer that is malformed or names another
- * device is `unavailable`.
+ * Retires `device` for good with the person's reason; the hub's answer. A refusal keeps its code (`forbidden`,
+ * `not_found`, `request_invalid`), an answer that is malformed or names another device is `unavailable`.
  */
 export async function retireDevice(client: Client, device: string, reason: string): Promise<Retired> {
-  let body: unknown;
-  try {
-    body = await client.request('POST', `/v1/platform/devices/${encodeURIComponent(device)}/retire`, {
-      body: { reason, confirm: device },
-    });
-  } catch (error) {
-    if (
-      error instanceof HubError &&
-      error.code === 'conflict' &&
-      isRecord(error.detail) &&
-      error.detail.reason === 'device_online'
-    ) {
-      throw new HubError('device_online', error.status, error.detail);
-    }
-    throw error;
-  }
+  const body = await client.request('POST', `/v1/platform/devices/${encodeURIComponent(device)}/retire`, {
+    body: { reason, confirm: device },
+  });
   const retired = readRetired(body);
   if (retired === null || retired.device_id !== device) throw new HubError('unavailable', 200);
   return retired;

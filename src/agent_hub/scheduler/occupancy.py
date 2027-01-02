@@ -81,6 +81,21 @@ takes no placement lock (`agent_hub.operations.children.create_child`) and never
 runs meanwhile counts without it, exactly as if it had committed right before the registration; every later one counts
 it. A session that resumes on its own device chooses no room and takes no placement lock either.
 
+**A device that is retired meanwhile** (ADR-5845). A retirement (`agent_hub.platform.retire`) locks the device row,
+marks it `removed` and takes the audit lock right before its commit; it takes no placement lock. So:
+
+- a placement under the audit lock reads after that lock whether its candidates are still active (`next_turn`,
+  `agent_hub.scheduler.load.refreshed`): no retirement commits before it does, and a later one leaves its sweep a
+  session it sees;
+- a placement of the second or third kind holds no audit lock, so it holds the row of the chosen device in share mode
+  as well: that of a waiting session or a CI check after the decision and before its first write (`hold_device`), the
+  judgement of a work start as its last step (`agent_hub.capacity.starts._hold_target`). A retirement that came first is
+  seen there, and the work is decided again; one that comes later waits for the commit and then counts the session. A
+  CI check, a run or a work VM placed before the retirement leaves the device as it leaves one that stays offline.
+
+The wait for that row is the last kind of wait named above: it ends after the transaction's `lock_timeout`, so a
+retirement that holds the row and waits for the audit lock closes no circle with it.
+
 **Completions and changing eligibility** need no bookkeeping of their own: a session that ended (`stopped`, `failed`,
 `suspended`) leaves `OCCUPYING`, a build that ended leaves `BUILD_STATES`, and a device that is not eligible is no
 candidate; every placement counts anew from the database.
@@ -323,11 +338,33 @@ TURN_SEQUENCE = "hub.placement_turn"
 that reads it (`next_turn`), so an equal state that comes back - all work ended - gets the next turn, not the same."""
 
 
-def next_turn(connection: Connection) -> int:
-    """The decision's round (module docstring, "Ties"): the next value of `TURN_SEQUENCE`. Read once per decision,
-    under the placement lock (`agent_hub.scheduler.load.refreshed`)."""
-    row = connection.execute(f"SELECT nextval('{TURN_SEQUENCE}')").fetchone()
-    return int(row[0]) if row is not None else -1
+_TURN = (
+    f"SELECT nextval('{TURN_SEQUENCE}'),"
+    " ARRAY(SELECT d.id::text FROM hub.device d WHERE d.id = ANY(%s::uuid[]) AND d.state <> 'active')"
+)
+
+
+def next_turn(connection: Connection, device_ids: Sequence[str]) -> tuple[int, frozenset[str]]:
+    """The decision's round (module docstring, "Ties"): the next value of `TURN_SEQUENCE`, and the devices of the
+    decision that are no longer active ("A device that is retired meanwhile"). Read once per decision, under the
+    placement lock (`agent_hub.scheduler.load.refreshed`)."""
+    row = connection.execute(_TURN, (list(device_ids),)).fetchone()
+    return (-1, frozenset()) if row is None else (int(row[0]), frozenset(row[1]))
+
+
+class DeviceGone(Exception):
+    """The chosen device is no longer active (`hold_device`): the caller rolls the step back and decides again."""
+
+
+_HOLD_DEVICE = "SELECT 1 FROM hub.device WHERE id = %s AND state = 'active' FOR SHARE"
+
+
+def hold_device(connection: Connection, device_id: str) -> None:
+    """Hold the chosen device as active to the commit of the placement (module docstring, "A device that is retired
+    meanwhile"); `DeviceGone` when it is not. Waits at most the `lock_timeout` of the transaction
+    (`psycopg.errors.LockNotAvailable`), so only in one that set it (`lock_alone`, `audit.chain.brief_audit_lock`)."""
+    if connection.execute(_HOLD_DEVICE, (device_id,)).fetchone() is None:
+        raise DeviceGone
 
 
 def round_of(units: Iterable[int], turns: Iterable[int]) -> int:

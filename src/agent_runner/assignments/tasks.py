@@ -14,8 +14,9 @@ shows its `device_decertify` halts at step 2 (`decertified`). This task watches 
 
 The teardown holds the engine's lock, and the gate step `revoked` (order 5, `assignments/reconcile.py`) halts every
 later run, so a revoked device neither interleaves a reconcile run with the teardown nor rebuilds keys, sessions or
-VMs afterwards. The `decertified` hint (registered by the reconcile area) wakes the engine.
-The task ends at once on a device that is not enrolled.
+VMs afterwards. Once the teardown is done the push and the WebSocket end as well (`SyncRuntime.revoked`,
+`sync.tasks`): the hub's refusal is final, and nothing of this device would be taken any more. The `decertified` hint
+(registered by the reconcile area) wakes the engine. The task ends at once on a device that is not enrolled.
 """
 
 from __future__ import annotations
@@ -48,9 +49,12 @@ async def probe(context: Any) -> bool:
 
 async def _revoke(context: Any, engine: Any, reason: str) -> None:
     """The teardown with the engine to itself (`Engine.exclusive`): no part of a reconcile run (session starts, wraps,
-    catch-up) interleaves, and the gate step halts every later run."""
+    catch-up) interleaves, and the gate step halts every later run. Afterwards the push and the WebSocket end."""
     async with engine.exclusive():
         await teardown.revoke(context, reason)
+    sync = runtime(context)
+    assert sync is not None  # the engine exists only on an enrolled device
+    sync.revoked.set()
 
 
 async def run_revocation(context: Any) -> None:

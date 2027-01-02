@@ -106,6 +106,47 @@ def test_types_without_dedupe_are_accepted_without_slot(ops: Ops) -> None:
     assert ops.desk.rows("SELECT count(*) FROM hub.dedupe_slot") == [(0,)]
 
 
+# --- a retired device (ADR-5845) --------------------------------------------------------------------------------------
+
+
+def _retire(ops: Ops) -> None:
+    """The mark of a retirement, as `agent_hub.platform.retire` stores it."""
+    ops.desk.execute(
+        "UPDATE hub.device SET state = 'removed', retired_at = %s, retired_by = %s, retire_reason = 'gone'"
+        " WHERE id = %s",
+        ops.hub.clock(),
+        ops.scene.writer.id,
+        ops.device.id,
+    )
+
+
+def test_a_retired_device_registers_nothing(ops: Ops) -> None:
+    _task, session = ops.session()
+    ops.decide(session)  # the same request of the device before its retirement
+    before = ops.desk.rows("SELECT count(*) FROM hub.operation")
+    _retire(ops)
+    refused = ops.register(ops.request(session))
+    assert (refused.status_code, refused.json()) == (401, {"error": "key_revoked"})
+    assert ops.desk.rows("SELECT count(*) FROM hub.operation") == before == [(1,)]
+
+
+def test_a_registration_the_gate_let_in_before_the_retirement_is_refused(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The retirement commits between the signature gate and the registration's read under the audit lock."""
+    _task, session = ops.session()
+    original = register_module._held_tasks
+
+    def retired_first(*args: Any, **named: Any) -> Any:
+        _retire(ops)
+        return original(*args, **named)
+
+    monkeypatch.setattr(register_module, "_held_tasks", retired_first)
+    refused = ops.register(ops.request(session))
+    assert (refused.status_code, refused.json()) == (401, {"error": "key_revoked"})
+    assert ops.desk.rows("SELECT count(*) FROM hub.operation") == [(0,)]
+
+
 # --- H1 ---------------------------------------------------------------------------------------------------------------
 
 

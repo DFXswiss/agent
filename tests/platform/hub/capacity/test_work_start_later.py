@@ -1135,6 +1135,41 @@ def test_the_worker_tries_again_while_a_request_opens_the_ticket(scene: Moves, k
     assert found.row("target IS NOT NULL") == (True,)
 
 
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_device_retired_during_the_judgement_gets_no_start(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """ADR-5845: the retirement commits after the judgement chose the device and before its commit. The judgement is
+    taken back whole, and the next one never grants that device."""
+    found = start(scene, kind)
+    with scene.desk.hub.pool.connection() as db, db.transaction():
+        opens(scene, db, found)
+    judged = starts._under_lock
+    gone: list[Any] = []
+
+    def retired_meanwhile(db: Any, *args: Any, **rest: Any) -> dict[str, Any]:
+        answer = judged(db, *args, **rest)
+        chosen = db.execute("SELECT target FROM hub.work_start WHERE session_id = %s", (found.session,)).fetchone()
+        gone.append(chosen[0])
+        scene.desk.execute(
+            "UPDATE hub.device SET state = 'removed', retired_at = %s, retired_by = %s, retire_reason = 'gone'"
+            " WHERE id = %s",
+            scene.now(),
+            scene.desk.scene.writer.id,
+            chosen[0],
+        )
+        return answer
+
+    with monkeypatch.context() as patched:
+        patched.setattr(starts, "_under_lock", retired_meanwhile)
+        assert judged_late(scene, found) == "row"
+    assert len(gone) == 1
+    assert gone[0] is not None
+    assert (found.row("target"), placements(scene)) == ((None,), [])
+    judged_late(scene, found)
+    assert found.row("target")[0] != gone[0]
+
+
 def test_a_ticket_opened_between_the_two_looks_of_the_worker_is_judged(
     scene: Moves, monkeypatch: pytest.MonkeyPatch
 ) -> None:

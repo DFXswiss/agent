@@ -8,12 +8,16 @@
   (`kind_not_allowed`) and the stream goes on.
 - `ws`: keeps the device WebSocket connected (`WsClient.run`).
 
-Both end at once on a device that is not enrolled yet.
+Both end at once on a device that is not enrolled yet, and for good once the device is revoked (`SyncRuntime.revoked`,
+set by the task `revocation` after its teardown, `assignments.tasks`): the hub refuses every connection and every push
+of its key from then on, so a retry every 30 s would only ask it again for ever (`runner.sync revoked task=<name>`). A
+revoked device enrolls again and starts a new daemon; what its outbox still holds stays there.
 """
 
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Coroutine
 from typing import Any
 
 import psycopg
@@ -67,11 +71,25 @@ async def purge_recordings(context: Any, sync: SyncRuntime) -> int | None:
     return removed
 
 
-async def run_sync(context: Any) -> None:
-    sync = runtime(context)
-    if sync is None:
-        _line(context, "not_enrolled task=sync")
+async def until_revoked(context: Any, sync: SyncRuntime, name: str, work: Coroutine[Any, Any, None]) -> None:
+    """Run `work` to its end, or until the device is revoked: then it is cancelled and awaited (module docstring). Its
+    own failure propagates as before."""
+    task = asyncio.ensure_future(work)
+    revoked = asyncio.ensure_future(sync.revoked.wait())
+    try:
+        await asyncio.wait({task, revoked}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        ended = task.done()
+        for item in (task, revoked):
+            item.cancel()
+        await asyncio.gather(task, revoked, return_exceptions=True)
+    if ended:
+        task.result()
         return
+    _line(context, f"revoked task={name}")
+
+
+async def _push(context: Any, sync: SyncRuntime) -> None:
     await purge_recordings(context, sync)
     listener = asyncio.ensure_future(listen(context, sync.pusher))
     try:
@@ -81,12 +99,20 @@ async def run_sync(context: Any) -> None:
         await asyncio.gather(listener, return_exceptions=True)
 
 
+async def run_sync(context: Any) -> None:
+    sync = runtime(context)
+    if sync is None:
+        _line(context, "not_enrolled task=sync")
+        return
+    await until_revoked(context, sync, "sync", _push(context, sync))
+
+
 async def run_ws(context: Any) -> None:
     sync = runtime(context)
     if sync is None:
         _line(context, "not_enrolled task=ws")
         return
-    await sync.ws.run(context.stopping)
+    await until_revoked(context, sync, "ws", sync.ws.run(context.stopping))
 
 
 TASKS = [TaskSpec("sync", run_sync), TaskSpec("ws", run_ws)]

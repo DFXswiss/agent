@@ -1,6 +1,6 @@
-// U-WEB-core-platform-retire: retiring a device that will not return (ADR-1006 C2, C9) - the operator right from the
-// verified platform log, the hub's reason rule, the request `POST /v1/platform/devices/{device}/retire` with `confirm`,
-// the checked answer with what is owed, the refusals (an online device as `device_online`) and the root's command.
+// U-WEB-core-platform-retire: retiring a device for good, online or offline (ADR-1006 C2, C9; ADR-5845) - the operator
+// right from the verified platform log, the hub's reason rule, the request `POST /v1/platform/devices/{device}/retire`
+// with `confirm`, the checked answer with its counts and what is owed, the refusals and the root's command.
 import { describe, expect, it, vi } from 'vitest';
 import { VerifiedPlatformLog } from '../../../src/core/log/platform';
 import { pairKey } from '../../../src/core/log/state';
@@ -19,14 +19,16 @@ import {
 } from '../../../src/core/platform/fleet';
 import REQUEST from '../../../../contracts/api/platform-device-retire.request.json';
 import retiredNull from '../../../../contracts/fixtures/api/platform-device-retire.response/invalid/retired-null.json';
+import sessionsNegative from '../../../../contracts/fixtures/api/platform-device-retire.response/invalid/sessions-negative.json';
 import withoutOwed from '../../../../contracts/fixtures/api/platform-device-retire.response/invalid/without-owed.json';
 import orgDevice from '../../../../contracts/fixtures/api/platform-device-retire.response/valid/org-device.json';
 import platformRepeat from '../../../../contracts/fixtures/api/platform-device-retire.response/valid/platform-device-repeat.json';
+import withCounts from '../../../../contracts/fixtures/api/platform-device-retire.response/valid/with-counts.json';
 import { orgWorld } from '../org/world';
 import { DEVICE, OPERATOR_ID, ORG, retiredJson } from './fleet-fixtures';
 
-const VALID: Readonly<Record<string, unknown>> = { orgDevice, platformRepeat };
-const INVALID: Readonly<Record<string, unknown>> = { retiredNull, withoutOwed };
+const VALID: Readonly<Record<string, unknown>> = { orgDevice, platformRepeat, withCounts };
+const INVALID: Readonly<Record<string, unknown>> = { retiredNull, sessionsNegative, withoutOwed };
 
 const client = (answer: () => unknown) => ({ request: vi.fn(async () => answer()) });
 
@@ -92,6 +94,15 @@ describe('the answer', () => {
     expect(readRetired({ ...platform, extra: 1 })).toEqual(platform);
   });
 
+  it('reads the counts of the sessions and VMs, each only when the hub sends it', () => {
+    expect(readRetired(retiredJson({ sessions: 3, vms: 0 }))).toEqual(retiredJson({ sessions: 3, vms: 0 }));
+    expect(readRetired(retiredJson({ vms: 2 }))).toEqual(retiredJson({ vms: 2 }));
+    for (const bad of [-1, 1.5, '3', null]) {
+      expect(readRetired(retiredJson({ sessions: bad }))).toBeNull();
+      expect(readRetired(retiredJson({ vms: bad }))).toBeNull();
+    }
+  });
+
   it('refuses every malformed part', () => {
     for (const bad of [
       null,
@@ -145,22 +156,16 @@ describe('retireDevice', () => {
     await expect(retireDevice(other, DEVICE, 'x')).rejects.toMatchObject({ code: 'unavailable' });
   });
 
-  it('reads an online device as device_online and keeps every other refusal', async () => {
+  it('keeps every refusal as it is', async () => {
     const refuse = (error: unknown) =>
       client(() => {
         throw error;
       });
-    const online = new HubError('conflict', 409, { reason: 'device_online' });
-    await expect(retireDevice(refuse(online), DEVICE, 'x')).rejects.toMatchObject({
-      code: 'device_online',
-      status: 409,
-      detail: { reason: 'device_online' },
-    });
     for (const error of [
       new HubError('conflict', 409, { reason: 'something_else' }),
-      new HubError('conflict', 409, null),
-      new HubError('forbidden', 403, { reason: 'device_online' }),
+      new HubError('forbidden', 403),
       new HubError('not_found', 404),
+      new HubError('request_invalid', 400),
       new Error('offline'),
     ]) {
       await expect(retireDevice(refuse(error), DEVICE, 'x')).rejects.toBe(error);
