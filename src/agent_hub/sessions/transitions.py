@@ -402,10 +402,10 @@ def record_all(
     `agent_hub.tasks.completion.complete_all`): the transitions and the session rows written in one statement each, the
     audit rows appended together in the order of the steps (with `audits` handed to the caller, which appends them in
     its own order, with `keeps` kept for the next append of a `chain.held` block), the `session` frames read together.
-    What only some transitions need - an orchestrator that ends, a restore ordered again, the children on other devices - runs per step in their order. With `derive` each task is
-    derived once after all of its steps: a closed task only refreshes its attention record (`refresh_task`), so the
-    records of every closed task are refreshed together (`attention.refresh_all`); `derive` False leaves the derivation
-    to the caller."""
+    What only some transitions need - an orchestrator that ends, a restore ordered again, the children on other
+    devices - runs per step in their order. With `derive` each task is derived once after all of its steps: a closed
+    task only refreshes its attention record (`refresh_task`), so the records of every closed task are refreshed
+    together (`attention.refresh_all`); `derive` False leaves the derivation to the caller."""
     if not steps:
         return
     sessions = [each.session.id for each in steps]
@@ -455,24 +455,7 @@ def record_all(
         models = {
             cast(UUID, row[0]): (cast(str | None, row[1]), cast(str | None, row[2])) for row in updating.fetchall()
         }
-        written = []
-        for each in steps:
-            model_access, model_id = models[each.session.id]
-            detail: dict[str, Any] = {"reason": each.reason, "model_access": model_access}
-            if each.state != FAILED:
-                detail["model_id"] = model_id
-            written.append(
-                audit_row(
-                    actor,
-                    f"session.{each.state}",
-                    each.task,
-                    each.received_at,
-                    detail=detail,
-                    session_id=each.session.id,
-                    device_id=each.session.device_id,
-                    target=("session", each.session.id),
-                )
-            )
+        written = [_audit_of(each, actor, *models[each.session.id]) for each in steps]
         if audits is not None:
             audits.extend(written)
         elif keeps:
@@ -493,14 +476,36 @@ def record_all(
     mac_store.end_holds(connection, sessions=ended, reason=mac_store.SESSION_ENDED, at=steps[-1].received_at)
     _rested(steps, effects)
     if derive:
-        last = {each.task.id: each for each in steps}  # each task with its last step, in the order of their first
-        closed = [found.task.id for found in last.values() if found.task.state == CLOSED]
-        turns = frozenset(each.session.id for each in steps if _turn_ends(each.session, each.state, each.reason))
-        for found in last.values():
-            if found.task.state != CLOSED:
-                refresh_task(connection, found.task, found.received_at, actor, effects, turns_ended=turns)
-        if closed:
-            attention.refresh_all(connection, closed, steps[-1].received_at, effects)
+        _derive(connection, steps, actor, effects)
+
+
+def _audit_of(entry: Step, actor: Actor, model_access: str | None, model_id: str | None) -> AuditRow:
+    """The audit row of one transition, with the model the session has after it."""
+    detail: dict[str, Any] = {"reason": entry.reason, "model_access": model_access}
+    if entry.state != FAILED:
+        detail["model_id"] = model_id
+    return audit_row(
+        actor,
+        f"session.{entry.state}",
+        entry.task,
+        entry.received_at,
+        detail=detail,
+        session_id=entry.session.id,
+        device_id=entry.session.device_id,
+        target=("session", entry.session.id),
+    )
+
+
+def _derive(connection: Connection, steps: Sequence[Step], actor: Actor, effects: Effects) -> None:
+    """Derive each task of the steps once (`record_all`)."""
+    last = {each.task.id: each for each in steps}  # each task with its last step, in the order of their first
+    closed = [found.task.id for found in last.values() if found.task.state == CLOSED]
+    turns = frozenset(each.session.id for each in steps if _turn_ends(each.session, each.state, each.reason))
+    for found in last.values():
+        if found.task.state != CLOSED:
+            refresh_task(connection, found.task, found.received_at, actor, effects, turns_ended=turns)
+    if closed:
+        attention.refresh_all(connection, closed, steps[-1].received_at, effects)
 
 
 def _turn_ends(session: SessionRow, state: str, reason: str | None) -> bool:
@@ -608,6 +613,20 @@ def _refused(session: SessionRow, state: str, result: str, *, ahead: bool) -> bo
     return result == REFUSED or (ahead and state == FAILED and result == ALLOWED and session.state not in STARTUP)
 
 
+def _task_of(connection: Connection, session_id: UUID | str, *, owner: bool) -> UUID:
+    """The task of a session (`not_found` without one); with `owner` the task's owner is locked as well, in the order
+    of the login's write: audit lock, owner, then the task."""
+    found = connection.execute(
+        "SELECT s.task_id, t.owner_id FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s",
+        (session_id,),
+    ).fetchone()
+    if found is None:
+        raise HubError("not_found")
+    if owner:
+        model_retry.lock_owner(connection, found[1])
+    return cast(UUID, found[0])
+
+
 def apply(
     connection: Connection,
     session_id: UUID | str,
@@ -659,15 +678,7 @@ def apply(
         raise HubError("request_invalid")
     checked = check_reason(state, reason)
     if task_id is None or state == FAILED:
-        found = connection.execute(
-            "SELECT s.task_id, t.owner_id FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s",
-            (session_id,),
-        ).fetchone()
-        if found is None:
-            raise HubError("not_found")
-        task_id = cast(UUID, found[0])
-        if state == FAILED and checked in model_kinds.REASONS:
-            model_retry.lock_owner(connection, found[1])  # audit lock, owner, then the task, as the login's write
+        task_id = _task_of(connection, session_id, owner=state == FAILED and checked in model_kinds.REASONS)
     with connection.pipeline():  # in this order: the audit lock, the task, the session
         locking, holding = lock_tasks_sent(connection, [task_id]), lock_session_sent(connection, session_id)
     task, session = locking()[task_id], cast(SessionRow, holding())

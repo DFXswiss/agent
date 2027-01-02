@@ -77,6 +77,7 @@ from agent_hub.registry import (
     DECISION_FIELDS,
     JOBS,
     KEY_RESOLVERS,
+    OPERATION_DECISION_FIELDS,
     ROUTERS,
     SESSION_DECISION_FIELDS,
     RegistryError,
@@ -166,6 +167,9 @@ def configure_registries(config: HubConfig) -> None:
     device_state.configure()
     device_decisions.configure(DECISION_FIELDS)
     device_decisions.configure(SESSION_DECISION_FIELDS)
+    # the fields of a registration's answer: read under the audit lock, so the first registration of a process looked
+    # through every area with every writer of the hub behind it (ADR-5802)
+    device_decisions.configure(OPERATION_DECISION_FIELDS)
     operation_limits.configure()
 
 

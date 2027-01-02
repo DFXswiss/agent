@@ -219,8 +219,9 @@ from agent_runner.sync.seal import Sealer, check_draft
 TARGET = "/v1/device/operations"
 ANSWER_TARGET = "/v1/device/operations/answer"
 """Where the decision of a registration is asked for that the hub answered `queued` (ADR-5802)."""
-ASK_EVERY_S = 0.25
-"""The pause between two asks; the hub holds an ask for a moment itself."""
+ASK_FIRST_S, ASK_MOST_S = 0.25, 1.0
+"""The pause before the first ask and the longest one: each is twice the one before, so the devices that wait at a
+loaded hub add little to its load. The hub holds an ask for a moment itself."""
 INVALID_TYPE = "invalid.type"
 CHILD_TYPES = frozenset({"subagent.request", "subagent.instruct"})
 """The types whose `triggered_by` becomes the person of a child's instruction (module docstring)."""
@@ -1194,8 +1195,10 @@ class Registrar:
                 raise
             # a hub put back to a version before `later`; a body it refuses for another reason is refused again
             return await self.client.request("POST", TARGET, dict(body))
+        pause = ASK_FIRST_S
         while _queued(answer) and self.clock() < deadline:
-            await self.sleep(min(ASK_EVERY_S, max(0.0, deadline - self.clock())))
+            await self.sleep(min(pause, max(0.0, deadline - self.clock())))
+            pause = min(ASK_MOST_S, 2 * pause)
             try:
                 answer = await self.client.request("POST", ANSWER_TARGET, {"operation_id": operation_id})
             except HubRefusal as exc:

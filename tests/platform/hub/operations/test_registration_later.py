@@ -61,11 +61,15 @@ def test_the_failure_of_a_registration_is_the_answer_of_the_ask(monkeypatch: pyt
     monkeypatch.setattr(later, "HOLD_SECONDS", 0.0)
 
     async def scene() -> None:
+        ends = asyncio.Event()
+
         async def registered() -> dict[str, Any]:
+            await ends.wait()
             raise ValueError("refused")
 
         device, operation = UUID(new_id()), new_id()
         assert await later.answered(device, operation, asyncio.create_task(registered())) == {"queued": operation}
+        ends.set()
         with pytest.raises(ValueError, match="refused"):
             await later.ask(device, operation)
         await later.stop()
@@ -90,10 +94,14 @@ def test_an_answer_is_held_for_a_while_and_then_forgotten(monkeypatch: pytest.Mo
     device, operation = UUID(new_id()), new_id()
 
     async def scene() -> None:
+        ends = asyncio.Event()
+
         async def registered() -> dict[str, Any]:
+            await ends.wait()
             return {"state": "accepted"}
 
         assert "queued" in await later.answered(device, operation, asyncio.create_task(registered()))
+        ends.set()
         assert await later.ask(device, operation) == {"state": "accepted"}
         async with asyncio.timeout(LIMIT):
             while later._ACCEPTED:

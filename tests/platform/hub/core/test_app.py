@@ -37,6 +37,7 @@ from agent_hub.operations import limits as operation_limits
 from agent_hub.registry import (
     DECISION_FIELDS,
     DEVICE_STATE_SECTIONS,
+    OPERATION_DECISION_FIELDS,
     SESSION_DECISION_FIELDS,
     RegistryError,
     discover,
@@ -283,7 +284,8 @@ def test_the_build_discovers_the_registries_of_the_device_state(
     monkeypatch.setattr(device_decisions, "_registered", {})
     create_app(hub_config, pool=hub_pool, clock=clock, jobs=[], run_jobs=False)
     assert device_state._state["sections"] == device_state.collect(discover(DEVICE_STATE_SECTIONS))
-    for point in (DECISION_FIELDS, SESSION_DECISION_FIELDS):
+    # those of a registration's answer as well: it reads them under the audit lock (ADR-5802)
+    for point in (DECISION_FIELDS, SESSION_DECISION_FIELDS, OPERATION_DECISION_FIELDS):
         assert device_decisions._registered[point.module] == device_decisions.collect(discover(point), point)
 
 

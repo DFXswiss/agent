@@ -31,12 +31,14 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import gc
 import json
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import traceback
 from collections import Counter, defaultdict
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -80,6 +82,14 @@ class Figures:
         self.under: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(lambda: [0, 0.0]))
         self.took = threading.local()
         self.lock = threading.Lock()
+        self.now_held: dict[int, list[Any]] = {}
+        """By thread: the owner of the running hold and the end of its last statement."""
+        self.stops: list[Any] = []
+        """What stopped the hub's own code (`watch`): a collection of the garbage collector, a stall of the whole
+        process with the time it computed meanwhile, and the stack of a thread that held the lock without a
+        statement."""
+        self.reads: list[list[float]] = []
+        """Every state read: its time from its first statement to its end, its statements' time, and their number."""
 
     def attach(self, _server: Any) -> None:
         from agent_hub.audit.chain import AUDIT_LOCK
@@ -101,6 +111,19 @@ class Figures:
             elif getattr(self.took, "since", None) is not None:
                 self.took.line.append(((now - self.took.since) * 1000, ms, text[:70]))
             ended = text.startswith(("COMMIT", "ROLLBACK")) and "TO SAVEPOINT" not in text
+            if getattr(self.took, "since", None) is not None:
+                self.now_held[threading.get_ident()] = [name, now]
+                if ended:
+                    self.now_held.pop(threading.get_ident(), None)
+            if name == f"GET {STATE}":
+                if getattr(self.took, "read", None) is None:
+                    self.took.read = [now - seconds, 0.0, 0]
+                self.took.read[1] += ms
+                self.took.read[2] += 1
+                if ended:
+                    begun, took, number = self.took.read
+                    self.reads.append([(now - begun) * 1000, took, number])
+                    self.took.read = None
             with self.lock:
                 found = self.statements.setdefault(name, [0, 0, 0.0, ""])
                 found[0] += 1
@@ -137,7 +160,36 @@ class Figures:
         timing.TimedCursor.execute = executed  # type: ignore[method-assign]
         timing.TIMINGS.request = requested  # type: ignore[method-assign]
         timing.TIMINGS.statement = done  # type: ignore[method-assign]
+        gc.callbacks.append(self.collected)
         threading.Thread(target=self.run, daemon=True).start()
+        threading.Thread(target=self.watch, daemon=True).start()
+
+    def collected(self, step: str, info: Json) -> None:
+        """A collection that took at least 20 ms; no other thread runs the hub's code meanwhile."""
+        if step == "start":
+            self.collecting = time.perf_counter()
+        elif (ms := (time.perf_counter() - self.collecting) * 1000) >= 20:
+            self.stops.append([ms, f"collection of generation {info['generation']}"])
+
+    def watch(self) -> None:
+        """Every 10 ms: a stall of this thread of at least 100 ms, and the stack of a thread that holds the audit lock
+        and ended no statement for 60 ms."""
+        seen: set[tuple[int, float]] = set()
+        while True:
+            before, computed = time.perf_counter(), time.process_time()
+            time.sleep(0.01)
+            now = time.perf_counter()
+            if (ms := (now - before) * 1000) >= 100:
+                own = (time.process_time() - computed) * 1000
+                self.stops.append([ms, f"stall of the process, {own:.0f} ms of it computing"])
+            for thread, (name, ended) in list(self.now_held.items()):
+                if now - ended < 0.06 or (thread, ended) in seen:
+                    continue
+                seen.add((thread, ended))
+                frame = sys._current_frames().get(thread)
+                if frame is not None:
+                    found = [f"{Path(one.filename).name}:{one.lineno} {one.name}" for one in traceback.extract_stack(frame)]
+                    self.stops.append([(now - ended) * 1000, f"{name}: " + " < ".join(reversed(found[-14:]))])
 
     @staticmethod
     def spin(stop: threading.Event) -> None:
@@ -154,6 +206,8 @@ class Figures:
             self.holds.clear()
             self.longest.clear()
             self.under.clear()
+            self.stops.clear()
+            self.reads.clear()
         before, started = base.usage(), time.perf_counter()
         spinning = [threading.Thread(target=self.spin, args=(stop,), daemon=True) for _ in range(order["busy"])]
         for thread in spinning:
@@ -171,6 +225,8 @@ class Figures:
                 "statements": {name: list(value) for name, value in self.statements.items()},
                 "holds": {name: list(value) for name, value in self.holds.items()},
                 "longest": dict(self.longest),
+                "stops": list(self.stops),
+                "reads": list(self.reads),
                 "under": {name: {text: list(one) for text, one in value.items()} for name, value in self.under.items()},
             }
         part = result.with_suffix(".part")
@@ -303,11 +359,12 @@ def drive(reporters: list[Reporter], seconds: float, *, later: list[str]) -> Non
         """The answer of a call, asked for until it is there; None after a refusal, which is counted."""
         found = client.post(path, json={**body, "later": True} if name in later else body, auth=one.auth)
         one.answers[f"{name} {found.status_code}"] += 1
-        key = None
+        key, pause = None, ASK_S
         while found.status_code == 200 and "queued" in found.json():
             one.answers[f"{name} queued"] += 1
             key = found.json()["queued"]
-            time.sleep(ASK_S)
+            time.sleep(pause)
+            pause = min(1.0, 2 * pause)  # as the runner does
             asked = {"push" if path == OUTBOX else "operation_id": key}
             found = client.post(f"{path}/answer", json=asked, auth=one.auth)
         if found.status_code != 200:
@@ -417,6 +474,13 @@ def report(title: str, busy: int, found: Json, reporters: list[Reporter]) -> Non
             waits = [(end - before, ms, text) for before, (end, ms, text) in zip(ends, line, strict=False)]
             for gap, ms, text in sorted(waits, key=lambda one: -one[0])[:6]:
                 print(f"- {gap:.0f} ms to the end of a statement of {ms:.0f} ms: `{text}`")
+    stops = sorted(found["stops"], key=lambda one: -one[0])
+    print(f"\nWhat stopped the hub's own code, {len(stops)} times, the longest:\n")
+    for ms, what in stops[:12]:
+        print(f"- {ms:.0f} ms: {what}")
+    print("\n| State reads, the slowest: from the first statement to the end | Of it statements | Number |\n|---|---|---|")
+    for took, statements, number in sorted(found["reads"], reverse=True)[:8]:
+        print(f"| {took:.0f} | {statements:.0f} | {number:.0f} |")
     answers: Counter[str] = Counter()
     for one in reporters:
         answers.update({name: count for name, count in one.answers.items() if "(s)" not in name})
