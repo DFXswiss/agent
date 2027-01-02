@@ -135,7 +135,10 @@ Decision:
    A `ci.check`, a prompt, a task field and every unknown kind still stand only beside events.
 3. A step may name a result event that stands before it in the same part.
 4. A push with an item whose kind may append an audit row, an event included, and a registration of an operation wait for their turn before they take a thread or a connection (`agent_hub.audit.turns`).
-   At most two such pushes and three registrations run at a time per event loop, the steps of a start sent ahead (next amendment) counted among the registrations; the other calls that take this lock have no turn.
+   At most two such pushes and six registrations run at a time per event loop, the steps of a start sent ahead (next amendment) counted among the registrations.
+   The registrations had three turns until 2027-01-02 (#5533): that let about 86 a minute through, as many as arrived, so a queue never ended.
+   Five reports of a device have two turns of their own since 2027-01-02 (#5504, `agent_hub.http.timing.WRITER_ROUTES`): the involvement in a pull request, its link, its watch, its outcome and the commit of a context.
+   Every other device call that takes this lock has no turn and waits for it with its thread and its connection.
    Any other push begins without a turn, and that one of its items is refused, which leaves an audit row too, shows only while it runs.
    It takes the lock for that row without waiting; while another transaction holds the lock the part is rolled back, and the push gives its thread and its connection back and goes on with that part in its turn.
    The order of the locks is the same there: the rows of the organizations, the audit lock, the scope heads.
