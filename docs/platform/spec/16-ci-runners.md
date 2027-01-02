@@ -3054,8 +3054,12 @@ adopted links once more after the update (migration `0070_adopted_pr_links`), th
 replay by the same session and task (`contexts.store.link_pr`), the runner marks the registration done only once the
 device read answers the body sealed as adopted, and a link sealed as adopted vetoes the links of the same session
 under the older epochs (a rotated epoch gets a link of its own), so no older link of the adopter names a creator either.
-A link of that session under a newer epoch counts: an undecided find registered as adopted that was decided to be the
-session's creation after a key rotation is registered again under the new key.
+A link of that session under a newer epoch counts only where the hub has the session's row as the creator (`opened_as`
+of the device read, `contracts/changes/PR-LINK-OPENED-AS.md`): an undecided find registered as adopted that was decided
+to be the session's creation after a key rotation is registered again under the new key, and later work on the pull
+request (`github.merge_base`) makes a link under the new key as well.
+A link whose session only adopted the pull request or worked on it by the hub's rows names no creator; without that
+answer a link counts unless its session has one sealed as adopted.
 The link of another session that created the pull request still counts (after a key rotation, creator and adopter lie
 under different epochs).
 Until the device that adopted the

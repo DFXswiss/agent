@@ -51,12 +51,13 @@ import psycopg
 import psycopg.errors
 
 from agent_hub.agents import hosted, orchestrator
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AuditRow, append_audit, append_audits
 from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.keys import Principal
 from agent_hub.crypto import agent as agent_format
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, format_time
 from agent_hub.crypto.errors import CryptoError
+from agent_hub.db.arrays import uuid_array
 from agent_hub.errors import HubError
 from agent_hub.profiles.model import ORCHESTRATOR
 
@@ -309,21 +310,22 @@ class Confirmation:
 
 
 def _audit(connection: Connection, action: str, user: UUID, agent_id: UUID, now: datetime, *, remote: bool) -> None:
+    append_audit(connection, _audit_row(action, user, agent_id, now, remote=remote))
+
+
+def _audit_row(action: str, user: UUID, agent_id: UUID, now: datetime, *, remote: bool) -> AuditRow:
     detail: dict[str, Any] = {"agent": str(agent_id)}
     if remote:
         detail["remote"] = True
-    append_audit(
-        connection,
-        AuditRow(
-            at=now,
-            actor_kind="user",
-            actor_id=user,
-            action=action,
-            result="ok",
-            target_kind="agent",
-            target_id=str(agent_id),
-            detail=detail,
-        ),
+    return AuditRow(
+        at=now,
+        actor_kind="user",
+        actor_id=user,
+        action=action,
+        result="ok",
+        target_kind="agent",
+        target_id=str(agent_id),
+        detail=detail,
     )
 
 
@@ -894,13 +896,22 @@ def revoke(connection: Connection, user: UUID, agent_id: UUID, now: datetime, *,
         return False
     if reason not in REVOKED_REASONS:
         raise ValueError("unknown revocation reason")
+    revoke_locked(connection, [(user, agent_id)], now, reason=reason)
+    return True
+
+
+def revoke_locked(connection: Connection, agents: Sequence[tuple[UUID, UUID]], now: datetime, *, reason: str) -> None:
+    """Revoke the `(user, agent)` pairs, whose rows the caller holds locked and not revoked, for `reason`
+    (`REVOKED_REASONS`), with one audit row each in their order: one statement and one append however many they are
+    (ADR-1191), none without a pair. The sealed identity or anchor of each is deleted."""
+    if not agents:
+        return
     connection.execute(
         "UPDATE hub.agent SET state = 'revoked', revoked_at = %s, revoked_reason = %s, bundle_ct = NULL,"
-        " user_ct = NULL, handover_ct = NULL, handover_sig = NULL WHERE id = %s",
-        (now, reason, agent_id),
+        " user_ct = NULL, handover_ct = NULL, handover_sig = NULL WHERE id = ANY(%s::uuid[])",
+        (now, reason, uuid_array(agent_id for _user, agent_id in agents)),
     )
-    _audit(connection, "agent.revoke", user, agent_id, now, remote=False)
-    return True
+    append_audits(connection, [_audit_row("agent.revoke", user, each, now, remote=False) for user, each in agents])
 
 
 def revoke_all(connection: Connection, user: UUID, now: datetime) -> list[UUID]:

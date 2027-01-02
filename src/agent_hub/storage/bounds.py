@@ -748,6 +748,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the first accesses still to be told: the job support.tell_access removes a row with its last notification,"
             " within seconds (ADR-096 section 5, 20261227101518_support_access_due)",
         ),
+        "support_people_due": (
+            "retention",
+            "the organizations still to be told of a change of the support roster: the job support.tell_people removes"
+            " a row with its last organization, within seconds (ADR-096 section 5, 20270102014000_support_people_due)",
+        ),
         "scope_epoch": ("entity", "one per key epoch of a scope"),
         "key_wrap": ("entity", "one per wrapped key of a member and epoch"),
         "task": ("entity", "one per task"),
