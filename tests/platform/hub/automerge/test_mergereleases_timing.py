@@ -358,6 +358,23 @@ def test_the_store_of_what_the_page_shows_is_measured(
     assert released_.fetchone() != (0,)
 
 
+def released_tasks(connection: psycopg.Connection[Any]) -> tuple[list[tuple[UUID, bool]], list[float]]:
+    """The rows of every page of `mergestore._RELEASED_TASKS`, and the seconds of each."""
+    after = mergestore.NOWHERE
+    seen: list[float] = []
+    tasks: list[tuple[UUID, bool]] = []
+    while len(tasks) % mergestore.PAGE == 0:
+        started = time.perf_counter()
+        values = {"after": after, "page": mergestore.PAGE}
+        rows = connection.execute(mergestore._RELEASED_TASKS, values).fetchall()
+        seen.append(time.perf_counter() - started)
+        if not rows:
+            break
+        tasks += rows
+        after = rows[-1][0]
+    return tasks, seen
+
+
 @pytest.mark.timing
 def test_the_pages_an_event_asks_for_are_measured(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
@@ -418,19 +435,8 @@ def test_the_pages_an_event_asks_for_are_measured(
             if name == "every ended one":
                 assert len(durations) == ended // mergestore.PAGE + 1 > 1, "a page of the ended ones is missing"
             tell("merge_releases.asked", f"a page of mergestore, {name}, {case}", list(durations))
-    after = mergestore.NOWHERE
-    seen: list[float] = []
-    tasks: list[tuple[UUID, bool]] = []
     with hub.pool.connection() as connection:
-        while len(tasks) % mergestore.PAGE == 0:
-            started = time.perf_counter()
-            values = {"after": after, "page": mergestore.PAGE}
-            rows = connection.execute(mergestore._RELEASED_TASKS, values).fetchall()
-            seen.append(time.perf_counter() - started)
-            if not rows:
-                break
-            tasks += rows
-            after = rows[-1][0]
+        tasks, seen = released_tasks(connection)
     assert sum(linked for _task, linked in tasks) == LINKED_TASKS + 1
     tell("merge_releases.asked", "mergestore._RELEASED_TASKS, a page", seen)
 
