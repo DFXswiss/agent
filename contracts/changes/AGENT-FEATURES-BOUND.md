@@ -23,3 +23,10 @@ No new route, no new field, no new audit action, no new error code, and no featu
   The hub keeps up to 80 (`MAX_FEATURES`), and `devices[].features`, `extra` (80) and `missing` (160) follow; the fixtures at and over the bound too.
 - A hub of 72 keeps all 72 tokens of today, so hub and runners can be updated in any order.
 - The stored fleet answer keeps its form as before.
+
+## 88 since `log.agent_access` (2027-01-02)
+
+- A fully configured device announces 80 tokens with `log.agent_access` (ADR-4880) beside `notice.checks_unread` and `browser.operate`, so the bound of 80 has no room for a further one.
+  The hub keeps up to 88 (`MAX_FEATURES`), and `devices[].features`, `extra` (88) and `missing` (176) follow; the fixtures at and over the bound too.
+- A hub of 80 keeps all 80 tokens of today, so hub and runners can be updated in any order.
+- The stored fleet answer keeps its form as before.

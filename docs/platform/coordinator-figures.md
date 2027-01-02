@@ -35,7 +35,7 @@ agent-platform wg coordinator-figures --wg <wg_id> --task <task_id> --task <task
   A hand-over is the one exception: the hub leads an open pull request in one task at a time, so a task whose every row about it came after the last one of another task took it over from that one.
   The rows `start` and `closed` do not count for this, because a task writes them without leading the pull request: a task that stays open after the hand-over goes on with `start`.
   The same job ordered once more by the new task is then `repeated` when no session had got it, when its delivery was at least 15 minutes ago, or when it has another cause; before that it is `doubled`, as within one task.
-  It is `doubled` as well when a clean review of that run and head that counts was there already.
+  It is `doubled` as well when the newest review of that run and head until then was clean and counts; a clean one that a later one with defects superseded does not.
   That the hub started a session for the new task does not make it `repeated`, because another session had the job before.
   The first row of the new task follows a job the other task left behind.
   What the new task doubles or loses itself counts as everywhere, and rows of two tasks by turns are no hand-over.
@@ -88,6 +88,7 @@ A figure nothing can be computed for has `count` null and a code in `not_measure
   A run or an attempt begun after the merge changes nothing: the newest one known at the merge counts.
   The hub keeps no time a check run of an earlier attempt began: one last seen after the merge, with a newer run after it, may have been running at the merge, so it is unknown how that check stood.
   A run replaces only one of its own workflow: while the hub does not know the workflow of one of two runs of a name, and the verdict depends on it, it is unknown how that check stood.
+  The same holds while each light workflow without a green run may be the one of a green run whose workflow the hub does not know; each such run stands for one workflow alone.
   Where the hub keeps no longer how a check stood then, the merge is not judged: `skipped` and `permitted` are `not_stored` and `left_out` says how many merges that are.
   A merge that lacked a review without a rule's permission counts as skipped whatever its checks were.
   A clean Review 2 of another model than the hub counts lacks too, when the hub's own record at the merge showed no clean Review 2 of the head.

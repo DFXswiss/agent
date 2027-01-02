@@ -4,6 +4,7 @@ without a connection (`agent_hub.audit.turns`)."""
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -104,33 +105,109 @@ def test_a_cancelled_call_keeps_its_turn_until_its_work_ends() -> None:
 
 def test_the_wait_for_a_turn_counts_under_the_request_that_waited() -> None:
     """The line `hub.slow` names it (`turn_wait_ms`): the wait holds no thread, no connection and no statement, so no
-    other part of the line shows it. The call that had its turn at once waited for none."""
+    other part of the line shows it. The call that had its turn at once counts only the time until its work began.
+
+    No bound of it depends on how fast the machine schedules: the hold is measured from a moment at which the second
+    call waits already, and the first call's wait is compared with the time until its work had begun."""
     found = turns.Turns(1)
     begun, free = threading.Event(), threading.Event()
-    held = 0.2
 
     def first() -> None:
         begun.set()
         free.wait(LIMIT)
 
-    async def call(owner: timing.Owner, work: Callable[[], None]) -> None:
+    async def call(owner: timing.Owner, work: Callable[[], None], entered: asyncio.Event) -> None:
         timing.CURRENT.set(owner)  # a task has a context of its own, as a request has
+        entered.set()  # nothing gives the loop away between here and the begin of the wait in `run`
         await found.run(work)
 
-    async def scene() -> tuple[timing.Owner, timing.Owner]:
+    async def scene() -> tuple[timing.Owner, timing.Owner, float, float]:
         ahead, behind = timing.Owner("POST", "/v1/device/outbox"), timing.Owner("POST", "/v1/device/outbox")
-        one = asyncio.create_task(call(ahead, first))
+        called = time.perf_counter()
+        one = asyncio.create_task(call(ahead, first, asyncio.Event()))
         await asyncio.to_thread(begun.wait, LIMIT)
-        two = asyncio.create_task(call(behind, lambda: None))
-        await asyncio.sleep(held)
+        before_work = time.perf_counter() - called
+        entered = asyncio.Event()
+        two = asyncio.create_task(call(behind, lambda: None, entered))
+        await entered.wait()  # the second call is in `run` and waits: the hold begins only now
+        held = await _slept(0.2)
         free.set()
         await asyncio.gather(one, two)
-        return ahead, behind
+        return ahead, behind, before_work, held
 
-    ahead, behind = asyncio.run(scene())
-    assert behind.turn_wait_seconds >= held
-    assert ahead.turn_wait_seconds < held / 2
+    ahead, behind, before_work, held = asyncio.run(scene())
+    assert behind.turn_wait_seconds >= held > 0
+    assert ahead.turn_wait_seconds <= before_work  # its wait ended before its work began: the hold is not in it
     assert (behind.thread_wait_seconds, behind.pool_wait_seconds) == (0.0, 0.0)  # it is in no other part
+
+
+def test_a_request_cancelled_while_its_work_waits_for_a_turn_names_the_wait_it_had(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The work of a cancelled request is kept and gets its turn later, when the request's line `hub.slow` is written
+    already: the line names the wait up to the request's end, not 0, and the turn adds only the rest. The kept work
+    runs to its end all the same."""
+    found = turns.Turns(1)
+    begun, free = threading.Event(), threading.Event()
+    done: list[str] = []
+    caplog.set_level(logging.WARNING, logger=timing.LOGGER)
+    monkeypatch.setattr(timing, "TIMINGS", timing.Timings())
+    monkeypatch.setattr(timing, "SLOW_SECONDS", 1e-9)
+    clocks: list[timing.RequestClock] = []
+
+    def first() -> None:
+        begun.set()
+        free.wait(LIMIT)
+
+    async def request(entered: asyncio.Event) -> None:
+        clock = timing.begin({"type": "http", "method": "POST"}, time.perf_counter())
+        clocks.append(clock)
+        timing.route_found("/v1/device/outbox", "plain")
+        try:
+            entered.set()  # nothing gives the loop away between here and the begin of the wait in `run`
+            await found.run(lambda: done.append("kept"))
+        finally:
+            clock.finish()
+
+    async def scene() -> tuple[float, float, float, float]:
+        ahead = asyncio.create_task(found.run(first))
+        await asyncio.to_thread(begun.wait, LIMIT)
+        entered = asyncio.Event()
+        created = time.perf_counter()
+        call = asyncio.create_task(request(entered))
+        await entered.wait()
+        held = await _slept(0.05)
+        call.cancel()  # the client leaves while the turn is still held by the call ahead
+        with pytest.raises(asyncio.CancelledError):
+            await call
+        at_the_line = clocks[0].owner.turn_wait_seconds  # the turn is not free yet: what the line was written with
+        assert done == []
+        rest = await _slept(0.05)
+        free.set()
+        await ahead
+        async with asyncio.timeout(LIMIT):  # the kept work of the cancelled request runs
+            while not done or turns._KEPT:
+                await asyncio.sleep(STEP)
+        return held, at_the_line, rest, time.perf_counter() - created
+
+    held, at_the_line, rest, whole = asyncio.run(scene())
+    assert done == ["kept"]
+    [line] = [record.getMessage() for record in caplog.records if record.getMessage().startswith("hub.slow ")]
+    fields = dict(part.split("=", 1) for part in line.split(" ")[1:])
+    assert (fields["route"], fields["status"]) == ("/v1/device/outbox", str(timing.CLIENT_GONE))
+    assert at_the_line >= held > 0
+    assert float(fields["turn_wait_ms"]) == pytest.approx(at_the_line * 1000, abs=0.06)  # the line has one decimal
+    assert float(fields["turn_wait_ms"]) <= float(fields["ms"]) + 0.1  # a wait within the request
+    # the turn it got later added the rest of the wait and nothing twice: all of it lies within the scene
+    assert at_the_line + rest <= clocks[0].owner.turn_wait_seconds <= whole
+    assert (clocks[0].owner._turn_waits, timing.TIMINGS.failures) == ([], 0)
+
+
+async def _slept(seconds: float) -> float:
+    """Sleep `seconds` and answer how long it really was."""
+    since = time.perf_counter()
+    await asyncio.sleep(seconds)
+    return time.perf_counter() - since
 
 
 def test_a_failure_is_the_calls_answer_and_ends_its_turn() -> None:
@@ -268,6 +345,10 @@ def test_a_refused_item_of_a_push_without_a_turn_waits_for_the_audit_lock_only_i
 
 def test_the_turns_leave_half_of_the_device_pool() -> None:
     assert turns.PUSHES.most + turns.REGISTRATIONS.most <= DEVICE_POOL_MAX // 2
+
+
+def test_all_turns_leave_connections_to_the_reads_of_the_devices() -> None:
+    assert turns.PUSHES.most + turns.REGISTRATIONS.most + turns.WRITERS.most <= DEVICE_POOL_MAX - 3
 
 
 def test_many_registrations_behind_the_audit_lock_leave_connections_to_other_calls(

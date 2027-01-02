@@ -56,6 +56,7 @@ from agent_platform import (
     modelcreds,
     modes,
     monitors,
+    operate,
     opssources,
     optimize,
     orgskills,
@@ -72,6 +73,7 @@ from agent_platform import (
     prwho,
     pulls,
     release_overview,
+    release_reviews,
     release_rollout,
     reports,
     repos,
@@ -125,6 +127,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     creds.register,
     identities.register,
     release_overview.register,  # after `deploy`: the group `release`
+    release_reviews.register,
     githubhooks.register,
     githubcapacity.register,  # after `githubhooks`: `github capacity` joins the group `github`
     keywraps.register,
@@ -135,6 +138,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     deviceretire.register,
     testruns.register,
     browser.register,
+    operate.register,  # after `browser`: its commands join that group
     billing.register,
     consumption.register,
     costs.register,

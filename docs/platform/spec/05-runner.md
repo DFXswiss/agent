@@ -660,24 +660,36 @@ Steps (each idempotent):
   A push with a combined `runtime` item names `needs: ["ticks"]` (`03-api.md` §6.1, ADR-062 section 3).
   A hub from before `ticks` refuses it as a whole (`400 request_invalid`) and has no receipt of it.
   The runner then reads the hub's position (`GET /v1/device/state`, `active`; unconfirmed → retried).
-  A combined item up to that position goes without `needs` in the next push and is answered `replayed`, because the hub that stored it had charged it.
+  A combined item up to that position was charged by the hub that stored it and is only compared: it goes without `needs`, alone with a second item under `origin_seq` 2^53 − 1, so the hub refuses the push in any case and stores nothing.
+  `409 origin_seq_gap` with `detail.expected` above the item counts as `replayed` with `acked_through = expected − 1`; otherwise the hub was restored and the runner resends from `expected`, with `needs`.
+  `409 origin_seq_conflict` is a conflict as above.
   One above it is divided (`sync.outbox.divide`, log `runner.sync runtime_divided hub=… items=…`): the first measurement goes under its number, and the row keeps the combined body (`outbox.sealed`).
   The others follow behind the last item in the transaction that stores the hub's acknowledgement of the first (`runtime_rest origin_seq=… items=…`); no other item is renumbered.
   A conflict at a divided item, also in a later process, means that a push still under way stored the combined item behind that position.
-  The item then gets its combined body back (`runtime_undivided origin_seq=…`) and is answered `replayed`, and nothing follows, so its runtime is charged once.
+  The item then gets its combined body back (`runtime_undivided origin_seq=…`) and the runner asks which body the hub has, as below; nothing follows once that is the combined one, so its runtime is charged once.
   A push ends at a divided item, and nothing behind it goes before its answer, because the hub deletes the receipts below its position after an hour and then compares no body.
-  After `replayed` for the first measurement the runner reads the hub's position (unconfirmed → `replayed_unconfirmed`, retried).
+  After `replayed` for the first measurement the hub's position in the same answer (`acked_through`) decides; one read later could be that of a hub restored in between.
   At the item, the others follow; beyond it, the hub has the combined item, which the row gets back, and nothing follows.
-  After an answered push of the same process a conflict is fatal as above; before one, a combined item in conflict may be one whose division a power cut took from the store: before the repair of a lost tail its first measurement is sent, while the store keeps the combined body (`runtime_asked origin_seq=… question=first`).
-  A further conflict is handled like any other.
-  `replayed` with the hub's position at the item proves the first measurement: the item is divided and the others follow.
-  With a position beyond it the receipt may have been deleted since the conflict, so the combined item is sent once more (`question=again`).
-  A conflict proves that the receipt is still there and the first measurement was compared: nothing follows (`runtime_taken origin_seq=… as=first`).
-  A combined item written less than 30 minutes ago that is answered `replayed` by a hub beyond it while a conflict of several items is narrowed is checked with its first measurement in the same way (`question=check`): a conflict proves that the hub has the combined item (`as=combined`).
+  After an answered push of the same process a conflict is fatal as above; before one, a combined item in conflict may be one whose division a power cut took from the store.
+  Before the repair of a lost tail the runner therefore asks which body the hub has, in turn with the first measurement and with the combined item, while the store keeps the combined body (`runtime_asked origin_seq=… question=first|combined`).
+  Each question is only compared as above, so none is ever stored, and a hub that was restored to before the item is resent from `expected`.
+  `replayed` with the hub's position at the item was compared: the combined item is acknowledged; after the first measurement the item is divided and the others follow.
+  Otherwise three answers in a row that agree decide, when at most 10 s lie between the start of each push and the answer to the next (`push.SERIES_S`; a hub that is restored is away for longer); else the runner goes on asking.
+  The time is taken from a clock that goes on while the host sleeps.
+  A hub that answers more slowly is asked until 12 answers in a row agreed (`push.PATIENCE`), with no failed or refused request and no pause above 10 s between an answer and the next push: a hub that is away for longer fails one of them or answers it late.
+  So the first answer, also the one with the hub's position, that comes more than 10 s after the one before starts the count anew; later ones count, because this is how the hub answers.
+  Only when such a hub is restored in just the last of these requests may a late push make the runner give a charged item another number.
+  Three conflicts are a foreign item, and the conflict is handled like any other, when the hub's position comes within 10 s of the start of the last push or those 12 answers agreed; else the runner goes on asking (`position_late origin_seq=…`).
+  A conflict between two `replayed` proves that the receipt is there and the hub has the body that was `replayed`: the item counts as acknowledged and nothing follows (`runtime_taken origin_seq=… as=first|combined`).
+  Three `replayed` from a hub beyond the item prove that the receipt is gone.
+  When the item met a conflict, alone or as one of several, and was written less than 30 minutes ago (the hub keeps a receipt for an hour), the hub never took it, and the conflict is handled like any other; an older one is fatal (`conflict_fatal reason=unproven`).
+  An item that met none counts as acknowledged, whatever its age (`runtime_taken … as=unproven`).
+  A conflict of its first measurement alone is none of the item: mostly the hub has the combined item of a late push, and a foreign item there, which leaves the runtime uncharged, cannot be told from it once the receipt is gone.
+  After a conflict of several items the last number of that push stands in `runner.sync_state` (`outbox_narrowed`) until the conflict is settled: up to it also a later process sends single items, and asks in the same way for a combined one written less than 30 minutes ago that is answered `replayed` by a hub beyond it.
   An older one counts as acknowledged, because its receipt may have gone long before the conflict.
-  `replayed` to either question from a hub whose position is the item was compared and proves the body that was sent.
-  The question stands in `runner.sync_state` (`outbox_asked`), so a restart goes on with it.
-  `replayed` to either question from a hub beyond the item proves that the receipt is gone: an item written less than 30 minutes ago (the hub keeps a receipt for an hour) was never taken by the hub, and the conflict is handled like any other; for an older one it is fatal (`conflict_fatal reason=unproven`).
+  So does every item answered `replayed` without a conflict the runner knows of, also when the answer with a conflict was lost and the receipt went before the next push: a missing receipt alone is no proof that the hub never took the item, because the hub's clock may have been wrong for a while.
+  The number of the item, and whether it met a conflict, stand in `runner.sync_state` (`outbox_asked`), so a later process asks for it as well, from the beginning.
+  When the write of `outbox_asked` or `outbox_narrowed` fails, it is repeated in the transaction of the next push, before anything is sent.
   A power cut that takes the commit which wrote the other measurements, after items behind them were pushed, leaves no proof which of them the hub has: nothing follows, so those not pushed stay uncharged and none is charged twice.
   `status:"rejected"` items are logged and skipped (HOT-44: `runner.sync
   item_rejected origin_seq=… item_kind=… error=<code>`, a `session_transition` also with `from=<the hub's state>
@@ -1553,8 +1565,12 @@ a claim on the VM (`vm/claims.py`; a session start waits for it at most 30 s, §
    It also keeps every resting child, whatever the hub says, while a job the child started runs, or any job runs in a work VM the child's end would delete: its session VM, and the task VM when no other session of the task stays (ADR-093 addendum PR-5102).
    A session that is `stopping` does not stay.
    A job of a session below the child, or in a work VM of one, keeps the child as well, because the child's end ends them too.
+   For a session below it on another device the hub says so: it names the child with `jobs_below` while a job is reported running at any depth below it, and then never with `parent_rests` (ADR-093 addendum PR-5503).
    Once the work VMs answered, the device reads again which of them would go, and asks the ones that came in meanwhile before it ends the child.
-   It asks those work VMs in `rests` and again in `release`, directly before the end; no answer within 5 s and an unreadable answer count as a running job, and the next pass of task `vm-pool` tries again.
+   It asks those work VMs in `rests` and again in `release`, directly before the end; no answer within 5 s for all of them together and an unreadable answer count as a running job, and the next pass of task `vm-pool` tries again.
+   A call that may start a job, and a start of a work VM in flight, count as a running job; the device looks for them after its last wait.
+   From then on a call of a session that goes starts no job (tool error `unavailable`).
+   A task VM that another session leaves while the child is being stopped stays as long as a job runs in it; the slot pass deletes it afterwards (§3.7).
    The device still keeps a named child while an instruction is listed for it or being handed over, and for every reason above that it sees itself.
    Without the field - an older hub, no device state yet - such a child holds the VM as before.
    A resting child does not keep the VM
@@ -1814,6 +1830,7 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   - `stopping` and the instance runs (an interrupted stop) → `running` again (the idle pass decides);
   - a `running` or `stopped` task VM whose task has no active session on the device, or session VM whose session is
     final or unknown → deleted (`session_ended`; the end was missed).
+    After an end for a move of the workgroup VM (§3.6 step 0) it goes only once no job runs in it.
     Log `runner.workvm slot_released workvm_id= state= cause=instance_missing|start_interrupted|not_running|sessions_ended`
     and `slot_settled`.
 - **Sweep** (task `workvm`, every minute after the slot pass; held while the volume of the slot homes is away): rows
@@ -3244,7 +3261,7 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   parent's task - no release, no cut - while such a child is listed in a state other than `idle`, `suspended` or
   final, or has not ended and has a routed instruction its device has neither accepted nor refused while its
   operation is `accepted` or `executing` or runs a job: the child's device reports `jobs`
-  with the child's `session_transition` (03-api.md §6.1) whenever a job starts or ends in one of its work VMs.
+  with the child's `session_transition` (03-api.md §6.1) whenever a job starts or ends in one of its work VMs or in one of a session below it on that device.
 - **Test runs and CI checks of a short device** run on a device with room (13-work-vm.md §12.2a, 16-ci-runners.md
   §18.1 step 5).
 
@@ -5310,7 +5327,7 @@ The owner and an active agent of the owner get the same answer (ADR-106 §3b; th
 check, the open platform browser of a session whose task owner the requester is, or the assigned dedicated Mac of such
 a session, 17-dedicated-mac.md §3) is `failed no_screen`.
 Otherwise:
-`workvm-vnc start` with a one-time password (`failed upstream_error` when it does not start), response
+`workvm-vnc start` with a one-time password (`failed` with `screen_gone`, `screen_unreachable`, `screen_not_started` or, for any other cause, `upstream_error` when it does not start; starting and stopping one screen never overlap), response
 `{step:"vnc", key, password, idle_seconds}`, the device's end of the tunnel (`GET /v1/device/vnc/{request}`, signed
 like the device WebSocket), after `{"type":"paired"}` the records joined with `workvm-vnc connect`
 (`vnc/tunnel.py`: AES-256-GCM per direction, the record number as nonce).
@@ -5320,6 +5337,7 @@ given up, the login or the browser session ended), `idle` (`idle_seconds` withou
 `{step:"done", reason}`.
 The hub's remote screen channels wait up to 120 s for the other end of the tunnel (`unpaired`) after their accept; the hub times them to the accept, so the wait is no answer time ([E-87](../KONZEPT.md#e-87), [ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md)).
 The password and the key are never logged.
+A tunnel the hub does not take is tried again twice, signed anew (`vnc/requests.py` `hub_end`), before the end is `unreachable`.
 As long as the screen of a session's platform browser is offered or connected, that browser stays open and its session does not act in it ([ADR-106](../adr/106-vnc-when-a-human-is-needed.md) section 4a, 13-work-vm.md §13.2).
 
 ### 11.3b `terminal.attach` – the person's terminal on a session's pane (ADR-544, KONZEPT E-56)

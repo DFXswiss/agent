@@ -241,8 +241,9 @@ class History:
         now, org = self.ops.hub.clock(), self.ops.desk.org
         busy = now - timedelta(seconds=outside_read.READ_SECONDS)
         window = {"org": org, "since": now - review_carry.OUTSIDE_WINDOW, "limit": 200}
+        scheduled = {"org": org, "now": now, "busy": busy, "recent": busy, "limit": 200}
         with self.ops.hub.pool.connection() as connection:
-            due = connection.execute(outside_read.DUE, {"org": org, "now": now, "busy": busy, "limit": 200}).fetchall()
+            due = connection.execute(outside_read.DUE, scheduled).fetchall()
             ours = review_carry.due_outside(connection, UUID(str(org)), now)
             theirs = connection.execute(PREVIOUS_DUE_OUTSIDE, window).fetchall()
         return (

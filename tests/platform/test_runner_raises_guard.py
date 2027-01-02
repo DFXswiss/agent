@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import runpy
 import subprocess
 import sys
@@ -394,10 +395,14 @@ def test_each_gate_names_the_version_its_raise_file_gives_in_merge_order() -> No
     """Review 1 of #2194 at 9318e82: a gate written as a number goes stale when another raise file merges first, which
     moves the version its raise file gives. The guard's own merge order decides; a later shift fails here instead of
     leaving an older runner a notice kind it drops. It needs develop's history, which the light check fetches before
-    its tests (`scripts/light_consistency.py platform`, `runner_raises.py --fetch`); a checkout without it skips."""
+    its tests (`scripts/light_consistency.py platform guards`, `runner_raises.py --fetch`); a checkout without it skips,
+    but never in the light check, where a skip would hide that the test moved to a job without the history."""
     try:
         versions = merge_versions(REPO_ROOT)
     except GUARD.Missing as missing:
-        pytest.skip(f"no history of {GUARD.BASE_REF} in this checkout: {missing}")
+        said = f"no history of {GUARD.BASE_REF} in this checkout: {missing}"
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            pytest.fail(said)
+        pytest.skip(said)
     for name, (module, gate) in GATES.items():
         assert getattr(importlib.import_module(module), gate) == versions[name], (name, gate, versions)

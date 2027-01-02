@@ -183,6 +183,9 @@
   nothing keeps them (`agent_hub.operations.resting`, ADR-093 addendum PR-4761): the hub's word that nobody is about to
   instruct the child, with which its device ends it before an outdated VM moves although it does not know the parent
   (05-runner.md section 3.6 step 0); an older runner reads past the field and keeps the VM.
+- `jobs_below: true` on a `suspended` child while a job is reported running for a session at any depth below it, on
+  whatever device (`agent_hub.operations.resting.jobs_below`, ADR-093 addendum PR-5503): the end of the child would end
+  that session and its job, so its device keeps it; `parent_rests` is then left out. An older runner reads past it.
 - per session, only when an area registers it (ADR-820, work package WP-00): the fields of
   `<area>/session_decisions.py:FIELDS` (`agent_hub.device.decisions.session_fields`), each read once for all entries.
 """
@@ -378,7 +381,7 @@ def _together(request: StateRequest, rows: list[tuple[Any, ...]]) -> _InRounds:
         ahead.append(load.pinned_tasks_read(chosen))
     suspended = [str(row[0]) for row in rows if row[6] > 0 and row[4] == SUSPENDED]
     if suspended:
-        ahead.append(resting.resting_read(suspended))
+        ahead += [resting.resting_read(suspended), resting.jobs_below_read(suspended)]
     offers, routed, placed = kept.rounds(
         request.connection,
         [
@@ -458,12 +461,15 @@ def _name_placed(placed: _Placed, sessions: list[dict[str, Any]], below: bool) -
 
 
 def _resting(request: StateRequest, sessions: list[dict[str, Any]], routed: Mapping[str, prompts.Routed]) -> None:
-    """`parent_rests` of each suspended child whose parent rests (module docstring); without a suspended child nothing
-    is read."""
+    """`jobs_below` of each suspended child with a job running below it, and `parent_rests` of each other one whose
+    parent rests (module docstring); without a suspended child nothing is read."""
     children = [item["session_id"] for item in sessions if item["depth"] > 0 and item["state"] == SUSPENDED]
     found = resting.of(request.connection, children, routed)
+    busy = resting.jobs_below(request.connection, children)
     for item in sessions:
-        if item["session_id"] in found:
+        if item["session_id"] in busy:
+            item["jobs_below"] = True
+        elif item["session_id"] in found:
             item["parent_rests"] = True
 
 

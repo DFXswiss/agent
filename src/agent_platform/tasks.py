@@ -339,6 +339,7 @@ def task_create(
     optional_mode: str | None = None,
     todos: list[str] | None = None,
     release_request: str | None = None,
+    release_review: dict[str, object] | None = None,
 ) -> dict[str, Any]:
     """A new task with its first prompt in workgroup `wg` (with `release_request` the canary task of that release
     request, ADR-1821 section 13: it waits without a device, so none is assigned for it;
@@ -364,7 +365,8 @@ def task_create(
     committed once before it - is sent once more without that mode, and the answer names the modes sent. `todos` (the
     texts `ordertodos.chosen` checked, with the hub's switch `task_todos`) are sealed once as the task's first to-dos
     and sent as `todos` with the task, so every send of the body names the same events (`agent_platform.ordertodos`);
-    the answer names each to-do with its text's event."""
+    the answer names each to-do with its text's event. `release_review` makes the task a review of a release: the
+    values the hub answered for it, sent as they are (`agent_platform.release_reviews`)."""
     org = find_org(account, _id(wg))
     prompt = None if text is None else checked_prompt(text)
     if prompt is not None:
@@ -394,7 +396,12 @@ def task_create(
         body["start"] = True
     if model is not None:
         body["model_id"] = model
-    named = {"placement": placement, "analysis": analysis, "release_request": release_request}
+    named = {
+        "placement": placement,
+        "analysis": analysis,
+        "release_request": release_request,
+        "release_review": release_review,
+    }
     body.update({name: value for name, value in named.items() if value is not None})
     try:
         answer = _posted(account, body, chosen, optional_mode)

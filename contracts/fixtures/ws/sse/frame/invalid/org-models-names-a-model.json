@@ -1,0 +1,10 @@
+{
+  "event": "org_models",
+  "data": {
+    "org_id": "01a265c4-0000-7000-8000-000000000000",
+    "computed_at": "2027-01-01T12:00:00.000Z",
+    "models": [
+      "claude-opus-5-5"
+    ]
+  }
+}

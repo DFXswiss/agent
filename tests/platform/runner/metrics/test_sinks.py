@@ -509,23 +509,24 @@ def test_sink_stores_rounds_while_disconnected_and_drops_after_48_h(store_dsn: s
 
 
 def test_sink_moves_a_bounded_number_of_samples_per_round(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(outbox, "MOVE_SAMPLES", 5)
+    monkeypatch.setattr(outbox, "MOVE_SAMPLES", 7)
     monkeypatch.setattr(outbox, "MAX_SAMPLES", 2)
     sink, sync = outbox.OutboxSink(), sync_runtime()
-    rounds = [[sample(3 * index + offset) for offset in range(3)] for index in range(3)]
+    rounds = [[sample(3 * index + offset) for offset in range(3)] for index in range(4)]
 
     async def body() -> tuple[list[int], tuple[list[list[dict[str, Any]]], list[int]]]:
         pool = await open_pool(store_dsn)
         try:
-            moved = [await sink.offer(pool, sync, 1.0, batch, connected=False, backlog=0) for batch in rounds[:2]]
-            moved.append(await sink.offer(pool, sync, 2.0, rounds[2], connected=True, backlog=0))
+            moved = [await sink.offer(pool, sync, 1.0, batch, connected=False, backlog=0) for batch in rounds[:3]]
+            moved.append(await sink.offer(pool, sync, 2.0, rounds[3], connected=True, backlog=0))
             return moved, await stored(pool)
         finally:
             await pool.close()
 
     moved, (items, pending) = asyncio.run(body())
-    assert moved == [0, 0, 3]  # the first round only: a second would pass MOVE_SAMPLES
-    assert items == [rounds[0][:2], rounds[0][2:]]
+    assert moved == [0, 0, 0, 6]  # the two newest rounds, in their order: a third would pass MOVE_SAMPLES
+    newest = rounds[2] + rounds[3]
+    assert items == [newest[:2], newest[2:4], newest[4:]]
     assert pending == [3, 3]
 
 

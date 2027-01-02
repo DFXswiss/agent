@@ -88,7 +88,8 @@ The [inventory](../agent-parity-inventory/README.md) lists every place found whe
 
 **What the same pull request repairs:**
 
-- An agent with full access starts the reviews of a release (B6), and a change it makes has its person as the actor of an automation rule (D14).
+- An agent with full access starts the reviews of a release, and a change it makes has its person as the actor of an automation rule (D14).
+  The agent tool starts them with `release review-start` and shows their state with `release reviews` (pull request #5506).
 - It reads the state of a session's orchestrator pairing, `GET /v1/sessions/{session}/orchestrator` (`agents/orchestrator.py`).
 - The unread messages and the read position of the community are the person's, whoever of the person and their agents posted or read (`community/store.py`).
   Since pull request #5157 they lie stored in `hub.community_reader`, and a position the agent moved reaches the person's open pages at once.
@@ -177,10 +178,6 @@ What is left:
 - **The web view of what an agent made.**
   The view of the devices, keys and approvals of the person's agents in the web client, with the take-over of a device, is open work that follows ADR-5312 in a pull request of its own, together with the fields of the hub it reads (ADR-5312, "What stays open").
   Until then the agent tool lists and takes over (`release keys`, `deploy target-add`, `PUT /v1/deploy-targets/{id}/ask` with `take_over`).
-- **B6, starting the reviews of a release.**
-  Place: `tasks/service.py`, `_check_review`, repaired at the hub by pull request #4749 itself: only an agent that acts as a session is refused.
-  Blocks today: the hub nothing more; the tool has no command of its own yet, only the signed call `api POST /v1/tasks`.
-  Set by: [pull-request-records.md](../pull-request-records.md), "How a release is recorded", in its text before 2026-12-31.
 - **B7, limits by text alone.**
   Place: `CONTRIBUTING.md`; the hub refuses none of it to an agent with full access.
   Blocks: a merge grant into a release base and the merge freeze.
