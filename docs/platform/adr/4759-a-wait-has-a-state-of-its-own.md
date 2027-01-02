@@ -220,8 +220,11 @@ An attempt whose lease ends before its start sends no signal; the comparison bri
 The job that cancels the attempts after a switch-off of the placement of test runs sends `run.placement` for each of their tasks after its commit.
 The comparison also finds a resting task by its sessions (the partial index `session_unsettled`): one whose session waits although no hub derived it yet, and one of which a meaning could not be written because another transaction held the session.
 In both cases the row of the session itself keeps the task in the comparison until the derivation is stored.
+A reader that counts the sessions that work asks the session's own columns beside the stored meaning: a session whose device failed, whose model requests are held or for which no access exists does not work, also while the meaning `work` a writer could not replace still stands on its row.
+So a skipped write never shows work where nobody works, for no time at all.
 A session at rest on a retired device has ended, but its own row does not show that the stored meaning is outdated.
 So the retirement and the comparison also look for the open sessions of retired devices whose stored meaning is not `end`, from the devices by the partial index `session_device_open` (`agent_hub.sessions.work.RETIRED_SQL`).
+A task whose time of a continuation passed is settled in the pass that finds it, also when its pull requests moved in the same pass: its record is then derived once, with its state and with what that pass knows of them, so it is stored and sent once.
 The first passes after the release bring the stored tasks to the new states, and `attention.recheck` derives every record again whose category and reason only an earlier hub stored.
 
 ### 7. Compatibility

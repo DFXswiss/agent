@@ -144,6 +144,7 @@ from agent_hub.sessions.work import (
     STARTUP,
     continuation_expected,
     machine_runs_sql,
+    turn_held_sql,
 )
 from agent_hub.supervision.rules import OF_TODOS
 from agent_hub.tasks.pending import REST, broken_off_sql, end_unchecked_sql, ended_early_sql, unread_sql, unsaved_sql
@@ -294,13 +295,15 @@ the one of a task that stands still (`_standing`)."""
 _WORKS = (
     "{row}.state = 'working' AND {row}.meaning ->> 'kind' = 'work' AND NOT COALESCE("
     "(SELECT v.offline_since IS NOT NULL OR v.retired_at IS NOT NULL FROM hub.device v WHERE v.id = {row}.device_id),"
-    " false)"
+    " false) AND NOT " + turn_held_sql("{row}")
 )
 """SQL over a `hub.session` row `{row}`: its turn runs, as `agent_hub.sessions.work` decided it from every part of its
 task (`hub.session.meaning`). One without a stored meaning is not known to work. Neither is one whose device is offline
-or retired, whatever its stored meaning says: the writer of a derivation skips the meaning of a session another
-transaction holds (`agent_hub.sessions.taskstate`), and `work` would stay on a session whose device went silent
-meanwhile. The device is read by its primary key, inside the statement of the inputs."""
+or retired, nor one whose own columns say that its turn is held (`turn_held_sql`: a failed device, a hold of its model
+requests, no access), whatever its stored meaning says: the writer of a derivation skips the meaning of a session
+another transaction holds (`agent_hub.sessions.taskstate`), and `work` would stay on a session that went silent or was
+held meanwhile, until the comparison of the operations' job writes it. The device is read by its primary key and the
+access order by the session (`session_access_unserved`), inside the statement of the inputs."""
 _INPUTS = (
     "SELECT t.state, t.state_reason, t.state_at, m.id, m.state, m.state_reason, m.wait_until, m.dfx_choice,"
     " t.model_consent, t.org_id,"

@@ -21,6 +21,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.notifications import rules
 from agent_hub.notifications import signals as notification_signals
 from agent_hub.operations import jobs as operation_jobs
+from agent_hub.sessions import signals as session_signals
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, lock_task, refresh_task
 from agent_hub.sessions.work import RETIRED_SQL, RETRY_STARTS, STOP_REPORT_WAIT, WAITS_MAX
@@ -608,6 +609,71 @@ def test_a_held_subagent_whose_device_went_silent_is_not_counted_as_active(situa
         record = situation.record(task)
         assert record is not None
         assert (record.kind, record.subagents_total, record.subagents_active) == (("unknown", "device_silent"), 1, 0)
+
+
+@pytest.mark.parametrize("hold", ["quota", "interrupted", "access"])
+def test_a_held_turn_whose_meaning_could_not_be_written_is_not_counted_as_active(
+    situation: Situation, hold: str
+) -> None:
+    """Review 2 of #5284: the model requests of a working subagent are held, its device fails or no access exists for
+    it, while another transaction holds its row. The derivation skips the write of its meaning, `work` stays on the
+    session, and the record refreshed in the same step still counts no active subagent: its own columns say that its
+    turn does not run (ADR-4759 sets no grace time)."""
+    task, _session, child = _helped(situation)
+    record = situation.record(task)
+    assert record is not None
+    assert (record.kind, record.subagents_active) == (("working", "subagents"), 1)
+    situation.hub.clock.advance(60)
+    now = situation.hub.clock()
+    if hold == "quota":
+        held = "UPDATE hub.session SET wait_until = %s, wait_at = %s WHERE id = %s"
+        situation.desk.execute(held, now + timedelta(hours=1), now, child)
+    elif hold == "interrupted":
+        situation.desk.execute("UPDATE hub.session SET interrupted_at = %s WHERE id = %s", now, child)
+    else:
+        _order(situation, child, "model_access_unavailable", now, now + timedelta(minutes=15))
+    with situation.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT 1 FROM hub.session WHERE id = %s FOR NO KEY UPDATE", (child,))
+        _derive(situation, task)
+        assert _state(situation, task)[0] != "working"
+        assert situation.desk.rows("SELECT meaning ->> 'kind' FROM hub.session WHERE id = %s", child) == [("work",)]
+        record = situation.record(task)
+        assert record is not None
+        assert (record.subagents_total, record.subagents_active) == (1, 0)
+        assert record.kind != ("working", "subagents")
+
+
+def _compared(situation: Situation) -> list[str]:
+    """The tasks the comparison of the operations' job derives in its first page."""
+    first = {"after": None, "page": operation_jobs.PAGE}
+    with situation.hub.pool.connection() as connection:
+        return [str(task) for (task,) in connection.execute(operation_jobs.ACTIVE_SQL, first).fetchall()]
+
+
+def test_a_resting_session_of_a_retired_device_is_stored_as_ended(situation: Situation) -> None:
+    """Review 2 of #5284: the subagent rests when its device is retired. No column of its row changes, so neither the
+    index of the unsettled sessions nor a part of its task names it. The subscriber of the retirement derives its task
+    all the same; while another transaction holds the row the write is skipped, and the comparison of the job finds
+    the task by the session until the meaning `end` is stored."""
+    task, _session, child = _helped(situation)
+    situation.step(child, "idle")
+    kept = "SELECT meaning ->> 'kind' FROM hub.session WHERE id = %s"
+    assert situation.desk.rows(kept, child)[0][0] in (None, "rest")
+    assert task not in _compared(situation)
+    situation.hub.clock.advance(60)
+    ((device, owner),) = situation.desk.rows("SELECT device_id, owner_id FROM hub.session WHERE id = %s", child)
+    context = situation.hub.app.state.hub
+    retired = "UPDATE hub.device SET state = 'removed', retired_at = %s, retired_by = %s, retire_reason = 'gone'"
+    situation.desk.execute(f"{retired} WHERE id = %s", situation.hub.clock(), owner, device)
+    assert task in _compared(situation)
+    with situation.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT 1 FROM hub.session WHERE id = %s FOR NO KEY UPDATE", (child,))
+        assert session_signals.follow_device(context, device) == 1
+        assert situation.desk.rows(kept, child)[0][0] in (None, "rest")  # the write was skipped
+    assert task in _compared(situation)
+    assert operation_jobs.settle_lagging(context) == 1
+    assert situation.desk.rows(kept, child) == [("end",)]
+    assert task not in _compared(situation)
 
 
 def test_the_stop_that_still_holds_gives_the_task_its_time(situation: Situation) -> None:

@@ -103,16 +103,21 @@ def _moved(context: Any, connection: Any, task_ids: Sequence[UUID]) -> list[UUID
     return [found for task_id in task_ids for found in _moved(context, connection, [task_id])]
 
 
-def settle(connection: Any, task_id: UUID, now: datetime, effects: Effects) -> bool:
+def settle(
+    connection: Any, task_id: UUID, now: datetime, effects: Effects, *, pull_known: Mapping[UUID, str] | None = None
+) -> bool:
     """The task of a wait whose time has passed, in the caller's transaction: its state is derived first and its record
     with it, both at `now` (`taskstate.settle`), so the two never disagree until the comparison of the operations' job
     runs (`agent_hub.operations.jobs.settle_lagging`). At the last time of a continuation the task is `idle` with the
     class of its stop in the step that makes its record `needs_decision/model_refused`. Whether the record changed.
+    `pull_known`: what the caller found of the task's pull requests (`store.refresh`); the one refresh of the record
+    in that step takes it, so a task whose pull requests moved is settled like every other and its record is stored
+    and sent once, never first without that knowledge.
 
     The audit lock comes first, as for every writer of a task row; the caller bounded the waits (`bound`). A task whose
     stored state holds costs the one statement that locks its row and reads its parts more than `store.refresh`."""
     wait_audit_lock(connection)
-    taskstate.settle(connection, task_id, now, taskstate.HUB, effects)
+    taskstate.settle(connection, task_id, now, taskstate.HUB, effects, pull_known=pull_known)
     return any(frame == store.FRAME for _audience, frame, _data, _wg in effects.frames)
 
 
