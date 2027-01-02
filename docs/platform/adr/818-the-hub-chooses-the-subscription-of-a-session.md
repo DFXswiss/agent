@@ -1013,7 +1013,9 @@ Each is applied in its simplest reading until the owner decides otherwise.
    limit that holds and is not older than the order (`limits.undecided`): the decision that follows a reported
    observation or refusal is made after its push and may fail, and for a session on an own subscription, an own API
    key or DFX access nothing else would make it.
-   Amended 2027-01-02 by #5736: a subagent that rests on its access without a wait is looked at every 15 minutes, a share of them in each pass, because it uses no subscription until it works again; once it works it is looked at every 60 s. A stored further subscription asks of these subagents only those on that record.
+   Amended 2027-01-02 by #5736: of the subagents that rest on their access without a wait, each pass looks at one of each group with the same owner, organization, device and access, and at the whole group when the order of that one would change.
+   Such an access ends for the whole group at once, so its end is found within 60 s as before; each of these subagents is looked at within 15 minutes, and every 60 s once it works.
+   A stored further subscription asks of these subagents only those on that record.
    The job first looks at each session without any lock
    (`access.changes`) and decides under the locks only for a session whose order would change, with the platform
    log verified once per pass - most sessions keep their order, and a pass must not hold up the placements.

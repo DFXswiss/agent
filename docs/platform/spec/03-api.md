@@ -2315,7 +2315,7 @@ an observation, a reading or a refusal, when its owner's access settings, its ta
 record or the release of a further subscription change, and from the job `models.access_review` every 60 s (a
 release time passed; a release ended without a write; a limit of the session's access that is not older than its
 order, so a decision that failed after the push of an observation or a refusal is made within that time).
-That job looks at a subagent that rests on its access without a wait every 15 minutes instead, unless such a limit names its access.
+Of the subagents that rest on their access without a wait, that job looks at one of each group with the same owner, organization, device and access every 60 s, at the whole group when the order of that one would change, and at each of them within 15 minutes.
 A
 running session keeps the access it runs on while it may use it.
 With a new order for a runner that obeys, the hub writes the session's wait (`session.wait_until`,

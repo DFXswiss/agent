@@ -8,8 +8,9 @@ next fetch of the device state) and to every org device whose key was revoked (i
 `models.access_review` runs every 60 s: the hub decides the model access again for the sessions whose wait has ended,
 for the live sessions on a subscription of the organization and for those whose order names an access with a limit
 that is not older than the order (`agent_hub.models.occasions.review`): release times pass, and releases end, without
-any event, and the decision after a reported observation or refusal may have failed. A subagent that rests on its
-access without a wait is looked at every 15 minutes instead (`occasions.Resting`).
+any event, and the decision after a reported observation or refusal may have failed. Of the subagents that
+rest on their access without a wait it looks at one of each group whose access ends together, and at each of them every
+15 minutes (`occasions.Resting`).
 
 `models.access_pending` runs every 30 s: the open rows of `hub.access_pending` older than ten seconds, whose decision
 the notification worker did not make right after the answer (a hub process that stopped after the commit), are decided

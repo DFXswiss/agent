@@ -934,7 +934,7 @@ def test_a_pass_takes_a_share_of_the_resting_subagents_and_every_other_session(
 ) -> None:
     """Most live sessions are subagents whose turn ended: they use no subscription until they work again, and a pass
     that judged all of them took a large part of the hub's interpreter. Each is looked at once in `RESTING_SECONDS`;
-    what works, and a main session, is looked at in every pass."""
+    what works, a main session, and one whose look failed is looked at in every pass."""
     _settings(keys, "subscription")
     _further(keys, keys.bill.scene.reader.id, 20)
     parent, _order = _placed(keys)
@@ -973,12 +973,47 @@ def test_a_pass_takes_a_share_of_the_resting_subagents_and_every_other_session(
     # the next round goes in the same order, and a failed look leaves its subagent due
     failing.append(rounds[0][0])
     assert sorted(passed()) == sorted(rounds[0])
+    # until it succeeds it is looked at in every pass, and takes the place of no other
+    for found in rounds[1:4]:
+        assert sorted(passed()) == sorted([*found, *failing])
     again = failing.pop()
-    assert again in passed()
+    assert sorted(passed()) == sorted([*rounds[4], again])
+    assert sorted(passed()) == sorted(rounds[5])
     # one that works again is looked at in every pass
     keys.execute("UPDATE hub.session SET state = 'working' WHERE id = %s", rounds[9][0])
     assert rounds[9][0] in passed()
     assert rounds[9][0] in passed()
+
+
+def test_an_access_that_ends_without_an_event_moves_every_resting_subagent_in_the_next_pass(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A release also ends without a write that names a session. A subagent that rests may be given its next
+    instruction at any time, so such an end is found as soon as for a session that works: each pass looks at one of
+    the subagents whose access ends together, and at all of them when its order would change."""
+    reader = keys.bill.scene.reader.id
+    _settings(keys, "subscription")
+    first, second = _further(keys, reader, 20), _further(keys, reader, 30)
+    sessions = [_placed(keys)[0] for _ in range(9)]
+    parent, *children = sessions
+    keys.execute(
+        "UPDATE hub.session SET depth = 1, parent_session_id = %s, agent_path = '1', state = 'idle'"
+        " WHERE id = ANY(%s::uuid[])",
+        parent,
+        children,
+    )
+    used = {session: _current(keys, session)[3] for session in children}
+    groups = {record: {session for session in children if used[session] == record} for record in (first, second)}
+    assert min(len(members) for members in groups.values()) >= 2
+    monkeypatch.setattr(occasions, "RESTING", occasions.Resting())
+    # one of each group and the main session
+    assert occasions.review(keys.hub) == 3
+    _wait(keys, occasions.REVIEW_SECONDS)
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", first)
+    # the whole group of the ended release, and one of the other
+    assert occasions.review(keys.hub) == 2 + len(groups[first])
+    assert {_current(keys, session)[3] for session in children} == {second}
+    assert {session for session in children if _current(keys, session)[0] == 2} == groups[first]
 
 
 def test_a_stored_further_subscription_asks_no_subagent_that_rests_on_another_one(keys: Keys) -> None:
