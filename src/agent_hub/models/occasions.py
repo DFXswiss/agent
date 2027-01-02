@@ -77,7 +77,7 @@ from __future__ import annotations
 import logging
 import math
 from collections.abc import Iterable, Mapping, Sequence
-from datetime import datetime, timedelta
+from datetime import datetime
 from secrets import randbits
 from typing import Any
 from uuid import UUID
