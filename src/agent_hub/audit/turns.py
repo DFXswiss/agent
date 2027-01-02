@@ -25,7 +25,6 @@ its commit - frames, signals, notifications - goes out with it.
 from __future__ import annotations
 
 import asyncio
-import time
 from collections.abc import Callable, Coroutine
 from typing import Any, TypeVar
 
@@ -57,12 +56,18 @@ class Turns:
         leaves it running, so the turn ends with the transaction, not with the request."""
         turns = self._of(asyncio.get_running_loop())
 
-        called = time.perf_counter()
+        # a part of its own in the line `hub.slow`: begun under the request, so a request cancelled meanwhile names it
+        waiting = timing.turn_waiting()
 
         async def held() -> T:
-            async with turns:
-                timing.turn_waited(time.perf_counter() - called)  # a part of its own in the line `hub.slow`
+            try:
+                await turns.acquire()
+            finally:
+                waiting.ended()  # also of a wait that ends without a turn
+            try:
                 return await asyncio.to_thread(work)
+            finally:
+                turns.release()
 
         return await kept(held())
 
