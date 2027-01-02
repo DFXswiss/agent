@@ -50,6 +50,7 @@ from agent_hub.operations import remote
 from agent_hub.outbox.base import ItemContext, PushContext, moment
 from agent_hub.outbox.bodies import RawItem, SessionTransitionBody
 from agent_hub.outbox.handlers_vm import chooses_vms, link_session_vm
+from agent_hub.scheduler import load, sessionvms
 from agent_hub.sessions import prompts, rows
 from agent_hub.sessions.derive import FINAL
 from agent_hub.sessions.taskstate import Actor, audit, read_task
@@ -60,28 +61,36 @@ AFTER_TURN = "after_turn"
 MOVE = "move"
 VM_READY = "vm_ready"
 """The first step of a start that names a VM."""
+_CHOSEN = (
+    "CASE WHEN s.vm_id IS NULL AND s.depth = 0 THEN (SELECT p.id"
+    f" FROM {load.PINNED_FROM} JOIN hub.vm p ON p.id = t.placement_vm_id WHERE t.id = s.task_id"
+    f" AND p.state <> 'deleted' AND NOT {sessionvms.foreign_sql('p', 's')} AND {load.PINNED}"
+    " AND NOT EXISTS (SELECT 1 FROM hub.wg_vm_policy y WHERE y.wg_id = s.wg_id AND y.vm_per_task)) END"
+)
+"""The VM an operator chose for the session's task, while the device state orders it instead of the one the hub named
+(`agent_hub.sessions.device_state`, `_vm_order`), else NULL. Its parameter is `load.pin_roles`."""
 _REPORTED = (
     "UPDATE hub.session s SET vm_id = g.id, named_vm_id = CASE WHEN g.gone THEN s.named_vm_id"
-    " WHEN s.named_vm_id IS NULL OR NOT g.ordered OR (s.vm_id IS NULL AND s.depth = 0 AND EXISTS (SELECT 1"
-    " FROM hub.task t WHERE t.id = s.task_id AND t.placement_vm_id = g.id)) THEN g.id ELSE s.named_vm_id END"
+    f" WHEN NOT g.ordered THEN g.id ELSE COALESCE({_CHOSEN}, s.named_vm_id, g.id) END"
     " FROM (SELECT r.id, r.device_id,"
-    " EXISTS (SELECT 1 FROM hub.vm d WHERE d.id = r.id AND (d.state = 'deleted' OR d.replaced_by IS NOT NULL)) AS gone,"
+    f" EXISTS (SELECT 1 FROM hub.vm d WHERE d.id = r.id AND {sessionvms.retired_sql('d')}) AS gone,"
     f" EXISTS (SELECT 1 FROM hub.device f WHERE f.id = r.device_id AND '{VM_NAMED}' = ANY(f.features)) AS ordered"
     " FROM (SELECT %s::text AS id, %s::uuid AS device_id) r) g"
     " WHERE s.id = %s AND s.device_id = g.device_id AND NOT EXISTS (SELECT 1"
-    " FROM hub.vm v WHERE v.id = g.id AND (v.device_id <> s.device_id OR v.wg_id IS DISTINCT FROM s.wg_id))"
+    f" FROM hub.vm v WHERE v.id = g.id AND {sessionvms.foreign_sql('v', 's')})"
 )
 _ANSWER = (
     " RETURNING s.org_id, s.task_id, CASE WHEN NOT g.gone AND s.named_vm_id <> g.id AND g.id IS DISTINCT FROM"
     " (SELECT b.vm_id FROM hub.session b WHERE b.id = s.id) THEN s.named_vm_id END"
 )
-"""The third column is the VM the hub ordered, only where a runner that obeys the order reports another one for the
-first time (`_reported`); the subquery reads the session as it was before the statement."""
+"""The third column is the VM the hub ordered, only where a runner that obeys the order reports another one than it
+reported before (`_reported`); the subquery reads the session as it was before the statement."""
 SET_VM = _REPORTED + _ANSWER
 """The VM the device reports for the session: a fact after the event, no order. The order is `hub.session.named_vm_id`:
 
-- a runner that announced `vm.named` only confirms it, so another VM in its report never changes it (rule E-110). The VM
-  an operator chose is the order too, while the session has no VM (`agent_hub.sessions.device_state`, `_vm_order`);
+- a runner that announced `vm.named` only confirms it, so another VM in its report never changes it (rule E-110). While
+  the session has no VM the device state orders the one an operator chose (`_CHOSEN`): the first report stores that one
+  as the order, whichever VM it names, and is compared with it. Any other `task.placement_vm_id` is no order;
 - a runner before ADR-5880 chooses the VM itself, and the hub's name follows its report;
 - a report of a deleted or replaced VM leaves the one named after it (`agent_hub.scheduler.vmnames.follow`)."""
 FILL_VM = _REPORTED + " AND s.vm_id IS NULL AND s.ended_at IS NULL" + _ANSWER
@@ -90,6 +99,11 @@ copy of a step cannot bring a former one back with it."""
 CORRECT_VM = _REPORTED + " AND s.vm_id IS DISTINCT FROM g.id AND s.ended_at IS NULL" + _ANSWER
 """The same for a session with another VM as well, for the newest step alone (`_fill_vm`)."""
 NOT_ORDERED = "session.vm_not_ordered"
+SHOWN_SQL = (
+    f"SELECT 1 FROM hub.audit WHERE session_id = %s AND action = '{NOT_ORDERED}' AND detail->>'reported_vm_id' = %s"
+    " LIMIT 1"
+)
+"""Whether the hub showed this VM for the session already, by the index `audit_vm_not_ordered` of these rows alone."""
 
 
 def session_of(raw: RawItem) -> UUID | None:
@@ -156,13 +170,15 @@ def _reported(item: ItemContext, body: SessionTransitionBody, statement: str) ->
     statement changed nothing.
 
     Another VM than the ordered one from a runner that obeys the order is a defect of that runner: the order stays, and
-    the hub shows it once per VM as the audit row `session.vm_not_ordered` and in its log. `apply` holds the global
-    audit lock and the task already (`lock_task`), so the row waits for nothing."""
-    row = item.connection.execute(statement, (body.vm_id, item.device, body.session_id)).fetchone()
+    the hub shows it once per session and VM, however the reports alternate (`SHOWN_SQL`), as the audit row
+    `session.vm_not_ordered` and in its log. `apply` holds the global audit lock and the task already (`lock_task`), so
+    the row waits for nothing and no other push writes the same one."""
+    row = item.connection.execute(statement, (load.pin_roles(), body.vm_id, item.device, body.session_id)).fetchone()
     if row is None:
         return None
     org, task_id, ordered = row
-    task = None if ordered is None else read_task(item.connection, task_id)
+    shown = ordered is None or item.connection.execute(SHOWN_SQL, (body.session_id, body.vm_id)).fetchone() is not None
+    task = None if shown else read_task(item.connection, task_id)
     if task is not None:
         LOG.warning("session.vm_not_ordered session=%s ordered=%s reported=%s", body.session_id, ordered, body.vm_id)
         audit(

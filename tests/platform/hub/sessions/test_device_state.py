@@ -482,6 +482,15 @@ def test_every_entry_names_the_vm_the_device_runs_the_session_in(world: World, f
         vm, vm, [session, child],
     )  # fmt: skip
     assert named() == ({"id": vm, "create": None}, {"id": vm, "create": None})
+    # a VM of another device or workgroup, and a deleted one, is no order
+    for change in ("device_id = gen_random_uuid()", "wg_id = gen_random_uuid()", "state = 'deleted'"):
+        [(device, wg, before)] = desk.rows("SELECT device_id, wg_id, state FROM hub.vm WHERE id = %s", vm)
+        desk.execute(f"UPDATE hub.vm SET {change} WHERE id = %s", vm)
+        assert named() == (None, None), change
+        desk.execute("UPDATE hub.vm SET device_id = %s, wg_id = %s, state = %s WHERE id = %s", device, wg, before, vm)
+    # one that is replaced and still there is served until the hub named the next one
+    desk.execute("UPDATE hub.vm SET replaced_by = %s WHERE id = %s", chosen, vm)
+    assert named() == ({"id": vm, "create": None}, {"id": vm, "create": None})
 
 
 def test_a_session_of_a_test_workgroup_asks_for_a_vm_of_its_own(world: World, fleet: Fleet) -> None:
@@ -506,3 +515,5 @@ def test_a_session_of_a_test_workgroup_asks_for_a_vm_of_its_own(world: World, fl
     item = {entry["session_id"]: entry for entry in state(fleet, desk.scene.device)["sessions"]}[session]
     assert item["vm_dedicated"] is True
     assert "vm_id_pref" not in item
+    [(own,)] = desk.rows("SELECT named_vm_id FROM hub.session WHERE id = %s", session)
+    assert item["vm"]["id"] == own != vm  # the order names the task's own VM too

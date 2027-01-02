@@ -368,17 +368,21 @@ Size limits from `04-crypto.md` E8.
     its request (`requested_model`, ADR-818 §5) nor its owner's setting for subagents (`subagent_setting_model`, ADR-1032) named a model while the child has no binding of its own, ADR-631 §7;
     the child's device still drops a listed binding for a child whose request named a model, as its safeguard)
   - Column `join_vm_id` text NULL, no default and no FK ([ADR-3028](../adr/3028-a-new-session-joins-a-running-session-vm-of-its-program.md), hub migration `20261226193304_session_join_vm`): the running session VM the hub named for the session when it placed it, the ID of a row of `vm`.
-    It is written with the device, under the global audit lock (`agent_hub.sessions.lifecycle.place`, `agent_hub.sessions.child_retry`, `agent_hub.operations.children.create_child`), and stays as written; the VM the session runs on is `vm_id`.
+    It is written with the device, under the global audit lock (`agent_hub.sessions.lifecycle.place`, `agent_hub.sessions.child_retry`, `agent_hub.operations.children.create_child`), and stays as written, except that a session without a VM whose named VM went away gets it anew with the next name (`agent_hub.scheduler.vmnames.follow`); the VM the session runs on is `vm_id`.
     NULL for a session that needs a new or a restarted VM, for one that waits for a device and for every session placed before the migration, which fills no row.
     While it is set the session reserves no VM on its device (`agent_hub.scheduler.diskroom`, `agent_hub.operations.placement.BOOKED_SQL`).
   - Column `named_vm_id` text NULL, no default and no FK (ADR-5880, hub migration `20270102163000_session_named_vm`): the VM the hub names for the session in every order that starts or continues it (`agent_hub.scheduler.vmnames`, `03-api.md` §4.6.2).
     It is a row of `vm`, or the ID the hub made for a VM that does not exist yet.
-    It is written with the device by the same writers as `join_vm_id` and named anew when that VM is deleted (`agent_hub.vmswitch.outbox`).
+    It is written with the device by the same writers as `join_vm_id` and named anew on the scheduler's thread when that VM is deleted or replaced, or turns out to be another device's or workgroup's (`agent_hub.scheduler.vmnames.follow_all`).
+    Until then such a name is stored, and a deleted or foreign VM is served as no order (`vmnames.ordered_sql`).
     The VM a device reports with `vm_ready` and the later steps is a report after the fact and goes to `vm_id`.
-    A runner that announced `vm.named` only confirms `named_vm_id` with it; another VM leaves the name and writes the audit row `session.vm_not_ordered` (`agent_hub.outbox.handlers_session`).
-    An older runner chose the VM itself, so the name follows its report.
-    The migration fills it for the open sessions that have a VM or join one; NULL for a session that waits for a device and for one that ended before the migration.
-  - Partial index `session_named_open` (`named_vm_id`) for the open sessions (built concurrently, hub migration `20270102163001_session_named_vm_indexes`): the sessions that need the next VM when theirs is deleted (`vmnames.follow`).
+    A runner that announced `vm.named` only confirms `named_vm_id` with it; another VM leaves the name and writes the audit row `session.vm_not_ordered`, once per session and VM (`agent_hub.outbox.handlers_session`).
+    The first report of a main session whose task a platform operator gave a VM stores that VM as the name, because the device state ordered it, whichever VM the report names.
+    An older runner chose the VM itself, so the name follows its report; it does not follow the VM the hub links to the sessions of a workgroup for a runner with one VM per workgroup (`agent_hub.outbox.handlers_vm.link_session_vm`), which writes `vm_id` alone.
+    The migration fills it for the open sessions that have a VM or join one, with that VM, also a deleted or replaced one: the job `scheduler.reschedule` names the next one.
+    NULL for a session that waits for a device, for one that was placed without a VM before the migration, for one whose VM the hub knew as another device's or workgroup's at the migration, and for one that ended before it.
+  - Partial index `session_named_open` (`named_vm_id`) for the open sessions (built concurrently, hub migration `20270102163001_session_named_vm_indexes`): the sessions that need the next VM when theirs is deleted or replaced (`vmnames.follow_all`), and whether an ID is named already (`vmnames.new_id`).
+  - Partial index `session_named_next` (`wg_id`, `device_id`) WHERE `ended_at` IS NULL AND `vm_id` IS NOT NULL AND `named_vm_id` <> `vm_id` (built concurrently, the same migration): the sessions of a VM that went away, which count on the next one (`agent_hub.scheduler.sessionvms.STATEMENT`).
   - Partial index `session_named_failed` (`named_vm_id`, `ended_at`) for the failed sessions (built concurrently, the same migration): whether a VM could not be used for a session within the last two minutes (`agent_hub.scheduler.sessionvms.STATEMENT`).
   - Partial index `session_vm_suspended` (`vm_id`) WHERE `state` = 'suspended' AND `vm_id` IS NOT NULL (built concurrently, hub migration `20261226193305_session_vm_indexes`): the suspended sessions of a VM.
     It serves the programs of a session VM (`agent_hub.scheduler.sessionvms.STATEMENT`), because a suspended session comes back to its VM.
@@ -4417,7 +4421,7 @@ closed a device for new sessions or opened it again, ADR-075 addendum 11; the re
 `replaced` in the detail of `device.pause`: the release request whose pause the operator took over;
 with the actor `hub` and `release` and `commit` in the detail: the platform did so for a production release, addendum 12),
 `whiteboard.notify`, `ping.delivered`, `session.wake {step,step_id,cause,attempt,attempts}` and `session.wake_undelivered {step,step_id,reason,attempts}` (ADR-4685: the hub told a main session the end of a step, or gave that up),
-`session.vm_not_ordered {ordered_vm_id,reported_vm_id}` (ADR-5880: a runner that announced `vm.named` reported another VM for a session than the hub ordered),
+`session.vm_not_ordered {ordered_vm_id,reported_vm_id}` (ADR-5880: a runner that announced `vm.named` reported another VM for a session than the hub ordered; once per session and reported VM, found by the partial index `audit_vm_not_ordered` (`session_id`) of these rows, hub migration `20270102163001_session_named_vm_indexes`),
 `hook.denied` (metadata only: session, tool name), `request.refused`, `request.write`, `audit.repeat` (ADR-072), `event.append_batch` (the session's own events of one session and scope, summarised by the audit job;
 `event_audit_cover` (`scope_id` PK, `covered_seq`) keeps its progress, migration 0012), `session.prompt_refused`, `model.provider_outside_allowlist`, `runner.inbound_rejected`, `runner.log_rollback`, `runner.log_fork`, `runner.alert`, `runner.task_wiped {rows,entries,bytes,guest,guest_left,attempts,reason}` (ADR-776: a device wiped a closed task, result `ok`, or an attempt failed, result `failed`;
 counts and a closed code only), context checkpoints (ADR-072: `session.context_saved {chunks,size,pruned}` and `session.context_refused {reason,scope,limit,used,requested,piece,declared?}` (`piece`: the position of the refused chunk; `declared`:

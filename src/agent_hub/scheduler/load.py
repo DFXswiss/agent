@@ -1172,18 +1172,28 @@ def pinned_tasks(connection: Connection, tasks: Iterable[UUID]) -> set[UUID]:
 
 def pinned_tasks_read(tasks: Iterable[UUID]) -> kept_reads.Read:
     """The read of `pinned_tasks`."""
+    return kept_reads.Read(PINNED_TASKS_SQL, (uuid_array(sorted(set(tasks))), pin_roles()))
+
+
+def pin_roles() -> list[str]:
+    """The parameter of `PINNED`: the platform roles whose choice of a device and VM counts."""
     from agent_hub.platform.pause import OPERATOR_ROLES  # noqa: PLC0415 - pause imports fleet
 
-    return kept_reads.Read(PINNED_TASKS_SQL, (uuid_array(sorted(set(tasks))), list(OPERATOR_ROLES)))
+    return list(OPERATOR_ROLES)
 
 
-PINNED_TASKS_SQL = (
-    "SELECT t.id FROM hub.task t CROSS JOIN LATERAL (SELECT a.actor_id FROM hub.audit a WHERE a.task_id = t.id"
+PINNED_FROM = (
+    "hub.task t CROSS JOIN LATERAL (SELECT a.actor_id FROM hub.audit a WHERE a.task_id = t.id"
     " AND a.action = 'task.placement' AND a.result = 'ok' ORDER BY a.seq DESC LIMIT 1) a"
-    " WHERE t.id = ANY(%s::uuid[]) AND t.placement_device_id IS NOT NULL"
+)
+PINNED = (
+    "t.placement_device_id IS NOT NULL"
     " AND EXISTS (SELECT 1 FROM hub.platform_role r WHERE r.user_id = a.actor_id AND r.role = ANY(%s)"
     " AND r.revoked_seq IS NULL)"
 )
+"""The condition of `task_pin` over `PINNED_FROM`, with the parameter `pin_roles`; also for the VM a device reports
+(`agent_hub.outbox.handlers_session`)."""
+PINNED_TASKS_SQL = f"SELECT t.id FROM {PINNED_FROM} WHERE t.id = ANY(%s::uuid[]) AND {PINNED}"
 """`TASK_PIN_SQL` with the role of `task_pin` for many tasks (`pinned_tasks`): per task the same probe of
 `audit_task_action`."""
 

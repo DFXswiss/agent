@@ -16,7 +16,11 @@ take needs a new one and is charged one. This module says which VMs can:
 - a VM its device reports outdated (`hub.vm.upgrade`) drains for its replacement: it takes a session only where no new
   VM can be had (`core.Vm.outdated`);
 - in a **test workgroup** (ADR-112, `hub.wg_vm_policy.vm_per_task`) every task has a VM of its own: only a child joins,
-  and only its parent's VM.
+  and only its parent's VM;
+- **a VM that went away** (deleted or replaced): its open sessions count on the next VM the hub named for them
+  (`agent_hub.scheduler.vmnames.follow`) before their device reports them there. A suspended one gives that VM its
+  program and takes room only when another such session is named (`read`, `following`), as it takes none on the VM it
+  rests on: otherwise resting tasks would close a running VM that is idle. Once it resumes it takes its room.
 
 `read` gives the placement all of them (`agent_hub.scheduler.load.candidates`); `join` names the one VM a session joins
 on the device chosen for it. Its caller holds the global audit lock, as every writer of a session's device does - also
@@ -89,6 +93,35 @@ _COMBINATIONS = (
 """`_PROGRAM` is `program_sql` of a session `s` joined with these two tables, for the statement that reads many."""
 
 
+def foreign_sql(vm: str, session: str) -> str:
+    """SQL: the VM `vm` belongs to another device or another workgroup than the session `session`, so it is never named
+    for it and never served as its order."""
+    return f"({vm}.device_id <> {session}.device_id OR {vm}.wg_id IS DISTINCT FROM {session}.wg_id)"
+
+
+def retired_sql(vm: str) -> str:
+    """SQL: the VM `vm` is deleted or replaced by another one."""
+    return f"({vm}.state = 'deleted' OR {vm}.replaced_by IS NOT NULL)"
+
+
+def _refused_sql(vm_id: str) -> str:
+    """SQL: a session named for the VM `vm_id` failed within `REFUSED_FOR` because of it, also for a VM that does not
+    exist (`session_named_failed`; `OFFSET 0` keeps it one probe per VM)."""
+    return (
+        f"EXISTS (SELECT 1 FROM hub.session r WHERE r.named_vm_id = {vm_id} AND r.named_vm_id IS NOT NULL"
+        f" AND r.state = 'failed' AND r.ended_at > %(refused)s AND r.state_reason IN ({_UNUSABLE}) OFFSET 0)"
+    )
+
+
+_ON_WAY = (
+    "'named', s.named_vm_id, 'task', s.task_id, 'per_task',"
+    " coalesce((SELECT p.vm_per_task FROM hub.wg_vm_policy p WHERE p.wg_id = %(wg)s), false),"
+    f" 'usable', NOT EXISTS (SELECT 1 FROM hub.vm g WHERE g.id = s.named_vm_id AND ({retired_sql('g')}"
+    f" OR {foreign_sql('g', 's')})) AND NOT {_refused_sql('s.named_vm_id')}, 'program', " + program_sql("s")
+)
+"""The JSON fields of a session `s` on its way to the VM the hub named for it. `usable`: that VM takes further ones."""
+
+
 def _statement(fresh: str, sample: str) -> str:
     """The statement of `read`; `sample` joins the newest fresh sample `m` of a session `s`, `fresh` is the part of the
     WITH list it needs."""
@@ -109,21 +142,24 @@ def _statement(fresh: str, sample: str) -> str:
         " 'young', coalesce(v.taken_at, v.created_at) > %(fresh)s,"
         " 'available', l.guest_mem_available_bytes, 'load', l.load1, 'some', l.mem_psi_some_avg60,"
         " 'full', l.mem_psi_full_avg60, 'sessions', work.list, 'suspended', back.list,"
-        # a refusal of a session named for the VM (`session_named_failed`; `OFFSET 0` keeps it one probe per VM)
-        " 'refused', EXISTS (SELECT 1 FROM hub.session r WHERE r.named_vm_id = v.id AND r.named_vm_id IS NOT NULL"
-        f" AND r.state = 'failed' AND r.ended_at > %(refused)s AND r.state_reason IN ({_UNUSABLE}) OFFSET 0))"
+        # a refusal of a session named for the VM; one that is replaced already takes no session either
+        f" 'refused', v.replaced_by IS NOT NULL OR {_refused_sql('v.id')})"
         " FROM live v JOIN hub.wg w ON w.id = v.wg_id LEFT JOIN hub.wg_vm_policy p ON p.wg_id = v.wg_id"
         " LEFT JOIN hub.metric_latest l ON l.entity_kind = 'vm' AND l.entity_id = v.id AND l.ts > %(fresh)s"
         " LEFT JOIN work ON work.vm_id = v.id LEFT JOIN back ON back.vm_id = v.id"
         # the sessions on their way to a VM the hub named, and the ones whose own new VM others wait for (`AWAIT`)
-        " UNION ALL SELECT s.device_id::text, NULL, json_build_object('join', s.join_vm_id, 'named', s.named_vm_id,"
-        " 'task', s.task_id, 'per_task',"
-        " coalesce((SELECT p.vm_per_task FROM hub.wg_vm_policy p WHERE p.wg_id = %(wg)s), false),"
-        " 'late', coalesce(s.placed_at, s.created_at) <= %(await)s, 'program', "
-        + program_sql("s")
-        + ") FROM hub.session s WHERE s.device_id IS NOT NULL AND s.wg_id = %(wg)s AND s.vm_id IS NULL"
+        " UNION ALL SELECT s.device_id::text, NULL, json_build_object('join', s.join_vm_id, 'follows', false,"
+        f" 'rests', false, 'late', coalesce(s.placed_at, s.created_at) <= %(await)s, {_ON_WAY})"
+        " FROM hub.session s WHERE s.device_id IS NOT NULL AND s.wg_id = %(wg)s AND s.vm_id IS NULL"
         " AND s.state IN ('requested', 'vm_assigning')"
         " AND (%(device)s::uuid IS NULL OR s.device_id = %(device)s::uuid)"
+        # the sessions of a VM that went away, on their way to the next one the hub named (`session_named_next`)
+        " UNION ALL SELECT s.device_id::text, NULL, json_build_object('join', NULL, 'follows', true,"
+        f" 'rests', s.state = 'suspended', 'late', false, {_ON_WAY})"
+        " FROM hub.session s WHERE s.ended_at IS NULL AND s.vm_id IS NOT NULL AND s.named_vm_id <> s.vm_id"
+        " AND s.wg_id = %(wg)s AND s.device_id IS NOT NULL"
+        " AND (%(device)s::uuid IS NULL OR s.device_id = %(device)s::uuid)"
+        f" AND EXISTS (SELECT 1 FROM hub.vm o WHERE o.id = s.vm_id AND {retired_sql('o')})"
     )
 
 
@@ -140,8 +176,8 @@ DEVICE_STATEMENT = _statement(
 """The session VMs of a workgroup with what is known of each, and its sessions that have a device and no VM yet, in one
 statement: `STATEMENT` of every device, `DEVICE_STATEMENT` of one (`device`). The VMs come by `vm_wg`, their sessions by
 `session_vm_occupying` and `session_vm_suspended`, the refusals by `session_named_failed`, the pending sessions by
-`session_vm_pending`. The samples of the sessions of one device come by the primary key of `metric_latest`, those of
-every device from its fresh rows read once (`metric_latest_recent`): thousands of single probes by a text key took more
+`session_vm_pending`, those of a VM that went away by `session_named_next`. The samples of the sessions of one device
+come by the primary key of `metric_latest`, those of every device from its fresh rows read once (`metric_latest_recent`): thousands of single probes by a text key took more
 than half of the statement. Their upper bound `infinity` excludes nothing: with a lower bound alone the plan for all
 values, which a registration takes (`agent_hub.operations.rehearsal.KEEP_PLANS`), expects a third of the table and may
 read it whole, as in `agent_hub.central.device_state.ROUTED`. They are one object by session ID, built once, and each
@@ -152,14 +188,17 @@ transition to `vm_ready`, so only a session before that state has none."""
 
 @dataclass(frozen=True)
 class OnWay:
-    """A session placed on a device whose VM is not known yet and that joins no running one: the VM the hub named for it
-    (`agent_hub.scheduler.vmnames`), which is made or restarted for it."""
+    """A session on its way to the VM the hub named for it (`agent_hub.scheduler.vmnames`), which is made or restarted
+    for it: one placed on a device whose VM is not known yet and that joins no running one, or one whose VM went away."""
 
     vm_id: str
     program: str
     task_id: str
     late: bool = False
     """The oldest session of its program waits there for `AWAIT` or longer."""
+    usable: bool = True
+    """That VM takes further sessions: it is not deleted, replaced, another device's or another workgroup's, and its
+    device refused no session for it within `REFUSED_FOR`, whether it exists or not."""
 
 
 @dataclass(frozen=True)
@@ -204,8 +243,9 @@ def _figures(body: Mapping[str, Any], joining: int) -> sessionroom.Figures | Non
     )
 
 
-def _vm(vm_id: str, body: Mapping[str, Any], joining: list[str]) -> Vm:
-    """One VM of the statement with the programs of the sessions on their way to it (`joining`)."""
+def _vm(vm_id: str, body: Mapping[str, Any], joining: list[str], resting: list[str]) -> Vm:
+    """One VM of the statement with the programs of the sessions on their way to it (`joining`) and of the suspended
+    ones that come back to it although another VM was theirs (`resting`)."""
     sessions = body["sessions"] or []
     state = body["state"] if body["state"] in (RUNNING, STOPPED) else OTHER
     figures = _figures(body, len(joining))
@@ -217,7 +257,7 @@ def _vm(vm_id: str, body: Mapping[str, Any], joining: list[str]) -> Vm:
         state,
         len(sessions),
         int(body["disk"]) * 1024,
-        programs=frozenset([str(row[1]) for row in sessions] + joining + list(body["suspended"] or [])),
+        programs=frozenset([str(row[1]) for row in sessions] + joining + resting + list(body["suspended"] or [])),
         room=bool(usable) and figures is not None and sessionroom.takes(figures),
         outdated=bool(body["outdated"]),
         restarts=state == STOPPED and bool(body["sized"]) and not body["refused"] and not body["per_task"],
@@ -226,9 +266,12 @@ def _vm(vm_id: str, body: Mapping[str, Any], joining: list[str]) -> Vm:
     )
 
 
-def read(connection: Any, wg_id: UUID | str, now: datetime, *, device: UUID | str | None = None) -> Found:
+def read(
+    connection: Any, wg_id: UUID | str, now: datetime, *, device: UUID | str | None = None, following: bool = False
+) -> Found:
     """The live session VMs of the workgroup and what waits for one (module docstring), of every device or of
-    `device`."""
+    `device`. `following`: for the next VM of a session whose VM went away, so the suspended sessions named there the
+    same way take room as well."""
     rows = connection.execute(
         STATEMENT if device is None else DEVICE_STATEMENT,
         {"wg": wg_id, "device": device, "fresh": now - FRESH, "refused": now - REFUSED_FOR, "await": now - AWAIT},
@@ -236,12 +279,18 @@ def read(connection: Any, wg_id: UUID | str, now: datetime, *, device: UUID | st
     found = Found(per_task=any(body["per_task"] for _device, _vm_id, body in rows))
     live = {vm_id for _device, vm_id, _body in rows if vm_id is not None}
     joining: dict[str, list[str]] = {}
+    resting: dict[str, list[str]] = {}
     late: set[tuple[str, str]] = set()
     named: list[tuple[str, Mapping[str, Any]]] = []
     for device_id, vm_id, body in rows:
         if vm_id is not None:
             continue
-        if body["join"] is not None:
+        if body["follows"]:
+            named.append((device_id, body))
+            if body["named"] in live:
+                there = resting if body["rests"] and not following else joining
+                there.setdefault(body["named"], []).append(body["program"])
+        elif body["join"] is not None:
             joining.setdefault(body["join"], []).append(body["program"])
         else:
             programs = found.awaiting.setdefault(device_id, {})
@@ -255,12 +304,12 @@ def read(connection: Any, wg_id: UUID | str, now: datetime, *, device: UUID | st
     for device_id, program in late:
         del found.awaiting[device_id][program]  # the VM on its way did not come: nobody joins it any more
     for device_id, body in named:
-        overdue = (device_id, body["program"]) in late
+        overdue = not body["follows"] and (device_id, body["program"]) in late
         found.on_way.setdefault(device_id, []).append(
-            OnWay(body["named"], body["program"], str(body["task"]), late=overdue)
+            OnWay(body["named"], body["program"], str(body["task"]), late=overdue, usable=bool(body["usable"]))
         )
     for device_id, vm_id, body in sorted((row for row in rows if row[1] is not None), key=lambda row: row[1]):
-        found.vms.setdefault(device_id, []).append(_vm(vm_id, body, joining.get(vm_id, [])))
+        found.vms.setdefault(device_id, []).append(_vm(vm_id, body, joining.get(vm_id, []), resting.get(vm_id, [])))
     if found.per_task:
         found.awaiting.clear()  # the VM on its way is the other task's own
     return found

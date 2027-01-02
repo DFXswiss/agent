@@ -4,16 +4,21 @@ VM goes away. A device only carries it out."""
 from __future__ import annotations
 
 import secrets
+from collections import Counter
 from datetime import timedelta
 from typing import Any
 
+import pytest
+
 from agent_hub.agents.combinations import CLAUDE_CODE
 from agent_hub.agents.combinations import CODEX as CODEX_PROGRAM
-from agent_hub.scheduler import sessionroom, sessionvms, vmnames
+from agent_hub.scheduler import jobs, occupancy, sessionroom, sessionvms, vmnames
+from agent_hub.scheduler import signals as scheduler_signals
+from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.scheduler.test_capacity_refusal import refuse
-from tests.platform.hub.scheduler.test_sessionvms import FOUR_GIB, ROOMY, measure, report, vm_with
-from tests.platform.hub.tasks.support import CODEX, Desk
+from tests.platform.hub.scheduler.test_sessionvms import FOUR_GIB, ROOMY, report, vm_with
+from tests.platform.hub.tasks.support import CODEX, Desk, hints
 
 
 def alone(desk: Desk) -> Actor:
@@ -39,9 +44,10 @@ def exists(desk: Desk, vm: str) -> bool:
     return bool(desk.rows("SELECT 1 FROM hub.vm WHERE id = %s", vm))
 
 
-def follow(desk: Desk, vm: str, device: Actor) -> bool:
+def follow(desk: Desk, session: str) -> str | None:
     with desk.hub.pool.connection() as connection, connection.transaction():
-        return vmnames.follow(connection, vm, device.id, desk.hub.clock())
+        occupancy.lock(connection)
+        return vmnames.follow(connection, session, desk.hub.clock())
 
 
 def per_task(desk: Desk) -> None:
@@ -147,11 +153,15 @@ def test_a_device_without_a_class_shares_no_new_vm(desk: Desk) -> None:
 
 
 def test_the_id_of_a_new_vm_was_never_used(desk: Desk, monkeypatch: Any) -> None:
+    """Neither by a VM nor as the name of an open session, and not by another placement that runs at the same time."""
+    alone(desk)
+    named = str(name_of(desk, desk.started()[1]))
     used = desk.vm(desk.scene.device, "deleted")
-    drawn = iter([used.removeprefix("vm-"), "0123abcd"])
+    drawn = iter([used.removeprefix("vm-"), named.removeprefix("vm-"), "0123abcd", "0123abcd", "89abcdef"])
     monkeypatch.setattr(secrets, "token_hex", lambda _size: next(drawn))
-    with desk.hub.pool.connection() as connection:
-        assert vmnames.new_id(connection) == "vm-0123abcd"
+    with desk.hub.pool.connection() as one, one.transaction(), desk.hub.pool.connection() as other:
+        assert vmnames.new_id(one) == "vm-0123abcd"
+        assert vmnames.new_id(other) == "vm-89abcdef"
 
 
 def test_the_order_names_an_existing_vm_or_the_size_of_a_new_one() -> None:
@@ -170,47 +180,265 @@ def test_the_order_names_an_existing_vm_or_the_size_of_a_new_one() -> None:
 # --- a VM that went away ---
 
 
-def test_the_sessions_of_a_deleted_vm_are_named_the_next_one(desk: Desk) -> None:
-    """One VM for all of them of one program, another for the other program."""
-    device = desk.scene.device
-    vm = vm_with(desk, device, state="suspended")
+MOST = sessionroom.burst(4, 8192)
+"""The sessions a new VM of the workgroup's size takes."""
+
+
+def rest(desk: Desk, vm: str, *sessions: str) -> None:
+    """The sessions rest suspended on the VM the hub named for them."""
+    desk.execute(
+        "UPDATE hub.session SET vm_id = %s, named_vm_id = %s, join_vm_id = NULL, state = 'suspended', placed_at = %s"
+        " WHERE id = ANY(%s::uuid[])",
+        vm,
+        vm,
+        desk.hub.clock() - timedelta(hours=1),
+        list(sessions),
+    )
+
+
+def made(desk: Desk, device: Actor, vm: str | None, state: str) -> None:
+    """The device made the VM the hub named."""
+    desk.execute("UPDATE hub.vm SET id = %s WHERE id = %s", vm, desk.vm(device, state))
+
+
+def retire(desk: Desk, vm: str, successor: str | None = None) -> None:
+    desk.execute("UPDATE hub.vm SET state = 'deleted', replaced_by = %s WHERE id = %s", successor, vm)
+
+
+def test_the_sessions_of_a_deleted_vm_are_named_the_next_one(desk: Desk, published: MemoryPublisher) -> None:
+    """One VM for both of one program, another for the other program; the device is woken once."""
+    device = alone(desk)
     sessions = [desk.started()[1] for _ in range(2)]
     other = desk.started(program=CODEX)[1]
-    for session in [*sessions, other]:
-        desk.execute(
-            "UPDATE hub.session SET vm_id = %s, named_vm_id = %s, state = 'suspended', placed_at = %s WHERE id = %s",
-            vm,
-            vm,
-            desk.hub.clock() - timedelta(hours=1),
-            session,
-        )
-    desk.execute("UPDATE hub.vm SET state = 'deleted' WHERE id = %s", vm)
-    assert follow(desk, vm, device)
+    vm = desk.vm(device, "running")
+    rest(desk, vm, *sessions, other)
+    assert vmnames.follow_all(desk.hub.app.state.hub) == 0
+    retire(desk, vm)
+    published.clear()
+    assert vmnames.follow_all(desk.hub.app.state.hub) == 3
     named = {name_of(desk, session) for session in sessions}
     assert len(named) == 1
-    assert vm not in named
-    assert name_of(desk, other) not in {vm, *named}
-    assert not follow(desk, vm, device)
+    assert named.isdisjoint({None, vm})
+    assert name_of(desk, other) not in {None, vm, *named}
+    assert len(hints(published, device, "reconcile")) == 1
+    assert vmnames.follow_all(desk.hub.app.state.hub) == 0
+    assert follow(desk, other) is None
+    assert len(hints(published, device, "reconcile")) == 1
 
 
-def test_the_sessions_of_a_switched_vm_follow_to_its_successor(desk: Desk) -> None:
+def test_the_next_vm_is_named_within_its_room_and_later_placements_count_it(desk: Desk) -> None:
     device = alone(desk)
-    vm = desk.vm(device, "running")
-    _task, session = desk.started()
-    desk.execute("UPDATE hub.session SET named_vm_id = %s WHERE id = %s", vm, session)
-    desk.execute("UPDATE hub.vm SET state = 'deleted', replaced_by = 'vm-0a1b2c3d' WHERE id = %s", vm)
-    assert follow(desk, vm, device)
-    assert name_of(desk, session) == "vm-0a1b2c3d"
-
-
-def test_a_running_vm_with_room_is_named_after_a_deleted_one(desk: Desk) -> None:
-    device = desk.scene.device
-    vm = vm_with(desk, device)
+    sessions = [desk.started()[1] for _ in range(MOST + 1)]
     gone = desk.vm(device, "deleted")
+    rest(desk, gone, *sessions)
+    assert vmnames.follow_all(desk.hub.app.state.hub) == MOST + 1
+    counts = Counter(name_of(desk, session) for session in sessions)
+    assert sorted(counts.values()) == [1, MOST]
+    assert gone not in counts
+    full, single = (vm for vm, _count in counts.most_common())
+    assert ask(desk, device) == vmnames.Named(str(single))
+    assert full != single
+
+
+def test_sessions_that_follow_to_a_running_vm_take_its_room_once_they_work_again(desk: Desk) -> None:
+    """A resting one takes none for an ordinary placement, as on the VM it rests on, and gives the VM its program."""
+    device = alone(desk)
+    sessions = [desk.started()[1] for _ in range(MOST + 1)]
+    gone, vm = desk.vm(device, "deleted"), desk.vm(device, "running")
+    rest(desk, gone, *sessions)
+    assert vmnames.follow_all(desk.hub.app.state.hub) == MOST + 1
+    assert sorted(Counter(name_of(desk, session) == vm for session in sessions).items()) == [(False, 1), (True, MOST)]
+    assert ask(desk, device) == vmnames.Named(vm, vm)
+    assert ask(desk, device, CODEX_PROGRAM).vm_id != vm
+    desk.execute("UPDATE hub.session SET state = 'resuming' WHERE id = ANY(%s::uuid[])", sessions)
+    assert ask(desk, device).vm_id != vm
+
+
+@pytest.mark.parametrize("state", ["running", "stopped", "assigning"])
+def test_the_sessions_of_a_switched_vm_follow_to_its_successor_within_its_room(desk: Desk, state: str) -> None:
+    device = alone(desk)
+    sessions = [desk.started()[1] for _ in range(MOST + 1)]
+    old, new = desk.vm(device, "running"), desk.vm(device, state)
+    rest(desk, old, *sessions)
+    desk.execute("UPDATE hub.vm SET replaced_by = %s WHERE id = %s", new, old)  # replaced, and still there
+    assert vmnames.follow_all(desk.hub.app.state.hub) == MOST + 1
+    counts = Counter(name_of(desk, session) for session in sessions)
+    assert counts[new] == MOST
+    assert counts[old] == 0
+    assert len(counts) == 2
+
+
+def test_a_successor_the_device_could_not_use_or_of_the_other_program_is_not_named(desk: Desk) -> None:
+    device = alone(desk)
     _task, session = desk.started()
-    desk.execute(
-        "UPDATE hub.session SET named_vm_id = %s, vm_id = %s, state = 'suspended' WHERE id = %s", gone, gone, session
-    )
-    measure(desk, device, vm, 6000)
-    assert follow(desk, gone, device)
-    assert name_of(desk, session) == vm
+    old = desk.full_vm(device)
+    rest(desk, old, session)
+    new = desk.vm(device, "stopped")
+    _task, second = desk.started()
+    assert name_of(desk, second) == new
+    refuse(desk, second)
+    retire(desk, old, new)
+    assert follow(desk, session) == device.id
+    assert name_of(desk, session) not in (None, old, new)
+    other = desk.started(program=CODEX)[1]
+    taken, held = desk.vm(device, "running"), desk.vm(device, "assigning")
+    rest(desk, held, other)
+    rest(desk, taken, session)
+    retire(desk, taken, held)
+    assert follow(desk, session) == device.id
+    assert name_of(desk, session) not in (None, taken, held)
+
+
+@pytest.mark.parametrize("foreign", ["device", "workgroup"])
+def test_a_successor_of_another_device_or_workgroup_is_never_named(desk: Desk, foreign: str) -> None:
+    device = alone(desk)
+    _task, session = desk.started()
+    old = desk.vm(device, "running")
+    rest(desk, old, session)
+    elsewhere = (desk.scene.other_device, None) if foreign == "device" else (device, new_id())
+    new = desk.vm(elsewhere[0], "running", elsewhere[1])
+    retire(desk, old, new)
+    assert follow(desk, session) == device.id
+    assert name_of(desk, session) not in (None, old, new)
+
+
+@pytest.mark.parametrize("foreign", ["device", "workgroup"])
+def test_a_named_vm_that_turns_out_to_be_foreign_is_named_no_longer(desk: Desk, foreign: str) -> None:
+    """Another device reported a VM under the ID the hub made for this one's: nobody shares it, and the session gets
+    another one, also when the foreign VM names a successor."""
+    device = alone(desk)
+    _task, session = desk.started()
+    first = name_of(desk, session)
+    elsewhere = (desk.scene.other_device, None) if foreign == "device" else (device, new_id())
+    there = desk.vm(elsewhere[0], "running", elsewhere[1])
+    desk.execute("UPDATE hub.vm SET id = %s WHERE id = %s", first, there)
+    assert ask(desk, device).vm_id != first
+    desk.execute("UPDATE hub.vm SET replaced_by = %s WHERE id = %s", desk.vm(elsewhere[0], "stopped"), first)
+    assert follow(desk, session) == device.id
+    assert name_of(desk, session) not in (None, first)
+
+
+def test_a_pending_session_is_named_another_vm_than_its_own_deleted_one(desk: Desk) -> None:
+    """Also a second one that waits for the same VM, and the one a session was to join."""
+    device = alone(desk)
+    (_, first), (_, second) = desk.started(), desk.started()
+    own = name_of(desk, first)
+    assert name_of(desk, second) == own
+    made(desk, device, own, "deleted")
+    assert ask(desk, device).vm_id != own
+    assert follow(desk, first) == device.id
+    following = name_of(desk, first)
+    assert following not in (None, own)
+    assert follow(desk, second) == device.id
+    assert name_of(desk, second) == following
+
+    def joins() -> tuple[str | None, str | None]:
+        [row] = desk.rows("SELECT named_vm_id, join_vm_id FROM hub.session WHERE id = %s", first)
+        return row[0], row[1]
+
+    made(desk, device, following, "deleted")
+    running = desk.vm(device, "running")
+    follow(desk, first)
+    assert joins() == (running, running)
+    retire(desk, running)
+    follow(desk, first)
+    assert joins()[0] not in (None, own, following, running)
+    assert joins()[1] is None
+
+
+def test_a_task_of_a_test_workgroup_is_named_another_vm_than_its_deleted_one(desk: Desk) -> None:
+    device = alone(desk)
+    per_task(desk)
+    task, session = desk.started()
+    own = name_of(desk, session)
+    made(desk, device, own, "deleted")
+    assert ask(desk, device, task_id=task).vm_id != own
+    follow(desk, session)
+    following = name_of(desk, session)
+    assert following not in (None, own)
+    assert ask(desk, device, task_id=task) == vmnames.Named(str(following))
+    # the VM that replaced it, and never the replaced one itself
+    made(desk, device, following, "running")
+    rest(desk, str(following), session)
+    new = desk.vm(device, "running")
+    desk.execute("UPDATE hub.vm SET replaced_by = %s WHERE id = %s", new, following)
+    assert ask(desk, device, task_id=task).vm_id not in (following, new)
+    follow(desk, session)
+    assert name_of(desk, session) == new
+
+
+def test_a_refused_vm_is_not_shared_with_a_session_that_still_waits_for_it(desk: Desk) -> None:
+    """Two sessions wait for one VM and the device refuses the first: no third one is named it, whether it is a stopped
+    VM or one still to be made."""
+    device = alone(desk)
+    (_, first), (_, second) = desk.started(), desk.started()
+    new = name_of(desk, first)
+    assert name_of(desk, second) == new
+    assert ask(desk, device).vm_id == new
+    refuse(desk, first)
+    assert ask(desk, device).vm_id != new
+    desk.execute("UPDATE hub.session SET state = 'stopped', ended_at = now() WHERE ended_at IS NULL")
+    stopped = desk.vm(device, "stopped")
+    (_, first), (_, second) = desk.started(), desk.started()
+    assert {name_of(desk, first), name_of(desk, second)} == {stopped}
+    refuse(desk, first)
+    assert ask(desk, device).vm_id != stopped
+
+
+def test_a_session_another_transaction_holds_waits_for_the_next_pass(desk: Desk) -> None:
+    device = alone(desk)
+    _task, session = desk.started()
+    gone = desk.vm(device, "deleted")
+    rest(desk, gone, session)
+    with desk.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT 1 FROM hub.session WHERE id = %s FOR UPDATE", (session,))
+        assert vmnames.follow_all(desk.hub.app.state.hub) == 0
+    assert name_of(desk, session) == gone
+    assert vmnames.follow_all(desk.hub.app.state.hub) == 1
+
+
+def test_a_session_that_fails_leaves_the_others_their_next_vm(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    device = alone(desk)
+    sessions = [desk.started()[1] for _ in range(2)]
+    gone = desk.vm(device, "deleted")
+    rest(desk, gone, *sessions)
+    real = vmnames.follow
+
+    def broken(connection: Any, session: Any, now: Any) -> str | None:
+        if str(session) == sessions[0]:
+            raise RuntimeError("no name")
+        return real(connection, session, now)
+
+    monkeypatch.setattr(vmnames, "follow", broken)
+    assert vmnames.follow_all(desk.hub.app.state.hub) == 1
+    assert "scheduler.vm_follow_failed" in caplog.text
+    assert name_of(desk, sessions[0]) == gone
+    assert name_of(desk, sessions[1]) != gone
+
+
+def test_the_job_names_the_next_vm_a_lost_signal_left(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    device = alone(desk)
+    _task, session = desk.started()
+    gone = desk.vm(device, "deleted")
+    rest(desk, gone, session)
+    context = desk.hub.app.state.hub
+
+    def broken(_context: Any) -> int:
+        raise RuntimeError("database gone")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(vmnames, "follow_all", broken)
+        jobs.sweep(context)
+        scheduler_signals.wait()
+    assert "the next VM of sessions could not be named" in caplog.text
+    assert name_of(desk, session) == gone
+    jobs.sweep(context)
+    scheduler_signals.wait()
+    assert name_of(desk, session) != gone
+    monkeypatch.setattr(vmnames, "follow_all", broken)
+    monkeypatch.setattr(scheduler_signals, "_context", {})
+    scheduler_signals.follow_vms()  # no hub context is bound: nothing runs

@@ -880,6 +880,20 @@ def test_the_registration_names_the_childs_vm_only_to_a_runner_that_reads_it(key
     assert answer["child_vm"]["id"] == named
     assert ops.register(body).json() == {**answer, "replayed": True}
     assert "child_vm" not in ops.decide(parent)[1]
+    # a VM of another device or workgroup, and a deleted one, is no order
+    keys.execute(
+        "INSERT INTO hub.vm (id, device_id, wg_id, state, golden_version, cpus, memory_mib, disk_gib, created_at,"
+        " state_at) SELECT %s, s.device_id, s.wg_id, 'running', 'golden-1', 4, 8192, 20, s.created_at, s.created_at"
+        " FROM hub.session s WHERE s.id = %s",
+        named,
+        answer["child_session_id"],
+    )
+    assert ops.register(body).json()["child_vm"] == {"id": named, "create": None}
+    for change in ("device_id = gen_random_uuid()", "wg_id = gen_random_uuid()", "state = 'deleted'"):
+        [(device, wg, state)] = keys.rows("SELECT device_id, wg_id, state FROM hub.vm WHERE id = %s", named)
+        keys.execute(f"UPDATE hub.vm SET {change} WHERE id = %s", named)
+        assert ops.register(body).json()["child_vm"] is None, change
+        keys.execute("UPDATE hub.vm SET device_id = %s, wg_id = %s, state = %s WHERE id = %s", device, wg, state, named)
 
 
 NO_MODEL = {"model_id": None, "required": False}

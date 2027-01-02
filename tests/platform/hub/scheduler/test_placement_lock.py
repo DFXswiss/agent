@@ -152,7 +152,8 @@ def test_work_that_waits_for_the_audit_lock_holds_up_no_placement(desk: Desk, mo
         assert jobs.sweep(context) == 1
         assert desk.session(second)["device_id"] == desk.scene.device.id
         assert jobs.sweep(context) == 0
-        assert len(scheduler_signals._WRITING.pending) == 1  # `catch_up`, pending once however often the job ran
+        # `catch_up` and `follow_vms`, each pending once however often the job ran
+        assert len(scheduler_signals._WRITING.pending) == 2
     finally:
         gate.set()
         scheduler_signals.wait()

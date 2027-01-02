@@ -805,16 +805,18 @@ def _child_vm_cpus(connection: Connection, child: UUID) -> int:
 
 
 CHILD_VM_SQL = (
-    "SELECT s.named_vm_id, EXISTS (SELECT 1 FROM hub.vm v WHERE v.id = s.named_vm_id AND v.state <> 'deleted'),"
+    f"SELECT {vmnames.ordered_sql('s.named_vm_id')}, EXISTS (SELECT 1 FROM hub.vm v WHERE v.id = s.named_vm_id AND v.state <> 'deleted'),"
     " w.session_vm_cpus, d.vm_class, (d.capacity->>'vm_memory_budget_mib')::bigint FROM hub.session s"
     " JOIN hub.wg w ON w.id = s.wg_id LEFT JOIN hub.device d ON d.id = s.device_id WHERE s.id = %s"
 )
-"""The VM the hub named for a child and what the size of a new one follows from: four probes of primary keys."""
+"""The VM the hub named for a child, none that is deleted or another device's or workgroup's, and what the size of a new
+one follows from: probes of primary keys alone."""
 
 
 def _child_vm(connection: Connection, child: UUID) -> dict[str, Any] | None:
     """`child_vm`, the VM of a child this device starts, as `sessions[].vm` of the device state names it
-    (`vmnames.order`, rule E-110); null while the child waits for a device."""
+    (`vmnames.order`, rule E-110); null while the child waits for a device, and while its VM went away and the hub has
+    not named the next one yet."""
     vm_id, exists, *size = _one(connection, CHILD_VM_SQL, (child,))
     return vmnames.order(vm_id, bool(exists), vmnames.sized(*size))
 

@@ -781,6 +781,9 @@ RETRY_SIGNAL = "sessions.model_retry"
 """The internal signal `{owner_id}` of a credential write that left attempts of the owner's tasks for the scheduler's
 worker (`agent_hub.sessions.model_retry.after_credential` beyond its `IN_REQUEST`; its subscriber is
 `agent_hub.scheduler.signals.on_model_retry`, ADR-2431)."""
+VM_GONE_SIGNAL = "sessions.vm_gone"
+"""The internal signal `{device_id}` of a device's report that a VM the hub named for open sessions is deleted or
+replaced (`agent_hub.vmswitch.outbox`); its subscriber `agent_hub.scheduler.signals.on_vm_gone` names their next VM."""
 
 
 def after_answer(effects: Effects, wg_id: Any) -> None:
