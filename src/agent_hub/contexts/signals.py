@@ -18,7 +18,8 @@ from agent_hub.sessions.taskstate import LINKS_SIGNAL
 
 
 def on_task_links(_name: str, _ids: Mapping[str, Any]) -> None:
-    """`task.links`: the pass that works out every link that goes on or owes an obligation."""
+    """`task.links`: the pass that works out every link that goes on, and those with an open obligation the signal
+    changed (`linkstates._owed_sql`)."""
     linkstates.wake()
 
 

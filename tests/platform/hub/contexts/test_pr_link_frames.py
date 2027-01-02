@@ -542,6 +542,34 @@ def test_a_pass_leaves_an_ended_link_out_until_its_obligation_has_a_new_step(
     assert page(checkpoints, state="obligation")["items"] == []
 
 
+def test_another_person_of_a_task_reaches_an_ended_link_with_an_obligation(
+    checkpoints: Checkpoints, published: publish.MemoryPublisher, woken: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pass the change begins stores the new person and sends the frame, without the walk and without a new step of
+    the obligation; a pass after it, with nothing changed, sends none."""
+    task, session = checkpoints.outbox.session()
+    assert device_link(checkpoints, session, tag=TAG)[0] == 200
+    assert report(checkpoints, owed.merged(session, review2="missing"))[0] == 200
+    monkeypatch.setattr(linkstates.LinkStates, "_walks", lambda _job, _now: False)
+    job, context = linkstates.LinkStates(), job_context(checkpoints)
+    for _ in range(2):
+        job(context)
+    scene = checkpoints.scene
+    [before] = page(checkpoints, state="obligation")["items"]
+    assert before["person_id"] != scene.reader.id
+    told(published)
+    woken.clear()
+    response = scene.writer.browser.put(f"/v1/tasks/{task}/fields", json={"assignee_id": scene.reader.id})
+    assert (response.status_code, woken) == (200, [linkstates.JOB]), response.text
+    job(context)
+    assert told(published) == one(checkpoints)
+    [after] = page(checkpoints, state="obligation")["items"]
+    assert after["person_id"] == scene.reader.id
+    assert page(checkpoints, state="obligation", person=scene.reader.id)["total"] == 1
+    job(context)
+    assert told(published) == []
+
+
 def test_an_obligation_the_hub_opens_begins_the_pass(checkpoints: Checkpoints, woken: list[str]) -> None:
     task, _session = checkpoints.outbox.session()
     repo = owed.core_repo(checkpoints, task)
