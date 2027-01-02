@@ -34,6 +34,12 @@ GitHub's state with the stored one and these entries together (`with_own`).
   `conflict` (`mergeable` `conflict`), `red` (CI `failure`), `merge_ready` and `waiting`.
 
 `on_head` of a review is true exactly when the head it names is the current head.
+
+**A release pull request of the flow** (`flow_release`) takes one flow branch into the next: `develop` into `staging`,
+`staging` into `main`, and `develop` into `main` or `master` where a repository has no `staging` (`RELEASE_FLOW`). None
+counts as an open pull request (ADR-1516 section 18), and every count of them asks this one rule, in Python or in SQL
+(`flow_release_sql`), in core and covered repositories alike. The stored `release` above is a wider fact the rules of
+reviews and merges read: it says nothing of the base, so a merge back from `staging` into `develop` has it as well.
 """
 
 from __future__ import annotations
@@ -41,11 +47,16 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import NamedTuple, TypeGuard
+from typing import LiteralString, NamedTuple, TypeGuard
 
 FAILURE = frozenset({"failure", "timed_out", "cancelled", "action_required", "startup_failure", "error"})
 SUCCESS = frozenset({"success", "neutral", "skipped"})
 RELEASE_HEADS = frozenset({"develop", "staging"})
+RELEASE_FLOW: tuple[tuple[LiteralString, tuple[LiteralString, ...]], ...] = (
+    ("develop", ("staging", "main", "master")),
+    ("staging", ("main", "master")),
+)
+"""The head of a release pull request of the flow and the bases it is released into (`flow_release`)."""
 ROLLUP_KINDS = ("check_run", "status")
 PENDING = "pending"
 HUB_STATUS = "agent/hub"
@@ -263,6 +274,20 @@ def counts(base: str, head: str, counting_base: str | None) -> bool:
     """`counted` of a pull request into `base` from `head`: no release pull request, and into the repository's
     counting base (None while the hub knows none: nothing is counted)."""
     return head not in RELEASE_HEADS and counting_base is not None and base == counting_base
+
+
+def flow_release(base: str, head: str) -> bool:
+    """Whether the pull request into `base` from `head` is a release pull request of the flow (module docstring)."""
+    return any(head == source and base in bases for source, bases in RELEASE_FLOW)
+
+
+def flow_release_sql(alias: LiteralString) -> LiteralString:
+    """`flow_release` as a condition on the columns `base` and `head` of `alias`."""
+    parts: list[LiteralString] = [
+        "(" + alias + ".head = '" + source + "' AND " + alias + ".base IN ('" + "', '".join(bases) + "'))"
+        for source, bases in RELEASE_FLOW
+    ]
+    return "(" + " OR ".join(parts) + ")"
 
 
 def counting_base(branches: Iterable[str], default_branch: str | None) -> str | None:

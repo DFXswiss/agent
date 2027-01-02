@@ -87,7 +87,8 @@ def names(rows: list[Json]) -> list[tuple[str, int]]:
 
 def world(seed: CoveredSeed) -> SimpleNamespace:
     """A core repository with three open pull requests, one more core one the setting does not name with one, and two
-    covered ones with three and two (and one ended). They were opened alternately in both tables."""
+    covered ones with three and two (and one ended), one of the two a release pull request of a repository without
+    `staging`. They were opened alternately in both tables."""
     now = seed.now
     core = seed.repo("example-org/core", read_at=now, reconciled_at=now)
     other = seed.repo("example-org/other", read_at=now, reconciled_at=now)
@@ -97,7 +98,7 @@ def world(seed: CoveredSeed) -> SimpleNamespace:
         seed.pull(core, number, created_at=now - timedelta(hours=10 * number))
         seed.covered_pull(tool, number, created_at=now - timedelta(hours=10 * number + 5), draft=number == 2)
     seed.pull(other, 1, created_at=now - timedelta(hours=100))
-    seed.covered_pull(zoo, 1, created_at=now - timedelta(hours=1), release=True)
+    seed.covered_pull(zoo, 1, created_at=now - timedelta(hours=1), release=True, head="develop", base="main")
     seed.covered_pull(zoo, 2, created_at=now - timedelta(hours=200), mergeable="conflict", mergeable_current=True)
     seed.covered_pull(zoo, 3, state="closed", closed_at=now)
     return SimpleNamespace(core=core, other=other, tool=tool, zoo=zoo)
@@ -111,9 +112,9 @@ EVERY = {
     ("example-org/tool", 1),
     ("example-org/tool", 2),
     ("example-org/tool", 3),
-    ("second-org/zoo", 1),
     ("second-org/zoo", 2),
 }
+"""The open ones that count: the release pull request is none of them (ADR-1516 section 18)."""
 
 
 def test_every_open_pull_request_of_an_owner_with_a_webhook_is_in_the_lists_and_the_counts(
@@ -127,15 +128,16 @@ def test_every_open_pull_request_of_an_owner_with_a_webhook_is_in_the_lists_and_
         {"repo": "Example-Org/Core", "open": 3},
         {"repo": "example-org/other", "open": 1},
         {"repo": "example-org/tool", "open": 3},
-        {"repo": "second-org/zoo", "open": 2},
+        {"repo": "second-org/zoo", "open": 1},
     ]
-    assert (found["total"], found["uncounted"]) == (9, 0)
-    assert found["figures"]["all"]["no_task"] == 9  # none of them has a task
+    assert (found["total"], found["uncounted"]) == (8, 0)
+    assert found["figures"]["all"]["no_task"] == 8  # none of them has a task
     assert (found["figures"]["feature"]["open"], found["figures"]["release"]["open"]) == (8, 1)
     assert found["counted_at"] == format_time(desk.hub.clock())
     rows, total = every_row(desk)
     assert {(repo.lower(), number) for repo, number in names(rows)} == EVERY
     assert total == len(rows) == found["total"]
+    assert names(every_row(desk, kind="release")[0]) == [("second-org/zoo", 1)]  # listed where releases are
     zoo = next(row for row in rows if row["repo"] == "second-org/zoo" and row["number"] == 2)
     assert (zoo["state"], zoo["task"], zoo["task_hidden"]) == ("conflict", None, False)
     assert zoo["work"] == {**NOT_CORE, "overdue": False}
@@ -246,7 +248,7 @@ def test_the_setting_places_a_covered_repository(desk: Desk, seed: CoveredSeed) 
     put(desk, ["Second-Org/Zoo", "example-org/core"])
     found = get(desk, counts_path(desk))
     assert [(row["repo"], row["open"]) for row in found["repos"]] == [
-        ("Second-Org/Zoo", 2),
+        ("Second-Org/Zoo", 1),
         ("example-org/core", 3),
         ("example-org/other", 1),
         ("example-org/tool", 3),
@@ -912,7 +914,8 @@ def test_the_states_hold_every_open_pull_request_page_by_page(
     seed.pull(gone, 1)
     whole = ask(desk, "states")
     assert (whole["more"], whole["next"]) == (False, None)
-    assert set(names(whole["pulls"])) == {*EVERY, ("example-org/extra", 1)}
+    # a state and no count: the release pull request is here as well
+    assert set(names(whole["pulls"])) == {*EVERY, ("second-org/zoo", 1), ("example-org/extra", 1)}
     # only a core repository's pull request is one the platform works on
     works = {repo for repo, _number in names([row for row in whole["pulls"] if not row["display_only"]])}
     assert works == {"example-org/core", "example-org/other"}
@@ -997,7 +1000,7 @@ def test_a_figure_of_a_person_within_a_workgroup_stays_that_of_the_workgroup(
     world = bars_world(desk, seed, monkeypatch)
 
     def of(wg: str) -> int:
-        return sum(pull.wg == wg and pull.person == world.writer for pull in world.pulls)
+        return sum(pull.wg == wg and pull.person == world.writer and not pull.release for pull in world.pulls)
 
     for form in every.FORMS:
         for wg in (world.wg, world.default):
@@ -1038,7 +1041,7 @@ def test_a_changed_access_is_in_effect_at_once_and_names_no_figure_of_before(
     seed.run("UPDATE hub.wg_access SET revoked_seq = granted_seq + 1 WHERE wg_id = %(wg)s AND user_id = %(user)s", row)
     # nobody read exactly the default workgroup before, so these figures are not counted yet
     found = bar(desk, "open-counts")
-    assert (found["people"], found["total"]) == (None, len(world.pulls))
+    assert (found["people"], found["total"]) == (None, sum(not pull.release for pull in world.pulls))
     one = bar(desk, "open-counts", person=world.admin)
     assert (one["people"], one["total"], one["figures"]) == (None, None, None)
     assert {entry["open"] for entry in one["repos"]} == {None}

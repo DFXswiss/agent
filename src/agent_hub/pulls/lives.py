@@ -52,7 +52,12 @@ pause after the failure (`RETRY`) of a read that asked before it. The next read 
 
 **The responsible task**: where the hub keeps the pull request, that row's (`responsible_task`), as in every figure of
 the page. For one that ended before the hub kept its repository, the read stores the task the platform's records, a link
-or the title name, by the same rule; the title itself is not stored."""
+or the title name, by the same rule; the title itself is not stored.
+
+**The release pull requests** of the flow (`derive.flow_release`) count at no time, as in the page's total (ADR-1516
+section 18). Where the hub keeps the pull request, the branches of that row decide; of one only GitHub names the read
+stores whether it is one (`release`). A row a hub from before that column wrote does not say it: it counts until the
+next read, which is asked for at once (`follow`), and one GitHub no longer names is none from then on (`UNSAID`)."""
 
 from __future__ import annotations
 
@@ -72,7 +77,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub import github_access
 from agent_hub.db.pool import transaction
-from agent_hub.pulls import frames, shown
+from agent_hub.pulls import derive, frames, shown
 from agent_hub.pulls.covered import repos as covered_repos
 from agent_hub.pulls.covered import store as covered_store
 from agent_hub.pulls.covered.reader import Budget, Refused, failure_of
@@ -310,12 +315,15 @@ class Kept(NamedTuple):
     updated_at: datetime
     ended_at: datetime | None
     owner: Owner
+    release: bool = False
+    """A release pull request of the flow, which counts at no time."""
 
 
 LIVES: LiteralString = (
     "SELECT l.number, l.created_at, l.opened, l.closed, tt.wg_id, "
     + shown.PERSON
-    + ", l.task_id FROM (SELECT q.number, q.created_at, q.opened, q.closed, q.task_id FROM hub.pull_life q"
+    + ", l.task_id, l.release FROM (SELECT q.number, q.created_at, q.opened, q.closed, q.task_id, q.release"
+    " FROM hub.pull_life q"
     " WHERE q.repo_id = %(repo)s AND q.number > %(after)s AND (q.ended_at IS NULL OR q.ended_at >= %(since)s)"
     " ORDER BY q.number LIMIT %(page)s) l LEFT JOIN hub.task tt ON tt.id = l.task_id ORDER BY l.number"
 )
@@ -330,8 +338,9 @@ def _kept(source: shown.Source) -> LiteralString:
     return (
         "SELECT p.number, p.created_at, p.updated_at, p.ended_at, tt.wg_id, "
         + shown.PERSON
-        + " FROM (SELECT q.number, q.created_at, q.updated_at, q.responsible_task,"
-        " CASE WHEN q.state <> 'open' THEN coalesce(q.closed_at, q.merged_at) END AS ended_at FROM "
+        + ", p.release FROM (SELECT q.number, q.created_at, q.updated_at, q.responsible_task, "
+        + derive.flow_release_sql("q")
+        + " AS release, CASE WHEN q.state <> 'open' THEN coalesce(q.closed_at, q.merged_at) END AS ended_at FROM "
         + source.pull
         + " q WHERE q.repo_id = %(repo)s AND q.number > %(after)s"
         " AND (q.state = 'open' OR coalesce(q.closed_at, q.merged_at) >= %(since)s)"
@@ -374,20 +383,28 @@ repository before (`_SINCE`)."""
 def _write(task: LiteralString) -> LiteralString:
     return (
         "INSERT INTO hub.pull_life AS l (repo_id, number, org_id, created_at, opened, closed, ended_at, task_id,"
-        " stored_at) SELECT v.repo_id, v.number, v.org_id, v.created_at, v.opened, v.closed, v.ended_at, "
+        " release, stored_at) SELECT v.repo_id, v.number, v.org_id, v.created_at, v.opened, v.closed, v.ended_at, "
         + task
-        + ", %(now)s FROM (SELECT %(org)s::uuid AS org_id, j.* FROM jsonb_to_recordset(%(rows)s) AS j(repo_id uuid,"
-        " number integer, created_at timestamptz, opened timestamptz[], closed timestamptz[], ended_at timestamptz,"
-        " title text)) v ORDER BY v.repo_id, v.number"
+        + ", v.release, %(now)s FROM (SELECT %(org)s::uuid AS org_id, j.* FROM jsonb_to_recordset(%(rows)s)"
+        " AS j(repo_id uuid, number integer, created_at timestamptz, opened timestamptz[], closed timestamptz[],"
+        " ended_at timestamptz, title text, release boolean)) v ORDER BY v.repo_id, v.number"
         " ON CONFLICT (repo_id, number) DO UPDATE SET created_at = EXCLUDED.created_at, opened = EXCLUDED.opened,"
         " closed = EXCLUDED.closed, ended_at = EXCLUDED.ended_at, task_id = coalesce(EXCLUDED.task_id, l.task_id),"
-        " stored_at = EXCLUDED.stored_at WHERE (l.created_at, l.opened, l.closed) IS DISTINCT FROM"
-        " (EXCLUDED.created_at, EXCLUDED.opened, EXCLUDED.closed)"
+        " release = EXCLUDED.release, stored_at = EXCLUDED.stored_at"
+        " WHERE (l.created_at, l.opened, l.closed, l.release)"
+        " IS DISTINCT FROM (EXCLUDED.created_at, EXCLUDED.opened, EXCLUDED.closed, EXCLUDED.release)"
         " OR coalesce(EXCLUDED.task_id, l.task_id) IS DISTINCT FROM l.task_id"
     )
 
 
-def _row(key: Key, times: Times, title: str | None) -> dict[str, Any]:
+UNSAID: LiteralString = (
+    "UPDATE hub.pull_life SET release = false WHERE repo_id = %(repo)s AND ended_at >= %(since)s AND release IS NULL"
+)
+"""After a read stored what GitHub named: the ended ones since `since` that are still without a word are none GitHub
+names any more, so no further read is asked for them (`follow`)."""
+
+
+def _row(key: Key, times: Times, title: str | None, *, release: bool) -> dict[str, Any]:
     ended = times.ended_at
     return {
         "repo_id": str(key[0]),
@@ -397,6 +414,7 @@ def _row(key: Key, times: Times, title: str | None) -> dict[str, Any]:
         "closed": [at.isoformat() for at in times.closed],
         "ended_at": None if ended is None else ended.isoformat(),
         "title": title,
+        "release": release,
     }
 
 
@@ -474,9 +492,10 @@ class Past(NamedTuple):
 
     pulls: list[Open]
     asks: bool
-    """GitHub is to be asked again now for a repository: its pull request was reopened (`merged`)."""
+    """GitHub is to be asked again now for a repository: its pull request was reopened (`merged`), or nobody said yet
+    whether one that ended is a release (module docstring)."""
     ended: dict[Key, Whose]
-    """Whose the ones are that are not open now."""
+    """Whose the counted ones are that are not open now."""
 
 
 def follow(
@@ -489,24 +508,24 @@ def follow(
     now: datetime,
 ) -> Past:
     """Every pull request of the repositories `page` counts as a whole (`whole`) that was open at some time since
-    `since`, after what the hub's own rows say of them was stored (`merged`). `read` is the time of the newest read of
-    each repository (`note`).
+    `since` and is no release of the flow, after what the hub's own rows say of them was stored (`merged`). `read` is
+    the time of the newest read of each repository (`note`).
 
     One GitHub answered as open that the hub does not keep as open or ended since is left out: it is in no figure of the
     page either. Of any other repository the pull requests the platform created count (`CREATED`), from the hub's own
     rows alone: its reader asks GitHub for each of them."""
-    lives: dict[Key, tuple[Times, Whose]] = {}
+    lives: dict[Key, tuple[Times, Whose, bool | None]] = {}
     kept: dict[Key, Kept] = {}
     repos = whole(page)
     asked = {"org": org_id, "repos": list(repos), "core": _core_names(page)}
     others = [row[0] for row in connection.execute(CREATED, asked).fetchall()]
     sources = {repo: shown.source_of(entry) for repo, entry in repos.items()} | dict.fromkeys(others, shown.CREATED)
     for repo, source in sources.items():
-        for number, created, opened, closed, wg, person, task in _pages(connection, LIVES, repo, since):
+        for number, created, opened, closed, wg, person, task, release in _pages(connection, LIVES, repo, since):
             times = Times(created, tuple(opened), tuple(closed))
-            lives[repo, number] = times, (task, None if wg is None else (wg, person))
-        for number, created, updated, end, wg, person in _pages(connection, _kept(source), repo, since):
-            kept[repo, number] = Kept(created, updated, end, None if wg is None else (wg, person))
+            lives[repo, number] = times, (task, None if wg is None else (wg, person)), release
+        for number, created, updated, end, wg, person, release in _pages(connection, _kept(source), repo, since):
+            kept[repo, number] = Kept(created, updated, end, None if wg is None else (wg, person), release)
     lives = {key: life for key, life in lives.items() if key[0] in repos or key in kept}
     found: list[Open] = []
     ended: dict[Key, Whose] = {}
@@ -516,16 +535,21 @@ def follow(
         before = lives[key][0] if key in lives else None
         times, unsure = merged(before, row, read.get(key[0]))
         if times != before:
-            changed.append(_row(key, times, None))
+            changed.append(_row(key, times, None, release=row.release))
         if unsure:
             again.add(key[0])
+        if row.release:
+            continue
         found.append(Open(times, row.owner))
         if times.ended_at is not None:
             ended[key] = None, row.owner
-    for key, (times, whose) in lives.items():
-        if key not in kept and times.ended_at is not None:
-            found.append(Open(times, whose[1]))
-            ended[key] = whose
+    for key, (times, whose, release) in lives.items():
+        if key in kept or times.ended_at is None or release:
+            continue
+        if release is None:
+            again.add(key[0])
+        found.append(Open(times, whose[1]))
+        ended[key] = whose
     if again:  # before the pull requests: the order of the rows (module docstring)
         connection.execute(SOON, {"repos": sorted(again), "now": now})
     _store(connection, _write("NULL::uuid"), changed, org=org_id, now=now)
@@ -643,7 +667,12 @@ class Reader:
         (module docstring). Whether this ends a failure or a hold; None where a read that asked later is stored."""
         github_id, found = await self._lives(name, asked - WINDOW, admits)
         rows = [
-            _row((repo, life.number), Times(life.created_at, *life.spans), life.title)
+            _row(
+                (repo, life.number),
+                Times(life.created_at, *life.spans),
+                life.title,
+                release=derive.flow_release(life.base, life.head),
+            )
             for _number, life in sorted(found.items())
         ]
         task = _TASK_CORE if source is shown.CORE else _TASK_COVERED
@@ -664,6 +693,7 @@ class Reader:
             if other:
                 forget(connection, repo)
             _store(connection, _write(task), rows, org=self.scope.org_id, now=now, name=name)
+            connection.execute(UNSAID, {"repo": repo, "since": asked - WINDOW})
             values = {"asked": asked, "due": asked + AGAIN, "github_id": github_id, "repo": repo}
             connection.execute(READ, values | {"failing": failing, "again": again})
             return bool(over) and not failing

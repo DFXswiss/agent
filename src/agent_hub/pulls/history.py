@@ -55,6 +55,10 @@ repository without a current read makes the slot partial. No row is written agai
 stored window says how many repositories its line counts: one entry `{slot, repos}` at its begin and one at each slot
 whose snapshot counts another number (`_coverage`), so the chart can mark that a step of the line came with more or
 fewer repositories.
+
+The release pull requests of the flow are in no snapshot taken since ADR-1516 section 18. The rows from before it count
+them and stay as they are: a row says how many they were together and not which, so none can be counted again. No
+present page draws them; the chart it draws is counted anew for every past point (`agent_hub.pulls.course`).
 """
 
 from __future__ import annotations
@@ -72,7 +76,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
-from agent_hub.pulls import age, overview, shown
+from agent_hub.pulls import age, derive, overview, shown
 
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger(__name__)
@@ -109,15 +113,16 @@ PAGE = 500
 
 def _opened(source: shown.Source) -> LiteralString:
     """One page of the open pull requests of a repository of `source` after the number `after`, by the partial index of
-    its open ones (`core_pull_open_number`): when GitHub opened each, and the workgroup and the person of its
-    responsible task."""
+    its open ones (`core_pull_open_number`), without the release pull requests of the flow (ADR-1516 section 18): when
+    GitHub opened each, and the workgroup and the person of its responsible task."""
     return (
         "SELECT p.number, p.created_at, tt.wg_id, "
         + shown.PERSON
         + " FROM (SELECT q.number, q.created_at, q.responsible_task FROM "
         + source.pull
-        + " q WHERE q.repo_id = %(repo)s AND q.state = 'open' AND q.number > %(after)s ORDER BY q.number"
-        " LIMIT %(page)s) p LEFT JOIN hub.task tt ON tt.id = p.responsible_task ORDER BY p.number"
+        + " q WHERE q.repo_id = %(repo)s AND q.state = 'open' AND q.number > %(after)s AND NOT "
+        + derive.flow_release_sql("q")
+        + " ORDER BY q.number LIMIT %(page)s) p LEFT JOIN hub.task tt ON tt.id = p.responsible_task ORDER BY p.number"
     )
 
 

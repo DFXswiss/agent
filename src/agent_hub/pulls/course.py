@@ -1,7 +1,8 @@
 """The course of the open pull requests over time on the page "Pull Requests" (ADR-1516 section 17).
 
 Every point counts what the page's total counts now, at its own time: the same repositories, the same person and the
-same age, feature and release pull requests alike. So the line has no step where the hub began to count a repository.
+same age. A release pull request of the flow is in no point, also in no past one (`derive.flow_release`, ADR-1516
+section 18). So the line has no step where the hub began to count a repository.
 
 **The count.** The job `pulls.course` counts the pull requests that were open (`agent_hub.pulls.lives`) at the start of
 each of the `SLOTS` slots of 30 minutes, for every filter of the page: everybody, and per reach
@@ -235,7 +236,11 @@ Owners = Mapping[UUID, lives.Owner]
 
 
 def _owners_of(source: shown.Source) -> LiteralString:
-    return "SELECT s.pull_id, s.wg_id, s.person_id FROM " + source.shown + " s WHERE s.org_id = %s AND s.counted"
+    return (
+        "SELECT s.pull_id, s.wg_id, s.person_id FROM "
+        + source.shown
+        + " s WHERE s.org_id = %s AND s.counted AND NOT s.release"
+    )
 
 
 def owners(connection: Connection, org_id: UUID) -> Owners:

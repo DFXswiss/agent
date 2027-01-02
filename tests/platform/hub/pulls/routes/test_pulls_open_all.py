@@ -1,8 +1,8 @@
 """U-HUB-pull-open-all (ADR-1516 section 10, contracts/changes/PULLS-EVERY-OPEN.md): every open pull request of the
 repositories of the organization's overview setting, the full list of the one page "Pull Requests" - exactly the rows
-`open-counts` counts, split into feature and release pull requests, each with its state in the order of precedence, its
-blockers, its responsible task and person of a readable workgroup and who acts next; the total of the same statement;
-the hub's filters, orders and keyset pages; a route only while the feature `pulls_one_page` is on."""
+`open-counts` counts, and the release pull requests, which it does not count, in a list of their own, each with its
+state in the order of precedence, its blockers, its responsible task and person of a readable workgroup and who acts
+next; the total of the same statement; the hub's filters, orders and keyset pages; a route only while the feature `pulls_one_page` is on."""
 
 from __future__ import annotations
 
@@ -157,12 +157,10 @@ def test_every_open_pull_request_with_its_state_blockers_and_who_acts_next(desk:
         ["release"],
         "release",
     )
-    # the total of `open-counts` is the feature and the release pull requests together
+    # the total of `open-counts` holds no release pull request (ADR-1516 section 18), and neither does the whole list
     counts = desk.scene.reader.browser.get(f"/v1/orgs/{desk.scene.org}/pulls/open-counts").json()
-    assert counts["total"] == answer["total"] + release["total"]
-    # both kinds in one list, in the same order
-    both = read(desk, kind="all")
-    assert (both["total"], numbers(both)) == (counts["total"], [1, 8, 4, 6, 7, 2, 3, 5])
+    assert (counts["total"], counts["figures"]["release"]["open"]) == (answer["total"], release["total"])
+    assert read(desk, kind="all") == answer
 
 
 def test_every_figure_is_the_number_of_the_rows_of_its_list(desk: Desk, seed: Seed) -> None:
@@ -274,7 +272,7 @@ def test_a_missing_review_is_named_only_where_it_is_due(
     seed.pull(app, 6, ci="success", merge_ready=True, **CLEAN, **bad, **release)
     seed.judge()  # the hub's merge decision holds none of the ready ones
     put(desk, ["example-org/app"])
-    rows = {item["number"]: item for item in read(desk, kind="all")["pulls"]}
+    rows = {item["number"]: item for kind in shown.KINDS for item in read(desk, kind=kind)["pulls"]}
     assert {number: (row["state"], row["blockers"]) for number, row in rows.items()} == {
         1: ("ready", []) if merges else ("review_missing", ["review2_missing"]),
         2: ("review_missing", ["review1_missing"] if merges else ["review1_missing", "review2_missing"]),

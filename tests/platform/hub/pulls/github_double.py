@@ -149,6 +149,8 @@ class FakePull:
             "createdAt": self.created,
             "updatedAt": self.updated,
             "closedAt": self.closed_at,
+            "baseRefName": self.base,
+            "headRefName": self.head,
             "timelineItems": self.timeline(None, TIMELINE),
         }
 

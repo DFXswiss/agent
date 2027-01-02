@@ -1242,6 +1242,12 @@ def _titled(payload: Mapping[str, Any]) -> bool:
     return isinstance(title, str) and tasks.TITLE_RE.match(title) is not None
 
 
+def _rebased(payload: Mapping[str, Any]) -> bool:
+    """Whether a `pull_request` delivery changed the base: it decides whether the pull request is a release of the
+    flow, which the figures of the links do not count (`derive.flow_release`)."""
+    return payload.get("action") == "edited" and "base" in _obj(payload.get("changes"))
+
+
 def _outside_checks(
     connection: Any, event: str, payload: Mapping[str, Any], full_name: str
 ) -> list[outside_checks.Row]:
@@ -1313,9 +1319,9 @@ class Reads(list[Read]):
     `agent_hub.pulls.redbranch`) and the core repositories the delivery is a sign against (`doubted`, `signs`);
     `enqueue` sends and announces them after the commit, with the reads. `moved`: the delivery opened, closed or
     reopened a pull request (`MOVING`), listed or named by a link alone, or gave it a title that names a task
-    (`_titled`), or any delivery tied one to a task by a title the hub had missed (`write_pull`), so the stored states
-    of its links are worked out again at once. `checked`: the rows of pull requests outside the core repositories for
-    whose head it names the first check (`outside_checks`)."""
+    (`_titled`) or another base (`_rebased`), or any delivery tied one to a task by a title the hub had missed
+    (`write_pull`), so the stored states of its links are worked out again at once. `checked`: the rows of pull requests
+    outside the core repositories for whose head it names the first check (`outside_checks`)."""
 
     def __init__(
         self,
@@ -1374,7 +1380,7 @@ def hand_off_safely(
                 titled=titled,
                 checked=checked,
             )
-        named = event == "pull_request" and (payload.get("action") in MOVING or _titled(payload))
+        named = event == "pull_request" and (payload.get("action") in MOVING or _titled(payload) or _rebased(payload))
         moved = named or bool(titled)
         return Reads(reads, frames, unread, branches, doubted, moved=moved, checked=checked)
     except Exception as exc:  # whatever fails, the delivery is stored all the same
