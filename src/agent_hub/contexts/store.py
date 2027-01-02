@@ -754,15 +754,18 @@ def _moved(
 
 
 _ROLE_OF_HOLDER = (
-    "EXISTS (SELECT 1 FROM hub.pr_involvement i WHERE i.wg_id = l.wg_id AND i.epoch = l.epoch AND i.tag = l.tag"
-    " AND i.session_id = l.session_id AND i.role = '{role}')"
+    "EXISTS (SELECT 1 FROM unnest(%(epochs)s::integer[], %(tags)s::text[]) AS n(epoch, tag)"
+    " JOIN hub.pr_involvement i ON i.wg_id = l.wg_id AND i.epoch = n.epoch AND i.tag = n.tag"
+    " WHERE i.session_id = l.session_id AND i.role = '{role}')"
 )
 _ADOPTED_LINK = (
-    "SELECT l.task_id FROM hub.pr_link l WHERE l.wg_id = %s AND l.epoch = %s AND l.tag = %s AND l.session_id <> %s"
+    "SELECT l.task_id FROM hub.pr_link l WHERE l.wg_id = %(wg)s AND l.epoch = %(epoch)s AND l.tag = %(tag)s"
+    " AND l.session_id <> %(session)s"
     f" AND {_ROLE_OF_HOLDER.format(role='adopted')} AND NOT {_ROLE_OF_HOLDER.format(role='created')}"
 )
-"""The link of a tag while it is another session's that only took the pull request over (`take_adopted`), by the keys
-of `hub.pr_link` and `pr_involvement_pull`."""
+"""The link of a tag while it is another session's that took the pull request over and did not create it
+(`take_adopted`), by the keys of `hub.pr_link` and `pr_involvement_pull`. The holder's rows count under every tag of the
+pull request the request names: its row keeps the tag of its time, its own link may carry that of a newer key."""
 
 
 def take_adopted(
@@ -770,18 +773,28 @@ def take_adopted(
     session: SessionRow,
     device: UUID,
     *,
-    epoch: int,
-    tag: str,
+    tags: Sequence[tuple[int, str]],
     sealed: str,
     now: datetime,
     effects: Effects | None,
 ) -> bool:
     """Give the session that created a pull request the link an adoption made before its registration came
     (`involvement.register`, role `created`): task, session and sealed body become the creator's, the link keeps its
-    time and facts, and both tasks get their attention record and their `task` frame. False where nothing links the tag
-    by an adoption: a person's link, and one of another creator or of a session that only worked on it, stay. The
-    caller holds the workgroup's lock of `same` and the link's row."""
-    found = connection.execute(_ADOPTED_LINK, (session.wg_id, epoch, tag, session.session_id)).fetchone()
+    time and facts, and both tasks get their attention record and their `task` frame. `tags`: the tag of the link, then
+    those of the same pull request under other epochs the request names. False where the tag's link is no adopter's: a
+    person's link, and one of another creator or of a session that worked on the pull request and never adopted it,
+    stay; an adopter's is the creator's also where the adopter worked on it, before or after. The caller holds the
+    workgroup's lock of `same` and the link's row."""
+    epoch, tag = tags[0]
+    asked = {
+        "wg": session.wg_id,
+        "epoch": epoch,
+        "tag": tag,
+        "session": session.session_id,
+        "epochs": [one[0] for one in tags],
+        "tags": [one[1] for one in tags],
+    }
+    found = connection.execute(_ADOPTED_LINK, asked).fetchone()
     if found is None:
         return False
     connection.execute(

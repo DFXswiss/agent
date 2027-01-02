@@ -3034,7 +3034,8 @@ The place of that link stays the creator's: the creator's `created` row takes it
 whatever session or task (`agent_hub.contexts.store.take_adopted`), and under another epoch the creator has a link of
 its own.
 A link of the creator the hub refused while the adoption of another task held the place is sent once more after that
-row (`contexts.involvement._registered`).
+row, whichever of the two answers the device stores first (`contexts.involvement._registered`,
+`contexts.prlinks._refused`).
 A creator's
 registration that comes later than that bound comes too late for the controller as well (it has refused the pull
 request by then).
@@ -3044,9 +3045,11 @@ Links
 registered before this change were sealed as created: the runner registers its
 adopted links once more after the update (migration `0070_adopted_pr_links`), the hub replaces the body of such a
 replay by the same session and task (`contexts.store.link_pr`), the runner marks the registration done only once the
-device read answers the body sealed as adopted, and a link sealed as adopted vetoes every link of the same session
-under any epoch (a rotated epoch gets a link of its own), so no older link of the adopter names a creator either; the
-link of another session that created the pull request still counts (after a key rotation, creator and adopter lie
+device read answers the body sealed as adopted, and a link sealed as adopted vetoes the links of the same session
+under the older epochs (a rotated epoch gets a link of its own), so no older link of the adopter names a creator either.
+A link of that session under a newer epoch counts: an undecided find registered as adopted that was decided to be the
+session's creation after a key rotation is registered again under the new key.
+The link of another session that created the pull request still counts (after a key rotation, creator and adopter lie
 under different epochs).
 Until the device that adopted the
 pull request runs this version against an updated hub, its older link still counts.

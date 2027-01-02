@@ -135,7 +135,7 @@ LOCK = f"SELECT id{_WAITS} ORDER BY id FOR UPDATE"
 """The undecided finds, locked before `SETTLE` reads them: what another caller decided meanwhile is then seen."""
 SETTLE = (
     "WITH undecided AS (SELECT id, session_id, lower(params->>'repo') AS repo, result->>'number' AS number,"
-    f" result->'undecided_by' AS posts, result->'id' AS pull_id{_WAITS}),"
+    f" result->'undecided_by' AS posts, result->'id' AS pull_id{_WAITS} AND id = ANY(%(ids)s::uuid[])),"
     " judged AS (SELECT u.id, COALESCE(bool_or(p.outcome = 'opened' AND to_jsonb(p.pull_id) = u.pull_id), false) AS"
     " taken, bool_and(COALESCE(p.outcome IN ('refused', 'opened'), false)) AS final FROM undecided u"
     " CROSS JOIN LATERAL jsonb_array_elements_text(u.posts) AS b(id)"
@@ -153,8 +153,9 @@ SETTLE = (
     " ELSE t.result - 'existing' - 'undecided_by' END FROM decided d WHERE t.id = d.id"
     " RETURNING t.id::text, d.adopted"
 )
-"""The undecided finds whose every named row is decided (module docstring). A row that is gone, or whose answer was
-lost, decides nothing. Each row is read by its key (the `LIMIT` keeps the planner from joining the whole table). Of
+"""The undecided finds whose every named row is decided (module docstring), of those `LOCK` locked (`ids`): one stored
+while the caller waited for `ARBITER` is left to the end of its own operation (`decided`), for it may be held by another
+caller that waits for these. A row that is gone, or whose answer was lost, decides nothing. Each row is read by its key (the `LIMIT` keeps the planner from joining the whole table). Of
 several finds of one pull request by one session the first alone becomes its creation, and none where the session has it
 already, as `judge` answers for a later find (`CREATED`)."""
 AGAIN = tuple(
@@ -191,12 +192,13 @@ async def keep_one(conn: AsyncConnection[Any], operation_id: str) -> None:
 async def settle(conn: AsyncConnection[Any], repo: str | None = None) -> int:
     """Decide the undecided finds, of `repo` alone where given (module docstring), in one transaction; how many became
     their session's creation. `updated_at` stays: it is the end of the operation. The rows are locked in the order of
-    their IDs, so two callers never wait for each other."""
+    their IDs, and no other row is changed, so two callers never wait for each other."""
     async with conn.transaction():
-        if not await (await conn.execute(LOCK, {"repo": repo})).fetchall():
+        held = [row[0] for row in await (await conn.execute(LOCK, {"repo": repo})).fetchall()]
+        if not held:
             return 0
         await conn.execute(ARBITER)
-        rows = await (await conn.execute(SETTLE, {"repo": repo})).fetchall()
+        rows = await (await conn.execute(SETTLE, {"repo": repo, "ids": held})).fetchall()
         created = [str(row[0]) for row in rows if not row[1]]
         if created:
             for statement in AGAIN:

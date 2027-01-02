@@ -349,7 +349,8 @@ def register(
         session_id=session.session_id,
         device_id=device,
     )
-    _link(connection, session, device, (epoch, tag), role=role, sealed=sealed, now=now, effects=effects, links=links)
+    tags = [(epoch, tag), *aliases]
+    _link(connection, session, device, tags, role=role, sealed=sealed, now=now, effects=effects, links=links)
     if count_contained and task_linked and pull is not None:
         # after every other row of the task, the pull request and the link; before the names lock below, as a delivery's
         # hand-off writes its queue row in its handler before `linked.from_delivery` takes the names lock
@@ -385,7 +386,7 @@ def _link(
     connection: Connection,
     session: store.SessionRow,
     device: UUID,
-    key: tuple[int, str],
+    tags: Sequence[tuple[int, str]],
     *,
     role: str,
     sealed: str,
@@ -393,10 +394,11 @@ def _link(
     effects: Effects | None,
     links: same.Recorded | None,
 ) -> None:
-    """The link of a new row of `register` under the audit lock: a role in `LINKING` links the tag `key` nothing links
-    yet to the session's task, a `created` one takes over the link of an adoption, and with `links` (the pull request's
-    links `same.marked` or `same.group` locked) a new link is marked with their oldest one and each changed mark
-    audited."""
+    """The link of a new row of `register` under the audit lock: a role in `LINKING` links the tag of the request (the
+    first of `tags`, its aliases after it) nothing links yet to the session's task, a `created` one takes over the link
+    of an adoption, and with `links` (the pull request's links `same.marked` or `same.group` locked) a new link is
+    marked with their oldest one and each changed mark audited."""
+    key = tags[0]
     inserted = False
     if role in LINKING:
         # a pull request the task works on that nothing links yet: the row's body (bound to the task and the session
@@ -405,9 +407,7 @@ def _link(
             connection, session, device, epoch=key[0], tag=key[1], sealed=sealed, now=now, effects=effects
         )
         if not inserted and role == "created":
-            store.take_adopted(
-                connection, session, device, epoch=key[0], tag=key[1], sealed=sealed, now=now, effects=effects
-            )
+            store.take_adopted(connection, session, device, tags=tags, sealed=sealed, now=now, effects=effects)
     if links is not None:
         _joined = same.join(connection, session.wg_id, key, links) if inserted else []
         # one `pr.same` row per link whose mark the request changed in the end (`same.net`)
