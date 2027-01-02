@@ -495,8 +495,9 @@ def _end_to_tell(connection: Connection, task_id: UUID, state: str) -> tuple[UUI
     """The organization, the workgroup and the owner of a task whose end is to be told, with the time of that end. None
     once the task left `state`: what it does next tells its own end. A close takes nothing back: the agent's own report
     closes the task in the transaction that ends its turn, and the owner hears of that end. A task that stands still
-    (`stands_still`) rests like an idle one: when its wait `model_retry` ends without a turn, its record says so before
-    its row does, and while that wait lasts the record holds the notice back."""
+    (`stands_still`) rests like an idle one: when its wait `model_retry` ends without a turn, a refresh of its record
+    alone, before the job of the times settles both, says so before its row does, and while that wait lasts the record
+    holds the notice back."""
     task = connection.execute(
         "SELECT org_id, wg_id, owner_id, state, state_reason FROM hub.task WHERE id = %s", (task_id,)
     ).fetchone()

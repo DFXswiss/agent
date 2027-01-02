@@ -111,12 +111,14 @@ def test_a_wait_that_ended_before_the_work_went_on_is_not_told_as_rest(
 
 
 def test_a_wait_that_ended_without_a_turn_is_told_before_the_row_of_its_task_follows(situation: Situation) -> None:
-    """Red without `stands_still` in the rule: the record says that the task rests, while its row still is `pending`
-    until the job of the operations settles it, and the notice waited for that. The settling tells nothing again."""
+    """Red without `stands_still` in the rule: the job of the times settles the row with the record, but another refresh
+    that comes first lets only the record follow. It says that the task rests, while its row still is `pending`, and
+    the notice waited for the row. The settling tells nothing again."""
     task, session = _held_back(situation)
     assert checked(situation.ops, session) == "ok"
     situation.hub.clock.advance(20 * 60 + RETRY_STARTS.total_seconds())
-    assert attention_signals.follow_times(situation.hub.app.state.hub) == 1
+    assert situation.refresh(task)
+    assert situation.kind(task) == ("done", "idle")
     row = situation.desk.rows("SELECT state, state_reason FROM hub.task WHERE id = %s", task)[0]
     assert row == ("pending", "model_retry")
     assert _told(situation, rules.TASK_IDLE) == [task]
