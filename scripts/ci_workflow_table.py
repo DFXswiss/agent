@@ -914,7 +914,9 @@ def combinations(job: Json) -> tuple[list[str], list[Json]] | None:
     matrix = (job.get("strategy") or {}).get("matrix") or {}
     if not isinstance(matrix, dict):
         return None
-    lists = {key: value if isinstance(value, list) else ["${{ }}"] for key, value in matrix.items()}
+    lists: dict[str, list[Json]] = {
+        key: value if isinstance(value, list) else ["${{ }}"] for key, value in matrix.items()
+    }
     include, exclude = lists.pop("include", []), lists.pop("exclude", [])
     if not all(isinstance(entry, dict) for entry in include):
         return None
