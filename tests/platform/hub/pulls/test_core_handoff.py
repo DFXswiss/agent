@@ -199,8 +199,9 @@ def test_an_older_payload_of_another_pull_request_takes_the_ids_alone(writer: Co
     assert hand(writer, "pull_request", older, 2, at=5) == [Read(Key.pull(repo, 12), "pull_request")]
     after = row(writer)
     moved = {name for name, value in after.items() if before[name] != value}
-    assert moved == {"node_id", "github_id", "read_at", "changed_at", "delivery_seq"}
+    assert moved == {"node_id", "github_id", "read_at", "changed_at", "delivery_seq", "decision_hold"}
     assert (ids(writer), after["read_at"]) == ((None, None), FIXED_NOW + timedelta(seconds=5))
+    assert after["decision_hold"]["found"]["code"] == "facts_waiting"  # by the trigger, as `changed_at` moved
 
 
 def test_an_older_payload_writes_nothing_and_one_of_the_same_time_writes(writer: Connection) -> None:
