@@ -388,7 +388,7 @@ def test_the_stale_word_of_a_session_the_hub_started_is_replaced(ops: Ops) -> No
     assert pull.LEFT_BY_HUB in notice["text"]
     assert PREFERRED not in notice["text"]
     assert _steps(ops, scene.task) == ["start", "retired", "notice"]
-    assert _sweep_with(ops, at) == {"told": 1}
+    assert _sweep_with(ops, at + LATER) == {"told": 1}
 
 
 def test_the_stale_word_holds_no_start_of_a_closed_task_back(ops: Ops) -> None:
