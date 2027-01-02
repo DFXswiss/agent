@@ -761,6 +761,35 @@ def test_reports_go_in_pages(
     run10(store_dsn, github, tmp_path, body)
 
 
+@pytest.mark.parametrize(
+    ("core", "kept"),
+    [
+        (None, [1, 3]),
+        ((ORG, frozenset({REPO.lower()})), [1, 3]),
+        ((ORG, frozenset({"octo-org/other"})), [1, 2, 3]),
+    ],
+    ids=["no list", "the hub reads it", "the hub cannot read it"],
+)
+def test_an_open_one_of_an_ended_task_takes_no_other_out_of_the_round(
+    monkeypatch: pytest.MonkeyPatch, core: Any, kept: list[int]
+) -> None:
+    """Only the open pull request of the ended task (2) depends on the hub's list: one of a task that goes on (1) and
+    one whose end is known already (3) stay in the round."""
+
+    async def core_known(_hub: Any, _log: Any) -> Any:
+        return core
+
+    monkeypatch.setattr(involvement, "core_known", core_known)
+
+    def pull(n: int, outcome: str, *, task_ended: bool) -> outcomes.Pull:
+        found = outcomes.Pull(f"op{n}", "s", "t", "w", REPO, n, outcome, None, None, None, None, busy=False)
+        return replace(found, task_ended=task_ended, org_id=ORG)
+
+    round_of = [pull(1, "open", task_ended=False), pull(2, "open", task_ended=True), pull(3, "closed", task_ended=True)]
+    env: Any = SimpleNamespace(hub=None, line=None)
+    assert [item.number for item in asyncio.run(outcomes._left_to_device(env, round_of))] == kept
+
+
 def test_due_takes_the_oldest_checks_first_and_bounds_a_round() -> None:
     now = datetime(2026, 12, 1, 12, tzinfo=UTC)
 
