@@ -1416,6 +1416,7 @@ Where GitHub can show no check for a head, the two clean review records of exact
   The hub reads both from GitHub (`agent_hub.records.outside_ci`); a check that has not appeared yet says nothing.
 - **Which workflows count.**
   Those of the head and of the base alike, so a pull request that deletes a workflow or narrows its trigger is not merged without the check it took away.
+  That holds for `pull_request` and for `push`, whose filters are judged by the name of the head's branch.
   A workflow a person disabled does not run; a trigger the hub cannot judge counts as one that runs.
 - **A failed read holds.**
   Then the head waits as `ci_unread`, and the fact names the code, for example `unread:permission_missing` where an installation has not accepted Administration at read ([ADR-1759](1759-one-github-app-for-dfx-agent.md) section 3).

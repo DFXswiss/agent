@@ -13,12 +13,13 @@ keeps the answer as the fact `KEY` beside `checks` `none`:
 - `unread:<code>`: one of the reads failed or its answer does not say it, so the head waits and the hold names it.
 
 **The sources.** The workflow files (`.github/workflows/*.yml`, `*.yaml`) of the head, of the base branch and of the
-default branch, one GraphQL query. Head and base both count for `pull_request`: a pull request that deletes a workflow
-or narrows its trigger is not merged without the check it took away. `push` counts of the head alone and
-`pull_request_target` of the base and the default branch. GitHub's own list of the workflows names the ones without a
-file (`dynamic/...`, such as the default setup of code scanning) and the ones a person disabled, which do not run. The
-trusted `lifecycle.light_workflows` count as well. Only where one of them would run is the setting of the repository
-read (`actions_enabled`), which needs the permission Administration at read.
+default branch, one GraphQL query. Head and base both count for `pull_request` and for `push`, whose filters are judged
+by the name of the head's branch: a pull request that deletes a workflow or narrows its trigger is not merged without
+the check it took away. `pull_request_target` counts of the base and the default branch.
+GitHub's own list of the workflows names the ones without a file (`dynamic/...`, such as the default setup of code
+scanning) and the ones a person disabled, which do not run. The trusted `lifecycle.light_workflows` count
+as well. Only where one of them would run is the setting of the repository read (`actions_enabled`), which needs
+the permission Administration at read.
 
 **A trigger.** `_runs` decides each event by its name, its `branches` filters and its `types`. What it does not know
 counts as one that runs: an unknown event, a `paths` filter, a pattern beyond literals, `*`, `**` and `!`. A file that
@@ -209,10 +210,9 @@ def applying(repository: object, *, base: str, head_ref: str | None) -> set[str]
     for source, files in trees.items():
         for path, text in files.items():
             for event, config in _triggers(text).items():
-                asked = {"head": event != "pull_request_target", "base": event != "push"}
-                if asked.get(source, event == "pull_request_target") and _runs(
-                    event, config, base=base, head_ref=head_ref
-                ):
+                # head and base count alike; `pull_request_target` runs from the base or the default branch instead
+                left_out = "head" if event == "pull_request_target" else "main"
+                if source != left_out and _runs(event, config, base=base, head_ref=head_ref):
                     found.add(path)
     return found
 

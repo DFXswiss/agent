@@ -112,7 +112,9 @@ def test_a_push_to_a_branch_without_a_known_name_runs() -> None:
     [
         ("base", "on: pull_request", True),  # a pull request that removes its own check still waits for it
         ("main", "on: pull_request", False),
-        ("base", "on: push", False),
+        ("base", "on: push", True),
+        ("base", "on:\n  push:\n    branches: [develop]", False),  # it never ran for the head's branch
+        ("main", "on: push", False),
         ("head", "on: pull_request_target", False),
         ("base", "on: pull_request_target", True),
         ("main", "on: pull_request_target", True),
@@ -121,6 +123,18 @@ def test_a_push_to_a_branch_without_a_known_name_runs() -> None:
 def test_which_branch_a_trigger_counts_of(source: str, trigger: str, runs: bool) -> None:
     found = outside_ci.applying(repository(**{source: tree(ci=trigger)}), base="develop", head_ref="feature/x")
     assert bool(found) is runs
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("change", ["deleted", "narrowed"])
+def test_a_head_that_takes_its_own_workflow_away_still_waits_for_it(event: str, change: str) -> None:
+    """Review 1 of e017dc10: red on the old state for `push`, which counted of the head alone, so the hub would have
+    merged the pull request without the check it removed."""
+    left = None if change == "deleted" else tree(ci=f"on:\n  {event}:\n    branches: [main]")
+    taken = repository(head=left, base=tree(ci=f"on: {event}"))
+    flows = [{"path": ".github/workflows/ci.yml", "state": "active"}]
+    assert said(Client(taken, flows=flows)) == outside_ci.APPLIES
+    assert said(Client(repository(head=left, base=left), flows=flows)) == outside_ci.NO_WORKFLOW
 
 
 @pytest.mark.parametrize(
