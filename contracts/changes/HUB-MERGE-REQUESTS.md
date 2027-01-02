@@ -45,7 +45,8 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
   So the mark comes at most the greater of 0.05 s plus the longest step and 0.25 s plus the wait for a worker after that time, plus the look that sets it: below one second while a step and a look take at most 0.45 s each and that wait at most 0.25 s, which nothing enforces.
   The hub logs a look whose marks came more than a second late, measured from the first age it knew; a view whose age it did not know is not measured.
   What an event names while a pass runs waits for the step or look that runs and one look more, and for what other events named before it, however many views reach their time.
-  After an event that outdated facts it waits, besides what runs, for the look at every view, the step that restores views and, when a view reached its time meanwhile, a second look: at most 1.35 s while each takes at most 0.45 s.
+  After an event that outdated facts it waits, besides what runs, for the look at every view, the step that restores views and a second look, which runs when a view reached its time meanwhile or the last look began 0.5 s ago: at most 1.35 s while each takes at most 0.45 s.
+  The same holds for an event that comes during the look of the pass over the open pull requests, once in 60 s.
   After a change, a failed build or an unreadable repository the look begins at most 0.25 s later, or, while a pass runs, before its next decision that no event named, or right after its last step.
   Between decisions that events named it begins once the last look is 0.5 s ago.
   A look that fails is repeated 0.25 s after it began, then after twice as long each time, at most 5 s; the first read of the times likewise, and no event brings either forward.

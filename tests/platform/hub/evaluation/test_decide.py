@@ -14,7 +14,7 @@ import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
 from datetime import timedelta
-from itertools import pairwise, product
+from itertools import combinations, pairwise, product
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -1326,6 +1326,95 @@ def test_a_view_that_ages_during_the_look_after_a_failed_statement(monkeypatch: 
         decide.run(job.context)
     print(f"after a failed statement: marked {late[0] * 1000:.0f} and {late[1] * 1000:.0f} ms after their time")
     assert late == [pytest.approx(0.5, abs=0.001), pytest.approx(0.899, abs=0.001)]
+
+
+def found_before_an_error(
+    monkeypatch: pytest.MonkeyPatch, names: int, views: tuple[float, ...], take: float = 0.3, look: float = 0.1
+) -> tuple[dict[int, float], dict[int, float]]:
+    """A pass that begins at 100 ms with so many `names`, the first one not open any more, and whose end of the ended
+    ones fails after 100 ms; without names it has its batch, whose read fails. Each of the `views` ages at its time
+    beside newer facts, number 200 and on. When each of these was found and when its decision began."""
+    job, found, begun = Simulated(monkeypatch), dict[int, float](), dict[int, float]()
+    job.read, job.fails, broken, decided = 0.0, not names, [True] if names else [], list[int]()
+    job.pool.next_built = [NOW + timedelta(seconds=ages_at - hubfacts.MAX_AGE_S) for ages_at in views]
+
+    def looks(_pool: Any, _now: Any) -> tuple[int, list[tuple[UUID, int]]]:
+        aged = [200 + at for at, ages_at in enumerate(views) if ages_at < job.at and 200 + at not in found]
+        job.spend(look)
+        found.update(dict.fromkeys(aged, job.at))  # marked: no later look finds it
+        return len(aged), [(REPO_ID, number) for number in aged]
+
+    def one(_connection: Any, _repo: UUID, number: int, _now: Any, _switches: Switches, **_told: Any) -> str:
+        decided.append(number)
+        begun[number] = job.at
+        job.spend(take)
+        return "not_open" if number == 1 else "wait"
+
+    def end(*_args: Any) -> int:
+        job.spend(0.1)
+        if broken:
+            broken.clear()
+            raise RuntimeError("the end failed")
+        return 0
+
+    monkeypatch.setattr(decide, "age", looks)
+    monkeypatch.setattr(decide, "decide_switched", one)
+    monkeypatch.setattr(decide, "end", end)
+    forget()
+    job.at, decide._KNOWN[0], decide._LOOKED[0] = 0.1, True, (0.0, NOW)
+    decide._AGES[:] = sorted(views)
+    decide._BATCH_AT[0] = decide.INTERVAL_SECONDS if names else 0.0
+    for number in range(1, names + 1):
+        decide.again(REPO_ID, number)
+    job.woken = float("inf")
+    with pytest.raises(RuntimeError, match="the end failed" if names else "the batch failed"):
+        decide.run(job.context)
+    for _pass in range(5):
+        if len(found) < len(views) or set(found) - set(begun):
+            job.wait()
+            decide.run(job.context)
+    assert len(decided) == len(begun), "each one once"
+    return found, begun
+
+
+@pytest.mark.parametrize(
+    ("names", "views", "begins"),
+    [
+        (2, (0.2, 0.75), (0.9, 1.4)),
+        (2, (0.2, 0.75, 1.25), (0.9, 1.4, 1.7)),
+        (1, (0.2,), (0.6,)),
+        (0, (0.05,), (0.2,)),
+    ],
+    ids=["while the finds are decided", "with a view due after the error", "right before the end", "before the batch"],
+)
+def test_an_error_loses_nothing_the_looks_found(
+    monkeypatch: pytest.MonkeyPatch, names: int, views: tuple[float, ...], begins: tuple[float, ...]
+) -> None:
+    """Review 2 of #5592. In the first case the look before the decision of the first find marks a second view beside
+    newer facts, and the end of the ended ones, which comes before its decision, fails while no view is due. Red before:
+    the pass dropped the find, and no later look finds a view that is marked, so it was never decided."""
+    _found, begun = found_before_an_error(monkeypatch, names, views)
+    print("found before an error:", {number: f"{at * 1000:.0f} ms" for number, at in begun.items() if number >= 200})
+    assert {number: at for number, at in begun.items() if number >= 200} == {
+        200 + number: pytest.approx(at, abs=0.001) for number, at in enumerate(begins)
+    }
+
+
+def test_no_order_of_finds_and_an_error_loses_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #5592, in the simulation: three views age at any time around the statement that fails. Each find is
+    decided once, after at most the other decisions, the looks and the failed end."""
+    count, longest = 0, 0.0
+    ages_at = (0.05, 0.2, 0.45, 0.75, 0.91, 1.25, 1.7)
+    for names, views, take, look in product(
+        (0, 1, 2), combinations(ages_at, 3), (0.0, 0.09, 0.3, LONGEST), (0.02, 0.1, LONGEST)
+    ):
+        found, begun = found_before_an_error(monkeypatch, names, views, take, look)
+        case = (names, views, take, look)
+        assert set(found) == {200, 201, 202} <= set(begun), case
+        longest = max(longest, *(begun[number] - at for number, at in found.items()))
+        count += 1
+    print(f"found before an error: longest of {count} cases {longest * 1000:.0f} ms until the decision")
+    assert longest <= 10 * LONGEST
 
 
 @pytest.mark.parametrize("wake", ["named", "outdated"])
