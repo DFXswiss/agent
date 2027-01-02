@@ -325,11 +325,22 @@ def test_the_comparison_corrects_a_task_whose_signal_is_still_queued_and_the_sub
 ) -> None:
     """A healthy signal can still wait in the queue of the notification worker when the comparison of the job wins the
     audit lock: the comparison corrects the task and logs a lag, whose line names both causes and claims no proven
-    loss. The queued work then runs, reads the task and finds nothing left to store."""
+    loss. The queued work then runs, reads the task and finds nothing left to store: the transitions are counted
+    before the worker is released, so no write of the subscriber escapes, and its `settle_all` corrects no task."""
     task, _operation = _resting_with_operation(situation)
     context = situation.hub.app.state.hub
     device = UUID(situation.scene.device.id)
     seen = _batches(monkeypatch, session_signals)
+    corrected: list[list[UUID]] = []
+    subscriber: Any = session_signals
+    recorded = subscriber.settle_all  # the recording call of `_batches`
+
+    def kept(*call: Any) -> list[UUID]:
+        found: list[UUID] = recorded(*call)
+        corrected.append(found)
+        return found
+
+    monkeypatch.setattr(session_signals, "settle_all", kept)
     gate = threading.Event()
 
     def busy(_context: Any) -> None:
@@ -344,15 +355,16 @@ def test_the_comparison_corrects_a_task_whose_signal_is_still_queued_and_the_sub
             assert operation_jobs.settle_lagging(context) == 1
         assert _state(situation, task) == SILENT
         assert seen == []  # the subscriber has not run yet
+        before = _last_transition(situation, task)  # read while the worker is still held: nothing of it is missed
     finally:
         gate.set()
     (line,) = _lagging_lines(caplog)
     assert f"tasks={task}:" in line
     assert "the signal of the change was still queued or the event path lost it" in line
     assert "defect" not in line
-    before = _last_transition(situation, task)
     notification_signals.wait()
     assert seen == [[task]]
+    assert corrected == [[]]  # the subscriber read the task and corrected nothing
     assert session_signals._pending == set()
     assert _stored_after(situation, task, before) == []
     assert _state(situation, task) == SILENT
@@ -475,6 +487,28 @@ def test_the_tasks_follow_a_retired_device_and_a_failing_batch_is_logged_and_lef
         assert operation_jobs.settle_lagging(context) == 0
     assert _states(situation, tasks) == [IDLE] * TASKS
     assert _logged(caplog) == [[tasks[2]], [tasks[3]]]  # the first part has one task, the second what is left
+
+
+def test_a_retired_device_ends_its_resting_sessions_at_once(
+    situation: Situation, world: World, fleet: Fleet, *, bound: None, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A session that merely rests on the device, without a running operation or a wake, has ended for the hub with the
+    retirement: the signal alone stores that, and the comparison has nothing left to correct."""
+    task, session = situation.working()
+    situation.step(session, "idle")
+    device = situation.scene.device
+    meaning = "SELECT meaning ->> 'kind' FROM hub.session WHERE id = %s"
+    context = situation.hub.app.state.hub
+    assert situation.desk.rows(meaning, session) == [("rest",)]
+    assert session_signals.follow_device(context, UUID(device.id)) == 0  # a device in use: nothing of it depends on it
+    unbound()  # as above: the sweep of the scheduler's subscriber would end the session
+    situation.desk.offline(device)
+    assert retire(operator(world, fleet, situation.desk), device)["changed"] is True
+    notification_signals.wait()
+    assert situation.desk.rows(meaning, session) == [("end",)]
+    assert _state(situation, task) == IDLE
+    _finds_nothing(context, caplog)
+    assert session_signals.follow_device(context, UUID(device.id)) == 0  # stored as ended: read no more
 
 
 # --- one piece of work per device (agent_hub.sessions.signals) ---

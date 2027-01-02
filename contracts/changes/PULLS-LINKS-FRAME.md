@@ -51,10 +51,13 @@ These events begin a pass at once, after their own commit:
 
 The hub's own reads of named pull requests begin it after the commit of each repository, before the next one is read.
 The jobs that settle or audit a conflict watch begin it after each commit that stored something, before their next transaction.
-A pass works out every link that goes on or owes an obligation.
+A pass works out every link that goes on.
+It also works out every ended link that owes an obligation, after any of these events but three that come many times a minute and name their links: a decision of the auto-merge, a task that takes part in a pull request without linking, marking or naming one, and a device's report of its watches.
+After these three it works out the ended links they name and those whose obligation has a new step, and in any case all of them once a minute.
 After a link's auto-merge setting it also works out every other link of the same pull request, in every workgroup and ended ones too, because an `off` holds the whole pull request and each of its links shows it.
 
 Every other input of a link's stored row follows at the next pass of the interval of 10 s, whether it is named here or not.
+For an ended link that owes an obligation it follows within about a minute.
 Known ones are:
 
 - what time alone changes, such as an age class and the bound after which a conflict counts as not told;
@@ -62,7 +65,7 @@ Known ones are:
 - what a pass left that failed or could not run;
 - the main session of the watching task and the presence of its device, which decide the reason of `untold`: they change too often to begin a pass.
 
-Any other change on a link that is stored as ended follows in the walk over the ended links, 1,000 of them in a pass, also when one of the events above made it.
+Any other change on a link that is stored as ended follows in the walk over the ended links, 1,000 of them a minute at most, also when one of the events above made it.
 
 ## Clients
 

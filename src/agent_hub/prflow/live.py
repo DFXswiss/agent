@@ -96,7 +96,8 @@ Each intent is carried out at most once:
    refuses makes the intent `stale`; without one (the facts are not fresh, the assessor failed or answered another head)
    nothing is recorded and the intent is tried again by the next pass, until `LIVE_WINDOW` ends (`deferred`). So is the
    recovery of a start that brought no run, and the further second start, while the newest facts prove less than those
-   it was planned on (`_proves`).
+   it was planned on (`_proves`), and that further start also while they prove less than the whole wait after the start
+   before it (`_waited_out`).
    The write
    then gets what it names from kept data only (`_filled`): the runs `runs.py`
    picks from the mirror (`agent_hub.ghmirror.runs`). While they are missing or not current the intent is `deferred` as
@@ -186,7 +187,7 @@ from agent_hub.jobs import Job
 from . import measured, runs, store, unled
 from .assessors import Assessor
 from .facts import FactsAssessor
-from .plan import CARRIED, CONTEXT, NO_RUN, PROVEN, RECORDS, TIME_LIMIT, Assessment, IntentKind
+from .plan import CARRIED, CONTEXT, NO_RUN, PROVEN, RECORDS, TIME_LIMIT, Assessment, IntentKind, further_from
 
 LOG = logging.getLogger("agent_hub.prflow")
 ORG_REFUSED = "org_not_authorized"
@@ -306,6 +307,19 @@ def _proves(assessment: Assessment, row: Sequence[Any]) -> bool:
     if PROVEN not in detail and not without_run(str(row[4]), detail):
         return True
     needed: datetime = datetime.fromisoformat(detail[PROVEN]) if PROVEN in detail else row[7]
+    return assessment.proven_at is not None and assessment.proven_at >= needed
+
+
+def _waited_out(connection: Any, pull: store.Pull, row: Sequence[Any], assessment: Assessment) -> bool:
+    """The facts of the assessment prove the whole wait after the start before the further second start of a head, as
+    its plan asks (`plan.further_from`); always true for any other intent. One planned before the plan asked for that
+    names an earlier time, which `_proves` takes, and a run that began later in the wait would be started twice.
+    Without a start before it, its facts must prove the time of its record."""
+    detail = dict(row[6])
+    if PROVEN not in detail or not restarts(str(row[4]), detail):
+        return True
+    before = store.read_done(connection, pull, records=True).restarted_at
+    needed: datetime = row[7] if before is None else further_from(before)
     return assessment.proven_at is not None and assessment.proven_at >= needed
 
 
@@ -764,7 +778,8 @@ def _allowed(
     (`Assessment.light_reruns`), so the write takes what was judged. A status may while it is the newest planned one of
     its head (`NEWEST`), a write decided on the assessment while the assessment allows it (`RECHECK`), any other write
     always. None without an assessment of exactly the head: the assessor answered none or another head, or failed; and
-    for a start the assessment allows on facts that prove less than those it was planned on (`_proves`). The second
+    for a start the assessment allows on facts that prove less than those it was planned on (`_proves`), or for a
+    further second start less than the whole wait after the one before it (`_waited_out`). The second
     start after a time limit (`restarts`) only while the reread pull request is still led (`store.Pull.leads`): one
     planned while the hub led is stale once the setting of the workgroup went off or the pull request lost its
     responsible task."""
@@ -793,7 +808,7 @@ def _allowed(
     elif pull.unled:
         assessment = unled.assessed(pull.view, assessment)
     allowed: bool | None = check(assessment)
-    if allowed and not _proves(assessment, row):
+    if allowed and not (_proves(assessment, row) and _waited_out(connection, pull, row, assessment)):
         allowed = None
     return allowed, assessment.light_reruns
 
@@ -872,27 +887,32 @@ def _ran(kept: Sequence[Any] | None) -> tuple[str, ...]:
     return _files(path for key in ("ran", "running") for path in still_open.get(key) or ())
 
 
-def _kept_going(kept: Sequence[Any] | None) -> tuple[str, ...]:
+def _kept_going(kept: Sequence[Any] | None, *, further: bool = False) -> tuple[str, ...]:
     """The files of the workflows that passed on the head or still run on it, by the kept facts of exactly it
     (`DETAILS`): the second start after a time limit repeats only a run that ended (`CONTRIBUTING.md`). One that runs
-    and is lost later gets a start of its own (`plan._restarted`). None by facts built before they named them: then it
-    sends every one, as it did."""
+    and is lost later gets a start of its own (`plan._restarted`): that `further` one leaves out each workflow that ran
+    more than once as well, which had its second run (`check_details.RETRIED`). None by facts built before they named
+    them: then it sends every one, as it did."""
     details = None if kept is None else kept[0]
     if not isinstance(details, Mapping):
         return ()
-    return _files(path for key in (check_details.PASSED, check_details.RUNNING) for path in details.get(key) or ())
+    keys = (check_details.PASSED, check_details.RUNNING, *((check_details.RETRIED,) if further else ()))
+    return _files(path for key in keys for path in details.get(key) or ())
 
 
 def _chosen(connection: Any, write: Write, row: Sequence[Any], judged: Sequence[Any] | None) -> Write | str:
     """A marked start without the workflows that ran already (`_ran`), and the second start after a time limit without
-    those that passed or still run (`_kept_going`). `judged` are the kept facts from before the check that allowed it
+    those that passed or still run, the further one of a head (`plan.PROVEN`) also without those that had their second
+    run (`_kept_going`). `judged` are the kept facts from before the check that allowed it
     (`_kept_runs`). `DEFERRED` when they changed since, for the second start as well: a build may have found the run of
     the workflow the check saw missing, or one that began after the time limit, and the start would send that workflow
     again. The next pass judges and chooses anew."""
     kept = _kept_runs(connection, row)
     if kept != judged:
         return DEFERRED
-    return replace(write, begun=(_kept_going if restarts(write.kind, write.detail) else _ran)(kept))
+    if not restarts(write.kind, write.detail):
+        return replace(write, begun=_ran(kept))
+    return replace(write, begun=_kept_going(kept, further=PROVEN in write.detail))
 
 
 def _filled(connection: Any, write: Write, repo_id: UUID, now: datetime, *, mirror: bool) -> Write | str:

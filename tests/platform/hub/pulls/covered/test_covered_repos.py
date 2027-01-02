@@ -7,14 +7,16 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
+from psycopg.types.json import Jsonb
 
 from agent_hub import github_access
 from agent_hub.dfx_app import shared
@@ -24,7 +26,7 @@ from agent_hub.pulls.covered import created, delivery, reader, repos, store
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.dfx_app.support import GitHub as AppGitHub
 from tests.platform.hub.dfx_app.support import provider as app_provider
-from tests.platform.hub.pulls.covered.support import HOME, ORG, OTHER_ORG, World, fact
+from tests.platform.hub.pulls.covered.support import HEAD, HOME, ORG, OTHER_ORG, World, fact
 
 OWNERS = ("home-org", "second-org", "third-org", "fourth-org")
 FACTS_OF = repos.facts_of
@@ -361,6 +363,272 @@ def test_a_large_set_is_written_in_batches(world: World, monkeypatch: pytest.Mon
     world.reach(*(f"big-org/app-{number}" for number in range(5)))
     assert world.pass_() == 5
     assert len(world.states()) == 5
+    # and a change of all of them is taken and written in batches too
+    asked = world.clock.advance(1)
+    world.facts = {f"big-org/app-{number}": fact(archived=True, asked_at=asked) for number in range(5)}
+    assert world.pass_(60) == 5
+    assert set(world.states().values()) == {"archived"}
+
+
+# --- the rows of several repositories are taken in the order of their names
+
+FIRST, SECOND = "second-org/a-z", "second-org/ab"
+"""Two names in the order of their bytes, which is the order in which the hub's program sorts them. A database that
+compares text by the rules of a language puts the second one first."""
+NEW_ROW = (
+    "INSERT INTO hub.covered_repo (id, org_id, full_name, state, only_created, read_failure, due_at, first_seen_at)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)"
+)
+WAITING = "SELECT count(*) FROM pg_catalog.pg_locks WHERE NOT granted"
+HELD_ROW = "SELECT id FROM hub.covered_repo WHERE full_name = %s FOR NO KEY UPDATE"
+
+
+def two_rows(world: World, state: str, *, only_created: bool = False, read_failure: str | None = None) -> None:
+    """The rows of `FIRST` and `SECOND`, the later name written first, so a statement that takes the rows as it finds
+    them comes to the later name first."""
+    now = world.clock()
+    for name in (SECOND, FIRST):
+        world.writer.execute(NEW_ROW, (uuid4(), ORG, name, state, only_created, read_failure, now, now))
+
+
+def deleted(world: World) -> Any:
+    two_rows(world, "covered")
+    at = world.clock().isoformat()
+
+    def work(connection: Any) -> None:  # as a batch of deliveries does: the hold by the names, then the write by ID
+        held = repos._hold(connection, UUID(ORG), [SECOND, FIRST])
+        rows = [{"id": str(ident), "at": at} for ident in held.values()]
+        connection.execute(repos.DELETED, {"rows": Jsonb(rows)})
+
+    return work
+
+
+def retired(world: World) -> Any:
+    two_rows(world, "covered", only_created=True)  # neither has an open pull request the platform created
+    return lambda connection: connection.execute(created.RETIRED)
+
+
+def revived(world: World) -> Any:
+    two_rows(world, "retired")
+    now = world.clock()
+    for name in (SECOND, FIRST):  # a request kept a release pull request in each
+        assert created.keep(world.writer, UUID(ORG), (name, 1), HEAD, now=now, home=ORG)
+    return lambda connection: connection.execute(created.REVIVED, created.revived_by(now, ORG))
+
+
+def readerless(world: World) -> Any:
+    two_rows(world, "not_installed", read_failure="not_configured")  # the organization took its installation back
+    return lambda connection: connection.execute(created.READERLESS, {"home": ORG})
+
+
+@pytest.mark.parametrize("scene", [deleted, retired, revived, readerless])
+def test_a_statement_that_writes_several_repositories_takes_their_rows_in_the_order_of_the_names(
+    world: World, scene: Any
+) -> None:
+    """Review 1 of #5442 (to-do 01a2d3de-5295-76e4-88d8-85a4e6a91a1f): a statement of a job that writes the rows of
+    several repositories took them as it found them (`repos.DELETED`, `created.RETIRED`, `created.REVIVED`,
+    `created.READERLESS`), while every other writer of several rows takes them in the order of their names. Each takes
+    its rows in that order first now. Three real connections: one holds the row of the earlier name, the statement is
+    seen waiting in the database's list of the locks, and the row of the later name is still free then. Red before:
+    the statement held the later name while it waited for the earlier one, so the third connection did not get it."""
+    work = scene(world)
+    before = world.states()
+    errors: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            with world.pool.connection() as connection, connection.transaction():
+                work(connection)
+        except BaseException as error:
+            errors.append(error)
+
+    thread = threading.Thread(target=run)
+    with world.pool.connection() as holder:
+        holder.execute(HELD_ROW, (FIRST,))  # in a transaction of the holder, open until it lets go
+        thread.start()
+        try:
+            ends = time.monotonic() + 30
+            while world.one(WAITING) == (0,):  # the statement has not reached the held row yet
+                assert time.monotonic() < ends, "the statement never waited for the held row"
+                assert thread.is_alive(), errors
+            with world.writer.transaction(force_rollback=True):
+                world.writer.execute(HELD_ROW + " NOWAIT", (SECOND,))
+        finally:
+            holder.rollback()  # the holder lets go, whatever was seen
+            thread.join(30)
+    assert not thread.is_alive()
+    assert errors == []
+    after = world.states()
+    assert after[FIRST] == after[SECOND]
+    assert (after != before) is (scene is not readerless)  # each wrote both rows; the last one changes no state
+    if scene is readerless:
+        assert world.one("SELECT count(*) FROM hub.covered_repo WHERE read_failure IS NOT NULL") == (0,)
+
+
+def beside_a_holder(world: World, held: str, free: str, work: Any, then: Any = None) -> None:
+    """Run `work` on a thread while another connection holds the row of `held`: `work` is seen waiting in the
+    database's list of the locks, and the row of `free` can be taken then (`then` looks at what is committed by that
+    time). The holder lets go afterwards, and `work` ends."""
+    errors: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            work()
+        except BaseException as error:
+            errors.append(error)
+
+    thread = threading.Thread(target=run)
+    with world.pool.connection() as holder:
+        holder.execute(HELD_ROW, (held,))  # in a transaction of the holder, open until it lets go
+        thread.start()
+        try:
+            ends = time.monotonic() + 30
+            while world.one(WAITING) == (0,):  # the work has not reached the held row yet
+                assert time.monotonic() < ends, "the work never waited for the held row"
+                assert thread.is_alive(), errors
+            with world.writer.transaction(force_rollback=True):
+                world.writer.execute(HELD_ROW + " NOWAIT", (free,))
+            if then is not None:
+                then()
+        finally:
+            holder.rollback()  # the holder lets go, whatever was seen
+            thread.join(30)
+    assert not thread.is_alive()
+    assert errors == []
+
+
+def test_the_three_statements_of_a_pass_that_write_repositories_hold_no_row_for_each_other(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #5565 (to-do 01a2d43f-cc85-7990-b343-313b4c1d3347): a pass of the job `pulls.covered_created` ran
+    `REVIVED`, `RETIRED` and `READERLESS` in one transaction. Each takes its rows in the order of the names, the three
+    together did not: the transaction held the later name `REVIVED` wrote while `RETIRED` waited for an earlier one,
+    which a writer that goes by the names holds while it waits for the later. Each has a transaction of its own now.
+    Three real connections: one holds the row of the earlier name, which the pass is to retire; the pass is seen
+    waiting for it, and the row of the later name, which it brought back, is free and committed then. Red before: the
+    pass still held the later row, so the third connection did not get it."""
+    monkeypatch.setattr(created, "STATE", created._State())
+    now = world.clock()
+    world.writer.execute(NEW_ROW, (uuid4(), ORG, SECOND, "retired", False, None, now, now))
+    world.writer.execute(NEW_ROW, (uuid4(), ORG, FIRST, "covered", True, None, now, now))  # no pull request: retired
+    assert created.keep(world.writer, UUID(ORG), (SECOND, 1), HEAD, now=now, home=ORG)  # a request: brought back
+    seen: list[str] = []
+    beside_a_holder(
+        world, FIRST, SECOND, lambda: created.run_job(world.context), lambda: seen.append(world.states()[SECOND])
+    )
+    assert seen not in ([], ["retired"])  # what the first statement wrote was committed while the second waited
+    assert world.states()[FIRST] == "retired"
+    assert world.states()[SECOND] == seen[0]
+
+
+def test_a_batch_of_deliveries_takes_every_row_it_writes_in_one_order(covered: World) -> None:
+    """The same to-do, for the other job: a batch of the stored deliveries retires the repositories GitHub deleted
+    (`DELETED`) and then writes what it learned of other names (`SEEN`), in one transaction. Each statement went by the
+    names, the two together did not. The batch takes every row it goes on to write first, in one order (`note`,
+    `_hold`). Three real connections: one holds the row of the earlier name, of which the batch learned GitHub's ID;
+    the batch is seen waiting for it, and the row of the later name, which GitHub deleted, is free then. Red before:
+    the batch had retired the later name and held its row while it waited."""
+    hook = covered.one("SELECT id FROM hub.github_hook WHERE owner = 'second-org'")[0]
+    early, late = "second-org/a-known", "second-org/z-gone"
+    covered.delivered(hook, early)
+    covered.delivered(hook, late)
+    covered.pass_()
+    assert (covered.states()[early], covered.states()[late]) == ("not_installed", "not_installed")
+    covered.delivered(hook, early, github_id=99)
+    covered.delivered(hook, late, "repository", "deleted")
+    beside_a_holder(covered, early, late, lambda: covered.pass_(60))
+    assert covered.states()[late] == "retired"
+    assert covered.one("SELECT github_id FROM hub.covered_repo WHERE full_name = %s", early) == (99,)
+
+
+def test_a_batch_of_deliveries_writes_no_row_that_was_added_after_it_took_its_rows(
+    covered: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5565 (merge blocker) and Review 1 at the same head: a batch of the stored deliveries took its rows
+    by the names (`_hold`) and retired the deleted ones by the names again (`DELETED`). The hold finds no row of a
+    deleted name the hub has none of and takes the row of a later name the batch changes. A batch of the job
+    `pulls.covered_created` that adds the row of the deleted name then, takes it and waits for the later one would
+    wait for ever: `DELETED` found the new row and waited for it, holding the later one. Both statements write the
+    rows the hold returned alone, by their IDs. Two real connections with exactly this order: the batch has taken the
+    row of the later name; the other connection adds the row of the earlier, deleted name, commits and holds it as
+    that job's batch would; the batch goes on and ends. Red before: the batch waited for the added row, here until
+    its lock timeout, as the other side would wait for the later row."""
+    hook = covered.one("SELECT id FROM hub.github_hook WHERE owner = 'second-org'")[0]
+    early, late = "second-org/a-gone", "second-org/z-known"
+    covered.delivered(hook, late)
+    covered.pass_()
+    assert covered.states()[late] == "not_installed"
+    assert early not in covered.states()
+    covered.delivered(hook, late, github_id=99)  # the batch changes the row of the later name
+    covered.delivered(hook, early, "repository", "deleted")  # and GitHub deleted a repository the hub has no row of
+    hold = repos._hold
+    took: list[list[str]] = []
+    with covered.pool.connection() as other:
+
+        def then_added(connection: Any, org_id: Any, names: Any) -> Any:
+            held = hold(connection, org_id, names)
+            if early in names:
+                took.append(sorted(held or ()))
+                now = covered.clock()
+                other.execute(NEW_ROW, (uuid4(), ORG, early, "not_installed", True, None, now, now))
+                other.commit()  # the first transaction of that job's batch: the row of the new name
+                other.execute(HELD_ROW, (early,))  # its second one holds that row, and would wait for the later name
+                connection.execute("SET LOCAL lock_timeout = '2s'")  # a batch that waits for it fails, and hangs not
+            return held
+
+        monkeypatch.setattr(repos, "_hold", then_added)
+        try:
+            covered.pass_(60)
+        finally:
+            other.rollback()
+    monkeypatch.setattr(repos, "_hold", hold)
+    assert took == [[late]]  # the hold found the row of the later name alone
+    assert covered.states()[early] == "not_installed"  # as it was added: the batch wrote nothing of it
+    assert covered.one("SELECT github_id FROM hub.covered_repo WHERE full_name = %s", late) == (99,)
+    assert covered.one("SELECT seq FROM hub.covered_cursor") == (covered.seq,)
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        repos.SEEN_NEW,
+        repos.HELD,
+        repos.KEEP,
+        repos.KEPT_IDS,
+        created.KEEP_REPO,
+        created.KEEP_NEW_REPO,
+        created.RETIRED,
+        created.REVIVED,
+        created.READERLESS,
+    ],
+    ids=["SEEN_NEW", "HELD", "KEEP", "KEPT_IDS", "KEEP_REPO", "KEEP_NEW_REPO", "RETIRED", "REVIVED", "READERLESS"],
+)
+def test_every_statement_that_goes_by_the_names_orders_them_as_the_program_sorts_them(
+    world: World, statement: str
+) -> None:
+    """The same to-do: the chunks of a pass are sorted by the program, by the code points of the names, and a statement
+    ordered its rows by the rules of the database's own collation, which can differ for names with a hyphen, a dot or
+    a capital letter. Every statement that takes or writes rows in the order of the names names the collation `C`, the
+    order of the bytes, which is the program's order. Red before: no statement named it."""
+    assert statement.count("ORDER BY") == statement.count('COLLATE "C"') == 1
+    names = ["o/a-z", "o/ab", "o/a.b", "o/a_b", "o/Ab", "o/a0", "o/a", "o/ä"]
+    rows = world.writer.execute('SELECT n FROM unnest(%s::text[]) AS n ORDER BY n COLLATE "C"', (names,)).fetchall()
+    assert [row[0] for row in rows] == sorted(names)
+
+
+def test_a_name_whose_row_the_pass_could_not_add_is_left_to_the_next_pass(
+    covered: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5442 (to-do 01a2d40d-5ea0-71b7-a2e6-7aef4a94a589): the transaction in which a pass holds rows adds
+    no row of a repository. Where the step before it added none, as beside another hub at work, the pass writes
+    nothing of that name, and the next one adds it."""
+    look = repos.unknown
+    monkeypatch.setattr(repos, "unknown", lambda *_given: [])
+    assert covered.pass_() == 0
+    assert covered.states() == {}
+    monkeypatch.setattr(repos, "unknown", look)
+    assert covered.pass_(60) == 4
+    assert len(covered.states()) == 4
 
 
 # --- what the page counts
@@ -676,17 +944,21 @@ def test_a_state_a_delivery_wrote_while_the_job_s_pass_ran_is_no_lost_event(
     covered.pass_()
     assert covered.states()[name] == "covered"
     read = repos._rows
+    reads: list[Any] = []
 
     def then_told(connection: Any, org_id: Any) -> Any:
         rows = read(connection, org_id)  # the pass has read the row; now the delivery arrives and commits its word
-        payload = {"repository": {"id": 71, "full_name": name}}
-        assert delivery.repository_told(connection, "archived", payload, covered.clock(), covered.clock())
+        reads.append(org_id)
+        if len(reads) == 2:  # the read of the transaction that writes (`settle`), after the one for new names
+            payload = {"repository": {"id": 71, "full_name": name}}
+            assert delivery.repository_told(connection, "archived", payload, covered.clock(), covered.clock())
         return rows
 
     monkeypatch.setattr(repos, "_rows", then_told)
     covered.facts[name] = fact(github_id=71, archived=True)  # the list says the same as the delivery
     covered.pass_(60)
     monkeypatch.setattr(repos, "_rows", read)
+    assert len(reads) == 2
     assert corrections(caplog) == []  # the delivery said it: nothing was lost
     told = "SELECT archived, archive_told_at IS NOT NULL FROM hub.covered_repo WHERE full_name = 'second-org/app'"
     assert covered.one(told) == (True, True)

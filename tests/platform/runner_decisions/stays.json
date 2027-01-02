@@ -103,11 +103,6 @@
     "agent_runner.ci.install": {
       "BUILD_TIMEOUT": "MQ-19"
     },
-    "agent_runner.contexts.pace": {
-      "FAST_SECONDS": "CT-45",
-      "HOLD_SECONDS": "CT-45",
-      "SLOW_SECONDS": "CT-45"
-    },
     "agent_runner.contexts.restore": {
       "FETCH_BACKOFF_CAP_S": "CT-19",
       "FETCH_BACKOFF_S": "CT-19",
@@ -306,6 +301,7 @@
       "FLUSH_SECONDS": "WV-20",
       "HELD_SECONDS": "WV-20",
       "LOCK_SECONDS": "WV-20",
+      "OLDER_AGAIN_SECONDS": "SE-66",
       "STORE_SECONDS": "WV-20",
       "VOLUME_POLL": "WV-19",
       "WorkVms._free_slot": "WV-11"

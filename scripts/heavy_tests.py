@@ -501,16 +501,25 @@ def touched(definition: Definition, files: Iterable[str]) -> Touched:
     return Touched(runs, central)
 
 
+LEAVE_OUT = ("-p", "scripts.leave_out")
+"""The pytest plugin beside this file, as `python -m pytest` loads it from the repository."""
+
+
 def commands(definition: Definition, inventory: Inventory, name: str, out: str = ".") -> list[str]:
     """The commands that start the run `name`, from the repository, with their reports in the directory `out`. They name
-    its test files, and of a file it shares with another run the tests its paths name."""
+    its test files, and of a file it shares with another run the tests its paths name. Where the paths of another run of
+    the same kind name the tests, this run starts the whole file and leaves out exactly those (`LEAVE_OUT`): they would
+    turn it red as well, and a test the inventory cannot see, such as one made by a call, runs here."""
     [run] = [run for run in definition.runs if run.name == name]
     kind = definition.kinds[run.kind]
     files = {file_of(test.name) for test in inventory.tests if definition.run_of(test.name) == name}
     tests = [path for path in run.paths if "::" in path]
     files -= {file_of(test) for test in tests}
+    others = [other for other in definition.runs if other.kind == run.kind and other.name != name]
+    theirs = sorted(path for other in others for path in other.paths if "::" in path and file_of(path) in files)
     start = f"{kind.directory}/" if kind.directory else ""
-    named = shlex.join(sorted(path.removeprefix(start) for path in (*files, *tests)))
+    options = [*LEAVE_OUT, *(f"--leave-out={path.removeprefix(start)}" for path in theirs)] if theirs else []
+    named = shlex.join([*options, *sorted(path.removeprefix(start) for path in (*files, *tests))])
     into = f"cd {kind.directory} && " if kind.directory else ""
     return [into + command.replace("{out}", shlex.quote(out)).replace("{paths}", named) for command in kind.commands]
 
