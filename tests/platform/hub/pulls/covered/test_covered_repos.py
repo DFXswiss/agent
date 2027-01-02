@@ -220,6 +220,11 @@ def test_an_old_name_of_a_repository_that_is_reached_is_retired(covered: World) 
     covered.delivered(hook, "second-org/before")
     covered.pass_(60)
     assert covered.unreadable() == [("second-org/hidden", "not_installed")]
+    # nor does one whose body is too long to read: a retired name keeps its ID (`repos._named`)
+    covered.delivered(hook, "second-org/before", github_id=71, pad=repos.BODY_MAX)
+    covered.pass_(60)
+    assert covered.unreadable() == [("second-org/hidden", "not_installed")]
+    assert covered.one("SELECT github_id FROM hub.covered_repo WHERE full_name = 'second-org/before'") == (71,)
 
 
 def test_an_old_name_is_retired_when_the_present_one_is_known_later(covered: World) -> None:
@@ -734,8 +739,8 @@ def test_a_name_another_repository_takes_between_the_add_and_the_batch_gets_the_
     comes under the same name, with ID 2. The batch names the row's name with that newer delivery now, and the row
     says an ID already, so its body was passed over: the cursor moved past it with ID 1. A later delivery of
     repository 1 under another name then retired this name as its old one, though repository 2 has it. The pass reads
-    the body again where the delivery is no longer the one the row was added from (`repos.ADDED_AT`). Red before: ID 1
-    stayed, and the name was retired."""
+    the body again where the delivery is no longer the one the row says its ID was read from (`delivery_seq`). Red
+    before: ID 1 stayed, and the name was retired."""
     hook = covered.one("SELECT id FROM hub.github_hook WHERE owner = 'second-org'")[0]
     reused, renamed = "second-org/a-reused", "second-org/b-renamed"
     covered.pass_()
@@ -755,13 +760,150 @@ def test_a_name_another_repository_takes_between_the_add_and_the_batch_gets_the_
     kept = "SELECT state, github_id FROM hub.covered_repo WHERE full_name = %s"
     assert covered.one(kept, reused) == ("not_installed", 2)
     assert covered.one("SELECT seq FROM hub.covered_cursor") == (covered.seq,)
-    assert (UUID(ORG), reused) in repos.ADDED_AT  # forgotten once a pass reads the cursor that passed the delivery
+    read_from = "SELECT delivery_seq FROM hub.covered_repo WHERE full_name = %s"
+    assert covered.one(read_from, reused) == (covered.seq,)  # the row says the delivery its ID is of
     # the repository before delivers under another name: the name it had is no old name of it
     covered.delivered(hook, renamed, github_id=1)
     covered.pass_(60)
-    assert (UUID(ORG), reused) not in repos.ADDED_AT
     assert covered.one(kept, reused) == ("not_installed", 2)
     assert covered.one(kept, renamed) == ("not_installed", 1)
+    assert covered.one(read_from, renamed) == (covered.seq,)
+    assert {(reused, "not_installed"), (renamed, "not_installed")} <= set(covered.unreadable())
+
+
+@pytest.mark.parametrize("case", ["after_a_restart", "in_a_later_batch"])
+def test_a_name_another_repository_takes_gets_its_id_whichever_hub_reads_the_batch_and_whenever(
+    covered: World, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """Review of #5799 (to-do 01a2d65f-7cf4-759b-a5e3-0bafe8b826b4): which delivery a row's ID was read from was kept
+    in the memory of the hub process that added the row. A hub that started again, or another hub that took the batch,
+    knew nothing of it, and neither did any hub of a row that was added long ago: the row says an ID, so the body of
+    the newer delivery, of another repository under the same name, was passed over and the cursor moved on with the
+    old ID. The row keeps the delivery itself now (`delivery_seq`), and every newer delivery of the name is read.
+
+    `after_a_restart`: the hub ends after it added the row and before it took the batch; the process that takes the
+    batch has no memory of the add. `in_a_later_batch`: the row was taken over completely, and the other repository
+    delivers under the name afterwards. Red before, in both: ID 1 stayed, and the delivery of repository 1 under
+    another name retired the name."""
+    hook = covered.one("SELECT id FROM hub.github_hook WHERE owner = 'second-org'")[0]
+    reused, renamed = "second-org/a-reused", "second-org/b-renamed"
+    kept = "SELECT state, github_id, delivery_seq FROM hub.covered_repo WHERE full_name = %s"
+    covered.pass_()
+    covered.delivered(hook, reused, github_id=1)
+    if case == "after_a_restart":
+        before = covered.one("SELECT seq FROM hub.covered_cursor")
+        with monkeypatch.context() as ended:  # the row is added and committed; the hub ends before it takes the batch
+            ended.setattr(repos, "note", lambda *_given: False)
+            covered.pass_(60)
+        assert covered.one("SELECT seq FROM hub.covered_cursor") == before
+        # what a process knew of its own adds is gone with it; the attribute is the memory of the hub before this change
+        monkeypatch.setattr(repos, "ADDED_AT", {}, raising=False)
+    else:
+        covered.pass_(60)
+        assert covered.one("SELECT seq FROM hub.covered_cursor") == (covered.seq,)
+    assert covered.one(kept, reused)[:2] == ("not_installed", 1)
+    covered.delivered(hook, reused, github_id=2)  # another repository has the name now
+    covered.pass_(60)
+    assert covered.one(kept, reused) == ("not_installed", 2, covered.seq)
+    assert covered.one("SELECT seq FROM hub.covered_cursor") == (covered.seq,)
+    covered.delivered(hook, renamed, github_id=1)  # the repository before, under another name
+    covered.pass_(60)
+    assert covered.one(kept, reused)[:2] == ("not_installed", 2)
+    assert covered.one(kept, renamed) == ("not_installed", 1, covered.seq)
+    assert {(reused, "not_installed"), (renamed, "not_installed")} <= set(covered.unreadable())
+
+
+def test_a_batch_another_hub_overtook_writes_nothing(covered: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of #5799 (to-do 01a2d6a4-8c0b-7441-a7d4-f7811c94de43): a batch is read without a lock. Hub A reads one
+    in which a name the hub has a row of was delivered; before A writes, GitHub deletes the repository and hub B takes
+    the deliveries up to the deletion, retires the row and moves the cursor past it. A then read the retired row, and
+    wrote what its older batch said: `not_installed` again, with the cursor already past the deletion, which no later
+    batch reads. A batch moves the cursor first now, under the locks of its rows and only from the place it was read
+    after (`repos.CURSOR`): the overtaken one writes nothing. Real statements of both hubs in exactly this order; this
+    is a row that exists, not the late insert of a new one. Red before: `not_installed`, also after GitHub's complete
+    answer."""
+    hook = covered.one("SELECT id FROM hub.github_hook WHERE owner = 'second-org'")[0]
+    name = "second-org/a-overtaken"
+    covered.pass_()
+    covered.delivered(hook, name)
+    covered.pass_(60)
+    assert covered.states()[name] == "not_installed"
+    covered.delivered(hook, name)  # what hub A's batch holds: delivered, and not deleted
+    read, reads, deleted_at = repos._delivered, list[int](), list[datetime]()
+
+    def then_overtaken(connection: Any, cover: Any) -> Any:
+        found = read(connection, cover)
+        reads.append(found[0])
+        if len(reads) == 2:  # the batch A goes on to write (`note`), read after the step that adds its new rows
+            deleted_at.append(covered.clock.advance(5))
+            covered.delivered(hook, name, "repository", "deleted")
+            monkeypatch.setattr(repos, "_delivered", read)
+            repos.run_job(covered.context)  # hub B: a whole pass, committed before A goes on
+            assert covered.states()[name] == "retired"
+        return found
+
+    monkeypatch.setattr(repos, "_delivered", then_overtaken)
+    covered.pass_(60)
+    monkeypatch.setattr(repos, "_delivered", read)
+    assert len(reads) == 2  # A read its batch once to add and once to write, and ended there
+    assert len(deleted_at) == 1
+    row = "SELECT state, read_at FROM hub.covered_repo WHERE full_name = %s"
+    assert covered.one(row, name) == ("retired", deleted_at[0])
+    assert covered.one("SELECT seq FROM hub.covered_cursor") == (covered.seq,)
+    # GitHub's complete answer does not name it: it stays retired, and is not shown as not installed
+    covered.clock.advance(60)
+    covered.reach(HOME, "home-org/tool", "second-org/app", "third-org/app", "fourth-org/app")
+    covered.pass_()
+    assert covered.states()[name] == "retired"
+    assert covered.unreadable() == []
+
+
+@pytest.mark.parametrize("case", ["between_the_add_and_the_batch", "in_a_later_batch"])
+def test_a_name_whose_newer_delivery_is_too_long_to_read_loses_the_id_of_the_repository_before(
+    covered: World, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """Review of #5799 (to-do 01a2d6a4-8c0b-7494-adea-7499fb5e5e6f): a name has a row with GitHub's ID 1, and another
+    repository, ID 2, delivers under it with a body longer than the hub reads (`repos.BODY_MAX`). The body was left
+    out, the row kept ID 1, and the next delivery of the name, a short one, was passed over because the row said an ID.
+    A delivery of repository 1 under another name then retired this name as its old one. The ID of a row
+    `not_installed` whose newer delivery cannot be read is unknown now (`repos._named`), until a delivery that can be
+    read names it. The size bound is the real one. Red before: ID 1 stayed, then the name was retired."""
+    assert repos.BODY_MAX == 256 * 1024
+    hook = covered.one("SELECT id FROM hub.github_hook WHERE owner = 'second-org'")[0]
+    reused, renamed = "second-org/a-reused", "second-org/b-renamed"
+    kept = "SELECT state, github_id, delivery_seq FROM hub.covered_repo WHERE full_name = %s"
+    covered.pass_()
+    covered.delivered(hook, reused, github_id=1)
+    add, came = repos.add_seen, list[str]()
+
+    def then_reused(pool: Any, org_id: Any, rows: Any, now: Any) -> None:
+        add(pool, org_id, rows, now)
+        if rows and not came:  # the row is committed with ID 1, and the batch is not read again yet
+            came.append(reused)
+            covered.delivered(hook, reused, github_id=2, pad=repos.BODY_MAX)
+
+    if case == "between_the_add_and_the_batch":
+        monkeypatch.setattr(repos, "add_seen", then_reused)
+        covered.pass_(60)
+        monkeypatch.setattr(repos, "add_seen", add)
+        assert came == [reused]
+    else:
+        covered.pass_(60)
+        assert covered.one(kept, reused)[:2] == ("not_installed", 1)
+        covered.delivered(hook, reused, github_id=2, pad=repos.BODY_MAX)
+        covered.pass_(60)
+    assert covered.one("SELECT size > %s FROM hub.github_delivery_raw WHERE seq = %s", repos.BODY_MAX, covered.seq)[0]
+    assert covered.one(kept, reused) == ("not_installed", None, covered.seq)
+    assert covered.one("SELECT seq FROM hub.covered_cursor") == (covered.seq,)
+    covered.pass_(60)  # nothing new: the ID stays unknown
+    assert covered.one(kept, reused)[:2] == ("not_installed", None)
+    covered.delivered(hook, reused, github_id=2)  # the next delivery of the name, one the hub reads
+    covered.pass_(60)
+    assert covered.one(kept, reused) == ("not_installed", 2, covered.seq)
+    covered.delivered(hook, renamed, github_id=1)  # the repository before, under another name
+    covered.pass_(60)
+    assert covered.one(kept, reused)[:2] == ("not_installed", 2)
+    assert covered.one(kept, renamed) == ("not_installed", 1, covered.seq)
     assert {(reused, "not_installed"), (renamed, "not_installed")} <= set(covered.unreadable())
 
 

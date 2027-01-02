@@ -262,7 +262,7 @@ def test_every_statement_at_the_size_of_the_page(
     assert full.one(NAMED_BIG) == (repos.READ,)
     batches_that_write(full, owner)
 
-    written = (repos.SEEN_NEW, repos.SEEN, repos.DELETED, repos.KNOWN_NAMES, repos.HELD, store.PAUSED)
+    written = (repos.SEEN_NEW, repos.SEEN, repos.DELETED, repos.CURSOR, repos.KNOWN_NAMES, repos.HELD, store.PAUSED)
     assert record(figures, "covered.statements_at_size", *written) > 15
 
 
@@ -603,15 +603,19 @@ UNCREATED = (
 
 
 def test_the_take_over_of_every_pull_request_the_platform_created(
-    full: World, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+    full: World, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The job `pulls.covered_created` (ADR-4675) at the same size: a third of all pull requests is one of a session.
     Then the hub keeps only what the platform created of every repository, and every open pull request of every
     second one ended: a pass retires each repository without an open pull request the platform created, more than
     half of them (`created.RETIRED`), and looks for another row of the same repository by GitHub's ID for each.
-    The slowest run of each statement goes to the row `WORK covered.created_job`."""
+    The slowest run of each statement goes to the row `WORK covered.created_job`.
+
+    The registrations are seeded here, after the quiet step of the scene (`full`), and they are more than ten thousand
+    rows: the database is made quiet again before the first timed statement (`quiet`), so the figure holds no
+    checkpoint and no autovacuum of this seed."""
     owner.execute(REGISTRATIONS, {"sealed": "I" * 378 + "Q", "at": full.clock() - timedelta(days=1)})
-    owner.execute("ANALYZE hub.pr_involvement")
+    quiet(migrated_db, "hub.pr_involvement")
     figures = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures)
     registered = (OPEN + ENDED) // 3
