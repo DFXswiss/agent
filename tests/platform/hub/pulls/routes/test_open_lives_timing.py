@@ -5,7 +5,8 @@ as changed within the window, and beside them 20,000 tasks and the records and l
 repository. Measured (`tests/platform/hub/measured.py`): every statement of the job `pulls.lives` that stores the
 answer, once for a core and once for a covered repository, whose responsible tasks a record, a link and the title name
 in turn. Each of them removes the former times and writes the new ones, while another transaction holds the organization
-for a second, as a count of the course does.
+for a second, as a count of the course does. Then the same for a pass in which the budget of GitHub holds the reads of
+1,000 repositories at once (`lives.HELD`).
 
 The test says what is stored; the list of the response times judges the figures."""
 
@@ -34,6 +35,8 @@ from tests.platform.hub.quiet import quiet
 
 FORMER, CHANGED, TASKS, OTHERS = 50_000, 10_000, 20_000, 50_000
 HOLD_SECONDS = 1.0
+DUE = 1000
+"""The repositories whose reads one pass finds held."""
 CORE, COVERED, OTHER = "example-org/core", "example-org/covered", "example-org/other"
 TAG = "lpad(n::text, 42, 'B') || 'A'"
 OWNED = f"""
@@ -62,6 +65,9 @@ SELECT r.id, %(org)s, 1, %(now)s, %(now)s FROM unnest(ARRAY[%(core_id)s, %(cover
 INSERT INTO hub.pull_life (repo_id, number, org_id, created_at, opened, closed, ended_at, stored_at)
 SELECT r.repo_id, n, %(org)s, %(now)s, ARRAY[%(now)s::timestamptz], ARRAY[%(now)s::timestamptz], %(now)s, %(now)s
 FROM hub.pull_life_repo r CROSS JOIN generate_series(1, {FORMER}) n WHERE r.org_id = %(org)s;
+INSERT INTO hub.pull_life_repo (repo_id, org_id, due_at, counted_at)
+SELECT (lpad(to_hex(n), 8, '0') || '-0000-7000-9000-' || lpad(to_hex(n), 12, '0'))::uuid, %(org)s, %(now)s, %(now)s
+FROM generate_series(1, {DUE}) n;
 ANALYZE hub.task, hub.pull_record_pull, hub.pr_link, hub.pr_link_pull, hub.core_pull_task, hub.pull_life_repo,
   hub.pull_life
 """
@@ -98,8 +104,9 @@ def store(desk: Desk, repo: str, name: str, source: shown.Source, monkeypatch: p
     figures = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures)
 
-    def read() -> bool:
-        return asyncio.run(reader.read(context, UUID(repo), name, source, admits=lambda: None))
+    def read() -> bool | None:
+        asked = desk.hub.clock()
+        return asyncio.run(reader.read(context, UUID(repo), name, source, admits=lambda: None, asked=asked))
 
     with desk.hub.pool.connection() as other, ThreadPoolExecutor(1) as threads:
         with other.transaction():
@@ -108,6 +115,26 @@ def store(desk: Desk, repo: str, name: str, source: shown.Source, monkeypatch: p
             time.sleep(HOLD_SECONDS)
             assert not running.done()
         assert running.result(120) is False
+    return slowest(figures)
+
+
+def hold(desk: Desk, repos: list[UUID], monkeypatch: pytest.MonkeyPatch) -> float:
+    """The budget of GitHub holds the reads of `repos` in one pass; the slowest statement."""
+    scope: Any = SimpleNamespace(org_id=str(desk.scene.org))
+    app: Any = None
+    reader, context = lives.Reader(app, scope), desk.hub.app.state.hub
+    figures = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", figures)
+
+    def held() -> None:
+        asyncio.run(reader._hold(context, repos, desk.hub.clock()))
+
+    timing.owned("job", lives.JOB, held)()
+    return slowest(figures)
+
+
+def slowest(figures: timing.Timings) -> float:
+    """The slowest statement of the job, printed with the next ones."""
     kept = [one for one in figures.snapshot().statements if one.owner == f"job {lives.JOB}"]
     for one in sorted(kept, key=lambda one: one.largest, reverse=True)[:5]:
         print(f"  {one.largest * 1000:5.1f} ms of {one.count}: {one.shape.text[:120]!r}")
@@ -129,3 +156,8 @@ def test_every_statement_that_stores_a_large_past_is_measured_at_volume(
         measured("pulls.lives", store(desk, repo, name, source, monkeypatch), f"the slowest statement for {name}")
         kept = "SELECT count(*), count(task_id) FROM hub.pull_life WHERE repo_id = %s"
         assert owner.execute(kept, (repo,)).fetchone() == (CHANGED, CHANGED)
+    due = desk.fleet.rows("SELECT repo_id FROM hub.pull_life_repo WHERE org_id = %s AND due_at <= %s", org, now)
+    assert len(due) == DUE
+    measured("pulls.lives", hold(desk, [row[0] for row in due], monkeypatch), f"the slowest statement for {DUE} holds")
+    held = "SELECT count(*) FROM hub.pull_life_repo WHERE org_id = %s AND held_since IS NOT NULL"
+    assert owner.execute(held, (org,)).fetchone() == (DUE,)

@@ -15,7 +15,7 @@ from psycopg.types.json import Jsonb
 Connection = psycopg.Connection[Any]
 TASKS = 1200
 COUNTED = 990
-"""The tasks of the pull request the hub counts; the other one, with all of `TASKS`, has more than it counts."""
+"""The tasks of one pull request; the other one, with all of `TASKS`, has more than the hub merges of several."""
 ROWS_PER_TASK = 40
 OTHER_ROWS = 150_000
 SESSIONS_PER_TASK = 60
@@ -140,8 +140,9 @@ def ci_waits(connection: Connection, source: str, now: datetime) -> None:
     devices = {f"0193b003-0000-7000-8000-{index:012x}": "memory" for index in range(WAITING_DEVICES)}
     waits = {"why": "room", "devices": devices, "since": now.isoformat(), "judged": now.isoformat()}
     connection.execute(
-        "INSERT INTO hub.ci_placement (id, check_id, session_id, wg_id, cpus, priority, state, created_at, waits)"
-        f" SELECT {V7}, c.id, h.session_id, h.wg_id, c.cpus, 2, 'requested', %s, %s"
+        # the trigger that keeps the task does not fire for a replica
+        "INSERT INTO hub.ci_placement (id, check_id, task_id, session_id, wg_id, cpus, priority, state, created_at,"
+        f" waits) SELECT {V7}, c.id, h.task_id, h.session_id, h.wg_id, c.cpus, 2, 'requested', %s, %s"
         " FROM hub.ci_check c JOIN hub.ci_head h ON h.id = c.head_id",
         (now, Jsonb(waits)),
     )
@@ -151,3 +152,4 @@ def ci_waits_of_one(connection: Connection, source: str) -> None:
     """The task `source` bears every head of `ci_waits`, so the whole queue."""
     connection.execute("SET LOCAL session_replication_role = replica")  # the heads need no session here
     connection.execute("UPDATE hub.ci_head SET task_id = %s", (source,))
+    connection.execute("UPDATE hub.ci_placement SET task_id = %s", (source,))

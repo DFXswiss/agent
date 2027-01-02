@@ -202,8 +202,8 @@ One row per distinct call site: one endpoint in one function.
 | H-01 | src/agent_hub/pulls/github_app.py | `_exchange` | REST | `POST /app/installations/{id}/access_tokens` | First call of a reader client and its renewal | Once per `TOKEN_RENEW_SECONDS` 3000 s per client (note 2) | App JWT of the reader App; refused while the guard holds | Installation token in memory | 50 min, GitHub's expiry |
 | H-02 | src/agent_hub/github_access.py | `_mint` | REST | `POST /app/installations/{id}/access_tokens` | `InstalledRepositories.__call__` and `InstallationTokens.token` | Once per scope read (300 s); per repository and permission set once per `KEPT_SECONDS` 300 s, plus note 10 | App JWT of the reader App; no guard | Token for H-03 or for the merge writer | Minutes |
 | H-02a | src/agent_hub/github_access.py | none | - | removed by the follow-up of #4357; was `verify_due` with `GET /app/installations/{id}` | - | - | - | A kept token of `InstallationTokens` ends `KEPT_SECONDS` 300 s after its exchange (H-02, ADR-1759 s. 3) | - |
-| H-03 | src/agent_hub/github_access.py | `__call__` | REST | `GET /installation/repositories?per_page=100&page=` | Timer: passes that call `Scope.refresh_installed` | Once per `INSTALLED_SECONDS` 300 s × pages ≤ 10 | Reader App installation token, core bucket; no guard | In-memory scope of repositories the hub may use | 5 min; a removed repository must stop being read |
-| H-04 | src/agent_hub/dfx_app/provider.py | `verify` | REST | `GET /app` | Timer `dfx_app.verify` and `_fresh` before a token | Once per 300 s job pass | App JWT of DFX Agent App; provider guard | Identity binding (App ID and slug) | ≤ `VERIFY_SECONDS` 600 s |
+| H-03 | src/agent_hub/github_access.py | `__call__` | REST | `GET /installation/repositories?per_page=100&page=` | Timer: `Scope.refresh_installed`; an installation event | Once per `INSTALLED_SECONDS` 300 s × pages ≤ 10 and per such event | Reader App installation token, core bucket; no guard | In-memory scope of repositories the hub may use | 5 min; a removed repository must stop being read |
+| H-04 | src/agent_hub/dfx_app/provider.py | `verify` | REST | `GET /app` | Timer `dfx_app.verify`, `_fresh` before a token, `renew` on an installation event | Once per 300 s job pass and per such event | App JWT of DFX Agent App; provider guard | Identity binding (App ID and slug) | ≤ `VERIFY_SECONDS` 600 s |
 | H-05 | src/agent_hub/dfx_app/provider.py | `verify` | REST | `GET /app/installations/{id}` | Same as H-04 | Once per 300 s job pass | App JWT of DFX Agent App; provider guard | Installation, account, permissions, suspension | ≤ 600 s |
 | H-06 | src/agent_hub/dfx_app/provider.py | `_named` (`_head_checked`) | REST | `GET /app/installations/{id}` (head read installation) | Timer `dfx_app.verify`, switch `head_read_installation` | Once per 300 s while the switch is on (note 3) | App JWT of DFX Agent App | Verified head read installation | ≤ 600 s |
 | H-06a | src/agent_hub/dfx_app/provider.py | `_named` (`verify_further`) | REST | `GET /app/installations/{id}` (further installation, ADR-2842), then its H-08 and H-09 | Timer `dfx_app.verify`; `installed_repositories` (note 4) | Once per 300 s and further installation | App JWT of DFX Agent App; the installation's own guard | Verified installation and its repositories | ≤ 600 s |
@@ -254,7 +254,7 @@ One row per distinct call site: one endpoint in one function.
 | H-51 | src/agent_hub/automerge/declared.py | `merge_base` | REST | `GET …/compare/{base_sha}...{head}` | Same as H-49 | Once per build | Reader, core bucket, 304 free (note 1) | Merge base for the switch comparison | Immutable per pair |
 | H-52 | src/agent_hub/automerge/hubfacts.py | `merge_methods` | REST | `GET /repos/{o}/{r}` | Facts build | Once per build | Reader, core bucket, 304 free (note 1) | Fact `merge_methods` | Hours |
 | H-53 | src/agent_hub/automerge/hubfacts.py | `merge_methods` | REST | `GET …/rules/branches/{base}?per_page=100` | Facts build | Once per build | Reader, core bucket, 304 free (note 1) | Fact `merge_methods` from rulesets | Hours |
-| H-54 | src/agent_hub/coordinator/basemerge.py | `overlap` | REST | `GET …/compare/{base}...{head}` and `{head}...{base}` | Facts build of a conflicting coordinator pull | 2 per build while the switch `coordinator_base_merge` is on | Reader, core bucket, 304 free (note 1) | Files both sides changed, for the conflict job | Minute |
+| H-54 | src/agent_hub/coordinator/basemerge.py | `overlap` | REST | `GET …/compare/{base}...{head}` and `{head}...{base}` | Facts build of a conflicting coordinator pull | Up to 2 per build while the switch `coordinator_base_merge` is on, the second only after the first answered | Reader, core bucket, 304 free (note 1) | Files both sides changed, for the conflict job | Minute |
 | H-55 | src/agent_hub/mergepolicy/inputs.py | `release_gate` | REST | `GET …/rules/branches/{base}?per_page=100&page=` | Facts build while `merge_executor` is on | Once per build × pages ≤ `RULE_PAGES` 10 | Reader, core bucket, 304 free (note 1) | `merge_policy`: required contexts of the base | Minutes |
 | H-56 | src/agent_hub/mergepolicy/inputs.py | `with_inputs` | REST | `GET /repos/{o}/{r}` | Facts build while `merge_executor` is on | Once per build | Reader, core bucket, 304 free (note 1) | Default branch for the trusted profile | Hours |
 | H-57 | src/agent_hub/coordinator/carry.py | `tree` | REST | `GET …/git/commits/{sha}` | In the `pulls.read` pass, `carry.judge_due` | Per head of a judged run; ≤ `PER_PASS` 5 tasks per 30 s | Reader, core bucket, 304 free (note 1) | Carry-over of a review to the same tree | Immutable |
@@ -342,7 +342,7 @@ Notes:
    A page one that fails with them is asked once more without them, so a reconciliation sends at most one page more.
    Per listed branch it asks `oid` and `statusCheckRollup{state contexts}`.
    Per pull it asks `number title isDraft state createdAt updatedAt baseRefName headRefName headRefOid mergeable reviewDecision author labels comments.totalCount statusCheckRollup.state`.
-6. `Pull` adds `baseRefOid merged mergedAt closedAt changedFiles mergedBy`, `allComments{databaseId createdAt body author}` and the head's `contexts`.
+6. `Pull` adds `baseRefOid merged mergedAt closedAt changedFiles fullDatabaseId mergedBy`, `allComments{databaseId createdAt body author}` and the head's `contexts`.
    A context is a `CheckRun` with its suite, app and workflow name, or a `StatusContext`.
 7. A pull is due (`hubfacts._DUE`) when it is open in a coordinated repository and named by an open task link not set `off`, by a coordinator task or by a live merge request, or when a measuring run wrote it (`_MEASURED`, #4486), or, while `records_decide` is on, when its current head has a review record (`_RECORDED`, #2501).
    Since #3586 the open release pull request `staging` -> `main` of DFXswiss/agent is due without any of these (`_RELEASE`), with the rank of a live merge request.
@@ -358,7 +358,8 @@ Notes:
    Amended on 2026-12-24 (follow-up of #2576): with the client of the one App of DFX Agent, whose requests are synchronous, one build reads at a time (`hubfacts.at_once`), and each call of `build_due` starts new builds for at most `PASS_S` 30 s.
    The code-bearing answers fixed by their own SHAs - the commits and comparisons of two SHAs (H-35, H-37, H-38, H-41, H-48, H-51) - are kept across passes without any patch (`hubfacts.SETTLED`).
    They are counted reads without an ETag; a rebuild of a head that did not move now sends none of them.
-   The two comparisons of H-54 name the base branch, not a SHA, so no answer of them is kept and every build of a conflicting coordinator pull sends both.
+   The two comparisons of H-54 name the base branch, not a SHA, so no answer of them is kept, and every build of a coordinator pull that GitHub reports as conflicting sends them while the switch `coordinator_base_merge` is on: the first always, the second only after the first answered (`basemerge.overlap`).
+   A rebuild of a head that did not move thus sends none of the kept reads again, but still the reads of H-54 and GitHub's own file list where the comparison of the files did not read or did not fit (below).
    Amended on 2026-12-26 (#3054): the files of a pull (H-16, H-33, H-46) come from the comparison of its base's and its head's SHA, read once per pair and then kept as paths, states, SHAs and counts, without any code (`hubfacts.AppRead._pull_files`).
    GitHub's own list is read as before, one counted read per page of 100 entries and rebuild (three for 300 entries).
    It is read for a fork and for `COMPARE_FILES` 300 counted files or more, where no comparison is asked for the files (since #4289 exactly 300 as well).
@@ -518,6 +519,7 @@ Notes:
 | `PATIENCE`, `TRIED_FOR`, `PAGE` | `cicontrol/checkruns.py` | 1 h, 1 h, 100 | H-125 (ADR-4550) |
 | `SETTLED` | `ghmirror/cireports.py` | 2 min, and the mirror proves it: before a creation without an answer goes out again | H-125 (ADR-4550, #4670) |
 | `MERGEABLE_DELAYS` | `pulls/reader.py` | 2, 4, 8, 16, 30 s, then 30 s | Re-read of a pull while `mergeable` is `UNKNOWN` |
+| `OVERTAKEN_READS` | `pulls/reader.py` | 3 | Answers one read of a pull asks for at once while its base moves under each of them (#4884) |
 | `TAKE` | `pulls/reader.py` | 100 | Queue keys read per pass |
 | `DEFAULT_MIN_INTERVAL`, `DEFAULT_BOUND` | `pulls/queue.py` | 3.0 s, 10,000 | Minimum gap between two reads of one key; queue size |
 | `CHECK_EVERY` | `pulls/handoff.py` | 30.0 s | Throttle of check-event reads per pull |
@@ -575,7 +577,7 @@ Each event with its handler in `pulls/handoff.py`, what it writes from the paylo
 
 - **`pull_request`, every action** (`_pull_request`):
   - Written: number, title, author, draft, labels, state (`merged`), base, head, head SHA, merger and the four times.
-  - Written: `mergeable_current` false on a new head or base, the CI from `hub.core_check` and the title's task link.
+  - Written: `mergeable_current` false on a new head or base or a reopen (#4884), the CI from `hub.core_check` and the title's task link.
   - Queued: the pull, reason `pull_request`.
 - **`pull_request_review`, `pull_request_review_comment`** (`_review`):
   - Written: nothing.
@@ -594,7 +596,7 @@ Each event with its handler in `pulls/handoff.py`, what it writes from the paylo
   - Queued: the branch, reason `push`.
 - **`push` to any branch** (`_push`):
   - Written: `mergeable_current` false on the open pulls into it, since #4601 also where the hub does not list the branch.
-    There every push moves their `changed_at` too, in every repository (#4721).
+  - Written: the number of the branch's newest move, `hub.core_base_move`, also while the repository is not listed (#4884).
   - Queued: every open pull into it (reason `base_moved`) and every open pull with that head branch (reason `push`).
 - **`issues`** (`_issues`):
   - Written: nothing.
@@ -611,7 +613,9 @@ What each queued read fetches:
 - For `check` the read fetches the contexts again to get the workflow name of each run (`checkSuite.workflowRun.workflow.name`).
   The hand-off says it cannot write that name for suites ("a gap of ADR-1137, kept on purpose").
 - For `base_moved` and `mergeable` the read exists only for `mergeable`, retried by `MERGEABLE_DELAYS` while GitHub answers `UNKNOWN`.
-  Since #4721 it is retried likewise where the base moved while the answer was on its way, and after the first read of a pull into a base the hub does not list (`store.Seen`).
+  Where the base moved while the answer was on its way, the read asks again at once, up to `OVERTAKEN_READS` answers in all, and then queues the pull without a delay (#4884, `Reader.read_pull`).
+- For `outdated` the hub's reader orders the read itself (`Reader._ask_again`): an answer took back a result it knows.
+  It runs a minute after the last read, at most three times without news or without an answer, then every ten minutes until an answer settles the result.
 - A `repo` or `branch` key runs H-10, a full reconciliation of the repository (`Reader._read`): every page of its open pulls.
   For an `issues` event that is only to get `issues.totalCount`.
   For a push to a listed branch that is only to get the branch's head and contexts.
@@ -637,6 +641,8 @@ At most `CONCURRENT` 4 builds read at once, so at most 4 of their requests are i
 Amended on 2026-12-24 (follow-up of #2576): B is at most `hubfacts.at_once` × 3,600 divided by the seconds of one build, 4 with the reader App's client and 1 with the client of the one App of DFX Agent.
 A rebuild of a head that did not move sends none of the commit and comparison reads of note 7 again, only the files of its pull, one counted read per rebuild.
 Amended on 2026-12-26 (#3054): also the files of its pull are no longer read again, and a rebuild of a draft while its checks run reads none of the lists of its head (note 7).
+Amended on 2027-01-01 (Review 2 of #5132): this holds for the reads that `hubfacts.SETTLED` keeps, not for GitHub's own file list of a fork or of a pull whose comparison does not read or does not fit (note 7), which every rebuild reads again.
+Nor does it hold for the comparisons of H-54: every build of a conflicting coordinator pull sends up to two of them while `coordinator_base_merge` is on, the second only after the first answered.
 
 ### Formulas
 

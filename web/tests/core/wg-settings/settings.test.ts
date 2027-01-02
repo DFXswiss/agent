@@ -521,6 +521,8 @@ describe('publishConstraints', () => {
     for (const [failure, reason] of [
       [new HubError('conflict', 409, { reason: 'constraints_mismatch' }), 'constraints_mismatch'],
       [new HubError('conflict', 409, { reason: 'not_settings_author' }), 'not_settings_author'],
+      [new HubError('conflict', 409, { reason: 'constraints_not_of_event' }), 'constraints_not_of_event'],
+      [new HubError('conflict', 409, { reason: 'settings_event_unbound' }), 'settings_event_unbound'],
       [new HubError('conflict', 409, { reason: 'something_new' }), 'conflict'],
       [new HubError('forbidden', 403), 'forbidden'],
       [new HubError('signature_invalid', 503), 'signature_invalid'],

@@ -156,8 +156,18 @@ How these waits stand to the bounds of the turns and of the rounds is decided in
 - A refusal belongs to one registration (guest change `COORDINATOR-ATTEMPT`, added on 2027-01-01).
   The runner can read the refusal of an earlier registration after it registered the same prompt again; counted for the prompt, it released jobs the guest holds, and a second prompt brought them twice.
   Each registration therefore carries an attempt that the guest names in its refusal, and only the refusal of the newest one releases the jobs.
-  Once that refusal was read, the guest holds nothing of the prompt, so all jobs of its next registration are kept until the answer, also a new one, and none waits when the guest refuses that one itself.
-  While a repeated registration waits for its answer, the refusal of the one before it is kept; when the guest does not take the repeated one, that refusal counts again and the jobs are handed at once.
+  Once the refusal of a bound attempt was read, the guest holds nothing of the prompt, so all jobs of its next registration are kept until the answer, also a new one, and none waits when the guest refuses that one itself.
+  A refusal read while no attempt was bound does not prove that: a runner from before the attempts may have registered the prompt several times, and the guest may hold a later registration than the one it refused.
+  Only the jobs both lists name are then kept until the answer, so a job the guest never got is not reported as delivered.
+  When that answer is `id_conflict`, the guest does hold another registration, and with `state_conflict` it may have accepted one whose acceptance the runner has not read (added on 2027-01-02).
+  No refusal that names no attempt counts then, whether the runner read it before the registration, while that was under way or later, because nothing tells which registration it was of.
+  The jobs wait for the acceptance or for the 15 minutes of rest, so no job waits for ever.
+  The price is that they also wait those 15 minutes when the refusal was of the registration the guest held, or when the session was not active and the guest holds nothing.
+  Limit: when an older runner left several refusals unread and an older guest takes the next registration, the second of them still releases its jobs, so the session can do one twice.
+  Limit: when that answer is lost, a new job of the next registration is handed again under its own ID, so the session can do it twice; with a guest that names no attempt this can happen after every refusal of a first registration.
+  While a repeated registration waits for its answer, the refusal of the one before it is kept; when the guest does not take the repeated one, that refusal counts again and the jobs are handed at once, except in the case above.
+  It counts only when the journal's transaction that read it was committed: the refusal writes the prompt's row without changing a value, and the runner compares the version of the row (`xmin`) under its lock.
+  The journal marked no refusal in that row and so sent no notification; the runner wakes the fetch itself once the refusal is stored (`agent_runner.notices.delivery._store_answers`).
   It is kept in the runner's memory (`agent_runner.credentials.acting.RETRIES`): after a restart in that moment, or when two answers in a row were lost, the 15 minutes of rest hand the jobs.
   A guest without the change names none: after a second registration whose predecessor was not seen refused, no refusal releases the jobs, so they wait for the acceptance or for the 15 minutes of rest.
   The place in the guest's journal is no substitute for the attempt, because the guest can refuse the earlier registration between the runner's look at the journal and the new registration.
@@ -169,6 +179,9 @@ How these waits stand to the bounds of the turns and of the rounds is decided in
   Such a report is sent at most once per fetch, and never before the hub's `Retry-After` has passed, however often something else wakes the fetch.
 - Limit: while no such answer tells it - the one to the repeated registration is lost as well, or is `state_conflict` - the runner keeps only the jobs both lists name.
   A job only one of them names is then handed again, so the session can do it twice; to report it could lose a job the session never got.
+- When storing the guest's answer to the repeated registration fails, the runner keeps the answer in its memory and stores it before it hands anything else (`agent_runner.notices.delivery._store_answers`, added on 2027-01-01).
+  That holds for `2xx` and for a refusal, and also when the store could not be reached at all.
+  Only a restart of the runner in between leaves the jobs both lists name, as in the limit above.
 - Limit: when the answers to two registrations of a prompt are lost and the third is answered `id_conflict`, the guest holds the first text with the first attempt, while the runner keeps the second attempt bound.
   The guest's refusal then names an attempt the runner does not wait for and releases no job.
   Jobs listed under another ID by then wait for the acceptance or for the 15 minutes of rest.

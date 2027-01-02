@@ -3360,7 +3360,8 @@
                 "invite_created",
                 "device_request",
                 "agent_paired_remote",
-                "passkey_added"
+                "passkey_added",
+                "agent_act"
               ]
             },
             "agent": {
@@ -6090,6 +6091,10 @@
         },
         "updated_at": {
           "$ref": "../common.json#/$defs/time"
+        },
+        "sig": {
+          "$ref": "../common.json#/$defs/b64u_64",
+          "description": "the signature of the stored record, as its `sig`: with the ID and the version it names exactly one stored login, so a device reads only a record it does not hold (contracts/changes/LIST-SIG.md); absent from an older hub"
         }
       },
       "required": [
@@ -9777,7 +9782,7 @@
           ]
         },
         "tell": {
-          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14 (ADR-695 section 10 point 8): what the device tells the link's live session now (null otherwise): merged (the hub merged the head of head_key), refused or stopped with the refusal's code, readied (the hub had the draft marked ready for review), not_ready (the hub's own Ready of the head ended without the write, WP-29b: merge_outdated when the pull request or the hub's facts no longer allowed it, else upstream_error; the hub wants it again, after three of one head no more - reason stopped, a person marks it ready; or reason ready_writer_unavailable without a code: the hub cannot write for the organization and the device writes no Ready, told once per head, a person marks it ready; or reason ready_reverted without a code: a push during the hub's Ready made a newer, unreviewed head ready and the hub set it back to draft, told once), or waiting with the reason that holds a head whose reviews are clean; the device writes the notice, the hub never sees its text; or waiting with a reason without facts of the head (read_throttled, read_failed, not_tied, not_core, not_read_yet, ADR-1316 P5) and its detail, once per new reason",
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14 (ADR-695 section 10 point 8): what the device tells the link's live session now (null otherwise): merged (the hub merged the head of head_key), refused or stopped with the refusal's code, readied (the hub had the draft marked ready for review), not_ready (the hub's own Ready of the head ended without the write, WP-29b: merge_outdated when the pull request or the hub's facts no longer allowed it, else upstream_error; the hub wants it again, after three of one head no more - reason stopped, a person marks it ready; or reason ready_writer_unavailable without a code: the hub cannot write for the organization and the device writes no Ready, told once per head, a person marks it ready; or reason ready_reverted without a code: a push during the hub's Ready made a newer, unreviewed head ready and the hub set it back to draft, told once), or waiting with the reason that holds a head whose reviews are clean; the device writes the notice, the hub never sees its text; waiting with checks_unread in place of checks or guard while the checks or workflow runs of the head did not read and nothing that did is a failure, at most once per head and only to a device that announced notice.checks_unread, while the link's own reason stays checks or guard; or waiting with a reason without facts of the head (read_throttled, read_failed, not_tied, not_core, not_read_yet, ADR-1316 P5) and its detail, once per new reason",
           "anyOf": [
             {
               "type": "object",
@@ -9802,7 +9807,8 @@
                       "type": "string",
                       "enum": [
                         "ready_writer_unavailable",
-                        "ready_reverted"
+                        "ready_reverted",
+                        "checks_unread"
                       ]
                     },
                     {
@@ -12711,7 +12717,7 @@
     },
     "merge_release_task": {
       "type": "object",
-      "description": "ADR-1153, amendment of 2026-12-30: whether an admin released the task, so that every pull request the task wrote to merges after a clean Review 1 and Review 2 follows the merge.",
+      "description": "ADR-1153, amendment of 2026-12-30: whether an admin released the task, so that every pull request the task created or adopted merges after a clean Review 1 and Review 2 follows the merge.",
       "properties": {
         "task_id": {
           "$ref": "../common.json#/$defs/uuid"

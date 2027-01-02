@@ -827,6 +827,26 @@ describe('Manage subscriptions: the full list', () => {
     await waitFor(() => expect(cards('submanage.all.rows')).toEqual([id(2), id(3), id(1), id(0)]));
   });
 
+  it('keeps the places by name of the ones whose address changed until every one of them is read', async () => {
+    const { hub } = await page('/subscriptions/manage/all?sort=name', async (first) => {
+      await ownSessions('claude', false)(first);
+      await first.add(id(2), body({ name: 'Last', email: 'zz@example.com' }));
+    });
+    await waitFor(() => expect(cards('submanage.all.rows')).toEqual([id(1), id(0), id(2)]));
+    // both get a new address meanwhile, and the second one is read late
+    await hub.add(id(1), body({ name: 'Further', email: 'xx@example.com' }));
+    await hub.add(id(0), body({ email: 'yy@example.com' }), { primary: true });
+    const { until, release } = late();
+    hub.heldGet.set(id(0), until);
+    fireEvent.click(choose(2, 'edit').getByTestId('subcard.save'));
+    await waitFor(() => expect(screen.getByTestId(`subcard.${id(1)}`)).toHaveTextContent('xx@example.com'));
+    expect(screen.getByTestId(`subcard.${id(0)}`)).toHaveTextContent('own@example.com');
+    expect(cards('submanage.all.rows')).toEqual([id(1), id(0), id(2)]);
+    release();
+    await waitFor(() => expect(screen.getByTestId(`subcard.${id(0)}`)).toHaveTextContent('yy@example.com'));
+    expect(cards('submanage.all.rows')).toEqual([id(1), id(0), id(2)]);
+  });
+
   it('works on a row as on the landing page: an action of its menu changes the subscription', async () => {
     const { hub } = await page('/subscriptions/manage/all?state=not_logged_in');
     const card = await screen.findByTestId(`subcard.${id(10)}`);

@@ -274,7 +274,6 @@ RECOVERY = Kept(
 as the person and as the agent. `case` is the test of `test_agent_person_parity_routes.py` that plays it."""
 
 ELSEWHERE: Mapping[str, str] = {
-    "B6": "repaired with this guard: the case `release_review`",
     "B7": "a limit of a text alone, which ADR-4749 lifts",
     "C2": "commands the tool does not offer; the hub's route is C1",
     "C3": "an operation a device registers, no writing route of a person; the person's own act is C1 and C2",
@@ -602,6 +601,7 @@ BASELINE = frozenset(
         "PUT /v1/orgs/{org}/measuring-setting",
         "PUT /v1/orgs/{org}/merge-freeze",
         "PUT /v1/orgs/{org}/pull-overview",
+        "PUT /v1/orgs/{org}/repair-owner",
         "PUT /v1/orgs/{org}/resolutions/{resolution}",
         "PUT /v1/orgs/{org}/rules/{rule}",
         "PUT /v1/orgs/{org}/sprints/{sprint}",
@@ -719,6 +719,7 @@ REFUSALS: Mapping[str, tuple[str, ...]] = {
         "PUT /v1/github-identities/{id}/workgroups",
         "PUT /v1/orgs/{org}/boards/{board}",
         "PUT /v1/orgs/{org}/costs/value/settings",
+        "PUT /v1/orgs/{org}/repair-owner",
         "PUT /v1/orgs/{org}/sprints/{sprint}",
         "PUT /v1/orgs/{org}/topics/{topic}/types",
         "PUT /v1/orgs/{org}/topics/{topic}/workflow",

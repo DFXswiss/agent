@@ -59,7 +59,7 @@ ADR-030 (receipts, handler chains).
    Such a wait cannot become a deadlock, because no push that holds such a row waits for a scope head.
    An event is stored exactly when its receipt is, and nothing behind the item a push ends at is stored: the order check and the claim of the work VMs come before the writes of each part.
    A part acknowledges no item behind it, also when another push of the device stored that `origin_seq` meanwhile: only the part that takes the item compares its text with the receipt.
-   A failure of the first part fails the push; a later one ends it at the part before, and so do more than 4 parts, answered as after a reseal.
+   A failure of the first part fails the push; a later one ends it at the part before, and so do more than 4 parts that hold an event or may wait for the audit lock, beside which a push runs at most 4 quiet ones (#5329), answered as after a reseal.
    Only the checks find the refused events of a push, before any head is locked; storing events one by one is left for a refusal the checks of a single event do not show, and takes the audit lock first.
    In a push that stores its events last, the audit rows of refused items now come before the scope heads.
 8. **Content refusal vs. server failure.**

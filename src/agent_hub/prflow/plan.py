@@ -68,8 +68,14 @@ them:
   that only the time limit of its light jobs or a proven failure of a runner or of GitHub ended
   (`Assessment.light_timed_out`, `facts.time_limited`) gets one `ci_recover` of its own, with
   the detail `reason` = `TIME_LIMIT`, also in a repository whose other retries are a person's (`light.manual_retry`);
-  it leaves out the workflows that passed on the head (`live._passed`);
+  it leaves out the workflows that passed on the head or still run (`live._kept_going`);
   that start is the head's one retry, so a head still red `RERUN_WAIT_SECONDS` after it is fixed without a `ci_rerun`.
+  A workflow it left out because it still ran, and that is lost the same way later, gets the start it did not get then:
+  one further `ci_recover` (`RESTARTS`), only while no lost workflow was started once more yet
+  (`Assessment.light_first_loss`), and not before `CI_WAIT_SECONDS` after the start before it, whose run may show
+  late, by facts proven until the end of that wait. A workflow that start brought no run of by then, as after one
+  GitHub refused, gets the further one as well, since nothing ran. While only that proof is missing, the head waits for
+  it until `RERUN_WAIT_SECONDS` plus `CI_WAIT_SECONDS` after that start, then it is fixed.
   The cancel of a closed pull request, `ci_dispatch`, `ci_recover` and that `ask` carry the open cycle of the view
   (`View.cycle`) in their attempt, and every `ci_cancel` in its detail `cycle`: a pull request closed (its runs
   cancelled) and reopened on the same head gets a new dispatch, recovery and cancel at its next close.
@@ -228,12 +234,16 @@ TIME_LIMIT = "time_limit"
 """The detail `reason`, and a component of the attempt, of the `ci_recover` that starts a light run once more which only
 its time limit or a proven failure of a runner or of GitHub ended (module docstring); it is no recovery of a lost start
 (`Done.recovered`)."""
+RESTARTS = 2
+"""The most starts with `TIME_LIMIT` of one head and open cycle: the first, and a further one for a workflow that still
+ran then and was lost later (`_restarted`). Each light run is so started once more at most."""
 NO_RUN = "no_run"
 """The detail of a `ci_recover` in a repository whose retries are a person's (`light.manual_retry`): `true`, planned
 only once the facts prove a light workflow without a run after the start (`Assessment.proven_at`)."""
 PROVEN = "proven_at"
 """The detail of the same `ci_recover`: the time until which the facts it was planned on prove that
-(`Assessment.proven_at`, ISO 8601). It is sent only on facts that prove at least as much (`live._proves`)."""
+(`Assessment.proven_at`, ISO 8601). It is sent only on facts that prove at least as much (`live._proves`). The further
+second start of a head carries it too, and is known by it (`_restarted`, `live._restart_check`)."""
 RERUNS = "runs"
 """The detail of a `ci_rerun`: GitHub's IDs of the runs the triage of the head named when it was planned
 (`Assessment.light_reruns`), with `,` between them; empty where it named none at its first attempt. Only the parity
@@ -303,6 +313,9 @@ class Assessment:
     light_timed_out: bool = False
     """The light state is `failed` only because the time limit of its jobs, or a proven failure of a runner or of
     GitHub, ended them (`facts.time_limited`)."""
+    light_first_loss: bool = False
+    """Each light workflow such an end stopped ran once on the head, so none of them was started once more yet
+    (`automerge.check_details.FIRST_LOSS`); false where the facts do not say it."""
     fork_approval_allowed: bool = False
     """The held runs of the fork's head may be approved (`ci_approve`): the head is a fork's, the repository's trusted
     guard configuration enables `workflow_approval`, the local report gate holds and Review 1 and Review 2 of exactly
@@ -336,8 +349,8 @@ class Assessment:
     pull request does not leave draft on any path (`agent_hub.operations.readying.refusal_of`), and no merge waits."""
     proven_at: datetime | None = None
     """Until when the facts of the head prove what GitHub did not show, a lost delivery included (`prflow.facts`); None
-    where the assessment is not of fresh facts, or of ones that name no such time. Only the recovery with `NO_RUN` and
-    the question after it ask it."""
+    where the assessment is not of fresh facts, or of ones that name no such time. Only the recovery with `NO_RUN`, the
+    question after it and the further second start (`_restarted`) ask it."""
 
     @property
     def review2_holds(self) -> bool:
@@ -414,7 +427,9 @@ class Done:
     `agent_hub.coordinator.hubleads`): a light run that only its time limit ended is started once more (`TIME_LIMIT`);
     false, every plan is as before."""
     restarted_at: datetime | None = None
-    """When that second start of the view's head in the view's open cycle was carried out; None while it was not."""
+    """When the newest second start of the view's head in the view's open cycle was carried out; None while none was."""
+    restarts: int = 0
+    """How many second starts of the head and cycle were carried out, at most `RESTARTS`."""
 
 
 @dataclass(frozen=True)
@@ -766,17 +781,47 @@ def _named(reruns: tuple[int, ...]) -> dict[str, str]:
 def _restarted(view: View, assessment: Assessment, done: Done, now: datetime, want: _Want) -> bool:
     """The second start of a light run that only its time limit ended (module docstring, `ci_recover`): planned once per
     head and open cycle, then waited for until `RERUN_WAIT_SECONDS` after it was carried out; False when it is not
-    wanted, or had its time and the head is still red."""
+    wanted, or had its time and the head is still red. A workflow that still ran then and was lost later gets a further
+    one (`_lost_later`), which is waited for in the same way. While that one lacks only its proof, the head waits
+    `CI_WAIT_SECONDS` longer for facts that give it; then it is fixed."""
     if not (done.leads and done.records and assessment.light_timed_out) or light.platform_runs(view.repo):
         return False
     attempt = f"{cycle_attempt(view)}{RECORDS}{TIME_LIMIT}"
+    marked = {RECORDS: "true"}
+    proven = _lost_later(assessment, done, now)
+    if proven is not None:
+        attempt, marked = f"{attempt}{RESTARTS}", {**marked, PROVEN: proven.isoformat()}
     key = standing_key(view, view.head_sha, "ci_recover", attempt, done, marked=True)
     if key is None:
         return False
     if key not in done.keys:
-        want("ci_recover", attempt=attempt, cycle=str(view.cycle), reason=TIME_LIMIT, **{RECORDS: "true"})
+        want("ci_recover", attempt=attempt, cycle=str(view.cycle), reason=TIME_LIMIT, **marked)
         return True
-    return done.restarted_at is None or now - done.restarted_at < timedelta(seconds=RERUN_WAIT_SECONDS)
+    if done.restarted_at is None or proven is not None:
+        return True  # recorded, not carried out yet
+    unproven = assessment.light_first_loss and done.restarts < RESTARTS  # the further one is due but for its proof
+    wait = RERUN_WAIT_SECONDS + (CI_WAIT_SECONDS if unproven else 0)
+    return now - done.restarted_at < timedelta(seconds=wait)
+
+
+def _lost_later(assessment: Assessment, done: Done, now: datetime) -> datetime | None:
+    """Until when the facts prove that only workflows without a second start were lost since the one the head had, so
+    they get the further one; None where they do not, or the head had `RESTARTS` of them. Facts from before the first
+    one showed its run name the workflow it started as lost for the first time as well, hence, for a run that shows
+    late, the wait of `CI_WAIT_SECONDS` the recovery has (`_light`), and the proof until the end of that wait: a run
+    that began in it is missing in facts that prove less, and the claim would accept the same ones (`live._proves`). A
+    workflow whose start brought no run by then, as after one GitHub refused, gets the further one too: nothing ran."""
+    proven, before = assessment.proven_at, done.restarted_at
+    if not assessment.light_first_loss or before is None or done.restarts >= RESTARTS:
+        return None
+    waited = further_from(before)
+    return proven if now >= waited and proven is not None and proven >= waited else None
+
+
+def further_from(before: datetime) -> datetime:
+    """Until when the facts of the further second start of a head must be proven, by the time `before` the hub carried
+    out the one before it (`_lost_later`); the claim asks the same (`live._waited_out`)."""
+    return before + timedelta(seconds=CI_WAIT_SECONDS)
 
 
 class _Want(Protocol):

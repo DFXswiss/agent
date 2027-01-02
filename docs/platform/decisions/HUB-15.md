@@ -57,7 +57,7 @@ Decisions taken where `03-api.md` sections 4.9, 5, 6.1 and 6.2, `02-data-model.m
 ## Notifications (`notifications/rules.py`, `notifications/routes.py`)
 
 8. **Recipients** of a notified entry are computed from the projections inside the storing transaction (the org rows
-   are held `FOR SHARE` by `append_events`, so a concurrent membership change cannot interleave).
+   are held `FOR KEY SHARE` by `append_events`, so a concurrent membership change cannot interleave).
    The creating admin of
    a workgroup has write on it (log rule), so admins are recipients only where they have workgroup access.
 9. **`ref`** of a notification: the entry (`whiteboard.entry`), the accepted subject user/device (`invite.accepted`,

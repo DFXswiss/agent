@@ -15,7 +15,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any, LiteralString, NamedTuple
@@ -215,9 +217,10 @@ def episodes(connection: Any, org: UUID) -> list[Episode]:
     return [light.red for light in lights(connection, org) if light.red is not None]
 
 
-def shown(light: Light, *, whole: bool = False) -> dict[str, Any]:
+def shown(light: Light, repairs: Mapping[UUID, Any], *, whole: bool = False) -> dict[str, Any]:
     """`light` of a branch in `GET /v1/orgs/{org}/pulls/summary`: of each list its first `SHOWN_MAX` entries, with
-    `whole` every stored one."""
+    `whole` every stored one; `repairs` are those of the causes (`agent_hub.redrepair.read`), none until the hub decided
+    on it."""
     red, most = light.red, None if whole else SHOWN_MAX
     return {
         "state": light.state,
@@ -241,6 +244,7 @@ def shown(light: Light, *, whole: bool = False) -> dict[str, Any]:
                     "pulls": None if cause.came.pulls is None else list(cause.came.pulls[:most]),
                     "pulls_total": cause.pulls_total,
                     "pulls_unnamed": cause.came.unnamed,
+                    "repair": repairs.get(cause.id),
                 }
                 for cause in red.causes
             ],
@@ -260,6 +264,7 @@ UNSETTLED: LiteralString = (
     "SELECT r.id FROM hub.core_repo r WHERE (%(repos)s::uuid[] IS NULL OR r.id = ANY(%(repos)s::uuid[]))"
     " AND r.blocked <> " + _BLOCKED + " ORDER BY r.id"
 )
+HOLD: LiteralString = "SELECT id FROM hub.core_repo WHERE id = %s FOR NO KEY UPDATE SKIP LOCKED"
 BLOCK: LiteralString = (
     "UPDATE hub.core_repo r SET blocked = NOT r.blocked"
     " WHERE r.id = %(repo)s AND r.blocked <> " + _BLOCKED + " RETURNING r.org_id"
@@ -273,9 +278,16 @@ def unsettled(connection: Any, repos: Sequence[UUID] | None = None) -> list[UUID
     return [row[0] for row in connection.execute(UNSETTLED, asked).fetchall()]
 
 
+def hold(connection: Any, repo: UUID) -> bool:
+    """Lock the row of `repo` for `block` in the same transaction; False, and no lock, while another one holds it."""
+    return connection.execute(HOLD, (repo,)).fetchone() is not None
+
+
 def block(connection: Any, repo: UUID) -> UUID | None:
     """Store whether `repo` is blocked; its organization, None where the stored value is right by now. It locks the row
-    of the repository and no branch."""
+    of the repository and no branch, so a caller that must not wait takes `hold` first. A verdict another hub commits
+    beside this transaction is not in the value, and that hub may have read the value of before: the caller asks
+    `unsettled` once more after its commit."""
     row = connection.execute(BLOCK, {"repo": repo, "blocking": list(BLOCKING)}).fetchone()
     return None if row is None else row[0]
 
@@ -288,7 +300,7 @@ class Standing:
     """One followed branch as it is stored: its head with that head's last verdict (`seen` false while the head has no
     row) and the kinds of cause its green verdicts proved it free of (`proven`), its last state, its open red phase, and
     the facts `rules.decide` judges. `came` holds the origin of each open cause the hub did not know completely, looked
-    up again."""
+    up again for a verdict on the head, and `late` the same as it holds without one (`_without_verdict`)."""
 
     id: UUID
     org_id: UUID
@@ -302,6 +314,7 @@ class Standing:
     red: Episode | None
     facts: rules.Facts
     came: Mapping[UUID, origin.Origin] = field(default_factory=dict)
+    late: Mapping[UUID, origin.Origin] = field(default_factory=dict)
 
 
 def _expired_at(reason: str | None, at: datetime | None, ignored: datetime | None, now: datetime) -> datetime | None:
@@ -356,8 +369,8 @@ def standings(
     connection: Any, now: datetime, repos: Sequence[UUID] | None = None, *, branch: UUID | None = None
 ) -> list[Standing]:
     """The branches the hub judges, of `repos` alone or of every repository, or the one `branch`: six statements for any
-    number of them, and at most three more for each open cause whose origin is not completely known. It takes no
-    lock."""
+    number of them, and at most three more for each open cause whose origin is not completely known, for one of the rows
+    on a new head two beside them (`origin.named`). It takes no lock."""
     asked = {"repos": None if repos is None else list(repos), "branch": branch}
     rows = connection.execute(FOLLOWED, asked).fetchall()
     if not rows:
@@ -397,9 +410,10 @@ def standings(
             rule=rule[key],
         )
         came = {} if red is None else _again(connection, red, facts)
+        late = came if red is None or red.head_sha == row[4] else _without_verdict(connection, red, came)
         kinds = None if row[8] is None else tuple(row[8])
         stand = (row[6] is not None, _proven(*row[7:11]), kinds, frozenset(row[9] or ()))
-        result.append(Standing(key, row[1], row[2], row[4], row[5], *stand, red, facts, came))
+        result.append(Standing(key, row[1], row[2], row[4], row[5], *stand, red, facts, came, late))
     return result
 
 
@@ -462,7 +476,44 @@ def _again(connection: Any, red: Episode, facts: rules.Facts) -> dict[UUID, orig
     return found
 
 
+def _without_verdict(connection: Any, red: Episode, came: Mapping[UUID, origin.Origin]) -> dict[UUID, origin.Origin]:
+    """`came` while the branch has a newer head than the one judged last. Nothing says yet which rows fail there, so the
+    lookup by the rows of that head does not count for a cause of them: its two commits stay, and only the pull requests
+    between these are looked up again."""
+    found = {}
+    for cause in red.causes:
+        if cause.kind != rules.ROWS:
+            again = came.get(cause.id)
+        elif cause.came.first_red_sha is None or not cause.came.unnamed:
+            continue
+        else:
+            again = origin.named(connection, red.branch_id, cause.came)
+        if again is not None:
+            found[cause.id] = again
+    return found
+
+
 # --- what a verdict changes ---
+
+_CAUSES: ContextVar[set[UUID] | None] = ContextVar("red_branch_causes_written", default=None)
+
+
+@contextmanager
+def collecting() -> Iterator[set[UUID]]:
+    """The causes begun, changed or ended in the block, for the pass to announce them once they are committed. Put it
+    around the transaction: what an error rolls back leaves the block with that error."""
+    written: set[UUID] = set()
+    token = _CAUSES.set(written)
+    try:
+        yield written
+    finally:
+        _CAUSES.reset(token)
+
+
+def _wrote(causes: Iterable[UUID]) -> None:
+    written = _CAUSES.get()
+    if written is not None:
+        written.update(causes)
 
 
 def _entries(cause: rules.Cause) -> list[dict[str, Any]]:
@@ -501,13 +552,10 @@ def _proves(verdict: rules.Verdict) -> frozenset[str]:
 
 def _late(one: Standing) -> list[tuple[Cause, Cause]]:
     """The open causes whose origin the hub knows better by now, as stored and as to be stored: a merge names its pull
-    request although the newest head still waits for its verdict. Of rows only on the head judged last: on a newer one
-    nothing says yet which of them fail."""
+    request although the newest head still waits for its verdict (`_without_verdict`)."""
     if one.red is None:
         return []
-    here = one.red.head_sha == one.head
-    known = [cause for cause in one.red.causes if cause.id in one.came and (here or cause.kind != rules.ROWS)]
-    found = [(cause, replace(cause, came=one.came[cause.id])) for cause in known]
+    found = [(cause, replace(cause, came=one.late[cause.id])) for cause in one.red.causes if cause.id in one.late]
     return [(old, new) for old, new in found if old != new]
 
 
@@ -616,12 +664,14 @@ def _begin(
     connection: Any, one: Standing, red: UUID | str, cause: rules.Cause, now: datetime, *, without: str | None = None
 ) -> None:
     came = _origin(connection, one.id, one.head, one.facts, cause, without=without)
+    ident = new_id(now)
+    _wrote([UUID(ident)])
     connection.execute(
         "INSERT INTO hub.core_branch_red_cause (id, org_id, red_id, kind, reason, since, entries, entries_total,"
         " first_red_sha, last_good_sha, unjudged, pulls, pulls_unnamed, checks, before_lists, late_checks)"
         " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (
-            new_id(now),
+            ident,
             one.org_id,
             red,
             cause.kind,
@@ -643,6 +693,7 @@ def _begin(
 
 def _write(connection: Any, new: Cause) -> None:
     """Write an open cause that goes on differently."""
+    _wrote([new.id])
     came = new.came
     connection.execute(
         "UPDATE hub.core_branch_red_cause SET reason = %s, entries = %s, entries_total = %s, first_red_sha = %s,"
@@ -666,6 +717,7 @@ def _write(connection: Any, new: Cause) -> None:
 
 
 def _end(connection: Any, causes: Sequence[Cause], now: datetime) -> None:
+    _wrote(cause.id for cause in causes)
     connection.execute(
         "UPDATE hub.core_branch_red_cause SET ended_at = %s WHERE id = ANY(%s)", (now, [cause.id for cause in causes])
     )

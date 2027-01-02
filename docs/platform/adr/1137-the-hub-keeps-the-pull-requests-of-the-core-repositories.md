@@ -145,6 +145,7 @@ It also proposes that a lost delivery is found on GitHub's list of deliveries wi
 **The merge state.**
 GitHub answers `UNKNOWN` while it computes the merge state.
 The hub never stores `UNKNOWN` as an answer: it keeps the last known state with the head and base SHA it was computed for, sets `mergeable_pending_since`, and reads the merge state again after 2, 4, 8, 16 and 30 seconds and then every 30 seconds until GitHub answers `MERGEABLE` or `CONFLICTING`.
+An answer whose base moved while GitHub was asked is not taken and asked again at once, without a wait ([ADR-3826](3826-the-hub-judges-the-database-change-notice.md), fourth amendment).
 An answer is `mergeable: "clean"` or `"conflict"` with `mergeable_for` (the head and base SHA) and `mergeable_current` (false while a newer head or base waits for GitHub); it is `null` only for a pull request GitHub never computed yet.
 
 **Rate budget** (an installation of a GitHub App has at least 5,000 GraphQL points per hour; the secondary limit is 2,000 points per minute).

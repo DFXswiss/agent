@@ -6,10 +6,11 @@ the light checks of every pull request: every test of
 `tests/platform/light-consistency.json` through `scripts/light_consistency.py`. These tests keep the list, the script
 and the job in step: the list is exactly `LISTED` (a test leaves the light job only together with a change of this
 file), every listed test exists, the job runs both suites after its fail-closed first step, and the script runs exactly
-the listed tests. The parts of the check run on runners of their own (the platform tests, and the web checks with the
-release build checks), and the job `check` after them is green only when every part that had to run is green:
-`run_step` runs the steps of the parts and `run_verdict` the verdict of `check` with stand-ins, so a part whose exit
-code a step lost, or a missing part that `check` took for green, fails here.
+the listed tests. The parts of the check run on runners of their own (the static checks with the guards and the two
+lists, the listed platform tests in two jobs, and the web checks with the release build checks), the three jobs of the
+platform together run what `light_consistency.py platform` runs, and the job `check` after them is green only when every
+part that had to run is green: `run_step` runs the steps of the parts and `run_verdict` the verdict of `check` with
+stand-ins, so a part whose exit code a step lost, or a missing part that `check` took for green, fails here.
 """
 
 from __future__ import annotations
@@ -134,6 +135,7 @@ LISTED = {
         "tests/platform/test_ci_pins.py",
         "tests/platform/test_ci_plan.py::test_the_committed_tables_name_every_test_file_of_the_plan",
         "tests/platform/test_ci_token_apart.py",
+        "tests/platform/test_ci_workflow_table.py",
         "tests/platform/test_ci_workflows.py",
         "tests/platform/test_contracts_version.py",
         "tests/platform/test_coverage_config.py",
@@ -258,13 +260,27 @@ STAY = {
 }
 """The consistency tests that stay listed in any case, also in a shorter list."""
 
-RUN = {suite: f"python3 -I scripts/light_consistency.py {suite}" for suite in TOOL.SUITES}
-"""The step of the job `check` that runs the consistency tests of each suite."""
-PARTS = {"platform": "platform tests", "web": "web checks and release build"}
+RUN = {
+    "platform": "python3 -I scripts/light_consistency.py platform guards",
+    "tests1": "python3 -I scripts/light_consistency.py platform 1/2",
+    "tests2": "python3 -I scripts/light_consistency.py platform 2/2",
+    "web": "python3 -I scripts/light_consistency.py web",
+}
+"""The command of each part that runs listed tests."""
+PARTS = {
+    "platform": "platform tests",
+    "tests1": "platform consistency tests 1 of 2",
+    "tests2": "platform consistency tests 2 of 2",
+    "web": "web checks and release build",
+}
 """The parts of platform-pr-check, each a job on a runner of its own (ADR-1998, amendment on runners of their own), by
 ID and name; the job `check` after them is the required check."""
+TESTS = ("tests1", "tests2")
+"""The parts that share the fast consistency tests of the platform (ADR-1998, amendment of 2027-01-02)."""
 STEPS = {
-    "platform": "The fast consistency tests of the platform",
+    "platform": "The guards of what this change touches",
+    "tests1": "The fast consistency tests of the platform",
+    "tests2": "The fast consistency tests of the platform",
     "web": "The web checks and the release build checks of the web client",
 }
 """The step of each part that runs its checks. tests/platform/test_ci_start_rule.py pins the script of the web step."""
@@ -361,8 +377,9 @@ def test_the_platform_tests_are_platform_tests_and_the_web_tests_node_tests() ->
 
 
 def test_the_light_jobs_run_every_listed_test() -> None:
-    """Every feature gets the platform suite in the part `platform`, and the web suite in the part `web` when it
-    changes what the web checks read (ADR-2546). A push runs no web or UI command (ADR-1998): the heavy
+    """Every feature gets the platform suite in the parts `platform`, `tests1` and `tests2`, whose pieces together are
+    the list (`test_the_pieces_of_platform_run_every_listed_test_exactly_once`), and the web suite in the part `web`
+    when it changes what the web checks read (ADR-2546). A push runs no web or UI command (ADR-1998): the heavy
     test runs of the web client hold these tests, and the release into main needs their fresh rows (ADR-2559)."""
     python_action = "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
     node_action = "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
@@ -373,14 +390,15 @@ def test_the_light_jobs_run_every_listed_test() -> None:
         install = step_index(steps, run=install_run)
         own = step_index(steps, name=STEPS[name])
         assert 0 < python < install < own, name
-        decided = {} if name == "platform" else {"if": NEED_CONDITION}
+        decided = {"if": NEED_CONDITION} if name == "web" else {}
         for index in (python, install):
             assert set(steps[index]) <= {"name", "run", "uses", "with", *decided}, steps[index]
             assert steps[index].get("if") == decided.get("if"), steps[index]
         nodes = [index for index, step in enumerate(steps) if step.get("uses") == node_action]
-        if name == "platform":
-            # the platform part runs on every event, a push as well, and needs no Node (ADR-1998)
+        if name != "web":
+            # the parts of the platform run on every event, a push as well, and need no Node (ADR-1998)
             assert nodes == []
+            assert "if" not in steps[own], name
         else:
             (node,) = nodes
             assert install < node < own, name
@@ -389,9 +407,16 @@ def test_the_light_jobs_run_every_listed_test() -> None:
     # the platform tests never read the launcher's build: no light job builds the launcher, and the heavy test run
     # `web/static checks of the end-to-end tests` runs that guard right after its launcher check
     # (`scripts/light_consistency.py launcher`)
+    for name in TESTS:
+        steps = pr_job(name)["steps"]
+        assert steps[step_index(steps, name=STEPS[name])] == {
+            "name": STEPS[name],
+            "env": {"LAUNCHER_CHECK": "skipped"},
+            "run": RUN[name],
+        }
+    # the part `platform` runs the guards with the tests that read the history they fetch
     assert platform[step_index(platform, name=STEPS["platform"])] == {
         "name": STEPS["platform"],
-        "env": {"LAUNCHER_CHECK": "skipped"},
         "run": RUN["platform"],
     }
     lines = [line.strip() for line in step_run("web").splitlines()]
@@ -415,12 +440,51 @@ def test_the_light_jobs_run_every_listed_test() -> None:
     heavy = [" && ".join(kind["commands"]) for kind in kinds]
     guard = r"make launcher-check && python3 (?:-I )?scripts/light_consistency\.py launcher"
     assert [text for text in heavy if re.search(guard, text)] != []
-    # platform-static runs no check since ADR-2775: the part `platform` runs its static checks before its consistency
-    # tests
+    # platform-static runs no check since ADR-2775: the part `platform` runs its static checks before its guards
     static = yaml.safe_load(WORKFLOW.with_name("platform-static.yml").read_text("utf-8"))["jobs"]["static"]["steps"]
     assert "light_consistency" not in yaml.safe_dump(static)
     assert step_index(platform, name="Static checks for this branch") < step_index(platform, name=STEPS["platform"])
     assert [text for text in heavy if "npm run test:coverage" in text] != []
+
+
+def pieces(tests: list[str]) -> dict[str, list[str]]:
+    """What each piece of `platform` runs of `tests`."""
+    return {piece: TOOL.dealt(tests, piece) for piece in (TOOL.GUARDS, *TOOL.PIECES)}
+
+
+def test_the_pieces_of_platform_run_every_listed_test_exactly_once() -> None:
+    """The split drops nothing and runs nothing twice: the pieces together are the list, a file goes whole to one
+    piece, and every piece has its own part of the workflow."""
+    listed = TOOL.listed()["platform"]
+    dealt = pieces(listed)
+    assert sorted(test for tests in dealt.values() for test in tests) == listed
+    files = [{TOOL.file_of(test) for test in tests} for tests in dealt.values()]
+    assert sum(len(names) for names in files) == len(set().union(*files))
+    assert all(dealt.values())
+    ran = [
+        str(step["run"])
+        for job in ("begin", *PARTS, "check")
+        for step in pr_job(job)["steps"]
+        if "light_consistency.py platform" in str(step.get("run"))
+    ]
+    assert ran == [f"python3 -I scripts/light_consistency.py platform {piece}" for piece in dealt]
+
+
+def test_the_tests_of_develops_history_run_where_it_is_fetched() -> None:
+    """Only the guards fetch develop's history, so the tests that read it run with them and in no other job."""
+    dealt = pieces(TOOL.listed()["platform"])
+    assert {TOOL.file_of(test) for test in dealt[TOOL.GUARDS]} == set(TOOL.HISTORY_TESTS)
+
+
+def test_the_two_jobs_of_the_consistency_tests_take_about_the_same_time() -> None:
+    """A job that held most of the measured seconds would near the time limit again that the split keeps it from."""
+    seconds = TOOL._shard_seconds(ROOT / "tests/platform/shard_seconds")
+    dealt = pieces(TOOL.listed()["platform"])
+    loads = [
+        sum(seconds[name.removeprefix("tests/platform/")] for name in {TOOL.file_of(test) for test in dealt[piece]})
+        for piece in TOOL.PIECES
+    ]
+    assert max(loads) <= 1.1 * min(loads), loads
 
 
 def step_run(name: str) -> str:
@@ -603,13 +667,15 @@ def run_verdict(
     tmp_path: Path, results: tuple[str, ...], run: str | None = None
 ) -> tuple[subprocess.CompletedProcess[str], str]:
     """Runs the step `VERDICT` of the job `check` with the results of the parts `platform` and `web`, and of the job
-    `begin` where it did not pass, as its env gives them; the result and what it wrote to `GITHUB_ENV`."""
+    `begin`, `tests1` and `tests2` where they did not pass, as its env gives them; the result and what it wrote to
+    `GITHUB_ENV`."""
     script = tmp_path / "verdict.sh"
     script.write_text(verdict_run() if run is None else run, encoding="utf-8")
     github_env = tmp_path / "github_env"
     github_env.write_text("", encoding="utf-8")
-    platform, web, begin, *_none = (*results, "success")
-    env = {**os.environ, "PLATFORM": platform, "WEB": web, "BEGIN": begin, "GITHUB_ENV": str(github_env)}
+    names = ("PLATFORM", "WEB", "BEGIN", "TESTS1", "TESTS2")
+    given = (*results, *("success",) * (len(names) - len(results)))
+    env = {**os.environ, **dict(zip(names, given, strict=True)), "GITHUB_ENV": str(github_env)}
     done = subprocess.run(
         ["bash", "-e", str(script)], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=WAIT, check=False
     )
@@ -645,6 +711,14 @@ WEB = "web checks and release build"
         (("success", "success", "failure"), "earlier results"),
         (("success", "success", ""), "earlier results"),
         (("failure", "success", "failure"), "platform tests"),
+        # and each of the two jobs of the consistency tests
+        (("success", "success", "success", "failure"), PARTS["tests1"]),
+        (("success", "success", "success", "cancelled"), PARTS["tests1"]),
+        (("success", "success", "success", "skipped"), PARTS["tests1"]),
+        (("success", "success", "success", "success", "failure"), PARTS["tests2"]),
+        (("success", "success", "success", "success", "cancelled"), PARTS["tests2"]),
+        (("success", "success", "success", "success", ""), PARTS["tests2"]),
+        (("success", "failure", "success", "success", "failure"), PARTS["tests2"]),
     ],
 )
 def test_the_job_check_is_green_only_when_every_part_is_green(
@@ -709,6 +783,8 @@ def test_a_cancelled_part_is_named_cancelled_and_keeps_the_check_red(
         (f'verdict "{WEB}" "$WEB"\n', "", ("success", "failure")),
         ('verdict "platform tests" "$PLATFORM"\n', "", ("cancelled", "success")),
         ('verdict "earlier results" "$BEGIN"\n', "", ("success", "success", "failure")),
+        (f'verdict "{PARTS["tests1"]}" "$TESTS1"\n', "", ("success", "success", "success", "failure")),
+        (f'verdict "{PARTS["tests2"]}" "$TESTS2"\n', "", ("success", "success", "success", "success", "cancelled")),
         # a failed part does not fail the step
         ("  exit 1\n", "  exit 0\n", SKIPPED),
     ],
@@ -824,6 +900,8 @@ def test_the_job_check_reads_each_part_through_env_and_runs_after_all_of_them() 
     assert verdict["env"] == {
         "BEGIN": "${{ needs.begin.result }}",
         "PLATFORM": "${{ needs.platform.result }}",
+        "TESTS1": "${{ needs.tests1.result }}",
+        "TESTS2": "${{ needs.tests2.result }}",
         "WEB": "${{ needs.web.result }}",
     }
     assert set(verdict) == {"name", "env", "run"}
@@ -1007,11 +1085,12 @@ PLANNED_SECONDS = 320.0
 """The most the listed platform tests may hold in `tests/platform/shard_seconds`, in seconds of that table. A table sum
 of about 300 s took 176 and 178 s in the push runs 51555144266 and 51555578349, where the tests run alone, and 320 and
 321 s in the feature runs 51579094277 and 51580358544, beside the whole web part on a slow runner. In proportion 320 s
-are about 190 s and 342 s, of the 420 s the job has with its setup."""
+are about 190 s and 342 s, of the 420 s one job had with its setup. Two jobs share the tests since the amendment of
+ADR-1998 of 2027-01-02; the bound stays, since their work still counts in full in the budget of the event."""
 
 
 def test_the_planned_platform_tests_stay_below_the_limit_of_the_job() -> None:
-    """The job must not grow into its limit unnoticed: a new test on the light list, or a renewed measurement, that
+    """The jobs must not grow into their limit unnoticed: a new test on the light list, or a renewed measurement, that
     takes the list over `PLANNED_SECONDS` fails here, in the pull request that brings it. Then make a listed test
     faster, or leave the new one to the heavy suites; the limit of the job has no minute to get (CONTRIBUTING.md,
     "Default CI budget"). A file listed by test counts whole."""
@@ -1043,6 +1122,8 @@ def test_the_script_runs_exactly_the_listed_tests() -> None:
     assert platform[1:3] == ["-m", "pytest"]
     assert platform[platform.index("-c") + 1] == "tests/platform/pytest.ini"
     assert "--dist=loadfile" in platform
+    # the collections that keep the pauses out of a hub's statements: no listed test times one
+    assert platform[platform.index("no:heap") - 1] == "-p"
     assert "--no-loadscope-reorder" in platform
     ordered = platform[platform.index("--durations=10") + 1 :]
     assert sorted(ordered) == listed["platform"]
@@ -1078,7 +1159,47 @@ def test_the_script_as_a_program_exits_with_the_code_of_main(
     with pytest.raises(SystemExit) as exit_:
         runpy.run_path(str(SCRIPT), run_name="__main__")
     assert exit_.value.code == 2
-    assert "usage: light_consistency.py platform|web" in capsys.readouterr().err
+    assert capsys.readouterr().err == (
+        "usage: light_consistency.py platform|web|ui|launcher\n       light_consistency.py platform guards|1/2|2/2\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["platform", "1/3"],
+        ["platform", "3/2"],
+        ["platform", ""],
+        ["web", "1/2"],
+        ["platform", "1/2", "2/2"],
+        ["ui", "1/2"],
+    ],
+)
+def test_main_refuses_a_piece_that_does_not_exist(argv: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(TOOL.subprocess, "run", lambda *args, **kw: pytest.fail("nothing may run"))
+    assert TOOL.main(argv) == 2
+
+
+@pytest.mark.parametrize("piece", ["guards", "1/2", "2/2"])
+def test_a_piece_runs_its_tests_alone_and_only_the_piece_guards_runs_the_guards(
+    piece: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs: list[list[str]] = []
+
+    def run(command: list[str], *, cwd: Path, check: bool) -> subprocess.CompletedProcess[str]:
+        runs.append(command)
+        # a guard that fails fails its piece, although the tests pass
+        return subprocess.CompletedProcess(command, 0 if "pytest" in command else 1)
+
+    monkeypatch.setattr(TOOL.subprocess, "run", run)
+    monkeypatch.setattr(TOOL, "unfit", lambda root: [])
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/develop")
+    monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
+    assert TOOL.main(["platform", piece]) == (1 if piece == TOOL.GUARDS else 0)
+    *guards, tests = runs
+    assert tests == TOOL.command("platform", TOOL.dealt(LISTED["platform"], piece))
+    assert len(guards) == (1 + len(TOOL.TOUCHED_GUARDS) if piece == TOOL.GUARDS else 0)
 
 
 @pytest.mark.parametrize("suite", ["platform", "web"])
@@ -1319,8 +1440,12 @@ def test_the_guard_of_the_launcher_mode_exists_and_is_the_one_the_step_skips() -
     assert f"\ndef {name}(" in (ROOT / path).read_text(encoding="utf-8")
     source = (ROOT / "tests/platform/launcher/source.py").read_text(encoding="utf-8")
     assert f'CHECK_SKIPPED = ("{TOOL.LAUNCHER_SKIP}", "skipped")' in source
-    platform = pr_job("platform")["steps"]
-    assert platform[step_index(platform, name=STEPS["platform"])]["env"] == {TOOL.LAUNCHER_SKIP: "skipped"}
+    for name in TESTS:
+        steps = pr_job(name)["steps"]
+        assert steps[step_index(steps, name=STEPS[name])]["env"] == {TOOL.LAUNCHER_SKIP: "skipped"}
+    # the piece `guards`, whose step sets no such variable, never runs that guard
+    path = TOOL.file_of(TOOL.LAUNCHER_GUARD)
+    assert path not in {TOOL.file_of(test) for test in TOOL.dealt(TOOL.listed()["platform"], TOOL.GUARDS)}
 
 
 def _checkout(root: Path, packages: tuple[str, ...] = ("agent_x",), scripts: tuple[str, ...] = ("agent-x",)) -> Path:

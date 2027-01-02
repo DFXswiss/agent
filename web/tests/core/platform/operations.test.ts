@@ -16,6 +16,7 @@ import {
   kindWord,
   loadOperations,
   nextEnd,
+  numberedText,
   operationsSearch,
   parseOperations,
   stateWord,
@@ -79,7 +80,8 @@ describe('the items of the operations page', () => {
     const search = (text: string) =>
       operationsSearch(text, ['rule-a', 'rule-b'], (key) => (words[key] ?? '').toLowerCase().includes(text));
     expect(search('backup')).toEqual({ text: 'backup', kinds: ['backup'], states: ['failed'], rules: ['rule-a'] });
-    expect(search('no alert')).toEqual({ text: 'no alert', kinds: ['alerts'], states: [], rules: [] });
+    // the word of the evaluation while nothing fires, never its other states
+    expect(search('no alert')).toEqual({ text: 'no alert', kinds: [], states: ['quiet'], rules: [] });
     const request = vi.fn(async () => ANSWER);
     const context = { client: { request } } as unknown as Pick<RequestsContext, 'client'>;
     expect(await loadOperations(context, 'kind', 500, search('backup'))).toEqual(parseOperations(ANSWER, ASKED));
@@ -126,6 +128,27 @@ describe('the items of the operations page', () => {
       expect(colourAt(endless!, ASKED)).toBe('grey');
       expect(isOld(endless!, ASKED)).toBe(false);
     }
+  });
+
+  it('ends the numbers with the first item they count in a colour', () => {
+    const until = (stale_at: string, colour = 'green') =>
+      parseOperations({ ...ANSWER, items: [{ ...ITEM, colour, stale_at }, MISSING] }, ASKED).summary!;
+    // an older hub counts an item that has ended as green: the numbers are old with it
+    const ended = until('2026-12-31T09:59:59.000Z');
+    expect([ended.green, isOld(ended, ASKED)]).toEqual([1, true]);
+    expect(isOld(until('2026-12-31T09:59:59.000Z', 'grey'), ASKED)).toBe(false);
+    expect(until('2027-01-01T10:00:00.000Z').staleAt).toBe(parseOperations(ANSWER, ASKED).summary!.staleAt);
+  });
+
+  it('finds the shown number of a name as the bare one', () => {
+    const shown = (text: string) => numberedText(text, ' · no. ', 'Device without a readable name');
+    expect(['device-a · no. 501', 'device-a · NO. 1,234', '· no. 7'].map(shown)).toEqual([
+      'device-a 501',
+      'device-a 1234',
+      '7',
+    ]);
+    expect(shown('Device without a readable name · no. 1,234')).toBe('1234'); // the hub knows no name of it
+    for (const text of ['device-a', 'device-a 501', 'device-a · no.', 'a · no. one']) expect(shown(text)).toBe(text);
   });
 
   it('names when the first of what is shown in a colour ends', () => {

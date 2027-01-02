@@ -27,7 +27,7 @@
     },
     "ahead": {
       "type": "boolean",
-      "description": "true: the items are the steps of one session's start (session_transition of vm_assigning and vm_ready, each at most once, ascending, without resync), sent before older items of the device, which stay in its outbox as they do (ADR-048); the push leaves the stream position and the receipts unchanged, acked_through names that position, and a step the hub has already is replayed; only to a hub whose device state names starts_ahead; absent or false: the next items of the stream"
+      "description": "true: the items are the steps of one session's start (session_transition of vm_assigning, vm_ready and, only to a hub whose device state names start_steps_ahead, sandbox_ready, agent_starting, prompt_delivering and last failed, each at most once, ascending, without resync), sent before older items of the device, which stay in its outbox as they do (ADR-048); the push leaves the stream position and the receipts unchanged, acked_through names that position, and a step the hub has already is replayed; only to a hub whose device state names starts_ahead; absent or false: the next items of the stream"
     }
   },
   "required": [

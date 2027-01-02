@@ -68,8 +68,8 @@ expired unconfirmed open it anew, a pairing confirmed but not claimed by its dea
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from dataclasses import dataclass, fields
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, fields, replace
 from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
@@ -112,6 +112,7 @@ _FACT_COLUMNS = (
 )
 _FACT_TABLES = "hub.session s JOIN hub.org o ON o.id = s.org_id LEFT JOIN hub.device d ON d.id = s.device_id"
 _FACTS = f"SELECT {_FACT_COLUMNS} FROM {_FACT_TABLES} WHERE s.id = %s"
+_FACTS_OF = f"SELECT {_FACT_COLUMNS} FROM {_FACT_TABLES} WHERE s.id = ANY(%s::uuid[])"
 _PAIRING_COLUMNS = (
     "id, kem_pub, sig_pub, state, expires_at, device_sig, handover_ct, handover_sig, created_at, vm_claim"
 )
@@ -170,6 +171,14 @@ def facts(connection: Connection, session_id: UUID, *, lock: bool = False) -> Se
     if row is None:
         raise HubError("not_found")
     return SessionFacts(*row)
+
+
+def _facts_of(connection: Connection, sessions: list[UUID]) -> dict[UUID, SessionFacts]:
+    """`facts` of many sessions in one statement (`revoke_unfit`); no statement without a session."""
+    if not sessions:
+        return {}
+    rows = connection.execute(_FACTS_OF, (uuid_array(sessions),)).fetchall()
+    return {row[0]: SessionFacts(*row) for row in rows}
 
 
 def _facts_and_newest(
@@ -493,7 +502,9 @@ def store_handover(
     pairing_unknown` for anything but a confirmed session pairing of the user before its claim deadline,
     `409 orchestrator_unavailable` once the session may no longer be the orchestrator, `401 signature_invalid` unless
     `sig` is the user's signature over `orchestrator_handover_text`; a repeat with the same values is unchanged, other
-    values are `409 id_conflict`. The answer and the device to hint (None for a repeat)."""
+    values are `409 id_conflict`. The answer and the device to hint (None for a repeat). The audit lock comes before the
+    agent's row, as in every writer of one (`agents.fullaccess`, **Locks**)."""
+    connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
     row = connection.execute(
         "SELECT session_id, handover_ct, handover_sig FROM hub.agent WHERE id = %s AND user_id = %s"
         " AND state = 'confirmed' AND session_id IS NOT NULL AND expires_at > %s FOR UPDATE",
@@ -622,6 +633,9 @@ def report_claim(connection: Connection, device: UUID, report: ClaimReport, now:
         # a late report of an ended session (its outbox still held it): its orchestrator was revoked or parked at the
         # end, and a `claimed` must never take a parked one out of the takeover and its bound (step 7)
         return None
+    # before the agent's row (`agents.fullaccess`, Locks): a `lost` claim revokes the agent under the audit lock, and an
+    # act of the agent holds that lock when it asks for the row
+    connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
     row = connection.execute(
         "SELECT user_id, vm_claim_at, vm_claim, vm_claim_missing_since FROM hub.agent WHERE id = %s"
         " AND session_id = %s AND state = 'active' FOR UPDATE",
@@ -653,6 +667,7 @@ def expire_restores(connection: Connection, now: datetime) -> list[tuple[UUID, U
     session runs (`RUNNING`, the condition under which `pending` orders the restore) becomes `lost` and is revoked
     (`session_ended`), in the caller's transaction (the job `agents.restore_bound`); the `(user, agent)` pairs revoked
     now. A paused session keeps its agent: no restore was ordered meanwhile."""
+    connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))  # before the agents' rows (`agents.fullaccess`, Locks)
     rows = connection.execute(
         "SELECT a.id, a.user_id FROM hub.agent a JOIN hub.session s ON s.id = a.session_id"
         " WHERE a.state = 'active' AND a.vm_claim = %s AND ((a.vm_claim_missing_since <= %s"
@@ -715,16 +730,18 @@ it, it is revoked (`session_ended`, `expire_restores`) and the page "Orchestrato
 ended the connection the platform itself had interrupted, and the hosted orchestrator never ends by time (ADR-320)."""
 TAKEOVER = "agent.takeover"
 """The audit action of the takeover (detail `agent`, `step` `parked`, `taken` or `dropped`, and the other session)."""
-_PARKED = (
+_PARKED_ROWS = (
     "SELECT a.id, a.user_id, a.device_id, a.session_id FROM hub.agent a JOIN hub.session s ON s.id = a.session_id"
     " WHERE s.task_id = %(task)s AND s.depth = 0 AND s.id <> %(session)s AND s.state IN ('stopped', 'failed')"
     " AND s.owner_id = %(owner)s AND a.user_id = %(owner)s AND a.state = 'active' AND a.vm_claim = 'missing'"
     " AND a.vm_claim_missing_since > %(after)s"
     f" AND EXISTS (SELECT 1 FROM {ROWS} h WHERE h.task_id = s.task_id AND h.user_id = %(owner)s)"
-    " ORDER BY s.created_at DESC, s.id DESC FOR UPDATE OF a"
+    " ORDER BY s.created_at DESC, s.id DESC"
 )
 """The parked orchestrators of the hosted orchestrator task `task` of `owner` (step 7): active, of an ended main session
 of that same task and owner, other than `session`, newest session first."""
+_PARKED = f"{_PARKED_ROWS} FOR UPDATE OF a"
+"""`_PARKED_ROWS`, locked: only after the audit lock (`agents.fullaccess`, **Locks**)."""
 
 
 def _takeover_audit(
@@ -812,10 +829,9 @@ def _parked_of(task: UUID, session_id: UUID, owner: UUID, now: datetime) -> dict
 def parked_device(connection: Connection, task: UUID, owner: UUID, now: datetime) -> UUID | None:
     """The device that keeps the state of the task's newest parked orchestrator (step 7), None without one: every
     placement of the task's next main session prefers it (`agent_hub.scheduler.load.preference`,
-    `agent_hub.monitorops.orchestrator.place`), so the takeover finds the state there. Read without a lock (`_PARKED`
-    without `FOR UPDATE`)."""
-    sql = _PARKED.replace(" FOR UPDATE OF a", " LIMIT 1")
-    row = connection.execute(sql, _parked_of(task, task, owner, now)).fetchone()
+    `agent_hub.monitorops.orchestrator.place`), so the takeover finds the state there. Read without a lock
+    (`_PARKED_ROWS`)."""
+    row = connection.execute(f"{_PARKED_ROWS} LIMIT 1", _parked_of(task, task, owner, now)).fetchone()
     return None if row is None or row[2] is None else cast(UUID, row[2])
 
 
@@ -867,23 +883,28 @@ or the device stopped being an active platform device (ADR-082 section 9.6)."""
 
 
 def revoke_unfit(
-    connection: Connection, now: datetime, *, org: UUID | None = None, device: UUID | None = None
+    connection: Connection, now: datetime, *, org: UUID | None = None, decertified: Iterable[UUID | str] | None = None
 ) -> list[tuple[UUID, UUID]]:
-    """Revoke (`session_ended`) every confirmed or active session orchestrator of the organization `org` or on the
-    device `device` whose session no longer fits (`UNFIT`), in the caller's transaction (a log append, a
-    decertification); the `(user, agent)` pairs revoked now."""
+    """Revoke (`session_ended`) every confirmed or active session orchestrator of the organization `org` or on one of
+    the devices `decertified` whose session no longer fits (`UNFIT`), in the caller's transaction (a log append,
+    decertifications); the `(user, agent)` pairs revoked now. None fits on a device whose certification ended, also
+    when a later entry of the same batch certified the device again. Its statements do not grow with the orchestrators:
+    one locks them, the next reads the facts of their sessions, and one revokes the unfit ones (ADR-1191). The audit
+    lock comes before their rows (`agents.fullaccess`, Locks), so the caller locks the rows of an organization first."""
+    on = None if decertified is None else uuid_array(decertified)
+    connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
     rows = connection.execute(
         "SELECT a.id, a.user_id, a.session_id FROM hub.agent a JOIN hub.session s ON s.id = a.session_id"
         " WHERE a.state IN ('confirmed', 'active') AND (%s::uuid IS NULL OR s.org_id = %s)"
-        " AND (%s::uuid IS NULL OR s.device_id = %s) ORDER BY a.id FOR UPDATE OF a",
-        (org, org, device, device),
+        " AND (%s::uuid[] IS NULL OR s.device_id = ANY(%s::uuid[])) ORDER BY a.id FOR UPDATE OF a",
+        (org, org, on, on),
     ).fetchall()
-    revoked = []
-    for agent_id, user, session_id in rows:
-        if reason(facts(connection, session_id)) in UNFIT:
-            store.revoke(connection, user, agent_id, now, reason="session_ended")
-            revoked.append((user, agent_id))
-    return revoked
+    found = _facts_of(connection, [session_id for _agent, _user, session_id in rows])
+    if decertified is not None:
+        found = {session_id: replace(each, platform=False) for session_id, each in found.items()}
+    unfit = [(user, agent_id) for agent_id, user, session_id in rows if reason(found[session_id]) in UNFIT]
+    store.revoke_locked(connection, unfit, now, reason="session_ended")
+    return unfit
 
 
 def session_hints(connection: Connection, agent_ids: list[UUID]) -> list[tuple[UUID, UUID]]:

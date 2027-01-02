@@ -118,6 +118,7 @@ The workflow files of the other core repositories are not scanned here; part 5 c
 - `review_1`, `review_2` and `fix_review` order the review runs and their fixes, as the coordinator's jobs do today.
 - `ci_dispatch` starts the light checks of the head once per open cycle (changed by section 8), after a clean Review 1 (ADR-902), never for a fork's head and never for a chain branch.
 - `ci_approve` approves the initial runs GitHub holds for a fork's head once per head and open cycle, where the hub's own facts allow it as the guard's `workflow_approval` does (the addendum of the fork run approval below); it starts and re-runs nothing.
+  Since #5132 it is never planned for a repository whose light checks the platform runs itself (`coordinator.light.PLATFORM`, DFXswiss/backend): no runner takes the GitHub runs an approval would release.
 - `conflict` orders the base merge of the coordinator (ADR-1417, ADR-1469) once per head when GitHub reports a conflict for exactly that head, which only the reader's snapshot carries; nothing else is planned for the head.
 - On DFXswiss/agent the ten-minute automatic budget leaves retries to a person (ADR-1467 section 2).
   A failed run gets `fix_checks` directly.
@@ -149,6 +150,22 @@ The workflow files of the other core repositories are not scanned here; part 5 c
   It is sent only on fresh facts of the head, never on the kept ones that may start a head without any light run, and waits without them.
   Amended on 2026-12-31 (#4696): a proven failure of a runner or of GitHub counts like the time limit ([ADR-1467](1467-coordinator-triage-of-red-checks.md) section 2).
   Amended on 2026-12-31 (#4916): that start leaves out each light workflow that already passed on the head, by the kept facts alone (`check_details.PASSED`).
+  Amended on 2027-01-01 (#5155): it also leaves out each light workflow that still runs on the head (`check_details.RUNNING`), so none runs twice.
+  A run that lost a job already cannot pass any more, so its workflow does not count as running and is started again at once.
+  A workflow left out because it still ran, and lost the same way later, gets one further `ci_recover` with the same reason (`plan.RESTARTS`).
+  That one follows only while no lost workflow was started once more yet (`check_details.FIRST_LOSS`), by facts proven until `runs.KNOWN_AFTER` after the start before it; so each light run is started once more at most.
+  Amended on 2027-01-02: it also waits until `CI_WAIT_SECONDS` after the start before it, as the recovery of a start without a run does, since the run of that start may show late.
+  A workflow that start brought no run of by then, as after one GitHub refused, gets the further one too: nothing ran, so it is no second retry.
+  Amended on 2027-01-02 (#5601): the facts of the further start must be proven until the end of that wait, no longer only until `runs.KNOWN_AFTER`.
+  Before, a run that began within the wait and whose webhook came late was missing in the facts, and its workflow was started twice.
+  While only that proof is missing, the head waits for it until `RERUN_WAIT_SECONDS` plus `CI_WAIT_SECONDS` (25 minutes) after the start before it; then `fix_checks` follows.
+  Only a check run with a known check suite counts a workflow as stopped, so two missing IDs never match.
+  Since then a lost second run without a suite no longer shows in `check_details.FIRST_LOSS`, so the further start also leaves out each workflow that ran more than once (`check_details.RETRIED`).
+  Amended on 2027-01-02 (#5713): every attempt of a run counts as a run there and in `check_details.FIRST_LOSS`, and one that ended without a job does not (`checks.without_job`).
+  A workflow whose second run could not start therefore still counts as lost for the first time and gets the further start, and one that was re-run under the same run ID and lost again does not.
+  The claim of the further start asks for the proof until the end of the wait again (`live._waited_out`), so one planned before #5601 on an earlier proof waits for newer facts.
+  A workflow counts as running also while a stopped run of it may be the newest as well (no time tells which one is) and another that may be it still runs.
+  The coordinator waits `RERUN_WAIT` for it as for the first one before it orders a fix (`machine._second_start`).
   Amended on 2026-12-28 ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "Whether the hub leads is a setting of the workgroup"): the switch `hub_leads_pulls` is gone, and the setting `hub_leads` of the workgroup of the pull request's responsible task decides in its place.
   A pull request without a responsible task counts as not led.
 - `ready` marks a draft ready when the assessment allows it under ADR-1298.
@@ -309,6 +326,7 @@ The second review of this ADR's first pull request found seven defects, and the 
 
 - GitHub holds the `pull_request` runs of a fork's head (`action_required`) until someone approves them; the guard's `workflow_approval` (`agent_cli.workflow_approval`) approves the initial ones after the local report gate and the review rule of Ready, where the trusted `.github/pr-guard.json` enables it.
 - The orchestration now plans and carries out that approval itself: the intent `ci_approve`, once per head and open cycle, for an open fork pull request on the ordinary route whose assessment of exactly the head allows it (`Assessment.fork_approval_allowed`) and holds nothing; never for a head of the repository itself.
+- Amended by #5132: never for a repository whose light checks the platform runs itself (`coordinator.light.PLATFORM`), whose GitHub runs no runner takes (`prflow.plan`).
 - The assessor decides it from the hub's own facts only (`agent_hub.prflow.facts`), fail closed: the head is an open fork's into a base the guard enforces as the trusted file's A38 scope decides it (`evaluate_a38_scope`, enforce without the file), and the trusted file enables `workflow_approval`.
 - The report gate holds as the guard decides it for a public repository with `public_ci_on_github`, and the head changes no workflow, no action and not `.github/pr-guard.json`, whose change the guard refuses without a maintainer's approval (`check_pr_guard_config_migration`); a rename to or from these paths counts as a change.
 - Review 1 and Review 2 of exactly the head are clean, for every fork (amended by #2801, before: Review 1 alone was enough for an opener of `one_review_authors`).
@@ -483,7 +501,7 @@ The start of the light checks was refused before any request, counted as carried
 - Amended on 2026-12-28 (#3801): right before its claim a start leaves out each light workflow that already has a run on the head, queued, running or ended (`live.LIFECYCLE`), so it never starts one twice.
   Since #3852 it does so whether the lifecycle requires the workflow or not, and only for a run the kept facts name that was not skipped.
   Since #3872 a required workflow whose runs were all skipped counts as missing (`checks.not_run`), so the head gets its start.
-  The second start after a time limit repeats runs that ended, so it leaves out only the workflows that passed (#4916, section 5).
+  The second start after a time limit repeats runs that ended, so it leaves out only the workflows that passed (#4916, section 5) and, since #5155, those that still run.
 - `prflow.dispatch` claims nothing in the last minute of a start's hour and judges each start at its own time, as the live job does, so a start and its successor never both run.
   Both jobs read the time once more right before the claim is written, since the checks before it can take long.
   The claim is recorded at that time, so the planner's wait for a run begins with it.
@@ -713,7 +731,8 @@ Since #3542 it also lists since when, until when and after which wait the planne
     Nor does a cancel agree, or have an explanation, while an attempt nobody kept may have gone when it was sent.
     A dispatched run without a kept begin that no other case speaks of is one start that is not judged (`starter_not_kept`), whatever open cycles it can be of.
     A start marked `records` leaves out a workflow that ran before (#3801), so one with a run that may be from before is not judged where it decides (`parity._ran`).
-    Since #4916 the second start after a time limit counts as whole without the workflows that had passed by then, and is not judged where the kept rows do not say whether one had and that decides (`parity._had_passed`).
+    Since #4916 the second start after a time limit counts as whole without the workflows that had passed by then, and is not judged where the kept rows do not say whether one had and that decides (`parity._kept_going`).
+    Since #5155 the same holds for the workflows that still ran by then; the days of the last week are compared again (`parity_store.RULES`).
     While a reason is open that a delivery about a run of the head was not applied, the kept state of its runs may be an old one, so no case of them is judged (`parity_store.UNSETTLED`, the condition of `ghmirror.ci.UNHELD`).
   - Whose a run was: from when the intent was sent until it expired, one hour after its record, however late in that hour it was sent.
   - The runs of one start: all within one hour, those whose event or begin nobody kept included.

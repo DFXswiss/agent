@@ -111,8 +111,16 @@
           "data": "ws/sse/platform_ops_sources.json"
         },
         {
+          "type": "attention_orgs",
+          "data": "ws/sse/attention_orgs.json"
+        },
+        {
           "type": "device_waiting",
           "data": "ws/sse/device_waiting.json"
+        },
+        {
+          "type": "org_models",
+          "data": "ws/sse/org_models.json"
         }
       ],
       "from_client": []

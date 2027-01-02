@@ -1100,6 +1100,90 @@ def test_a_period_of_the_release_before_is_split_once_at_most(
         assert own_rows(watch)[device] == ("firing", True, max(end, seen))
 
 
+@pytest.mark.parametrize("judged", [evaluate, connections])
+@pytest.mark.parametrize("certified", [0.5, 5.0, 60.0])
+def test_a_period_of_the_release_before_waits_until_its_loss_is_due(
+    watch: Watch, tmp_path: Path, woken: list[float], judged: Any, certified: float
+) -> None:
+    """The accepted limit: that release fired 600.1 s after the start, and the device was certified later than 0.1 s
+    after it. The first pass finds the loss not due yet, so the alert is pending and off the operations page until it
+    is; then it fires again and stays, and the history keeps the old period."""
+    # the history dates by the real clock: with that of the test ahead of it, a pass has the later time of the two
+    watch.hub.clock.advance((datetime.now(UTC) - watch.now()).total_seconds() + 86400)
+    device, start = watch.shared.id, watch.now()
+
+    def at(seconds: float) -> datetime:
+        return start + timedelta(seconds=seconds)
+
+    def listed(seconds: float) -> bool:
+        """Whether the operations page has the alert after a pass at that time."""
+        watch.hub.clock.advance((at(seconds) - watch.now()).total_seconds())
+        figures(watch, f"{USED} 0.4")
+        judged(watch, tmp_path)
+        with watch.hub.pool.connection() as connection:
+            return any(item.ref == DISCONNECTED for item in shown.items(connection, watch.now()))
+
+    watch.desk.offline(watch.shared)
+    newest = "UPDATE hub.device SET state = 'active', enrolled_at = %s, certified_seq = NULL WHERE id = %s"
+    watch.desk.execute(newest, at(certified), device)
+    assert listed(300) is False
+    fired_before = "UPDATE hub.alert_state SET state = 'firing', (since, evaluated_at, stale_at) = (%s, %s, %s)"
+    times = at(600.1), at(600.1), at(600.1 + STALE_SECONDS)
+    watch.desk.execute(fired_before + " WHERE rule = %s", *times, DISCONNECTED)
+    woken.clear()
+    due = rules.DISCONNECTED.for_seconds + certified
+    for seconds in (600.2, due - 0.01):
+        assert listed(seconds) is False
+        assert own_rows(watch)[device] == ("pending", True, at(certified))
+    assert woken[0] == pytest.approx(due - 600.2 + 0.05)
+    for seconds in (due, due + 1, due + 60):
+        assert listed(seconds) is True
+        assert own_rows(watch)[device] == ("firing", True, at(due))
+    assert [(state, since) for state, since, _ in kept(watch)] == [("firing", at(600.1))]
+
+
+@pytest.mark.parametrize("judged", [evaluate, connections])
+def test_a_time_stored_for_one_device_makes_no_other_one_lost(
+    watch: Watch, tmp_path: Path, woken: list[float], judged: Any
+) -> None:
+    """The clock was set back half a second after it stamped the end of one connection. The last heartbeat of another
+    device is still fresh by the clock and would be too old by that stamp."""
+    window, (other, _) = watch.hub.config.device_online_seconds, watch.fleet.platform_device()
+    reconnect(watch, device=other)
+    watch.hub.clock.advance(window - 0.4)
+    reconnect(watch)
+    figures(watch, f"{USED} 0.4")
+    ended = watch.now() + timedelta(seconds=0.5)
+    watch.desk.execute(
+        "UPDATE hub.device_presence SET disconnected_at = %s WHERE device_id = %s", ended, watch.shared.id
+    )
+    for seconds in (0.05, 0.22):
+        watch.hub.clock.advance(seconds)
+        judged(watch, tmp_path)
+        rows = own_rows(watch)
+        assert rows[watch.shared.id] == ("pending", True, ended)
+        assert not rows.get(other.id, ("ok", False))[1]
+    watch.hub.clock.advance(0.13)  # now it is too old by the clock as well
+    judged(watch, tmp_path)
+    assert own_rows(watch)[other.id][:2] == ("pending", True)
+
+
+@pytest.mark.parametrize("judged", [evaluate, connections])
+def test_the_timer_of_a_pending_loss_runs_by_the_clock(
+    watch: Watch, tmp_path: Path, woken: list[float], judged: Any
+) -> None:
+    """After the clock was set back the rows have a later time than it; that makes no pass wake the next too early."""
+    watch.desk.offline(watch.shared)
+    watch.hub.clock.advance(rules.DISCONNECTED.for_seconds - 50)
+    figures(watch, f"{USED} 0.4")
+    judged(watch, tmp_path)
+    later = "UPDATE hub.alert_state SET evaluated_at = evaluated_at + interval '40 seconds' WHERE rule = %s"
+    watch.desk.execute(later, DISCONNECTED)
+    judged(watch, tmp_path)
+    assert own_rows(watch)[watch.shared.id][0] == "pending"
+    assert woken == pytest.approx([50.05, 50.05])
+
+
 def evaluated(watch: Watch) -> Any:
     """The newest time a row of the connections was evaluated at."""
     return watch.desk.rows("SELECT max(evaluated_at) FROM hub.alert_state WHERE rule = %s", DISCONNECTED)[0][0]

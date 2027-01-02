@@ -9,6 +9,7 @@ refused."""
 from __future__ import annotations
 
 import secrets
+import threading
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
@@ -18,7 +19,9 @@ import pytest
 
 from agent_hub.agents import orchestrator, store
 from agent_hub.crypto import agent as agent_format
+from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.crypto.keys import Identity
+from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.orgs.routes import publish_append
 from agent_hub.sessions.transitions import apply
@@ -29,6 +32,7 @@ from tests.platform.hub.agents.support import (
     TestAgent,
     agent_client,
     agent_row,
+    behind_the_audit_lock,
     certificate,
     gesture_client,
     handover,
@@ -39,6 +43,7 @@ from tests.platform.hub.agents.support import (
 )
 from tests.platform.hub.conftest import HubHarness, SignedClient, contracts_registry
 from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.orgs.support import Actor, OrgDraft, World, new_id
 
 NO_CONTRACT = {"contract": False}
@@ -221,6 +226,18 @@ def handover_body(scene: Scene, agent: TestAgent, secret: bytes, signer: Identit
     ct = agent_format.seal_handover(agent.identity.kem_public(), str(agent.agent_id), scene.user.id, secret, ROOT_KEY)
     text = agent_format.orchestrator_handover_text(ct, str(agent.agent_id), scene.session)
     return {"ct": ct, "sig": agent_format.sign_text((signer or scene.user.identity).sig, text)}
+
+
+def test_the_certificate_of_a_session_made_orchestrator_never_names_full_access(scene: Scene) -> None:
+    """ADR-4880: the hub takes from the person only the limits of a session for it, so no page and no link makes an
+    agent of a session one with full access."""
+    agent = register(scene)
+    session = gesture_client(scene.hub, scene.user_id, agent.agent_id)
+    cert = certificate(agent, scene.user.id, scene.user.identity, 1, access="full")
+    body = confirm_body(scene.hub, agent, scene.user, [scene.draft])
+    scene.draft.drop_pending()
+    response = session.post("/v1/me/agents", json={**body.body, "cert": cert})
+    assert (response.status_code, response.json()) == (401, {"error": "signature_invalid"})
 
 
 def hand_over(scene: Scene, agent: TestAgent, secret: bytes) -> dict[str, str]:
@@ -787,6 +804,59 @@ def test_the_handover_only_from_the_owner_with_the_owners_signature(scene: Scene
     refused(scene.user.browser.post(path, json=body), 409, "orchestrator_unavailable", "not_running")
 
 
+@pytest.mark.parametrize("first", ["the end of the certification", "the handover"])
+def test_a_handover_and_the_end_of_a_certification_never_block_each_other(scene: Scene, first: str) -> None:
+    """Both take the audit lock before the agent's row, in both orders: the later one waits for the earlier one's
+    commit, and neither holds the row while it waits for the lock."""
+    hub = scene.hub
+    agent = register(scene)
+    body = handover_body(scene, agent, confirm(scene, agent).secret)
+    answers: list[Any] = []
+
+    def hand(connection: Any) -> None:
+        orchestrator.store_handover(
+            connection,
+            scene.user_id,
+            agent.agent_id,
+            ct=b64u_decode(body["ct"]),
+            sig=body["sig"],
+            now=hub.clock(),
+            person=True,
+        )
+
+    def late_handover() -> None:
+        try:
+            with transaction(hub.pool) as connection:
+                hand(connection)
+            answers.append("stored")
+        except HubError as error:
+            answers.append(error.code)
+
+    def end(connection: Any) -> None:
+        decertified = [uuid.UUID(scene.device.id)]
+        answers.append(orchestrator.revoke_unfit(connection, hub.clock(), decertified=decertified))
+
+    def late_end() -> None:
+        with transaction(hub.pool) as connection:
+            end(connection)
+
+    if first == "the handover":
+        ending = threading.Thread(target=late_end)
+        with transaction(hub.pool) as connection:
+            hand(connection)
+            ending.start()
+            until_waiting(hub.pool, what="the end of the certification")
+        ending.join(20)
+        assert answers == [[(scene.user_id, agent.agent_id)]]
+    else:
+        with behind_the_audit_lock(hub, agent.agent_id, late_handover) as holding:
+            end(holding)
+        assert answers == [[(scene.user_id, agent.agent_id)], "pairing_unknown"]
+    row = agent_row(hub, agent.agent_id)
+    assert row is not None
+    assert row["state"] == "revoked"
+
+
 def test_the_handover_ends_with_the_claim_deadline(scene: Scene) -> None:
     agent = register(scene)
     confirmed = confirm(scene, agent)
@@ -960,6 +1030,31 @@ def test_a_decertified_device_ends_the_orchestrator(world: World, fleet: Fleet, 
     assert (row["state"], row["revoked_reason"]) == ("revoked", "session_ended")
     assert [item.data for item in published.items() if item.frame == CLOSE_KEYS] == [{"key_ids": [agent.key_id]}]
     assert agent_row(scene.hub, other.agent_id)["state"] == "active"  # type: ignore[index]
+
+
+def test_a_device_certified_again_in_the_batch_that_ended_it_ends_the_orchestrator(
+    world: World, fleet: Fleet, published: MemoryPublisher
+) -> None:
+    """The keys the orchestrator was given for are gone, as if the two entries had been appended one by one."""
+    user = world.user()
+    draft = world.private_org(user)
+    device, _ = fleet.platform_device()
+    task, session = insert_session(world.hub, draft, user, device)
+    scene = Scene(world, fleet, user, draft, device, task, session)
+    agent = orchestrator_of(scene)
+    found = fleet.platform_invite()
+    request = fleet.platform_enroll_body(device, found)
+    names = ("pub", "invite_id", "enroll_sig", "inv_sig", "agent_version", "os", "arch", "capacity")
+    published.clear()
+    fleet.platform.post(
+        {"type": "device_decertify", "device": device.id},
+        {"type": "device_certify", "device": device.id, **{name: request[name] for name in names}},
+    )
+    assert rows(scene.hub, "SELECT state FROM hub.device WHERE id = %s", device.id) == [("active",)]
+    row = agent_row(scene.hub, agent.agent_id)
+    assert row is not None
+    assert (row["state"], row["revoked_reason"]) == ("revoked", "session_ended")
+    assert hints(published, device) == [{"type": "session.orchestrator", "session_id": scene.session}]
 
 
 def test_keys_are_registered_only_for_an_unanswered_request(scene: Scene) -> None:

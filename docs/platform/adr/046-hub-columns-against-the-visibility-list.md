@@ -55,7 +55,7 @@ Status: Accepted (2026-11-22)
   - Added on 2026-12-28, for tables whose columns had no entry, most of them created since migration `0060_github_enablement`:
     - `audit_count*`, `audit_piece_window`, `audit_prefix_count`, `audit_read_wait` → **audit**: counts of audit rows and rows waiting for their place in the chain.
     - `row_history` → **audit**: the former values of rows the hub overwrites or deletes (E-66); it holds nothing its tables did not hold.
-    - `access_candidate*`, `access_pending`, `session_combination`, `task_combination`, `model_name`, `wg_agent_default`, `org_task_handling`, `task_count`, `task_count_*`, `session_open_*`, `report_*`, `task_todo_item`, `urgency_*` → **tasks**: choices and counts derived from tasks and sessions.
+    - `access_candidate*`, `access_pending`, `session_combination`, `task_combination`, `model_name`, `org_model_list`, `wg_agent_default`, `org_task_handling`, `task_count`, `task_count_*`, `session_open_*`, `report_*`, `task_todo_item`, `urgency_*` → **tasks**: choices and counts derived from tasks and sessions.
     - `task_supervision`, `early_stop_event`, `moved_target_event`, `review2_fallback`, `child_jobs`, `child_prompt`, `model_retry_due`, `model_wake` → **tasks**: events and marks of a task's sessions.
     - `central_build*`, `central_secret`, `build_rule`, `relay_*`, `run_relay_*`, `run_placement`, `work_placement`, `work_start`, `workvm_assignment`, `test_vm`, `vm_image*`, `guest_link`, `host_*`, `launcher_*`, `mac_booking*`, `browser_live`, `browser_watch`, `request_binding`, `request_picture` → **operations**: orders to devices and executors with their states.
     - `operation_count`, `operation_count_delta` → **operations**: counts of operations.
@@ -63,15 +63,19 @@ Status: Accepted (2026-11-22)
     - `cost_*`, `charge_cover`, `credit_origin`, `referral*`, `subscription_tier_*`, `unheld_cost_hour` → **billing**.
     - `org_unique_name`, `org_current_name`, `org_access_totals`, `list_total`, `list_total_due` → **logs**: the public name an admin chose for the links of the organization (ADR-2813), and totals.
     - `push_key`, `push_subscription` → **notifications**: the hub's push key and the address of a browser's push service (ADR-456).
-    - `orchestrator_*` → **mainagents**; `mailbox_write`, `subscription_address*`, `org_rotation_record` → **credentials**; `step_confirmation` → **auth**.
+    - `orchestrator_*` → **mainagents**; `mailbox_write`, `subscription_address*`, `org_rotation_record` → **credentials**; `step_confirmation`, `agent_proof` → **auth**.
     - `automation_*` → **automations** (ADR-906 section 8); `board`, `board_column`, `board_column_status` → **workflows** (ADR-906 section 3).
     - `subscription_transfer`, `subscription_transfer_item` → **credentials**: a job that moves subscriptions between a person and an organization (ADR-1892); `subscription_transfer.filter` is the filter of the job as text in the clear, such as a mail domain.
     - `topic_move`, `topic_move_scan` → **workflows**: the move of a topic's tasks to another workflow.
     - `step_wake_cursor` → **notifications**: how far the hub looked for the ends of steps nobody told (ADR-4685).
+    - `device_ping_turn` → **notifications**: which pings left out of a device's full page the hub shows it now (ADR-4685 section 4).
     - `ci_handover` → **cichecks**: the hand-over of a check to another device (ADR-631 section 8).
     - `vault_send` → **vault**: the messages the hub held or allowed for an item (ADR-904 stage S2b).
     - `release_approval*`, `release_exception`, `release_request`, `release_review`, `release_todos_due` and `deploy_*` → **deploys**: also `release_fact` and `release_overview`, the facts of the release pull request and what its page shows of it (ADR-1821).
     - Section 7 also names these tables in its row on deploy approvals, but the map holds them by what they are: `release_canary` → **placement** (the canary task of a release request), `release_update` → **placement** (the update of a runner device in a release), `release_review_run` → **operations** (a review a person starts), `approval_passkey` → **auth** (a passkey).
+    - `release_total*` → **corepulls**: how many organizations of a person keep a release, and in how many workgroups the person has a grant for it.
+    - `pr_task_part`, `pr_part_total` → **contexts**: which tasks took part in a tagged pull request, when last, and how many they are; the tag says nothing of the pull request.
+    - `attention_org_total`, `attention_org_due` → **attention**: how many open tasks of a situation a person may read per organization, and which of these numbers wait for a count.
     - `<table>_removed` → the row of its table: an archive holds the columns of its table with the order and time of the removal; `event_removed` holds a record of the removed event without its content.
     - `core_list`, `core_list_row`, `core_skip`, `core_skip_read` → **corelists**.
     - `ci_wait` → **cichecks**: per controller's device, workgroup and VM size, when the hub last had no device with room for a CI check (ADR-2852).

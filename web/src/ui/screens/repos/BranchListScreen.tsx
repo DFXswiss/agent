@@ -1,7 +1,8 @@
 // Everything behind the red branches of one core repository (ADR-4679; 06-web.md section 12.3c, C3 and C4):
 // `/o/:org/repos/:owner/:name/branches`, the list page of the card "State of the branches" (`light.tsx`), which shows ten
 // of each list and leads here with its branch, its cause and its kind as filters. One row is a red check, a row of the
-// lists of test runs and response times or a pull request in question. The page reads the summary of this one repository
+// lists of test runs and response times or a pull request in question; above them stands the repair of each cause
+// (`Repairs`, ADR-4983). The page reads the summary of this one repository
 // with `evidence=all` and again on every live frame `pulls` of the org (`useSummary`); search, filters and order are over
 // rows that are all here. Above them stands the verdict on each red branch the filters leave (`verdicts.tsx`), or that its
 // checks failed while there is none, also where nothing is behind it, so the page never reads as if a red branch were
@@ -21,6 +22,7 @@ import type { RowProps } from '../../lists/WindowedList';
 import { useSummary } from './hooks';
 import { EVIDENCE_KEYS } from './light';
 import { repoPath, Status } from './parts';
+import { Repairs } from './repair';
 import { RED_KEYS, redOf, Verdicts } from './verdicts';
 
 type Item = Evidence & { readonly repo: string };
@@ -84,10 +86,11 @@ function Every({ org, repo }: { readonly org: string; readonly repo: string }) {
   const row = ready ? status.summary.repos[0] : undefined;
   const lights = row?.lights ?? [];
   const items = evidenceOf(lights).map((item) => ({ ...item, repo }));
-  const capped = lights.some((light) => light.causes.some((cause) => cause.entriesTotal > cause.entries.length));
   const { values } = useUrlFilters(RED_KEYS);
   const red = row === undefined ? { judged: [], unjudged: [] } : redOf(row, values);
   const isRed = red.judged.length + red.unjudged.length > 0;
+  // only what the filters leave: what the hub leaves out of another branch or cause makes this list no less complete
+  const capped = red.judged.some((light) => light.causes.some((cause) => cause.entriesTotal > cause.entries.length));
   // nothing is behind the red branches the filters leave, whatever is behind another one: the page says so in the words
   // for it and not that no entry matches (`FullListPage` says that of a list that holds items)
   const bare =
@@ -138,13 +141,14 @@ function Every({ org, repo }: { readonly org: string; readonly repo: string }) {
       sorts={sorts}
       filters={filters}
       matches={matches}
-      incomplete={capped && !bare}
+      incomplete={capped}
       ready={ready}
-      {...((isRed || capped) && {
+      {...(isRed && {
         intro: (
           <>
             <Verdicts red={red} />
-            <Capped lights={bare ? [] : lights} />
+            <Repairs org={org} repo={repo} lights={red.judged} />
+            <Capped lights={red.judged} />
           </>
         ),
       })}

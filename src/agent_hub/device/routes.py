@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import json
+import logging
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -36,7 +37,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from agent_hub.auth.gate import verify_enrollment
 from agent_hub.auth.keys import Principal, ed25519_verifier
 from agent_hub.capacity import later, starts
-from agent_hub.db.pool import left_unchanged, prepared_at_first_use
+from agent_hub.db.pool import prepared_at_first_use
 from agent_hub.device import ci, enroll, logs, pull, state, tasks, wraps
 from agent_hub.device.access import device_view, device_view_read
 from agent_hub.device.features import RENEWAL_HEADER, renewal_abilities
@@ -49,6 +50,7 @@ from agent_hub.ops import COLLECT_JOB
 from agent_hub.orgs.routes import publish_append_async
 from agent_hub.sessions.effects import Effects
 
+LOG = logging.getLogger("agent_hub.device")
 router = HubRouter()
 SEQ_RE = re.compile(r"0|[1-9][0-9]{0,15}")
 LOG_LIMIT_RE = re.compile(r"[1-9][0-9]{0,2}|1000")
@@ -117,12 +119,10 @@ async def _read[T](context: HubContext, work: Callable[[Any], T], begin: str = S
             connection.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
             try:
                 with connection.transaction():
-                    found = work(connection)
-                left_unchanged(connection)
+                    return work(connection)
             finally:
                 if not connection.closed:
                     connection.isolation_level = None
-            return found
 
     return await asyncio.to_thread(run)
 
@@ -143,15 +143,30 @@ async def _read_state(
     them in the first request that reads the state on it, not in each of the first six (V1 of the hub call inventory,
     ADR-1191). The body is encoded here, in the worker thread of the read and once for every request that shares it
     (`_coalesced_state`): encoded per request on the event loop, the state of a device with a hundred sessions held up
-    every other request of the hub."""
+    every other request of the hub. What a section has to store because of the read follows in a transaction of its own,
+    before the answer; most reads have nothing of it. The answer does not depend on it: when it fails, the fault is
+    logged, the device gets its state all the same, and the next read finds the same to store."""
     now = context.clock()
+    after: list[state.After] = []
 
     def work(connection: Any) -> bytes:
         with prepared_at_first_use(connection):
-            found = state.active_state(connection, device, context.config, now, device_kind=kind, named=named)
+            found = state.active_state(
+                connection, device, context.config, now, device_kind=kind, named=named, after=after
+            )
         return _encoded(found)
 
-    return await _read(context, work, STATE_SNAPSHOT)
+    def store(connection: Any) -> None:
+        for write in after:
+            write(connection)
+
+    body = await _read(context, work, STATE_SNAPSHOT)
+    if after:
+        try:
+            await _write(context, store)
+        except Exception:
+            LOG.error("what the state of device %s has to store was not stored", device, exc_info=True)
+    return body
 
 
 async def _write[T](context: HubContext, work: Callable[[Any], T]) -> T:
@@ -447,15 +462,15 @@ async def get_workgroup_tasks(
 
 
 @router.get("/v1/device/tasks/{task}", auth="device", right="device:wg", read_resource="device.task")
-async def get_task(context: Context, principal: ActiveDevice, task: str) -> dict[str, Any]:
+async def get_task(context: Context, principal: ActiveDevice, task: str) -> Response:
     task_id = _path_id(task)
     device = device_id(principal)
     root = context.config.platform_root_key
 
-    def work(connection: Any) -> dict[str, Any]:
+    def work(connection: Any) -> bytes:
         return tasks.get_task(connection, device_view(connection, device, root), task_id)
 
-    return await _read(context, work)
+    return Response(content=await _read(context, work), media_type="application/json")
 
 
 @router.get("/v1/device/tasks/{task}/ci", auth="device", right="device:wg", read_resource="device.task.ci")

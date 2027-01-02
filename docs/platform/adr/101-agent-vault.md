@@ -11,6 +11,8 @@ Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (20
 The use of an item in a work VM stays as it is.
 Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): decision 5 is superseded where it keeps showing a value of the personal vault for the person against their own agent with full access.
 Until the pull request that opens it lands, the code still behaves as described here, which is a known defect listed there (section 4, D7).
+Amended by [ADR-5285](5285-a-persons-agent-operates-a-sandbox-browser.md): the person's agent types a field of an item into a sandbox browser without seeing it, and `vault add --generate` makes a password nobody sees.
+The sign-in by a session itself ("sign in with item X") is not part of it.
 
 - [KONZEPT](../KONZEPT.md): [E-38](../KONZEPT.md#e-38), [E-37](../KONZEPT.md#e-37), [E-33](../KONZEPT.md#e-33), [E-32](../KONZEPT.md#e-32)
 - Deviates from DESIGN.md: no
@@ -139,8 +141,9 @@ Stage S1a builds the foundation; nothing of it uses an item yet.
   `vault.put`, `vault.policy`, `vault.revoke` and `vault.use` (with the tool,
   the task, the session and, for a refusal, its reason) carry no content.
   A revocation is a mark that takes effect at once for
-  every device, which asks the hub at each use; the hub never deletes an item (rule E-66), and every change keeps the
+  every device, which asks the hub at each use; the hub never deletes an item, and every change keeps the
   old values without the ciphertext in `row_history`.
+  Rule [E-66](../KONZEPT.md#e-66) forbids a deletion of the hub's own accord, not one by the item's owner; a function for that is not built.
 - **People (decision 5), agent tool part.**
   `agent-platform vault list|add|rotate|revoke|policy` (11-agent-access.md
   §8.4): fields only from stdin, never printed; `list` opens and checks every item and shows name, purpose, tags and

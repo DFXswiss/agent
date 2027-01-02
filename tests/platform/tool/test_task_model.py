@@ -444,6 +444,22 @@ def test_models_show_the_hubs_result_for_a_task_without_a_pinned_combination(
     assert pro["unpinned"]["until"] == shown["models"][0]["access"][1]["until"]  # the same form of a time
 
 
+def test_models_show_when_the_hub_computed_the_list(tool: Tool, hub: HubFake, account: User) -> None:
+    """`computed_at` (ADR-5092): the hub stores the list before it is asked for and names the time of its computation,
+    which the tool shows as it is; while the hub has stored none for the caller the time is null and a note says so; a
+    hub of an older release names none, and the tool shows none."""
+    org = private_org(hub, account)
+    model_access(hub).models[org] = ANSWER
+    assert "computed_at" not in tool.run("models", "--org", org)[1]
+    model_access(hub).models[org] = {**ANSWER, "computed_at": LATER}
+    shown = tool.run("models", "--org", org)[1]
+    assert (shown["computed_at"], "note" in shown) == (LATER, False)
+    model_access(hub).models[org] = {**ANSWER, "models": [], "withheld": [], "computed_at": None}
+    code, none = tool.run("models", "--org", org)
+    assert (code, none["computed_at"], none["models"]) == (0, None, [])
+    assert none["note"] == "the hub has not stored the list of models for you yet: ask again in a moment"
+
+
 def test_models_refuses_an_answer_without_its_form(tool: Tool, hub: HubFake, account: User) -> None:
     org = private_org(hub, account)
     broken_answers: list[dict[str, Any]] = [
@@ -452,6 +468,8 @@ def test_models_refuses_an_answer_without_its_form(tool: Tool, hub: HubFake, acc
         {**ANSWER, "withheld": None},
         {**ANSWER, "default": {"model_access": 5, "model_id": None}},
         {**ANSWER, "default": {"model_access": "subscription", "model_id": "bad id"}},
+        {**ANSWER, "computed_at": "soon"},
+        {**ANSWER, "computed_at": 7},
     ]
     for broken in broken_answers:
         model_access(hub).models[org] = copy.deepcopy(broken)

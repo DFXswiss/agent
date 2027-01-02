@@ -4,7 +4,9 @@ branch that fails holds up no other, and a branch the hub no longer follows lose
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import AbstractContextManager, contextmanager
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -14,6 +16,7 @@ import psycopg
 import pytest
 
 from agent_doubles.github import webhooks as gh
+from agent_hub.db.pool import transaction
 from agent_hub.features import GITHUB_MIRROR, GITHUB_MIRROR_CHECKS_MODEL, Switches
 from agent_hub.ghmirror import projector
 from agent_hub.mirror.duty import HUB
@@ -23,11 +26,14 @@ from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.queue import DirtyQueue
 from agent_hub.pulls.redbranch import jobs as red_jobs
 from agent_hub.pulls.redbranch import store, told
-from agent_hub.stream.publish import MemoryPublisher, set_publisher
+from agent_hub.redrepair import store as repairs
+from agent_hub.stream.publish import MemoryPublisher, Published, set_publisher
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.measuring.support import Heard, heard
 from tests.platform.hub.mirror.support import as_the_mirror
-from tests.platform.hub.pulls.redbranch.support import MAX_AGE, World, sha
+from tests.platform.hub.pulls.redbranch.support import MAX_AGE, Stopped, World, sha
 from tests.platform.hub.pulls.test_core_handoff import ORG, double, pull
+from tests.platform.hub.test_volume_cache import Director, script
 
 
 @pytest.fixture
@@ -53,14 +59,51 @@ def woken(monkeypatch: pytest.MonkeyPatch, timed: list[float]) -> list[str]:
     return found
 
 
+class Frames:
+    """The frames `pulls` the pages get, whichever way: published after a commit, or sent with it over the bus."""
+
+    def __init__(self, after: MemoryPublisher, bus: Heard) -> None:
+        self._after, self._bus = after, bus
+        self._cleared = 0
+
+    def _with_commits(self) -> list[Published]:
+        return [item for item in self._bus.items() if item.frame == "pulls"]
+
+    def items(self) -> list[Published]:
+        return [*self._after.items(), *self._with_commits()[self._cleared :]]
+
+    def clear(self) -> None:
+        self._after.clear()
+        self._cleared = len(self._with_commits())
+
+
 @pytest.fixture
-def frames() -> Iterator[MemoryPublisher]:
-    found = MemoryPublisher()
-    previous = set_publisher(found)
+def frames(migrated_db: HubDatabase) -> Iterator[Frames]:
+    after = MemoryPublisher()
+    previous = set_publisher(after)
     try:
-        yield found
+        with heard(migrated_db.writer_url) as bus:
+            yield Frames(after, bus)
     finally:
         set_publisher(previous)
+
+
+def stopping(
+    asked: Callable[[], bool], *, committed: bool, error: type[BaseException] = Stopped
+) -> Callable[[Any], AbstractContextManager[Any]]:
+    """`transaction` of a process that ends right after the commit, or right before it, once `asked` says so; with
+    another `error` the process goes on and only the answer of the commit is lost."""
+
+    @contextmanager
+    def stops(pool: Any) -> Iterator[Any]:
+        with transaction(pool) as connection:
+            yield connection
+            if asked() and not committed:
+                raise error
+        if asked():
+            raise error
+
+    return stops
 
 
 @pytest.fixture
@@ -104,6 +147,43 @@ def test_a_delivery_announces_the_repository_after_its_commit(world: World, woke
     assert woken == [red_jobs.JOB.name]
 
 
+@pytest.mark.parametrize(
+    ("list_rows", "count", "named"), [(0, 12, None), (1, 0, None), (1, 12, 12), (1, 250, 200)], ids=str
+)
+def test_the_red_branch_of_the_volume_seed_stays_red(
+    world: World,
+    context: Any,
+    pool: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    list_rows: int,
+    count: int,
+    named: int | None,
+) -> None:
+    """`Seeder.red_branch` of `scripts/hub_test_volume.py`: the list page of the branches has its rows in the volume
+    gate, also when the judge looked at the branch before and after, and the hub orders no repair there."""
+    volume: Any = script("hub_test_volume")
+    monkeypatch.setattr(volume, "now", world.clock)
+    seeder, org = volume.Seeder(Director(pool)), SimpleNamespace(id=ORG)
+    seeder.core_pulls(org, "abcdef03-0000-7000-8000-000000000003", 3, list_rows=list_rows)
+    red_jobs.Passes().run(context)
+    seeder.red_branch(org, count)
+    world.clock.advance(3600)
+    red_jobs.Passes().run(context)
+    due = repairs.due(world.writer)
+    hub: Any = None  # a decision that asked for anything of the hub would fail here
+    assert {repairs.step(world.writer, cause, repo, world.clock(), hub).kind for cause, repo, _new in due} <= {"left"}
+    assert len(due) == (named is not None)
+    found = [light for light in store.lights(world.writer, world.org) if light.branch == "main"]
+    if named is None:
+        assert found == []
+        return
+    [light] = found
+    assert light.red is not None
+    [cause] = light.red.causes
+    assert (light.state, light.red.checks_total, cause.kind, cause.pulls_total) == ("red", 12, "code", named)
+
+
 def test_a_push_and_a_result_of_a_listed_branch_name_its_repository(world: World, monkeypatch: Any) -> None:
     named: list[tuple[UUID, ...]] = []
     real = handoff.Reads.__init__
@@ -121,7 +201,7 @@ def test_a_push_and_a_result_of_a_listed_branch_name_its_repository(world: World
 
 
 def test_the_sweep_judges_every_branch_and_a_wake_only_the_announced_ones(
-    world: World, context: Any, frames: MemoryPublisher
+    world: World, context: Any, frames: Frames
 ) -> None:
     world.push("a")
     world.check("a", types="success")
@@ -148,7 +228,7 @@ def test_the_sweep_judges_every_branch_and_a_wake_only_the_announced_ones(
 
 @pytest.mark.parametrize("result", ["success", "failure"])
 def test_the_end_of_a_run_brings_the_verdict_to_the_page_without_the_sweep(
-    world: World, context: Any, frames: MemoryPublisher, woken: list[str], result: str
+    world: World, context: Any, frames: Frames, woken: list[str], result: str
 ) -> None:
     passes = red_jobs.Passes()
     passes.run(context)  # the sweep; the next one is a minute away
@@ -580,9 +660,7 @@ def test_a_branch_that_cannot_be_judged_holds_up_no_other(
     assert state(world) == "green"
 
 
-def test_a_branch_the_hub_no_longer_follows_loses_its_state(
-    world: World, context: Any, frames: MemoryPublisher
-) -> None:
+def test_a_branch_the_hub_no_longer_follows_loses_its_state(world: World, context: Any, frames: Frames) -> None:
     for branch, result in (("develop", "failure"), ("main", "success")):
         world.branch = branch
         world.push("a" if branch == "main" else "b")
@@ -604,7 +682,7 @@ def test_a_branch_the_hub_no_longer_follows_loses_its_state(
 
 @pytest.mark.parametrize("entries", [(CoreRepo("invented-org/core", None, ("staging", "main")),), ()])
 def test_a_branch_or_a_repository_taken_off_the_list_ends_its_red_phase_at_once(
-    world: World, context: Any, frames: MemoryPublisher, monkeypatch: pytest.MonkeyPatch, entries: tuple[CoreRepo, ...]
+    world: World, context: Any, frames: Frames, monkeypatch: pytest.MonkeyPatch, entries: tuple[CoreRepo, ...]
 ) -> None:
     """The synchronization announces it after its commit. Red on the old state: only the sweep closed the phase."""
     world.push("a")
@@ -631,7 +709,7 @@ def test_a_branch_or_a_repository_taken_off_the_list_ends_its_red_phase_at_once(
 def test_a_branch_that_was_not_red_leaves_the_pages_with_the_list(
     world: World,
     context: Any,
-    frames: MemoryPublisher,
+    frames: Frames,
     monkeypatch: pytest.MonkeyPatch,
     *,
     judged: bool,
@@ -654,6 +732,35 @@ def test_a_branch_that_was_not_red_leaves_the_pages_with_the_list(
     assert sync.sync_repos(context) is not None  # the same list again
     assert len(frames.items()) == 1
     assert store.lights(world.writer, world.org) == []
+
+
+@pytest.mark.parametrize("committed", [True, False])
+@pytest.mark.parametrize("synchronize", [sync.sync_repos, sync.sync_overview])
+def test_a_process_that_stops_around_the_commit_of_the_list_tells_the_pages_once(
+    world: World,
+    context: Any,
+    frames: Frames,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    synchronize: Callable[[Any], sync.SyncResult | None],
+    committed: bool,
+) -> None:
+    """The frame goes with the commit that changes the list. Red on the old state: it followed the commit, and no later
+    pass found the change again."""
+    world.writer.execute(
+        "INSERT INTO hub.core_pull_overview (org_id, repos, set_by, set_at) VALUES (%s, %s, %s, %s)",
+        (ORG, ["Invented-Org/Extra"], ORG, world.clock()),
+    )
+    monkeypatch.setattr(core_repos, "load", lambda: (CoreRepo("invented-org/core", None, ("staging", "main")),))
+    context.config.core_repos_org, context.config.core_repo_aliases = ORG, {}
+    with monkeypatch.context() as ending:
+        ending.setattr(sync, "transaction", stopping(lambda: True, committed=committed))
+        with pytest.raises(Stopped):
+            synchronize(context)
+    once = [("pulls", {"org_id": ORG})]
+    assert [(item.frame, item.data) for item in frames.items()] == (once if committed else [])
+    synchronize(context)  # another hub
+    assert [(item.frame, item.data) for item in frames.items()] == once
 
 
 def unlist(world: World) -> None:
@@ -726,6 +833,56 @@ def test_an_announced_branch_that_is_held_is_judged_once_its_lock_is_gone(
     assert (state(world), passes.busy) == ("red", {})
 
 
+def test_a_held_branch_hides_no_event_missed_on_another_one(
+    world: World, context: Any, owner: psycopg.Connection[Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    """`develop` was announced and is held while `staging` turns red unannounced. Red on the old state: the held branch
+    counted as an announcement of the whole repository, and the sweep logged nothing."""
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.push("a")
+    world.check("a", types="failure")
+    told.announce([world.repo])
+    with owner.transaction():
+        owner.execute("SELECT 1 FROM hub.core_branch WHERE id = %s FOR UPDATE", (world.id(),))
+        passes.run(context)
+        assert passes.held == {world.id()}
+        world.branch = "staging"
+        world.push("b")
+        world.check("b", types="failure")  # nobody announces it
+        world.clock.advance(60)
+        passes.run(context)  # the sweep
+        assert state(world) == "red"
+    for _ in range(2):
+        world.clock.advance(60)
+        passes.run(context)
+    (line,) = missed(caplog)
+    assert f"branch={world.id()} head={sha('b')} " in line
+    world.branch = "develop"
+    assert (state(world), passes.held) == ("red", set())
+
+
+def test_a_figure_beside_a_held_branch_is_no_missed_event_of_its_own(
+    world: World, context: Any, owner: psycopg.Connection[Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Another hub holds the branch the sweep finds red, and the figure follows from that branch. Red on the old state:
+    the sweep logged the figure as a second missed event."""
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.push("a")
+    world.check("a", types="failure")  # nobody announces it
+    world.clock.advance(60)
+    with owner.transaction():
+        owner.execute("SELECT 1 FROM hub.core_branch WHERE id = %s FOR UPDATE", (world.id(),))
+        passes.run(context)  # the sweep
+    assert (state(world), blocked(world), set(passes.finds)) == (None, True, {world.id()})
+    for _ in range(2):
+        world.clock.advance(60)
+        passes.run(context)
+    (line,) = missed(caplog)
+    assert f"branch={world.id()} head={sha('a')} " in line
+
+
 def test_the_sweep_names_an_unlisted_branch_that_nobody_announced(
     world: World, context: Any, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -758,7 +915,7 @@ def announced(world: World, context: Any, passes: red_jobs.Passes, seconds: floa
 
 @pytest.mark.parametrize(("branch", "blocks"), [("develop", True), ("staging", True), ("main", False)])
 def test_the_job_stores_whether_a_repository_is_blocked(
-    world: World, context: Any, frames: MemoryPublisher, branch: str, blocks: bool
+    world: World, context: Any, frames: Frames, branch: str, blocks: bool
 ) -> None:
     """KONZEPT E-101: the verdict of a red `develop` or `staging` is stored on the repository with the pass that brought
     it, and taken back with the one that finds the branch green. Red on the old state: each request worked it out."""
@@ -777,6 +934,66 @@ def test_the_job_stores_whether_a_repository_is_blocked(
     assert len(frames.items()) == 2
 
 
+@pytest.mark.parametrize("committed", [True, False])
+def test_a_process_that_stops_around_the_commit_of_the_figure_tells_the_pages_once(
+    world: World, context: Any, frames: Frames, monkeypatch: pytest.MonkeyPatch, *, committed: bool
+) -> None:
+    """The frame goes with the commit that stores `blocked`. Red on the old state: it followed the commit, and no later
+    pass found the change again."""
+    passes, block, stored = red_jobs.Passes(), store.block, list[UUID]()
+    passes.run(context)
+    world.push("a")
+    world.running("a", "in_progress")  # no verdict yet: only the figure changes
+    world.check("a", types="failure")
+
+    def storing(connection: Any, repo: UUID) -> UUID | None:
+        stored.append(repo)
+        return block(connection, repo)
+
+    with monkeypatch.context() as ending:
+        ending.setattr(store, "block", storing)
+        ending.setattr(red_jobs, "transaction", stopping(lambda: bool(stored), committed=committed))
+        with pytest.raises(Stopped):
+            announced(world, context, passes)
+    once = [("pulls", {"org_id": ORG})]
+    assert blocked(world) is committed
+    assert [(item.frame, item.data) for item in frames.items()] == (once if committed else [])
+    announced(world, context, red_jobs.Passes())  # another hub
+    assert blocked(world) is True
+    assert [(item.frame, item.data) for item in frames.items()] == once
+
+
+@pytest.mark.parametrize("committed", [True, False])
+def test_a_verdict_is_told_at_least_once_when_the_commit_of_the_figure_gives_no_answer(
+    world: World, context: Any, frames: Frames, monkeypatch: pytest.MonkeyPatch, *, committed: bool
+) -> None:
+    """One pass brings the verdict and the figure, and the connection breaks at the commit of the figure. Whether that
+    one held and sent its frame is unknown, so the verdict has a frame of its own: a second one only makes the page read
+    again. Nothing later sends one without need."""
+    passes, block, stored = red_jobs.Passes(), store.block, list[UUID]()
+    passes.run(context)
+    world.push("a")
+    world.check("a", types="failure")
+
+    def storing(connection: Any, repo: UUID) -> UUID | None:
+        stored.append(repo)
+        return block(connection, repo)
+
+    lost = stopping(lambda: bool(stored), committed=committed, error=psycopg.OperationalError)
+    with monkeypatch.context() as breaking:
+        breaking.setattr(store, "block", storing)
+        breaking.setattr(red_jobs, "transaction", lost)
+        announced(world, context, passes)
+    assert (state(world), blocked(world), passes.owed) == ("red", committed, {world.repo})
+    once = [("pulls", {"org_id": ORG})]
+    assert [(item.frame, item.data) for item in frames.items()] == once * (2 if committed else 1)
+    for _ in range(2):
+        world.clock.advance(1)
+        passes.run(context)  # the next pass, whatever woke it
+        assert (blocked(world), passes.owed) == (True, set())
+        assert [(item.frame, item.data) for item in frames.items()] == once * 2
+
+
 def test_the_ci_blocks_a_repository_only_while_there_is_no_verdict(world: World, context: Any) -> None:
     passes = red_jobs.Passes()
     passes.run(context)
@@ -792,7 +1009,7 @@ def test_the_ci_blocks_a_repository_only_while_there_is_no_verdict(world: World,
 
 @pytest.mark.parametrize("entries", [(CoreRepo("invented-org/core", None, ("main",)),), ()])
 def test_a_branch_taken_off_the_list_blocks_no_longer(
-    world: World, context: Any, frames: MemoryPublisher, monkeypatch: pytest.MonkeyPatch, entries: tuple[CoreRepo, ...]
+    world: World, context: Any, frames: Frames, monkeypatch: pytest.MonkeyPatch, entries: tuple[CoreRepo, ...]
 ) -> None:
     """E-105: the synchronization announces the repository after its commit, and the pass it wakes frees it. Red on the
     old state: it stayed blocked until the sweep."""
@@ -857,7 +1074,7 @@ def test_an_announced_or_failed_figure_is_no_missed_event(
 
 
 def test_a_verdict_goes_to_the_page_although_the_figure_cannot_be_read(
-    world: World, context: Any, frames: MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+    world: World, context: Any, frames: Frames, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Red on the old state: the verdict was committed and no page was told."""
     passes, unsettled = red_jobs.Passes(), store.unsettled
@@ -973,6 +1190,86 @@ def test_a_pass_without_a_change_waits_for_no_repository_either(
         owner.execute("LOCK TABLE hub.core_repo IN SHARE ROW EXCLUSIVE MODE")
         announced(world, context, passes)
     assert (blocked(world), world.rows(query)) == (True, before)
+
+
+def test_a_held_repository_is_stored_once_its_lock_is_gone(
+    world: World,
+    context: Any,
+    frames: Frames,
+    owner: psycopg.Connection[Any],
+    *,
+    timed: list[float],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Red on the old state: the pass waited for the lock, and no page was told of the committed verdict before."""
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.push("a")
+    world.check("a", types="failure")
+    with ThreadPoolExecutor(max_workers=1) as threads, owner.transaction():
+        owner.execute("SELECT 1 FROM hub.core_repo WHERE id = %s FOR NO KEY UPDATE", (world.repo,))
+        threads.submit(announced, world, context, passes).result(20)
+        assert (state(world), blocked(world), len(frames.items())) == ("red", False, 1)
+    assert (timed, passes.owed) == ([1 + told.MARGIN], {world.repo})
+    world.clock.advance(1)
+    passes.run(context)  # the reminder; no sweep is due
+    assert (blocked(world), passes.owed, passes.busy, len(frames.items())) == (True, set(), {}, 2)
+    for _ in range(2):
+        world.clock.advance(60)
+        passes.run(context)
+    assert missed(caplog) == []
+
+
+def test_two_hubs_leave_no_repository_blocked_by_a_branch_that_is_green(
+    world: World, context: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One hub has written `blocked` for the red branch and not committed it, when another one judges the branch green
+    and still reads the value of before. Red on the old state: it stayed blocked until a sweep."""
+    here, there, block = red_jobs.Passes(), red_jobs.Passes(), store.block
+    here.run(context)
+    there.run(context)
+    world.push("a")
+    world.check("a", types="failure")
+    beside: list[tuple[str | None, bool]] = []
+
+    def slow(connection: Any, repo: UUID) -> UUID | None:
+        org = block(connection, repo)
+        if not beside:
+            beside.append(("", False))
+            world.push("b", "a")
+            world.check("b", types="success")
+            announced(world, context, there, 61)
+            beside[0] = (state(world), blocked(world))
+        return org
+
+    monkeypatch.setattr(store, "block", slow)
+    announced(world, context, here)
+    assert beside == [("green", False)]  # the other hub had nothing to write
+    assert (state(world), blocked(world), here.owed, here.busy) == ("green", False, set(), {})
+
+
+def test_a_figure_that_differs_again_after_each_commit_is_left_to_the_next_try(
+    world: World, context: Any, monkeypatch: pytest.MonkeyPatch, timed: list[float]
+) -> None:
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.push("a")
+    world.check("a", types="failure")
+    asked: list[Any] = []
+
+    def differs(_connection: Any, repos: Any) -> list[UUID]:
+        asked.append(repos)
+        world.writer.execute("UPDATE hub.core_repo SET blocked = false")
+        return [world.repo]
+
+    with monkeypatch.context() as never:
+        never.setattr(store, "unsettled", differs)
+        announced(world, context, passes)
+    assert asked == [[world.repo]] * (1 + red_jobs.LOOKS)
+    assert (timed, passes.owed) == ([1 + told.MARGIN], {world.repo})
+    world.clock.advance(1)
+    passes.run(context)
+    assert (blocked(world), passes.owed, passes.busy) == (True, set(), {})
 
 
 def test_a_repository_that_cannot_be_written_ends_no_pass(

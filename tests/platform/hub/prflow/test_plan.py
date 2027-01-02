@@ -1072,6 +1072,86 @@ def test_a_light_run_only_its_time_limit_ended_is_started_once_more_while_the_hu
         assert kinds(view(repo=repo), verdict, done=done) == ["fix_checks", "status"]
 
 
+def test_a_workflow_lost_after_the_second_start_left_it_out_gets_one_further_start() -> None:
+    """Red before: the head's one second start was spent, so a workflow that still ran then and lost its runner later
+    was left to a fix nothing in the change needs."""
+    current = view(repo="DFXswiss/agent")
+    restarted = NOW - timedelta(hours=1)
+    proven = restarted + timedelta(seconds=planner.CI_WAIT_SECONDS)
+    leading = Done(leads=True, records=True)
+    later = assessment(light="failed", light_timed_out=True, light_first_loss=True, proven_at=proven)
+    [first] = [i for i in plan(current, later, FULL, leading, now=NOW, budget=9).intents if i.kind == "ci_recover"]
+    assert planner.PROVEN not in first.detail
+    done = replace(leading, keys=frozenset({first.key}), restarted_at=restarted, restarts=1)
+    [further] = [i for i in plan(current, later, FULL, done, now=NOW, budget=9).intents if i.kind == "ci_recover"]
+    assert further.key != first.key
+    assert (further.detail["reason"], further.detail[planner.PROVEN]) == (planner.TIME_LIMIT, proven.isoformat())
+    # a workflow that had its start already, and facts that may not show the run of that start yet
+    early = replace(later, proven_at=proven - timedelta(seconds=1))
+    for found in (replace(later, light_first_loss=False), early, replace(later, proven_at=None)):
+        assert kinds(current, found, done=done) == ["fix_checks", "status"]
+    recorded = replace(done, keys=done.keys | {further.key})
+    assert kinds(current, later, done=recorded) == ["status"]  # recorded, not carried out yet
+    # no third one, whatever the facts say
+    spent = replace(recorded, restarted_at=NOW - timedelta(minutes=1), restarts=planner.RESTARTS)
+    assert kinds(current, later, done=spent) == ["status"]
+    over = replace(spent, restarted_at=NOW - timedelta(seconds=planner.RERUN_WAIT_SECONDS))
+    assert kinds(current, later, done=over) == ["fix_checks", "status"]
+
+
+def test_the_further_start_waits_for_a_run_of_the_second_start_that_shows_late() -> None:
+    """Red before: two minutes after the second start its workflow still counted as lost for the first time while its
+    run had not shown yet, so the further start sent the same workflow again."""
+    current = view(repo="DFXswiss/agent")
+    leading = Done(leads=True, records=True)
+    lost = assessment(light="failed", light_timed_out=True, light_first_loss=True, proven_at=NOW)
+    [first] = [i for i in plan(current, lost, FULL, leading, now=NOW, budget=9).intents if i.kind == "ci_recover"]
+
+    def after(waited: timedelta) -> Done:
+        return replace(leading, keys=frozenset({first.key}), restarted_at=NOW - waited, restarts=1)
+
+    wait = timedelta(seconds=planner.CI_WAIT_SECONDS)
+    for waited in (runs.KNOWN_AFTER, wait - timedelta(seconds=1)):
+        assert kinds(current, lost, done=after(waited)) == ["status"]
+    # its run showed meanwhile and was lost as well: the workflow had its start, and the fix follows as before
+    shown = replace(lost, light_first_loss=False)
+    assert kinds(current, shown, done=after(wait)) == ["status"]
+    over = after(timedelta(seconds=planner.RERUN_WAIT_SECONDS))
+    assert kinds(current, shown, done=over) == ["fix_checks", "status"]
+    # no run by then, or only a workflow that still ran at the second start was lost: the further one
+    assert kinds(current, lost, done=after(wait)) == ["ci_recover", "status"]
+
+
+def test_the_further_start_needs_facts_proven_until_the_end_of_its_wait_and_that_wait_ends() -> None:
+    """Red before: ten minutes after the second start, facts proven only through its second minute still planned the
+    further one, so a run that began at minute five and whose webhook came late was started twice."""
+    current = view(repo="DFXswiss/agent")
+    leading = Done(leads=True, records=True)
+    lost = assessment(light="failed", light_timed_out=True, light_first_loss=True, proven_at=NOW)
+    [first] = [i for i in plan(current, lost, FULL, leading, now=NOW, budget=9).intents if i.kind == "ci_recover"]
+    second, wait = timedelta(seconds=1), timedelta(seconds=planner.CI_WAIT_SECONDS)
+    end = wait + timedelta(seconds=planner.RERUN_WAIT_SECONDS)
+
+    def wanted(waited: timedelta, proven: timedelta | None, **changes: Any) -> list[str]:
+        """What is planned `waited` after the second start by facts proven until `proven` after it."""
+        begun = NOW - waited
+        done = replace(leading, keys=frozenset({first.key}), restarted_at=begun, restarts=1)
+        found = replace(lost, proven_at=None if proven is None else begun + proven, **changes)
+        return kinds(current, found, done=done)
+
+    for proven in (None, runs.KNOWN_AFTER, wait - second):
+        for waited in (wait, timedelta(seconds=planner.RERUN_WAIT_SECONDS), end - second):
+            assert wanted(waited, proven) == ["status"]  # neither the start nor the fix yet
+        assert wanted(end, proven) == ["fix_checks", "status"]  # the proof never came: the wait ends
+    # the proof came late, also after the time a re-run has: the further start, and no fix beside it
+    for waited in (wait + second, end - second):
+        assert wanted(waited, wait) == ["ci_recover", "status"]
+    # the late run shows in the facts: the workflow had its start, and the fix follows at its usual time
+    usual = timedelta(seconds=planner.RERUN_WAIT_SECONDS)
+    assert wanted(usual - second, wait, light_first_loss=False) == ["status"]
+    assert wanted(usual, wait, light_first_loss=False) == ["fix_checks", "status"]
+
+
 def test_a_second_start_whose_attempts_were_all_lost_leaves_the_head_to_the_fix() -> None:
     current, limited = view(repo="DFXswiss/agent"), assessment(light="failed", light_timed_out=True)
     done = Done(leads=True, records=True)

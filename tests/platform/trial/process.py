@@ -217,9 +217,9 @@ class Notes(logging.Handler):
         key = f"{record.name} {record.msg}"[:120]
         self.counts[key] = self.counts.get(key, 0) + 1
         error = record.exc_info[1] if record.exc_info else None
-        # without an exception the whole line, however long: an error over several pull requests names each
-        # (`actors.explains`), and what is shown of it is cut only once it is judged (`invariants.unexplained`)
-        text = line if error is None else f"{line[:200]} {_raised(error)}"
+        # the whole line, however long: an error over several pull requests names each (`actors.explains`), and what is
+        # shown of it is cut only once it is judged (`invariants.unexplained`)
+        text = line if error is None else f"{line} {_raised(error)}"
         if key not in self.first:
             self.first[key] = f"{self._clock.elapsed():.0f}s {text[:600]}"
         if record.levelno >= logging.ERROR:
@@ -238,7 +238,7 @@ class HubProcess:
         self.leads = github.leads = leads
         self.audit_lock = AuditLock(timing.statement_done)
         self.statements, self.calls, self.builds = Statements(), Calls(), Builds()
-        driver.on_death = self.restart
+        driver.on_death, driver.on_pass = self.restart, self.builds.passed
         self.notes = Notes(clock)
         self.published = publish.MemoryPublisher()
         self.restarts = 0

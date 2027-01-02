@@ -46,6 +46,17 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["agent", "gen"],
     },
     "agent.pairing": {"properties": {}, "required": []},
+    "agent.proof": {
+        "properties": {
+            "proof": [{"type": "string", "enum": ["agent_key"]}],
+            "agent": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "act": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}],
+            "step": [{"type": "string", "enum": ["issued", "signed", "acted"]}],
+        },
+        "required": ["proof", "agent", "act", "step"],
+    },
     "agent.register": {
         "properties": {
             "agent": [
@@ -360,6 +371,53 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["step", "reason", "red_id", "before", "causes"],
     },
+    "branch.repair": {
+        "properties": {
+            "step": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "waiting",
+                        "rerun",
+                        "measuring",
+                        "ordered",
+                        "paused",
+                        "shared",
+                        "person",
+                        "ended",
+                        "delivered",
+                    ],
+                }
+            ],
+            "reason": [{"type": "string", "pattern": "^[a-z][a-z_]{0,63}$"}],
+            "repair_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "attempt": [{"type": "integer", "minimum": 0, "maximum": 3}],
+        },
+        "required": ["step", "reason", "repair_id", "attempt"],
+    },
+    "browser_operate.close": {
+        "properties": {
+            "reason": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "client_left",
+                        "device_left",
+                        "record_invalid",
+                        "record_too_large",
+                        "expired",
+                        "key_ended",
+                    ],
+                }
+            ],
+            "seconds": [{"type": "integer", "minimum": 0}],
+            "bytes": [{"type": "integer", "minimum": 0}],
+        },
+        "required": ["reason", "seconds", "bytes"],
+    },
+    "browser_operate.connect": {"properties": {}, "required": []},
     "build_rule.put": {
         "properties": {
             "result": [{"type": "string", "enum": ["stored"]}],
@@ -816,6 +874,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "program.login",
                         "github.release_review",
                         "github.person_act",
+                        "browser.operate",
                         "github.pull_status",
                     ],
                 }
@@ -844,6 +903,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "program.login",
                         "github.release_review",
                         "github.person_act",
+                        "browser.operate",
                         "github.pull_status",
                     ],
                 }
@@ -872,6 +932,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "program.login",
                         "github.release_review",
                         "github.person_act",
+                        "browser.operate",
                         "github.pull_status",
                     ],
                 }
@@ -900,6 +961,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "program.login",
                         "github.release_review",
                         "github.person_act",
+                        "browser.operate",
                         "github.pull_status",
                     ],
                 }
@@ -928,6 +990,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "program.login",
                         "github.release_review",
                         "github.person_act",
+                        "browser.operate",
                         "github.pull_status",
                     ],
                 }
@@ -1297,6 +1360,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["seq"],
     },
     "log.admit": {
+        "properties": {"seq": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}]},
+        "required": ["seq"],
+    },
+    "log.agent_access": {
         "properties": {"seq": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}]},
         "required": ["seq"],
     },
@@ -2919,6 +2986,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["before", "after"],
     },
+    "org.repair_owner": {
+        "properties": {"step": [{"type": "string", "enum": ["set", "cleared"]}]},
+        "required": ["step"],
+    },
     "org.task_handling": {
         "properties": {
             "orchestrator_model": [{"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"}],
@@ -3704,31 +3775,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "outcome",
         ],
     },
-    "pr.rules_release": {
-        "properties": {
-            "pull": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
-            "head": [{"type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"}],
-            "role": [{"type": "string", "enum": ["admin"]}],
-            "role_read_at": [
-                {
-                    "type": "string",
-                    "pattern": (
-                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
-                        ":[0-5][0-9]\\.[0-9]{3}Z$"
-                    ),
-                },
-            ],
-            "agent_id": [
-                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
-                {"type": "null"},
-            ],
-            "session_id": [
-                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
-                {"type": "null"},
-            ],
-        },
-        "required": ["pull", "head", "role", "role_read_at", "agent_id", "session_id"],
-    },
     "pr.release_approval": {
         "properties": {
             "event": [
@@ -3793,6 +3839,33 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "findings": [{"type": "integer", "minimum": 0, "maximum": 1000}, {"type": "null"}],
         },
         "required": ["event", "pull", "type", "reason", "findings"],
+    },
+    "pr.rules_release": {
+        "properties": {
+            "pull": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "head": [{"type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"}],
+            "basis": [{"type": "string", "enum": ["org_admin", "repo_admin"]}],
+            "role": [{"type": "string", "enum": ["admin"]}],
+            "role_read_at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                },
+                {"type": "null"},
+            ],
+            "agent_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "session_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+        },
+        "required": ["pull", "head", "role", "role_read_at", "agent_id", "session_id"],
     },
     "pr.same": {
         "properties": {
@@ -3918,6 +3991,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.mailbox": {"properties": {}, "required": []},
     "read.me.agents": {"properties": {}, "required": []},
     "read.me.approval_passkeys": {"properties": {}, "required": []},
+    "read.me.attention.organizations": {"properties": {}, "required": []},
     "read.me.attention.summary": {"properties": {}, "required": []},
     "read.me.audit": {"properties": {}, "required": []},
     "read.me.bundles.recovery": {"properties": {}, "required": []},
@@ -3939,6 +4013,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.pr_involvement": {"properties": {}, "required": []},
     "read.me.push_subscriptions": {"properties": {}, "required": []},
     "read.me.quotas": {"properties": {}, "required": []},
+    "read.me.release_reviews": {"properties": {}, "required": []},
     "read.me.step_confirmations": {"properties": {}, "required": []},
     "read.me.subscriptions": {"properties": {}, "required": []},
     "read.me.subscriptions.summary": {"properties": {}, "required": []},
@@ -5345,7 +5420,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "task.close": {
         "properties": {
             "by": [{"type": "string", "enum": ["user", "hub", "system", "agent"]}],
-            "reason": [{"type": "string", "enum": ["pulls_done", "agent_done", "result_delivered"]}],
+            "reason": [
+                {"type": "string", "enum": ["pulls_done", "agent_done", "result_delivered", "order_undelivered"]}
+            ],
             "pulls": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
             "tag": [{"type": "string", "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"}],
@@ -5373,7 +5450,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "task.create": {
         "properties": {
-            "origin": [{"type": "string", "enum": ["browser", "device"]}],
+            "origin": [{"type": "string", "enum": ["browser", "device", "hub"]}],
             "analysis": [{"type": "string", "enum": ["org", "wg"]}],
             "captured": [{"type": "boolean", "enum": [True]}],
             "imported": [{"type": "boolean", "enum": [True]}],
@@ -5662,7 +5739,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "task.mode_off": {
         "properties": {
             "mode": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"}],
-            "reason": [{"type": "string", "enum": ["person", "session", "chooser_left"]}],
+            "reason": [{"type": "string", "enum": ["person", "session", "chooser_left", "hub_leads_off"]}],
             "chosen_by": [
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
             ],

@@ -20,7 +20,8 @@ alias has no mapping (`read_error` `alias_unmapped`: kept, never skipped). A pas
 4. lists the branches of each entry the same way in `hub.core_branch`: new ones `listed_at`, removed ones
    `unlisted_at`, returning ones listed again. Once the pass committed, the job `pulls.red_branches` is told of the
    repositories with such a branch (`agent_hub.pulls.redbranch.told`): it ends the red phase of an unlisted one. The
-   organization's browsers get the frame `pulls` with it (`agent_hub.pulls.frames`), also where no branch was red.
+   organization's browsers get the frame `pulls` with the commit itself (`agent_hub.pulls.frames.tell_org`), also where
+   no branch was red: no later pass finds the change again.
 
 An entry with `when: reached` (ADR-2869) takes part in a pass only while the App reaches its repository: while
 `hub.installation_reach` of the organization names it, GitHub's last answer that the job `pulls.linked` keeps. A
@@ -397,8 +398,12 @@ def _list_branches(connection: Any, org_id: str, repo_id: str, branches: Sequenc
                 (new_id(now), org_id, repo_id, name, now),
             )
         elif found[1] is not None:
+            # always later than before, so no listing looks like the one before, also on a clock that stands still; no
+            # answer of GitHub is judged by it: a push in between has its number (`agent_hub.pulls.moves`)
             connection.execute(
-                "UPDATE hub.core_branch SET listed_at = %s, unlisted_at = NULL WHERE id = %s", (now, found[0])
+                "UPDATE hub.core_branch SET listed_at = GREATEST(%s, listed_at + interval '1 microsecond'),"
+                " unlisted_at = NULL WHERE id = %s",
+                (now, found[0]),
             )
     for name, (row_id, unlisted_at) in known.items():
         if name not in branches and unlisted_at is None:
@@ -406,35 +411,44 @@ def _list_branches(connection: Any, org_id: str, repo_id: str, branches: Sequenc
     return set(branches) != {name for name, (_, unlisted_at) in known.items() if unlisted_at is None}
 
 
-_LOCK_REPOS = "SELECT id FROM hub.core_repo WHERE org_id = %s ORDER BY listed_at, id FOR NO KEY UPDATE"
-"""Lock the organization's repository rows, those of its list and the unlisted ones, in the order in which the reader's
-pass writes their states (`store.listed`) and in a mode that lets the foreign keys of other rows pass."""
+_LOCK_REPOS = "SELECT id FROM hub.core_repo WHERE org_id = %s ORDER BY id FOR NO KEY UPDATE"
+"""Lock the organization's repository rows, those of its list and the unlisted ones, in the order of their IDs, in which
+every writer of several takes them (`agent_hub.pulls.locks`, point 2), and in a mode that lets the foreign keys of other
+rows pass."""
 
 
 def _lock_claims(connection: Any, org_id: str, coordinated: Mapping[Pair, bool]) -> None:
-    """Take the claim locks (`agent_hub.pulls.tasks.lock_claims`) of every repository row of the organization whose
-    `coordinated` this pass may change - a listed or unlisted row of a pair with the other value - in the order of
-    their keys, before the pass changes anything (migration `20261222190503_core_pull_responsible_task`): the trigger
-    of a change of `coordinated` takes the repository's lock, and the close, the reopen and the creation of a task take
-    the locks of several repositories in the order of their keys, so a pass that took them in the order of the list
-    could hold one while it waits for another that such a writer holds, and that writer for the one it holds. A row
-    that keeps its value takes no lock; the trigger's own lock is reentrant.
+    """Take the locks of a pass that changes the list to the pairs of `coordinated`, before it changes anything.
 
-    Before the claim locks it locks the repository rows the pass may write (`_LOCK_REPOS`): the reader's first page
-    holds such a row while it waits for the repository's heads, and the read of a pull request holds the heads while it
-    waits for the claim lock, so a pass that held a claim lock and then asked for the row would close the circle
-    (`agent_hub.pulls.locks`)."""
+    First the repository rows (`_LOCK_REPOS`), where the pass writes one: it unlists a row, lists a pair again or anew,
+    or changes `coordinated`. It writes them in the order of the list, so they are locked before. A pass that finds the
+    list as it is takes no lock.
+
+    Then the claim locks (`agent_hub.pulls.tasks.lock_claims`) of every repository row of the organization whose
+    `coordinated` this pass may change - a listed or unlisted row of a pair with the other value - in the order of
+    their keys (migration `20261222190503_core_pull_responsible_task`): the trigger of a change of `coordinated` takes
+    the repository's lock, and the close, the reopen and the creation of a task take the locks of several repositories
+    in the order of their keys, so a pass that took them in the order of the list could hold one while it waits for
+    another that such a writer holds, and that writer for the one it holds. A row that keeps its value takes no lock;
+    the trigger's own lock is reentrant.
+
+    The rows come before the claim locks: the reader's first page holds such a row while it waits for the repository's
+    heads, and the read of a pull request holds the heads while it waits for the claim lock, so a pass that held a claim
+    lock and then asked for the row would close the circle (`agent_hub.pulls.locks`)."""
     rows = connection.execute(
-        "SELECT id, alias, full_name, coordinated FROM hub.core_repo WHERE org_id = %s", (org_id,)
+        "SELECT id, alias, full_name, coordinated, unlisted_at IS NULL FROM hub.core_repo WHERE org_id = %s", (org_id,)
     ).fetchall()
     changing = [
         row_id
-        for row_id, alias, full_name, now_coordinated in rows
+        for row_id, alias, full_name, now_coordinated, _ in rows
         if (alias, full_name) in coordinated and coordinated[(alias, full_name)] != now_coordinated
     ]
-    if not changing:
+    listed = {(alias, full_name) for _, alias, full_name, _, is_listed in rows if is_listed}
+    if not changing and listed == coordinated.keys():
         return
     connection.execute(_LOCK_REPOS, (org_id,))
+    if not changing:
+        return
     keys = connection.execute(
         "SELECT k FROM (SELECT DISTINCT pg_catalog.hashtextextended('core_pull_claimed:' || id, 0) AS k"
         " FROM hub.core_repo WHERE id = ANY(%s::uuid[])) keys ORDER BY k",
@@ -503,15 +517,19 @@ def write_list(
     )
 
 
-def _tell(org_id: UUID | str, result: SyncResult) -> None:
-    """After the commit of a pass: where it listed or unlisted a branch, whatever its verdict, the organization's pages
-    read the branches again, and the job of the red branches ends the red phases of the ones it unlisted and judges the
-    ones it listed."""
+def _show(connection: Any, org_id: UUID | str, result: SyncResult) -> None:
+    """With the commit of a pass that listed or unlisted a branch, whatever its verdict, the organization's pages read
+    the branches again."""
+    if result.moved:
+        frames.tell_org(connection, UUID(str(org_id)))
+
+
+def _announce(result: SyncResult) -> None:
+    """After the commit of a pass: the job of the red branches ends the red phases of the branches it unlisted and
+    judges the ones it listed."""
     from agent_hub.pulls.redbranch import told  # noqa: PLC0415 - its job imports this module
 
-    if result.moved:
-        frames.send([org_id])
-    told.announce(result.moved)
+    told.announce(result.moved, lists=True)  # a repository that came back has the lists it had
 
 
 def _measured(connection: Any, org_id: UUID | str, result: SyncResult, now: datetime, effects: Effects) -> None:
@@ -540,8 +558,9 @@ def sync_repos(context: Any) -> SyncResult | None:
             now,
             overview_names=_locked_setting(connection, org_id),
         )
+        _show(connection, org_id, result)
         _measured(connection, org_id, result, now, effects)
-    _tell(org_id, result)
+    _announce(result)
     effects.flush()
     _written(org_id, result)
     return result
@@ -605,8 +624,9 @@ def sync_overview(context: Any) -> SyncResult | None:
             now,
             overview_names=names,
         )
+        _show(connection, org_id, result)
         _measured(connection, org_id, result, now, effects)
-    _tell(org_id, result)
+    _announce(result)
     effects.flush()
     _written(org_id, result)
     return result

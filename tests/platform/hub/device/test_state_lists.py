@@ -21,6 +21,7 @@ from agent_hub.device.features import RUN_PLACED, WORK_PLACED
 from agent_hub.device.routes import STATE_SNAPSHOT
 from agent_hub.http import timing
 from agent_runner.sync import ws
+from tests.platform.hub import driver_waits
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.device.test_platform_join import join_entry, offered, post
@@ -28,6 +29,10 @@ from tests.platform.hub.device.varied_state import Varied
 from tests.platform.hub.orgs.support import World
 
 Connection = psycopg.Connection[Any]
+MOST_TRIPS = 24
+"""The most round trips to the database a request of a device with work may take (`driver_waits.round_trips`). Measured:
+21 for the 54 statements of a device with 9 sessions and of one with 45, and 3 more where the read closes a Mac booking
+that passed; the same statements sent one after another take 37 and 40."""
 
 
 @pytest.fixture
@@ -124,6 +129,108 @@ def test_reads_sent_ahead_answer_with_their_own_rows(migrated_db: HubDatabase, s
         assert sent == [numbers] * 2
 
 
+def _one_after_another(connection: Any, asking: Any, _ahead: Any = ()) -> list[Any]:
+    """`kept.rounds` without what it is for: every reader alone, every read on its own and none ahead."""
+    answers = []
+    for reader in asking:
+        given = None
+        try:
+            while True:
+                given = [connection.execute(read.query, read.params).fetchall() for read in reader.send(given)]
+        except StopIteration as end:
+            answers.append(end.value)
+    return answers
+
+
+def _reader(seen: list[list[Any]], *queries: list[Read]) -> kept.Asking[int]:
+    """A reader of one round per list of `queries`; its answer is the number of its rounds."""
+    for reads in queries:
+        seen.append([list(rows) for rows in (yield reads)])
+    return len(queries)
+
+
+def test_readers_in_rounds_share_the_pipeline_of_each_round(
+    migrated_db: HubDatabase, sent: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each round of all readers goes out in one pipeline, with the reads ahead in the first one; each reader gets its
+    own rows, also for a round without a read, and the answers keep the order of the readers. Outside a snapshot the
+    reads ahead are not sent, because nobody could keep them."""
+    pipelines: list[int] = []
+    begin = timing.TimedConnection.pipeline
+
+    def counted(self: Any) -> Any:
+        pipelines.append(len(sent))
+        return begin(self)
+
+    monkeypatch.setattr(timing.TimedConnection, "pipeline", counted)
+    one, two, early = (f"SELECT %s::int + {number}" for number in (0, 10, 20))
+    ahead = [Read(early, (1,))]
+    with timing.TimedConnection.connect(migrated_db.writer_url, cursor_factory=timing.TimedCursor) as connection:
+        first: list[list[Any]] = []
+        second: list[list[Any]] = []
+        with kept.snapshot(connection):
+            readers = [_reader(first, [Read(one, (1,)), Read(one, (2,))], [], [Read(one, (3,))]), _reader(second)]
+            readers.append(_reader(second, [Read(two, (1,))], [Read(two, (2,))], [Read(two, (3,))]))
+            assert kept.rounds(connection, readers, ahead) == [3, 0, 3]
+            assert sent == [early, one, one, two, two, one, two]
+            assert pipelines == [0, 5]  # the round with one read takes none
+            assert first == [[[(1,)], [(2,)]], [], [[(3,)]]]
+            assert second == [[[(11,)]], [[(12,)]], [[(13,)]]]
+            assert kept.rows(connection, ahead[0]) == [(21,)]
+            assert len(sent) == 7
+            assert kept.rounds(connection, [], [Read(early, (2,))]) == []
+            assert kept.rows(connection, Read(early, (2,))) == [(22,)]
+            assert len(sent) == 8
+        sent.clear()
+        assert kept.rounds(connection, [], ahead) == []
+        assert kept.alone(connection, _reader([], [Read(one, (1,))])) == 1
+        assert sent == [one]
+
+
+def test_a_round_trip_is_a_statement_or_a_whole_pipeline(migrated_db: HubDatabase) -> None:
+    """`driver_waits.round_trips`: one per statement and command outside a pipeline, one per pipeline however many
+    statements it holds and however large, and in how many pieces, its results are."""
+    with timing.TimedConnection.connect(migrated_db.writer_url, cursor_factory=timing.TimedCursor) as connection:
+        connection.execute("SELECT 1")
+        for size in (1, 1_000_000):
+            with driver_waits.round_trips() as trips:
+                with connection.pipeline():
+                    cursors = [connection.execute("SELECT repeat('x', %s)", (size,)) for _ in range(20)]
+                assert all(len(cursor.fetchall()[0][0]) == size for cursor in cursors)
+            assert len(trips) == 1, trips
+        with driver_waits.round_trips() as trips:
+            for _ in range(3):
+                connection.execute("SELECT 1").fetchall()
+            connection.rollback()
+        assert len(trips) == 4, trips
+
+
+def test_a_device_with_work_turns_to_the_database_a_few_times(
+    world: World, sent: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reads of the device's sessions go out together round by round: the round trips of a request stay within
+    `MOST_TRIPS`, whatever the number of its organizations and sessions, and the sections beside the sessions are in
+    that number. Sent one after another, as on develop d25a3a67, the same reads take more."""
+    varied = Varied(world)
+    hub = varied.world.hub
+
+    def trips(connection: Connection) -> list[str]:
+        sent.clear()
+        with driver_waits.round_trips() as found:
+            assert answer(connection, hub, varied.runner.id, "platform", hub.clock())["sessions"]
+        return found
+
+    for more in (1, 4):
+        varied.grow(more)
+        with hub.pool.connection() as connection:
+            together = trips(connection)
+            assert len(together) <= MOST_TRIPS, f"{len(together)} round trips for {len(sent)} statements"
+            with monkeypatch.context() as alone:
+                alone.setattr(kept, "rounds", _one_after_another)
+                apart = trips(connection)
+            assert len(apart) > MOST_TRIPS, f"{len(apart)} round trips for {len(sent)} statements"
+
+
 def test_the_state_is_the_one_every_read_would_give(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     """For every device of the scene that holds each kind of record: the same answer with what is read ahead and with
     every query sent by its provider. One of its Mac bookings passed: the state read closes it and leaves it out, also
@@ -139,6 +246,7 @@ def test_the_state_is_the_one_every_read_would_give(world: World, monkeypatch: p
             short = answer(connection, hub, device.id, kind, now)
             with monkeypatch.context() as alone:
                 alone.setattr(kept, "foresee", lambda *_reads: None)  # every read is sent where its provider asks
+                alone.setattr(kept, "rounds", _one_after_another)
                 assert answer(connection, hub, device.id, kind, now) == short, name
             bookings[name] = {booking["booking_id"] for booking in short["mac_bookings"]}
             live = "SELECT id FROM hub.mac_booking WHERE device_id = %s AND state = 'active' AND ends_at > %s"

@@ -241,7 +241,7 @@ def installation_for(config: Any, org_id: Any) -> Installation | None:
 
 
 @dataclass(frozen=True)
-class _Answer:
+class Answer:
     """What the last asks of GitHub said about the installation's repositories, published as one value (`Scope`)."""
 
     installed: frozenset[str] = frozenset()
@@ -262,6 +262,8 @@ class _Answer:
     facts: Mapping[str, Any] = field(default_factory=dict)
     """What the same answer said of each repository beside its name (`Scope.facts`): of one ask with `installed`, so
     the names and the facts never come from two different answers."""
+    facts_on: float | None = None
+    """`answered_on` of the answer that said `facts`: an earlier one where the last answer said none."""
 
 
 @dataclass(frozen=True)
@@ -320,7 +322,7 @@ class Scope:
     """The authorized repositories of one organization's installation (module docstring): what it lists (`refresh`)
     and what its installation reaches (`refresh_installed`), both as last read. Empty until both were read.
     The jobs of several threads refresh and ask one scope, so GitHub's answer is one immutable value with one
-    assignment (`_Answer`), and a decision that asks more than one question takes `seen` once."""
+    assignment (`Answer`), and a decision that asks more than one question takes `seen` once."""
 
     def __init__(
         self,
@@ -330,8 +332,12 @@ class Scope:
         reach: Callable[[], tuple[Any, ...] | None] | None = None,
         clock: Callable[[], float] = time.monotonic,
         wall: Callable[[], float] = time.time,
+        renew: Callable[[], bool] | None = None,
     ) -> None:
         self.org_id = org_id
+        self._renew = renew
+        """Verify the installations again, whatever age the verification in force has (`refresh_installed`, `anew`);
+        whether GitHub said something definite."""
         self._source = installed
         self._reach = reach
         """The source of several installations (ADR-2842), asked in place of `installed`: the repositories and, in the
@@ -340,11 +346,16 @@ class Scope:
         self._clock = clock
         self._wall = wall
         self._listed: frozenset[str] = frozenset()
-        self._answer = _Answer()
+        self._answer = Answer()
         self._lock = threading.Lock()
         """Held only while an ask takes its number or its result is published, never during a request to GitHub."""
         self._asked = 0
         """The number of the newest ask."""
+
+    def answered(self) -> Answer:
+        """The last answer as one value, for a caller that takes more than one part of it: a refresh of another thread
+        between two questions never mixes two answers."""
+        return self._answer
 
     @property
     def answered_on(self) -> float | None:
@@ -408,22 +419,28 @@ class Scope:
         found = None if self._source is None else self._source()
         return None if found is None else (found, False, None)
 
-    def refresh_installed(self) -> frozenset[str]:
+    def refresh_installed(self, *, anew: bool = False) -> bool:
         """Ask GitHub again which repositories the installation reaches when due (never inside a request or a
         transaction): `INSTALLED_SECONDS` after its last answer, `INSTALLED_RETRY_SECONDS` after one that may lack
-        repositories (`_Answer.partial`) and after a failed read, which
+        repositories (`Answer.partial`) and after a failed read, which
         keeps the last answer and is no answer (`known` stays as it was). When two threads ask at once, the result of
         the ask that began later counts, whichever ends first, for the names and for the facts alike: both are put in
-        place together (`_publish`), and a result that is dropped or failed changes neither. The scope after it."""
+        place together (`_publish`), and a result that is dropped or failed changes neither.
+
+        With `anew`, because GitHub told of a change of an installation, it asks at once, after the installations were
+        verified again (`renew`): the permissions in force may be older than the change. False only when GitHub gave no
+        definite answer to that, so the caller asks anew at its next pass."""
+        sourced = self._source is not None or self._reach is not None
+        verified = not anew or self._renew is None or self._renew()
         now = self._clock()
-        if (self._source is not None or self._reach is not None) and self._due(now):
+        if sourced and (anew or self._due(now)):
             asked = self._number()
             found = self._ask()
             if found is None:
                 self._publish(asked, now, None)
-            else:
-                self._publish(asked, now, (found[0], found[1]), facts=found[2])
-        return self.repos
+                return verified and not anew
+            self._publish(asked, now, (found[0], found[1]), facts=found[2])
+        return verified
 
     def _number(self) -> int:
         """The number of an ask that begins now."""
@@ -452,7 +469,7 @@ class Scope:
             if found is None:
                 self._answer = replace(last, failed_at=now, failed_on=wall, failures=last.failures + 1, asked=asked)
                 return
-            self._answer = _Answer(
+            self._answer = Answer(
                 installed=found[0],
                 partial=found[1],
                 installed_at=now,
@@ -461,6 +478,7 @@ class Scope:
                 failures=last.failures,
                 asked=asked,
                 facts=last.facts if facts is None else facts,
+                facts_on=last.facts_on if facts is None else wall,
             )
 
     def set_installed(self, repos: frozenset[str]) -> None:
@@ -849,6 +867,14 @@ def _provider_reach() -> tuple[Any, ...] | None:
     return None if provider is None else provider.reach_answer()
 
 
+def _provider_renew() -> bool:
+    """`DfxAppProvider.renew` of the process's provider; False while its key has not arrived."""
+    from agent_hub.dfx_app import shared  # noqa: PLC0415 - the provider imports this module
+
+    provider = shared.current()
+    return provider is not None and provider.renew()
+
+
 def _shared_reader(config: Any) -> bool:
     """Whether the hub reads through the one App of DFX Agent (`AGENT_HUB_DFX_APP_*` with its organization, ADR-1759
     section 7): the reader App of ADR-1137 is then never configured (no parallel credentials)."""
@@ -866,7 +892,7 @@ def _made(config: Any) -> None:
         if installation is not None:
             _Process.scope = Scope(installation.org_id, InstalledRepositories(installation))
         elif _shared_reader(config):
-            _Process.scope = Scope(str(config.core_repos_org), reach=_provider_reach)
+            _Process.scope = Scope(str(config.core_repos_org), reach=_provider_reach, renew=_provider_renew)
         else:
             _Process.scope = None
         _Process.config = config
