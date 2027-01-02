@@ -102,6 +102,7 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "report_vm_purpose": lambda: OMIT,  # ADR-1836: always provided by the sessions area (`sessions.work_cap`)
     "report_vm_assignment": lambda: OMIT,  # FLEET-ASSIGNMENT: always provided by the sessions area (`work_cap`)
     "report_job_disk": lambda: OMIT,  # JOB-DISK: always provided by the sessions area (`work_cap`)
+    "report_host_cpu": lambda: OMIT,  # HOST-CPU-SPLIT: always provided by the sessions area (`work_cap`)
     "work_start_scope": lambda: OMIT,  # ML-18: always provided by the sessions area (`work_cap`)
     "run_vm_lifetime": lambda: OMIT,  # ADR-1849: always provided by the sessions area (`sessions.run_lifetime`)
     "transition_resets": lambda: OMIT,  # always provided by the sessions area (`sessions.device_state`)

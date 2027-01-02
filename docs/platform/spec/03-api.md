@@ -4996,7 +4996,10 @@ row a reader does not see.
     `load_use` is null while the device never reported a measurement or the measurement has no free figure: a device that reports no disk figures or no container size has none, and the hub never falls back to the CPU and memory alone.
     A measurement recorded after its connection ended has none either when its disk figures are not those of the stored `device.capacity` (ADR-4674).
     What is free (contracts/changes/FLEET-FREE-CAPACITY.md): `load_use.free_pct` = 100 less `load_use.pct`, so it is the stored free figure rounded down to a whole percent.
-    `free_shares` holds the free parts 0 to 1 of the CPU, memory and disk of the device, each 1 less the share of the use the row carries (`cpu_share`, else the CPU of `load`; `mem_share`; `disk_share`), null without that share (`agent_hub.platform.fleet.free_shares`).
+    `free_shares` holds the free parts 0 to 1 of the CPU, memory and disk of the device, each 1 less the share of the use the row carries (`cpu_share`, else the CPU of `load`; `mem_share`; `disk_share`), null without that share and all three null while `stale` is true (`agent_hub.platform.fleet.free_shares`).
+    Every figure of a device that comes from its newest sample is null while `stale` is true (contracts/changes/HOST-CPU-SPLIT.md): `cpu_share`, `cpu_split`, `disk_free_bytes` and `free_shares`.
+    `latest` keeps the old sample with its time, `load`, `load_use` and `memory_use` come from the heartbeat and stay, and the orders `cpu`, `memory` and `disk_use` place such a device with those without a value.
+    `cpu_split` names what used the CPU of the device over the interval of its newest sample: `{vms,platform,rest}` in cores with 4 decimals, `vms` the processes of its VMs, `platform` the runner's own, `rest` the `cpu_ratio` less both and never below 0; null unless the sample is fresh and carries all three figures (`agent_hub.platform.fleet.cpu_split`).
     `free` is the free capacity of the whole platform: `pct` with one decimal place, the start `ts` of its step, the `devices` that reported in it, those `measured` and their `cores`.
     It is the newest computed 300-s step of `GET /v1/platform/fleet/series`, with the same `free_pct` (`agent_hub.platform.fleet_series.newest_free`), so the figure and the last computed point of the chart are one value in the ranges with 300-s steps (`1h`, `5h`, `24h`); the last point of `7d`, `30d` and `90d` averages a longer step and may differ.
     `free.pct` is null while no device was measured in that step, and `free` is null while no step is computed or the newest one ended more than 15 minutes before the build: never 0 or 100 % in place of a measurement.
@@ -5006,7 +5009,8 @@ row a reader does not see.
     A read never counts `usable` (KONZEPT E-101): the build does, and the hub counts it again when an operator changes a device (`agent_hub.platform.fleet.figures_after`).
     `hardware_total` sums the hardware of the listed devices, after the cap (`agent_hub.platform.fleet.hardware_total`): `devices` the listed devices, `cpus` the logical CPUs (`capacity.cpus`) of the `cpus_devices` that reported a count above zero, `memory_total_mib` the installed RAM (`capacity.memory_total_mib`) of the `memory_devices` that reported it.
     `hardware_total` also sums the disk (contracts/changes/FLEET-HARDWARE.md): `disk_total_bytes`, the volume sizes (`disk_limit_bytes` of the newest sample), and `disk_free_bytes`, the free space, both over the `disk_devices`, the listed devices that are online, whose newest sample is not stale and whose `disk_free_bytes` is not null; an offline device or an old sample adds nothing to them.
-    Every device carries `disk_free_bytes`, its newest sample's `disk_limit_bytes` less its `disk_used_bytes`, null exactly when that sample's `disk_share` is null (`agent_hub.platform.fleet.disk_free`).
+    Every device carries `disk_free_bytes`, its newest sample's `disk_limit_bytes` less its `disk_used_bytes`, null exactly when that sample is stale or its `disk_share` is null (`agent_hub.platform.fleet.disk_free`).
+    `hardware_total` also sums the parts of `cpu_split`: `cpu_vms_cores`, `cpu_platform_cores` and `cpu_rest_cores` over the `cpu_split_devices`, the listed devices that are online and whose `cpu_split` is not null.
     A sum of `hardware_total` is null while no listed device reported its figure, and it is never a share.
     `hub_starts` names the hub's own restarts (contracts/changes/FLEET-HUB-STARTS.md, `agent_hub.health.restarts`): `{last_start,starts_1h,starts_24h,unclean_24h,oom_kill}`, counted from the memory of the hub process without a statement, null until the process recorded its start;
     `unclean_24h` counts the starts whose process before ended without its orderly stop, `oom_kill` the kills for memory in the hub's container since its cgroup was created (null where the hub cannot read `memory.events`).
@@ -8359,7 +8363,8 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
     work VM of another device is dropped (`agent_hub.outbox.handlers_metrics`); the optional `assignment` of a `workvm`
     sample (FLEET-ASSIGNMENT: `role`, `executing`, `image`, and `ci` with `check_id`, `check`, `sha` on a VM of role
     `ci` only; named only while the device state carries `report_vm_assignment`) keeps the newest one per work VM and
-    session in `workvm_assignment`, only for a sample kept by these checks
+    session in `workvm_assignment`, only for a sample kept by these checks;
+    the optional `cpu_vm_ratio` and `cpu_platform_ratio` of a `device` sample (HOST-CPU-SPLIT, 08-monitoring.md §1; named only while the device state carries `report_host_cpu`) are refused on a sample of any other kind
 - `item_kind`: `job_memory` **(JOB-TIMELINE)**
   - Body: `{job_id,run_id,workvm_id,session_id,started_at,ended_at,interval_ms,step_ms,peak_bytes,oom_kills,samples,disk?}` (the memory and CPU timeline of one ended job of a work VM, `disk` what its disks did meanwhile, JOB-DISK, named only while the device state carries `report_job_disk`;
     its session runs on the device, or for a CI check's job is a session of an assigned workgroup that registered the pull request, as for a `workvm` sample; no device reports a job of another device's session, since no run is handed, ADR-631, addendum of 2026-12-12)

@@ -727,6 +727,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         "report_vm_purpose": work_cap.REPORT_VM_PURPOSE,
         "report_vm_assignment": work_cap.REPORT_VM_ASSIGNMENT,
         "report_job_disk": work_cap.REPORT_JOB_DISK,
+        "report_host_cpu": work_cap.REPORT_HOST_CPU,
         "work_start_scope": work_cap.WORK_START_SCOPE,
         # ADR-1849: the hard lifetime of a test or CI VM (null while `run_vm_lifetime` is off)
         "run_vm_lifetime": run_lifetime.policy(request.config.features),
@@ -763,6 +764,7 @@ SECTION = Section(
         "report_vm_purpose",
         "report_vm_assignment",
         "report_job_disk",
+        "report_host_cpu",
         "work_start_scope",
         "run_vm_lifetime",
         "test_run_files",

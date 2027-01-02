@@ -1413,6 +1413,30 @@
         "assignment": {
           "$ref": "#/$defs/vm_assignment",
           "description": "FLEET-ASSIGNMENT, entity_kind workvm only (the hub refuses it on any other sample, and a check on a VM whose role is not ci), optional: what the work VM is assigned to now; named only while the device state carries report_vm_assignment, so an older hub never gets it"
+        },
+        "cpu_vm_ratio": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "HOST-CPU-SPLIT, entity_kind device only (the hub refuses a value on any other sample), optional: the CPU the host spent on the processes of all its VMs since the previous sampling round, 1.0 = one core; null in the first round of a runner, where a source gave nothing and on a host that is no Mac; named only while the device state carries report_host_cpu, so an older hub never gets it"
+        },
+        "cpu_platform_ratio": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "HOST-CPU-SPLIT, entity_kind device only, optional: the CPU of the runner's own processes on the host (its service and every process it waited for, the host agents and connections of its VMs, its store) since the previous sampling round, 1.0 = one core; null and named as cpu_vm_ratio"
         }
       },
       "required": [

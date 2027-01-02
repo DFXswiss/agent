@@ -4,10 +4,12 @@
 `samples_of(snapshot, device_id, include)` turns a snapshot into `metric sample` objects
 (`contracts/outbox/objects.json#/$defs/metric_sample`):
 
-- device: CPU from `top`, memory from `vm_stat`/`hw.memsize`, disk from `df`, network from `netstat -ib`, uptime
-  from the boot time; `reachable` true, `state` `active` (`sync_fatal` while pushing is stopped); the free VM memory
-  budget from the capacity; `vm_queue`, the VM start queue of the device's admission (VM-QUEUE), when the
-  snapshot has it.
+- device: CPU from the kernel's tick counters over the time since the round before, memory from
+  `vm_stat`/`hw.memsize`, disk from `statvfs`, network from `netstat -ib`, uptime from the boot time; `reachable` true,
+  `state` `active` (`sync_fatal` while pushing is stopped); the free VM memory budget from the capacity; `vm_queue`, the
+  VM start queue of the device's admission (VM-QUEUE), when the snapshot has it; `cpu_vm_ratio` and
+  `cpu_platform_ratio`, the cores of the VM processes and of the platform's own (`metrics.hostcpu`), null while not
+  measured, only while the hub takes them (`report_host_cpu`, contracts/changes/HOST-CPU-SPLIT.md).
 - vm: CPU (guest delta or VZ `%cpu`), host physical footprint (VZ and hostagent) / configured memory, disk file
   blocks / disk size, hostagent bytes, VZ elapsed time, configured vCPUs (`cpus`); `reachable` = the guest answered;
   `state` = the VM state, `broken` for a VM set aside after a failed restart (`runner.vm_broken`, HOT-34); memory
@@ -203,6 +205,11 @@ def samples_of(snapshot: Snapshot, device_id: str, sessions: Iterable[SessionEnt
             host_work_avail_bytes=None if values.work is None else values.work.avail_bytes,
             free_mem_bytes=max(capacity.budget_mib - capacity.used_mib, 0) * MIB,
             **({} if snapshot.vm_queue is None else {"vm_queue": snapshot.vm_queue}),
+            **(
+                {"cpu_vm_ratio": values.cpu_vm_ratio, "cpu_platform_ratio": values.cpu_platform_ratio}
+                if device.reports_host_cpu
+                else {}
+            ),
         )
     ]
     for vm in snapshot.vms:

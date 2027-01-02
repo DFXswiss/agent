@@ -579,7 +579,7 @@ def test_the_devices_that_starts_wait_for_come_by_their_oldest_wait() -> None:
             **{"online": True, "pause": None, "capacity_low": False, "latest": None, "cpu_share": None},
             **{"group_counts": {}, "active": {"sessions": 0, "vms": 0}, "status": {"state": "online", "reasons": []}},
             **{"load_use": None, "work_starts": None if at is None else {"waiting": 1, "oldest_since": at}},
-            **{"owner_org": None, "org_ids": []},
+            **{"owner_org": None, "org_ids": [], "stale": True},
         }
         for number, at in enumerate(since)
     ]
@@ -591,6 +591,16 @@ def test_the_devices_that_starts_wait_for_come_by_their_oldest_wait() -> None:
     assert wanted is not None
     found = json.loads(fleet_pages.cut(fleet_pages.View(index, None), wanted, set(), {}))
     assert ([item["device_id"][-1] for item in found["waiting"]], found["waiting_total"]) == (["2"], 2)
+
+
+def test_a_stale_sample_orders_as_no_value() -> None:
+    """HOST-CPU-SPLIT: the orders by memory and disk read the sample itself; a stale one counts as none, as the null
+    `cpu_share` of its row does in the order by CPU."""
+    sample = {"mem_used_bytes": 3, "mem_limit_bytes": 4, "disk_used_bytes": 1, "disk_limit_bytes": 4}
+    device: dict[str, Any] = {"latest": sample, "stale": False}
+    assert [fleet_pages.SORTS[sort][0](device) for sort in ("memory", "disk_use")] == [(0.75,), (0.25,)]
+    device["stale"] = True
+    assert [fleet_pages.SORTS[sort][0](device) for sort in ("memory", "disk_use")] == [(-1.0,), (-1.0,)]
 
 
 def _estate() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -1111,7 +1121,7 @@ def test_a_build_between_two_pages_by_name_moves_no_device(direction: str) -> No
                 **{"device_id": f"0190f000-0000-7000-8000-00000000000{number}", "host_name": name, "kind": "org"},
                 **{"state": "active", "online": True, "pause": None, "capacity_low": False, "latest": None},
                 **{"cpu_share": None, "group_counts": {}, "active": {"sessions": 0, "vms": 0}, "load_use": None},
-                **{"status": {"state": "online", "reasons": []}, "owner_org": None, "org_ids": []},
+                **{"status": {"state": "online", "reasons": []}, "owner_org": None, "org_ids": [], "stale": True},
             }
             for number, name in names.items()
         ]

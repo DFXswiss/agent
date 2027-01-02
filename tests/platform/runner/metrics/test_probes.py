@@ -15,8 +15,8 @@ import pytest
 from agent_runner import spawner
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestUnreachable
-from agent_runner.metrics import device, probes, vm
-from agent_runner.metrics.parsers import ProbeError
+from agent_runner.metrics import device, hostcpu, probes, vm
+from agent_runner.metrics.parsers import ProbeError, Process, ProcessStat
 from agent_runner.metrics.probes import Tools
 from agent_runner.vm.lima import Instance
 
@@ -93,11 +93,11 @@ def recorded_volume(path: str) -> SimpleNamespace:
 
 
 def test_device_sample_from_recorded_output(fake_run: FakeRun) -> None:
-    values = asyncio.run(
-        device.sample(tools(fake_run, statvfs=recorded_volume, is_mount=lambda _p: False), {"LIMA_HOME": "/lima"}, WALL)
-    )
+    use = tools(fake_run, statvfs=recorded_volume, is_mount=lambda _p: False)
+    host = hostcpu.Values(busy=0.2117, vms=1.5, platform=0.25, read=True)
+    values = asyncio.run(device.sample(use, {"LIMA_HOME": "/lima"}, WALL, host))
     assert values == device.DeviceValues(
-        cpu_ratio=round((100 - 78.83) / 100 * 10, 4),
+        cpu_ratio=2.117,  # the busy share of all 10 cores
         mem_used_bytes=(983563 - 838 + 163533 + 343534) * 16384,  # app memory + wired + compressor (ADR-953)
         mem_total_bytes=34359738368,
         disk_used_bytes=(971298980 - 120000000) * 1024,  # total less available (#1909), not df's `Used`
@@ -107,11 +107,23 @@ def test_device_sample_from_recorded_output(fake_run: FakeRun) -> None:
         uptime_seconds=3600,
         ok=True,
         disk_avail_bytes=120000000 * 1024,
+        cpu_vm_ratio=1.5,
+        cpu_platform_ratio=0.25,
     )
-    # the volume is read with `statvfs`, on macOS and Linux alike (#1865): no `df` any more
+    # the volume is read with `statvfs`, on macOS and Linux alike (#1865): no `df` any more, and no `top` for the CPU
     assert sorted(fake_run.calls) == sorted(
-        [list(device.SYSCTL_ARGV), list(device.TOP_ARGV), list(device.VM_STAT_ARGV), list(device.NETSTAT_ARGV)]
+        [list(device.SYSCTL_ARGV), list(device.VM_STAT_ARGV), list(device.NETSTAT_ARGV)]
     )
+
+
+def test_a_first_round_has_no_cpu_and_no_failed_probe_and_unread_counters_are_one(fake_run: FakeRun) -> None:
+    use = tools(fake_run, statvfs=recorded_volume, is_mount=lambda _p: False)
+    first, unread = (
+        asyncio.run(device.sample(use, {"LIMA_HOME": "/lima"}, WALL, host))
+        for host in (hostcpu.Values(None, None, None, True), hostcpu.UNREAD)
+    )
+    assert (first.cpu_ratio, first.cpu_vm_ratio, first.cpu_platform_ratio, first.ok) == (None, None, None, True)
+    assert (unread.cpu_ratio, unread.ok) == (None, False)
 
 
 def test_used_is_total_less_available_never_total_less_free() -> None:
@@ -162,8 +174,9 @@ def test_a_work_volume_with_a_limit_of_its_own_is_reported_apart(fake_run: FakeR
 
 def test_device_sample_with_failing_probes(fake_run: FakeRun) -> None:
     fake_run.answers["sysctl"] = (1, "sysctl: unknown oid 'kern.boottime'\n")
-    values = asyncio.run(device.sample(tools(fake_run, statvfs=lambda _p: (_ for _ in ()).throw(OSError())), {}, WALL))
-    assert values.ok is False
+    use = tools(fake_run, statvfs=lambda _p: (_ for _ in ()).throw(OSError()))
+    values = asyncio.run(device.sample(use, {}, WALL, hostcpu.Values(0.5, 1.0, 1.0, True)))
+    assert values.ok is False  # without the number of cores the share is no figure either
     assert (values.cpu_ratio, values.mem_total_bytes, values.uptime_seconds, values.disk_used_bytes) == (
         None,
         None,
@@ -242,6 +255,17 @@ def test_host_values_of_running_instances(tmp_path: Path) -> None:
     assert run.calls[1] == ["/bin/ps", "-o", "pid=,%cpu=,rss=,etime=", "-p", "92989,92995"]
     assert run.calls[2] == ["/usr/bin/top", "-l", "1", "-stats", "pid,mem", "-pid", "92989", "-pid", "92995"]
     assert run.calls[3] == list(vm.NETTOP_ARGV)
+
+
+def test_host_values_take_the_table_of_the_round_instead_of_their_own_ps(tmp_path: Path) -> None:
+    one = instance(tmp_path, "wp-test-arp-1")
+    table = {92995: Process(1, ProcessStat(37.5, 0, 93882), 12.0, "vz"), 1: Process(0, ProcessStat(1, 0, 9), 1.0, "")}
+    run = FakeRun(answers_for(one))
+    found = asyncio.run(vm.host_values(tools(run), [one], table))["wp-test-arp-1"]
+    assert (found.vz_pid, found.cpu_ratio, found.uptime_seconds) == (92995, 0.375, 93882)
+    assert [call[0] for call in run.calls] == ["/usr/sbin/lsof", "/usr/bin/top", "/usr/bin/nettop"]
+    gone = asyncio.run(vm.host_values(tools(run), [one], {}))["wp-test-arp-1"]
+    assert (gone.cpu_ratio, gone.uptime_seconds) == (None, None)
 
 
 def test_the_memory_of_a_vm_is_its_footprint_never_its_rss(tmp_path: Path) -> None:

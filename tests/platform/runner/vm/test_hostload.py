@@ -39,6 +39,17 @@ def test_the_cpu_use_is_the_busy_share_between_two_readings() -> None:
     assert hostload.busy_pct(before, CpuTicks(idle=3000, total=5000)) is None
 
 
+def test_the_ticks_between_two_readings_are_busy_and_all() -> None:
+    before = CpuTicks(idle=1000, total=4000)
+    assert hostload.moved(before, CpuTicks(idle=1600, total=5000)) == (400, 1000)
+    assert hostload.moved(before, before) is None
+
+
+def test_the_reader_of_the_counters_is_the_one_of_the_host() -> None:
+    assert isinstance(hostload.cpu_reader("darwin"), MachCpu)
+    assert hostload.cpu_reader("linux") is hostload.proc_cpu
+
+
 def test_the_mach_counters_wrap_at_32_bits() -> None:
     wrap = hostload.MACH_WRAP
     before = CpuTicks(idle=wrap - 100, total=wrap - 400, wrap=wrap)

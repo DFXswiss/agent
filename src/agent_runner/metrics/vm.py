@@ -6,7 +6,8 @@ Host side, four commands for all instances together (so the cost does not grow w
 - `lsof -F pn <dir>/disk ...`: the processes holding each instance's disk file; the VZ process is the holder that is
   not the hostagent (`<dir>/ha.pid`). `lsof` exits 1 when one of the files has no holder; its output still counts.
 - `ps -o pid=,%cpu=,rss=,etime= -p <VZ and hostagent PIDs>`: `cpu_ratio` = VZ `%cpu` / 100 (1.0 = one core),
-  `uptime_seconds` = VZ elapsed time. `ps` exits 1 when one PID is gone; the others still count.
+  `uptime_seconds` = VZ elapsed time. `ps` exits 1 when one PID is gone; the others still count. On a Mac the sampler
+  hands in the round's table of all processes (`agent_runner.metrics.hostcpu`) and this `ps` does not run.
 - `top -l 1 -stats pid,mem -pid <VZ PID> -pid <hostagent PID> ...`: `memory_bytes` = physical footprint of the VZ
   process + that of the hostagent (`phys_footprint`, what the VM really costs the device). Not the resident set size:
   the RSS of a VZ process keeps every guest page it touched once and showed a VM of 8 GiB at 15.3 GiB while its
@@ -26,13 +27,13 @@ from __future__ import annotations
 
 import asyncio
 import os
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.metrics import guestdisk, parsers
-from agent_runner.metrics.parsers import GuestMetrics, ProbeError
+from agent_runner.metrics.parsers import GuestMetrics, ProbeError, Process, ProcessStat
 from agent_runner.metrics.probes import LSOF, NETTOP, PS, TOP, Tools, probe
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.lima import Instance
@@ -89,10 +90,12 @@ def _allocated(tools: Tools, path: str) -> tuple[int | None, str]:
         return None, guestdisk.HOST_FAILED
 
 
-async def host_values(tools: Tools, instances: Sequence[Instance]) -> dict[str, HostVm]:
+async def host_values(
+    tools: Tools, instances: Sequence[Instance], table: Mapping[int, Process] | None = None
+) -> dict[str, HostVm]:
     """Host-side values of the `instances`, by Lima name: of a running one every value, of one that does not run only
     its disk file (#1865: a stopped VM keeps its disk, which the device still holds; no process value is made up for
-    it)."""
+    it). With the round's process `table` (`hostcpu.PS_ARGV`) no `ps` of its own runs."""
     stopped = {
         instance.name: _stopped(await tools.blocking(_allocated, tools, _disk(instance)))
         for instance in instances
@@ -108,11 +111,12 @@ async def host_values(tools: Tools, instances: Sequence[Instance]) -> dict[str, 
         pids = [pid for pid in (holders or {}).get(_disk(instance), []) if pid != agents[instance.name]]
         vz[instance.name] = pids[0] if pids else None
     wanted = [pid for pid in [*vz.values(), *agents.values()] if pid is not None]
-    stats = (
-        await probe(tools, (PS, "-o", PS_FORMAT, "-p", parsers.pids_text(wanted)), parsers.parse_ps, ANY_EXIT_0_1)
-        if wanted
-        else None
-    ) or {}
+    stats: Mapping[int, ProcessStat] = {}
+    if table is not None:
+        stats = {pid: table[pid].stat for pid in wanted if pid in table}
+    elif wanted:
+        argv = (PS, "-o", PS_FORMAT, "-p", parsers.pids_text(wanted))
+        stats = await probe(tools, argv, parsers.parse_ps, ANY_EXIT_0_1) or {}
     footprints = (await probe(tools, top_argv(wanted), parsers.parse_top_mem) if wanted else None) or {}
     traffic = (await probe(tools, NETTOP_ARGV, parsers.parse_nettop) if any(agents.values()) else None) or {}
     found: dict[str, HostVm] = {}

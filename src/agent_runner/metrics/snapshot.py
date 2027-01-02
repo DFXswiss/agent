@@ -61,6 +61,8 @@ class DeviceEntry:
     """Threads of the daemon process (`threads.count`); None when not measured."""
     memory_bytes: int | None = None
     """Memory the daemon process costs its device now (`procmem.memory_bytes`); None when not measured."""
+    reports_host_cpu: bool = False
+    """The hub takes the split of the device's CPU in its sample (`work_cap.reports_host_cpu`)."""
 
 
 @dataclass(frozen=True)

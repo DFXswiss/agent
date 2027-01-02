@@ -16,12 +16,13 @@ VM memory inside the VM (MemAvailable, PSI, OOM kills, swap) comes from the gues
 when a VM enters an alarm. The free disk inside a workgroup VM comes from the same answer; one `vmdisk.Watch` judges it
 against `VM_DISK_FREE_MIN_MIB` and logs `runner.alert vm_disk_low` when a VM falls below it (ADR-539). VM CPU: the
 guest's `cpu_usage_usec` delta (exact, 1.0 = one core) when two answers exist, else the VZ process' `%cpu` from
-`ps`. Uptime: the VZ process' elapsed time, else the guest's uptime. CPU health (CPU-HEALTH,
-`agent_runner.metrics.cpu`) for every VM that must answer its probe: the busy share of the guest's vCPUs between this
-and the previous answer of the same VM (`self.cpu`, workgroup VMs and work VMs alike; a work VM also the share of its
-job limit), its CPU pressure and load; a VM that did not answer is `unavailable`, never 0. A sink that fails is logged
-(`runner.metrics textfile_failed|outbox_failed error=<type>`) and the round still counts; nothing here depends on the
-hub being reachable.
+`ps`. Uptime: the VZ process' elapsed time, else the guest's uptime. Device CPU: the mean since the round before, with
+the part of the VM processes and of the platform's own (`agent_runner.metrics.hostcpu`, `self.host_cpu`). CPU health
+(CPU-HEALTH, `agent_runner.metrics.cpu`) for every VM that must answer its probe: the busy share of the guest's vCPUs
+between this and the previous answer of the same VM (`self.cpu`, workgroup VMs and work VMs alike; a work VM also the
+share of its job limit), its CPU pressure and load; a VM that did not answer is `unavailable`, never 0. A sink that
+fails is logged (`runner.metrics textfile_failed|outbox_failed error=<type>`) and the round still counts; nothing here
+depends on the hub being reachable.
 """
 
 from __future__ import annotations
@@ -37,9 +38,9 @@ from typing import Any
 from agent_runner import admission, procmem, threads
 from agent_runner.github import client as github_client
 from agent_runner.github.quota import Sample
-from agent_runner.metrics import counters, cpu, device, guestdisk, memory, outbox, textfile, vm, vmdisk, workvm
-from agent_runner.metrics.parsers import GuestMetrics
-from agent_runner.metrics.probes import Tools
+from agent_runner.metrics import counters, cpu, device, guestdisk, hostcpu, memory, outbox, textfile, vm, vmdisk, workvm
+from agent_runner.metrics.parsers import GuestMetrics, Process, parse_processes
+from agent_runner.metrics.probes import Tools, probe
 from agent_runner.metrics.session import SessionEntry, SessionTracker, session_rows
 from agent_runner.metrics.snapshot import PROBED_STATES, DeviceEntry, Snapshot, VmEntry
 from agent_runner.quota import need
@@ -53,6 +54,7 @@ from agent_runner.vm import records as vm_records
 from agent_runner.vm.lima import Instance, LimaError
 from agent_runner.vm.records import VmRow
 from agent_runner.vm.tasks import manager_for
+from agent_runner.workvm import work_cap
 
 MIB = 1024 * 1024
 USEC = 1_000_000
@@ -95,6 +97,7 @@ class Sampler:
         self.sink = outbox.OutboxSink()
         self.vm_cpu: dict[str, tuple[int, float]] = {}
         self.cpu = cpu.Tracker()
+        self.host_cpu = hostcpu.HostCpu()
         self.final_sent: set[str] = set()
         self.memory = memory.Watch(self._clock, self.runner_line)
         self.disk = vmdisk.Watch(self.runner_line)
@@ -184,6 +187,17 @@ class Sampler:
             for entry in entries
         )
 
+    async def _reading(self, reads: Any) -> hostcpu.Reading:
+        """The cumulative CPU counters of this round (`metrics.hostcpu`), the ones of this process together right after
+        the process table."""
+        table: dict[int, Process] | None = None
+        backend: int | None = None
+        if self.tools.mac:
+            async with reads.connection() as conn:
+                backend = conn.info.backend_pid
+            table = await probe(self.tools, hostcpu.PS_ARGV, parse_processes)
+        return hostcpu.Reading(self._clock(), self.tools.cpu_ticks(), self.host_cpu.usage(), table, backend)
+
     async def snapshot(self) -> Snapshot:
         context = self.context
         wall = self.wall()
@@ -199,9 +213,10 @@ class Sampler:
             if row.state in PROBED_STATES and row.lima_name in instances and instances[row.lima_name].running
         ]
         own = [instances[row.lima_name] for row in rows if row.lima_name in instances]
+        reading = await self._reading(reads)
         values, host, answers = await asyncio.gather(
-            device.sample(self.tools, context.host.env, wall),
-            vm.host_values(self.tools, own),
+            device.sample(self.tools, context.host.env, wall, self.host_cpu.measure(reading)),
+            vm.host_values(self.tools, own, reading.processes),
             asyncio.gather(*(vm.guest_metrics(manager, row) for row in probed)),
         )
         clock = context.host.clock()
@@ -250,6 +265,7 @@ class Sampler:
             vms_broken=len(broken),
             threads=threads.count(),
             memory_bytes=procmem.memory_bytes(),
+            reports_host_cpu=work_cap.reports_host_cpu(manager.env.desired()),
         )
         return Snapshot(
             wall=wall,

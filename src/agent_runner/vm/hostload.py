@@ -74,16 +74,27 @@ def percent(part: int, whole: int) -> int:
     return min(FULL, max(0, (2 * FULL * part + whole) // (2 * whole)))
 
 
-def busy_pct(before: CpuTicks, now: CpuTicks) -> int | None:
-    """The busy share of all cores between two readings in whole percent; None when the counters went backwards, did
-    not move or moved less in total than in idle (no measurement)."""
+def moved(before: CpuTicks, now: CpuTicks) -> tuple[int, int] | None:
+    """The busy ticks and all ticks between two readings; None when the counters went backwards, did not move or moved
+    less in total than in idle (no measurement)."""
     if now.wrap is None:
         idle, total = now.idle - before.idle, now.total - before.total
     else:
         idle, total = (now.idle - before.idle) % now.wrap, (now.total - before.total) % now.wrap
     if total <= 0 or not 0 <= idle <= total:
         return None
-    return percent(total - idle, total)
+    return total - idle, total
+
+
+def busy_pct(before: CpuTicks, now: CpuTicks) -> int | None:
+    """The busy share of all cores between two readings in whole percent; None without a measurement (`moved`)."""
+    found = moved(before, now)
+    return None if found is None else percent(*found)
+
+
+def cpu_reader(platform: str = sys.platform) -> Callable[[], CpuTicks | None]:
+    """The reading of the CPU tick counters on this host: Mach on macOS, `/proc/stat` elsewhere."""
+    return MachCpu() if platform == "darwin" else proc_cpu
 
 
 def parse_proc_stat(text: str) -> CpuTicks | None:
@@ -192,7 +203,7 @@ class HostLoad:
         platform: str = sys.platform,
     ) -> None:
         mac = platform == "darwin"
-        self.cpu = cpu if cpu is not None else (MachCpu() if mac else proc_cpu)
+        self.cpu = cpu if cpu is not None else cpu_reader(platform)
         self.memory = memory if memory is not None else (_no_memory if mac else proc_memory)
         self.previous: CpuTicks | None = None
 

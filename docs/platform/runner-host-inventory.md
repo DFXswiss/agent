@@ -148,7 +148,7 @@ Pull request #2031 (ML-02, merged, `develop` 3f911fe) removes every launchd limi
 | Self-check | `selfcheck/check.py` `PROBE_S`, `TRUE` | every 15 s, starts `/usr/bin/true` to probe process creation | launcher health by its own counters (L2, L3) |
 | CPU sample of the admission | `admission.py` `CPU_SAMPLE_S`, `TOP_ARGV` | `top -l 2` at most every 5 s while a start or the heartbeat asks | launcher report by `host_statistics` (ADR-2020 section 3, no process) |
 | Dedicated Macs round | `mac/tasks.py` `INTERVAL` | every 30 s, idle and erase passes over SSH | hub (WP-05), owner (O-2020-4) |
-| Metrics sampler | `metrics/tasks.py` `INTERVAL_S`, `metrics/probes.py` | every 15 seconds, `top` twice, `vm_stat`, `df`, `netstat`, `sysctl`, `lsof`, `ps`, `nettop` | launcher report by `sysctl` and `host_statistics` (ADR-2020 section 3, no process) |
+| Metrics sampler | `metrics/tasks.py` `INTERVAL_S`, `metrics/probes.py` | every 15 seconds, `ps` (all processes), `vm_stat`, `netstat`, `sysctl`, and with VMs `lsof`, `top`, `nettop`; the CPU ticks by `host_statistics` in the daemon, no process | launcher report by `sysctl` and `host_statistics` (ADR-2020 section 3, no process) |
 | Volume look | `workvm/manager.py` `VOLUME_POLL`, `volume_pass`, 13-work-vm.md section 6.1 | every minute, every 10 seconds while away, `diskutil list` | launcher report (statfs, no process) |
 | Supervisor rounds | `supervisor.py`, the 44 tasks | their own periods inside the runner | by class (Processes and daemons) |
 | Heartbeat | `sync/`, E-71 | every 15 seconds with the load | launcher report (section 3 point 4) |

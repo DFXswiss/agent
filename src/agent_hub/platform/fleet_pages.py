@@ -737,8 +737,9 @@ def _share(value: float | None) -> tuple[float]:
 
 def _used(device: dict[str, Any], what: str) -> tuple[float]:
     """The share of its memory (`mem`) or disk in use, as the device's newest sample names it (`mem_share`), worked out
-    from its values: the sample the build holds names no share (`fleet.Latest`)."""
-    latest = fleet.view(device["latest"])
+    from its values: the sample the build holds names no share (`fleet.Latest`). A stale sample gives none, as its
+    `cpu_share` is null (contracts/changes/HOST-CPU-SPLIT.md)."""
+    latest = None if device["stale"] else fleet.view(device["latest"])
     return _share(None if latest is None else share(latest[f"{what}_used_bytes"], latest[f"{what}_limit_bytes"]))
 
 

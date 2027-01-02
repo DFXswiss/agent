@@ -49,6 +49,9 @@ sample (contracts/changes/FLEET-ASSIGNMENT.md); the runner names it only while t
 REPORT_JOB_DISK = True
 """The value of `report_job_disk` in every device state of this hub: it takes the `disk` of an item `job_memory`
 (contracts/changes/JOB-DISK.md); the runner asks its work VMs for it only while the field is there."""
+REPORT_HOST_CPU = True
+"""The value of `report_host_cpu` in every device state of this hub: it takes `cpu_vm_ratio` and `cpu_platform_ratio` of
+a device sample (contracts/changes/HOST-CPU-SPLIT.md); the runner names them only while the field is there."""
 WORK_START_SCOPE = True
 """The value of `work_start_scope` in every device state of this hub: it takes the `scope` of a work start and names it
 in `work_placements` (contracts/changes/ML-18-PLACED-VM-SCOPE.md); the runner names it only while the field is there."""

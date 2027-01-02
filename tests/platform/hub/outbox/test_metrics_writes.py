@@ -141,7 +141,7 @@ def test_every_column_and_its_edge_values_are_stored_alike(outbox: Outbox, write
         sample("workvm", "wvm-0000f002", ts, session_id=session, **bare, mem_state="ok", mem_alarms=[]),
         sample("workvm", "wvm-0000f003", ts, session_id=session, cpu_ratio=None, mem_used_bytes=None),
         sample("vm", vm, ts, cpus=1, **bare, mem_state="tight", mem_alarms=["pressure"]),
-        sample("device", outbox.device.id, ts, free_mem_bytes=MAX_COUNT),
+        sample("device", outbox.device.id, ts, free_mem_bytes=MAX_COUNT, cpu_vm_ratio=2.25, cpu_platform_ratio=0),
         sample("session", session, ts, state="idle"),
         # the same key again with other values: the first one is kept
         sample("workvm", "wvm-0000f001", ts, session_id=session, cpu_ratio=0.5, state="running"),
@@ -164,6 +164,10 @@ def test_every_column_and_its_edge_values_are_stored_alike(outbox: Outbox, write
         " WHERE entity_id = 'wvm-0000f001'"
     )
     assert stored == [(0.0, ["reserve", "pressure", "oom"], 1024, "deleted", False)]
+    split = outbox.desk.rows(
+        "SELECT entity_kind, cpu_vm_ratio, cpu_platform_ratio FROM hub.metric_sample WHERE cpu_vm_ratio IS NOT NULL"
+    )
+    assert split == [("device", 2.25, 0.0)]
     alarms = outbox.desk.rows("SELECT entity_id, mem_alarms FROM hub.metric_sample WHERE entity_kind <> 'device'")
     assert sorted(map(str, alarms)) == sorted(
         map(
@@ -222,7 +226,8 @@ def test_random_items_are_stored_alike(outbox: Outbox, writes: Writes) -> None:
             elif kind == "vm":
                 one = sample("vm", pick.choice(vms), ts, **values, **pick.choice([{}, {"cpus": 2}]))
             elif kind == "device":
-                one = sample("device", outbox.device.id, ts, **values)
+                split = {"cpu_vm_ratio": pick.choice([None, 0.0, 3.5]), "cpu_platform_ratio": pick.choice([None, 0.25])}
+                one = sample("device", outbox.device.id, ts, **values, **pick.choice([{}, split]))
             else:
                 one = sample("session", session, ts, **values)
             samples.append(one)

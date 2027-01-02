@@ -79,6 +79,11 @@
       },
       "stale": false,
       "cpu_share": 0.25,
+      "cpu_split": {
+        "vms": 4.5,
+        "platform": 2.0,
+        "rest": 2.5
+      },
       "free_shares": {
         "cpu": 0.75,
         "memory": 0.75,
@@ -278,7 +283,11 @@
     "pool_ready": 0,
     "disk_total_bytes": 8000,
     "disk_free_bytes": 6000,
-    "disk_devices": 1
+    "disk_devices": 1,
+    "cpu_vms_cores": 4.5,
+    "cpu_platform_cores": 2.0,
+    "cpu_rest_cores": 2.5,
+    "cpu_split_devices": 1
   },
   "devices_truncated": true,
   "vms_truncated": true,

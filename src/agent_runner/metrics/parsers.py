@@ -7,11 +7,12 @@ those of macOS 27 on the runner device (fixtures under `tests/platform/runner/me
 | Command | Parser | Result |
 |---|---|---|
 | `sysctl -n hw.memsize hw.ncpu kern.boottime` | `parse_sysctl` | memory bytes, CPU count, boot time (epoch seconds) |
-| `top -l 2 -n 0 -s 1` | `parse_top_idle` | idle percent of the last sample (the first one is since boot) |
+| `top -l 2 -n 0 -s 1` | `parse_top_idle` | idle percent of the last sample (the first one is since boot); the admission's probe alone |
 | `vm_stat` | `parse_vm_stat` | used bytes: anonymous - purgeable + wired + occupied by the compressor |
 | `netstat -ib` | `parse_netstat` | received/transmitted bytes of the active interfaces |
 | `lsof -F pn <file>...` | `parse_lsof` | the processes holding each file |
 | `ps -o pid=,%cpu=,rss=,etime= -p <pids>` | `parse_ps` | `ProcessStat` per PID |
+| `ps -axww -o pid=,ppid=,%cpu=,rss=,etime=,time=,args=` | `parse_processes` | `Process` per PID, of every account |
 | `top -l 1 -stats pid,mem -pid <pid> ...` | `parse_top_mem` | physical footprint bytes per PID (`phys_footprint`) |
 | `nettop -P -L 1 -x -J bytes_in,bytes_out` | `parse_nettop` | received/transmitted bytes per PID |
 | guest `GET /v1/metrics` | `parse_guest_metrics` | `GuestMetrics` (the guest is untrusted, 00-overview.md B4) |
@@ -54,6 +55,7 @@ _IDLE_RE = re.compile(r"^CPU usage: [0-9.]+% user, [0-9.]+% sys, ([0-9.]+)% idle
 _PAGE_SIZE_RE = re.compile(r"\(page size of (\d+) bytes\)")
 _VM_STAT_RE = re.compile(r'^"?([A-Za-z -]+?)"?:\s+(\d+)\.$')
 _ETIME_RE = re.compile(r"^(?:(?:(\d+)-)?(\d{1,2}):)?(\d{1,2}):(\d{2})$")
+_CPU_TIME_RE = re.compile(r"^(?:(?:(\d+)-)?(\d+):)?(\d+):(\d{2}(?:[.,]\d+)?)$")
 _NETTOP_RE = re.compile(r"^.+\.(\d+),(\d+),(\d+),?$")
 _MEM_RE = re.compile(r"^(\d+(?:\.\d+)?)([BKMGT]?)[+-]?$")
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -229,6 +231,42 @@ def parse_ps(text: str) -> dict[int, ProcessStat]:
         if not 0 <= cpu < math.inf:
             raise ProbeError("ps")
         found[_int(parts[0])] = ProcessStat(cpu, _int(parts[2]) * KIB, parse_etime(parts[3]))
+    return found
+
+
+def parse_cpu_time(text: str) -> float:
+    """Seconds of a `ps` CPU time: `minutes:seconds.hundredths` (macOS) or `[dd-]hh:mm:ss` (Linux)."""
+    match = _CPU_TIME_RE.match(text)
+    if match is None:
+        raise ProbeError("time")
+    days, hours, minutes, seconds = (float(group.replace(",", ".")) if group else 0.0 for group in match.groups())
+    return ((days * 24 + hours) * 60 + minutes) * 60 + seconds
+
+
+@dataclass(frozen=True)
+class Process:
+    parent: int
+    stat: ProcessStat
+    cpu_seconds: float
+    args: str
+
+
+def parse_processes(text: str) -> dict[int, Process]:
+    """Every process of `ps -axww -o pid=,ppid=,%cpu=,rss=,etime=,time=,args=`. A process for which the kernel gives
+    no time (`-`) is left out; any other unknown line refuses the whole output."""
+    found: dict[int, Process] = {}
+    for line in text.splitlines():
+        parts = line.split(None, 6)
+        if not parts:
+            continue
+        if len(parts) < 6:
+            raise ProbeError("ps")
+        if "-" in (parts[4], parts[5]):
+            continue
+        [(pid, stat)] = parse_ps(" ".join((parts[0], *parts[2:5]))).items()
+        found[pid] = Process(_int(parts[1]), stat, parse_cpu_time(parts[5]), parts[6] if len(parts) > 6 else "")
+    if not found:
+        raise ProbeError("ps")
     return found
 
 

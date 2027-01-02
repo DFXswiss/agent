@@ -41,7 +41,8 @@ out of `devices`, `vms`, `orgs`, `summary` and `hardware_total` alike, so it cou
   device, its own name for display, `agent_hub.device.host_name`, ADR-3033; absent while none is known and always for
   an org device), the newest device sample (`latest`) and
   `stale` (no sample or older than 60 s, `agent_hub.monitoring.read`), `cpu_share` (`cpu_ratio` of that sample over
-  the CPUs, null without both or above 100 %), `group_counts` (its listed VMs per group) and `active` (the work its
+  the CPUs, null without both, above 100 % or while the sample is stale), `cpu_split` (the cores of that sample by what
+  used them, `cpu_split`; null without its parts or while it is stale), `group_counts` (its listed VMs per group) and `active` (the work its
   listed VMs carry now, `active_of`: `sessions`, the occupying sessions of its active agent VMs, and `vms`, its active
   agent and work VMs; a pool, stopped, broken or stale VM is inventory, never active work), `name_number` (its number
   among the devices of the same name, `name_numbers`), `storage_notice` (`agent_hub.vmswitch.held`: the stopped VMs a
@@ -93,9 +94,11 @@ out of `devices`, `vms`, `orgs`, `summary` and `hardware_total` alike, so it cou
   (`capacity.memory_total_mib`) over the `memory_devices` that reported it, `disk_total_bytes` and `disk_free_bytes`
   the sums of the volume size (`disk_limit_bytes` of the newest sample) and of `disk_free_bytes` over the
   `disk_devices`, the online devices whose newest sample is not stale and whose `disk_free_bytes` is not null
-  (contracts/changes/FLEET-HARDWARE.md); a sum is null while no listed device reported its figure; and `pool_ready`,
-  the ready warm pool VMs the online devices with a fresh newest sample report (`capacity.pool_ready`; an offline or
-  stale device adds nothing). Never a share or a percentage.
+  (contracts/changes/FLEET-HARDWARE.md); `cpu_vms_cores`, `cpu_platform_cores` and `cpu_rest_cores` the sums of the
+  three parts of `cpu_split` over the `cpu_split_devices`, the online devices whose newest sample is not stale and
+  whose `cpu_split` is not null (contracts/changes/HOST-CPU-SPLIT.md); a sum is null while no listed device reported
+  its figure; and `pool_ready`, the ready warm pool VMs the online devices with a fresh newest sample report
+  (`capacity.pool_ready`; an offline or stale device adds nothing). Never a share or a percentage.
 
 - `free` (`agent_hub.platform.fleet_series.newest_free`, contracts/changes/FLEET-FREE-CAPACITY.md): the platform's free
   capacity now, the newest computed 300-s step of `GET /v1/platform/fleet/series` - `pct`, 100 less the platform's load
@@ -107,8 +110,10 @@ out of `devices`, `vms`, `orgs`, `summary` and `hardware_total` alike, so it cou
 
 Every device also carries `free_shares` (`free_shares`): the free part of its CPU, memory and disk of its newest sample,
 1 less the shares of the use the row carries. Every device also carries `disk_free_bytes` (`disk_free`): the free space
-of the volume its VMs write to, from its newest sample, null exactly when the sample's `disk_share` is null. The hub
-serves it, the physical RAM of the sample and the disk sums whatever the switch `fleet_device_hardware` says (its
+of the volume its VMs write to, from its newest sample, null when the sample's `disk_share` is null. **A stale sample
+gives no figure** (contracts/changes/HOST-CPU-SPLIT.md): while `stale` is true, `cpu_share`, `cpu_split`,
+`disk_free_bytes` and every part of `free_shares` are null, so an old measurement never reads as the use of now; the
+sample itself stays in `latest` with its time. The hub serves `disk_free_bytes`, the physical RAM of the sample and the disk sums whatever the switch `fleet_device_hardware` says (its
 values: `agent_hub/features.json`), from the rows the read already has; nothing reads the switch any more, the fleet
 page of the web included (06-web.md section 7.6).
 
@@ -449,17 +454,24 @@ process hold the interpreter lock (`agent_details`), so each part returns half a
 in the pull request of this change (#3020)."""
 NO_SAMPLE: tuple[Any, ...] = (None,)
 """The columns `sample_of` reads as no sample (an entity without a newest sample)."""
+SPLIT_COLUMNS = ("cpu_vm_ratio", "cpu_platform_ratio")
+"""The columns of a device's sample `cpu_split` reads (contracts/changes/HOST-CPU-SPLIT.md). They are no columns of the
+sample the answer shows (`FLEET_COLUMNS`, `fragment_sql`), which VMs share: the row of a device names them as `cpu_split`
+alone, so no figure is served twice and no VM carries a field it never has."""
+SPLIT_AT = 5 + len(FLEET_COLUMNS)
+"""Where `SPLIT_COLUMNS` begin in the columns of a device of `newest_samples`: after those of `sample_select`."""
 
 
 def latest_samples_sql(kind: str) -> str:
     """The newest sample of each entity of the IDs `%s` of the kind `kind` (a literal of
     `agent_hub.monitoring.read.ENTITY_KINDS`) and the sample before it (`prev`): the entity's ID, then the columns of
-    `sample_select`. By the key `hub.metric_latest` holds for the entity (kept by the outbox handler in the transaction
+    `sample_select`, and for a device `SPLIT_COLUMNS` after them. By the key `hub.metric_latest` holds for the entity (kept by the outbox handler in the transaction
     of the samples, migration `20261219175412_metric_latest`), then that sample by the primary key of
     `hub.metric_sample`: never a search for the newest among the entity's raw samples (a backward scan of
     `metric_sample_pkey` per device took the device read over 100 ms). No row for an entity without a sample."""
+    split = "".join(f", m.{name}" for name in SPLIT_COLUMNS) if kind == "device" else ""
     return (
-        f"SELECT k.id, {sample_select('m')} FROM unnest(%s::text[]) AS k(id)"
+        f"SELECT k.id, {sample_select('m')}{split} FROM unnest(%s::text[]) AS k(id)"
         f" JOIN hub.metric_latest l ON l.entity_kind = '{kind}' AND l.entity_id = k.id"
         " JOIN hub.metric_sample m ON m.entity_kind = l.entity_kind AND m.entity_id = l.entity_id AND m.ts = l.ts"
         + PREVIOUS.format(kind="m.entity_kind", id="m.entity_id", ts="m.ts")
@@ -642,7 +654,11 @@ def device_rows(connection: Connection, now: datetime, online_seconds: int, keys
     for row in rows:
         capacity = Capacity.of(row[6])
         seen = row[4]
-        sample = sample_of(samples.get(row[0], NO_SAMPLE))
+        columns = samples.get(row[0], NO_SAMPLE)
+        sample = sample_of(columns)
+        stale = is_stale(view(sample), now)
+        # a stale sample gives no figure (module docstring); it stays in `latest` with its time
+        current = None if stale else view(sample)
         devices.append(
             {
                 "device_id": row[0],
@@ -675,9 +691,10 @@ def device_rows(connection: Connection, now: datetime, online_seconds: int, keys
                 # ADR-3033: the host name of a platform device, its own name (absent while none is known)
                 **({} if row[17] is None else {"host_name": row[17]}),
                 "latest": sample,
-                "stale": is_stale(view(sample), now),
-                "cpu_share": cpu_share(view(sample), capacity),
-                "disk_free_bytes": disk_free(view(sample)),
+                "stale": stale,
+                "cpu_share": cpu_share(current, capacity),
+                "cpu_split": cpu_split(current, *columns[SPLIT_AT:]),
+                "disk_free_bytes": disk_free(current),
             }
         )
         devices[-1]["free_shares"] = free_shares(devices[-1])
@@ -712,12 +729,33 @@ def cpu_share(sample: dict[str, Any] | None, capacity: Capacity) -> float | None
     return share(None if sample is None else sample["cpu_ratio"], capacity.optional.get("cpus"))
 
 
+CORE_DECIMALS = 4
+"""The decimals of a figure in cores (`cpu_split` and its sums)."""
+
+
+def cpu_split(
+    sample: dict[str, Any] | None, vms: float | None = None, platform: float | None = None
+) -> dict[str, float] | None:
+    """`cpu_split` of a device (contracts/changes/HOST-CPU-SPLIT.md): the cores its host used in the interval of the
+    newest sample by what used them - `vms` the processes of its VMs (`cpu_vm_ratio`), `platform` the runner's own
+    processes (`cpu_platform_ratio`) and `rest` what is left of `cpu_ratio`: the operating system and everything else.
+    The three come from different counters read one after the other, so the two parts may add up to a little more than
+    the whole: `rest` is then 0, never below. None without the whole or one part (an older runner, its first round, a
+    source that gave nothing), never a part shown as 0."""
+    if sample is None or sample["cpu_ratio"] is None or vms is None or platform is None:
+        return None
+    parts = {"vms": vms, "platform": platform, "rest": max(sample["cpu_ratio"] - vms - platform, 0.0)}
+    return {name: round(value, CORE_DECIMALS) for name, value in parts.items()}
+
+
 def free_shares(device: dict[str, Any]) -> dict[str, float | None]:
     """`free_shares` of a device row (contracts/changes/FLEET-FREE-CAPACITY.md): the free part 0 to 1 of its `cpu`,
     `memory` and `disk`, each 1 less the share of the use the row carries (`cpu_share`, and `mem_share` and `disk_share`
     of the newest sample, by the same `agent_hub.monitoring.read.share`) and null with it. While the newest sample
     measured no CPU, `cpu` is 1 less the CPU use of the newest load measurement (`load.cpu_pct`), the value the page of
-    the device shows then with its own time."""
+    the device shows then with its own time. All three are null while the newest sample is `stale`."""
+    if device["stale"]:
+        return {"cpu": None, "memory": None, "disk": None}
     sample, load = view(device["latest"]) or {}, device["load"]
     cpu = device["cpu_share"]
     if sample.get("cpu_ratio") is None and load is not None and load["cpu_pct"] is not None:
@@ -970,12 +1008,16 @@ def summary_of(devices: list[dict[str, Any]], vms: list[dict[str, Any]]) -> dict
     }
 
 
-def hardware_total(devices: Iterable[dict[str, Any]]) -> dict[str, int | None]:
+SPLIT_SUMS = {"vms": "cpu_vms_cores", "platform": "cpu_platform_cores", "rest": "cpu_rest_cores"}
+"""The parts of `cpu_split` and the name of each one's sum in `hardware_total`."""
+
+
+def hardware_total(devices: Iterable[dict[str, Any]]) -> dict[str, int | float | None]:
     """`hardware_total` (module docstring) over the listed `devices`, each with its `capacity` object: a figure counts
     only when the device reported it above zero (`Capacity.of` makes a malformed one 0); the disk only of a device
     with `disk_free_bytes` (then its `latest` carries the positive `disk_limit_bytes`) that is `online` and whose newest
-    sample is not `stale`, so an old report is never summed as current and the count shows what is left out; the ready
-    warm pool VMs (`capacity.pool_ready`) by the same rule, since a device's capacity is the one of its last heartbeat
+    sample is not `stale`, so an old report is never summed as current and the count shows what is left out; the parts
+    of `cpu_split` by the same rule, each rounded to `CORE_DECIMALS`; the ready warm pool VMs (`capacity.pool_ready`) by the same rule, since a device's capacity is the one of its last heartbeat
     and an offline device or a stale one keeps none ready now."""
     listed = list(devices)
 
@@ -992,6 +1034,11 @@ def hardware_total(devices: Iterable[dict[str, Any]]) -> dict[str, int | None]:
             disk_total += int(latest["disk_limit_bytes"])
             disk_free_sum += free
             disk_devices += 1
+    splits = [
+        split
+        for device in listed
+        if (split := device.get("cpu_split")) is not None and device["online"] and not device["stale"]
+    ]
     return {
         "devices": len(listed),
         "cpus": sum(cpus) if cpus else None,
@@ -1010,6 +1057,11 @@ def hardware_total(devices: Iterable[dict[str, Any]]) -> dict[str, int | None]:
         "disk_total_bytes": disk_total if disk_devices else None,
         "disk_free_bytes": disk_free_sum if disk_devices else None,
         "disk_devices": disk_devices,
+        **{
+            name: round(sum(split[part] for split in splits), CORE_DECIMALS) if splits else None
+            for part, name in SPLIT_SUMS.items()
+        },
+        "cpu_split_devices": len(splits),
     }
 
 
@@ -1310,13 +1362,15 @@ def marks_of(rows: Iterable[tuple[Any, ...]]) -> Marks:
 
 
 def _less(total: dict[str, Any], part: dict[str, Any]) -> dict[str, Any]:
-    """`total` less `part`, figure by figure (their nested counts as well); a figure without a value keeps none."""
+    """`total` less `part`, figure by figure (their nested counts as well); a figure without a value keeps none, and one
+    in cores keeps its `CORE_DECIMALS`."""
     left: dict[str, Any] = {}
     for key, value in total.items():
         if isinstance(value, dict):
             left[key] = _less(value, part[key])
         else:
-            left[key] = None if value is None else value - (part[key] or 0)
+            rest = None if value is None else value - (part[key] or 0)
+            left[key] = round(rest, CORE_DECIMALS) if isinstance(rest, float) else rest
     return left
 
 
@@ -1325,6 +1379,7 @@ _COUNTED_BY = {
     "memory_total_mib": "memory_devices",
     "disk_total_bytes": "disk_devices",
     "disk_free_bytes": "disk_devices",
+    **dict.fromkeys(SPLIT_SUMS.values(), "cpu_split_devices"),
 }
 """The sums of `hardware_total` that are null while no device counts in them, and the number of those devices."""
 

@@ -1057,6 +1057,8 @@ REAL_SAMPLE_FIELDS = (
     "cpu_job_busy_ratio",
     "cpu_psi_some_avg10",
     "load1",
+    "cpu_vm_ratio",
+    "cpu_platform_ratio",
 )
 """The float fields of `MetricSample` stored in `real` columns of `hub.metric_sample` (`MetricSample._real`)."""
 
@@ -1188,6 +1190,10 @@ class MetricSample(Strict):
     """Work VM samples only (ADR-1836): what the work VM is for, by the scope the runner's own executors set."""
     assignment: VmAssignment | None = None
     """Work VM samples only (contracts/changes/FLEET-ASSIGNMENT.md): what the work VM is assigned to now."""
+    cpu_vm_ratio: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None = None
+    """Device samples only (contracts/changes/HOST-CPU-SPLIT.md): the host's CPU for its VMs, 1.0 = one core."""
+    cpu_platform_ratio: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None = None
+    """Device samples only (HOST-CPU-SPLIT): the host's CPU for the runner's own processes, 1.0 = one core."""
 
     @field_validator(*REAL_SAMPLE_FIELDS)
     @classmethod
@@ -1261,6 +1267,8 @@ class MetricSample(Strict):
             raise ValueError("the parts of the memory inside a VM come only with its light")
         if self.vm_queue is not None and self.entity_kind != "device":
             raise ValueError("only a device sample carries the VM start queue")
+        if (self.cpu_vm_ratio, self.cpu_platform_ratio) != (None, None) and self.entity_kind != "device":
+            raise ValueError("only a device sample splits the CPU of its host")
         if self.purpose is not None and self.entity_kind != "workvm":
             raise ValueError("only a work VM sample names its purpose")
         self._assignment_fits()

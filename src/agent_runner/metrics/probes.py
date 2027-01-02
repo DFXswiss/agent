@@ -2,9 +2,9 @@
 section 1).
 
 Every command has a fixed argv (absolute macOS paths, no shell) and `PROBE_TIMEOUT_S`; `Tools` carries the injected
-callables (command runner, file reader, `stat`, the thread offloader). `probe(tools, argv, parse)` returns the parsed
-value or None: a missing binary (127), a timeout (124), any other non-zero exit and a `ProbeError` of the parser all
-mean "probe failed" and never raise.
+callables (command runner, file reader, `stat`, the CPU tick counters, the thread offloader). `probe(tools, argv, parse)`
+returns the parsed value or None: a missing binary (127), a timeout (124), any other non-zero exit and a `ProbeError` of
+the parser all mean "probe failed" and never raise.
 """
 
 from __future__ import annotations
@@ -12,12 +12,14 @@ from __future__ import annotations
 import asyncio
 import os
 import subprocess
+import sys
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from agent_runner import spawner
 from agent_runner.metrics.parsers import ProbeError
+from agent_runner.vm.hostload import CpuTicks, cpu_reader
 
 PROBE_TIMEOUT_S = 5.0
 SYSCTL = "/usr/sbin/sysctl"
@@ -61,6 +63,10 @@ class Tools:
     statvfs: Callable[[str], os.statvfs_result] = os.statvfs
     """The counters of the file system holding a path (#1865: the device's volumes, on macOS and Linux alike)."""
     is_mount: Callable[[str], bool] = os.path.ismount
+    cpu_ticks: Callable[[], CpuTicks | None] = field(default_factory=cpu_reader)
+    """The host's CPU tick counters, read in this process (`vm.hostload`); None when they cannot be read."""
+    mac: bool = sys.platform == "darwin"
+    """The host is a Mac: only there its CPU time is split by process (`metrics.hostcpu`)."""
 
 
 async def probe[T](

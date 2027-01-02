@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "a runner of the version before ignores report_host_cpu (HOST-CPU-SPLIT), names no split of its host's CPU and measures that CPU over one second of its own sampling round"}
