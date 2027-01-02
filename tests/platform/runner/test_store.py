@@ -19,7 +19,9 @@ import sys
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import psycopg
 import psycopg.conninfo
@@ -513,6 +515,7 @@ TABLES = {
         "rest_reported",  # 20261231150500_rest_reported (ADR-4681)
         "workspace_state",
         *("terminal_attaches", "terminal_open"),  # 20270101120500_terminal_attaches (ADR-4681)
+        "recheck",  # 20270101234653_rest_modes_proof (ADR-4681)
     ],
     # 0031 (KOR-57, ADR-082 section 6): the main orchestrator in a session of this device
     "orchestrator": [
@@ -520,6 +523,8 @@ TABLES = {
         *("claim", "claim_outcome"),  # 20261212103501_orchestrator_claim: the measured claim in the VM
         *("confirmed_vm_id", "held_vm_id", "held_since"),  # 20261226101959_orchestrator_gate: the VM that serves it
     ],
+    # 20270102034527_orchestrator_session: the lasting mark of a session that is or was the main orchestrator
+    "orchestrator_session": ["session_id", "marked_at"],
     # 0034 (KOR-70, ADR-093): the switch of workgroup VMs to the newest golden
     "golden_switch": ["old_vm_id", "new_vm_id", "golden_version", "switched_at"],
     "golden_switch_hold": ["vm_id", "reason", "session_key", "since", "reported_at"],  # reported_at: 0037
@@ -1012,7 +1017,9 @@ def test_the_terminal_migration_checks_every_session_at_rest_again(runner_dsn: s
                 " rest_reported) VALUES (%s, %s, %s, %s, %s, 'git', 'git')",
                 (*ids, ended),
             )
-    migrate(runner_dsn)
+    name = "20270101120500_terminal_attaches.sql"  # alone: 20270101234653_rest_modes_proof ends the answers `git`
+    (early / name).write_bytes((MIGRATIONS_DIR / name).read_bytes())
+    migrate(runner_dsn, early)
     with psycopg.connect(runner_dsn) as conn:
         rows = conn.execute(
             "SELECT session_id, terminal_open, rest_reported, workspace_state, terminal_attaches"
@@ -1023,6 +1030,212 @@ def test_the_terminal_migration_checks_every_session_at_rest_again(runner_dsn: s
         gone: (False, None, "git", 0),
         working: (False, "git", "git", 0),
     }
+
+
+def test_the_orchestrator_mark_migration_takes_over_the_sessions_of_before(runner_dsn: str, tmp_path: Path) -> None:
+    """`20270102034527_orchestrator_session`: a session that is the orchestrator at the update keeps the mark when its
+    row goes later."""
+    early = tmp_path / "early"
+    early.mkdir()
+    for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
+        if path.name < "20270102034527_":
+            (early / path.name).write_bytes(path.read_bytes())
+    migrate(runner_dsn, early)
+    session = uid()
+    with psycopg.connect(runner_dsn, autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO runner.orchestrator (session_id, pairing_id, state, registered_at)"
+            " VALUES (%s, %s, 'ended', now())",
+            (session, uid()),
+        )
+    migrate(runner_dsn)
+    with psycopg.connect(runner_dsn) as conn:
+        rows = conn.execute("SELECT session_id::text FROM runner.orchestrator_session").fetchall()
+    assert rows == [(session,)]
+
+
+def test_the_modes_migration_ends_every_proof_from_contents_alone(runner_dsn: str, tmp_path: Path) -> None:
+    """`20270101234653_rest_modes_proof` (ADR-4681 section 8): no answer `git` outlasts the update. A session at rest
+    whose VM exists is marked for a new check, and no time is changed for that; `git_unsaved` and the checkpoint's own
+    state stay. One that ended is not asked for its old answer, and `20270102052000_former_orchestrators` ends what
+    is left due of it: it may have been the main orchestrator, whose row is deleted. In an organization that the
+    verified log calls not private (`open_due`, `open_dropped`) none was, so the request stays as it is."""
+    early = tmp_path / "early"
+    early.mkdir()
+    for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
+        if path.name < "20270101234653_":
+            (early / path.name).write_bytes(path.read_bytes())
+    migrate(runner_dsn, early)
+    resting, suspended, gone, unsaved = uid(), uid(), uid(), uid()
+    ended, former, due, open_due, open_dropped = uid(), uid(), uid(), uid(), uid()
+    orgs = {due: uid(), open_due: uid(), open_dropped: uid()}
+    with psycopg.connect(runner_dsn, autocommit=True) as conn:
+        for session, org in orgs.items():
+            genesis = {"body": {"type": "genesis", "private": session == due}, "sig": "x"}
+            conn.execute("INSERT INTO runner.log_entry VALUES (%s, 0, %s, 'x')", (org, json.dumps(genesis)))
+        for vm, state in (("vm-00000001", "running"), ("vm-00000002", "deleted")):
+            conn.execute(
+                "INSERT INTO runner.vm (id, lima_name, golden_version, state, control_token_hash, cpus, memory_mib)"
+                " VALUES (%s, %s, 'g1', %s, 'x', 2, 4096)",
+                (vm, f"lima-{vm}", state),
+            )
+        for session, vm, state, answer in (
+            (resting, "vm-00000001", "idle", "git"),
+            (suspended, "vm-00000001", "suspended", "git"),
+            (gone, "vm-00000002", "idle", "git"),
+            (unsaved, "vm-00000001", "idle", "git_unsaved"),
+            (ended, "vm-00000001", "stopped", "git"),
+            (former, "vm-00000001", "stopped", "git"),
+            (due, "vm-00000001", "stopped", "git"),
+            (open_due, "vm-00000001", "stopped", "git"),
+            (open_dropped, "vm-00000001", "failed", "git"),
+        ):
+            ids = (session, uid(), orgs.get(session, uid()), uid())
+            conn.execute(
+                "INSERT INTO runner.session (id, task_id, org_id, wg_id, vm_id, state) VALUES (%s, %s, %s, %s, %s, %s)",
+                (*ids, vm, state),
+            )
+            conn.execute(
+                "INSERT INTO runner.context_session (session_id, task_id, org_id, wg_id, turn_ended, workspace_state,"
+                " rest_reported, checkpoint_state, archive_state, due_seq, last_at)"
+                " VALUES (%s, %s, %s, %s, true, %s, %s, %s, %s, 7, '2027-01-01T12:00:00Z')",
+                (*ids, answer, answer, answer, answer),
+            )
+        conn.execute(
+            "UPDATE runner.context_session SET workspace_state = NULL, rest_reported = NULL,"
+            " checkpoint_state = 'dropped' WHERE session_id = ANY(%s::uuid[])",
+            ([former, open_dropped],),
+        )
+        conn.execute(
+            "UPDATE runner.context_session SET workspace_state = NULL, rest_reported = NULL, due_at = last_at"
+            " WHERE session_id = ANY(%s::uuid[])",
+            ([due, open_due],),
+        )
+    migrate(runner_dsn)
+    with psycopg.connect(runner_dsn) as conn:
+        rows = conn.execute(
+            "SELECT c.session_id, c.workspace_state, c.rest_reported, c.checkpoint_state, c.archive_state, c.due_seq,"
+            " c.due_at IS NOT NULL, c.recheck, o.session_id IS NOT NULL"
+            " FROM runner.context_session c LEFT JOIN runner.orchestrator_session o ON o.session_id = c.session_id"
+        ).fetchall()
+        times = conn.execute("SELECT DISTINCT last_at FROM runner.context_session").fetchall()
+    assert {str(row[0]): row[1:] for row in rows} == {
+        resting: (None, None, "dropped", "git", 8, False, True, False),
+        suspended: (None, None, "dropped", "git", 8, False, True, False),
+        gone: (None, None, "git", "git", 7, False, False, False),
+        unsaved: ("git_unsaved", "git_unsaved", "git_unsaved", "git_unsaved", 7, False, False, False),
+        ended: (None, None, "git", "git", 8, False, False, True),
+        former: (None, None, None, "git", 8, False, False, True),
+        due: (None, None, "git", "git", 8, False, False, True),
+        open_due: (None, None, "git", "git", 7, True, False, False),
+        open_dropped: (None, None, "dropped", "git", 7, False, False, False),
+    }
+    assert times == [(datetime(2027, 1, 1, 12, tzinfo=UTC),)]
+
+
+FORMER: dict[str, tuple[int, str, bool, str, int | None, bool]] = {
+    "a subagent": (1, "stopped", False, "private", -1, False),
+    "a live main session": (0, "idle", False, "private", None, False),
+    "paired when the mark came": (0, "stopped", False, "private", -1, True),
+    "marked since": (0, "stopped", True, "private", 1, True),
+    "stopped before the mark": (0, "stopped", False, "private", -1, True),
+    "failed before the mark": (0, "failed", False, "private", -1, True),
+    "stopped before, dated after": (0, "stopped", False, "private", 1, True),
+    "stopped before, without a time": (0, "stopped", False, "private", None, True),
+    "stopped before, its log not held": (0, "stopped", False, "unknown", -1, True),
+    "stopped before, not private": (0, "stopped", False, "open", -1, False),
+    "stopped before, its row written since": (0, "stopped", False, "private", -1, False),
+    "stopped after the mark": (0, "stopped", True, "private", 1, False),
+    "failed after the mark": (0, "failed", True, "private", 1, False),
+    "stopped after, dated before": (0, "stopped", True, "private", -1, False),
+    "stopped after, without a time": (0, "stopped", True, "private", None, False),
+}
+"""The table of 02-data-model.md (`runner.orchestrator_session`): each kind of session the migration
+`20270102052000_former_orchestrators` can meet, as its depth, its state, whether that was written after the lasting mark
+came, its organization by the verified log, the day of its `ended_at` counted from now, and whether the session gets or
+keeps the mark and its due request ends."""
+CERTAIN = frozenset({"paired when the mark came", "marked since"})
+"""The kinds whose mark nobody infers, so they have it on a device of an organization itself as well."""
+
+
+def _early(folder: Path, version: str) -> Path:
+    """The migrations of a runner from before `version` and from before this update."""
+    folder.mkdir()
+    for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
+        if path.name < version and not path.name.startswith("20270101234653_"):
+            (folder / path.name).write_bytes(path.read_bytes())
+    return folder
+
+
+def _former(conn: psycopg.Connection[Any], orgs: dict[str, str], ids: dict[str, str], *, after: bool) -> None:
+    """The sessions of `FORMER` whose state is written now, each with a first checkpoint that is due and a request
+    before it that was dropped."""
+    for name, (depth, state, later, org, day, _marked) in FORMER.items():
+        if later != after:
+            continue
+        ids[name] = uid()
+        keys = (ids[name], uid(), orgs[org], uid())
+        conn.execute(
+            "INSERT INTO runner.session (id, task_id, org_id, wg_id, depth, state, ended_at)"
+            " VALUES (%s, %s, %s, %s, %s, %s, now() + make_interval(days => %s))",
+            (*keys, depth, state, day),
+        )
+        conn.execute(
+            "INSERT INTO runner.context_session (session_id, task_id, org_id, wg_id, turn_ended, due_seq, last_at,"
+            " due_at, checkpoint_state) VALUES (%s, %s, %s, %s, true, 7, now(), now(), 'dropped')",
+            keys,
+        )
+
+
+@pytest.mark.parametrize("own", [False, True], ids=["platform device", "own device"])
+@pytest.mark.parametrize("at_once", [False, True], ids=["mark in force", "mark with this update"])
+def test_the_former_orchestrators_migration_treats_each_kind_of_session_as_its_table_says(
+    runner_dsn: str, tmp_path: Path, *, own: bool, at_once: bool
+) -> None:
+    """`20270102052000_former_orchestrators` on a runner that kept the lasting mark already, and on one that gets it
+    with the same update (`at_once`: nothing ends in between). Red before: an ordinary session that ended under the
+    lasting mark lost its first due checkpoint, first always and then when the clock had been set back, and a former
+    orchestrator whose end was dated after the mark was missed. The migration changes nothing of a session without a
+    mark, also not the outcome `dropped` of an earlier request."""
+    migrate(runner_dsn, _early(tmp_path / "unmarked", "20270102034527_"))
+    orgs = {"private": uid(), "open": uid(), "unknown": uid()}
+    ids: dict[str, str] = {}
+    with psycopg.connect(runner_dsn, autocommit=True) as conn:
+        for org in ("private", "open"):
+            genesis = json.dumps({"body": {"type": "genesis", "private": org == "private"}, "sig": "x"})
+            conn.execute("INSERT INTO runner.log_entry VALUES (%s, 0, %s, 'x')", (orgs[org], genesis))
+        conn.execute(
+            "INSERT INTO runner.scope_key (scope, scope_id, epoch, key_ct, source) VALUES ('org', %s, 0, 'x', %s)",
+            (orgs["private"], "package" if own else "wrap"),
+        )
+        _former(conn, orgs, ids, after=False)
+        conn.execute(
+            "INSERT INTO runner.orchestrator (session_id, pairing_id, state, registered_at)"
+            " VALUES (%s, %s, 'ended', now())",
+            (ids["paired when the mark came"], uid()),
+        )
+    touched = ids["stopped before, its row written since"]
+    if at_once:
+        del ids["stopped before, its row written since"]
+    else:
+        migrate(runner_dsn, _early(tmp_path / "marking", "20270102052000_"))
+        with psycopg.connect(runner_dsn, autocommit=True) as conn:
+            _former(conn, orgs, ids, after=True)
+            conn.execute("INSERT INTO runner.orchestrator_session VALUES (%s, now())", (ids["marked since"],))
+            conn.execute("UPDATE runner.session SET turn_open = false WHERE id = %s", (touched,))
+    migrate(runner_dsn)
+    with psycopg.connect(runner_dsn) as conn:
+        rows = conn.execute(
+            "SELECT c.session_id::text, c.due_at IS NULL, c.due_seq = 8, o.session_id IS NOT NULL,"
+            " c.checkpoint_state IS NULL"
+            " FROM runner.context_session c LEFT JOIN runner.orchestrator_session o ON o.session_id = c.session_id"
+        ).fetchall()
+    found = {str(row[0]): row[1:] for row in rows}
+    expected = {}
+    for name in ids:
+        ends = FORMER[name][-1] and (not own or name in CERTAIN)
+        expected[name] = (ends, ends, ends, ends)
+    assert {name: found[session] for name, session in ids.items()} == expected
 
 
 def test_the_skill_settings_migration_pulls_the_org_scopes_again(runner_dsn: str, tmp_path: Path) -> None:

@@ -533,14 +533,18 @@ def _outdated(
     if task.state == CLOSED or row[8] is None:
         return task, None
     derived = _derived(connection, task, row[8:], at or now)
+    return task, None if _stored(row, task, derived, now) and not derived.sessions else derived
+
+
+def _stored(row: Sequence[Any], task: TaskRow, derived: Derived, now: datetime) -> bool:
+    """Whether the task row of a row of `_COMPARE` already holds the state, reason, beginning and waits of `derived`;
+    the meanings of the sessions stand in their own rows."""
     found = derived.state
-    same = (
+    return (
         (found.state, found.reason) == (task.state, task.state_reason)
         and (found.since is None or row[6] == min(found.since, now))
-        and row[7] == derived.waits
-        and not derived.sessions
+        and bool(row[7] == derived.waits)
     )
-    return task, None if same else derived
 
 
 def outdated(connection: Connection, task_ids: Sequence[UUID], now: datetime) -> dict[UUID, bool]:
@@ -577,8 +581,10 @@ def settle_all(
 ) -> list[UUID]:
     """After something a task's state is derived from changed - an operation of each task began or ended, a test took
     or lost its place, a device went away -: the task state follows, then the attention record (ADR-4759). The tasks
-    whose stored state, beginning or waits disagreed and were derived again, in the order of their IDs: what a caller
-    that compares names as corrected (`agent_hub.operations.jobs.settle_lagging`), read under the lock of the rows.
+    whose stored state, beginning or waits disagreed, or of which the meaning of a session was written, in the order of
+    their IDs: what a caller that compares names as corrected (`agent_hub.operations.jobs.settle_lagging`), read under
+    the lock of the rows. A task of which only the meaning of a session another transaction holds is outdated
+    (`_KEEP_ALL`) is not among them: it is corrected once that meaning is written.
 
     The caller holds the global audit lock (a registration, a reported step and the expiry job, which tried it), so
     the task rows are taken without asking for it again, in the order of their IDs and after the operation rows, as a
@@ -595,8 +601,11 @@ def settle_all(
     if not tasks:
         return []
     found: list[tuple[TaskRow, Derived | None]] = []
+    corrected: set[UUID] = set()
     for row in connection.execute(_SETTLE, (tasks,)).fetchall():
         task, derived = _outdated(connection, row, now)
+        if derived is not None and not _stored(row, task, derived, now):
+            corrected.add(task.id)
         if derived is None and task.id in touched and task.state != CLOSED:
             derived = _derived(connection, task, row[8:], now)
         found.append((task, derived))
@@ -610,12 +619,15 @@ def settle_all(
         ]
         frames = rows.tasks_json(connection, [task.id for task, _meant in sent]) if sent else {}
         for task, meant in sent:
-            _session_frames(connection, task, meant(), effects, recorded)
+            written = meant()
+            if written:
+                corrected.add(task.id)
+            _session_frames(connection, task, written, effects, recorded)
             effects.org_frame(task.org_id, "task", frames.get(task.id, {}))
         attention.refresh_all(connection, [task.id for task, _derived_now in found], now, effects)
     for task, _meant in sent:
         _booked(connection, task, now, effects, turns_ended)
-    return [task.id for task, _meant in sent]
+    return sorted(corrected)
 
 
 def close_task(connection: Connection, task: TaskRow, now: datetime, actor: Actor, effects: Effects) -> TaskRow:

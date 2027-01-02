@@ -1330,6 +1330,7 @@ A skipped run in general stays no pass.
   The jobs of point 5 are read last, only where all else holds: one request per workflow run and attempt, kept once it proves them.
   The hub's own rows of the check runs hold no address, so the list of the jobs serves both ways to read a head.
   Such a build is remembered like any other, so a later due time renews its facts without a request while its inputs stand: the listing of the base stands on the base's proven tip, the one of another default branch on the proven tip of that branch.
+  The hub keeps with each tip the branch it asked for (`hubfacts.Used.tips`), so a listing of one branch at the commit of the other proves nothing and the next due time builds again.
 - **A base that moves during the build:** the end of a build that left such a run out reads the tips of point 8 again (`hubfacts._still`).
   Where one is another commit or does not read, or the default branch is another one, the build is dropped and the head is held until the next build, which judges the new commit.
   Nothing is judged a second time in the same build: a push can bring the workflow back, name it in the configuration or change what the pull request adds, and one comparison of the tips covers all three.

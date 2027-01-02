@@ -38,6 +38,7 @@ from agent_hub.crypto.encoding import b64u_encode, body_json, format_time
 from agent_hub.http.nonces import insert_nonce
 from agent_hub.storage import contents, terminal
 from agent_hub.storage.counts import Pruned
+from agent_hub.support import people
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.billing.support import PRICES
 from tests.platform.hub.conftest import (
@@ -145,6 +146,9 @@ class Estate:
         scene.draft.add("support_grant", scene.admin, wg=scene.wg, access="read")
         scene.draft.append(scene.admin, scene.draft.wraps(scene.admin, "wg", scene.wg, 1, [person]))
         assert person.browser.get(f"/v1/workgroups/{scene.wg}/tasks").status_code == 200
+        with hub.pool.connection() as connection, connection.transaction():
+            # a change of the roster the organization is still to be told of
+            assert people.note(connection, [person.id], [], hub.clock())
         task, session = scene.start_session()
         estate = cls(hub, scene, board, platform, enrolled.device_id, task, session)
         estate._events()
@@ -354,6 +358,39 @@ class Estate:
                 " VALUES (%s, %s, %s, 'POST', '/v1/orgs/{org}/person-acts', '/v1/orgs/AAAA/person-acts', %s, %s, %s,"
                 " %s, 'confirmed', 'AAAA', %s, '{\"act\": \"merge\"}', '{\"ct\": \"AAAA\"}')",
                 (new_id(), writer.id, new_id(), secrets.token_bytes(32), now, now + timedelta(minutes=5), now, now),
+            ),
+            # two proofs of an agent's own key, one acted on and one voided, together every column filled (ADR-4880)
+            (
+                "INSERT INTO hub.agent_proof (id, agent_id, user_id, act, target, content_sha256, challenge,"
+                " created_at, expires_at, signed_at, signature, acted_at)"
+                " VALUES (%s, %s, %s, 'deploy_approve', 'target-1', %s, %s, %s, %s, %s, %s, %s)",
+                (
+                    new_id(),
+                    new_id(),
+                    writer.id,
+                    secrets.token_bytes(32),
+                    secrets.token_bytes(32),
+                    now,
+                    now + timedelta(minutes=5),
+                    now,
+                    "A" * 86,
+                    now,
+                ),
+            ),
+            (
+                "INSERT INTO hub.agent_proof (id, agent_id, user_id, act, target, content_sha256, challenge,"
+                " created_at, expires_at, voided_at)"
+                " VALUES (%s, %s, %s, 'deploy_approve', 'target-2', %s, %s, %s, %s, %s)",
+                (
+                    new_id(),
+                    new_id(),
+                    writer.id,
+                    secrets.token_bytes(32),
+                    secrets.token_bytes(32),
+                    now,
+                    now + timedelta(minutes=5),
+                    now,
+                ),
             ),
             # the claim, a lead and a watched task of the writer's orchestrators, ended, every column filled
             (
