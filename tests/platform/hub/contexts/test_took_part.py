@@ -292,8 +292,9 @@ def stored(ops: Ops) -> tuple[list[Any], list[Any]]:  # noqa: F811
 
 def link(ops: Ops, task: str, *, minute: int, tag: str = TAG) -> None:  # noqa: F811
     ops.desk.execute(
-        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, linked_by, created_at) VALUES (%s, 1, %s, %s, %s, %s)",
-        *(ops.scene.wg, tag, task, ops.scene.writer.id, ops.hub.clock() + timedelta(minutes=minute)),
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, linked_by, sealed, created_at)"
+        " VALUES (%s, 1, %s, %s, %s, %s, %s)",
+        *(ops.scene.wg, tag, task, ops.scene.writer.id, BODY, ops.hub.clock() + timedelta(minutes=minute)),
     )
 
 

@@ -105,6 +105,10 @@ NOT_PULL_REQUEST_PREFIXES = (
     "pr_link",
     "pr_involvement",
     "milestone_pr",
+    # the tasks of such a tag and their number, stored beside the two above with the same opaque tag and nothing else of
+    # the pull request (KONZEPT E-101, migration 20270102011538_pr_task_part)
+    "pr_task_part",
+    "pr_part_total",
     # the pull requests of the core repositories, in the clear by the owner's decision (ADR-1137 section 8, migration
     # 20261214110324_core_pulls); every other repository keeps only the opaque tag
     "core_pull",

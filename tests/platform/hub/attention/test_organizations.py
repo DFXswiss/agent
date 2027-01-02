@@ -114,15 +114,31 @@ def test_no_number_stands_before_the_count_and_none_for_a_foreign_organization(s
         assert numbers(stranger, of, newer)[0] == []
 
 
+def _another_org(situation: Situation) -> tuple[str, str]:
+    """A further organization of the writer, as the one of the desk, and its workgroup: a person founds only one."""
+    org, wg, desk = new_id(), new_id(), situation.desk
+    desk.execute(
+        "INSERT INTO hub.org SELECT (jsonb_populate_record(NULL::hub.org, to_jsonb(o)"
+        " || jsonb_build_object('id', %s::text, 'default_wg', %s::text, 'created_at', %s::timestamptz))).*"
+        " FROM hub.org o WHERE o.id = %s",
+        *(org, wg, situation.hub.clock(), desk.org),
+    )
+    desk.execute("INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, true, 1)", wg, org)
+    member = "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq) VALUES (%s, %s, 'user', %s, 1)"
+    desk.execute(member, org, situation.scene.writer.id, "member")
+    access = "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq) VALUES (%s, %s, 'write', 1)"
+    desk.execute(access, wg, situation.scene.writer.id)
+    return org, wg
+
+
 def test_the_pages_hold_every_organization_once_the_newest_first(situation: Situation) -> None:
     writer, desk = situation.scene.writer, situation.desk.org
     for count in range(12):
         situation.hub.clock.advance(1)
-        made = situation.scene.world.private_org(writer)
+        org, wg = _another_org(situation)
         for _ in range(1 + count % 3):
-            task = situation.insert_task(made.default_wg, writer.id, org=made.id)
-            for_answer = ("needs_decision", "question")
-            situation.insert_record(task, made.default_wg, writer.id, for_answer, situation.hub.clock(), org=made.id)
+            task = situation.insert_task(wg, writer.id, org=org)
+            situation.insert_record(task, wg, writer.id, ("needs_decision", "question"), situation.hub.clock(), org=org)
     settle(situation)
     orgs = writer.browser.get("/v1/me/attention/summary").json()["orgs"]
     expected = [(entry["org_id"], entry["summary"]["open_answer"]) for entry in orgs if entry["org_id"] != desk]
@@ -207,7 +223,8 @@ def test_a_change_marks_whom_it_moves_and_the_job_counts_it(
         with situation.hub.pool.connection() as connection, connection.transaction():
             connection.execute(statement, {"org": newer, "wg": wg})
             assert list(listener.notifies(timeout=0.05)) == []  # not before the commit
-        woken = [found.payload for found in listener.notifies(timeout=0.2)]
+        # other jobs have triggers on these tables too
+        woken = [item.payload for item in listener.notifies(timeout=0.2) if item.payload == organizations.JOB]
     assert woken == ([organizations.JOB] if wakes_with_commit else [])
     assert marks(situation) == {(ids.get(person or ""), ids.get(org or ""), closed) for person, org, closed in expected}
     settle(situation)
@@ -275,6 +292,7 @@ def test_a_commit_reaches_the_page_at_once(situation: Situation, newer: str, hea
     [job] = [item for item in JOBS if item.name == organizations.JOB]
     assert job.wakeable
     still = replace(job, interval_seconds=3600, initial_delay_seconds=3600)
+    desk.online(situation.scene.device)  # the scene took longer than a heartbeat stays fresh
     _task, session = situation.started()
     settle(situation)
     heard.persons()
