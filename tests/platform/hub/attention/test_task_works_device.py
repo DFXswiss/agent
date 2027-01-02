@@ -333,7 +333,8 @@ def test_the_comparison_corrects_a_task_whose_signal_is_still_queued_and_the_sub
     device = UUID(situation.scene.device.id)
     seen = _batches(monkeypatch, session_signals)
     corrected: list[list[UUID]] = []
-    recorded = session_signals.settle_all
+    subscriber: Any = session_signals
+    recorded = subscriber.settle_all  # the recording call of `_batches`
 
     def kept(*call: Any) -> list[UUID]:
         found: list[UUID] = recorded(*call)
