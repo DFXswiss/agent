@@ -4,7 +4,7 @@
 test run, migration 0022, `browser` for the VM of a platform browser session, migration 0028, or `placed` for one the
 hub placed here for a session of any device, migration 20261226000101); the partial unique
 indexes make "one live task VM per task", "one live session VM per session" and "one VM per slot that is not stopped"
-(migration 0042: a stopped VM keeps its disk but gives its slot back) database rules. `runner.workvm_wait` mirrors the
+(migration 0042: a stopped VM gives its slot back; its disk goes with the next idle pass, ADR-5898) database rules. `runner.workvm_wait` mirrors the
 requests that wait for a slot (for `agent-runner status`).
 `runner.workvm_mirror` keeps the SHA-256 manifest of the workspace files last mirrored into a VM (per VM, session and
 root directory), so the next mirror sends only changed files. `runner.workvm_image` lists the work images (`ready`: the

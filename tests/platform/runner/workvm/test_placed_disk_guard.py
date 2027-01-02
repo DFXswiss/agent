@@ -38,7 +38,7 @@ from .test_placed_stopped_target import (
     told,
     until_then,
 )
-from .test_placed_vm import AWAY, Reports, carrier, nothing_left, order, over, started, until, world
+from .test_placed_vm import AWAY, KEEP, Reports, carrier, nothing_left, order, over, started, until, world
 from .test_remote_calls_stream import ORG, PLACEMENT
 
 __all__ = ["world"]
@@ -289,14 +289,15 @@ def test_a_first_start_that_cannot_look_and_has_no_disk_is_refused(
 def test_a_late_list_brings_no_time_back_after_a_start_without_an_answer(world: World, restart: bool) -> None:
     """Review 2 of #3644: the hub counted the resume, and its answer was lost. A list from before it still names the
     time of the stop before the resume, the start fails, and the hub takes no refusal of a running VM. That time passes:
-    neither the idle pass nor a lack of room takes the disk. The next list settles the start, and its time counts."""
+    neither the idle pass nor a lack of room takes the disk. The next list settles the start: the hub ends the
+    placement, and the disk goes."""
 
     async def body(vms: WorkVms) -> None:
         reports = Reports()
         target, vm = await stopped(vms, reports)
         target.report_seconds = 60.0
-        end = until_then(vms, world.now)
-        world.now += timedelta(seconds=vms.deps.settings.keep_stopped_seconds - 60)
+        end = until_then(world.now)
+        world.now += KEEP - timedelta(minutes=1)
         resume = {**kept("placed", FIRST), "kept_until": end}
         reports.script["started"] = [AWAY, HubRefusal(401, "unauthorized")]
         reports.script["refused"] = [HubRefusal(400, "request_invalid")] * 2  # a running VM is never refused
@@ -318,14 +319,8 @@ def test_a_late_list_brings_no_time_back_after_a_start_without_an_answer(world: 
         world.exhausted.clear()
 
         await told(target, {**order("running"), "resumed_at": FIRST})
-        assert reports.life()[-1] == ("stopped", "restart")
-        settled = (await row(vms, vm)).kept_until
-        assert settled is not None
-        assert settled == reports.kept_until
-        assert await target.workvms.idle_pass() == []
-        world.now = settled
-        assert await target.workvms.idle_pass() == [vm.id]
-        assert world.instances == {}
+        assert reports.life()[-2:] == ENDED
+        await nothing_left(world, target, vm)
 
     world.run(body)
 
@@ -336,7 +331,8 @@ def test_an_old_time_counts_only_once_the_word_of_the_hub_is_stored(
 ) -> None:
     """A runner of before the column ran between two of this one and left the time of an earlier stop, which is over.
     The first list says `running` or names the later time, and it cannot be stored: neither the idle pass nor a lack of
-    room goes by the old time. The next list is stored, and its time counts."""
+    room goes by the old time. The next list is stored: one that runs ends with the hub's word, and the later time
+    counts."""
 
     async def body(vms: WorkVms) -> None:
         reports = Reports()
@@ -353,7 +349,7 @@ def test_an_old_time_counts_only_once_the_word_of_the_hub_is_stored(
         target = await restarted(world, former, at_the_hub())
         listed = {**order("running"), "resumed_at": FIRST}
         if state == "stopped":
-            listed = {**kept(attempt=FIRST), "kept_until": until_then(vms, world.now)}
+            listed = {**kept(attempt=FIRST), "kept_until": until_then(world.now)}
         breaks_once(monkeypatch, "named")
         await told(target, listed)
         assert f"runner.workvm placed_failed placement_id={PLACEMENT} error=RuntimeError" in world.logs
@@ -363,8 +359,11 @@ def test_an_old_time_counts_only_once_the_word_of_the_hub_is_stored(
         assert list(world.instances.values()) == ["Stopped"]
 
         await told(target, listed)
+        if state == "running":
+            await nothing_left(world, target, vm)
+            return
         settled = (await row(vms, vm)).kept_until
-        assert settled == parse_time(until_then(vms, world.now))
+        assert settled == parse_time(until_then(world.now))
         assert await target.workvms.idle_pass() == []
         world.now = settled
         assert await target.workvms.idle_pass() == [vm.id]
@@ -506,7 +505,7 @@ class Device:
 
     def __init__(self, world: World, vms: WorkVms, broken: dict[str, bool]) -> None:
         self.world, self.broken, self.db = world, broken, vms.deps.db
-        self.keep = timedelta(seconds=vms.deps.settings.keep_stopped_seconds)
+        self.keep = KEEP
         self.hub = Ledger(world, self.keep)
         world.on_delete = self.hub.deleted
         vms.reconciled = True

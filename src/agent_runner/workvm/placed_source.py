@@ -22,8 +22,9 @@ that the placement ended.
   carries, so vault items and SSH keys go only to a target that is an own device of the organization (`own_target`,
   rule E-62).
 - **Stop** (`stop`): what stops a session's or task's VM of this device - idle, a paused session, no credit - stops this
-  one as well: the hub holds the placement `stopped`, and the target keeps the disk for its keep time. The next call
-  starts it again (`resume`) on that device or says why not, never on another one and never with a new disk. The
+  one as well, and the hub of today ends the placement, so the target deletes the VM with its disk (ADR-5898). A hub
+  before that holds the placement `stopped`, and the target keeps the disk until the time it names: the next call
+  starts the VM again (`resume`) on that device or says why not, never on another one and never with a new disk. The
   record goes `running`, `stopping`, `stopped`, `starting`, each written before the hub is asked, so after a crash the
   pass tells the hub to stop what stands between two of them. A hub that knows no stop keeps no disk: the stop ends
   the VM, as every stop did before. A test run's or browser's VM is never stopped, as on this device.
@@ -40,7 +41,7 @@ that the placement ended.
   placement this device holds (`_report`), one call per device: the hub ends a running placement this device no longer
   knows, after a crash before its record was written or after the loss of its store, and answers how the others stand.
   Only a device that announces `work.placed` reports. Then it finds the placed VMs of the record again after a restart
-  and ends a VM whose placement ended, a stopped one as well (its keep time passed, for example). A VM that runs here
+  and ends a VM whose placement ended, a stopped one as well. A VM that runs here
   and whose target reported it stopped, after a restart there, is stopped here too (`_follow_stop`). It asks the hub by
   itself (the poll of the closed ticket) only about a placement the answer left out, or whose VM changed since the
   report (`_word`, ADR-1191).

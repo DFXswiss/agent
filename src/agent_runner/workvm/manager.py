@@ -56,7 +56,8 @@
   each key is asked from the hub and opened on this device, and the relay is ready (`SSH_RELAY` otherwise); a job that
   then does not start ends its forwarding at once (`not_started`). The keys never go to the VM.
 - **slots** (ADR-059 addendum 4, 05-runner.md section 3.7): a slot is held only by a VM that is not stopped (and by a
-  pool entry). A stopped VM keeps its disk in its slot's Lima home and starts again in that slot when the slot is
+  pool entry). No VM is kept stopped (ADR-5898): one that is stopped all the same holds its disk in its slot's Lima
+  home until the next idle pass deletes it, and starts again in that slot when a call comes first and the slot is
   free; a new VM prefers the free slot with the fewest stopped VMs. The queue (`queue`, mirrored in
   `runner.workvm_wait`) is FIFO: a request goes when every request before it is a stopped VM whose own slot another VM
   holds; a slot that becomes free wakes the waiting requests at once (`_wake`), not only at the next poll. The
@@ -1918,7 +1919,7 @@ class WorkVms:
         self.base_locks: dict[int, asyncio.Lock] = {}
         """Per slot: held while a clone is made from the slot's base and while its bases are deleted (`_base_lock`)."""
         self.guarding = False
-        """A round of the network guard ends VMs and has not renewed every keep time yet (`guard_pass`)."""
+        """A round of the network guard ends VMs and has not renewed the time of every stop yet (`guard_pass`)."""
         self.parked_deleting: set[str] = set()
         """Stopped VMs being deleted while another VM holds their slot (`_mark_deleting`): their resume waits."""
         self.places: dict[tuple[str, str], Place] = {}
@@ -6317,7 +6318,7 @@ class WorkVms:
                 await records.update(self.deps.db, vm.id, expect=(vm.state,), state="stopping")
                 return vm.state != "stopping"
             await self._settle_runs(vm, ended=Ended(vm.id, vm.task_id, "stopped", "instance_not_running"))
-            stopped_at = current.stopped_at or self.deps.now()  # a start that failed renews no keep time
+            stopped_at = current.stopped_at or self.deps.now()  # a start that failed is no new stop
             stopped = await records.update(
                 self.deps.db, vm.id, expect=(vm.state,), state="stopped", stopped_at=stopped_at
             )
@@ -7465,8 +7466,8 @@ class WorkVms:
         a running or stopped VM is kept as it is; the slot pass settles it once Lima answers. A placed VM that still
         runs is stopped here: what ran in it was known to the former daemon only, so nothing goes on in it. The restart
         is the last use of one that ran, which tells it from one the device had stopped before
-        (`placed_target.PlacedTarget._asked`), also while its slot cannot be read. While that stop fails its row
-        keeps `stopped_at`, so its keep time counts from here."""
+        (`placed_target.PlacedTarget._left`), also while its slot cannot be read. While that stop fails its row
+        keeps `stopped_at`."""
         if not self._adoptable(vm):
             return False
         placed = self._placed_stop(vm)

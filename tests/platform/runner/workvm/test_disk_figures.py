@@ -334,8 +334,11 @@ def test_the_area_reports_its_figures_through_the_registry(monkeypatch: pytest.M
         async def disk_figures(self) -> dict[str, int]:
             return {"workvm_disk_room_mib": 1}
 
+        async def stopped_figures(self) -> dict[str, int]:
+            return {"work_vms_stopped": 2}
+
     monkeypatch.setattr(workvm_capacity, "existing", lambda _context: Vms())
-    assert asyncio.run(workvm_capacity.figures(context)) == {"workvm_disk_room_mib": 1}
+    assert asyncio.run(workvm_capacity.figures(context)) == {"workvm_disk_room_mib": 1, "work_vms_stopped": 2}
 
     async def first(_context: Any) -> dict[str, int]:
         return {"a": 1, "b": 1}
