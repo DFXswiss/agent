@@ -757,6 +757,9 @@ Each of these is a defect of a change:
 
 Not a defect of a change: the gaps listed in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen) that the change leaves as they are.
 Not a defect either: the owner's own exception of 2026-12-26 ([KONZEPT E-93](docs/platform/KONZEPT.md#e-93) point 11, [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 14): a runner device of the platform downloads its own approved release directly from GitHub, checks its signature and checksum before it installs, and gets nothing else from GitHub.
+Not a defect either: the owner's addition of 2027-01-02 ([KONZEPT E-93](docs/platform/KONZEPT.md#e-93) point 12, [ADR-4717](docs/platform/adr/4717-a-git-mirror-in-the-local-network-serves-reads.md)): the Git mirror in the local network fetches the Git objects and refs of the covered repositories from GitHub and requests the access token for that.
+A mirror that stores or answers data about pull requests, reviews or checks, or reads anything else from GitHub, is a defect.
+The refs of pull request heads it fetches are Git refs that name commits, not such data.
 Anything wider is a defect.
 Not a defect either: a user's Reload that orders the central synchronizer to compare at once, in the background and outside the request ([E-105](docs/platform/KONZEPT.md#e-105) point 4).
 

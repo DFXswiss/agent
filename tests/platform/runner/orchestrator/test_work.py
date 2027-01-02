@@ -24,7 +24,7 @@ from agent_runner.reconcile.hints import wake
 from agent_runner.sessions import records
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
-from .kit import HUB_KEY, HUB_URL, ORG, OTHER, OWNER, ROOT_KEY, TASK, VM, WG, Kit, principal, run, session_id
+from .kit import HUB_KEY, HUB_URL, OTHER, OWNER, ROOT_KEY, VM, Kit, principal, run, session_id
 
 Json = dict[str, Any]
 
@@ -443,15 +443,11 @@ def test_the_rows_of_ended_sessions_go_with_their_due_checkpoint(store_dsn: str)
             await store.register(conn, other, session_id(8), k.env.now())
             await store.register(conn, session_id(3), session_id(6), k.env.now())  # a session unknown here
             await records.update(conn, sid, state="stopped")
-            await conn.execute(
-                "INSERT INTO runner.context_session (session_id, task_id, org_id, wg_id, due_at)"
-                " VALUES (%s, %s, %s, %s, now())",
-                (sid, TASK, ORG, WG),
-            )
+            await conn.execute("UPDATE runner.context_session SET due_at = now() WHERE session_id = %s", (sid,))
         assert await work.sweep(k.env) == 2
         assert k.guest.of("end") == [(sid, pairing)]
         assert await k.rows("SELECT session_id::text FROM runner.orchestrator") == [(other,)]
-        assert await k.rows("SELECT due_at FROM runner.context_session") == [(None,)]
+        assert await k.rows("SELECT due_at FROM runner.context_session") == [(None,)] * 2  # none of the unknown one
         assert await work.sweep(k.env) == 0
 
     run(store_dsn, body)
