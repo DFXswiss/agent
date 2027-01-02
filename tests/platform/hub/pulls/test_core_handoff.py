@@ -2030,7 +2030,8 @@ def test_an_earlier_read_written_last_keeps_a_failure_a_later_one_counted(
 @pytest.mark.parametrize("kind", ["pull", "branch"])
 def test_a_failure_stays_that_only_a_superseded_failure_hides(writer: Connection, kind: str) -> None:
     """Review 1 of #5233: 41 of `CI`, whose pass this read takes from the mirror, supersedes the failed 40 without a
-    workflow, which superseded the failed 39 of `Nightly` GitHub names: no failure was left, and the CI was green."""
+    workflow, which superseded the failed 39 of `Nightly` GitHub names: no failure was left, and the CI was green. So it
+    was in a read of the branch that asked before, is written last and names none of them."""
     repo = branch_too(writer)
     stored_check(writer, repo, ("CI", "Vendor", "success", 500), kind="check_suite")
     deliver(writer, 2, 41, None, TORN, at=1100, later=1)
@@ -2040,6 +2041,29 @@ def test_a_failure_stays_that_only_a_superseded_failure_hides(writer: Connection
     failed = nightly("completed", "failure", 39)
     read_head(writer, repo, kind, named=(failed,), now=FIXED_NOW + timedelta(seconds=2))
     assert stored_ci(writer, kind) == ("failure", {"failure": 1, "success": 1})
+    read_head(writer, repo, "branch", named=(), now=FIXED_NOW + timedelta(seconds=1))
+    assert stored_ci(writer, "branch") == ("failure", {"failure": 1, "success": 1})
+
+
+@pytest.mark.parametrize("named", [True, False], ids=["named", "left out"])
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_a_re_run_counted_beside_a_newer_pass_still_replaces_the_older_failure(
+    writer: Connection, kind: str, named: bool
+) -> None:
+    """Review 1 of #5836: the read that asked at 5 counted the running 40 beside the passed 41 of `CI`. The failed 39 of
+    `Nightly` showed beside both in the branch's read that asked at 1 and is written last. Of a pull request an earlier
+    read writes nothing after a later one."""
+    repo = branch_too(writer)
+    stored_check(writer, repo, ("Nightly", "Vendor", "success", 501), kind="check_suite")
+    deliver(writer, 2, 39, "failure", VENDOR, at=1050, later=3, suite=501)
+    deliver(writer, 3, 40, None, VENDOR, at=1060, later=4)
+    running = graphql.Check("check_run", "build", "", "in_progress", None, 40, at(1060), None)
+    passed = graphql.Check("check_run", "build", "CI", "completed", "success", 41, None, None)
+    read_head(writer, repo, kind, named=(running, passed), now=FIXED_NOW + timedelta(seconds=5))
+    assert stored_ci(writer, kind) == ("pending", {"pending": 1, "success": 1})
+    last = (nightly("completed", "failure", 39),) if named else ()
+    read_head(writer, repo, "branch", named=last, now=FIXED_NOW + timedelta(seconds=1))
+    assert stored_ci(writer, "branch") == ("pending", {"pending": 1, "success": 1})
 
 
 @pytest.mark.parametrize("kind", ["pull", "branch"])

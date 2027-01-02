@@ -445,7 +445,7 @@ def _write_checks(
         )
     }
     # such a run without a row gets none beside the later one, which nothing would end once that loses its proof
-    outrun = _outrun([row for row, _ in unnamed if row[6] in displaced], held, keys, now)
+    outrun = _outrun([row for row, _ in unnamed if row[6] in displaced], held, keys, ended, now)
     _take_out(connection, gone)
     # no older run of the answer takes the row of a later one or of a displaced one that did not pass
     changed, beside, paired, taken = (
@@ -545,21 +545,29 @@ def _put_in(
 def _standing(
     rows: Sequence[derive.CheckRow], held: Mapping[int, Any], ended: Mapping[int, bool | None], now: datetime
 ) -> list[derive.CheckRow]:
-    """The displaced `rows` that count: each but one that a newer run of the name among them supersedes, unless a read
-    that asked at `now` or later counted it beside that one (`_beside`, by the stored rows `held`), or both stood apart
-    until this read `ended` them: they counted beside each other so far, and nothing says that one is the other's
-    re-run, unless that one came after the read asked."""
-    before = {run for run, row in held.items() if ended.get(run) and row[10] <= now}
+    """The displaced `rows` that count, by the stored rows `held`: each but one that a newer run of the name among them
+    supersedes, unless the two count beside each other (`_both_count`). A newer run that `_hides_none` supersedes
+    none."""
+    hidden = _hides_none([held[row.github_id] for row in rows], ended, now)
     return [
         row
         for row in rows
         if not any(
             derive.superseded_by(row, other)
-            and not (ended.get(row.github_id) and other.github_id in before)
-            and not _beside(held[row.github_id], held[other.github_id], now)
+            and other.github_id not in hidden
+            and not _both_count(held[row.github_id], held[other.github_id], ended, now)
             for other in rows
         )
     ]
+
+
+def _both_count(older: Any, newer: Any, ended: Mapping[int, bool | None], now: datetime) -> bool:
+    """Whether two runs of a name with the stored rows `older` and `newer`, which the answer leaves out, count beside
+    each other: a read that asked at `now` or later counted them so (`_beside`), or both stood apart until this read
+    `ended` them. Those counted beside each other so far, and nothing says that one is the other's re-run, unless that
+    one came after the read asked."""
+    apart = ended.get(older[6]) and ended.get(newer[6]) and newer[10] <= now
+    return bool(apart) or _beside(older, newer, now)
 
 
 _MARK = (
@@ -625,27 +633,40 @@ def _beside(older: Any | None, newer: Any | None, since: datetime) -> bool:
 
 
 def _outrun(
-    left_out: Sequence[Any], held: Mapping[int, Any], keys: dict[int, tuple[str, str]], now: datetime
+    left_out: Sequence[Any],
+    held: Mapping[int, Any],
+    keys: dict[int, tuple[str, str]],
+    ended: Mapping[int, bool | None],
+    now: datetime,
 ) -> set[int]:
     """Which checks of the answer - `keys`: the workflow and the present name of each run - a newer run of the name
     supersedes whose row was written after GitHub was asked at `now` (`_replaces`, by the stored rows `held`). Each
-    pair of the two is decided for itself. A newer run that did not pass and has no known workflow, and that a still
-    newer one of a known workflow supersedes, hides none: it does not count itself, so a failure would show nowhere,
-    although one of the two belongs to another workflow than the newest. That still newer one is any of the counted
-    runs `left_out` of the answer, also one whose end this read took from the mirror."""
-    hidden = {
-        row[6]
-        for row in left_out
-        if not row[2]
-        and row[5] not in derive.SUCCESS
-        and any(other[6] > row[6] and other[2] and other[3] == row[3] for other in left_out)
-    }
+    pair of the two is decided for itself. One that `_hides_none` among the counted runs `left_out` of the answer, also
+    with one whose end this read took from the mirror (`ended`), supersedes none."""
+    hidden = _hides_none(left_out, ended, now)
     written = [row for row in left_out if row[10] > now and row[6] not in hidden]
     return {
         run
         for run, (workflow, name) in keys.items()
         if not workflow.startswith(derive.APART)
         and any(run < row[6] and name == row[3] and _replaces(row, workflow, held.get(run), now) for row in written)
+    }
+
+
+def _hides_none(rows: Sequence[Any], ended: Mapping[int, bool | None], now: datetime) -> set[int]:
+    """The runs of the stored `rows` that did not pass and have no known workflow, and that a still newer one of a known
+    workflow among them supersedes: such a run does not count itself, so where it hid an older failure, none would show,
+    although one of the two belongs to another workflow than the newest. One that counts beside that newer one
+    (`_both_count`) shows itself, and hides the older one as its re-run."""
+    return {
+        row[6]
+        for row in rows
+        if not row[2]
+        and row[5] not in derive.SUCCESS
+        and any(
+            other[6] > row[6] and other[2] and other[3] == row[3] and not _both_count(row, other, ended, now)
+            for other in rows
+        )
     }
 
 
