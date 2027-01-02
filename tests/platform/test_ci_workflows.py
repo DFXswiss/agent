@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -47,10 +48,11 @@ HELD = (
 """The files that are compared here, by the start of their path, and those that compare them."""
 
 
-def changed_paths() -> set[str]:
-    """The files the checkout changes against develop; empty on develop itself and without its history."""
-    fork = (ci_workflow_table.git(ROOT, "merge-base", "origin/develop", "HEAD") or "").strip()
-    names = ci_workflow_table.git(ROOT, "diff", "--name-only", "-z", fork) if fork else None
+def changed_paths(root: Path = ROOT) -> set[str]:
+    """The files the checkout changes against develop, a renamed one with both of its paths; empty on develop itself
+    and without its history."""
+    fork = (ci_workflow_table.git(root, "merge-base", "origin/develop", "HEAD") or "").strip()
+    names = ci_workflow_table.git(root, "diff", "--name-only", "--no-renames", "-z", fork) if fork else None
     return {name for name in (names or "").split("\0") if name}
 
 
@@ -65,6 +67,26 @@ def test_an_error_develop_already_has_holds_no_unrelated_change() -> None:
     assert own(["wrong"], set()) == ["wrong"]
     for path in (".github/workflows/x.yml", "docs/ci-workflows.md", "docs/ci-workflow-runs.json", ".agent/ci.json"):
         assert own(["wrong"], {"src/x.py", path}) == ["wrong"]
+
+
+def test_a_workflow_file_moved_away_counts_as_changed(tmp_path: Path) -> None:
+    def git(*args: str) -> None:
+        who = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+        subprocess.run(["git", "-C", str(tmp_path), *who, *args], check=True)
+
+    (tmp_path / ".github" / "workflows").mkdir(parents=True)
+    (tmp_path / "archive").mkdir()
+    (tmp_path / ".github" / "workflows" / "x.yml").write_text("on: push\njobs: {}\n")
+    git("init", "-q", "-b", "develop")
+    git("config", "diff.renames", "true")
+    git("add", ".")
+    git("commit", "-q", "-m", "Base.")
+    git("update-ref", "refs/remotes/origin/develop", "HEAD")
+    assert changed_paths(tmp_path) == set()
+    git("mv", ".github/workflows/x.yml", "archive/x.yml")
+    git("commit", "-q", "-m", "Move.")
+    assert changed_paths(tmp_path) == {".github/workflows/x.yml", "archive/x.yml"}
+    assert own(["wrong"], changed_paths(tmp_path)) == ["wrong"]
 
 
 def test_the_records_match_every_workflow_file_of_the_repository() -> None:
@@ -420,7 +442,8 @@ def test_a_canceller_that_starts_to_work_fails() -> None:
     working = {**FILES, "nothing.yml": {"on": {"workflow_call": None}, "jobs": {"n": {"if": True}}}}
     errors = check(working)
     has(errors, "nothing.yml: triggers")
-    has(errors, 'cancel-a.yml main: the YAML gives "push"')
+    has(errors, 'cancel-a.yml main: the YAML gives "PR + push"')  # closing a pull request starts it too
+    has(errors, 'cancel-b.yml develop: the YAML gives "PR"')
 
 
 def gate_with(script: str) -> dict[str, Any]:
@@ -521,7 +544,9 @@ def test_a_pull_request_trigger_that_starts_no_work_gives_no_label() -> None:
     jobs: dict[str, Any] = {"a": {}}
     assert labels("x.yml", {"on": {"pull_request_target": None}, "jobs": jobs}, "main") == {"PR"}
     for types in (["closed"], "closed"):
-        assert labels("x.yml", {"on": {"pull_request": {"types": types}}, "jobs": jobs}, "main") == set()
+        closed = {"pull_request": {"types": types}}
+        assert labels("x.yml", {"on": closed, "jobs": jobs}, "main") == {"PR"}
+        assert labels("x.yml", {"on": closed, "jobs": {"a": {"if": False}}}, "main") == set()
     opened = {"on": {"pull_request": {"types": ["opened", "closed"]}}, "jobs": jobs}
     assert labels("x.yml", opened, "main") == {"PR"}
     push_only = {"on": {"pull_request": None, "push": None}, "jobs": {"a": {"if": "github.event_name == 'push'"}}}
