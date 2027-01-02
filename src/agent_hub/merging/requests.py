@@ -1386,8 +1386,8 @@ def for_task(
     The answer is `{"merge_request": <request>}` or `{"error": <code>, "reason": <reason>?}` (no exception: the
     registration that asks stays one transaction and records its own decision): `not_found` for a pull request the hub
     keeps linked to no task but another, `rights_denied` with `release_pull`, `opt_out`, `switch_off` or `no_grant`,
-    `merge_outdated` with the reason of a refused request (`TASK_REASONS`). `ended` as in `create`; a request named
-    there that a refusal put back did not end, so `note_ended` notes nothing for it."""
+    `merge_outdated` with the reason of a refused request (`TASK_REASONS`). `ended` as in `create`; a request
+    a refusal put back is not named there: this operation did not end it."""
     answer = _for_task(connection, owner, wg, task, target, key=str(operation), now=now, ended=ended)
     connection.execute(
         PIN,
@@ -1446,6 +1446,7 @@ def _for_task(
     refused_here = _scope_refusal(connection, wg, target, base, org=org, task=task)
     if refused_here is not None:
         return {"error": "rights_denied", "reason": refused_here}
+    gone: list[UUID] = []
     try:
         with connection.transaction():  # a savepoint: a refusal leaves the registration's own writes as they are
             made = _request(
@@ -1459,10 +1460,12 @@ def _for_task(
                 key=key,
                 now=now,
                 granted=True,
-                ended=ended,
+                ended=gone,
             )
     except HubError as refused:
-        return _task_refusal(refused)
+        return _task_refusal(refused)  # the savepoint put back what `gone` names
+    if ended is not None:
+        ended.extend(gone)
     return {"merge_request": made}
 
 
