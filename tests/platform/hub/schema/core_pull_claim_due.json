@@ -1,0 +1,16 @@
+{
+  "columns": [
+    ["id", "bigint"],
+    ["repo_id", "uuid"],
+    ["number", "integer"]
+  ],
+  "plaintext_allowed": ["repo_id"],
+  "indexes": ["(repo_id, number)"],
+  "writer": ["SELECT", "INSERT", "DELETE"],
+  "notes": {
+    "writer": [
+      "the trigger of a link or a task marks a pull request whose row another transaction holds, as the writer, and the job",
+      "pulls.claims removes the mark with its write (ADR-3826, migration 20270102101500_core_pull_claim_due)"
+    ]
+  }
+}

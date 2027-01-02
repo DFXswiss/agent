@@ -2,8 +2,9 @@
 write at the same time - the pull request and a link of it, a link and the close of its task, in either order, and the
 close of one task while a working row of another arrives (migration 20261214231556_core_pull_claimed, its advisory
 locks). Each test holds the first write uncommitted on one writer connection, runs the second on another one until it
-committed or waits for a lock, then commits the first; without the locks the second never waits and the claim stays
-wrong (each race test fails on its claim without them)."""
+committed or waits for a lock, then commits the first; without the locks the claim stays wrong (each race test fails on
+its claim without them). A link that finds only the claim lock held does not wait: it leaves the claim to the job
+`pulls.claims` (ADR-3826, fifth amendment, `settled`)."""
 
 from __future__ import annotations
 
@@ -12,13 +13,14 @@ import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
-from agent_hub.pulls import sync, tasks
+from agent_hub.pulls import claims, sync, tasks
 from agent_hub.pulls.core_repos import CoreRepo
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.support import SHA_A, Seed
@@ -165,6 +167,13 @@ def test_a_write_that_does_not_end_fails_the_race_instead_of_hanging_it() -> Non
     assert worker.result(10) is True
 
 
+def settled(desk: Desk) -> int:
+    """One pass of the job that stores what a write left because somebody held the claim lock or the row; how many. A
+    write that waited for another lock of the first one may leave its claim too: a commit releases the locks one after
+    the other, so the claim lock can still be held when the second write wakes."""
+    return claims.drain(SimpleNamespace(pool=desk.hub.pool))
+
+
 def claimed(desk: Desk, repo: str, number: int) -> bool:
     rows = desk.fleet.rows("SELECT claimed FROM hub.core_pull WHERE repo_id = %s AND number = %s", repo, number)
     return bool(rows[0][0])
@@ -183,8 +192,9 @@ def test_a_created_link_written_while_its_pull_request_is_not_committed_claims_i
     scene = desk.scene
     repo, task = seed.repo("dfxswiss/races"), seed.task(scene.wg, scene.writer.id)
     waited = race(desk, pull_row(seed, repo, 1), link_row(seed, repo, 1, task, "created"))
+    assert not waited  # it leaves the claim to the job
+    settled(desk)
     assert claimed(desk, repo, 1)
-    assert waited
 
 
 def test_a_working_link_written_while_its_task_closes_claims_nothing(desk: Desk, seed: Seed) -> None:
@@ -201,6 +211,7 @@ def test_a_task_closed_while_its_working_link_is_not_committed_claims_nothing(de
     repo, task = seed.repo("dfxswiss/races"), seed.task(scene.wg, scene.writer.id)
     seed.pull(repo, 1)
     waited = race(desk, link_row(seed, repo, 1, task, "pushed"), close_task(task))
+    settled(desk)
     assert not claimed(desk, repo, 1)
     assert waited
 
@@ -216,8 +227,10 @@ def test_a_working_link_of_another_task_written_while_a_worker_closes_keeps_the_
         link_row(seed, repo, 1, gone, "pushed")(connection)
     assert claimed(desk, repo, 1)
     waited = race(desk, close_task(gone), link_row(seed, repo, 1, other, "pushed"))
+    assert not waited  # it leaves the claim to the job
+    settled(desk)
     assert claimed(desk, repo, 1)
-    assert waited
+    assert stored(desk, repo, 1) == other
 
 
 def test_writes_of_another_repository_or_task_never_wait(desk: Desk, seed: Seed) -> None:
@@ -235,6 +248,7 @@ def test_writes_of_another_repository_or_task_never_wait(desk: Desk, seed: Seed)
     assert not race(desk, link_row(seed, repo, 1, task, "pushed"), link_row(seed, elsewhere, 1, other, "pushed"))
     assert not race(desk, link_row(seed, repo, 1, task, "pushed"), close_task(idle))
     assert race(desk, link_row(seed, repo, 1, creator, "created"), close_task(creator))
+    settled(desk)
     assert [claimed(desk, *pull) for pull in ((repo, 1), (elsewhere, 1), (elsewhere, 2))] == [True, True, False]
     # the close saw the committed `created` link: repo#1's working row is of an open task, which takes it (`working`)
     with desk.hub.pool.connection() as connection:
@@ -300,6 +314,7 @@ def test_a_task_created_while_a_title_of_its_prefix_is_not_committed_takes_the_p
     repo, task = seed.repo("dfxswiss/titles"), "cafe0003-0000-7000-8000-000000000001"
     seed.pull(repo, 1)
     waited = race(desk, retitle(seed, repo, 1, "cafe0003 - later"), new_task(desk, seed, task))
+    settled(desk)
     assert stored(desk, repo, 1) == task
     assert waited
 

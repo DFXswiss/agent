@@ -1559,6 +1559,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the marks of the totals of the releases a change moved, removed by the job release.totals with its"
             " count; the changes are in their own tables (20270101203000_release_total)",
         ),
+        "core_pull_claim_due": (
+            "3c",
+            "the marks of the pull requests whose claim still waits for their row, removed by the job pulls.claims with"
+            " its write; the links and tasks are in core_pull_task and task (20270102101500_core_pull_claim_due)",
+        ),
         "session_figure_delta": (
             "3c",
             "the changes of the sessions' figures the triggers insert, deleted when the job analysis.session_figures"

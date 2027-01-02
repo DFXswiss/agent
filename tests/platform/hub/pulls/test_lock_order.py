@@ -108,6 +108,27 @@ class Rows:
                 other.rollback()
         return found
 
+    def waiting(self, held: str, work: Work) -> list[str]:
+        """The plans under which `work` waits for the pull request `held` of another transaction; each is rolled
+        back."""
+        found = []
+        for plan, off in PLANS.items():
+            with (
+                self.db.connect(self.db.writer_role) as holder,
+                self.db.connect(self.db.writer_role) as other,
+            ):
+                holder.execute("SELECT id FROM hub.core_pull WHERE id = %s FOR NO KEY UPDATE", (held,))
+                for setting in off:
+                    other.execute(f"SET LOCAL {setting} = off")
+                other.execute("SET LOCAL lock_timeout = '2s'")
+                try:
+                    work(other)
+                except psycopg.errors.LockNotAvailable:
+                    found.append(plan)
+                other.rollback()
+                holder.rollback()
+        return found
+
 
 @pytest.fixture
 def rows(migrated_db: HubDatabase, writer: psycopg.Connection[Any]) -> Iterator[Rows]:
@@ -141,9 +162,10 @@ LINK = (
 
 
 @pytest.mark.parametrize("state", ["working", "closed"], ids=["a close", "a reopening"])
-def test_a_task_closed_or_opened_again_locks_its_pull_requests_in_order(rows: Rows, state: str) -> None:
+def test_a_task_closed_or_opened_again_waits_for_no_pull_request(rows: Rows, state: str) -> None:
     """Branch 3 of `hub.core_pull_claimed()`. It holds the global audit lock meanwhile, for which every audited route
-    waits, so a deadlock here is the one that costs most."""
+    waits, so it may be no half of a deadlock and wait for no push either: it leaves what is held to the job
+    `pulls.claims` (fifth amendment)."""
     repo = rows.seed.repo("example-org/core")
     pulls = rows.pulls(repo)
     task = rows.task(state)
@@ -154,10 +176,10 @@ def test_a_task_closed_or_opened_again_locks_its_pull_requests_in_order(rows: Ro
     def turn(connection: Any) -> None:
         connection.execute(f"UPDATE hub.task SET {change} WHERE id = %s", (task,))
 
-    assert rows.out_of_order("core_pull", pulls, turn) == []
+    assert rows.waiting(pulls[0], turn) == []
 
 
-def test_a_new_task_locks_the_pull_requests_of_its_prefix_in_order(rows: Rows) -> None:
+def test_a_new_task_waits_for_no_pull_request_of_its_prefix(rows: Rows) -> None:
     """Branch 4: the pull requests whose title names the task before it exists."""
     task = uuid7()
     repo = rows.seed.repo("example-org/core")
@@ -170,7 +192,7 @@ def test_a_new_task_locks_the_pull_requests_of_its_prefix_in_order(rows: Rows) -
             (task, rows.org, uuid7(), uuid7(), FIXED_NOW, FIXED_NOW, FIXED_NOW),
         )
 
-    assert rows.out_of_order("core_pull", pulls, create) == []
+    assert rows.waiting(pulls[0], create) == []
 
 
 def test_a_changed_coordination_locks_the_pull_requests_of_its_repository_in_order(rows: Rows) -> None:

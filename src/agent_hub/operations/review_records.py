@@ -203,6 +203,7 @@ from agent_hub.auth.fields import Strict
 from agent_hub.errors import HubError, busy
 from agent_hub.features import PULL_RECORDS, Switches
 from agent_hub.pulls import frames
+from agent_hub.pulls import responsible as responsible_now
 from agent_hub.pulls import signals as pull_signals
 from agent_hub.pulls.unchanged import NO_CHANGE_YET, known
 from agent_hub.records import (
@@ -307,7 +308,7 @@ PULL_HELD = guard.PULL + " FOR NO KEY UPDATE OF p"
 """The pull request's row as the one rule reads it (`agent_hub.records.guard.PULL`), held to the end of the registration
 (module docstring)."""
 PULL_RESPONSIBLE_HELD = (
-    f"SELECT p.head_sha, {guard.LINKED}, p.responsible_task, {known('p')}"
+    f"SELECT p.head_sha, {guard.LINKED}, {responsible_now.NOW}, {known('p')}"
     " FROM hub.core_pull p WHERE p.repo_id = %(repo)s AND p.number = %(number)s AND p.org_id = %(org)s"
     " FOR NO KEY UPDATE OF p"
 )

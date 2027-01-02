@@ -760,6 +760,22 @@ def test_the_inputs_of_a_task_are_read_beside_many_rows_of_another_one(
     assert (reads[other].inputs.pull, reads[other].inputs.operation_running) == ("pull_unread", True)
 
 
+def test_a_connection_keeps_the_plan_of_the_inputs_from_its_first_refresh_on(hub_pool: Any) -> None:
+    """A connection nobody prepared (opened after a restart of the database) plans the statement once, not in each of
+    its first five refreshes under the audit lock; both forms of it, of an open task and of a closed one. Without
+    `prepare` the server holds neither after the first use."""
+    kept = "SELECT generic_plans, custom_plans FROM pg_prepared_statements WHERE statement LIKE %s"
+    now = datetime.now(UTC)
+    unknown = [UUID(int=1)]
+    for query, params in (store._inputs_query(unknown, now), (store._CLOSED_INPUTS, (unknown,))):
+        with hub_pool.connection() as connection, connection.transaction():
+            for uses in (1, 2):
+                assert store._send_inputs(connection, query, params).fetchall() == []
+                # the text before its first parameter
+                found = connection.execute(kept, (query[:30] + "%",), prepare=False).fetchall()
+                assert found == [(uses, 0)]
+
+
 def test_an_attention_frame_reaches_only_the_readers_of_its_workgroup() -> None:
     org, wg = UUID(int=5), UUID(int=6)
     with_wg = Published(Audience("org", org), store.FRAME, {"task_id": str(UUID(int=7))}, wg_id=wg)

@@ -1471,6 +1471,11 @@ EXCLUDED: Mapping[str, str] = {
     "release_total_due": (
         "the persons and organizations whose totals wait for that job (same migration): a restore's triggers mark them"
     ),
+    "core_pull_claim_due": (
+        "the core pull requests whose claim waits for their row (ADR-3826, migration"
+        " 20270102101500_core_pull_claim_due): a restore's triggers work every claim out again and hold every row, so"
+        " they leave none"
+    ),
     "session_open_delta": (
         "the open sessions' changes not folded yet (migration 20261222182519_session_active_order), derived from"
         " hub.session: a restore's triggers write them again, and its step counts folds and empties them"

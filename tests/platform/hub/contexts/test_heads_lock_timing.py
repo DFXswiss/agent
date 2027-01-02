@@ -4,8 +4,8 @@ repository's heads (`agent_hub.pulls.locks`), on a real PostgreSQL.
 A device's involvement row and a task that is created, closed or opened again take the repository's claim lock and then
 write the rows of its pull requests, in the case of the task all of them under the global audit lock. A push, the first
 page of a reconciliation and the read of a pull request hold such rows, the read also the claim lock, until their
-transaction ends. So the length of each hold is part of the time of these routes, whose maximum is 500 ms for every
-single request.
+transaction ends. The routes wait for no such row: what is held they leave to the job `pulls.claims`, which runs beside
+them here as its wakes begin it in production. Their maximum is 500 ms for every single request.
 
 Volume: `OPEN` open pull requests into `develop`, all of them ready to merge with a current merge state, so that a
 move of the base writes every one of them and changes its class, and `ENDED` ended ones; a coordinated repository whose
@@ -16,15 +16,17 @@ Each round starts one holder in the hub's own code and, the moment it holds the 
 device that names a pull request (`POST /v1/device/pr-involvement`), the close of a task that worked on `LINKS` of them
 (`POST /v1/tasks/{task}/close`), the prompt that opens another such task again (`POST /v1/tasks/{task}/prompts`), the
 creation of a task that the titles of `LINKS` others name (`POST /v1/tasks`) and the read of another pull request, which
-waits for the heads. The four of the Agent API wait for the holder and one after the other for the audit lock.
+waits for the heads. The four of the Agent API wait one after the other for the audit lock, and behind the read for its
+claim lock.
 
-Each time counts from before the holder's locking statement: a request that reached the first row the moment it was
-locked waits for that statement too. So a figure is the longest a request can wait for this hold, not the time of the
-request that was sent. It ends with the answer: the scheduler's worker places the session of a created or reopened task
-after it, as in production beside the other requests, and the client does not wait for it (`scheduler_hold.unwaited`).
+Each time counts from before the holder's locking statement, so a figure holds that statement too and is more than the
+time of the request that was sent. It ends with the answer: the scheduler's worker places the session of a created or
+reopened task after it, as in production beside the other requests, and the client does not wait for it
+(`scheduler_hold.unwaited`). The timing test warms the routes' connections as the served hub does
+before it serves (`warm`); its whole pools would not fit into the memory of a measuring VM of one core.
 
-The figures measured on 2027-01-01 in a test VM of 2 cores, before and after the holds were shortened: see ADR-3826,
-fourth amendment, point 5.
+The figures before and after the holds were shortened and before and after the routes stopped waiting for them: see
+ADR-3826, fourth amendment, point 5, and fifth amendment.
 
 A test of the software fails for no time (ADR-3753): this one judges what is stored, prints each figure with whether it
 is within the maximum, and hands the slowest route of each round to the row `WORK core_heads.routes_beside_holders` of
@@ -52,11 +54,11 @@ from agent_hub.automerge import heads
 from agent_hub.coordinator import light
 from agent_hub.crypto import context
 from agent_hub.crypto.ids import uuid7
-from agent_hub.db.pool import open_pool, transaction
+from agent_hub.db.pool import configure_warm, open_pool, transaction
 from agent_hub.http import limits as http_limits
 from agent_hub.http import maximum
 from agent_hub.operations import limits
-from agent_hub.pulls import handoff, moves, reader, store, tasks
+from agent_hub.pulls import claims, handoff, moves, reader, store, tasks
 from agent_hub.pulls.graphql import Branch, Check, Page, Pull
 from agent_hub.pulls.queue import DirtyQueue
 from tests.platform.hub import statement_budget
@@ -318,7 +320,8 @@ class Bench:
         return request
 
     def once(self, holder: Callable[[], Callable[[], object]]) -> Took:
-        """One round: the holder, and all that wait for it started the moment it holds."""
+        """One round: the holder, all that run beside it started the moment it holds, and the job `pulls.claims`, a pass
+        after the end of each, the last one after the end of all (`stored`: everything the routes left is stored)."""
         self.hub.clock.advance(1)
         self.owner.execute(READY, (self.repo,))
         number = OPEN - next(self.count) % (OPEN // 4)
@@ -336,6 +339,7 @@ class Bench:
         hold = holder()
         ended: dict[str, float] = {}
         failures: list[BaseException] = []
+        woken, over = threading.Event(), threading.Event()
 
         def run(name: str, work: Callable[[], object]) -> None:
             try:
@@ -344,6 +348,7 @@ class Bench:
                 failures.append(error)
                 self.locked.set()
             ended[name] = time.perf_counter()
+            woken.set()
 
         self.locked.clear()
         self.asked.clear()
@@ -352,17 +357,40 @@ class Bench:
         assert self.locked.wait(30), "the holder never locked the rows"
         locked = time.perf_counter()
         threads = [threading.Thread(target=run, args=item) for item in waiting.items()]
+        settling = threading.Thread(target=self.settle, args=(woken, over, failures))
+        settling.start()
         with unwaited():
             for thread in threads:
                 thread.start()
             for thread in [*threads, self.holding]:
                 thread.join(60)
+        over.set()
+        woken.set()
+        settling.join(60)
+        ended["stored"] = time.perf_counter()
         assert failures == []
+        assert self.owner.execute("SELECT count(*) FROM hub.core_pull_claim_due").fetchone() == (0,)
         assert (self.claimed(closing), self.claimed(opening), self.responsible(new)) == (0, LINKS, LINKS)
         self.owner.execute(CLOSED_AGAIN, (opening,))
         [began] = self.asked
         waited = {name: (at - began) * 1000 for name, at in ended.items()}
         return Took((locked - began) * 1000, waited.pop("held"), waited)
+
+    def settle(self, woken: threading.Event, over: threading.Event, failures: list[BaseException]) -> None:
+        """The job `pulls.claims` as the hub runs it: a wake begins a pass, two passes begin at least its spacing apart,
+        and one that was under way at the end of all others is followed by one more, as the wake of its new marks."""
+        try:
+            last = False
+            while not last:
+                woken.wait()
+                last = over.is_set()
+                woken.clear()
+                began = time.perf_counter()
+                claims.drain(self.context)
+                if not last:
+                    time.sleep(max(0.0, claims.SPACING_SECONDS - (time.perf_counter() - began)))
+        except BaseException as error:
+            failures.append(error)
 
     def claimed(self, first: int) -> int:
         return int(self.owner.execute(CLAIMED, (self.repo, first, first + LINKS - 1)).fetchone()[0])
@@ -395,6 +423,20 @@ def pool(migrated_db: HubDatabase) -> Iterator[Any]:
         opened.close()
 
 
+def warm(pool: Any) -> None:
+    """Every connection of the routes' pool replaced by a new one and warmed before it is lent, as the served hub warms
+    those of its lanes before it serves (`open_served_pool`, `configure_warm`): the seed used the former ones cold."""
+    held = [pool.getconn() for _ in range(pool.max_size)]
+    for connection in held:
+        connection.close()
+        pool.putconn(connection)
+    opened = [pool.getconn() for _ in held]
+    for connection in opened:
+        configure_warm(connection)
+    for connection in opened:
+        pool.putconn(connection)
+
+
 def bench_of(ops: Ops, pool: Any, owner: Any, monkeypatch: pytest.MonkeyPatch) -> Bench:
     bench = Bench(ops, pool, owner)
     bench.task, bench.session = ops.session()
@@ -421,6 +463,7 @@ def test_a_route_that_waits_for_the_heads_of_a_repository_stays_within_its_maxim
 ) -> None:
     bench, over = bench_of(ops, pool, owner, monkeypatch), []
     quiet(migrated_db, *SEEDED)
+    warm(ops.hub.pool)
     for name, holder in {"push": bench.push, "reconciliation": bench.reconciliation, "read": bench.read}.items():
         slowest, rounds = Slowest(), []
         for _ in range(ROUNDS):

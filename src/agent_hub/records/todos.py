@@ -45,6 +45,7 @@ import psycopg
 
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.errors import HubError
+from agent_hub.pulls.responsible import NOW
 from agent_hub.records import outside, store
 from agent_hub.sessions.taskstate import Actor, TaskRow, audit
 
@@ -57,7 +58,7 @@ LISTED_REPO = (
 """A coordinated core repository by its name (`core_repo_listed_name`, one probe): a repository the hub reads only for
 the overview is what an unlisted one is (ADR-1516 section 2)."""
 ADD, DONE, DROP, REOPEN = "task.todo_add", "task.todo_done", "task.todo_drop", "task.todo_reopen"
-PULL = "SELECT head_sha, responsible_task, state FROM hub.core_pull WHERE repo_id = %s AND number = %s"
+PULL = f"SELECT p.head_sha, {NOW}, p.state FROM hub.core_pull p WHERE p.repo_id = %s AND p.number = %s"
 """The stored head, the responsible task and the state of a pull request (`done_pull`; the unique key
 `(repo_id, number)` of `hub.core_pull`, one row)."""
 OUTSIDE_PULL = (

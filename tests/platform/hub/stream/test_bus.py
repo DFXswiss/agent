@@ -274,7 +274,7 @@ def test_a_broken_listener_reconnects_and_reports_the_gap(
         return psycopg.connect(**kwargs)
 
     with running_bus(migrated_db, recorder, connect=connect) as bus:
-        jobs = (bus_module.TOTALS_JOB, bus_module.ORGANIZATIONS_JOB)
+        jobs = (bus_module.TOTALS_JOB, bus_module.ORGANIZATIONS_JOB, bus_module.CLAIMS_JOB)
         first, woken = bus.listener_pid, [wakes(job) for job in jobs]
         with migrated_db.admin() as admin:
             admin.execute("SELECT pg_terminate_backend(%s)", (first,))
